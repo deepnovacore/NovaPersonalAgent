@@ -299,7 +299,7 @@ void main() {
   }
 
   test(
-    'prior summaries are bounded and cannot supply factual quotes',
+    'prior summaries are bounded and a quote taken from them is dropped',
     () async {
       final data = fixture(1);
       final prior = List.generate(
@@ -330,17 +330,21 @@ void main() {
           return response;
         },
       );
-      await expectLater(
-        pipeline.generate(
-          data.observations,
-          data.records,
-          historyComplete: true,
-          now: DateTime(2026, 10, 30),
-          priorCards: prior,
-          newInputIds: ['e0'],
-        ),
-        throwsA(isA<TimelinePipelineValidationFailure>()),
+      final result = await pipeline.generate(
+        data.observations,
+        data.records,
+        historyComplete: true,
+        now: DateTime(2026, 10, 30),
+        priorCards: prior,
+        newInputIds: ['e0'],
       );
+      // The summary text is not evidence: the quote is removed, the fact
+      // grounded in the original stays.
+      expect(result.entries, isNot(contains('旧事项0')));
+      final fact = (jsonDecode(result.entries) as List)
+          .single['brief']['facts'][0] as Map;
+      expect(fact.containsKey('quote'), isFalse);
+      expect(fact['ref'], isNotEmpty);
     },
   );
 
@@ -370,7 +374,8 @@ void main() {
       authorize: () async {},
       complete: (stage, instructions, input) async {
         final response = await normalComplete(stage, instructions, input);
-        response['timeline'][1]['brief']['facts'][0]['quote'] = '没有此原文';
+        // A fact citing evidence absent from this input still fails the card.
+        response['timeline'][1]['brief']['facts'][0]['ref'] = 'e_missing';
         return response;
       },
     );
@@ -416,7 +421,7 @@ void main() {
           if ((input['messages'] as List).any(
             (r) => r['evidence_id'] == 'e2',
           )) {
-            response['timeline'][0]['brief']['facts'][0]['quote'] = '缺少原文';
+            response['timeline'][0]['brief']['facts'][0]['ref'] = 'e_missing';
           }
           return response;
         },
@@ -506,7 +511,7 @@ void main() {
   });
 
   for (final kind in ['background', 'outside_window']) {
-    test('counts reviewed $kind cards once', () async {
+    test('counts reviewed $kind cards once when dropped', () async {
       final data = fixture(1);
       if (kind == 'outside_window') {
         data.records.single['text'] = '2026-09-01 完成核验';
@@ -539,9 +544,16 @@ void main() {
             historyComplete: true,
             now: DateTime(2026, 10, 30),
           );
-      expect(jsonDecode(result.entries), isEmpty);
-      expect(result.coverage['timeline_dropped_cards'], 1);
-      expect(result.coverage['timeline_dropped_${kind}_cards'], 1);
+      if (kind == 'outside_window') {
+        // An old occurrence reported inside the window is kept: a card is
+        // outside only when its report day also precedes the window.
+        expect(jsonDecode(result.entries), hasLength(1));
+        expect(result.coverage['timeline_dropped_cards'] ?? 0, 0);
+      } else {
+        expect(jsonDecode(result.entries), isEmpty);
+        expect(result.coverage['timeline_dropped_cards'], 1);
+        expect(result.coverage['timeline_dropped_${kind}_cards'], 1);
+      }
       expect(result.partial, false);
     });
   }

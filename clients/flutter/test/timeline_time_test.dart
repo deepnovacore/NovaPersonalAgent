@@ -37,12 +37,14 @@ void main() {
         ], record(item.$1))?['scheduled_on'],
         item.$2,
       );
-      expect(
-        resolve('scheduled', [
-          claim('scheduled', item.$3, item.$1),
-        ], record(item.$1)),
-        isNull,
-      );
+      // An unsupported date drops only that claim; without its scheduled
+      // date the card falls back to its report day.
+      final fallback = resolve('scheduled', [
+        claim('scheduled', item.$3, item.$1),
+      ], record(item.$1))!;
+      expect(fallback['scheduled_on'], isNull);
+      expect(fallback['kind'], 'ongoing');
+      expect(fallback['anchor_basis'], 'reported');
     });
   }
 
@@ -73,13 +75,13 @@ void main() {
       expect(
         resolve('event', [
           claim('occurred', '2026-10-29', '完成'),
-        ], record('10月29日完成')),
+        ], record('10月29日完成'))!['occurred_on'],
         isNull,
       );
       expect(
         resolve('event', [
           claim('occurred', '2026-10-29', '昨天完成'),
-        ], record('昨天完成', day: null)),
+        ], record('昨天完成', day: null))!['occurred_on'],
         isNull,
       );
     },
@@ -93,43 +95,44 @@ void main() {
     expect(time['anchor_date'], today);
   });
   test(
-    'reject invalid calendar days, future occurrence, duplicates and ordering',
+    'invalid days, future occurrence, duplicates and ordering drop only that claim',
     () {
       expect(
         resolve('event', [
           claim('occurred', '2026-02-30', '2026-02-30完成'),
-        ], record('2026-02-30完成')),
+        ], record('2026-02-30完成'))!['occurred_on'],
         isNull,
       );
       expect(
         resolve('event', [
           claim('occurred', '2026-10-31', '明天完成'),
-        ], record('明天完成')),
+        ], record('明天完成'))!['occurred_on'],
         isNull,
       );
-      expect(
-        resolve('event', [
-          claim('occurred', today, '今天'),
-          claim('occurred', today, '今天'),
-        ], record('今天')),
-        isNull,
-      );
-      expect(
-        resolve('event', [
-          claim('started', today, '今天开始'),
-          claim('occurred', '2026-10-29', '昨天完成'),
-        ], record('今天开始，昨天完成')),
-        isNull,
-      );
+      final duplicate = resolve('event', [
+        claim('occurred', today, '今天'),
+        claim('occurred', today, '今天'),
+      ], record('今天'))!;
+      expect(duplicate['occurred_on'], today);
+      final ordering = resolve('event', [
+        claim('started', today, '今天开始'),
+        claim('occurred', '2026-10-29', '昨天完成'),
+      ], record('今天开始，昨天完成'))!;
+      expect(ordering['started_on'], isNull);
+      expect(ordering['occurred_on'], '2026-10-29');
     },
   );
   test('deadline and scheduled require their own grounded date role', () {
     for (final kind in ['deadline', 'scheduled']) {
-      expect(resolve(kind, [], record('计划')), isNull);
-      expect(
-        resolve(kind, [claim('occurred', today, '今天')], record('今天')),
-        isNull,
-      );
+      // Without its own date the card stays, anchored on its report day.
+      for (final fallback in [
+        resolve(kind, [], record('计划'))!,
+        resolve(kind, [claim('occurred', today, '今天')], record('今天'))!,
+      ]) {
+        expect(fallback['kind'], 'ongoing');
+        expect(fallback['anchor_basis'], 'reported');
+        expect(fallback['anchor_date'], today);
+      }
       final time = resolve(kind, [
         claim(kind, '2026-10-31', '明天'),
       ], record('明天'))!;
@@ -213,42 +216,74 @@ void main() {
       });
     },
   );
-  test(
-    'strict trust boundary rejects wrong schema, refs, quote and lengths',
-    () {
-      for (final temporal in [
-        null,
-        {},
-        {'kind': 'invented', 'dates': []},
-        {'kind': 'event', 'dates': [], 'extra': true},
+  test('malformed temporal structure is rejected', () {
+    for (final temporal in [
+      null,
+      {},
+      {'kind': 'invented', 'dates': []},
+      {'kind': 'event', 'dates': [], 'extra': true},
+      {
+        'kind': 'event',
+        'dates': List.filled(4, claim('occurred', today, '今天')),
+      },
+    ]) {
+      expect(
+        resolveTimelineTime(temporal, [record('今天')], localDate: today),
+        isNull,
+      );
+    }
+  });
+  test('an ungrounded date claim is dropped and the card kept', () {
+    for (final bad in [
+      claim('occurred', today, '今天')..['extra'] = true,
+      claim('occurred', today, '今天')..['ref'] = 'e2',
+      claim('occurred', today, '明天'),
+      claim('occurred', today, 'x' * 601),
+      claim('invented', today, '今天'),
+    ]) {
+      final temporal = {
+        'kind': 'event',
+        'dates': [bad],
+      };
+      final time = resolveTimelineTime(
+        temporal,
+        [record('今天')],
+        localDate: today,
+      )!;
+      expect(time['occurred_on'], isNull);
+      expect(time['anchor_basis'], 'reported');
+      expect(
+        groundTimelineTemporal(temporal, [record('今天')], localDate: today),
+        {'kind': 'event', 'dates': <dynamic>[]},
+      );
+    }
+  });
+  test('grounding keeps valid claims and degrades a dateless deadline', () {
+    final grounded = groundTimelineTemporal(
+      {
+        'kind': 'deadline',
+        'dates': [
+          claim('deadline', '2026-11-30', '11月30日'),
+          claim('occurred', today, '今天'),
+        ],
+      },
+      [record('今天确认，11月30日交付')],
+      localDate: today,
+    )!;
+    expect(grounded['kind'], 'deadline');
+    expect(grounded['dates'], hasLength(2));
+    expect(
+      groundTimelineTemporal(
         {
-          'kind': 'event',
-          'dates': [claim('occurred', today, '今天')..['extra'] = true],
+          'kind': 'deadline',
+          'dates': [claim('deadline', '2026-11-29', '11月30日')],
         },
-        {
-          'kind': 'event',
-          'dates': [claim('occurred', today, '今天')..['ref'] = 'e2'],
-        },
-        {
-          'kind': 'event',
-          'dates': [claim('occurred', today, '明天')],
-        },
-        {
-          'kind': 'event',
-          'dates': [claim('occurred', today, 'x' * 601)],
-        },
-        {
-          'kind': 'event',
-          'dates': List.filled(4, claim('occurred', today, '今天')),
-        },
-      ]) {
-        expect(
-          resolveTimelineTime(temporal, [record('今天')], localDate: today),
-          isNull,
-        );
-      }
-    },
-  );
+        [record('11月30日交付')],
+        localDate: today,
+      ),
+      {'kind': 'ongoing', 'dates': <dynamic>[]},
+    );
+  });
   test('background drops; unknown has no anchor; future reports excluded', () {
     expect(resolve('background', [], record('背景')), isNull);
     expect(resolve('unknown', [], record('状态'))?['anchor_date'], isNull);
@@ -261,12 +296,13 @@ void main() {
       isNull,
     );
   });
-  test('old event drops unless a later deadline or schedule exists', () {
+  test('old event drops unless a later report, deadline or schedule exists', () {
     final time = resolve('event', [
       claim('occurred', '2026-10-01', '2026-10-01'),
-    ], record('2026-10-01'))!;
+    ], record('2026-10-01', day: '2026-10-02'))!;
+    expect(time['last_reported_on'], '2026-10-02');
     expect(timelineTimeOutsideWindow(time, '2026-10-16'), isTrue);
-    for (final key in ['due_on', 'scheduled_on']) {
+    for (final key in ['due_on', 'scheduled_on', 'last_reported_on']) {
       expect(
         timelineTimeOutsideWindow({...time, key: '2026-10-16'}, '2026-10-16'),
         isFalse,

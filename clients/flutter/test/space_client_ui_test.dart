@@ -559,7 +559,8 @@ void main() {
       await tester.tap(find.text('查看与编辑'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
-      expect(find.text('编辑'), findsOneWidget);
+      // The generated profile has no manual edit entry.
+      expect(find.text('编辑'), findsNothing);
       expect(find.byType(WorkbenchPage), findsOneWidget);
       state.snapshot['profile'] = {'about': 'Host 更新后的介绍', 'version': 3};
       state.notifyListeners();

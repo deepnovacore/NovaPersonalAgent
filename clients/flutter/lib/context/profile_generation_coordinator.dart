@@ -59,6 +59,7 @@ class ProfileGenerationCoordinator extends ChangeNotifier
     this.progress,
     this.retryBase = const Duration(seconds: 30),
     this.roundDelay = const Duration(seconds: 3),
+    this.onExplicitRetry,
   }) : now = now ?? DateTime.now,
        processedRecords = processedRecords ?? (() => 0);
   final LifePersistence persistence;
@@ -82,6 +83,9 @@ class ProfileGenerationCoordinator extends ChangeNotifier
   final List<Listenable> inputs;
   final Listenable? progress;
   final Duration retryBase, roundDelay;
+
+  /// Called when the user explicitly retries, before the next run starts.
+  final VoidCallback? onExplicitRetry;
   Map<String, dynamic> _record = {};
   Timer? _timer, _heartbeat;
   bool _opened = false,
@@ -356,7 +360,6 @@ class ProfileGenerationCoordinator extends ChangeNotifier
                 'profile_timeline_checkpoint_invalid',
                 'profile_timeline_invalid',
                 'profile_timeline_partial',
-                'profile_timeline_deferred',
                 'profile_result_capacity',
                 'profile_context_too_large',
               }.contains(code) ||
@@ -418,6 +421,7 @@ class ProfileGenerationCoordinator extends ChangeNotifier
   }
 
   Future<void> retry() async {
+    onExplicitRetry?.call();
     _record.remove('manual_pause');
     _record.remove('terminal_code');
     _record.remove('requires_explicit_retry');

@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import 'timeline_brief.dart' show timelineCardKinds, timelineFactTones;
 
 /// Reader for the shared display contract
@@ -134,6 +138,12 @@ Map<String, dynamic> parseProfileContract(Object? value) {
     };
   }
 
+  Map<String, dynamic> interest(Object? raw, String path) => {
+    ...entry(raw, path),
+    'label': _text((raw as Map)['label'], '$path.label', max: 24),
+    'detail': _text(raw['detail'], '$path.detail', max: 120, empty: true),
+  };
+
   return {
     'about': _text(
       profile['about'],
@@ -150,19 +160,23 @@ Map<String, dynamic> parseProfileContract(Object? value) {
           'text': _text(raw['text'], 'work.text', max: 500),
         },
     ],
-    'interests': [
-      for (final raw in _list(profile['interests'], 'interests', max: 8))
-        {
-          ...entry(raw, 'interests'),
-          'label': _text((raw as Map)['label'], 'interests.label', max: 24),
-          'detail': _text(
-            raw['detail'],
-            'interests.detail',
-            max: 120,
-            empty: true,
+    // New hosts send structured `interest_items` beside the legacy `string[]`
+    // `interests`; prefer the items and convert legacy strings otherwise.
+    'interests': profile.containsKey('interest_items')
+        ? [
+            for (final raw in _list(
+              profile['interest_items'],
+              'interest_items',
+              max: 8,
+            ))
+              interest(raw, 'interest_items'),
+          ]
+        : _legacyInterests(
+            profile.containsKey('interests')
+                ? _list(profile['interests'], 'interests', max: 8)
+                : const [],
+            interest,
           ),
-        },
-    ],
     'keywords': [
       for (final raw in _list(profile['keywords'], 'keywords', max: 6))
         {
@@ -171,6 +185,108 @@ Map<String, dynamic> parseProfileContract(Object? value) {
         },
     ],
   };
+}
+
+final _legacySeparator = RegExp(r'[：:]');
+
+/// Older hosts sent interests as strings ("label：detail"); structured maps
+/// from earlier builds of this field still parse strictly.
+List<Map<String, dynamic>> _legacyInterests(
+  List raw,
+  Map<String, dynamic> Function(Object?, String) structured,
+) {
+  final strings = <({String label, String detail})>[];
+  final result = <Map<String, dynamic>?>[];
+  for (final item in raw) {
+    if (item is Map) {
+      result.add(structured(item, 'interests'));
+      continue;
+    }
+    if (item is! String) _fail('interests');
+    final text = item.trim();
+    if (text.isEmpty) continue;
+    final split = _legacySeparator.firstMatch(text);
+    var label = split == null ? text : text.substring(0, split.start).trim();
+    var detail = split == null ? '' : text.substring(split.end).trim();
+    if (label.isEmpty || label.length > 24) {
+      detail = text;
+      label = text.substring(0, text.length < 24 ? text.length : 24).trim();
+    }
+    if (detail.length > 120) detail = detail.substring(0, 120);
+    strings.add((label: label, detail: detail));
+    result.add(null);
+  }
+  final ids = profileEntryIds('i', [for (final s in strings) s.label]);
+  var next = 0;
+  return [
+    for (final item in result)
+      item ??
+          (() {
+            final value = strings[next];
+            return {
+              'id': ids[next++],
+              'label': value.label,
+              'detail': value.detail,
+            };
+          })(),
+  ];
+}
+
+/// Display lines for a host profile snapshot's interests: structured
+/// `interest_items` first, else the legacy `interests` strings (or maps).
+/// Malformed values are skipped, never thrown.
+List<String> profileInterestTexts(Map snapshot) {
+  String line(Object? item) {
+    if (item is String) return item.trim();
+    if (item is Map && item['label'] is String) {
+      final label = (item['label'] as String).trim();
+      final detail = item['detail'] is String
+          ? (item['detail'] as String).trim()
+          : '';
+      return label.isEmpty || detail.isEmpty ? label : '$label：$detail';
+    }
+    return '';
+  }
+
+  final items = snapshot['interest_items'];
+  final source = items is List && items.isNotEmpty
+      ? items
+      : snapshot['interests'] is List
+      ? snapshot['interests'] as List
+      : const [];
+  return [
+    for (final item in source)
+      if (line(item).isNotEmpty) line(item),
+  ];
+}
+
+/// Compatibility folding for full-width ASCII and the ideographic space,
+/// standing in for NFKC (no Unicode normalizer ships with the app), then
+/// whitespace collapsing, trimming and lower-casing.
+String profileEntryKey(String text) => String.fromCharCodes(
+  text.runes.map(
+    (c) => c >= 0xff01 && c <= 0xff5e
+        ? c - 0xfee0
+        : c == 0x3000
+        ? 0x20
+        : c,
+  ),
+).replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
+
+/// Runtime display-contract `profileEntryIds`: `prefix_` plus the first 12
+/// hex digits of sha256 over the normalized key; repeats get `-2`, `-3`.
+List<String> profileEntryIds(String prefix, List<String> keys) {
+  final seen = <String, int>{};
+  return [
+    for (final key in keys)
+      (() {
+        final base =
+            '${prefix}_${sha256.convert(utf8.encode(profileEntryKey(key))).toString().substring(0, 12)}';
+        final count = (seen[base] ?? 0) + 1;
+        seen[base] = count;
+        return count == 1 ? base : '$base-$count';
+      })(),
+  ];
 }
 
 Never _fail(String path) =>
@@ -199,15 +315,30 @@ String _text(
 }
 
 final _isoInstant = RegExp(
-  r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$',
+  r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):(\d{2}))$',
 );
 
-String _instant(Object? value, String path) =>
-    value is String &&
-        _isoInstant.hasMatch(value) &&
-        DateTime.tryParse(value) != null
-    ? value
-    : _fail(path);
+/// An ISO instant with an offset whose fields name a real moment.
+/// DateTime.tryParse would roll 2026-02-30 over to 2 March; reject it.
+String _instant(Object? value, String path) {
+  final match = value is String ? _isoInstant.firstMatch(value) : null;
+  if (match == null) _fail(path);
+  int field(int index) => int.parse(match[index] ?? '0');
+  final year = field(1), month = field(2), day = field(3);
+  final calendar = DateTime.utc(year, month, day);
+  if (calendar.year != year ||
+      calendar.month != month ||
+      calendar.day != day ||
+      field(4) > 23 ||
+      field(5) > 59 ||
+      field(6) > 59 ||
+      field(7) > 23 ||
+      field(8) > 59 ||
+      DateTime.tryParse(value as String) == null) {
+    _fail(path);
+  }
+  return value;
+}
 
 const _timeDates = [
   'anchor_date',

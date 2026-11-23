@@ -90,53 +90,74 @@ void main() {
       );
     }
   });
-  final cases = <String, ({Object? value, String field, String path})>{
-    'fact_ref_type': (value: 7, field: 'ref', path: 'ref'),
-    'fact_ref_not_cited': (
-      value: 'private-ref-marker',
-      field: 'ref',
-      path: 'ref',
-    ),
-    'fact_quote_type': (value: 7, field: 'quote', path: 'quote'),
-    'fact_quote_empty': (value: '  ', field: 'quote', path: 'quote'),
-    'fact_quote_too_long': (value: '甲' * 601, field: 'quote', path: 'quote'),
-    'fact_quote_not_exact': (
-      value: 'private-model-marker',
-      field: 'quote',
-      path: 'quote',
-    ),
-  };
-  for (final entry in cases.entries) {
-    test('writer distinguishes ${entry.key} with exact field path', () {
+  // A fact whose ref is not real evidence of this input is dropped; a card
+  // left without facts is rejected at the first fact's ref.
+  for (final entry in {
+    'fact_ref_type': 7,
+    'fact_ref_not_cited': 'private-ref-marker',
+  }.entries) {
+    test('writer drops a fact with ${entry.key}; no fact left rejects', () {
       final value = output();
-      value['timeline'][0]['brief']['facts'][0][entry.value.field] =
-          entry.value.value;
+      value['timeline'][0]['brief']['facts'][0]['ref'] = entry.value;
       detail(
         () => ProfileWriter.encodeEntries(value, records(), requireBrief: true),
-        entry.key,
-        'timeline[0].brief.facts[0].${entry.value.path}',
+        'fact_source_missing',
+        'timeline[0].brief.facts[0].ref',
       );
+      final kept = output();
+      (kept['timeline'][0]['brief']['facts'] as List).add({
+        'text': '另一条事实',
+        'ref': entry.value,
+      });
+      final entries = jsonDecode(
+        ProfileWriter.encodeEntries(kept, records(), requireBrief: true),
+      );
+      expect(entries[0]['brief']['facts'], [
+        {'text': '本人完成接口验收', 'ref': 'e0', 'quote': '本人完成接口验收'},
+      ]);
     });
   }
-  test('sensitive exact quote remains rejected without echoing it', () {
+  // A quote that is not usable verbatim text is removed; fact and card stay.
+  for (final entry in {
+    'type': 7,
+    'empty': '  ',
+    'too_long': '甲' * 601,
+    'not_exact': 'private-model-marker',
+  }.entries) {
+    test('writer drops a ${entry.key} quote and keeps the fact', () {
+      final value = output();
+      value['timeline'][0]['brief']['facts'][0]['quote'] = entry.value;
+      final encoded = ProfileWriter.encodeEntries(
+        value,
+        records(),
+        requireBrief: true,
+      );
+      expect(encoded, isNot(contains('private-model-marker')));
+      expect(jsonDecode(encoded)[0]['brief']['facts'], [
+        {'text': '本人完成接口验收', 'ref': 'e0'},
+      ]);
+    });
+  }
+  test('sensitive exact quote is dropped without echoing it', () {
     final value = output(), originals = records();
     const token = 'sk-abcdefghijklmnopqrstuvwxyz1234567890';
     originals[0]['text'] = token;
     value['timeline'][0]['brief']['facts'][0]['quote'] = token;
-    detail(
-      () => ProfileWriter.encodeEntries(value, originals, requireBrief: true),
-      'fact_quote_sensitive',
-      'timeline[0].brief.facts[0].quote',
+    final encoded = ProfileWriter.encodeEntries(
+      value,
+      originals,
+      requireBrief: true,
     );
+    expect(encoded, isNot(contains(token)));
   });
   for (final entry in {
-    'fact_source_missing': null,
-    'fact_source_text_type': {'text': 7},
+    'missing': null,
+    'text_type': {'text': 7},
   }.entries) {
-    test('brief distinguishes ${entry.key}', () {
+    test('brief rejects a fact whose source is ${entry.key}', () {
       detail(
         () => normalizeTimelineBrief(brief(), ['e0'], {'e0': entry.value}),
-        entry.key,
+        'fact_source_missing',
         'brief.facts[0].ref',
       );
     });
@@ -216,7 +237,7 @@ void main() {
       'category': '',
     });
   });
-  for (final reason in ['fact_quote_not_exact', 'internal_alias']) {
+  for (final reason in ['internal_alias']) {
     test('pipeline repair and diagnostics retain safe $reason path', () async {
       var compose = 0;
       final pipeline = TimelinePipeline(

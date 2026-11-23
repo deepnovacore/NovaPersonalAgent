@@ -313,6 +313,8 @@ const _zh = <String, String>{
   'Drafted by Nova from your recent work. Edit any time.': '我照你最近的工作写的，随时可以改。',
   'Nova will draft one after reading your sources, or write your own.':
       '看完你的资料我会先写一版，你也可以自己写一段。',
+  'Drafted by Nova from your recent work.': '我照你最近的工作写的。',
+  'Nova will draft one after reading your sources.': '看完你的资料我会先写一版。',
   'Write': '写一段',
   'Edit': '编辑',
   'Tell Nova about yourself': '向 Nova 介绍一下你自己',

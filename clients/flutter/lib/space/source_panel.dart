@@ -133,65 +133,6 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
     text.dispose();
   }
 
-  Future<void> correction() async {
-    final text = TextEditingController();
-    var key = 'about';
-    final save = await showSpaceDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(t('向 Host 纠正个人资料', 'Correct your profile on the host')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: key,
-              items: [
-                DropdownMenuItem(
-                  value: 'about',
-                  child: Text(t('个人情况', 'About you')),
-                ),
-                DropdownMenuItem(value: 'work', child: Text(t('工作', 'Work'))),
-                DropdownMenuItem(
-                  value: 'interests',
-                  child: Text(t('兴趣', 'Interests')),
-                ),
-              ],
-              onChanged: (v) => key = v!,
-            ),
-            TextField(
-              controller: text,
-              minLines: 3,
-              maxLines: 5,
-              maxLength: 2600,
-              decoration: InputDecoration(
-                labelText: t('正确内容', 'Correct content'),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('发送纠正', 'Send correction')),
-          ),
-        ],
-      ),
-    );
-    if (save == true && text.text.trim().isNotEmpty) {
-      await widget.state.enqueue('source.input', {
-        'kind': 'correction',
-        'key': key,
-        'value': text.text.trim(),
-      });
-      unawaited(widget.onSync());
-    }
-    text.dispose();
-  }
-
   Future<void> remove(Map<String, dynamic> source, bool delete) async {
     final ok = await showSpaceDialog<bool>(
       context: context,
@@ -247,12 +188,6 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
             leading: const NovaIconTile(CupertinoIcons.doc_text),
             trailing: const CupertinoListTileChevron(),
             onTap: collect,
-          ),
-          NovaTile(
-            title: t('纠正个人资料', 'Correct profile'),
-            leading: const NovaIconTile(CupertinoIcons.person_crop_circle),
-            trailing: const CupertinoListTileChevron(),
-            onTap: correction,
           ),
         ],
       ),
