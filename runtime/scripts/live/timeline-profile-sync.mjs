@@ -4,7 +4,7 @@
  * ends up exactly as a desktop sync would leave it: same normalization, consent records and memory_evidence rows.
  *
  *   node runtime/scripts/live/timeline-profile-sync.mjs --data-root <copy> [--days 30] [--only feishu|mail]
- *     [--dist <isolated runtime/dist>] [--grant-processing] [--lark-cli <path>] [--mail-resources <dir>] [--report <file>]
+ *     [--dist <isolated runtime/dist>] [--grant-processing [--consent-only]] [--lark-cli <path>] [--mail-resources <dir>] [--report <file>]
  *
  * Scope is never widened: Feishu reads only the chats the copy's ledger already holds for one account, and Mail only
  * the mailboxes and window of the copy's existing macOS Mail connection. Feishu runs read-only lark-cli commands
@@ -27,7 +27,7 @@ import {fail, checkedOut, checkedDataRoot, feishuStatePath, assertReadOnlyFeishu
 
 const {values} = parseArgs({options: {
   'data-root': {type: 'string'}, days: {type: 'string', default: '30'}, only: {type: 'string'}, dist: {type: 'string'},
-  'grant-processing': {type: 'boolean', default: false}, 'lark-cli': {type: 'string'}, 'mail-resources': {type: 'string'},
+  'grant-processing': {type: 'boolean', default: false}, 'consent-only': {type: 'boolean', default: false}, 'lark-cli': {type: 'string'}, 'mail-resources': {type: 'string'},
   report: {type: 'string'}, ledger: {type: 'string', default: 'workspace-graph.sqlite'}, 'test-connectors': {type: 'string'},
 }})
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -202,7 +202,8 @@ async function feishu() {
     const pending = () => { const state = JSON.parse(readFileSync(statePath, 'utf8')); return state.selected.filter(chat => state.cursors[chat]?.end || state.backfills?.[chat]).length }
     // A failing chat does not stop the others (the product retries it on its next tick); stop after three rounds without progress.
     const failures = {}; let stalls = 0
-    for (let round = 0; round < 400; round++) {
+    // --consent-only: re-grant an already synced copy (e.g. after the extraction provider changed) without reading messages.
+    for (let round = 0; round < (values['consent-only'] ? 0 : 400); round++) {
       const waiting = pending(), delivered = result.delivered + result.deleted
       result.sync_rounds++
       try { await connector.sync() } catch (error) { if (!/后续页/u.test(error?.message ?? '')) { const reason = safeReason(error); failures[reason] = (failures[reason] ?? 0) + 1 } }
@@ -245,6 +246,11 @@ async function mail() {
   let permission
   try { permission = (await client.request({command: 'status'})).status } catch (error) { return {...result, status: 'blocked', failure: 'mail_status_' + safeReason(error)} }
   result.permission = permission
+  // Only request_access raises the macOS Automation prompt; a status query never does.
+  if (permission === 'not_determined') {
+    try { permission = (await client.request({command: 'request_access'}, AbortSignal.timeout(120000))).status ?? permission } catch (error) { result.request_access = safeReason(error) }
+    try { permission = (await client.request({command: 'status'})).status } catch { /* keep the last known status */ }
+  }
   if (permission !== 'granted') return {...result, status: 'blocked', failure: 'mail_permission_' + permission,
     user_step: permission === 'mail_not_running' ? 'open Mail.app, then rerun with --only mail'
       : 'allow this terminal app to control Mail: run the same command with --only mail from a terminal and accept the macOS Automation prompt (System Settings > Privacy & Security > Automation), or grant it there, then rerun'}
@@ -258,12 +264,22 @@ async function mail() {
     await connector.open()
     if ((await get()).state !== 'connected') { await connector.command('connector.resume', {id}); result.resumed_in_copy = true }
     if (values['grant-processing']) { await connector.command('connector.consent', {id, processingConsent: true}); result.consent_applied = true }
+    // A stale connection (continuation older than a day) is reset first and keeps its last sync_status untouched, so
+    // only an error recorded by this round's own attempt counts; the next round then runs the fresh window.
+    // A slow Mail page (reader timeout) is retried from the saved cursor like the product's next tick, at most 3 times in a row.
+    let completedRounds = 0, retries = 0
     for (let round = 0; round < 500; round++) {
+      const attempt = Date.now()
       await connector.syncOnce(id)
       const current = await get()
-      if (current.sync_status?.error) throw Object.assign(Error(current.sync_status.error), {code: current.sync_status.error})
-      if (current.continuation === null && round > 0) break
+      const fresh = (current.sync_status?.attempt_at ?? 0) >= attempt, error = fresh ? current.sync_status?.error : null
+      if (error && ['timeout', 'snapshot_expired'].includes(error) && retries < 3) { retries++; result.retried = (result.retried ?? 0) + 1; continue }
+      if (error) throw Object.assign(Error(error), {code: error})
+      retries = 0
+      if (fresh) completedRounds++
+      if (current.continuation === null && completedRounds > 0) break
     }
+    result.rounds = completedRounds
     result.status = 'completed'
   } catch (error) { result.status = 'failed'; result.failure = safeReason(error) } finally { await connector.close().catch(() => undefined) }
   result.observed = dateRange(observed); result.elapsed_ms = Date.now() - t

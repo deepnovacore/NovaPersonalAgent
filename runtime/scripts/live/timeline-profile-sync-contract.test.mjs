@@ -60,6 +60,9 @@ test('sync pulls the selected chat through the product connector, dedupes, recor
     const second = sync(['--only', 'feishu']); assert.equal(second.status, 0, second.stderr)
     const again = JSON.parse(second.stdout).feishu
     assert.equal(again.state, 'resumed'); assert.equal(again.evidence.new, 0); assert.equal(again.evidence.total_after, 2)
+    const consentOnly = sync(['--only', 'feishu', '--grant-processing', '--consent-only']); assert.equal(consentOnly.status, 0, consentOnly.stderr)
+    const regranted = JSON.parse(consentOnly.stdout).feishu
+    assert.equal(regranted.sync_rounds, 0); assert.equal(regranted.delivered, 0); assert.equal(regranted.consent_after, 'granted')
     const kinds = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)).map(args => assertReadOnlyFeishu(args))
     assert.ok(kinds.includes('messages_list'))
 
