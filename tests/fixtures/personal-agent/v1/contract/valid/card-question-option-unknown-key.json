@@ -1,0 +1,40 @@
+{
+  "kind": "insight",
+  "category": "",
+  "status_label": "",
+  "title": "A recurring topic in recent notes",
+  "facts": [
+    {
+      "text": "The same topic came up in three separate notes."
+    }
+  ],
+  "why_now": "It appeared again today.",
+  "next_steps": [],
+  "uncertainty": "",
+  "time": {
+    "kind": "synthesis",
+    "anchor_date": "2026-03-10",
+    "anchor_basis": "reported",
+    "occurred_on": null,
+    "started_on": null,
+    "due_on": null,
+    "scheduled_on": null,
+    "last_reported_on": "2026-03-10",
+    "evidence_from": "2026-03-09",
+    "evidence_to": "2026-03-10",
+    "as_of": "2026-03-11"
+  },
+  "observed_at": "2026-03-10T01:00:00Z",
+  "question": {
+    "text": "Which one should come first?",
+    "options": [
+      {
+        "label": "First",
+        "hint": "unknown key"
+      },
+      {
+        "label": "Second"
+      }
+    ]
+  }
+}

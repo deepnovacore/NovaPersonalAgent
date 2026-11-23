@@ -51,5 +51,15 @@ test('timeline replies accept the optional question and closing without requirin
  const card={kind:'insight',status_label:'',category:'Sample',title:'T',why_now:'W',facts:[{text:'F',quote:'q',ref:'e0'}],uncertainty:'',actions:[],refs:['e0']}
  assert.ok(timelineReplySchema.safeParse({cards:[card]}).success)
  assert.ok(timelineReplySchema.safeParse({cards:[{...card,question:{text:'Q?',options:[{label:'A'},{label:'B'}]},closing:'Done.'}]}).success)
- assert.equal(timelineReplySchema.safeParse({cards:[{...card,question:{text:'Q?',options:[{label:'A'}]}}]}).success,false)
+ const malformed=timelineReplySchema.safeParse({cards:[{...card,question:{text:'Q?',options:[{label:'A'}]},closing:'x'.repeat(61)}]})
+ assert.ok(malformed.success,'a malformed companion field never rejects its card');assert.equal(malformed.data.cards[0]!.question,undefined);assert.equal(malformed.data.cards[0]!.closing,undefined)
+})
+test('the contract strips unknown keys, rejects blank ids and nonexistent dates',()=>{
+ const card=read('valid/card-mobile-minimal.json') as Record<string,unknown>
+ const parsed=timelineCardContract.parse({...card,future_field:1})
+ assert.equal('future_field' in parsed,false)
+ assert.equal(timelineCardContract.safeParse({...card,observed_at:'2026-02-30T01:00:00Z'}).success,false)
+ const profile=read('valid/profile-full.json') as {work:{id:string}[]}
+ assert.equal(profileContract.safeParse({...profile,work:[{...profile.work[0],id:' \t '}]}).success,false)
+ assert.equal(profileContract.parse({...profile,work:[{...profile.work[0],id:' w_1 '}]}).work[0]!.id,'w_1')
 })

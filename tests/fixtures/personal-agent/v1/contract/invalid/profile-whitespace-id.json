@@ -1,0 +1,37 @@
+{
+  "about": "You coordinate a small sample project and keep its notes in order.",
+  "work": [
+    {
+      "id": "   ",
+      "title": "Sample report",
+      "text": "Collecting comments on the sample report draft.",
+      "added_at": "2026-03-02T08:00:00Z"
+    }
+  ],
+  "interests": [
+    {
+      "id": "i_sample01",
+      "label": "Note taking",
+      "detail": "Keeps structured notes for each meeting.",
+      "added_at": "2026-03-04T10:15:00+08:00"
+    },
+    {
+      "id": "i_sample02",
+      "label": "Planning",
+      "detail": "",
+      "added_at": "2026-03-09T12:00:00Z"
+    }
+  ],
+  "keywords": [
+    {
+      "id": "k_sample01",
+      "text": "Reports",
+      "added_at": "2026-03-02T08:00:00Z"
+    },
+    {
+      "id": "k_sample02",
+      "text": "B2B",
+      "added_at": "2026-03-09T12:00:00Z"
+    }
+  ]
+}
