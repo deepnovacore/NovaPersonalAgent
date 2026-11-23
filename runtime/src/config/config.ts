@@ -23,6 +23,7 @@ import {
 import { z } from 'zod'
 import { stripLikePython } from '../text/python-text.js'
 import {supportsVision} from '../model/vision-capability.js'
+import { volcengineTtsResourceForVoice } from './volcengine-tts-resource.js'
 
 export {
   DASHSCOPE_COMPATIBLE_BASE_URL,
@@ -1202,7 +1203,8 @@ export function requireVolcengineRealtime(settings: Settings): VolcengineRealtim
     asrChunkMs: settings.doubao_asr_chunk_ms,
     ttsEndpoint: secureEndpoint(settings.doubao_tts_endpoint, 'wss',
       'DOUBAO_TTS_ENDPOINT'),
-    ttsResourceId: requiredSetting(settings.doubao_tts_resource_id,
+    ttsResourceId: requiredSetting(
+      volcengineTtsResourceForVoice(settings.doubao_tts_resource_id, settings.doubao_tts_voice),
       'DOUBAO_TTS_RESOURCE_ID'),
     ttsVoice: requiredSetting(settings.doubao_tts_voice,
       'DOUBAO_TTS_VOICE'),
