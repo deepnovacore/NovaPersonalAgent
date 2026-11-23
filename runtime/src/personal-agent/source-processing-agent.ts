@@ -16,8 +16,9 @@ import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import type {ScheduleRun} from './scheduled-tasks.js'
 import type {TaskRecord} from './tasks.js'
 import type {TaskDecision} from './task-loop.js'
-import type {ProfileInput,ProfileDraft,ProfileObservation,ProfileContinuity} from './profile-warmup.js'
+import type {ProfileInput,ProfileDraft,ProfileObservation,ProfileCandidates} from './profile-warmup.js'
 import type {ProfileHistoryItem} from '../memory-substrate/source-processing.js'
+import {visibleProfile} from './profile-entries.js'
 
 const batchResult=z.object({batch:z.custom<ProcessingBatch>(),valid:z.boolean(),observed:z.boolean().optional(),published:z.boolean().optional()})
 const originalSchema=z.object({items:z.array(processingRefSchema.and(z.object({source_key:z.string(),text:z.string(),version:z.string(),source_kind:z.string(),observed_at:z.string(),locator:z.string(),source_metadata:z.record(z.string(),z.unknown()).nullable()})))})
@@ -42,7 +43,8 @@ export class SourceProcessingAgent{
   const revision=++this.#revision
   try{const snapshot=await this.operation({action:'products',presentation:true,...(typeof account==='string'?{account_scope:account}: {})}) as UnderstandingSnapshot&{history?:ProfileHistoryItem[];refresh_pending?:boolean};const current=this.#account();if(revision!==this.#revision||current!==account)return
    const {history,refresh_pending,...products}=snapshot
-   this.#products=products;this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false
+   // Between compactions the stored profile may exceed the caps; presentation shows the newest entries of each kind.
+   this.#products={...products,draft:products.draft?visibleProfile(products.draft):products.draft,...(products.last_success?{last_success:{...products.last_success,draft:visibleProfile(products.last_success.draft)}}:{})};this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false
    if(products.news_cleanup_pending)try{await this.host.news.clearSeededInterests();await this.operation({action:'confirm_cleanup'});this.#products.news_cleanup_pending=false}catch{/* Durable marker survives a failed write; retry on the next wake. */}}
   catch{const current=this.#account();if(revision!==this.#revision)return;const sameAccount=(typeof current==='string'?current:undefined)===this.#presentationAccount,retained=sameAccount?this.#products.last_success:null;this.#products={...emptyUnderstanding(),last_success:retained??null};this.#history=sameAccount?this.#history:[];this.#refreshPending=false;this.#error=true}
  }
@@ -173,37 +175,42 @@ export class SourceProcessingAgent{
    const previousProducts=await this.operation({action:'products',include_dismissed:true}) as UnderstandingSnapshot
    const products=!batch?.profile_only&&memory?.sourceProcessingProducts?await memory.sourceProcessingProducts(entries,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:this.host.snapshot().settings.timezone??'UTC',todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall):undefined
    let profileEntries=entries,observations:ProfileObservation[]|undefined,profileContextKey:string|undefined,profileRefs=processingRefs,deferProfile=false,unchangedProfile=false
+   // Append between compactions: the observe call proposes new entries and the host appends them. A compaction runs on the
+   // first generation, a rebuild, a manual refresh, an oversized kind, or once per new local day after appends.
+   let candidates:ProfileCandidates|undefined,compaction:string|null=null,stats:Record<string,number>={}
+   const localDay=new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})
    if(memory?.sourceProcessingObserve){
     if(!batch?.profile_only){
-    const observed=await memory.sourceProcessingObserve(entries,signal,authorizeWithProjects,modelCall)
-    const indexed:ProcessingObservation[]=observed.map(item=>({...item,refs:[...new Map(item.refs.flatMap(ref=>processingRefs.filter(original=>original.evidence_id===ref.entry_id)).map(ref=>[canonicalJson(ref),ref])).values()]}))
+    const observed=await memory.sourceProcessingObserve(entries,signal,authorizeWithProjects,modelCall,previous.draft)
+    const indexed:ProcessingObservation[]=observed.observations.map(item=>({...item,refs:[...new Map(item.refs.flatMap(ref=>processingRefs.filter(original=>original.evidence_id===ref.entry_id)).map(ref=>[canonicalJson(ref),ref])).values()]}))
+    candidates=observed.candidates;stats={...observed.stats}
     await authorizeWithProjects()
     await this.operation({action:'observe',...owner,refs:processingRefs,observations:indexed})
     }
-    const context=await this.operation({action:'profile_context',...owner}) as z.infer<typeof originalSchema>&{observations:ProcessingObservation[];refs:typeof processingRefs;key:string;ready:boolean;unchanged:boolean}
-    const grouped=new Map<string,ProfileInput>();for(const entry of inputs(context.items)){const existing=grouped.get(entry.id);grouped.set(entry.id,existing?{...existing,content:existing.content+'\n\n'+entry.content}:entry)}
-    profileEntries=[...grouped.values()];profileRefs=[...new Map([...processingRefs,...context.refs].map(ref=>[canonicalJson(ref),ref])).values()];profileContextKey=context.key;deferProfile=!context.ready;unchangedProfile=context.unchanged
-    // Rehydrate current original slices; cached observations are never used as factual text.
-    observations=context.observations.map(item=>({...item,refs:item.refs.map(ref=>({entry_id:ref.evidence_id,version:context.items.find(original=>original.evidence_id===ref.evidence_id)!.version}))}))
+    const context=await this.operation({action:'profile_context',...owner,local_day:localDay}) as z.infer<typeof originalSchema>&{observations:ProcessingObservation[];refs:typeof processingRefs;key:string;ready:boolean;unchanged:boolean;compaction:string|null}
+    compaction=context.compaction??null
+    if(compaction){
+     const grouped=new Map<string,ProfileInput>();for(const entry of inputs(context.items)){const existing=grouped.get(entry.id);grouped.set(entry.id,existing?{...existing,content:existing.content+'\n\n'+entry.content}:entry)}
+     profileEntries=[...grouped.values()];profileRefs=[...new Map([...processingRefs,...context.refs].map(ref=>[canonicalJson(ref),ref])).values()];profileContextKey=context.key;deferProfile=!context.ready;unchangedProfile=context.unchanged
+     // Rehydrate current original slices; cached observations are never used as factual text.
+     observations=context.observations.map(item=>({...item,refs:item.refs.map(ref=>({entry_id:ref.evidence_id,version:context.items.find(original=>original.evidence_id===ref.evidence_id)!.version}))}))
+    }
    }
-   // Read-only continuity: the current card's prose (already pruned to live evidence) shapes voice only, never facts.
-   // Archived prose is a fallback only when every cited source is still available, so a deleted version cannot be resurrected.
-   // Continuity stays off unless the previous prose looks healthy (several paragraphs and interests), so a thin paraphrase-style version cannot lock itself in.
-   const healthy=(prior:ProfileDraft)=>prior.interests.length>0&&(prior.about?.text.split(/\n{2,}/u).filter(part=>part.trim()).length??0)>=2
-   const continuityOf=(prior:ProfileDraft|null,generatedAt:string|null):ProfileContinuity|undefined=>prior&&healthy(prior)?{generated_at:generatedAt,about:prior.about?.text??null,work:prior.work.map(item=>({title:item.title,text:item.text})),interests:prior.interests.map(item=>item.text)}:undefined
-   let continuity=continuityOf(previous.draft,previousProducts.generated_at)
-   if(!continuity&&!deferProfile&&!unchangedProfile)try{
-    const account=this.#account(),history=await this.operation({action:'profile.history',limit:3,...(typeof account==='string'?{account_scope:account}: {})}) as {items:ProfileHistoryItem[]}
-    const archived=history.items.find(item=>item.unavailable_sources===0)
-    continuity=archived?continuityOf(archived.draft,archived.generated_at):undefined
-   }catch{/* An unreadable archive only removes continuity; generation continues from current evidence. */}
-   // Reuse still commits product/revision updates; publish deduplicates archived prose by draft hash.
-   const draft=deferProfile||unchangedProfile?(previous.draft??{about:null,work:[],interests:[]}):await generate(profileEntries,signal,authorizeWithProjects,modelCall,observations,continuity)
+   const append=!!memory?.sourceProcessingObserve&&!compaction
+   const empty:ProfileDraft={about:null,work:[],interests:[]}
+   let draft:ProfileDraft
+   if(append)draft={...empty,work:candidates?.work??[],interests:candidates?.interests??[],...(candidates?.keywords.length?{keywords:candidates.keywords}:{})}
+   else if(deferProfile||unchangedProfile)draft=previous.draft??empty
+   else{
+    // One compaction over the stored profile; an empty result never replaces an existing profile (the host keeps it).
+    const {stats:compacted,...result}=await generate(profileEntries,signal,authorizeWithProjects,modelCall,observations,previous.draft)
+    draft=result as ProfileDraft;stats={...stats,...compacted}
+   }
 
    await authorizeWithProjects()
    this.host.scheduledAuthority.assert(grant,grant.fence)
    if(!await this.validate(grant))throw Error('processing_context_unavailable')
-   const result=await this.operation({action:'publish',...owner,expected_revision:previous.revision,draft,refs:profileRefs,product_refs:processingRefs,...(profileContextKey?{profile_context_key:profileContextKey,...(deferProfile?{defer_profile:true}:{})}:{}),...(products?{products}:{})});await this.reload();this.host.understandingProductsChanged();return result
+   const result=await this.operation({action:'publish',...owner,expected_revision:previous.revision,draft,refs:profileRefs,product_refs:processingRefs,local_day:localDay,...(append?{profile_mode:'append' as const}:{}),...(Object.keys(stats).length?{profile_stats:stats}:{}),...(profileContextKey?{profile_context_key:profileContextKey,...(deferProfile?{defer_profile:true}:{})}:{}),...(products?{products}:{})});await this.reload();this.host.understandingProductsChanged();return result
    })
   }
   const current=batchResult.parse(await this.operation({action:'batch',batch_id:owner.batch_id}))

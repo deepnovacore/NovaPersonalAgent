@@ -161,12 +161,11 @@ function historicalEmptyProfile(db:DatabaseSync,backup:string|undefined,profile=
  return {id,evidenceId,fingerprint,input:{request_id:'historical',entry_prefix:prefix,selection:{kind:'entry',id,expected_revision:1}}}
 }
 
-test('historical empty default Profile does not require a missing backup, including after an explicit edit',async()=>{
- for(const edited of [false,true]){
+test('historical empty default Profile does not require a missing backup',async()=>{
+ {
   const root=await mkdtemp(join(tmpdir(),'nova-purge-old-empty-')),path=join(root,'ledger.sqlite'),db=new DatabaseSync(path)
   try{
    const fixture=historicalEmptyProfile(db,join(root,'life.json'))
-   if(edited){memoryOperation(db,'life_load',{namespace:prefix+'life:'});memoryOperation(db,'life_mutate',{namespace:prefix+'life:',expectedRevision:0,requestId:'edit',input:{op:'profile',expected_version:0,about:'LATER PRIVATE PROFILE'}});fixture.input.selection.expected_revision=2}
    enableMemoryFiles(db,path+'.memory')
    assert.equal(purgeEntry(db,path,fixture.input).status,'complete')
    assert.deepEqual(memoryOperation(db,'list',{}),[])
@@ -195,17 +194,16 @@ test('old incomplete empty-Profile purge retries from stripped mappings and supp
 })
 
 test('empty migration exemption fails closed for actual backups, unsafe paths and nonempty historical Profiles',async()=>{
- for(const variant of ['present','invalid-json','symlink','missing-parent','no-path','versioned-blank','nonempty-cleared','missing-proof','voicemem-mapping']){
+ for(const variant of ['present','invalid-json','symlink','missing-parent','no-path','versioned-blank','nonempty','missing-proof','voicemem-mapping']){
   const root=await mkdtemp(join(tmpdir(),'nova-purge-proof-boundary-')),path=join(root,'ledger.sqlite'),backup=join(root,'life.json'),external=join(root,'external.json'),db=new DatabaseSync(path)
   try{
-   const profile=variant==='versioned-blank'?{about:'',version:1}:variant==='nonempty-cleared'?{about:'ACTUAL OLD PRIVATE TEXT',version:1}:{about:'',version:0}
+   const profile=variant==='versioned-blank'?{about:'',version:1}:variant==='nonempty'?{about:'ACTUAL OLD PRIVATE TEXT',version:1}:{about:'',version:0}
    const fixture=historicalEmptyProfile(db,variant==='no-path'?undefined:variant==='missing-parent'?join(root,'absent','life.json'):backup,profile)
    if(variant==='present')await writeFile(backup,JSON.stringify(legacyLife()))
    if(variant==='invalid-json')await writeFile(backup,'not JSON')
    if(variant==='symlink'){await writeFile(external,JSON.stringify(legacyLife()));await symlink(external,backup)}
    if(variant==='missing-proof')db.prepare("UPDATE memory_evidence SET payload_json=json_set(payload_json,'$.hash','unproved') WHERE id=?").run(fixture.evidenceId)
    if(variant==='voicemem-mapping')db.exec("UPDATE memory_revisions SET payload_json=json_set(payload_json,'$.content.legacy_id','old-voice')")
-   if(variant==='nonempty-cleared'){memoryOperation(db,'life_load',{namespace:prefix+'life:'});memoryOperation(db,'life_mutate',{namespace:prefix+'life:',expectedRevision:0,requestId:'clear',input:{op:'profile',expected_version:1,about:''}});fixture.input.selection.expected_revision=2}
    enableMemoryFiles(db,path+'.memory')
    const result=purgeEntry(db,path,fixture.input)
    assert.equal(result.status,variant==='present'?'complete':'incomplete',variant)

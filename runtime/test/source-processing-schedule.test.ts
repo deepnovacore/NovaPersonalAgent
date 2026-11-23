@@ -185,7 +185,7 @@ test('compose deduplicates restored references across slices of one long documen
   const schedule=await host.schedules.ensureSourceProcessing('test'),run=await host.schedules.claimSourceProcessing(schedule.id,batch.id,batch.provider),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
   await host.schedules.bindTask(run.run_id,task.id);await op({action:'bind',batch_id:batch.id,task_id:task.id,run_id:run.run_id})
   memory={sourceProcessing:op,sourceProcessingConsumer:()=>provider,
-   sourceProcessingObserve:()=>Promise.resolve([{kind:'work',text:'Long-term project research',refs:Array.from({length:3},()=>({entry_id:id,version:'v1'}))}]),
+   sourceProcessingObserve:()=>Promise.resolve({observations:[{kind:'work',text:'Long-term project research',refs:Array.from({length:3},()=>({entry_id:id,version:'v1'}))}],candidates:{work:[],interests:[],keywords:[]},stats:{candidates:0,dedup_dropped:0}}),
    sourceProcessingProfile:()=>Promise.resolve({about:{text:'Long-term project research',refs:[{entry_id:id,version:'v1'}]},work:[],interests:[]})} as unknown as PersonalMemoryResource
   const grant=host.scheduledAuthority.issue(host.schedules.getRun(run.run_id),task,new AbortController().signal,provider)
   await host.sourceProcessingAgent.call(grant,'read',{action:'read'})
@@ -243,7 +243,7 @@ test('saved observations cannot finish a batch whose Profile publication failed'
   memoryOperation(db,'source_grant',{source_id:prefix+'s',expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null,conversation_providers:[]}})
   const batch=await op({action:'claim'}) as ProcessingBatch,schedule=await host.schedules.ensureSourceProcessing('test'),run=await host.schedules.claimSourceProcessing(schedule.id,batch.id,batch.provider),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
   await host.schedules.bindTask(run.run_id,task.id);await op({action:'bind',batch_id:batch.id,task_id:task.id,run_id:run.run_id})
-  memory={sourceProcessing:op,sourceProcessingConsumer:()=>provider,sourceProcessingObserve:()=>Promise.resolve([{kind:'work',text:'Develops Orchard',refs:[{entry_id:id,version:'v1'}]}]),sourceProcessingProfile:()=>{throw new DOMException('Model timed out','TimeoutError')}} as unknown as PersonalMemoryResource
+  memory={sourceProcessing:op,sourceProcessingConsumer:()=>provider,sourceProcessingObserve:()=>Promise.resolve({observations:[{kind:'work',text:'Develops Orchard',refs:[{entry_id:id,version:'v1'}]}],candidates:{work:[],interests:[],keywords:[]},stats:{candidates:0,dedup_dropped:0}}),sourceProcessingProfile:()=>{throw new DOMException('Model timed out','TimeoutError')}} as unknown as PersonalMemoryResource
   const grant=host.scheduledAuthority.issue(host.schedules.getRun(run.run_id),task,new AbortController().signal,provider)
   await host.sourceProcessingAgent.call(grant,'read',{action:'read'})
   await assert.rejects(host.sourceProcessingAgent.call(grant,'compose',{action:'compose',refs:batch.items}),/timed out/)

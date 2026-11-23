@@ -7,11 +7,11 @@ import {ReadingCopies,renderReadingCopies,type ReadingSnapshot} from '../src/per
 
 const fixture=():ReadingSnapshot=>({scope:'local:a',life:{profile:{about:'',version:0},todos:[],goals:[],ideas:[]},timeline:{cards:[],updated_at:null},profile:{status:'ready',draft:{about:{text:'低质量文件版',refs:[]},work:[],interests:[]},last_success:{generated_at:'2026-10-15T11:24:55.741Z',draft:{about:{text:'飞书讨论：交互闭环',refs:[{entry_id:'im:1',version:'1'}]},work:[],interests:[]},sources:[{id:'im:1',label:'讨论消息',url:'https://example.com/thread?a=1&b=2'}]},sources:[]}})
 
-test('profile uses published discussion, respects manual clearing and does not invent generation dates',()=>{
+test('profile uses published discussion, ignores the legacy hand-written field and does not invent generation dates',()=>{
  const value=fixture();let docs=renderReadingCopies(value)
  assert.match(docs['profile.md']!,/飞书讨论/);assert.ok(!docs['profile.md']!.includes('低质量文件版'));assert.match(docs['profile.md']!,/2026-10-15T11:24:55.741Z/);assert.match(docs['profile.md']!,/https:\/\/example.com/)
- value.life.profile={about:'用户自己写的',version:1};docs=renderReadingCopies(value);assert.match(docs['profile.md']!,/用户自己写的/);assert.ok(!docs['profile.md']!.includes('飞书讨论'))
- value.life.profile.about='';assert.ok(!renderReadingCopies(value)['profile.md']!.includes('飞书讨论'))
+ value.life.profile={about:'用户自己写的',version:1};docs=renderReadingCopies(value);assert.ok(!docs['profile.md']!.includes('用户自己写的'));assert.match(docs['profile.md']!,/飞书讨论/)
+ value.life.profile.about='';assert.match(renderReadingCopies(value)['profile.md']!,/飞书讨论/)
  value.life.profile.version=0;value.profile.last_success!.generated_at=null;assert.match(renderReadingCopies(value)['profile.md']!,/生成时间未记录/)
  value.profile.last_success=null;value.profile.draft=null;value.profile.status='failed';assert.equal(renderReadingCopies(value)['profile.md'],null)
 })
@@ -25,7 +25,7 @@ test('writer coalesces updates, retries failures and never follows symlinks',asy
   assert.equal(await readFile(outside,'utf8'),'keep');assert.ok(errors.length>0)
   assert.match(await readFile(join(dir,'profile.md'),'utf8'),/飞书讨论/)
   await rm(join(dir,'todos.md'));writer.schedule();await writer.flush();assert.match(await readFile(join(dir,'todos.md'),'utf8'),/暂无/)
-  value.life.profile={about:'old change',version:1};writer.schedule();value.life.profile.about='最新介绍';writer.schedule();await writer.flush()
+  value.profile.last_success!.draft!.about={text:'old change',refs:[]};writer.schedule();value.profile.last_success!.draft!.about={text:'最新介绍',refs:[]};writer.schedule();await writer.flush()
   const profile=join(dir,'profile.md');assert.match(await readFile(profile,'utf8'),/最新介绍/);const mtime=(await stat(profile)).mtimeMs
   writer.schedule();await writer.flush();assert.equal((await stat(profile)).mtimeMs,mtime)
   value=fixture();value.profile.last_success=null;value.profile.draft=null;value.profile.status='failed';writer.schedule();await writer.flush();assert.match(await readFile(profile,'utf8'),/最新介绍/)

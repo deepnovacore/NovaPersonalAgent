@@ -1,7 +1,7 @@
 import {effectiveTimelineAnchor,resolvedTimeSchema} from '../personal-agent/timeline-time.js'
 import type {PersonalAgentHost} from '../personal-agent/host.js';
 import type {DisplayApproval,DisplayCard,DisplaySnapshot} from './contracts.js';
-import {legacyInterestParts,PROFILE_INTEREST_DETAIL_MAX,PROFILE_INTEREST_LABEL_MAX,profileAddedAt,profileEntryIds,TIMELINE_CARD_KINDS,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema,type TimelineCardContract} from '../personal-agent/display-contract.js';
+import {calendarDate,interestDisplayText,legacyInterestParts,PROFILE_INTEREST_DETAIL_MAX,PROFILE_INTEREST_LABEL_MAX,profileAddedAt,profileEntryIds,TIMELINE_CARD_KINDS,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema,type TimelineCardContract} from '../personal-agent/display-contract.js';
 export function displayText(value:unknown,fallback=''):string{return typeof value==='string'?value:typeof value==='number'||typeof value==='boolean'?String(value):fallback}
 const fields=['id','kind','title','note','status','importance','version','created_at','updated_at','due','goal_id','idea_id','success_criteria','progress'];
 const pick=(row:Record<string,unknown>,keys:string[])=>Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));
@@ -9,10 +9,20 @@ function timelineTime(value:unknown):Record<string,unknown>{
  const raw=value&&typeof value==='object'?value as Record<string,unknown>:{},parsed=resolvedTimeSchema.safeParse(value)
  return {...pick(raw,['kind','anchor_date','anchor_basis','occurred_on','started_on','due_on','scheduled_on','last_reported_on','evidence_from','evidence_to','as_of']),...(parsed.success?effectiveTimelineAnchor(parsed.data):{})}
 }
-/** The newest real source time of one card; cards no longer share the brief's update time. */
+const offsetTime=(value:unknown):string|undefined=>typeof value==='string'&&profileAddedAt.safeParse(value).success?value:undefined
+/** The newest valid source time of one card; cards no longer share the brief's update time. */
 function latestSourceObservedAt(sources:unknown):string|undefined{
- const times=(Array.isArray(sources)?sources:[]).flatMap(source=>{const at=source&&typeof source==='object'?(source as Record<string,unknown>).observed_at:undefined;const ms=typeof at==='string'?Date.parse(at):NaN;return Number.isFinite(ms)?[{at:at as string,ms}]:[]})
+ const times=(Array.isArray(sources)?sources:[]).flatMap(source=>{const at=offsetTime(source&&typeof source==='object'?(source as Record<string,unknown>).observed_at:undefined);return at?[{at,ms:Date.parse(at)}]:[]})
  return times.sort((a,b)=>b.ms-a.ms)[0]?.at
+}
+/**
+ * A card's observed_at: the time stored at generation from all its verified references, then its newest source, then the brief's
+ * update or checkpoint time, then a date-only anchor as midnight UTC. Each candidate is validated on its own, so one malformed
+ * value never hides a valid later fallback.
+ */
+function cardObservedAt(row:Record<string,unknown>,time:Record<string,unknown>,brief:{updated_at?:unknown;checkpoint?:{last_success_at?:unknown}}):string|undefined{
+ const dateOnly=(value:unknown)=>typeof value==='string'&&calendarDate.safeParse(value).success?value+'T00:00:00Z':undefined
+ return offsetTime(row.observed_at)??latestSourceObservedAt(row.sources)??offsetTime(brief.updated_at)??offsetTime(brief.checkpoint?.last_success_at)??dateOnly(time.as_of)??dateOnly(time.anchor_date)
 }
 const storedId=(item:unknown)=>{const id=item&&typeof item==='object'?(item as Record<string,unknown>).id:undefined;return typeof id==='string'&&id.length>0&&id.length<=128?id:undefined}
 /** Optional companion fields pass through only when they already satisfy the display contract. */
@@ -34,18 +44,21 @@ export function pendingApprovals(host:PersonalAgentHost,deadline:(id:string,raw:
 export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,string>(),approvals?:DisplayApproval[]):DisplaySnapshot {
  const llm=host.options.memory()?.sourceProcessingLlm?.();const state=host.snapshot(),life=host.life.snapshot(),timeline=state.timeline as unknown as {cards?:Record<string,unknown>[];updated_at?:string|null;opening?:unknown;checkpoint?:{last_success_at?:string|null}};
  const preparation=state.profile_preparation,rawStatus:string=preparation.status,status:DisplaySnapshot['source_processing']['status']=rawStatus==='working'||rawStatus==='ready'||rawStatus==='failed'?rawStatus:'idle';
- const manual=life.profile.version>0,saved='last_success' in preparation?preparation.last_success:undefined,draft=manual?undefined:preparation.draft??saved?.draft;
+ const saved='last_success' in preparation?preparation.last_success:undefined,draft=preparation.draft??saved?.draft;
  const items=(value:unknown):Record<string,unknown>[]=>Array.isArray(value)?value.filter((item):item is Record<string,unknown>=>!!item&&typeof item==='object'):[]
  const work=items(draft?.work).flatMap(item=>{const title=displayText(item.title).trim().slice(0,80),text=displayText(item.text).trim().slice(0,500);return title&&text?[{title,text,...addedAt(item),stored:storedId(item)}]:[]}).slice(0,6)
  // Legacy `{text}` interests that bypassed profileDraftSchema are split the same way the schema does.
- const interests=items(draft?.interests).flatMap(item=>{const label=displayText(item.label).trim(),text=displayText(item.text).trim();if(!label&&!text)return [];const parts=label?{label,detail:displayText(item.detail).trim()}:legacyInterestParts(text);return [{label:parts.label.slice(0,PROFILE_INTEREST_LABEL_MAX).trim(),detail:parts.detail.slice(0,PROFILE_INTEREST_DETAIL_MAX).trim(),...addedAt(item),stored:storedId(item)}]}).slice(0,8)
+ const interests=items(draft?.interests).flatMap(item=>{const label=displayText(item.label).trim(),text=displayText(item.text).trim();if(!label&&!text)return [];const parts=label?{label,detail:displayText(item.detail).trim()}:legacyInterestParts(text);return [{label:parts.label.slice(0,PROFILE_INTEREST_LABEL_MAX).trim(),detail:parts.detail.slice(0,PROFILE_INTEREST_DETAIL_MAX).trim(),line:(text||interestDisplayText(parts)).replace(/\s+/gu,' ').slice(0,100).trim(),...addedAt(item),stored:storedId(item)}]}).slice(0,8)
  const keywords=items(draft?.keywords).flatMap(item=>{const text=displayText(item.text).trim().slice(0,24);return [...text].length>=2?[{text,...addedAt(item),stored:storedId(item)}]:[]}).slice(0,6)
  const withIds=<T extends {stored:string|undefined}>(prefix:string,rows:T[],key:(row:T)=>string):({id:string}&Omit<T,'stored'>)[]=>{const ids=profileEntryIds(prefix,rows.map(key));return rows.map(({stored,...row},index)=>({id:stored??ids[index]!,...row}))}
- const profilePresentation:NonNullable<DisplaySnapshot['profile_presentation']>={about:displayText(manual?life.profile.about:life.profile.about||draft?.about?.text).slice(0,5000),work:withIds('w',work,row=>row.title),interests:withIds('i',interests,row=>row.label),keywords:withIds('k',keywords,row=>row.text),source:manual?'manual':preparation.draft?'current':saved?.draft?'last_success':'empty'};
+ // `interests` stays one line per interest (<=100 chars) for clients that read strings; `interest_items` carries the structure.
+ // A hand-written self-introduction is no longer a profile source; it only shows while no generated profile exists yet.
+ const interestItems=withIds('i',interests,row=>row.label)
+ const profilePresentation:NonNullable<DisplaySnapshot['profile_presentation']>={about:displayText(draft?(draft.about?.text??''):life.profile.about).slice(0,5000),work:withIds('w',work,row=>row.title),interests:interestItems.map(row=>row.line),interest_items:interestItems.map(({line:_,...row})=>row),keywords:withIds('k',keywords,row=>row.text),source:preparation.draft?'current':saved?.draft?'last_success':'empty'};
  // host.snapshot().timeline.cards already excludes dismissed cards (TimelineBrief keeps that state, not the card).
  const timelineEntries=(timeline.cards??[]).flatMap(row=>{
-  const time=timelineTime(row.time),observedAt=latestSourceObservedAt(row.sources)??displayText(timeline.updated_at??timeline.checkpoint?.last_success_at??time?.as_of??time?.anchor_date);
-  if(!Number.isFinite(Date.parse(observedAt)))return [];
+  const time=timelineTime(row.time),observedAt=cardObservedAt(row,time,timeline);
+  if(!observedAt)return [];
   const facts=Array.isArray(row.facts)?row.facts:[],steps=Array.isArray(row.next_steps)?row.next_steps:[];
   const kind=TIMELINE_CARD_KINDS.includes(row.kind as typeof TIMELINE_CARD_KINDS[number])?row.kind as typeof TIMELINE_CARD_KINDS[number]:'insight';
   const seen=new Set<string>(),people=(Array.isArray(row.people)?row.people:[]).flatMap(person=>{const name=displayText((person as Record<string,unknown>|null)?.name).trim().slice(0,60);if(!name||seen.has(name))return [];seen.add(name);return [{name}]}).slice(0,8);

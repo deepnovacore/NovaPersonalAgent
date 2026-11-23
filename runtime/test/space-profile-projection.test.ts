@@ -9,32 +9,41 @@ function project(profile:{about:string;version:number},preparation:Record<string
  const host={options:{memory:()=>undefined},snapshot:()=>({revision:1,profile_preparation:{status:'ready',...preparation},timeline:{cards:[]},feed:[]}),life:{snapshot:()=>({profile,goals:[],todos:[],ideas:[]})},notifications:{display:()=>[]},spaceChatMessages:()=>[]} as unknown as PersonalAgentHost;
  return displaySnapshot(host);
 }
-test('profile presentation uses the current portrait while preserving legacy editable manual state',()=>{
+/** The structured profile as the display contract defines it: `interest_items` in the contract's `interests` slot. */
+const contractView=(value:NonNullable<ReturnType<typeof project>['profile_presentation']>)=>{const {source:_source,interests:_lines,interest_items,...rest}=value;return {...rest,interests:interest_items}}
+test('profile presentation uses the current portrait and keeps the legacy profile field readable',()=>{
  const original={about:'',version:0},snapshot=project(original,{draft:portrait('Current portrait'),last_success:{draft:portrait('Old portrait')}});
  assert.equal(snapshot.profile,original);
- assert.deepEqual(snapshot.profile_presentation,{about:'Current portrait',work:[{id:profileEntryIds('w',['Current work'])[0]!,title:'Current work',text:'Work summary'}],interests:[{id:profileEntryIds('i',['Interest'])[0]!,label:'Interest',detail:''}],keywords:[],source:'current'});
- const {source:_source,...presented}=snapshot.profile_presentation;assert.ok(profileContract.safeParse(presented).success);
+ assert.deepEqual(snapshot.profile_presentation,{about:'Current portrait',work:[{id:profileEntryIds('w',['Current work'])[0]!,title:'Current work',text:'Work summary'}],interests:['Interest'],interest_items:[{id:profileEntryIds('i',['Interest'])[0]!,label:'Interest',detail:''}],keywords:[],source:'current'});
+ assert.ok(profileContract.safeParse(contractView(snapshot.profile_presentation!)).success);
  assert.equal(JSON.stringify(snapshot).includes('private-'),false);
  assert.equal(JSON.stringify(snapshot).includes('refs'),false);
 });
-test('explicit manual text or clear wins over current and saved portraits',()=>{
- for(const about of ['Manual introduction','']){
-  const original={about,version:2},snapshot=project(original,{draft:portrait('Current portrait'),last_success:{draft:portrait('Old portrait')}});
-  assert.equal(snapshot.profile,original);
-  assert.deepEqual(snapshot.profile_presentation,{about,work:[],interests:[],keywords:[],source:'manual'});
- }
+test('a parent-commit reader that keeps only string interests still sees every interest',()=>{
+ // The parent commit read `interests` as strings and filtered out anything else; objects there would count as zero.
+ const value=project({about:'',version:0},{draft:{...portrait('About'),interests:[{label:'Planning',detail:'weekly plans',refs:[{entry_id:'private-interest',version:1}]},{text:'Legacy one-liner',refs:[{entry_id:'private-interest',version:1}]}]}}).profile_presentation!
+ const parentReading=(value.interests as unknown[]).filter((item):item is string=>typeof item==='string'&&item.trim().length>0).map(item=>item.slice(0,100))
+ assert.deepEqual(parentReading,['Planning：weekly plans','Legacy one-liner'])
+ assert.equal(value.interest_items.length,2)
+});
+test('a hand-written introduction no longer overrides the portrait; it only shows before a portrait exists',()=>{
+ const legacy={about:'Manual introduction',version:2}
+ const withPortrait=project(legacy,{draft:portrait('Current portrait'),last_success:{draft:portrait('Old portrait')}})
+ assert.equal(withPortrait.profile,legacy,'the old field stays readable');assert.equal(withPortrait.profile_presentation?.about,'Current portrait');assert.equal(withPortrait.profile_presentation?.source,'current')
+ const before=project(legacy,{draft:null})
+ assert.deepEqual(before.profile_presentation,{about:'Manual introduction',work:[],interests:[],interest_items:[],keywords:[],source:'empty'})
 });
 test('a stale successful portrait remains readable while an unavailable update has no current draft',()=>{
  const snapshot=project({about:'',version:0},{status:'failed',draft:null,last_success:{draft:portrait('Last good portrait'),sources:[{id:'private-source',label:'Private source'}]}});
  assert.equal(snapshot.profile_presentation?.about,'Last good portrait');
  assert.equal(snapshot.profile_presentation?.source,'last_success');
  assert.equal(JSON.stringify(snapshot).includes('private-'),false);
- assert.deepEqual(project({about:'',version:0},{draft:null}).profile_presentation,{about:'',work:[],interests:[],keywords:[],source:'empty'});
+ assert.deepEqual(project({about:'',version:0},{draft:null}).profile_presentation,{about:'',work:[],interests:[],interest_items:[],keywords:[],source:'empty'});
 });
 test('profile presentation bounds every text and collection without copying extra inferred fields',()=>{
  const draft={about:{text:'a'.repeat(6000),refs:['secret']},work:Array.from({length:10},()=>({title:'t'.repeat(100),text:'w'.repeat(1000),private:'secret'})),interests:Array.from({length:12},()=>({text:'i'.repeat(200),private:'secret'})),private:'secret'};
  const value=project({about:'',version:0},{draft}).profile_presentation!;
- assert.equal(value.about.length,5000);assert.equal(value.work.length,6);assert.equal(value.work[0]!.title.length,80);assert.equal(value.work[0]!.text.length,500);assert.equal(value.interests.length,8);assert.equal(value.interests[0]!.label.length,24);assert.equal(value.interests[0]!.detail.length,120);assert.equal(JSON.stringify(value).includes('secret'),false);
+ assert.equal(value.about.length,5000);assert.equal(value.work.length,6);assert.equal(value.work[0]!.title.length,80);assert.equal(value.work[0]!.text.length,500);assert.equal(value.interests.length,8);assert.equal(value.interests[0]!.length,100);assert.equal(value.interest_items[0]!.label.length,24);assert.equal(value.interest_items[0]!.detail.length,120);assert.equal(JSON.stringify(value).includes('secret'),false);
 });
 
 
@@ -94,9 +103,21 @@ test('profile presentation adds keywords, structured interests, stable ids and o
  const first=project({about:'',version:0},{draft}).profile_presentation!,second=project({about:'',version:0},{draft}).profile_presentation!
  assert.deepEqual(first,second,'ids are deterministic')
  assert.deepEqual(first.work[0],{id:profileEntryIds('w',['Report'])[0]!,title:'Report',text:'Drafting',added_at:'2026-03-02T08:00:00Z'})
- assert.deepEqual(first.interests,[{id:profileEntryIds('i',['Planning','Legacy one-liner'])[0]!,label:'Planning',detail:'weekly plans'},{id:profileEntryIds('i',['Planning','Legacy one-liner'])[1]!,label:'Legacy one-liner',detail:''}])
+ assert.deepEqual(first.interest_items,[{id:profileEntryIds('i',['Planning','Legacy one-liner'])[0]!,label:'Planning',detail:'weekly plans'},{id:profileEntryIds('i',['Planning','Legacy one-liner'])[1]!,label:'Legacy one-liner',detail:''}])
+ assert.deepEqual(first.interests,['Planning：weekly plans','Legacy one-liner'],'the stored one-line text is kept as is')
  assert.deepEqual(first.keywords.map(item=>[item.id,item.text,item.added_at]),[[profileEntryIds('k',['Reports','B2B'])[0]!,'Reports','2026-03-09T12:00:00+08:00'],['k_stored','B2B',undefined]])
  assert.equal('added_at' in first.keywords[1]!,false,'an unknown time is omitted, never replaced with now')
- const {source:_source,...presented}=first;const result=profileContract.safeParse(presented);assert.ok(result.success,result.error?.message)
+ const result=profileContract.safeParse(contractView(first));assert.ok(result.success,result.error?.message)
  assert.equal(JSON.stringify(first).includes('private-'),false)
+})
+test('card observed_at prefers the stored generation time, validates each fallback alone and accepts a date-only anchor',()=>{
+ const run=(timeline:Record<string,unknown>)=>{
+  const host={options:{memory:()=>undefined},snapshot:()=>({revision:1,profile_preparation:{status:'idle'},timeline,feed:[]}),life:{snapshot:()=>({profile:{about:'',version:0},goals:[],todos:[],ideas:[]})},notifications:{display:()=>[]},spaceChatMessages:()=>[]} as unknown as PersonalAgentHost
+  return (displaySnapshot(host).timeline_entries as {observed_at:string}[]).map(entry=>entry.observed_at)
+ }
+ const base={kind:'progress',title:'T',category:'',status_label:'',why_now:'W',facts:[{text:'F'}],next_steps:[],uncertainty:'',time:fullTime('2026-03-07')}
+ assert.deepEqual(run({updated_at:'2026-03-11T00:00:00Z',cards:[{...base,id:'stored',observed_at:'2026-03-07T09:00:00+08:00',sources:[source('2026-03-09T08:00:00Z')]}]}),['2026-03-07T09:00:00+08:00'],'the generation-time value wins')
+ assert.deepEqual(run({updated_at:'not a time',checkpoint:{last_success_at:'2026-03-10T00:00:00Z'},cards:[{...base,id:'fallback',observed_at:'2026-02-30T00:00:00Z'}]}),['2026-03-10T00:00:00Z'],'an invalid stored value and an invalid updated_at do not block the checkpoint')
+ assert.deepEqual(run({updated_at:7,cards:[{...base,id:'date-only'}]}),['2026-03-11T00:00:00Z'],'a date-only as_of becomes an explicit midnight UTC time')
+ for(const at of run({cards:[{...base,id:'date-only'}]}))assert.ok(timelineCardContract.shape.observed_at.safeParse(at).success)
 })

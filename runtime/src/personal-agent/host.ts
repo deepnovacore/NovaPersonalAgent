@@ -1418,6 +1418,8 @@ export class PersonalAgentHost {
             await this.life.open();
             if(authorityResource!==this.options.memory())throw Error('context_authorization_changed');
             this.#authorizationResource=authorityResource;
+            // A legacy hand-written self-introduction becomes a normal profile input once; failure never blocks startup and retries next open.
+            {const legacy=this.life.snapshot().profile;if(legacy.version>0&&legacy.about.trim())await authorityResource?.migrateProfileStatement?.(legacy.about,legacy.version).catch(()=>false)}
             await this.tasks.open();
             await this.#restoreLocalProcessFences();
             await this.schedules.open();
@@ -1558,7 +1560,7 @@ export class PersonalAgentHost {
             if(controller.signal.aborted||!this.#sourceReady||!this.#opened)return;
             const draft=(this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot()).draft;
             const cues=lifestyleNewsInterests([...memories.map(m=>m.text),...this.#goalMessages(this.#now()).map(m=>m.text)],this.options.newsLanguage);
-            const applied=await this.news.seedInterests([...cues,...(draft?.interests.map(i=>i.text)??[])]);
+            const applied=await this.news.seedInterests([...cues,...(draft?.interests.map(i=>i.label||i.text)??[])]);
             if(applied&&(!acceptanceEnabled()||acceptanceNewsEnabled()))void this.news.refreshSoon().catch(()=>{/* optional news refresh */});
         })().catch(()=>{/* news keeps its fresh timeline on unavailable evidence */});
         this.#newsSeedRun=run;void run.finally(()=>{this.#newsSeedRun=undefined});

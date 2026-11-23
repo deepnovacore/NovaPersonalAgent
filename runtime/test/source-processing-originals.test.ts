@@ -26,12 +26,12 @@ for(const mode of ['direct','observed','profile_only','foreground','revoked'] as
    if(request.action==='identities')return Promise.resolve({items:[]});
    if(request.action==='products')return Promise.resolve(products);
    if(request.action==='observe')return Promise.resolve({applied:true});
-   if(request.action==='profile_context')return Promise.resolve({items:[original],observations:[],refs:[ref],key:'context',ready:true,unchanged:false});
+   if(request.action==='profile_context')return Promise.resolve({items:[original],observations:[],refs:[ref],key:'context',ready:true,unchanged:false,compaction:'first'});
    if(request.action==='publish'){publication=request;return Promise.resolve({applied:true});}
    throw Error('unexpected operation '+request.action)
   }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}},
   sourceProcessingProducts:()=>{try{return Promise.resolve(({projects:[project],suggestions:[]}))}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}},
-  ...(mode!=='direct'?{sourceProcessingObserve:(entries:ProfileInput[])=>{try{observed.push(structuredClone(entries));return Promise.resolve([]);}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}}:{}),
+  ...(mode!=='direct'?{sourceProcessingObserve:(entries:ProfileInput[])=>{try{observed.push(structuredClone(entries));return Promise.resolve({observations:[],candidates:{work:[],interests:[],keywords:[]},stats:{candidates:0,dedup_dropped:0}});}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}}:{}),
   sourceProcessingProfile:(entries:ProfileInput[])=>{try{generated.push(structuredClone(entries));if(mode==='foreground')foregroundBusy=true;if(mode==='revoked')consumer='changed';return Promise.resolve({about:null,work:[],interests:[]});}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}},
  }
  const host={options:{memory:()=>memory},

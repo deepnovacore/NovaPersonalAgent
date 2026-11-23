@@ -12,7 +12,7 @@ import {SuggestionPool} from '../src/core/suggestions.js'
 import type {EntryRevision} from '../src/memory-substrate/store.js'
 
 // Real host -> LifeService -> resource -> worker/SQLite/Markdown. Only the public feed is synthetic.
-test('purged Profile stays absent across Life and news commands, recreates once, and purges again',async()=>{
+test('a purged legacy Profile and its migrated statement stay absent across Life and news commands and cannot be rewritten',async()=>{
  const root=await mkdtemp(join(await realpath(tmpdir()),'nova-life-purge-')),path=join(root,'memory.sqlite');let client=new MemoryLedgerClient(path)
  const makeResource=()=>new SubstrateMemoryResource({client,userId:'life-purge',model:'unused',gateway:{stream(){throw Error('unexpected model call')},complete(){return Promise.reject(Error('unexpected model call'))}}})
  let resource=makeResource()
@@ -21,10 +21,11 @@ test('purged Profile stays absent across Life and news commands, recreates once,
  const rows=async()=>await client.memory('list',{include_history:true}) as EntryRevision[]
  const command=async(method:string,params:Record<string,unknown>,request_id:string)=>{const result=await host.command({type:'personal.command',method,params,request_id}) as {ok:boolean;data:unknown;error?:string};assert.equal(result.ok,true,JSON.stringify(result));return result}
  try{
+  // A hand-written profile can no longer be written; one only exists as legacy state.
+  await writeFile(join(root,'personal.json.life.json'),JSON.stringify({...emptyLifeState(),profile:{about:'FIRST PRIVATE PROFILE',version:1}}))
   await resource.open();await host.open()
-  await command('life.mutate',{op:'profile',expected_version:0,about:'FIRST PRIVATE PROFILE'},'first-profile')
   const first=(await rows()).find(row=>row.kind==='profile')!
-  const savedEvidence=[await client.memory('evidence',{id:first.evidence_refs[0]})]
+  assert.equal((await host.command({type:'personal.command',method:'life.mutate',params:{op:'profile',expected_version:1,about:'SECOND PRIVATE PROFILE'},request_id:'edit-profile'}) as {ok:boolean}).ok,false,'the legacy profile is read-only')
   await command('memory.purge',{id:first.entry_id,expected_version:first.revision},'first-purge')
   assert.deepEqual(host.life.snapshot().profile,{about:'',version:0})
   await host.close();await resource.close();client=new MemoryLedgerClient(path);resource=makeResource();await resource.open();host=make();await host.open()
@@ -37,32 +38,8 @@ test('purged Profile stays absent across Life and news commands, recreates once,
   assert.equal((await rows()).filter(row=>row.kind==='profile').length,0)
   assert.equal(host.life.snapshot().ideas.length,2)
   assert.equal(host.life.snapshot().ideas.find(row=>row.title==='News idea')!.news_source!.article_id,article.id)
-  await assert.rejects(host.life.mutate({op:'profile',expected_version:0,about:'FIRST PRIVATE PROFILE'},'first-profile'),{code:'STORE_PURGED_ID'})
-  const backend=resource.lifeBackend(),snapshot=(await backend.peek!())!
-  const attempts=await Promise.allSettled(['recreated','racing'].map(requestId=>backend.mutate({requestId,expectedRevision:snapshot.revision,input:{op:'profile',expected_version:0,about:'SECOND PRIVATE PROFILE'}})))
-  assert.equal(attempts.filter(result=>result.status==='fulfilled').length,1)
-  const rejected=attempts.find(result=>result.status==='rejected')!;assert.match(String(rejected.reason),/version_conflict/)
-  await host.life.refresh();const second=(await rows()).find(row=>row.kind==='profile')!
-  assert.notEqual(second.entry_id,first.entry_id)
-  await assert.rejects(host.life.mutate({op:'profile',expected_version:1,about:'OLD EDITOR CONTENT'},'fresh-stale-request'),/version_conflict/)
-  assert.equal(host.life.snapshot().profile.version,2)
-  assert.equal((attempts.find(result=>result.status==='fulfilled') as PromiseFulfilledResult<{result:{version:number}}>).value.result.version,2)
-  await command('life.mutate',{op:'profile',expected_version:2,about:'SECOND EDITED PROFILE'},'edit-recreated')
-  assert.equal((await rows()).filter(row=>row.kind==='profile').length,1)
-  const updated=(await rows()).find(row=>row.kind==='profile')!;assert.equal(updated.entry_id,second.entry_id)
-  await command('life.mutate',{op:'profile',expected_version:0,about:'FIRST PRIVATE PROFILE'},'first-profile')
-  assert.equal(host.life.snapshot().profile.about,'SECOND EDITED PROFILE','old host receipt cannot edit the new incarnation')
-  const evidence=[...first.evidence_refs,...second.evidence_refs,...updated.evidence_refs]
-  for(const id of [...second.evidence_refs,...updated.evidence_refs])savedEvidence.push(await client.memory('evidence',{id}))
-  await command('memory.purge',{id:updated.entry_id,expected_version:updated.revision},'second-purge')
-  assert.equal((await rows()).filter(row=>row.kind==='profile').length,0)
-  assert.equal(host.life.snapshot().todos.length,1);assert.equal(host.life.snapshot().ideas.length,2);assert.equal(host.life.snapshot().goals.length,1)
-  for(const id of evidence)assert.equal(await client.memory('evidence',{id}),null)
-  for(const row of [first,updated])await assert.rejects(client.memory('merge',{entry_id:row.entry_id,expected_revision:0,kind:'profile',origin:'stated',written_by:'user_correction',evidence_refs:row.evidence_refs,content:row.content,recorded_at:new Date().toISOString()}),{code:'STORE_PURGED_ID'})
-  for(const record of savedEvidence){assert.ok(record);await assert.rejects(client.memory('append_evidence',record),{code:'STORE_PURGED_ID'})}
-  await assert.rejects(readFile(join(root,'personal.json.life.json')),{code:'ENOENT'})
   await host.close();await resource.close()
-  const files=[path,...(await readdir(path+'.memory',{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>join(entry.parentPath,entry.name))]
+  const files=[path,join(root,'personal.json.life.json'),...(await readdir(path+'.memory',{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>join(entry.parentPath,entry.name))]
   for(const suffix of ['-wal','-journal'])if((await readdir(root)).includes('memory.sqlite'+suffix))files.push(path+suffix)
   for(const file of files){const bytes=await readFile(file);for(const secret of ['FIRST PRIVATE PROFILE','SECOND PRIVATE PROFILE','SECOND EDITED PROFILE'])assert.equal(bytes.includes(Buffer.from(secret)),false,file+' retains '+secret)}
  }finally{await host.close();await resource.close();await rm(root,{recursive:true,force:true})}
@@ -85,7 +62,7 @@ test('worker distinguishes purged identifiers, stated evidence trust and stale r
 })
 
 
-test('legacy Profile version watermark survives purge before Life load, old metadata, restart and idempotent edits',async()=>{
+test('a legacy Profile purged before Life load with old metadata stays empty after restart and cannot be recreated',async()=>{
  const root=await mkdtemp(join(await realpath(tmpdir()),'nova-life-legacy-version-')),path=join(root,'memory.sqlite'),legacyPath=join(root,'life.json')
  let client=new MemoryLedgerClient(path)
  const makeResource=()=>new SubstrateMemoryResource({client,userId:'legacy-version',model:'unused',gateway:{stream(){throw Error('unexpected model call')},complete(){return Promise.reject(Error('unexpected model call'))}}})
@@ -102,17 +79,6 @@ test('legacy Profile version watermark survives purge before Life load, old meta
   const old=(await resource.list()).entries.find(row=>row.kind==='profile')!
   assert.equal((await resource.purgeEntry(old.id,old.version,'purge-legacy')).status,'complete')
   await restart();await life.open();assert.deepEqual(life.snapshot().profile,{about:'',version:0})
-  const input={op:'profile',expected_version:0,about:'NEW LEGACY SUCCESSOR'}
-  const created=await life.mutate(input,'recreate-legacy');assert.deepEqual(created,{id:'profile',version:42})
-  assert.deepEqual(life.snapshot().profile,{about:'NEW LEGACY SUCCESSOR',version:42})
-  assert.deepEqual(await life.mutate(input,'recreate-legacy'),created)
-  await assert.rejects(life.mutate({op:'profile',expected_version:41,about:'STALE LEGACY EDITOR'},'new-stale-request'),/version_conflict/)
-  const updated=await life.mutate({op:'profile',expected_version:42,about:'NEW EDIT'},'edit-new');assert.equal(updated.version,43)
-  await restart();await life.open();assert.equal(life.snapshot().profile.version,43)
-  assert.deepEqual(await life.mutate({op:'profile',expected_version:42,about:'NEW EDIT'},'edit-new'),updated)
-  const current=(await resource.list()).entries.find(row=>row.kind==='profile')!;assert.notEqual(current.id,old.id)
-  assert.equal((await resource.purgeEntry(current.id,current.version,'purge-new')).status,'complete')
-  await life.refresh();assert.deepEqual(life.snapshot().profile,{about:'',version:0})
-  assert.equal((await life.mutate({op:'profile',expected_version:0,about:''},'third-profile')).version,44)
+  await assert.rejects(async()=>life.mutate({op:'profile',expected_version:0,about:'NEW LEGACY SUCCESSOR'},'recreate-legacy'));assert.deepEqual(life.snapshot().profile,{about:'',version:0})
  }finally{await life.close();await resource.close();await rm(root,{recursive:true,force:true})}
 })
