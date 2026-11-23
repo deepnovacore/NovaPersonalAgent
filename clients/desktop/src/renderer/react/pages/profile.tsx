@@ -3,7 +3,7 @@ import {Sparkles} from 'lucide-react'
 import {Action,Field,Sources,PendingCandidates,usePage,t} from './shared'
 import {MemorySection} from './memory'
 import {Warmup} from './preferences'
-import {shortLabel,profileTopics} from './profile-tags'
+import {interestText,shortLabel,profileTopics} from './profile-tags'
 
 function InterestTags({interests}:{interests:any[]}){
  const [open,setOpen]=React.useState<number|null>(null),id=React.useId()
@@ -14,7 +14,7 @@ export function ProfilePage(){
  const {snapshot:s,local,setLocal,command,delegate,pending}=usePage(),state=s?.life,warmup=s?.profile_preparation,products=s?.derived_understanding
  const manual=state?.profile?.version>0,saved=!manual&&!warmup?.draft?warmup?.last_success:null,portrait=manual?null:warmup?.draft??saved?.draft
  const confirmed=state?.profile?.about??'',about=confirmed||portrait?.about?.text||'',work=portrait?.work??[],draft=local.profile
- const sources=new Map((saved?.sources??warmup?.sources??[]).map((source:any)=>[source.id,source.label+(source.available===false?' · '+t('来源已不可用'):'')])),allInterests=((warmup?.draft??saved?.draft)?.interests??[]).filter((item:any)=>item&&typeof item.text==='string'&&item.text.trim())
+ const sources=new Map((saved?.sources??warmup?.sources??[]).map((source:any)=>[source.id,source.label+(source.available===false?' · '+t('来源已不可用'):'')])),allInterests=((warmup?.draft??saved?.draft)?.interests??[]).map((item:any)=>item&&{...item,text:interestText(item)}).filter((item:any)=>item&&item.text.trim())
  const {keywords,interests}=profileTopics((warmup?.draft??saved?.draft)?.keywords,allInterests,work)
  const edit=()=>setLocal('profile',{about:confirmed||(!saved?[portrait?.about?.text,...work.map((item:any)=>`${item.title}：${item.text}`)].filter(Boolean).join('\n\n'):''),version:state?.profile?.version??0})
  return <><h2>{t('关于我')}</h2><Warmup/><div className="profile-main">

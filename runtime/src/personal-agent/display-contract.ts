@@ -1,0 +1,101 @@
+import {createHash} from 'node:crypto'
+import {z} from 'zod'
+import {resolvedTimeSchema} from './timeline-time.js'
+
+/**
+ * The single source of truth for what clients (desktop, Space projection, mobile) consume as a
+ * timeline card and a profile. Optional fields are produced by the desktop host; the mobile local
+ * extractor may leave them out. Exported as JSON Schema under
+ * tests/fixtures/personal-agent/v1/contract/ (runtime/scripts/export-display-contract.mjs) so the
+ * Dart client is tested against the same fixtures.
+ */
+export const TIMELINE_CARD_KINDS=['attention','deadline','progress','insight'] as const
+export const TIMELINE_FACT_TONES=['neutral','risk','warning','positive'] as const
+export const timelineCardKindSchema=z.enum(TIMELINE_CARD_KINDS)
+export const timelineFactToneSchema=z.enum(TIMELINE_FACT_TONES)
+
+/** `uncertainty` rephrased as one question the user can answer by picking an option (answers go through the existing discuss action). */
+export const timelineQuestionSchema=z.object({text:z.string().trim().min(1).max(80),options:z.array(z.object({label:z.string().trim().min(1).max(16)}).strict()).min(2).max(3)}).strict()
+/** A closing line for a card whose matter has ended or whose deadline has passed. */
+export const timelineClosingSchema=z.string().trim().min(1).max(60)
+/** One opening line shown above the whole timeline. */
+export const timelineOpeningSchema=z.string().trim().min(1).max(80)
+
+// Bounds follow timelineReplySchema in timeline-brief.ts.
+export const timelineCardContract=z.object({
+ kind:timelineCardKindSchema,
+ /** Required key; an empty string is a legacy card read before categories existed. */
+ category:z.string().trim().max(40),
+ status_label:z.string().trim().max(18),
+ title:z.string().trim().min(1).max(96),
+ facts:z.array(z.object({
+  text:z.string().trim().min(1).max(160),
+  label:z.string().trim().max(32).optional(),
+  tone:timelineFactToneSchema.optional(),
+  quote:z.string().min(1).max(600).optional(),
+ }).strict()).min(1).max(3),
+ why_now:z.string().trim().min(1).max(160),
+ next_steps:z.array(z.object({title:z.string().trim().min(1).max(40),detail:z.string().trim().min(1).max(100).optional()}).strict()).max(3),
+ uncertainty:z.string().max(160),
+ people:z.array(z.object({name:z.string().trim().min(1).max(60)}).strict()).max(8).optional(),
+ actions:z.array(z.object({label:z.string().trim().min(1).max(40),kind:z.enum(['discuss','draft'])}).strict()).max(2).optional(),
+ question:timelineQuestionSchema.optional(),
+ closing:timelineClosingSchema.optional(),
+ time:resolvedTimeSchema,
+ observed_at:z.iso.datetime({offset:true}),
+}).strict()
+export type TimelineCardContract=z.infer<typeof timelineCardContract>
+/** The timeline as a whole: the optional opening line (Space snapshot field `timeline_opening`) and its cards. */
+export const timelineFeedContract=z.object({opening:timelineOpeningSchema.optional(),cards:z.array(timelineCardContract)}).strict()
+export type TimelineFeedContract=z.infer<typeof timelineFeedContract>
+
+const entryId=z.string().min(1).max(128)
+/** When an entry first appeared, from its own source times; omitted when unknown (never "now"). Clients compare it with their last-viewed time. */
+export const profileAddedAt=z.iso.datetime({offset:true})
+const addedAt=profileAddedAt.optional()
+export const PROFILE_INTEREST_LABEL_MAX=24
+export const PROFILE_INTEREST_DETAIL_MAX=120
+export const profileContract=z.object({
+ about:z.string().max(5000),
+ work:z.array(z.object({id:entryId,title:z.string().trim().min(1).max(80),text:z.string().trim().min(1).max(500),added_at:addedAt}).strict()).max(6),
+ interests:z.array(z.object({id:entryId,label:z.string().trim().min(1).max(PROFILE_INTEREST_LABEL_MAX),detail:z.string().trim().max(PROFILE_INTEREST_DETAIL_MAX),added_at:addedAt}).strict()).max(8),
+ keywords:z.array(z.object({id:entryId,text:z.string().trim().min(2).max(24),added_at:addedAt}).strict()).max(6),
+}).strict()
+export type ProfileContract=z.infer<typeof profileContract>
+
+/** JSON Schemas checked in for non-TypeScript clients; the drift test regenerates and compares them. */
+export function displayContractJsonSchemas():{'timeline-card.schema.json':unknown;'timeline.schema.json':unknown;'profile.schema.json':unknown}{
+ return {'timeline-card.schema.json':z.toJSONSchema(timelineCardContract),'timeline.schema.json':z.toJSONSchema(timelineFeedContract),'profile.schema.json':z.toJSONSchema(profileContract)}
+}
+
+/**
+ * Splits a legacy one-line interest (`{text}`) into a label and a detail. Deterministic and
+ * lossless: `主题：说明` → label `主题`, detail `说明`; a short line is its own label; a longer
+ * line keeps its first clause as the label and the whole line as the detail.
+ */
+export function legacyInterestParts(text:string):{label:string;detail:string}{
+ const clean=text.replace(/\s+/gu,' ').trim(),colon=clean.search(/[：:]/u)
+ if(colon>0){
+  const label=clean.slice(0,colon).trim(),detail=clean.slice(colon+1).trim()
+  if(label&&label.length<=PROFILE_INTEREST_LABEL_MAX)return {label,detail:detail.slice(0,PROFILE_INTEREST_DETAIL_MAX).trim()}
+ }
+ if(clean.length<=PROFILE_INTEREST_LABEL_MAX)return {label:clean,detail:''}
+ const clause=clean.split(/[，,；;。]/u)[0]!.trim()
+ return {label:clause&&clause.length<=PROFILE_INTEREST_LABEL_MAX?clause:clean.slice(0,PROFILE_INTEREST_LABEL_MAX).trim(),detail:clean.slice(0,PROFILE_INTEREST_DETAIL_MAX).trim()}
+}
+
+/** One display line for an interest in either shape; used where a single string is needed. */
+export function interestDisplayText(item:{label:string;detail:string}):string{return item.detail?`${item.label}：${item.detail}`:item.label}
+
+/**
+ * A stable entry id derived from the entry's naming field (work title, interest label, keyword),
+ * so rewording the body keeps the id. Stored ids, once the profile store keeps them, win.
+ */
+export function profileEntryIds(prefix:string,keys:readonly string[]):string[]{
+ const seen=new Map<string,number>()
+ return keys.map(key=>{
+  const base=prefix+'_'+createHash('sha256').update(key.normalize('NFKC').replace(/\s+/gu,' ').trim().toLowerCase()).digest('hex').slice(0,12)
+  const count=(seen.get(base)??0)+1;seen.set(base,count)
+  return count===1?base:`${base}-${count}`
+ })
+}

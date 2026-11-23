@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath,chmod,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {ProfileWarmup,PROFILE_GENERATION_VERSION,type ProfileInput,type ProfileOutcome} from '../src/personal-agent/profile-warmup.js'
+import {ProfileWarmup,PROFILE_GENERATION_VERSION,profileDraftSchema,type ProfileInput,type ProfileOutcome} from '../src/personal-agent/profile-warmup.js'
+/** Stored drafts carry the derived interest label/detail beside the legacy text. */
+const parsed=(value:unknown)=>profileDraftSchema.parse(value)
 const until=async(check:()=>boolean)=>{for(let i=0;i<200&&!check();i++)await new Promise(r=>setTimeout(r,5));assert.ok(check())}
 const entries=[{id:'a',version:1,content:'I study voice interfaces',origin:'stated' as const}]
 const draft={about:{text:'I study voice interfaces',refs:[{entry_id:'a',version:1}]},work:[],interests:[{text:'Voice interfaces',refs:[{entry_id:'a',version:1}]}]}
@@ -11,7 +13,7 @@ test('warmup caches grounded drafts without repeating generation on reopen',asyn
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-'));let calls=0
  const make=()=>new ProfileWarmup(join(dir,'draft.json'),()=>{calls++;return Promise.resolve(draft)},()=>{/* observer fixture */})
  let service=make()
- try{await service.open();service.update(entries);await service.refresh();assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,draft)
+ try{await service.open();service.update(entries);await service.refresh();assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,parsed(draft))
   await service.close();service=make();await service.open();service.update(entries);await service.refresh();assert.equal(calls,1)
   service.update([]);assert.equal(service.snapshot().draft,null);assert.equal(service.snapshot().status,'idle')
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
@@ -100,9 +102,9 @@ test('re-reading a cited file keeps the draft visible and waits before regenerat
  try{
   await service.open();service.update([fileA,fileB]);await service.refresh()
   service.update([{...fileA,version:'f2',content:'Active voice project, now with a workbench'},fileB])
-  assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,fileDraft)
+  assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,parsed(fileDraft))
   service.update([]);assert.equal(service.snapshot().draft,null)
-  service.update([fileA,fileB]);assert.deepEqual(service.snapshot().draft,fileDraft,'a root that is briefly absent does not delete its facts');assert.equal(calls,1)
+  service.update([fileA,fileB]);assert.deepEqual(service.snapshot().draft,parsed(fileDraft),'a root that is briefly absent does not delete its facts');assert.equal(calls,1)
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
 test('a withdrawn source leaves disk while the rest of the draft survives',async()=>{
@@ -123,7 +125,7 @@ test('invented references are dropped, and a draft with nothing grounded fails a
   await service.open();service.update(entries);await service.refresh()
   assert.equal(service.snapshot().status,'failed');assert.equal(service.snapshot().draft,null)
   invent=false;await service.refresh(true)
-  assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,{...draft,about:null})
+  assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,parsed({...draft,about:null}))
   await until(()=>outcomes.length===2);assert.deepEqual(outcomes,['evidence','ok'])
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
@@ -213,7 +215,7 @@ test('a reply without about keeps the previous about only while its evidence is 
  try{
   await service.open();service.update([fileA,fileB]);await service.refresh()
   reply=()=>Promise.resolve(withoutAbout);service.update([fileA,fileB2]);await service.refresh()
-  assert.deepEqual(service.snapshot().draft,{...withoutAbout,about:fileDraft.about},'the new work and interests replace the old; the missing about is kept')
+  assert.deepEqual(service.snapshot().draft,parsed({...withoutAbout,about:fileDraft.about}),'the new work and interests replace the old; the missing about is kept')
   reply=()=>service.forgetUnavailable(new Set([fileB2.id])).then(()=>{service.update([fileA,{...fileB2,version:'f3'}]);return withoutAbout})
   service.update([fileA,{...fileB2,version:'f4'}]);await service.refresh()
   assert.equal(service.snapshot().draft?.about??null,null,'an about whose source was withdrawn during the call is not kept, even when the source returns')
@@ -330,7 +332,7 @@ test('failed background refresh keeps the previous draft and exposes a retryable
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-failure-'));let fail=false
  const service=new ProfileWarmup(join(dir,'draft.json'),()=>fail?Promise.reject(Error('offline')):Promise.resolve(draft),()=>{/* Snapshot observer. */})
  try{await service.open();service.update(entries);await service.refresh();fail=true;await service.refresh(true)
-  assert.equal(service.snapshot().status,'failed');assert.deepEqual(service.snapshot().draft,draft)
+  assert.equal(service.snapshot().status,'failed');assert.deepEqual(service.snapshot().draft,parsed(draft))
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -343,7 +345,7 @@ test('deferred generation restores draft eligibility without starting model work
   await service.open();service.update(entries);await service.refresh();await service.close();assert.equal(calls,1)
   service=make();await service.open({deferGeneration:true});service.update(entries)
   await service.forgetUnavailable(new Set());await service.refresh(true)
-  assert.deepEqual(service.snapshot().draft,draft);assert.equal(calls,1)
+  assert.deepEqual(service.snapshot().draft,parsed(draft));assert.equal(calls,1)
   service.startGeneration();await service.refresh(true);assert.equal(calls,2)
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })

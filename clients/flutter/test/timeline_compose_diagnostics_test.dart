@@ -208,7 +208,13 @@ void main() {
       ProfileWriter.encodeEntries(output(), records(), requireBrief: true),
     );
     expect(entries[0]['text'], '接口验收完成\n本人完成接口验收');
-    expect(entries[0]['brief'], brief());
+    // A brief without contract fields reads as kind `insight` with an empty
+    // category; everything the writer produced is kept unchanged.
+    expect(entries[0]['brief'], {
+      ...brief(),
+      'kind': 'insight',
+      'category': '',
+    });
   });
   for (final reason in ['fact_quote_not_exact', 'internal_alias']) {
     test('pipeline repair and diagnostics retain safe $reason path', () async {

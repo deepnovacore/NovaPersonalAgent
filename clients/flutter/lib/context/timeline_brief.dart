@@ -269,6 +269,14 @@ Map<String, dynamic> normalizeTimelineBrief(
           'next_steps',
           'uncertainty',
           'temporal',
+          // Display-contract fields (runtime display-contract.ts). Optional
+          // here: legacy cards read as kind `insight` with an empty category.
+          'kind',
+          'category',
+          'people',
+          'actions',
+          'question',
+          'closing',
         }.contains(k),
       )) {
     reject('brief_schema', '');
@@ -306,7 +314,32 @@ Map<String, dynamic> normalizeTimelineBrief(
     reject('next_steps_too_many', '.next_steps');
   }
   final kept = steps.take(1).toList();
+  final kind = value['kind'] ?? 'insight';
+  if (!timelineCardKinds.contains(kind)) {
+    reject('brief_kind', '.kind');
+  }
+  final people = value['people'] ?? const [];
+  if (people is! List || people.length > 8) {
+    reject('people_type', '.people');
+  }
+  final actions = value['actions'] ?? const [];
+  if (actions is! List || actions.length > 2) {
+    reject('actions_type', '.actions');
+  }
+  final question = value['question'];
+  if (value.containsKey('question') &&
+      (question is! Map ||
+          question.keys.any((k) => !{'text', 'options'}.contains(k)) ||
+          question['options'] is! List ||
+          (question['options'] as List).length < 2 ||
+          (question['options'] as List).length > 3)) {
+    reject('question_schema', '.question');
+  }
   return {
+    'kind': kind,
+    'category': value.containsKey('category')
+        ? text(value['category'], 40, '.category', empty: true)
+        : '',
     if (value.containsKey('temporal')) 'temporal': value['temporal'],
     'title': text(value['title'], 96, '.title'),
     'status_label': text(
@@ -320,8 +353,14 @@ Map<String, dynamic> normalizeTimelineBrief(
         (() {
           final fact = facts[index], field = '.facts[$index]';
           if (fact is! Map ||
-              fact.keys.any((k) => !{'text', 'ref', 'quote'}.contains(k))) {
+              fact.keys.any(
+                (k) => !{'text', 'ref', 'quote', 'label', 'tone'}.contains(k),
+              )) {
             reject('fact_schema', field);
+          }
+          final tone = fact['tone'];
+          if (fact.containsKey('tone') && !timelineFactTones.contains(tone)) {
+            reject('fact_tone', '$field.tone');
           }
           final ref = fact['ref'], quote = fact['quote'];
           final original = originals[ref];
@@ -339,25 +378,31 @@ Map<String, dynamic> normalizeTimelineBrief(
           if (original['text'] is! String) {
             ungrounded('fact_source_text_type', '.ref');
           }
-          if (quote is! String) {
-            ungrounded('fact_quote_type', '.quote');
-          }
-          if (quote.trim().isEmpty) {
-            ungrounded('fact_quote_empty', '.quote');
-          }
-          if (quote.length > 600) {
-            ungrounded('fact_quote_too_long', '.quote');
-          }
-          if (!(original['text'] as String).contains(quote)) {
-            ungrounded('fact_quote_not_exact', '.quote');
-          }
-          if (profileSafeText(quote) != quote) {
-            ungrounded('fact_quote_sensitive', '.quote');
+          // The quote may be omitted; when present it must match exactly.
+          if (fact.containsKey('quote')) {
+            if (quote is! String) {
+              ungrounded('fact_quote_type', '.quote');
+            }
+            if (quote.trim().isEmpty) {
+              ungrounded('fact_quote_empty', '.quote');
+            }
+            if (quote.length > 600) {
+              ungrounded('fact_quote_too_long', '.quote');
+            }
+            if (!(original['text'] as String).contains(quote)) {
+              ungrounded('fact_quote_not_exact', '.quote');
+            }
+            if (profileSafeText(quote) != quote) {
+              ungrounded('fact_quote_sensitive', '.quote');
+            }
           }
           return {
             'text': text(fact['text'], 160, '$field.text'),
+            if (fact.containsKey('label'))
+              'label': text(fact['label'], 32, '$field.label', empty: true),
+            if (fact.containsKey('tone')) 'tone': tone,
             'ref': ref,
-            'quote': quote,
+            'quote': ?quote,
           };
         })(),
     ],
@@ -377,8 +422,56 @@ Map<String, dynamic> normalizeTimelineBrief(
         })(),
     ],
     'uncertainty': text(value['uncertainty'], 200, '.uncertainty', empty: true),
+    if (value.containsKey('people'))
+      'people': [
+        for (var index = 0; index < people.length; index++)
+          (() {
+            final person = people[index], field = '.people[$index]';
+            if (person is! Map ||
+                person.keys.any((k) => !{'name', 'quote', 'ref'}.contains(k))) {
+              reject('person_schema', field);
+            }
+            return {'name': text(person['name'], 60, '$field.name')};
+          })(),
+      ],
+    if (value.containsKey('actions'))
+      'actions': [
+        for (var index = 0; index < actions.length; index++)
+          (() {
+            final action = actions[index], field = '.actions[$index]';
+            if (action is! Map ||
+                action.keys.any((k) => !{'label', 'kind'}.contains(k)) ||
+                !const {'discuss', 'draft'}.contains(action['kind'])) {
+              reject('action_schema', field);
+            }
+            return {
+              'label': text(action['label'], 40, '$field.label'),
+              'kind': action['kind'],
+            };
+          })(),
+      ],
+    if (question is Map)
+      'question': {
+        'text': text(question['text'], 80, '.question.text'),
+        'options': [
+          for (final (index, option) in (question['options'] as List).indexed)
+            (() {
+              final field = '.question.options[$index]';
+              if (option is! Map || option.keys.any((k) => k != 'label')) {
+                reject('question_option_schema', field);
+              }
+              return {'label': text(option['label'], 16, '$field.label')};
+            })(),
+        ],
+      },
+    if (value.containsKey('closing'))
+      'closing': text(value['closing'], 60, '.closing'),
   };
 }
+
+/// Timeline card kinds and fact tones of the shared display contract.
+const timelineCardKinds = {'attention', 'deadline', 'progress', 'insight'};
+const timelineFactTones = {'neutral', 'risk', 'warning', 'positive'};
 
 String timelineBriefText(Map<String, dynamic> brief) => [
   brief['title'],

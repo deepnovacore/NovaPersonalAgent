@@ -3,11 +3,20 @@ import {z} from 'zod'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
 import {versionSchema} from './contracts.js'
 import type {MemoryEntry} from '../memory/entry.js'
+import {interestDisplayText,legacyInterestParts,PROFILE_INTEREST_DETAIL_MAX,PROFILE_INTEREST_LABEL_MAX} from './display-contract.js'
 const refs=z.array(z.object({entry_id:z.string().min(1).max(256),version:versionSchema}).strict()).min(1).max(8)
+/** A stored/model interest in either shape. Legacy `{text}` derives label/detail; structured `{label, detail}` derives text; a stored superset re-derives text from label/detail. */
+export const profileInterestSchema=z.object({text:z.string().trim().min(1).max(160).optional(),label:z.string().trim().min(1).max(PROFILE_INTEREST_LABEL_MAX).optional(),detail:z.string().trim().max(PROFILE_INTEREST_DETAIL_MAX).optional(),refs}).strict()
+ .refine(item=>item.label!==undefined||item.text!==undefined&&item.text.length<=100,{message:'interest_label_or_text_required'})
+ .transform(({text,label,detail,refs}):{text:string;label:string;detail:string;refs:typeof refs}=>{
+  const parts=label!==undefined?{label,detail:detail??''}:legacyInterestParts(text!)
+  return {text:label!==undefined?interestDisplayText(parts):text!,...parts,refs}
+ })
 export const profileDraftSchema=z.object({
  about:z.object({text:z.string().trim().min(1).max(2600),refs:z.array(refs.element).min(1).max(64)}).strict().nullable(),
  work:z.array(z.object({title:z.string().trim().min(1).max(80),text:z.string().trim().min(1).max(500),refs}).strict()).max(6).default([]),
- interests:z.array(z.object({text:z.string().trim().min(1).max(100),refs}).strict()).max(8),
+ /** Reads the structured `{label, detail}` shape and the legacy one-line `{text}` shape; always yields all three so `text` readers keep working. */
+ interests:z.array(profileInterestSchema).max(8),
  /** Short topic labels from the writer. Optional so profiles stored before keywords existed still parse. */
  keywords:z.array(z.object({text:z.string().trim().min(2).max(24),refs}).strict()).max(6).optional(),
 }).strict()

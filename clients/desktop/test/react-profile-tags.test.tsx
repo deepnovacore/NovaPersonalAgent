@@ -4,7 +4,7 @@ import React,{act} from 'react'
 import {JSDOM} from 'jsdom'
 const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'https://nova.local/'})
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,MutationObserver:dom.window.MutationObserver,IS_REACT_ACT_ENVIRONMENT:true})
-const {shortLabel,profileKeywords,profileTopics,labelWeight}=await import('../src/renderer/react/pages/profile-tags')
+const {shortLabel,profileKeywords,profileTopics,labelWeight,interestText}=await import('../src/renderer/react/pages/profile-tags')
 
 test('shortLabel takes the first clause and never invents words',()=>{
  assert.equal(shortLabel('主题甲：关注它的长期变化，并持续记录'),'主题甲')
@@ -37,4 +37,13 @@ test('profileTopics prefers writer keywords, falls back to derived labels and sh
  assert.equal(fallback.interests.length,2)
  assert.deepEqual(profileTopics([],interests,[]).keywords,['Topic A','Topic B'])
  assert.deepEqual(profileTopics([{text:3},null],[],[]).keywords,[])
+})
+test('interestText reads legacy one-line and structured interests',()=>{
+ assert.equal(interestText({text:'Topic A：followed closely'}),'Topic A：followed closely')
+ assert.equal(interestText({label:'Topic A',detail:'followed closely'}),'Topic A：followed closely')
+ assert.equal(interestText({label:'Topic B',detail:''}),'Topic B')
+ assert.equal(interestText({text:'Topic C',label:'Ignored',detail:'x'}),'Topic C')
+ assert.equal(interestText({detail:'no label'}),'')
+ assert.equal(interestText(null),'')
+ assert.deepEqual(profileKeywords([{text:interestText({label:'Planning',detail:'weekly'})}],[]),['Planning'])
 })

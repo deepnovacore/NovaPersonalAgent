@@ -114,6 +114,52 @@ void _validateDisplayQuality(Map item, int index, Map originals) {
   }
 }
 
+/// Profile entry categories: the three text sections plus `keywords`.
+final profileEntryCategories = {
+  ...ProfileCorrections.categories.keys,
+  'keywords',
+};
+
+/// Structured items an `interests` or `keywords` profile entry may carry, in
+/// the display-contract shape (`{label, detail}` / `{text}`, optional `id`
+/// and `added_at`).
+bool validProfileItems(String key, Object? items) {
+  bool bounded(Object? value, int min, int max) =>
+      value is String && value.trim().length >= min && value.length <= max;
+  bool extra(Map item) =>
+      (!item.containsKey('id') || bounded(item['id'], 1, 128)) &&
+      (!item.containsKey('added_at') ||
+          item['added_at'] is String &&
+              DateTime.tryParse(item['added_at'] as String) != null);
+  return switch (key) {
+    'interests' =>
+      items is List &&
+          items.length <= 8 &&
+          items.every(
+            (item) =>
+                item is Map &&
+                item.keys.every(
+                  {'id', 'label', 'detail', 'added_at'}.contains,
+                ) &&
+                bounded(item['label'], 1, 24) &&
+                (!item.containsKey('detail') ||
+                    bounded(item['detail'], 0, 120)) &&
+                extra(item),
+          ),
+    'keywords' =>
+      items is List &&
+          items.length <= 6 &&
+          items.every(
+            (item) =>
+                item is Map &&
+                item.keys.every({'id', 'text', 'added_at'}.contains) &&
+                bounded(item['text'], 2, 24) &&
+                extra(item),
+          ),
+    _ => false,
+  };
+}
+
 /// Shared pre-write validation for the writer and persisted projection.
 void validateProfileEntries(
   dynamic entries,
@@ -141,6 +187,7 @@ void validateProfileEntries(
           'brief',
           'time',
           'policy_revision',
+          'items',
         }).isNotEmpty) {
       reject('entry_schema', '');
     }
@@ -230,12 +277,19 @@ void validateProfileEntries(
         reject('invalid_time', '.time');
       }
     }
-    if (kind == 'profile' &&
-        !ProfileCorrections.categories.containsKey(item['key'])) {
+    if (kind == 'profile' && !profileEntryCategories.contains(item['key'])) {
       throw ProfileValidationFailure('invalid_profile_category', {
         'path': 'entries[$index].key',
+        // Repair feedback keeps naming the writer's own sections; `keywords`
+        // is accepted for structured producers but not suggested to it yet.
         'allowed_values': ProfileCorrections.categories.keys.toList(),
       });
+    }
+    if (item.containsKey('items')) {
+      final valid =
+          kind == 'profile' &&
+          validProfileItems(item['key'] as String, item['items']);
+      if (!valid) reject('entry_items', '.items');
     }
     if (item.containsKey('brief')) {
       if (kind != 'timeline') throw StateError('invalid_projection_kind');
@@ -286,11 +340,12 @@ void validateProfileEntries(
           for (final id in invalid.take(120))
             {
               'evidence_id': id,
-              'relation': const {
-                'participant',
-                'addressed',
-                'app',
-              }.contains(originals[id]!['relation'])
+              'relation':
+                  const {
+                    'participant',
+                    'addressed',
+                    'app',
+                  }.contains(originals[id]!['relation'])
                   ? originals[id]!['relation']
                   : 'unknown',
             },
@@ -614,8 +669,10 @@ class ProfileRepository {
       final hasNewTimeline = entries.any((e) => e['kind'] == 'timeline');
       // A null/omitted profile category or an empty Timeline is not a deletion.
       // Prior suggestions never become current actionable candidates again.
-      final newTimelineKeys = entries.where((e) => e['kind'] == 'timeline')
-          .map((e) => e['key']).toSet();
+      final newTimelineKeys = entries
+          .where((e) => e['kind'] == 'timeline')
+          .map((e) => e['key'])
+          .toSet();
       final preserved = oldEntries.where((e) {
         if (!_trustedTimeline(e)) return false;
         final kind = e['kind'] ?? 'profile';
@@ -623,7 +680,7 @@ class ProfileRepository {
             ? !newTimelineKeys.contains(e['key']) &&
                   (!hasNewTimeline || mergeTimelineHistory)
             : kind == 'profile' &&
-                  ProfileCorrections.categories.containsKey(e['key']) &&
+                  profileEntryCategories.contains(e['key']) &&
                   !newProfileKeys.contains(e['key']);
       }).toList();
       final publishedKeys = entries.map((e) => e['key'] as String).toSet();
@@ -694,8 +751,7 @@ class ProfileRepository {
         if (timelineInputBasis != null) ...{
           'timeline_input_basis': Map<String, String>.from(timelineInputBasis),
           'timeline_basis_corrections': timelineBasisCorrections,
-        }
-        else if (retained?['processing_provider'] == provider &&
+        } else if (retained?['processing_provider'] == provider &&
             retained?['consent_revision'] == consentRevision &&
             retained?['source_generation'] == sources.generation &&
             retained?['timeline_input_basis'] is Map) ...{

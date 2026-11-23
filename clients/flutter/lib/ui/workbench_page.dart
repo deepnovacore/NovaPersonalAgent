@@ -961,9 +961,16 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final suggested = version > 0 ? '' : draft['about'] as String? ?? '';
     final work = version > 0 ? const [] : _rows(draft['work']);
     final about = confirmed.isNotEmpty ? confirmed : suggested;
-    final interests = (draft['interests'] as List? ?? [])
-        .whereType<String>()
-        .toList();
+    // Host snapshots send `{id, label, detail}`; older hosts sent strings.
+    final interests = [
+      for (final item in draft['interests'] as List? ?? [])
+        if (item is String)
+          item
+        else if (item is Map && item['label'] is String)
+          '${item['detail'] ?? ''}'.isEmpty
+              ? item['label'] as String
+              : '${item['label']}：${item['detail']}',
+    ];
     final memory = snapshot?.object('memory') ?? {};
     final overview = memory['overview'] as Map?;
     final entries = _rows(

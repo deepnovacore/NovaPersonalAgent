@@ -186,6 +186,50 @@ void main() {
     },
   );
   testWidgets(
+    'structured Host interests and new contract fields are read without breaking older views',
+    (tester) async {
+      final state = seededState();
+      await state.apply({
+        'v': 1,
+        'type': 'snapshot',
+        'snapshot': {
+          ...state.snapshot,
+          'schema_version': 1,
+          'revision': 2,
+          'profile': {'about': '', 'version': 0},
+          'timeline_opening': '这周整体平稳。',
+          'profile_presentation': {
+            'about': '电脑整理的介绍',
+            'source': 'current',
+            'work': [
+              {'id': 'w_1', 'title': '当前项目', 'text': '项目进展'},
+            ],
+            'interests': [
+              {'id': 'i_1', 'label': '天文摄影', 'detail': ''},
+              {
+                'id': 'i_2',
+                'label': '读书',
+                'detail': '每周记笔记',
+                'added_at': '2026-03-02T08:00:00Z',
+              },
+            ],
+            'keywords': [
+              {'id': 'k_1', 'text': '摄影'},
+            ],
+          },
+        },
+      });
+      await pumpClient(tester, state);
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看与编辑'));
+      await tester.pumpAndSettle();
+      expect(find.text('项目进展'), findsOneWidget);
+      expect(find.text('天文摄影 · 读书：每周记笔记'), findsOneWidget);
+      expect(state.snapshot['timeline_opening'], '这周整体平稳。');
+    },
+  );
+  testWidgets(
     'routine edits stay queued in the background without internal request labels',
     (tester) async {
       final state = seededState();

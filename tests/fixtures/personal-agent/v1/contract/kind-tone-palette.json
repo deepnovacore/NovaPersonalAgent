@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "source": "clients/desktop/src/renderer/workbench.css (.timeline-attention-card[data-kind] and .timeline-fact[data-tone] h4::before)",
+  "kind": {
+    "insight": {
+      "semantic": "default",
+      "light": {
+        "accent": "#087fae",
+        "wash": "#e9f5fb"
+      },
+      "dark": {
+        "accent": "#72bddc",
+        "wash": "#1b303c"
+      }
+    },
+    "attention": {
+      "semantic": "attention",
+      "light": {
+        "accent": "#b34d53",
+        "wash": "#fff0ed"
+      },
+      "dark": {
+        "accent": "#f29a9e",
+        "wash": "#39262d"
+      }
+    },
+    "deadline": {
+      "semantic": "deadline",
+      "light": {
+        "accent": "#9c6b19",
+        "wash": "#fff5df"
+      },
+      "dark": {
+        "accent": "#e4bc77",
+        "wash": "#352e22"
+      }
+    },
+    "progress": {
+      "semantic": "progress",
+      "light": {
+        "accent": "#138478",
+        "wash": "#e5f5ef"
+      },
+      "dark": {
+        "accent": "#72c9b6",
+        "wash": "#1b342f"
+      }
+    }
+  },
+  "tone": {
+    "neutral": {
+      "semantic": "none",
+      "light": null,
+      "dark": null
+    },
+    "risk": {
+      "semantic": "risk",
+      "light": "#dc5364",
+      "dark": "#dc5364"
+    },
+    "warning": {
+      "semantic": "warning",
+      "light": "#d49020",
+      "dark": "#d49020"
+    },
+    "positive": {
+      "semantic": "positive",
+      "light": "#229778",
+      "dark": "#229778"
+    }
+  },
+  "notes": "Tone dots have no dark override in the desktop stylesheet, so dark repeats light. Neutral facts show no dot."
+}

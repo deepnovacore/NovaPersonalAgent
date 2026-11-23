@@ -1,0 +1,26 @@
+{
+  "about": "You coordinate a small sample project and keep its notes in order.",
+  "work": [
+    {
+      "id": "w_sample01",
+      "title": "Sample report",
+      "text": "Collecting comments on the sample report draft."
+    }
+  ],
+  "interests": [
+    {
+      "id": "i_old",
+      "text": "Note taking: keeps structured notes"
+    }
+  ],
+  "keywords": [
+    {
+      "id": "k_sample01",
+      "text": "Reports"
+    },
+    {
+      "id": "k_sample02",
+      "text": "B2B"
+    }
+  ]
+}

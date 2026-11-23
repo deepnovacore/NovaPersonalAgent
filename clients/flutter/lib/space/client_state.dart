@@ -533,6 +533,7 @@ class SpaceClientState extends ChangeNotifier {
         'profile',
         'profile_presentation',
         'timeline_entries',
+        'timeline_opening',
         'timeline_available_evidence_ids',
         'conversations',
         'schedules',

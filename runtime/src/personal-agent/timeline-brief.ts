@@ -8,6 +8,7 @@ import {abortable} from '../core/camera-session.js'
 import {sourceTagSchema,type SourceTag} from '../memory/provenance.js'
 import type {TimelineCachePort,TimelineRunOptions} from './timeline-cache.js'
 import {clusterCards} from './timeline-cluster.js'
+import {timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema} from './display-contract.js'
 
 export interface TimelineAccess {scope:string;allowed:boolean;legacy_refs:readonly string[]}
 export interface TimelineInput {account_scope?:string;history_only?:boolean;id:string;version:string;kind:string;text:string;observed_at:string;group?:string;evidence_refs?:string[];relation?:'self'|'addressed'|'participant'|'system';source?:SourceTag;author?:{key:string;name?:string;kind:'person'|'system'|'unknown';is_user:boolean}}
@@ -37,7 +38,10 @@ export const timelineReplySchema=z.object({cards:z.array(z.object({
  category:z.string().trim().min(1).max(40),title:z.string().trim().min(1).max(96),why_now:z.string().trim().min(1).max(160),
  facts:z.array(z.object({label:z.string().trim().max(32).default(''),tone:z.enum(['neutral','risk','warning','positive']).default('neutral'),text:z.string().trim().min(1).max(160),quote:z.string().min(1).max(600),ref}).strict()).min(1).max(3),
  next_steps:z.array(z.object({title:z.string().trim().min(1).max(40),detail:z.string().trim().min(1).max(100)}).strict()).max(3).default([]),
- uncertainty:z.string().max(160),actions:z.array(z.object({label:z.string().trim().min(1).max(40),kind:z.enum(['discuss','draft'])}).strict()).max(2),refs:z.array(ref).min(1).max(TIMELINE_MAX_REFS),
+ uncertainty:z.string().max(160),
+ /** Optional companion fields (display contract); absent from older replies and stored cards. */
+ question:timelineQuestionSchema.optional(),closing:timelineClosingSchema.optional(),
+ actions:z.array(z.object({label:z.string().trim().min(1).max(40),kind:z.enum(['discuss','draft'])}).strict()).max(2),refs:z.array(ref).min(1).max(TIMELINE_MAX_REFS),
  /** Set only when this output revises an already published card; the host then keeps that stable identity. */
  prior_id:z.string().min(1).max(128).optional(),
 }).strict())}).strict()
@@ -82,7 +86,9 @@ const migrateTimelineState=(raw:unknown):unknown=>{
  if(state.version!==1&&state.version!==2&&state.version!==undefined)return raw
  return {...state,version:2,checkpoint:{last_success_at:typeof state.updated_at==='string'?state.updated_at:null,input_versions:Array.isArray(state.basis)?state.basis:[],generation:typeof state.key==='string'?state.key:''}}
 }
-const stateSchema=z.preprocess(migrateTimelineState,z.object({diagnostics:timelineDiagnosticsSchema.nullable().default(null),failure:failureSchema.nullable().default(null),version:z.literal(2),checkpoint:checkpointSchema,perspective_revision:z.number().int().default(0),key:z.string(),local_date:z.string(),timezone:z.string().nullable().default(null),basis:z.array(z.object({id:ref,version:z.string()})),cards:z.array(cardSchema),updated_at:z.string().nullable(),last_attempt:z.number(),dismissed:z.array(z.string()).max(256)}))
+const stateSchema=z.preprocess(migrateTimelineState,z.object({diagnostics:timelineDiagnosticsSchema.nullable().default(null),failure:failureSchema.nullable().default(null),version:z.literal(2),checkpoint:checkpointSchema,perspective_revision:z.number().int().default(0),key:z.string(),local_date:z.string(),timezone:z.string().nullable().default(null),basis:z.array(z.object({id:ref,version:z.string()})),cards:z.array(cardSchema),updated_at:z.string().nullable(),last_attempt:z.number(),dismissed:z.array(z.string()).max(256),
+ /** Optional opening line for the whole timeline; reserved storage, not generated yet. */
+ opening:timelineOpeningSchema.optional()}))
 type State=z.infer<typeof stateSchema>
 const empty=():State=>({diagnostics:null,failure:null,version:2,checkpoint:{last_success_at:null,input_versions:[],generation:''},perspective_revision:1,key:'',local_date:'',timezone:null,basis:[],cards:[],updated_at:null,last_attempt:0,dismissed:[]})
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -170,7 +176,7 @@ export class TimelineBrief {
   const placed=<T extends {time?:z.infer<typeof resolvedTimeSchema>}>(card:T):T=>card.time?{...card,time:{...card.time,...effectiveTimelineAnchor(card.time)}}:card
   const cards=structuredClone(this.#visibleCards(state).map(raw=>placed(raw)).map(card=>({...card,sources_available:this.#sourcesAvailable(card,state,!this.#checking()),sources_checking:this.#checking(),historical:card.policy_revision!==1||!this.#sourcesAvailable(card,state,!this.#checking())})))
   const activeCount=cards.filter(card=>card.sources_available).length
-  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
+  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,...(this.#current(state)&&state.opening?{opening:state.opening}:{}),input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
    /** Active cards still have their original evidence; archived cards are retained history whose sources moved or were withdrawn. */
    active_count:activeCount,archived_count:cards.length-activeCount,
    /** Stable across batch-progress publishes, so an expanded page stays expanded while the same generation runs. */

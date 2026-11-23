@@ -22,6 +22,13 @@ export function shortLabel(text:unknown):string{
  return clip(head||clean)
 }
 
+/** One display line for an interest in the legacy `{text}` or the structured `{label, detail}` shape. */
+export function interestText(item:any):string{
+ if(typeof item?.text==='string'&&item.text.trim())return item.text
+ const label=typeof item?.label==='string'?item.label.trim():'',detail=typeof item?.detail==='string'?item.detail.trim():''
+ return label&&detail?`${label}：${detail}`:label
+}
+
 /** The writer's own keywords lead the row when present; otherwise labels are derived from interests and work titles. A keyword that also names an interest is shown once, in the top row. */
 export function profileTopics(modelKeywords:readonly any[]|undefined,interests:readonly any[],work:readonly any[],max=8):{keywords:string[];interests:any[]}{
  const seen=new Set<string>(),own:string[]=[]

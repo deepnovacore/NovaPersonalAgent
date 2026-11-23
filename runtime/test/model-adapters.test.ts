@@ -638,9 +638,9 @@ test('a profile interest at the generation limit is accepted by the news module'
  const within='关'.repeat(100)
  const reply={about:null,work:[],interests:[{text:within,refs:['e0']}]}
  const result=await new GatewayPersonalWriter({gateway:profileFixtureGateway(()=>reply,()=>({about:null,work:[],interests:[{text:within,refs:['e0']}]})),model:'m'}).generateProfile(entries,new AbortController().signal)
- assert.equal(result.interests.length,1);assert.ok(result.interests.every(item=>item.text.length<=100),'the profile stays inside the news module limit')
+ assert.equal(result.interests.length,1);assert.ok(result.interests.every(item=>item.text!.length<=100),'the profile stays inside the news module limit')
  const dir=await mkdtemp(join(await realpath(tmpdir()),'profile-news-')),news=new NewsService({path:join(dir,'news.json'),changed:()=>{/* observer fixture */},firstRefreshMs:null})
- try{await news.open?.();assert.equal(await news.seedInterests(result.interests.map(item=>item.text)),true,'every generated interest can seed the news module')}finally{await news.close?.();await rm(dir,{recursive:true,force:true})}
+ try{await news.open?.();assert.equal(await news.seedInterests(result.interests.map(item=>item.text!)),true,'every generated interest can seed the news module')}finally{await news.close?.();await rm(dir,{recursive:true,force:true})}
 })
 
 test('selection spends its budget across the whole history even when each observation cites several messages',async()=>{
