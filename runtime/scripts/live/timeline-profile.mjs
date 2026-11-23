@@ -15,36 +15,21 @@
  */
 import {AsyncLocalStorage} from 'node:async_hooks'
 import {createHash} from 'node:crypto'
-import {existsSync, realpathSync, statSync} from 'node:fs'
+import {existsSync, realpathSync} from 'node:fs'
 import {mkdir, readFile, readdir, writeFile} from 'node:fs/promises'
-import {homedir} from 'node:os'
-import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
+import {dirname, join, relative, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {parseArgs} from 'node:util'
 import {execFileSync} from 'node:child_process'
 import {DatabaseSync} from 'node:sqlite'
+import {repo, fail, inside, checkedOut, checkedDataRoot, feishuStatePath, errorCode} from './timeline-profile-common.mjs'
 
-const repo = realpathSync(resolve(import.meta.dirname, '../../..'))
 const {values, positionals} = parseArgs({options: {
   'data-root': {type: 'string'}, out: {type: 'string'}, label: {type: 'string'}, only: {type: 'string'},
   timezone: {type: 'string'}, 'profile-batches': {type: 'string', default: '3'}, ledger: {type: 'string', default: 'workspace-graph.sqlite'},
   dist: {type: 'string'}, compare: {type: 'boolean'}, 'test-models': {type: 'string'},
 }, allowPositionals: true})
 
-const fail = message => { console.error('ERROR', message); process.exit(2) }
-const inside = (child, parent) => { const path = relative(parent, child); return path === '' || (!!path && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)) }
-/** Canonical path of a possibly not-yet-existing location: realpath of its nearest existing ancestor plus the rest. */
-function canonical(path) {
-  let current = resolve(path); const rest = []
-  while (!existsSync(current)) { rest.unshift(basename(current)); const parent = dirname(current); if (parent === current) break; current = parent }
-  return join(realpathSync(current), ...rest)
-}
-function checkedOut(path) {
-  if (!path) fail('--out <directory outside the repository> is required')
-  const out = canonical(path)
-  if (inside(out, repo)) fail('--out must be outside the repository: reports contain private data')
-  return out
-}
 const write = async (path, text) => { await mkdir(dirname(path), {recursive: true, mode: 0o700}); await writeFile(path, text, {mode: 0o600}) }
 
 // ---------------------------------------------------------------- run mode
@@ -66,19 +51,9 @@ async function run() {
     'config/config', 'memory-ledger/store-client', 'memory-substrate/resource', 'model/personal-writer', 'personal-agent/timeline-brief',
     'personal-agent/timeline-cache', 'personal-agent/timeline-inputs', 'memory/entry', 'memory/sensitivity', 'usage/context', 'memory/consumer'].map(load))
 
-  // Data root: a copy only. Refuse the default roots, any configured data directory and anything inside the repository.
-  const dataRoot = realpathSync(resolve(values['data-root']))
-  if (!statSync(dataRoot).isDirectory()) fail('--data-root must be a directory')
-  // The ledger refuses a parent that is not owner-only, exactly like the product data root.
-  if (process.platform !== 'win32' && (statSync(dataRoot).mode & 0o077)) fail('--data-root must be owner-only (chmod 700); copy with `cp -a`/`ditto` to keep permissions')
-  const home = homedir(), tilde = path => path.startsWith('~/') ? join(home, path.slice(2)) : path
   let settings
   if (!values['test-models']) { try { settings = loadSettings(process.env, true) } catch (error) { fail('settings could not be loaded (' + (error?.name ?? 'Error') + ')') } }
-  const forbidden = [join(home, '.nova-personal-agent'), join(home, '.nova-audio-agent'),
-    ...(settings ? [dirname(resolve(tilde(settings.blackboard_path))), dirname(resolve(tilde(settings.workspace_graph_path)))] : [])]
-    .filter(path => existsSync(path)).map(path => realpathSync(path))
-  if (forbidden.some(path => inside(dataRoot, path) || inside(path, dataRoot))) fail('--data-root looks like (or contains) the real data root; copy it elsewhere first')
-  if (inside(dataRoot, repo)) fail('--data-root must not be inside the repository')
+  const dataRoot = checkedDataRoot(values['data-root'], settings)
   const ledger = resolve(dataRoot, values.ledger)
   if (!inside(ledger, dataRoot) || !existsSync(ledger)) fail('ledger file not found inside --data-root: ' + values.ledger)
   const outRoot = checkedOut(values.out), outDir = join(outRoot, values.label), work = join(outDir, 'work')
@@ -131,6 +106,7 @@ async function run() {
       conversationProviders: models.conversationProviders ?? [], consolidation: {enabled: false}})
     if (memory.prefix !== models.userPrefix) throw Error('user_prefix_mismatch')
     await memory.open({deferBackground: true})
+    report.inputs.feishu_consent = await feishuConsent()
     await persist()
     if (values.only !== 'profile') await phase.run('timeline', () => timeline())
     if (values.only !== 'timeline') await phase.run('profile', () => profile())
@@ -144,6 +120,22 @@ async function run() {
     await persist(); await write(join(outDir, 'report.md'), redact(markdown(report), secrets))
     console.log(`Report (PRIVATE, keep outside the repository): ${join(outDir, 'report.json')}`)
     process.exitCode = report.status === 'completed' ? 0 : 1
+  }
+
+  /**
+   * Feishu evidence is admitted only after the connector re-confirms its saved consent in this ledger session, as the
+   * host does on startup. Restore the copy's Feishu state the same way, with a CLI that refuses every command.
+   */
+  async function feishuConsent() {
+    const statePath = feishuStatePath(dataRoot)
+    if (!existsSync(statePath)) return {state_present: false, active: false, note: 'no Feishu state in the copy: Feishu IM stays unadmitted, as in a host that never opened the connector'}
+    const {FeishuConnector} = await load('connectors/feishu/index')
+    const connector = new FeishuConnector({executable: 'lark-cli', credentialRoot: '/nonexistent', statePath, bootstrapOnly: true,
+      run: async () => { throw Error('cli_disabled_in_acceptance_run') },
+      processingGrant: (...args) => memory.processingGrant(...args), processingConsentTransition: (...args) => memory.feishuProcessingConsent(...args)})
+    try { await connector.open() } finally { await connector.close() }
+    const required = connector.snapshot().processing_consent_required
+    return {state_present: true, active: required === false, ...(required ? {note: 'saved Feishu consent does not match this extraction provider; Feishu IM stays unadmitted'} : {})}
   }
 
   async function timelineInputs() {
@@ -293,10 +285,6 @@ async function provenance(dist) {
     script_repo_revision: git('rev-parse', 'HEAD'), script_repo_dirty: (git('status', '--porcelain') ?? '').length > 0, node: process.version}
 }
 
-function errorCode(error) {
-  const code = typeof error?.classification === 'string' ? error.classification : typeof error?.code === 'string' ? error.code : error?.message
-  return {name: error?.name ?? 'Error', code: typeof code === 'string' && /^[\w.:-]{1,80}$/u.test(code) ? code : 'unclassified'}
-}
 const redact = (text, secrets) => secrets.filter(secret => typeof secret === 'string' && secret.length >= 8).reduce((value, secret) => value.replaceAll(secret, '[redacted]'), text)
 function stageKey(call) { return `${call.phase ?? '-'} · ${call.feature ?? '-'}/${call.operation ?? '-'}${call.schema_keys.length ? ' [' + call.schema_keys.join(',') + ']' : ''}` }
 function totals(calls) {
