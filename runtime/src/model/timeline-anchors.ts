@@ -4,7 +4,10 @@ import type {TimelineInput} from '../personal-agent/timeline-brief.js'
 const byTime=(a:TimelineInput,b:TimelineInput):number=>a.observed_at.localeCompare(b.observed_at)||a.id.localeCompare(b.id)
 
 /** Old messages that name a state change are the ones a current card still has to explain. */
-const STATE_WORDS=/(?:取消|完成|已完成|延期|推迟|恢复|撤回|截止|上线|发布|失败|阻塞|结束|关闭|卡住|cancelled|completed|postponed|resumed|reopened|blocked|failed|closed|recovered|resolved|restored|degraded|launched|released|started|ended)/iu
+// English words match whole words only: "restarted" is not "started", "enclosed" is not "closed".
+const STATE_WORDS=/(?:取消|完成|已完成|延期|推迟|恢复|撤回|截止|上线|发布|失败|阻塞|结束|关闭|卡住|\b(?:cancelled|completed|postponed|resumed|reopened|blocked|failed|closed|recovered|resolved|restored|degraded|launched|released|started|ended)\b)/iu
+/** State-word anchors are mandatory, so a long chatty history is capped to the ones nearest the newest message. */
+const MAX_STATE_ANCHORS=8
 
 /** How many messages directly before the newest one are always worth keeping. */
 /** Whether a message names a state change the current card must still explain. */
@@ -72,7 +75,8 @@ export function withTimelineAnchors(
   if(!mandatory&&used+input.text.length>budget)return
   seen.add(input.id);kept.push(input);used+=input.text.length
  }
- for(const input of stale)if(anchorIds.has(input.id)||input===stale[0]||STATE_WORDS.test(input.text))keep(input,true)
+ const stateAnchors=new Set(stale.filter(input=>!anchorIds.has(input.id)&&input!==stale[0]&&STATE_WORDS.test(input.text)).slice(-MAX_STATE_ANCHORS))
+ for(const input of stale)if(anchorIds.has(input.id)||input===stale[0]||stateAnchors.has(input))keep(input,true)
  for(const input of neighbours)keep(input,false)
  const ordered=[...kept,...fresh].sort(byTime)
  const omitted=inputs.length-ordered.length

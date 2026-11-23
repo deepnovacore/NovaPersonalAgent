@@ -97,8 +97,24 @@ test('global topic reconciliation co-locates non-overlapping old plans and later
  const gateway={complete:()=>Promise.resolve({text:JSON.stringify({groups:[{members:['t0','t1']}]})})} as unknown as ModelGateway
  const result=await reconcileTimelineTopics(gateway,'fixture',[{title:'开通权限',inputs:[old]},{title:'权限开通完成',inputs:[done]}],{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal)
  assert.equal(result.length,1);assert.deepEqual(result[0]!.inputs.map(i=>i.id),['old','done']);assert.equal(timelineCompositionBatches(result)[0]![0]!.history_complete,true)
- const invalid={complete:()=>Promise.resolve({text:JSON.stringify({groups:[{members:['t0']}]})})} as unknown as ModelGateway
- await assert.rejects(reconcileTimelineTopics(invalid,'fixture',[{title:'a',inputs:[old]},{title:'b',inputs:[done]}],{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal),/incomplete_timeline_reconciliation/)
+ // A non-compliant reply is asked for once more; a second failure keeps every topic independent instead of failing the briefing.
+ let calls=0,degraded=0
+ const invalid={complete:()=>{calls++;return Promise.resolve({text:JSON.stringify({groups:[{members:['t0']}]})})}} as unknown as ModelGateway
+ const fallback=await reconcileTimelineTopics(invalid,'fixture',[{title:'a',inputs:[old]},{title:'b',inputs:[done]}],{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,undefined,()=>degraded++)
+ assert.equal(calls,2);assert.equal(degraded,1);assert.deepEqual(fallback.map(topic=>topic.title),['a','b'])
+ calls=0;degraded=0
+ const repaired={complete:()=>Promise.resolve({text:JSON.stringify({groups:calls++?[{members:['t0']},{members:['t1']}]:[{members:['t0','t0']}]})})} as unknown as ModelGateway
+ assert.equal((await reconcileTimelineTopics(repaired,'fixture',[{title:'a',inputs:[old]},{title:'b',inputs:[done]}],{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,undefined,()=>degraded++)).length,2)
+ assert.equal(calls,2);assert.equal(degraded,0,'a compliant retry is not a degradation')
+})
+
+test('a topic index beyond the reconciliation budget composes every topic independently without a model call',async()=>{
+ const {reconcileTimelineTopics}=await import('../src/model/timeline-selection.js')
+ const topics=Array.from({length:513},(_,i)=>({title:'topic '+i,inputs:[{id:String(i),version:'1',kind:'im',text:'message '+i,observed_at:'2026-10-17T00:00:00Z'}]}))
+ let calls=0,degraded=0
+ const gateway={complete:()=>{calls++;return Promise.reject(Error('not called'))}} as unknown as ModelGateway
+ const result=await reconcileTimelineTopics(gateway,'fixture',topics,{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,undefined,()=>degraded++)
+ assert.equal(result.length,513);assert.equal(calls,0);assert.equal(degraded,1)
 })
 
 test('screening offers reused topic titles as read-only hints without treating them as evidence',async()=>{

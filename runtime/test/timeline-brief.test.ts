@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto'
 import {TimelineBrief,type TimelineInput} from '../src/personal-agent/timeline-brief.js'
 const input:TimelineInput={id:'message',version:'v1',kind:'im',text:'Synthetic node is still down',observed_at:'2026-10-17T01:00:00Z',relation:'participant'}
 const reply={cards:[{category:'需要关注',title:'Check the node',why_now:'Repeated alert needs checking',facts:[{text:'The node is down',quote:'node is still down',ref:'message'}],uncertainty:'No recovery confirmed',actions:[{label:'Draft a question',kind:'draft' as const}],refs:['message']}]}
-test('timeline uses ordinary evidence, caches across restart, preserves changed-source history and rejects new ungrounded facts',async()=>{
+test('timeline uses ordinary evidence, caches across restart, and keeps a fact whose quote no longer matches without the quote',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-brief-'));let calls=0
  const make=()=>new TimelineBrief(join(dir,'timeline.json'),()=>{calls++;return Promise.resolve(reply)},()=>undefined)
  let brief=make()
@@ -17,9 +17,9 @@ test('timeline uses ordinary evidence, caches across restart, preserves changed-
   await brief.refresh();assert.equal(brief.snapshot().cards.length,1);assert.equal(calls,1)
   await brief.close();brief=make();await brief.open();brief.update([input],'2026-10-17','Asia/Shanghai');assert.equal(brief.snapshot().cards.length,1);assert.equal(calls,1)
   brief.update([{...input,version:'v2',text:'recovered'}],'2026-10-17','Asia/Shanghai');assert.equal(brief.snapshot().cards.length,1);assert.equal(brief.snapshot().cards[0]!.sources_available,true,'a message whose permission bookkeeping drifted is still the same message')
-  await brief.refresh();assert.equal(brief.snapshot().cards.length,1,'new unsupported output cannot erase the previous success')
-  assert.equal(brief.snapshot().diagnostics?.host_dropped.unsupported_quote,1)
-  assert.equal(brief.snapshot().diagnostics?.published,0)
+  await brief.refresh();assert.equal(brief.snapshot().cards.length,1,'a quote mismatch removes the quote, not the fact or the card')
+  assert.equal(brief.snapshot().diagnostics?.quotes_dropped,1);assert.equal(brief.snapshot().diagnostics?.published,1)
+  assert.equal(brief.snapshot().cards[0]!.facts[0]!.text,'The node is down');assert.equal(brief.snapshot().cards[0]!.facts[0]!.quote,undefined)
   brief.update([],'2026-10-17','Asia/Shanghai');assert.equal(brief.snapshot().cards.length,1)
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
@@ -63,7 +63,10 @@ test('briefing retains evidence time across days and omits static background or 
  ]}),()=>undefined)
  try{
   await brief.open();brief.update([{...input,observed_at:'2026-10-12T18:00:00Z'}],'2026-10-17','Asia/Shanghai');await brief.refresh()
-  assert.equal(brief.snapshot().cards.length,1);assert.equal(brief.snapshot().cards[0]!.time.anchor_date,'2026-10-13')
+  // The unverifiable date claim is dropped alone; its card falls back to the reported anchor.
+  assert.deepEqual(brief.snapshot().cards.map(card=>card.title),['Check the node','Invented date']);assert.equal(brief.snapshot().cards[0]!.time.anchor_date,'2026-10-13')
+  const invented=brief.snapshot().cards[1]!;assert.equal(invented.time.occurred_on,null);assert.equal(invented.time.anchor_basis,'reported');assert.equal(invented.time.anchor_date,'2026-10-13');assert.deepEqual(invented.temporal.dates,[])
+  assert.equal(brief.snapshot().diagnostics?.date_claims_dropped,1)
   brief.update([{...input,observed_at:'2026-10-12T18:00:00Z'}],'2026-10-18','Asia/Shanghai');await brief.refresh()
   assert.equal(brief.snapshot().cards[0]!.time.anchor_date,'2026-10-13');assert.equal(brief.snapshot().cards[0]!.time.as_of,'2026-10-18')
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
@@ -299,11 +302,11 @@ test('retained citations survive the generation selection cap and historical ori
   assert.deepEqual(brief.retainedEvidenceIds(),['message'])
   const newer=Array.from({length:5200},(_,i)=>({...input,id:'new-'+i}))
   brief.update([...newer,input],'2026-10-18','UTC');assert.equal(brief.snapshot().cards.length,1)
-  brief.update([{...input,history_only:true}],'2026-11-18','UTC');await brief.refresh()
+  brief.update([{...input,history_only:true}],'2026-10-25','UTC');await brief.refresh()
   assert.equal(brief.snapshot().cards.length,1);assert.equal(observed[0]!.id,'message','no historical-only generation')
-  brief.update([{...input,history_only:true},newer[0]!],'2026-11-18','UTC');await brief.refresh()
+  brief.update([{...input,history_only:true},newer[0]!],'2026-10-25','UTC');await brief.refresh()
   assert.deepEqual(observed.map(i=>i.id),['new-0']);assert.equal(brief.snapshot().cards.length,1)
-  brief.update([],'2026-11-18','UTC');assert.equal(brief.snapshot().cards.length,1)
+  brief.update([],'2026-10-25','UTC');assert.equal(brief.snapshot().cards.length,1)
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -593,4 +596,82 @@ test('a batch of new messages triggers synthesis once the minimum spacing has pa
   t.mock.timers.tick(5*60_000);assert.equal(brief.snapshot().status==='working',false,'not before ten minutes since the last run')
   t.mock.timers.tick(6*60_000);assert.equal(brief.snapshot().status,'working')
  })
+})
+
+test('a card citing an input that is not there is the only reference failure that drops it',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-unknown-ref-'))
+ const card=reply.cards[0]!
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards:[
+  {...card,title:'Invented source',facts:[{text:'The node is down',quote:'node is still down',ref:'missing'}]},
+  {...card,title:'Invented date source',temporal:{kind:'event',dates:[{role:'occurred',date:'2026-10-16',ref:'missing',quote:'昨天'}]}},
+  {...card,title:'Loose quote',facts:[{text:'The node is down',quote:'paraphrased words',ref:'message'}]},
+ ]}),()=>undefined)
+ try{
+  await brief.open();brief.update([input],'2026-10-17','Asia/Shanghai');await brief.refresh()
+  assert.deepEqual(brief.snapshot().cards.map(card=>card.title),['Loose quote'])
+  assert.equal(brief.snapshot().diagnostics?.host_dropped.unknown_reference,2);assert.equal(brief.snapshot().diagnostics?.quotes_dropped,1)
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('companion fields: a malformed question is dropped alone, a closing needs host time showing the matter ended, and the opening is stored',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-companion-'))
+ const card=reply.cards[0]!,ended={...input,id:'ended',text:'2026-10-15 发布已完成',observed_at:'2026-10-16T01:00:00Z'}
+ let opening:unknown='先看看节点告警 e12'
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({opening,cards:[
+  {...card,title:'Malformed question',question:{text:'Still down?',options:[{label:'Yes'}]},closing:'Done'},
+  {...card,title:'Good question',refs:['second'],facts:[{text:'Second node down',quote:'Second node',ref:'second'}],question:{text:'Is the node still down (e3)?',options:[{label:'Still down'},{label:'Recovered'}]}},
+  {...card,title:'Ended release',refs:['ended'],facts:[{text:'Release finished',quote:'发布已完成',ref:'ended'}],temporal:{kind:'event',dates:[{role:'occurred',date:'2026-10-15',ref:'ended',quote:'2026-10-15'}]},closing:'这件事已经收尾'},
+ ]} as never),()=>undefined)
+ try{
+  await brief.open();brief.update([input,ended,{...input,id:'second',text:'Second node is down'}],'2026-10-17','Asia/Shanghai');await brief.refresh()
+  const cards=new Map(brief.snapshot().cards.map(card=>[card.title,card]))
+  assert.equal(cards.size,3,'no companion field can drop a card')
+  assert.equal(cards.get('Malformed question')!.question,undefined);assert.equal(cards.get('Malformed question')!.closing,undefined,'an unknown-time matter cannot be closed')
+  assert.equal(cards.get('Good question')!.question?.text,'Is the node still down?','internal ids are stripped from companion text')
+  assert.equal(cards.get('Ended release')!.closing,'这件事已经收尾')
+  assert.equal(brief.snapshot().opening,'先看看节点告警')
+  opening={not:'a line'};await brief.refresh()
+  assert.equal(brief.snapshot().opening,'先看看节点告警','a malformed opening never fails the batch and keeps the previous line')
+  assert.equal(brief.snapshot().cards.length,3)
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('cards leave with the two-week window and take their dismissals with them, without resurrecting old dismissals',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-retire-')),path=join(dir,'timeline.json')
+ const card=reply.cards[0]!,old={...input,id:'old',text:'Old node is down',observed_at:'2026-10-01T01:00:00Z'}
+ let cards=[{...card,title:'Old card',refs:['old'],facts:[{text:'Old node down',quote:'Old node is down',ref:'old'}]},card]
+ const brief=new TimelineBrief(path,()=>Promise.resolve({cards}),()=>undefined)
+ try{
+  await brief.open();brief.update([old,input],'2026-10-14','Asia/Shanghai');await brief.refresh()
+  assert.equal(brief.snapshot().cards.length,2)
+  const oldId=brief.snapshot().cards.find(card=>card.title==='Old card')!.id
+  await brief.dismiss(oldId)
+  cards=[card];brief.update([old,input],'2026-10-20','Asia/Shanghai');await brief.refresh()
+  assert.deepEqual(brief.snapshot().cards.map(card=>card.title),['Check the node'])
+  assert.equal(brief.snapshot().diagnostics?.cards_retired,1)
+  const saved=JSON.parse(await readFile(path,'utf8')) as {cards:{id:string}[];dismissed:string[]}
+  assert.ok(!saved.cards.some(card=>card.id===oldId),'the retired card leaves storage');assert.deepEqual(saved.dismissed,[],'its dismissal goes with it')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('more than 256 dismissals are all kept while their cards exist',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-dismiss-')),path=join(dir,'timeline.json')
+ const inputs=Array.from({length:300},(_,i)=>({...input,id:'m'+i,text:'Synthetic node '+i+' is down'}))
+ const brief=new TimelineBrief(path,()=>Promise.resolve({cards:inputs.map(item=>({...reply.cards[0]!,title:'Node '+item.id,refs:[item.id],facts:[{text:'Down',quote:item.text,ref:item.id}]}))}),()=>undefined)
+ try{
+  await brief.open();brief.update(inputs,'2026-10-17','Asia/Shanghai');await brief.refresh()
+  const ids=brief.snapshot().cards.map(card=>card.id);assert.equal(ids.length,300)
+  for(const id of ids)await brief.dismiss(id)
+  assert.equal(brief.snapshot().cards.length,0,'the first dismissals are not cut off and resurrected')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('each card stores the newest source time of its verified references',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-observed-'))
+ const note={...input,id:'memory:note',kind:'memory',text:'Saved note about the node',observed_at:'2026-10-17T03:00:00Z'}
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards:[{...reply.cards[0]!,refs:['message','memory:note']}]}),()=>undefined)
+ try{
+  await brief.open();brief.update([{...input,source:{evidence_id:'message',type:'im',label:'Chat',observed_at:'2026-10-17T01:00:00Z'}},note],'2026-10-17','Asia/Shanghai');await brief.refresh()
+  assert.equal((brief.snapshot().cards[0] as {observed_at?:string}).observed_at,'2026-10-17T03:00:00Z','an unlabelled reference still counts')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })

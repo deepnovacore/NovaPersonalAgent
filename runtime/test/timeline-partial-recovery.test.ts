@@ -26,7 +26,10 @@ test('retrying a split topic does not compose its already completed old-only bat
  try{
   await cache.open();await brief.open();brief.update(inputs,'2026-10-31','UTC');await brief.refresh()
   const before=calls.length;fail=false;await brief.refresh()
-  assert.deepEqual(calls.slice(before),[['m15']],'completed old-only chunks must not be recomposed')
+  const retried=calls.slice(before)
+  // State-word anchors are capped (MAX_STATE_ANCHORS), so the retry may carry a few anchors with m15, but no call may be old-only.
+  assert.equal(retried.length,1,'only the failed topic is composed again');assert.ok(retried.every(ids=>ids.includes('m15')),'completed old-only chunks must not be recomposed')
+  assert.equal(retried[0]!.length<=10,true,'the history is trimmed to capped anchors')
  }finally{await brief.close();await cache.flush();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -64,7 +67,7 @@ for(const restart of [false,true])for(const empty of [false,true])test(`partial 
   assert.deepEqual(brief.snapshot().diagnostics?.failed_batches,[])
   assert.ok(brief.snapshot().checkpoint.generation)
   await brief.refresh({force:true})
-  assert.equal(composed.length,before+1,'fully covered empty topics are complete too')
+  assert.deepEqual(composed.slice(before+1).flat().sort(),inputs.map(input=>input.text),'a manual refresh with nothing new recomposes every topic instead of skipping them all')
  }finally{await brief.close();await cache.flush();await rm(dir,{recursive:true,force:true})}
 })
 
