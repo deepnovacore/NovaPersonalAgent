@@ -28,6 +28,8 @@ import {createFrontendUsage} from './frontend-usage.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
 import {createSpaceCreateHandler} from './space-create.mjs'
 import {createTailscaleRelay} from './tailscale-relay.mjs'
+import {createLocalModelService} from './local-models/service.mjs'
+import {applyLocalModelEnvironment, localModelConflict} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
 import {parseSettingsCommit, validatePreparedSettings, prepareCapabilityCommit, readCapabilityDocument, readCapabilityEditor, publicCapabilityProbe, capabilityEnvironment, assertEditorSafe, referencedCapabilitySecrets, capabilityPath, capabilityDocumentRevision, invalidCommit} from './capabilities-settings.mjs'
 import {parseCapabilityRegistry} from '@nova-personal-agent/runtime/desktop'
@@ -246,6 +248,7 @@ let windowsPresentation = null
 let boardWindow = null
 let clearingConversation = null
 let settingsWindow = null
+let localModelService = null
 let setupWindow = null
 let pendingSettingsCategory = null
 let wakeWord = null
@@ -340,6 +343,20 @@ function sendToWindow(window, channel, ...args) {
 
 function sendToOrb(channel, ...args) {
   sendToWindow(mainWindow, channel, ...args)
+}
+
+function localModels() {
+  localModelService ??= createLocalModelService({
+    userData: app.getPath('userData'),
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    packageRoot,
+    // Electron's fetch follows the system proxy, which mainland users often need for model mirrors.
+    fetchImpl: (...args) => net.fetch(...args),
+    notify: event => sendToSettings('nova:local-models:event', event),
+    log: (code, detail) => console.error(`[desktop-diagnostic] ${code}`, JSON.stringify(detail ?? {})),
+  })
+  return localModelService
 }
 
 function sendToSettings(channel, ...args) {
@@ -1463,6 +1480,15 @@ async function launchBackend(smokeChannel, onExit) {
         applyChatGptEnvironment(spec.env,view,chatGptBroker)
       }
     }
+    if (!acceptance && currentSettings?.modelService === 'local') {
+      // A Host Space keeps its routes in its own document; local lanes are merged over them.
+      const hostRoutes = spec.env.NOVA_SPACE_HOST_CONFIG && !spec.env.MODEL_ROUTES?.trim()
+        ? await loadSpaceHostRuntime().then(runtime => runtime.readHostModelRoutes(spec.env.NOVA_SPACE_HOST_CONFIG)?.routes ?? {}).catch(() => null)
+        : undefined
+      const conflict = localModelConflict(spec.env, currentSettings, {hostRoutes})
+      const endpoint = await localModels().llmEndpoint(currentSettings, {blocked: conflict?.code})
+      applyLocalModelEnvironment(spec.env, currentSettings, endpoint, {hostRoutes})
+    } else if (!acceptance) await localModels().llmEndpoint(currentSettings)
     computerLaunchEnvironment = spec.env
     if (codingUnavailable) spec.env.CODING_MODULE_ENABLED = 'false'
     const blocking = describeHostBlockingEnvironment(spec.env, true)
@@ -2329,6 +2355,21 @@ async function startSelectedCamera(camera, smokeChannel) {
     if(!acceptance&&presentationMode!=='background')wakeWord?.start()
     return settingsView()
   })
+  ipcMain.handle('nova:local-models:command', async (event, command, id) => {
+    if (event.sender !== settingsWindow?.webContents) throw new Error('local model command rejected')
+    const service = localModels()
+    if (command === 'view') return service.view()
+    if (typeof id !== 'string' || id.length > 64) throw new Error('invalid local model')
+    try {
+      if (command === 'download') service.download(id)
+      else if (command === 'cancel') service.cancel(id)
+      else if (command === 'remove') await service.remove(id, currentSettings)
+      else throw new Error('invalid local model command')
+    } catch (error) {
+      return {...await service.view(), error: error.code ?? 'failed', message: error.message}
+    }
+    return service.view()
+  })
   ipcMain.handle('nova:settings:voice-preset', async (event, action, settings) => {
     if (event.sender !== settingsWindow?.webContents) throw new Error('voice preset rejected')
     try {
@@ -2795,7 +2836,10 @@ app.on('before-quit', event => {
     await maintenance?.close()
     sourceSmokeStage('maintenance_closed')
   }), wait(3000).then(() => sourceSmokeStage('maintenance_deadline'))])
-  const relayDrain = backendDrain.finally(() => tailscaleRelay.close())
+  // Stopping the local LLM now also abandons a model load that a pending backend launch is waiting on,
+  // which would otherwise hold the drain for the full load timeout.
+  const engineStop = localModelService?.stop()
+  const relayDrain = backendDrain.finally(() => Promise.all([tailscaleRelay.close(), engineStop]))
   const drain = Promise.all([relayDrain, maintenanceDrain, feishuSetupOwner.release()])
   const resumeQuit = () => { quitDrained = true; sourceSmokeStage('quit_resumed'); app.quit() }
   quitDrain = drain.then(resumeQuit, resumeQuit)

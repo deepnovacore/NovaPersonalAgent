@@ -1,0 +1,330 @@
+import {createHash} from 'node:crypto'
+import {EventEmitter} from 'node:events'
+import {createReadStream, createWriteStream, existsSync, promises as fs, readFileSync} from 'node:fs'
+import {dirname, posix, resolve, sep} from 'node:path'
+import {pipeline} from 'node:stream/promises'
+import {setTimeout as delay} from 'node:timers/promises'
+import tar from 'tar-stream'
+import unbzip2 from 'unbzip2-stream'
+import {findModel, modelDownloadBytes} from './catalog.mjs'
+
+const MARKER = '.nova-installed.json'
+const PARTIAL = '.partial'
+const IDLE_TIMEOUT_MS = 60_000
+const DISK_MARGIN_BYTES = 512 * 1024 ** 2
+const REMOVE = {recursive: true, force: true, maxRetries: 10, retryDelay: 100}
+
+export class LocalModelError extends Error {
+  constructor(code, message) { super(message); this.code = code }
+}
+
+async function hashFile(path, hash = createHash('sha256')) {
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash
+}
+
+async function sizeOf(path) {
+  try { return (await fs.stat(path)).size } catch (error) { if (error.code === 'ENOENT') return 0; throw error }
+}
+
+/** Maps an archive entry to its installed relative path, or null when it is not selected or unsafe. */
+export function selectArchiveEntry(entryName, extract) {
+  const parts = entryName.replace(/^\.\//, '').split('/').filter(Boolean)
+  // sherpa-onnx archives wrap everything in one top-level directory named after the model.
+  const relative = parts.slice(1).join('/')
+  if (!relative || parts.some(part => part === '..' || part === '.') || posix.isAbsolute(entryName)) return null
+  for (const rule of extract) {
+    if (rule === '*') return relative
+    if (rule.endsWith('/') ? relative.startsWith(rule) : relative === rule) return relative
+  }
+  return null
+}
+
+async function extractArchive(archivePath, targetDirectory, extract) {
+  const extractor = tar.extract()
+  const written = new Set()
+  extractor.on('entry', (header, stream, next) => {
+    const relative = header.type === 'file' ? selectArchiveEntry(header.name, extract) : null
+    if (!relative) {
+      stream.on('end', next)
+      stream.resume()
+      return
+    }
+    const destination = resolve(targetDirectory, relative)
+    if (!destination.startsWith(targetDirectory + sep)) {
+      extractor.destroy(new LocalModelError('archive_invalid', '模型压缩包包含不安全的路径'))
+      return
+    }
+    written.add(relative)
+    fs.mkdir(dirname(destination), {recursive: true, mode: 0o700})
+      .then(() => pipeline(stream, createWriteStream(destination, {flags: 'wx', mode: 0o600})))
+      .then(() => next(), error => extractor.destroy(error))
+  })
+  await pipeline(createReadStream(archivePath), unbzip2(), extractor)
+  for (const rule of extract.filter(rule => rule !== '*' && !rule.endsWith('/'))) {
+    if (!written.has(rule)) throw new LocalModelError('archive_invalid', `模型压缩包缺少 ${rule}`)
+  }
+  if (written.size === 0) throw new LocalModelError('archive_invalid', '模型压缩包为空')
+}
+
+/**
+ * Downloads catalog models into `root/<id>/`. Partial files survive cancellation and restarts so a later
+ * download resumes with an HTTP Range request; nothing is visible under `root/<id>/` until every file has
+ * matched its pinned sha256 and the staging directory has been renamed into place.
+ */
+export class LocalModelManager extends EventEmitter {
+  constructor({root, catalog, fetchImpl = fetch, statfs = fs.statfs}) {
+    super()
+    this.root = resolve(root)
+    this.catalog = catalog
+    this.fetchImpl = fetchImpl
+    this.statfs = statfs
+    this.active = new Map()
+    this.errors = new Map()
+    this.removals = new Map()
+  }
+
+  modelDirectory(id) { return resolve(this.root, id) }
+  partialDirectory(id) { return resolve(this.root, PARTIAL, id) }
+
+  model(id) {
+    const model = findModel(this.catalog, id)
+    if (!model) throw new LocalModelError('unknown_model', '未知的本地模型')
+    return model
+  }
+
+  installed(id) {
+    const model = this.model(id)
+    try {
+      const marker = JSON.parse(readFileSync(resolve(this.modelDirectory(id), MARKER), 'utf8'))
+      return marker.id === id && model.files.every(file => marker.files?.[file.name] === file.sha256)
+    } catch { return false }
+  }
+
+  /** Absolute paths of an installed model's files, keyed by role; archives resolve to the model directory. */
+  installedFiles(id) {
+    const model = this.model(id)
+    if (!this.installed(id)) return null
+    const directory = this.modelDirectory(id)
+    return Object.fromEntries(model.files.map(file => [file.role, file.role === 'archive' ? directory : resolve(directory, file.name)]))
+  }
+
+  async status(id) {
+    const model = this.model(id)
+    const totalBytes = modelDownloadBytes(model)
+    if (this.installed(id)) return {id, state: 'installed', receivedBytes: totalBytes, totalBytes}
+    const active = this.active.get(id)
+    if (active) return {id, state: 'downloading', receivedBytes: active.receivedBytes, totalBytes}
+    let receivedBytes = 0
+    for (const file of model.files) receivedBytes += Math.min(file.bytes, await sizeOf(resolve(this.partialDirectory(id), `${file.name}.part`)))
+    const error = this.errors.get(id)
+    if (error) return {id, state: 'error', receivedBytes, totalBytes, error}
+    return {id, state: receivedBytes > 0 ? 'paused' : 'absent', receivedBytes, totalBytes}
+  }
+
+  async statuses() {
+    return Promise.all(this.catalog.models.map(model => this.status(model.id)))
+  }
+
+  async usage() {
+    let installedBytes = 0
+    for (const model of this.catalog.models) if (this.installed(model.id)) installedBytes += modelDownloadBytes(model)
+    let freeBytes = null
+    try {
+      await fs.mkdir(this.root, {recursive: true, mode: 0o700})
+      const stats = await this.statfs(this.root)
+      freeBytes = Number(stats.bavail) * Number(stats.bsize)
+    } catch { /* Free space is advisory in the panel. */ }
+    return {installedBytes, freeBytes}
+  }
+
+  /** Starts or resumes a download; concurrent calls for the same model share one transfer. */
+  download(id) {
+    const model = this.model(id)
+    if (this.installed(id)) return Promise.resolve(this.installedFiles(id))
+    const existing = this.active.get(id)
+    if (existing) return existing.promise
+    if (this.removals.has(id)) return Promise.reject(new LocalModelError('busy', '模型正在删除，请稍后再试'))
+    const controller = new AbortController()
+    const state = {controller, receivedBytes: 0, committing: false, promise: null}
+    this.errors.delete(id)
+    state.promise = this.#run(model, state).then(
+      files => { this.active.delete(id); this.emit('state', {id, state: 'installed'}); return files },
+      error => {
+        this.active.delete(id)
+        const cancelled = controller.signal.aborted
+        if (!cancelled) this.errors.set(id, error instanceof LocalModelError ? error.code : 'download_failed')
+        this.emit('state', {id, state: cancelled ? 'paused' : 'error', error: cancelled ? undefined : error.message})
+        throw cancelled ? new LocalModelError('cancelled', '下载已暂停') : error
+      })
+    this.active.set(id, state)
+    this.emit('state', {id, state: 'downloading'})
+    return state.promise
+  }
+
+  /**
+   * Pauses a transfer; its partial files are kept for a later resume. Once every file is verified the
+   * install commits (unpack and rename) without interruption, since the partial files move into staging.
+   */
+  cancel(id) {
+    const active = this.active.get(id)
+    if (active && !active.committing) active.controller.abort()
+  }
+
+  /** Deletes a model and its partial files; downloads of the same model are refused until it finishes. */
+  remove(id) {
+    this.model(id)
+    const pending = this.removals.get(id)
+    if (pending) return pending
+    const removal = (async () => {
+      const active = this.active.get(id)
+      if (active) {
+        active.controller.abort()
+        await active.promise.catch(() => {})
+      }
+      this.errors.delete(id)
+      await fs.rm(this.partialDirectory(id), REMOVE)
+      await fs.rm(this.modelDirectory(id), REMOVE)
+      this.emit('state', {id, state: 'absent'})
+    })().finally(() => this.removals.delete(id))
+    this.removals.set(id, removal)
+    return removal
+  }
+
+  async #ensureSpace(model, partial) {
+    let needed = DISK_MARGIN_BYTES
+    for (const file of model.files) {
+      const remaining = file.bytes - Math.min(file.bytes, await sizeOf(resolve(partial, `${file.name}.part`)))
+      // An archive needs room for itself and its unpacked contents at the same time.
+      needed += file.role === 'archive' ? remaining + file.bytes * 2 : remaining
+    }
+    let free
+    try {
+      const stats = await this.statfs(this.root)
+      free = Number(stats.bavail) * Number(stats.bsize)
+    } catch { return }
+    if (free < needed) throw new LocalModelError('insufficient_space', `磁盘空间不足：还需要约 ${Math.ceil(needed / 1024 ** 3)} GB`)
+  }
+
+  async #run(model, state) {
+    const partial = this.partialDirectory(model.id)
+    await fs.mkdir(partial, {recursive: true, mode: 0o700})
+    await this.#ensureSpace(model, partial)
+    const done = new Map()
+    for (const file of model.files) done.set(file.name, Math.min(file.bytes, await sizeOf(resolve(partial, `${file.name}.part`))))
+    const report = () => {
+      state.receivedBytes = [...done.values()].reduce((sum, value) => sum + value, 0)
+      this.emit('progress', {id: model.id, receivedBytes: state.receivedBytes, totalBytes: modelDownloadBytes(model)})
+    }
+    for (const file of model.files) {
+      await this.#fetchFile(file, resolve(partial, `${file.name}.part`), state.controller.signal, bytes => { done.set(file.name, bytes); report() })
+    }
+    state.controller.signal.throwIfAborted()
+    state.committing = true
+    const staging = resolve(partial, 'staging')
+    await fs.rm(staging, REMOVE)
+    await fs.mkdir(staging, {recursive: true, mode: 0o700})
+    for (const file of model.files) {
+      const source = resolve(partial, `${file.name}.part`)
+      if (file.role === 'archive') await extractArchive(source, staging, file.extract)
+      // A rename keeps peak disk use at one copy of a multi-gigabyte model.
+      else await fs.rename(source, resolve(staging, file.name))
+    }
+    await fs.writeFile(resolve(staging, MARKER), JSON.stringify({
+      id: model.id,
+      files: Object.fromEntries(model.files.map(file => [file.name, file.sha256])),
+      installedAt: new Date().toISOString(),
+    }), {mode: 0o600})
+    const target = this.modelDirectory(model.id)
+    await fs.rm(target, REMOVE)
+    for (let attempt = 0; ; attempt++) {
+      try { await fs.rename(staging, target); break } catch (error) {
+        if (attempt === 10 || !['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error
+        await delay(100)
+      }
+    }
+    await fs.rm(partial, REMOVE)
+    return this.installedFiles(model.id)
+  }
+
+  async #fetchFile(file, partPath, signal, onBytes) {
+    let lastError
+    for (const source of file.sources) {
+      try {
+        await this.#fetchFrom(source, file, partPath, signal, onBytes)
+        return
+      } catch (error) {
+        // A mirror serving different bytes has already had its partial file discarded; the next source
+        // starts from zero.
+        if (signal.aborted) throw error
+        lastError = error
+      }
+    }
+    throw lastError instanceof LocalModelError ? lastError : new LocalModelError('download_failed', `模型下载失败：${lastError?.message ?? '网络错误'}`)
+  }
+
+  async #fetchFrom(source, file, partPath, signal, onBytes) {
+    let offset = Math.min(file.bytes, await sizeOf(partPath))
+    if (offset > 0 && await sizeOf(partPath) > file.bytes) {
+      await fs.rm(partPath, {force: true})
+      offset = 0
+    }
+    if (offset < file.bytes) {
+      const idle = new AbortController()
+      let timer
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => idle.abort(), IDLE_TIMEOUT_MS) }
+      arm()
+      try {
+        const response = await this.fetchImpl(source, {
+          headers: offset > 0 ? {Range: `bytes=${offset}-`} : {},
+          signal: AbortSignal.any([signal, idle.signal]),
+          redirect: 'follow',
+        })
+        if (response.status === 206) {
+          // Appending bytes from any other offset would corrupt the partial file.
+          const start = Number(/^bytes (\d+)-/.exec(response.headers.get('content-range') ?? '')?.[1])
+          if (start !== offset) {
+            await response.body?.cancel()
+            await fs.rm(partPath, {force: true})
+            throw new LocalModelError('download_failed', '下载源返回了错误的续传位置')
+          }
+        } else if (response.status === 200) offset = 0
+        else throw new LocalModelError('download_failed', `HTTP ${response.status}`)
+        if (!response.body) throw new LocalModelError('download_failed', '响应为空')
+        let written = offset
+        onBytes(written)
+        const body = response.body
+        // pipeline() rejects on a write failure such as ENOSPC and cancels the response body.
+        await pipeline(async function* () {
+          for await (const chunk of body) {
+            arm()
+            written += chunk.byteLength
+            if (written > file.bytes) throw new LocalModelError('checksum_mismatch', '模型文件大小与目录不符')
+            yield chunk
+            onBytes(written)
+          }
+        }, createWriteStream(partPath, {flags: offset > 0 ? 'a' : 'w', mode: 0o600})).catch(async error => {
+          if (error.code === 'checksum_mismatch') await fs.rm(partPath, {force: true})
+          if (idle.signal.aborted && !signal.aborted) throw new LocalModelError('download_failed', '下载超时')
+          throw error
+        })
+      } finally { clearTimeout(timer) }
+    }
+    if (await sizeOf(partPath) !== file.bytes) throw new LocalModelError('download_failed', '模型文件下载不完整')
+    const digest = (await hashFile(partPath)).digest('hex')
+    signal.throwIfAborted()
+    if (digest !== file.sha256) {
+      await fs.rm(partPath, {force: true})
+      throw new LocalModelError('checksum_mismatch', '模型文件校验失败，已删除，请重新下载')
+    }
+    onBytes(file.bytes)
+  }
+}
+
+export function localModelRoot(userData) {
+  return resolve(userData, 'local-models')
+}
+
+export function hasPartialDownloads(root) {
+  return existsSync(resolve(root, PARTIAL))
+}

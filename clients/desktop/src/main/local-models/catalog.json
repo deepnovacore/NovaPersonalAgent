@@ -1,0 +1,315 @@
+{
+  "schema": "nova.local-models",
+  "version": 1,
+  "models": [
+    {
+      "id": "qwen3.5-0.8b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "name": "Qwen3.5 0.8B",
+      "tier": "0.8B",
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF"},
+      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "unsupported"},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 6, "recommendedRamGB": 6}
+      },
+      "runtime": {"contextTokens": 16384},
+      "files": [
+        {
+          "role": "model", "name": "model.gguf", "bytes": 532517120,
+          "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+          "sources": [
+            "https://modelscope.cn/models/unsloth/Qwen3.5-0.8B-GGUF/resolve/master/Qwen3.5-0.8B-Q4_K_M.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf"
+          ]
+        },
+        {
+          "role": "mmproj", "name": "mmproj.gguf", "bytes": 204987232,
+          "sha256": "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
+          "sources": [
+            "https://modelscope.cn/models/unsloth/Qwen3.5-0.8B-GGUF/resolve/master/mmproj-F16.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minicpm-v4.7-1b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "name": "MiniCPM-V 4.7 1B",
+      "tier": "1B",
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/openbmb/MiniCPM-V-4.7-1B-gguf"},
+      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "experimental"},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 6, "recommendedRamGB": 8}
+      },
+      "runtime": {"contextTokens": 16384},
+      "files": [
+        {
+          "role": "model", "name": "model.gguf", "bytes": 672003680,
+          "sha256": "f18f594747e5317ab490cff9c06339c9cfb89acbe2f02ebc48a4e167bc23576d",
+          "sources": [
+            "https://modelscope.cn/models/OpenBMB/MiniCPM-V-4.7-1B-gguf/resolve/master/MiniCPM-V-4_7-1B-Q4_K_M.gguf",
+            "https://huggingface.co/openbmb/MiniCPM-V-4.7-1B-gguf/resolve/e81247fa2eac0d99e43aeac55da199221959af15/MiniCPM-V-4_7-1B-Q4_K_M.gguf"
+          ]
+        },
+        {
+          "role": "mmproj", "name": "mmproj.gguf", "bytes": 1110117984,
+          "sha256": "fb9cc047a3cdad5317fd8433a4aeda2d22f00f02ca4bd93b34ad84165b25a900",
+          "sources": [
+            "https://modelscope.cn/models/OpenBMB/MiniCPM-V-4.7-1B-gguf/resolve/master/mmproj-model-f16.gguf",
+            "https://huggingface.co/openbmb/MiniCPM-V-4.7-1B-gguf/resolve/e81247fa2eac0d99e43aeac55da199221959af15/mmproj-model-f16.gguf"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-2b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "name": "Qwen3.5 2B",
+      "tier": "2B",
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF"},
+      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "experimental"},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 8, "recommendedRamGB": 8}
+      },
+      "runtime": {"contextTokens": 16384},
+      "files": [
+        {
+          "role": "model", "name": "model.gguf", "bytes": 1280835840,
+          "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+          "sources": [
+            "https://modelscope.cn/models/unsloth/Qwen3.5-2B-GGUF/resolve/master/Qwen3.5-2B-Q4_K_M.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf"
+          ]
+        },
+        {
+          "role": "mmproj", "name": "mmproj.gguf", "bytes": 668227264,
+          "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+          "sources": [
+            "https://modelscope.cn/models/unsloth/Qwen3.5-2B-GGUF/resolve/master/mmproj-F16.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemma-4-e2b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "name": "Gemma 4 E2B",
+      "tier": "2B",
+      "languages": ["en", "zh"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF"},
+      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "experimental"},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 16},
+        "ios": {"minRamGB": 8, "recommendedRamGB": 12}
+      },
+      "runtime": {"contextTokens": 16384},
+      "files": [
+        {
+          "role": "model", "name": "model.gguf", "bytes": 2841481184,
+          "sha256": "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+          "sources": [
+            "https://modelscope.cn/models/ggml-org/gemma-4-E2B-it-GGUF/resolve/master/gemma-4-E2B-it-Q4_0.gguf",
+            "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf"
+          ]
+        },
+        {
+          "role": "mmproj", "name": "mmproj.gguf", "bytes": 557368096,
+          "sha256": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429",
+          "sources": [
+            "https://modelscope.cn/models/ggml-org/gemma-4-E2B-it-GGUF/resolve/master/mmproj-gemma-4-E2B-it-Q8_0.gguf",
+            "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/mmproj-gemma-4-E2B-it-Q8_0.gguf"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-4b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "name": "Qwen3.5 4B",
+      "tier": "4B",
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF"},
+      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "experimental"},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 16},
+        "ios": {"minRamGB": 8, "recommendedRamGB": 12}
+      },
+      "runtime": {"contextTokens": 32768},
+      "files": [
+        {
+          "role": "model", "name": "model.gguf", "bytes": 2740937888,
+          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+          "sources": [
+            "https://modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/Qwen3.5-4B-Q4_K_M.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
+          ]
+        },
+        {
+          "role": "mmproj", "name": "mmproj.gguf", "bytes": 672423616,
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "sources": [
+            "https://modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/mmproj-F16.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sensevoice-small-int8",
+      "stage": "asr",
+      "engine": "sherpa-onnx",
+      "kind": "sense-voice",
+      "name": "SenseVoice Small",
+      "tier": "标准",
+      "streaming": false,
+      "languages": ["zh", "yue", "en", "ja", "ko"],
+      "license": {"name": "FunASR Model License", "url": "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE"},
+      "capabilities": {},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 4, "recommendedRamGB": 6}
+      },
+      "files": [
+        {
+          "role": "archive", "name": "sense-voice.tar.bz2", "bytes": 165783878,
+          "sha256": "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63",
+          "sources": [
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+          ],
+          "extract": ["model.int8.onnx", "tokens.txt"]
+        }
+      ]
+    },
+    {
+      "id": "paraformer-zh-en-streaming-int8",
+      "stage": "asr",
+      "engine": "sherpa-onnx",
+      "kind": "paraformer-streaming",
+      "name": "Paraformer 中英流式",
+      "tier": "流式",
+      "streaming": true,
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en"},
+      "capabilities": {},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 4, "recommendedRamGB": 6}
+      },
+      "files": [
+        {
+          "role": "encoder", "name": "encoder.int8.onnx", "bytes": 165462184,
+          "sha256": "81a70226a8934e6ed92aa1d4fc486b428b5398e2f2619ed4897b7294cab90e9a",
+          "sources": ["https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/8e40c43232a1c5c66c82111efc5820d3accca11b/encoder.int8.onnx"]
+        },
+        {
+          "role": "decoder", "name": "decoder.int8.onnx", "bytes": 71664561,
+          "sha256": "f3cca9f77bb9d93c8fcbfb63ae617b6b1ee96818df3aa3b151c40658fe38594f",
+          "sources": ["https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/8e40c43232a1c5c66c82111efc5820d3accca11b/decoder.int8.onnx"]
+        },
+        {
+          "role": "tokens", "name": "tokens.txt", "bytes": 75756,
+          "sha256": "59aba8873a2ed1e122c25fee421e25f283b63290efbde85c1f01a853d83cb6e6",
+          "sources": ["https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/8e40c43232a1c5c66c82111efc5820d3accca11b/tokens.txt"]
+        }
+      ]
+    },
+    {
+      "id": "qwen3-asr-0.6b-int8",
+      "stage": "asr",
+      "engine": "sherpa-onnx",
+      "kind": "qwen3-asr",
+      "name": "Qwen3-ASR 0.6B",
+      "tier": "高精度",
+      "streaming": false,
+      "languages": ["zh", "yue", "en", "ja", "ko"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Qwen/Qwen3-ASR-0.6B"},
+      "capabilities": {},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 8, "recommendedRamGB": 8}
+      },
+      "files": [
+        {
+          "role": "archive", "name": "qwen3-asr.tar.bz2", "bytes": 878702423,
+          "sha256": "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
+          "sources": [
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2"
+          ],
+          "extract": ["conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer/"]
+        }
+      ]
+    },
+    {
+      "id": "kokoro-zh-en-v1.1-int8",
+      "stage": "tts",
+      "engine": "sherpa-onnx",
+      "kind": "kokoro",
+      "name": "Kokoro 中英 v1.1",
+      "tier": "标准",
+      "sampleRate": 24000,
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh"},
+      "capabilities": {},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 4, "recommendedRamGB": 6}
+      },
+      "files": [
+        {
+          "role": "archive", "name": "kokoro.tar.bz2", "bytes": 147052523,
+          "sha256": "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c",
+          "sources": [
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"
+          ],
+          "extract": ["*"]
+        }
+      ]
+    },
+    {
+      "id": "matcha-zh-en",
+      "stage": "tts",
+      "engine": "sherpa-onnx",
+      "kind": "matcha",
+      "name": "Matcha 中英",
+      "tier": "极轻",
+      "sampleRate": 16000,
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html"},
+      "capabilities": {},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 4, "recommendedRamGB": 4}
+      },
+      "files": [
+        {
+          "role": "archive", "name": "matcha.tar.bz2", "bytes": 79033838,
+          "sha256": "271b804af570400d3bcdcb53bf6e53cc9f75180ee763b9f13eb5eaf2b0d086ef",
+          "sources": [
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-zh-en.tar.bz2"
+          ],
+          "extract": ["*"]
+        },
+        {
+          "role": "vocoder", "name": "vocos-16khz-univ.onnx", "bytes": 53882848,
+          "sha256": "b599142a1fb8ff03de3e84ac35ff537c619e56f4267a6fe894851a42844acf9e",
+          "sources": [
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-16khz-univ.onnx"
+          ]
+        }
+      ]
+    }
+  ]
+}

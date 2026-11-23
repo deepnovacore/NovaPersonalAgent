@@ -17,6 +17,7 @@ import { ProactivityPanel, ChatGptPanel } from './settings/live';
 import { CapabilitiesPanel, ModuleToggle } from './settings/capabilities';
 import { ConnectorsPage } from './settings/connectors';
 import { ModelRoutesPanel } from './settings/models';
+import { LocalModelsPanel } from './settings/local-models';
 import {SettingsCategoryIcon} from './settings/icons';
 import {NewsPreferencesPanel} from './settings/news';
 import { VoiceprintPanel } from './settings/voiceprint';
@@ -151,6 +152,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         }
         // 设备 has its own left-rail category and renders from a standalone section.
         if (id === 'capabilities-problems') { const problems=view.capabilities?.problems??[]; return <p key={key} id={id} className="warning" hidden={!problems.length||!['capabilities','mcp'].includes(category)} role="alert">{problems.map((problem:string)=>t(problem)).join(' · ')}</p>; }
+        if (id === 'local-models') return <LocalModelsPanel key={key} view={view} stage={stage} api={api} hidden={categoryHidden || modelPane !== 'local'}/>;
         if (id === 'model-routes') return <ModelRoutesPanel key={key} view={view} stage={stage} api={api} onSaved={(next: any) => controller.syncView(next, {trackRestart: false})} hidden={modelPane !== 'routes'}/>;
         if (id === 'visor-section')
             return category === 'themes' ? <VisorPanel key={key} api={bridge?.visor}/> : null;
@@ -237,7 +239,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (id.startsWith('model-tab-')) {
             const pane = id.slice(10); p['aria-selected'] = modelPane === pane; p.tabIndex = modelPane === pane ? 0 : -1;
             p.onClick = () => setModelPane(pane);
-            p.onKeyDown = (e: any) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); const next = e.key === 'Home' ? 'routes' : e.key === 'End' ? 'pipeline' : pane === 'routes' ? 'pipeline' : 'routes'; setModelPane(next); document.getElementById('model-tab-' + next)?.focus(); } };
+            p.onKeyDown = (e: any) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); const panes = ['routes', 'local', 'pipeline'], index = panes.indexOf(pane); const next = e.key === 'Home' ? panes[0] : e.key === 'End' ? panes[panes.length - 1] : panes[(index + (e.key === 'ArrowLeft' ? panes.length - 1 : 1)) % panes.length]; setModelPane(next); document.getElementById('model-tab-' + next)?.focus(); } };
         }
         if (tag === 'option' && props.value !== undefined)
             p.value = props.value;
