@@ -317,6 +317,8 @@ Map<String, dynamic> written(Map<String, dynamic> input) {
               'evidence_ids': [ref],
               'time_ref': ref,
               'brief': {
+                'kind': 'progress',
+                'category': '进展',
                 'title': topic['title'],
                 'status_label': '已核验',
                 'facts': [
@@ -533,7 +535,8 @@ void pipelineIntegrationTests() {
       );
       expect(calls, previousCalls);
       expect(replay.entries, isNot(contains('invented')));
-      final facts = (jsonDecode(replay.entries) as List).first['brief']['facts'];
+      final facts =
+          (jsonDecode(replay.entries) as List).first['brief']['facts'];
       expect((facts as List).first.containsKey('quote'), isFalse);
     },
   );

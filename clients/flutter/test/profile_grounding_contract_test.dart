@@ -32,6 +32,8 @@ void main() {
         'timeline': [
           {
             'brief': {
+              'kind': 'progress',
+              'category': '进展',
               'title': '目录检索开发完成',
               'status_label': '开发完成',
               'facts': [

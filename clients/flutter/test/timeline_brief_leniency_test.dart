@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/context/profile_repository.dart'
+    show profileRepairReason;
 import 'package:nova_mobile/context/profile_validation.dart';
 import 'package:nova_mobile/context/timeline_brief.dart';
 
@@ -40,6 +42,41 @@ void main() {
     expect(facts[0].containsKey('quote'), isFalse);
     expect(facts[0]['ref'], 'e1');
     expect(facts[1].containsKey('quote'), isFalse);
+  });
+
+  group('kind and category', () {
+    Map<String, dynamic> strict(Map<String, dynamic> value) =>
+        normalizeTimelineBrief(value, ['e1', 'e2'], originals, strict: true);
+    // A rejection the pipeline sends back for its bounded format repair.
+    Matcher rejects(String reason) => throwsA(
+      isA<ProfileValidationFailure>()
+          .having((e) => e.detail['reason'], 'reason', reason)
+          .having(profileRepairReason, 'repair', isNotNull),
+    );
+    test('a stored legacy card without them still reads', () {
+      final value = normalize(brief());
+      expect(value['kind'], 'insight');
+      expect(value['category'], '');
+    });
+    test('a newly written card must state both', () {
+      expect(
+        () => strict(brief(extra: {'category': '交付'})),
+        rejects('brief_kind'),
+      );
+      expect(
+        () => strict(brief(extra: {'kind': 'deadline'})),
+        rejects('brief_category'),
+      );
+      expect(
+        () => strict(brief(extra: {'kind': 'deadline', 'category': '  '})),
+        rejects('brief_category'),
+      );
+      final value = strict(
+        brief(extra: {'kind': 'deadline', 'category': '交付'}),
+      );
+      expect(value['kind'], 'deadline');
+      expect(value['category'], '交付');
+    });
   });
 
   test('a verbatim quote is kept', () {
@@ -108,19 +145,25 @@ void main() {
     );
     expect((result['why_now'] as String).length, 160);
     expect((result['uncertainty'] as String).length, 160);
-    expect(((result['next_steps'] as List).single['detail'] as String).length, 100);
+    expect(
+      ((result['next_steps'] as List).single['detail'] as String).length,
+      100,
+    );
   });
 
-  test('kind and category default for legacy cards and are kept when given', () {
-    final legacy = normalize(brief());
-    expect(legacy['kind'], 'insight');
-    expect(legacy['category'], '');
-    final current = normalize(
-      brief(extra: {'kind': 'deadline', 'category': '交付'}),
-    );
-    expect(current['kind'], 'deadline');
-    expect(current['category'], '交付');
-  });
+  test(
+    'kind and category default for legacy cards and are kept when given',
+    () {
+      final legacy = normalize(brief());
+      expect(legacy['kind'], 'insight');
+      expect(legacy['category'], '');
+      final current = normalize(
+        brief(extra: {'kind': 'deadline', 'category': '交付'}),
+      );
+      expect(current['kind'], 'deadline');
+      expect(current['category'], '交付');
+    },
+  );
 
   test('the writer instructions ask for kind and category', () {
     expect(timelineEntryInstructions, contains('"kind"'));
