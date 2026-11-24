@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/model_client.dart';
 import '../agent_core/model_presets.dart';
-import '../ui/local_dialog.dart';
 import '../ui/provider_credentials_sheet.dart';
 import 'voice_settings.dart';
+import '../ui/theme.dart';
 
 Future<bool?> showVoiceSettings(
   BuildContext context,
@@ -15,15 +16,28 @@ Future<bool?> showVoiceSettings(
 }) async {
   final existing = await settings.readDraft();
   if (!context.mounted) return null;
-  return showLocalDialog<bool>(
-    context: context,
-    builder: (_) => VoiceSettingsSheet(
-      settings: settings,
-      initial: existing,
-      dictationOnly: dictationOnly,
-      language: language,
+  // A full page that slides up from the bottom: the provider, model, voice and
+  // advanced fields need more room than a centred dialog gives them.
+  final navigator = Navigator.of(context, rootNavigator: true);
+  // Only themes between the caller and the root navigator are carried over;
+  // the app theme itself stays live, so a brightness change while the page is
+  // open restyles it.
+  if (!navigator.mounted) return null;
+  final themes = InheritedTheme.capture(from: context, to: navigator.context);
+  final route = MaterialPageRoute<bool>(
+    fullscreenDialog: true,
+    builder: (_) => themes.wrap(
+      VoiceSettingsSheet(
+        settings: settings,
+        initial: existing,
+        dictationOnly: dictationOnly,
+        language: language,
+      ),
     ),
   );
+  final result = await navigator.push(route);
+  await route.completed;
+  return result;
 }
 
 class VoiceSettingsSheet extends StatefulWidget {
@@ -86,6 +100,7 @@ class _ServiceFields {
 class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   late VoiceConfiguration _draft;
   late final _ServiceFields _asr, _tts, _llm;
+  final _byProvider = <(bool, SpeechProvider), VoiceServiceConfiguration>{};
   ModelPreset? _forebrainPreset;
   bool _endpointRewritten = false;
   bool _saving = false;
@@ -186,7 +201,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   Widget _pipelineTab(VoicePipeline value, String label) {
     final selected = _draft.pipeline == value;
-    final scheme = Theme.of(context).colorScheme;
     return Expanded(
       child: Semantics(
         button: true,
@@ -198,12 +212,18 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           onTap: _saving ? null : () => _selectPipeline(value),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            constraints: const BoxConstraints(minHeight: 56),
+            constraints: const BoxConstraints(minHeight: 40),
             alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            // The chosen pipeline is a raised thumb on the inset track: lighter
+            // than the track in both palettes.
             decoration: BoxDecoration(
-              color: selected ? scheme.secondaryContainer : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
+              color: !selected
+                  ? Colors.transparent
+                  : Nova.dark
+                  ? Nova.separator
+                  : Nova.page,
+              borderRadius: BorderRadius.circular(NovaRadius.control),
             ),
             child: Text(
               label,
@@ -211,9 +231,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: selected
-                    ? scheme.onSecondaryContainer
-                    : scheme.onSurfaceVariant,
+                color: selected ? Nova.text : Nova.secondary,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
@@ -226,13 +244,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// Two-tab pipeline selector. The selected tab is the pipeline and only that
   /// pipeline's fields are shown below it.
   Widget _pipelineTabs() {
-    final scheme = Theme.of(context).colorScheme;
     return Container(
       key: const ValueKey('pipeline.tabs'),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
+        color: Nova.inset,
+        borderRadius: BorderRadius.circular(NovaRadius.panel - 1),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -245,11 +262,40 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     );
   }
 
+  Widget _voicePreset(
+    String title,
+    _ServiceFields fields,
+    List<(String, String, String)> presets,
+  ) {
+    const custom = '';
+    final current = presets.any((p) => p.$1 == fields.voice.text)
+        ? fields.voice.text
+        : custom;
+    return DropdownButtonFormField<String>(
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
+      dropdownColor: Nova.inset,
+      key: ValueKey('$title.voicePreset'),
+      initialValue: current,
+      decoration: InputDecoration(labelText: t('音色', 'Voice')),
+      items: [
+        for (final (id, zh, en) in presets)
+          DropdownMenuItem(value: id, child: Text(t(zh, en))),
+        DropdownMenuItem(value: custom, child: Text(t('自定义…', 'Custom…'))),
+      ],
+      onChanged: _saving
+          ? null
+          : (value) => setState(
+              () => fields.voice.text = value == custom ? '' : value!,
+            ),
+    );
+  }
+
   Widget _credentialControl(
     String slot,
     String endpoint, {
     String? credentialId,
     bool optional = false,
+    String? note,
     required ValueChanged<String> onConfigured,
   }) => FutureBuilder(
     future: endpoint.trim().isEmpty
@@ -266,12 +312,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           child: Row(
             children: [
               Icon(
-                snapshot.hasData
-                    ? Icons.check_circle_outline
-                    : Icons.info_outline,
+                snapshot.hasData ? LucideIcons.circleCheck : LucideIcons.info,
                 size: 16,
                 color: snapshot.hasData
-                    ? Colors.green
+                    ? Nova.ok
                     : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               const SizedBox(width: 6),
@@ -291,7 +335,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                       : t('密钥未配置', 'Key not configured'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: snapshot.hasData
-                        ? Colors.green
+                        ? Nova.ok
                         : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -299,6 +343,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             ],
           ),
         ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 22),
+            child: Text(note, style: Theme.of(context).textTheme.bodySmall),
+          ),
         TextButton(
           key: ValueKey('$slot.credentials'),
           onPressed: _saving || endpoint.trim().isEmpty
@@ -351,28 +400,56 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     bool optionalVoice = false,
     bool geminiBase = false,
     bool resourceId = false,
+    bool advanced = false,
+    List<(String, String, String)> voicePresets = const [],
+    String? keyNote,
   }) {
+    final endpointField = !endpoint
+        ? null
+        : TextField(
+            controller: fields.endpoint,
+            enabled: !_saving,
+            key: ValueKey('$title.endpoint'),
+            onChanged: (_) => setState(() {}),
+            autocorrect: false,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: websocket
+                  ? t('WSS 服务地址', 'WSS endpoint')
+                  : t('HTTPS 服务地址', 'HTTPS endpoint'),
+              helperText: geminiBase
+                  ? t(
+                      'Gemini API 基础地址，例如 https://generativelanguage.googleapis.com/v1beta',
+                      'Gemini API base URL, e.g. https://generativelanguage.googleapis.com/v1beta',
+                    )
+                  : null,
+            ),
+          );
+    final resourceField = !resourceId
+        ? null
+        : TextField(
+            controller: fields.resourceId,
+            enabled: !_saving,
+            key: ValueKey('$title.resourceId'),
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            decoration: InputDecoration(
+              labelText: 'Resource ID',
+              helperText: advanced
+                  ? t(
+                      '留空时沿用已保存的值，没有则用默认值',
+                      'Leave blank to keep the saved value, or use the default',
+                    )
+                  : t(
+                      '留空仅保留已保存的资源 ID',
+                      'Leave blank to keep the saved resource ID',
+                    ),
+            ),
+          );
     final items = <Widget>[
-      if (endpoint)
-        TextField(
-          controller: fields.endpoint,
-          enabled: !_saving,
-          key: ValueKey('$title.endpoint'),
-          onChanged: (_) => setState(() {}),
-          autocorrect: false,
-          keyboardType: TextInputType.url,
-          decoration: InputDecoration(
-            labelText: websocket
-                ? t('WSS 服务地址', 'WSS endpoint')
-                : t('HTTPS 服务地址', 'HTTPS endpoint'),
-            helperText: geminiBase
-                ? t(
-                    'Gemini API 基础地址，例如 https://generativelanguage.googleapis.com/v1beta',
-                    'Gemini API base URL, e.g. https://generativelanguage.googleapis.com/v1beta',
-                  )
-                : null,
-          ),
-        ),
+      if (endpointField != null && !advanced) endpointField,
       if (model)
         TextField(
           controller: fields.model,
@@ -381,24 +458,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           autocorrect: false,
           decoration: InputDecoration(labelText: t('模型 ID', 'Model ID')),
         ),
-      if (resourceId)
-        TextField(
-          controller: fields.resourceId,
-          enabled: !_saving,
-          key: ValueKey('$title.resourceId'),
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          decoration: InputDecoration(
-            labelText: 'Resource ID',
-            helperText: t(
-              '留空仅保留已保存的资源 ID',
-              'Leave blank to keep the saved resource ID',
-            ),
-          ),
-        ),
-      if (voice)
+      if (resourceField != null && !advanced) resourceField,
+      if (voice && voicePresets.isNotEmpty)
+        _voicePreset(title, fields, voicePresets),
+      if (voice &&
+          (voicePresets.isEmpty ||
+              !voicePresets.any((p) => p.$1 == fields.voice.text)))
         TextField(
           controller: fields.voice,
           enabled: !_saving,
@@ -415,8 +480,32 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         fields.endpoint.text,
         credentialId: fields.credentialId,
         optional: optionalKey,
+        note: keyNote,
         onConfigured: (id) => fields.credentialId = id,
       ),
+      if (advanced && (endpointField != null || resourceField != null))
+        Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            key: ValueKey('$title.advanced'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 4),
+            title: Text(
+              t('高级：服务地址与 Resource ID', 'Advanced: address and Resource ID'),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            subtitle: Text(
+              t('一般不用改，已填好官方默认值', 'Official defaults are already filled in'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            children: [
+              ?endpointField,
+              if (endpointField != null && resourceField != null)
+                const SizedBox(height: 12),
+              ?resourceField,
+            ],
+          ),
+        ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -440,6 +529,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   Widget _speechSelector({required bool asr}) {
     final selected = asr ? _draft.asrProvider : _draft.ttsProvider;
     return DropdownButtonFormField<SpeechProvider>(
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
+      dropdownColor: Nova.inset,
       key: ValueKey(asr ? 'asr.provider' : 'tts.provider'),
       initialValue: selected,
       isExpanded: true,
@@ -503,11 +594,17 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           : (value) {
               if (value == null || value == selected) return;
               setState(() {
-                final defaults = VoiceConfiguration.speechDefaults(
-                  value,
-                  asr: asr,
+                final fields = asr ? _asr : _tts;
+                // Switching away and back within one edit restores what that
+                // provider had, so stock defaults never replace custom values.
+                _byProvider[(asr, selected)] = fields.value;
+                final earlier = _byProvider[(asr, value)];
+                fields.replace(
+                  earlier ?? VoiceConfiguration.speechDefaults(value, asr: asr),
                 );
-                (asr ? _asr : _tts).replace(defaults);
+                if (earlier != null) {
+                  fields.resourceId.text = earlier.resourceId;
+                }
                 _draft = asr
                     ? _draft.copyWith(asrProvider: value)
                     : _draft.copyWith(ttsProvider: value);
@@ -527,6 +624,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           _draft.asrProvider == SpeechProvider.selfHosted ||
           _draft.asrProvider == SpeechProvider.volcengine,
       resourceId: _draft.asrProvider == SpeechProvider.volcengine,
+      advanced: _draft.asrProvider == SpeechProvider.volcengine,
+      keyNote: _draft.asrProvider == SpeechProvider.volcengine
+          ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
+          : null,
       model:
           _draft.asrProvider != SpeechProvider.selfHosted &&
           _draft.asrProvider != SpeechProvider.volcengine,
@@ -615,6 +716,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     return [
       const SizedBox(height: 12),
       DropdownButtonFormField<IntegratedVoiceService>(
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+        dropdownColor: Nova.inset,
         key: const ValueKey('integrated.provider'),
         initialValue: provider,
         isExpanded: true,
@@ -631,6 +734,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       KeyedSubtree(
         key: ValueKey('integrated.model.rebuild.${provider.name}'),
         child: DropdownButtonFormField<String>(
+          borderRadius: BorderRadius.circular(NovaRadius.panel),
+          dropdownColor: Nova.inset,
           key: const ValueKey('integrated.model'),
           initialValue: model,
           isExpanded: true,
@@ -648,6 +753,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       KeyedSubtree(
         key: ValueKey('integrated.voice.rebuild.${provider.name}.$model'),
         child: DropdownButtonFormField<String>(
+          borderRadius: BorderRadius.circular(NovaRadius.panel),
+          dropdownColor: Nova.inset,
           key: const ValueKey('integrated.voice'),
           initialValue: voice,
           isExpanded: true,
@@ -690,6 +797,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       ),
     ),
     DropdownButtonFormField<String>(
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
+      dropdownColor: Nova.inset,
       key: const ValueKey('fastLlm.provider'),
       initialValue: _forebrainPreset?.id ?? 'custom',
       isExpanded: true,
@@ -734,6 +843,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     const SizedBox(height: 12),
     if (_forebrainPreset == null)
       DropdownButtonFormField<FastLlmProtocol>(
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+        dropdownColor: Nova.inset,
         key: const ValueKey('fastLlm.protocol'),
         initialValue: _draft.fastLlmProtocol,
         isExpanded: true,
@@ -801,6 +912,13 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       _tts,
       websocket: _draft.ttsProvider == SpeechProvider.volcengine,
       resourceId: _draft.ttsProvider == SpeechProvider.volcengine,
+      advanced: _draft.ttsProvider == SpeechProvider.volcengine,
+      voicePresets: _draft.ttsProvider == SpeechProvider.volcengine
+          ? VoiceConfiguration.volcengineVoices
+          : const [],
+      keyNote: _draft.ttsProvider == SpeechProvider.volcengine
+          ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
+          : null,
       model:
           _draft.ttsProvider != SpeechProvider.selfHosted &&
           _draft.ttsProvider != SpeechProvider.volcengine,
@@ -822,97 +940,131 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   ];
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      widget.dictationOnly
-          ? t('语音输入设置', 'Voice input settings')
-          : t('手机独立语音', 'Standalone voice'),
-    ),
-    content: SizedBox(
-      width: 480,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.dictationOnly) ...[
-              Text(
-                t(
-                  '录音会发送给你选择的语音识别服务。转写结果仅填入输入框，你可以修改后再发送。密钥保存在本机安全存储中。',
-                  'Audio is sent to your selected speech recognition service. The transcript only fills the message draft; you can edit it before sending. Credentials stay in this device’s secure storage.',
-                ),
+  Widget build(BuildContext context) => PopScope(
+    // A save in flight finishes before the page can be swiped away.
+    canPop: !_saving,
+    child: Scaffold(
+      backgroundColor: Nova.sheet,
+      appBar: AppBar(
+        backgroundColor: Nova.sheet,
+        centerTitle: true,
+        // Room for 「Cancel」 at large text sizes; the bar text stops growing at
+        // 1.3x so it never wraps or clips.
+        leadingWidth: 96,
+        leading: TextButton(
+          key: const ValueKey('voice.cancel'),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.3,
+            child: Text(t('取消', 'Cancel'), maxLines: 1, softWrap: false),
+          ),
+        ),
+        title: Text(
+          widget.dictationOnly
+              ? t('语音输入设置', 'Voice input settings')
+              : t('手机独立语音', 'Standalone voice'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 20),
+            child: FilledButton(
+              key: const ValueKey('voice.save'),
+              onPressed: _saving ? null : _save,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(64, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
-              const SizedBox(height: 12),
-              ..._asrFields(),
-              if (_draft.asrProvider == SpeechProvider.selfHosted)
-                Text(
-                  t(
-                    '自部署的识别服务需兼容 Nova，并能被手机直接访问。',
-                    'Your self-hosted recognition service must be compatible with Nova and reachable from this phone.',
-                  ),
-                ),
-            ] else ...[
-              Text(
-                t(
-                  '手机直连所选服务，密钥统一在「配置密钥」中管理。',
-                  'Connects directly to the selected service. Manage credentials in Model provider.',
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-                SwitchListTile.adaptive(
-                  key: const ValueKey('voice.recordingCompatible'),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(t('兼容系统录屏', 'Screen recording compatibility')),
-                  subtitle: Text(
-                    t(
-                      '下次通话使用外放。请在系统录屏中选择设备声音和麦克风；部分手机仍无法同时录入。',
-                      'Uses speakerphone on your next call. Select device audio and microphone in the system recorder; some phones cannot capture both.',
-                    ),
-                  ),
-                  value: _draft.recordingCompatible,
-                  onChanged: _saving
-                      ? null
-                      : (value) => setState(
-                          () => _draft = _draft.copyWith(
-                            recordingCompatible: value,
-                          ),
-                        ),
-                ),
-              _pipelineTabs(),
-              if (_draft.pipeline == VoicePipeline.integrated)
-                ..._integratedFields()
-              else
-                ..._cascadedFields(),
-            ],
-            const SizedBox(height: 16),
-            Text(
-              t(
-                '请使用你有权访问的服务、模型和凭据。服务可用性与费用以供应商账户为准。',
-                'Use services, models and credentials you are authorized to access. Availability and charges depend on your provider account.',
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.3,
+                child: Text(_saving ? t('保存中…', 'Saving…') : t('保存', 'Save')),
               ),
             ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.dictationOnly) ...[
+                Text(
+                  t(
+                    '录音会发送给你选择的语音识别服务。转写结果仅填入输入框，你可以修改后再发送。密钥保存在本机安全存储中。',
+                    'Audio is sent to your selected speech recognition service. The transcript only fills the message draft; you can edit it before sending. Credentials stay in this device’s secure storage.',
+                  ),
+                  style: NovaText.caption,
                 ),
+                const SizedBox(height: 12),
+                ..._asrFields(),
+                if (_draft.asrProvider == SpeechProvider.selfHosted)
+                  Text(
+                    t(
+                      '自部署的识别服务需兼容 Nova，并能被手机直接访问。',
+                      'Your self-hosted recognition service must be compatible with Nova and reachable from this phone.',
+                    ),
+                  ),
+              ] else ...[
+                Text(
+                  t(
+                    '手机直连所选服务，密钥统一在「配置密钥」中管理。',
+                    'Connects directly to the selected service. Manage credentials in Model provider.',
+                  ),
+                  style: NovaText.caption,
+                ),
+                const SizedBox(height: 16),
+                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('voice.recordingCompatible'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(t('兼容系统录屏', 'Screen recording compatibility')),
+                    subtitle: Text(
+                      t(
+                        '下次通话使用外放。请在系统录屏中选择设备声音和麦克风；部分手机仍无法同时录入。',
+                        'Uses speakerphone on your next call. Select device audio and microphone in the system recorder; some phones cannot capture both.',
+                      ),
+                    ),
+                    value: _draft.recordingCompatible,
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(
+                            () => _draft = _draft.copyWith(
+                              recordingCompatible: value,
+                            ),
+                          ),
+                  ),
+                _pipelineTabs(),
+                if (_draft.pipeline == VoicePipeline.integrated)
+                  ..._integratedFields()
+                else
+                  ..._cascadedFields(),
+              ],
+              const SizedBox(height: 16),
+              Text(
+                t(
+                  '请使用你有权访问的服务、模型和凭据。服务可用性与费用以供应商账户为准。',
+                  'Use services, models and credentials you are authorized to access. Availability and charges depend on your provider account.',
+                ),
+                style: NovaText.caption,
               ),
-          ],
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     ),
-    actions: [
-      TextButton(
-        onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-        child: Text(t('取消', 'Cancel')),
-      ),
-      FilledButton(
-        onPressed: _saving ? null : _save,
-        child: Text(_saving ? t('保存中…', 'Saving…') : t('保存', 'Save')),
-      ),
-    ],
   );
 }

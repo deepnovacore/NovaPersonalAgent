@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../connectors/feishu/browser.dart';
 import '../ui/components.dart';
 import '../ui/news_interests.dart';
@@ -280,7 +281,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                         IconButton(
                           key: ValueKey('host.credential.clear.${c['name']}'),
                           tooltip: t('清除', 'Clear'),
-                          icon: const Icon(CupertinoIcons.delete),
+                          icon: const Icon(LucideIcons.trash2),
                           onPressed: () =>
                               _send('secret.clear', {'name': c['name']}),
                         ),

@@ -90,7 +90,10 @@ void main() {
           )..createSync(recursive: true)).path;
         },
       );
-      SharedPreferences.setMockInitialValues({'language': 'en'});
+      SharedPreferences.setMockInitialValues({
+        'language': 'en',
+        'permission_primer_v1': true,
+      });
       FlutterSecureStorage.setMockInitialValues({});
       final personas = await ExperiencePersona.loadManifest(bundle: bundle);
       expect(personas, isNotEmpty);

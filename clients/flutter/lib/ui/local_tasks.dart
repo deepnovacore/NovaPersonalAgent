@@ -1,8 +1,8 @@
 import '../conversation/local_chat_panel.dart';
 import '../agent_core/model_settings.dart';
 import 'dart:async';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
 import 'local_task_request.dart';
 import 'theme.dart';
@@ -23,13 +23,14 @@ String _phaseText(Object? phase) =>
     }[phase] ??
     '处理中';
 
-const _titleStyle = TextStyle(
+TextStyle get _titleStyle => TextStyle(
   color: Nova.text,
   fontSize: 16,
   fontWeight: FontWeight.w600,
   height: 1.3,
 );
-const _metaStyle = TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4);
+TextStyle get _metaStyle =>
+    TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4);
 
 NovaTone _phaseTone(Object? phase) => switch (phase) {
   'running' => NovaTone.active,
@@ -168,7 +169,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Nova.ink,
+    backgroundColor: Nova.page,
     appBar: AppBar(
       title: const Text('本机任务'),
       centerTitle: true,
@@ -176,7 +177,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
         IconButton(
           tooltip: '模型设置',
           onPressed: _settings,
-          icon: const Icon(CupertinoIcons.gear),
+          icon: const Icon(LucideIcons.settings2),
         ),
       ],
     ),
@@ -188,10 +189,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
           NovaSection(
             children: [
               NovaTile(
-                leading: const NovaIconTile(
-                  CupertinoIcons.hand_raised_fill,
-                  color: Nova.amber,
-                ),
+                leading: NovaIconTile(LucideIcons.hand, color: Nova.amber),
                 title: '需要开启 Nova 无障碍服务',
                 trailing: TextButton(
                   onPressed: () => _command('accessibilitySettings', {}),
@@ -206,7 +204,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
         if (tasks.isEmpty)
           const EmptyNote(
             '本机任务不依赖电脑连接。完成结果会在这里等待核验。',
-            icon: CupertinoIcons.checkmark_seal,
+            icon: LucideIcons.badgeCheck,
           ),
         for (final task in tasks)
           NovaCard(
@@ -255,13 +253,13 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                 ],
                 if (task['todo_ref'] != null) ...[
                   const SizedBox(height: 4),
-                  const Text('核验完成后更新关联待办；待办有新修改时会提示你核对。', style: _metaStyle),
+                  Text('核验完成后更新关联待办；待办有新修改时会提示你核对。', style: _metaStyle),
                 ],
                 if (todoErrors[task['id']] != null) ...[
                   const SizedBox(height: 4),
                   Text(
                     todoErrors[task['id']]!,
-                    style: const TextStyle(color: Nova.amber, fontSize: 13),
+                    style: TextStyle(color: Nova.amber, fontSize: 13),
                   ),
                 ],
                 if (task['proposal'] != null) ...[
@@ -293,7 +291,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                       ],
                     )
                   else
-                    const Text(
+                    Text(
                       '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
                       style: _metaStyle,
                     ),
@@ -326,7 +324,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
           ? _newTask
           : null,
       label: const Text('委托任务'),
-      icon: const Icon(CupertinoIcons.add),
+      icon: const Icon(LucideIcons.plus),
     ),
   );
 }

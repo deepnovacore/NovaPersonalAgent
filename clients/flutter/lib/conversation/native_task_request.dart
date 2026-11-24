@@ -1,3 +1,4 @@
+import '../ui/theme.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../ui/local_dialog.dart';
@@ -36,6 +37,8 @@ Future<Map<String, dynamic>> requestNativeTask(
               children: [
                 Text(goal),
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(NovaRadius.panel),
+                  dropdownColor: Nova.inset,
                   decoration: const InputDecoration(labelText: '允许操作的范围'),
                   items: apps
                       .map(

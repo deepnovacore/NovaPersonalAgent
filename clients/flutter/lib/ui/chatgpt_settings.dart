@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import 'components.dart';
@@ -71,7 +71,7 @@ Future<void> showChatGptSettings(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(bottom: 4),
                     child: Text(
                       '使用这台手机独立登录的 ChatGPT 账号。账号与密钥只保存在本机，不与其他 Space 共享。',
@@ -91,9 +91,7 @@ Future<void> showChatGptSettings(
                         for (final account in list)
                           NovaTile(
                             surface: Nova.sheetCell,
-                            leading: const NovaIconTile(
-                              CupertinoIcons.person_fill,
-                            ),
+                            leading: const NovaIconTile(LucideIcons.userRound),
                             title: account['email'] as String? ?? 'ChatGPT 账号',
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -112,8 +110,8 @@ Future<void> showChatGptSettings(
                                 ),
                                 PopupMenuButton<String>(
                                   enabled: !busy,
-                                  icon: const Icon(
-                                    CupertinoIcons.ellipsis,
+                                  icon: Icon(
+                                    LucideIcons.ellipsis,
                                     size: 20,
                                     color: Nova.secondary,
                                   ),
@@ -223,10 +221,10 @@ Future<void> showChatGptSettings(
                                         a['client_id'] == data['active'] &&
                                         a['model'] == model['slug'],
                                   )
-                                  ? const Icon(
-                                      CupertinoIcons.checkmark,
+                                  ? Icon(
+                                      LucideIcons.check,
                                       size: 18,
-                                      color: Nova.mint,
+                                      color: Nova.accent,
                                     )
                                   : null,
                               onTap: busy

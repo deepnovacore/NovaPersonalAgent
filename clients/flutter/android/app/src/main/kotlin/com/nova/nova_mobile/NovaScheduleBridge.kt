@@ -84,7 +84,7 @@ object NovaScheduleBridge {
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("nova-schedules", "Nova 定时任务", NotificationManager.IMPORTANCE_DEFAULT))
         val intent = PendingIntent.getActivity(app, JOB, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, "nova-schedules") else Notification.Builder(app)
-        manager.notify(JOB, builder.setSmallIcon(app.applicationInfo.icon).setContentTitle("Nova 定时任务需要确认").setContentText("打开应用查看当前状态，未自动批准操作。").setContentIntent(intent).setAutoCancel(true).build())
+        manager.notify(JOB, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle("Nova 定时任务需要确认").setContentText("打开应用查看当前状态，未自动批准操作。").setContentIntent(intent).setAutoCancel(true).build())
     }
     private fun configure(app: Context, enabled: Boolean) {
         val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler

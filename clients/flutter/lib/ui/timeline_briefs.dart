@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
 import 'timeline_page.dart';
 import '../context/timeline_time.dart';
@@ -68,10 +68,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
   @override
   Widget build(BuildContext context) {
     if (entries.isEmpty) {
-      return EmptyNote(
-        t('还没有近况', 'No updates yet'),
-        icon: CupertinoIcons.clock,
-      );
+      return EmptyNote(t('还没有近况', 'No updates yet'), icon: LucideIcons.clock);
     }
     final sorted = List<Map>.of(entries)
       ..sort(

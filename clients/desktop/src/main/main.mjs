@@ -589,7 +589,8 @@ async function paintStartup(stage) {
   if (!window) throw classifyBackendFailure('startup_presentation_required')
   // Routine startup may paint only progress; credential access still requires its notice.
   const selector = window === settingsWindow ? '#startup-status'
-    : ['configuration', 'backend'].includes(stage) ? '#startup-notice, #welcome-screen .welcome-spinner'
+    // The default Star Beast's idle clip replaces the spinner as the progress indicator.
+    : ['configuration', 'backend'].includes(stage) ? '#startup-notice, #welcome-screen .welcome-spinner, #welcome-screen .welcome-portrait[data-clip]'
     : '#startup-notice, #welcome-screen [data-welcome-status]'
   // Bound only the asynchronous paint fence, never the synchronous OS credential call.
   let timer

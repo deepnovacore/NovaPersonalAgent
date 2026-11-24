@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
 import 'strings.dart';
 import 'theme.dart';
@@ -62,8 +63,8 @@ class _TodoEditorState extends State<TodoEditor> {
                     onPressed: () => Navigator.pop(context, true),
                     child: Text(
                       t('Done'),
-                      style: const TextStyle(
-                        color: Nova.mint,
+                      style: TextStyle(
+                        color: Nova.accent,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -72,7 +73,9 @@ class _TodoEditorState extends State<TodoEditor> {
               ),
               Expanded(
                 child: CupertinoTheme(
-                  data: const CupertinoThemeData(brightness: Brightness.dark),
+                  data: CupertinoThemeData(
+                    brightness: Nova.dark ? Brightness.dark : Brightness.light,
+                  ),
                   child: CupertinoDatePicker(
                     mode: CupertinoDatePickerMode.date,
                     initialDateTime: picked,
@@ -167,7 +170,7 @@ class _TodoEditorState extends State<TodoEditor> {
             ]),
             _group([
               _row(
-                CupertinoIcons.calendar,
+                LucideIcons.calendar,
                 t('Due date'),
                 label?.text ?? t('None'),
                 urgent: label?.urgent == true,
@@ -175,7 +178,7 @@ class _TodoEditorState extends State<TodoEditor> {
                 clear: due == null ? null : () => setState(() => due = null),
               ),
               _row(
-                CupertinoIcons.flag,
+                LucideIcons.flag,
                 t('Goal'),
                 goalTitle == null ? t('None') : '$goalTitle',
                 onTap: _pickGoal,
@@ -185,7 +188,7 @@ class _TodoEditorState extends State<TodoEditor> {
               _group([
                 for (final task in tasks)
                   _row(
-                    CupertinoIcons.bolt,
+                    LucideIcons.zap,
                     '${task['goal']}',
                     tr(widget.language, 'phase:${task['phase']}'),
                   ),
@@ -207,7 +210,7 @@ class _TodoEditorState extends State<TodoEditor> {
       children: [
         for (final (i, child) in children.indexed) ...[
           if (i > 0)
-            const Divider(
+            Divider(
               height: 1,
               thickness: .5,
               indent: 16,
@@ -256,20 +259,20 @@ class _TodoEditorState extends State<TodoEditor> {
           if (clear != null)
             GestureDetector(
               onTap: clear,
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.only(left: 8),
                 child: Icon(
-                  CupertinoIcons.xmark_circle_fill,
+                  LucideIcons.circleX,
                   size: 18,
                   color: Nova.tertiary,
                 ),
               ),
             )
           else if (onTap != null)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(left: 6),
               child: Icon(
-                CupertinoIcons.chevron_right,
+                LucideIcons.chevronRight,
                 size: 14,
                 color: Nova.tertiary,
               ),

@@ -66,6 +66,42 @@ void main() {
     expect(await store.resolve('https://custom.example/other'), isNull);
     expect(await store.resolve('https://dashscope.aliyuncs.com/other'), isNull);
   });
+  test('Volcengine recognition and synthesis share one saved key', () async {
+    const asr = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
+    const tts = 'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
+    final store = ProviderCredentials();
+    final saved = await store.save(endpoint: tts, key: 'volc');
+    expect((await store.resolve(asr))!.id, saved.id);
+    expect((await store.resolve(asr, credentialId: saved.id))!.key, 'volc');
+    // Editing it from the other side keeps one record under its own scope.
+    final edited = await store.save(id: saved.id, endpoint: asr, key: 'v2');
+    expect(edited.endpoint, tts);
+    expect(await store.list(), hasLength(1));
+    expect((await store.resolve(tts))!.key, 'v2');
+  });
+  test('separate Volcengine keys stay on their own side, untouched', () async {
+    const asr = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
+    const tts = 'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
+    final registry = jsonEncode({
+      'version': 1,
+      'credentials': [
+        {'id': 'a', 'endpoint': asr, 'label': 'ASR', 'key': 'asr-key'},
+        {'id': 'b', 'endpoint': tts, 'label': tts, 'key': 'tts-key'},
+      ],
+    });
+    FlutterSecureStorage.setMockInitialValues({
+      ProviderCredentials.storageKey: registry,
+    });
+    final store = ProviderCredentials();
+    expect((await store.resolve(asr))!.id, 'a');
+    expect((await store.resolve(tts))!.id, 'b');
+    expect((await store.resolve(tts, credentialId: 'b'))!.key, 'tts-key');
+    // Reading never rewrites the registry, so older builds keep working.
+    final raw = await const FlutterSecureStorage().read(
+      key: ProviderCredentials.storageKey,
+    );
+    expect(raw, registry);
+  });
   test(
     'model switch and rotation retain provider keys and update native',
     () async {

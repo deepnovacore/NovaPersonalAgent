@@ -60,7 +60,7 @@ class VoicePetService : Service() {
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(this, NOTIFICATION, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
-        builder.setSmallIcon(android.R.drawable.ic_menu_view)
+        builder.setSmallIcon(R.drawable.nova_audio_ic_stat_star)
             .setContentTitle(if (zh) "Nova 手机任务" else "Nova phone task")
             .setContentText(if (zh) "点按打开 Nova" else "Tap to open Nova")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)

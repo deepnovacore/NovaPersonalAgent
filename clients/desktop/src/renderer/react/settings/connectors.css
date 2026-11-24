@@ -385,3 +385,29 @@
     color: CanvasText;
   }
 }
+
+/* 体验码 page: two plain blocks inside the section; the Space choice is a short list of rows. */
+#experience-section .experience-page { display: grid; gap: 28px; max-width: 620px; }
+#experience-section .experience-block { display: grid; gap: 10px; }
+#experience-section .experience-block + .experience-block { padding-top: 24px; border-top: 1px solid var(--nova-line); }
+#experience-section .experience-block > h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--nova-ink); }
+#experience-section .experience-lead { margin: 0; font-size: 13px; line-height: 1.6; color: var(--nova-ink-dim); }
+#experience-section .experience-code-row { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; }
+#experience-section .experience-code-row > .rt-TextFieldRoot { flex: 1; min-width: 0; }
+#experience-section .experience-code-row > .rt-Button { min-width: 88px; }
+#experience-section .experience-message { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
+#experience-section .experience-message[data-tone="ok"] { color: var(--nova-ok); }
+#experience-section .experience-message[data-tone="error"] { color: var(--nova-danger); }
+#experience-section .experience-spaces { display: grid; margin: 6px 0 0; border: 1px solid var(--nova-line); border-radius: 12px; overflow: hidden; background: var(--nova-surface); }
+#experience-section .experience-space { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; cursor: pointer; color: var(--nova-ink); }
+#experience-section .experience-space + .experience-space { border-top: 1px solid var(--nova-line); }
+#experience-section .experience-space:hover:not([aria-disabled="true"]) { background: var(--nova-inset); }
+#experience-section .experience-space:focus-visible { outline: 2px solid var(--nova-accent); outline-offset: -2px; }
+#experience-section .experience-space[aria-checked="true"] { background: var(--nova-accent-wash); }
+#experience-section .experience-space[aria-disabled="true"] { cursor: default; opacity: .6; }
+#experience-section .experience-space-avatar { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; background: var(--nova-inset); color: var(--nova-ink-dim); font-size: 15px; font-weight: 600; }
+#experience-section .experience-space-avatar img { width: 100%; height: 100%; object-fit: cover; background: var(--nova-plate); }
+#experience-section .experience-space-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
+#experience-section .experience-space-copy strong { font-size: 14px; font-weight: 600; }
+#experience-section .experience-space-copy small { font-size: 12px; color: var(--nova-ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#experience-section .experience-space-check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--nova-accent-ink); }

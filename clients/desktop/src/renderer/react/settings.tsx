@@ -1,4 +1,5 @@
 import {SpaceHostPanel} from './settings/space-host';
+import {ExperienceSpacesPanel,useExperienceState} from './settings/experience-spaces';
 import React, { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@radix-ui/themes';
 import { Settings, Save, RefreshCw, Code2 } from 'lucide-react';
@@ -29,6 +30,7 @@ const GUIDANCE: any = { opencode: ['OpenCode', '配置文件', '安装 opencode-
 const toOptions = (values: any[]) => values.map(v => typeof v === 'string' ? { value: v, label: v } : v);
 export default function SettingsApp({ bridge = (window as any).novaPersonalAgentDesktop, api = bridge?.settings }: any) {
     const [snapshot, setSnapshot] = useState<any>({ view: {}, drafts: {}, dirty: false, busy: false }), [category, setCategory] = useState('general'), [status, setStatus] = useState(''), [notice, setNotice] = useState(''), [workspaceNote, setWorkspaceNote] = useState(''), [maintenance, setMaintenance] = useState(false), [secretDirty, setSecretDirty] = useState<Set<string>>(new Set()), [notes, setNotes] = useState<any>({}), [custom, setCustom] = useState<any>({}), [nativeVoices, setNativeVoices] = useState<any>({}), [idleText, setIdleText] = useState<string | null>(null), [modelPane, setModelPane] = useState('routes'), [executorPane, setExecutorPane] = useState('coding'), [newsLocal,setNewsLocal] = useState<any>({}), [briefingDraft,setBriefingDraft] = useState<any>(null);
+    const experience = useExperienceState(bridge?.experience), [experienceState] = experience, navCategories = SETTINGS_CATEGORIES.filter((c: any) => c.id !== 'experience' || experienceState?.available === true), navIds = navCategories.map((c: any) => c.id), navFocus = navIds.includes(category) ? category : navIds[0];
     const mounted = useRef(true), secretInputs = useRef<Record<string, HTMLInputElement | null>>({}), secretRevisions = useRef<Record<string, number>>({}), secretWrites = useRef<any>(null), writeOutcome = useRef<any>(null), categoryButtons = useRef<Record<string, HTMLButtonElement | null>>({}), maintenanceLock = useRef(false), currentView = useRef<any>({});
     currentView.current = snapshot.view;
     const controller = useMemo(() => createSettingsController({ api: { set: async (patch: any) => { const { capabilitiesDocument, capabilitiesBaseRevision, ...settingsPatch } = patch; if (secretWrites.current && Object.keys(secretWrites.current).length)
@@ -153,7 +155,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         // 设备 has its own left-rail category and renders from a standalone section.
         if (id === 'capabilities-problems') { const problems=view.capabilities?.problems??[]; return <p key={key} id={id} className="warning" hidden={!problems.length||!['capabilities','mcp'].includes(category)} role="alert">{problems.map((problem:string)=>t(problem)).join(' · ')}</p>; }
         if (id === 'local-models') return <LocalModelsPanel key={key} view={view} stage={stage} api={api} hidden={categoryHidden || modelPane !== 'local'}/>;
-        if (id === 'model-routes') return <ModelRoutesPanel key={key} view={view} stage={stage} api={api} onSaved={(next: any) => controller.syncView(next, {trackRestart: false})} hidden={modelPane !== 'routes'}/>;
+        if (id === 'model-routes') return <ModelRoutesPanel key={key} view={view} stage={stage} api={api} onSaved={(next: any) => controller.syncView(next, {trackRestart: false})} hidden={modelPane !== 'routes'} active={category === 'models' && modelPane === 'routes'} drafts={snapshot.drafts} pendingSecrets={new Set([...secretDirty].filter(k => secretInputs.current[k]?.value?.trim()))} clearedSecrets={new Set([...secretDirty].filter(k => !secretInputs.current[k]?.value?.trim()))}/>;
         if (id === 'visor-section')
             return category === 'themes' ? <VisorPanel key={key} api={bridge?.visor}/> : null;
         if (id === 'orb-skin-section')
@@ -386,19 +388,26 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         }
         if (Object.hasOwn(text, id))
             return createElement(tag, p, text[id]);
+        if (tag === 'main' && category === 'experience') {
+            const experienceSection = <section className="setting-section experience-section" id="experience-section" key="experience-section">
+                <h2>{t('体验码')}</h2>
+                {experienceState?.available === true ? <ExperienceSpacesPanel experience={bridge.experience} state={experience}/> : <p className="hint" role="status">{experienceState === null ? t('正在读取…') : t('当前版本没有提供体验服务。在「API 密钥」里配置自己的模型密钥即可开始对话。')}</p>}
+            </section>;
+            return createElement(tag, p, experienceSection, ...children.map(renderNode));
+        }
         if (tag === 'main' && category === 'space') {
             const spaceSection = <section className="setting-section space-host-section" id="space-host-section" key="space-host-section">
                 <h2>{t('设备')}</h2>
-                <p className="hint">{t('用一次性配对码把手机连接到当前 Host Space。')}</p>
-                <SpaceHostPanel api={{...api,experience:bridge?.experience}}/>
+                <p className="hint">{t('用一次性配对码把手机连到这台电脑上的 Nova。')}</p>
+                <SpaceHostPanel api={api} experienceActive={Boolean(experienceState?.active)}/>
             </section>;
             return createElement(tag, p, spaceSection, ...children.map(renderNode));
         }
         return createElement(tag, p, ...children.map(renderNode));
     }
-    return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{status}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{SETTINGS_CATEGORIES.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={category === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(category, e.key); if (next) {
+    return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{status}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{navCategories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {
         e.preventDefault();
         setCategory(next);
         categoryButtons.current[next]?.focus();
-    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'phone' || category === 'hub' || category === 'space'}><div className="footer-copy"><p className="note">{t('服务配置保存后，点击重启生效。')}</p>{(notice || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}<Button id="settings-save" type="button" disabled={buttons.saveDisabled} onClick={() => void saveAll()}><Save size={15}/>{t('保存')}</Button><Button id="settings-restart" type="button" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} onClick={() => void maintain(() => api.restart())}><RefreshCw size={15}/>{t('重启')}</Button></footer></>;
+    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'phone' || category === 'hub' || category === 'space' || category === 'experience'}><div className="footer-copy"><p className="note">{t('服务配置保存后，点击重启生效。')}</p>{(notice || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}<Button id="settings-save" type="button" disabled={buttons.saveDisabled} onClick={() => void saveAll()}><Save size={15}/>{t('保存')}</Button><Button id="settings-restart" type="button" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} onClick={() => void maintain(() => api.restart())}><RefreshCw size={15}/>{t('重启')}</Button></footer></>;
 }

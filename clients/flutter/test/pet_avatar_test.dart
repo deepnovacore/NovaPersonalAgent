@@ -446,7 +446,7 @@ void main() {
     await titleFixture(tester, language: 'zh');
     await tester.tap(find.text('Nova'));
     await tester.pumpAndSettle();
-    expect(find.text('宠物头像'), findsOneWidget);
+    expect(find.text('星核兽头像'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);
     expect(find.text('恢复默认'), findsOneWidget);
     expect(find.text('仅保存在本机'), findsOneWidget);

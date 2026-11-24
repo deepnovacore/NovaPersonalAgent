@@ -19,7 +19,10 @@ void main() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
       });
-      SharedPreferences.setMockInitialValues({'language': 'en'});
+      SharedPreferences.setMockInitialValues({
+        'language': 'en',
+        'permission_primer_v1': true,
+      });
       FlutterSecureStorage.setMockInitialValues({});
       await ExperiencePersona.loadManifest(bundle: fixture());
       addTearDown(() {

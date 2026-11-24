@@ -8,6 +8,8 @@ export const SETTINGS_CATEGORIES = Object.freeze([
     'language-section', 'startup-view-section', 'wake-word-section', 'notifications-section',
     'intent-section', 'proactivity-section', 'display-section',
   ])}),
+  // Shown only when this build ships experience Spaces (see react/settings.tsx).
+  Object.freeze({id: 'experience', label: t('体验码'), sections: Object.freeze([])}),
   Object.freeze({id: 'diary', label: t('简报'), sections: Object.freeze(['diary-section'])}),
   Object.freeze({id: 'themes', label: t("主题"), sections: Object.freeze(['visor-section','orb-skin-section'])}),
   Object.freeze({id: 'usage', label: t("用量"), sections: Object.freeze(['frontend-usage-section'])}),
@@ -57,8 +59,7 @@ export function categorySectionIds() {
  * the removed channel-tabs board, which was horizontal and fixed at
  * two tabs; null means the key is not a navigation key and must pass through.
  */
-export function categoryTabForKey(activeCategory, key) {
-  const ids = categoryIds()
+export function categoryTabForKey(activeCategory, key, ids = categoryIds()) {
   if (key === 'Home') return ids[0]
   if (key === 'End') return ids[ids.length - 1]
   const current = ids.indexOf(activeCategory)

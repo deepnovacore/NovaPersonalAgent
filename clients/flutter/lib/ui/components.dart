@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'strings.dart';
 import 'theme.dart';
 
@@ -13,7 +14,7 @@ class NovaSection extends StatelessWidget {
     this.footer,
     this.trailing,
     this.onHeaderTap,
-    this.surface = Nova.cell,
+    this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
   });
   final List<Widget> children;
@@ -22,14 +23,15 @@ class NovaSection extends StatelessWidget {
   final VoidCallback? onHeaderTap;
   final EdgeInsetsGeometry margin;
 
-  /// Row background; use [Nova.sheetCell] when the section sits on [Nova.sheet].
-  final Color surface;
+  /// Row background, [Nova.cell] by default; use [Nova.sheetCell] when the
+  /// section sits on [Nova.sheet].
+  final Color? surface;
   @override
   Widget build(BuildContext context) => CupertinoListSection.insetGrouped(
     backgroundColor: Colors.transparent,
     decoration: BoxDecoration(
-      color: surface,
-      borderRadius: BorderRadius.circular(12),
+      color: surface ?? Nova.cell,
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
     ),
     separatorColor: Nova.separator,
     margin: margin,
@@ -43,7 +45,7 @@ class NovaSection extends StatelessWidget {
                 Expanded(
                   child: Text(
                     header!,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: Nova.secondary,
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -56,10 +58,7 @@ class NovaSection extends StatelessWidget {
           ),
     footer: footer == null
         ? null
-        : Text(
-            footer!,
-            style: const TextStyle(color: Nova.secondary, fontSize: 13),
-          ),
+        : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13)),
     children: children,
   );
 }
@@ -73,16 +72,16 @@ class NovaTile extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.titleLines = 3,
-    this.surface = Nova.cell,
+    this.surface,
   });
   final String title;
   final Widget? subtitle, leading, trailing;
   final VoidCallback? onTap;
   final int titleLines;
-  final Color surface;
+  final Color? surface;
   @override
   Widget build(BuildContext context) => CupertinoListTile(
-    backgroundColor: surface,
+    backgroundColor: surface ?? Nova.cell,
     backgroundColorActivated: Nova.cellPressed,
     padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 14, 11),
     leadingSize: 26,
@@ -92,16 +91,12 @@ class NovaTile extends StatelessWidget {
       title,
       maxLines: titleLines,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Nova.text, fontSize: 16, height: 1.3),
+      style: TextStyle(color: Nova.text, fontSize: 16, height: 1.3),
     ),
     subtitle: subtitle == null
         ? null
         : DefaultTextStyle.merge(
-            style: const TextStyle(
-              color: Nova.secondary,
-              fontSize: 13,
-              height: 1.35,
-            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.35),
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             child: Padding(
@@ -130,7 +125,7 @@ class MetaLine extends StatelessWidget {
             TextSpan(
               text: part,
               style: urgent.contains(part)
-                  ? const TextStyle(color: Nova.amber)
+                  ? TextStyle(color: Nova.amber)
                   : null,
             ),
           ],
@@ -162,10 +157,10 @@ class RoundCheck extends StatelessWidget {
             height: 22,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: value ? Nova.mint : Colors.transparent,
+              color: value ? Nova.accent : Colors.transparent,
               border: Border.all(
                 color: value
-                    ? Nova.mint
+                    ? Nova.accent
                     : onChanged == null
                     ? Nova.tertiary
                     : Nova.secondary,
@@ -173,11 +168,7 @@ class RoundCheck extends StatelessWidget {
               ),
             ),
             child: value
-                ? const Icon(
-                    CupertinoIcons.checkmark,
-                    size: 15,
-                    color: Nova.ink,
-                  )
+                ? Icon(LucideIcons.check, size: 15, color: Nova.onAccent)
                 : null,
           ),
         ),
@@ -222,7 +213,7 @@ class _Ring extends CustomPainter {
         -math.pi / 2,
         math.pi * 2 * value,
         false,
-        paint..color = Nova.mint,
+        paint..color = Nova.accent,
       );
     }
   }
@@ -246,11 +237,7 @@ class EmptyNote extends StatelessWidget {
         Text(
           text,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Nova.secondary,
-            fontSize: 14,
-            height: 1.45,
-          ),
+          style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.45),
         ),
       ],
     ),
@@ -300,27 +287,30 @@ class NovaSwitchRow extends StatelessWidget {
     onTap: onChanged == null ? null : () => onChanged!(!value),
     trailing: CupertinoSwitch(
       value: value,
-      activeTrackColor: Nova.mint,
+      activeTrackColor: Nova.accent,
       onChanged: onChanged,
     ),
   );
 }
 
-/// Rounded coloured tile behind a row icon, like iOS Settings.
+/// Quiet recessed well behind a row icon.
+///
+/// Icons read in body ink on [Nova.inset]; pass [color] only when the row
+/// carries a meaning (danger, warning), which tints both icon and well.
 class NovaIconTile extends StatelessWidget {
-  const NovaIconTile(this.icon, {super.key, this.color = Nova.mint});
+  const NovaIconTile(this.icon, {super.key, this.color});
   final IconData icon;
-  final Color color;
+  final Color? color;
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(7),
+      color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
+      borderRadius: BorderRadius.circular(NovaRadius.control),
     ),
     child: SizedBox(
-      width: 26,
-      height: 26,
-      child: Icon(icon, size: 16, color: Nova.ink),
+      width: 30,
+      height: 30,
+      child: Icon(icon, size: 17, color: color ?? Nova.text),
     ),
   );
 }
@@ -335,7 +325,7 @@ class NovaStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (tone) {
-      NovaTone.active || NovaTone.success => Nova.mint,
+      NovaTone.active || NovaTone.success => Nova.accent,
       NovaTone.warning => Nova.amber,
       NovaTone.danger => Nova.red,
       NovaTone.neutral => Nova.secondary,
@@ -417,7 +407,7 @@ class NovaPage extends StatelessWidget {
   );
 }
 
-/// Plain mint text action, iOS style.
+/// Plain accent text action, iOS style.
 class LinkAction extends StatelessWidget {
   const LinkAction(this.label, {super.key, this.onPressed, this.muted = false});
   final String label;
@@ -437,7 +427,7 @@ class LinkAction extends StatelessWidget {
             ? Nova.tertiary
             : muted
             ? Nova.secondary
-            : Nova.mint,
+            : Nova.accent,
       ),
     ),
   );
@@ -512,9 +502,9 @@ Future<String?> showNovaActions(
 }) => showCupertinoModalPopup<String>(
   context: context,
   builder: (context) => CupertinoTheme(
-    data: const CupertinoThemeData(
-      brightness: Brightness.light,
-      primaryColor: Nova.mint,
+    data: CupertinoThemeData(
+      brightness: Nova.dark ? Brightness.dark : Brightness.light,
+      primaryColor: Nova.accent,
     ),
     child: CupertinoActionSheet(
       title: title == null
@@ -576,10 +566,7 @@ Future<String?> editTextSheet(
                 style: const TextStyle(fontSize: 16, height: 1.4),
                 decoration: InputDecoration(
                   hintText: hint,
-                  counterStyle: const TextStyle(
-                    color: Nova.tertiary,
-                    fontSize: 12,
-                  ),
+                  counterStyle: TextStyle(color: Nova.tertiary, fontSize: 12),
                 ),
               ),
             ),
@@ -624,7 +611,7 @@ class SheetHeader extends StatelessWidget {
               onPressed: () => Navigator.pop(context),
               child: Text(
                 cancel,
-                style: const TextStyle(color: Nova.mint, fontSize: 17),
+                style: TextStyle(color: Nova.accent, fontSize: 17),
               ),
             ),
             Expanded(
@@ -644,7 +631,7 @@ class SheetHeader extends StatelessWidget {
               child: Text(
                 done,
                 style: TextStyle(
-                  color: onDone == null ? Nova.tertiary : Nova.mint,
+                  color: onDone == null ? Nova.tertiary : Nova.accent,
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
                 ),

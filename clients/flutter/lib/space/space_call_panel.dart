@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../ui/theme.dart';
 import 'space_call_controller.dart';
 
@@ -82,9 +82,9 @@ class SpaceCallPanel extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            ended ? CupertinoIcons.phone_down : CupertinoIcons.phone_fill,
+            ended ? LucideIcons.phoneOff : LucideIcons.phone,
             size: 20,
-            color: ended ? Nova.secondary : Nova.mint,
+            color: ended ? Nova.secondary : Nova.voice,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -100,9 +100,7 @@ class SpaceCallPanel extends StatelessWidget {
               tooltip: call.muted ? t('取消静音', 'Unmute') : t('静音', 'Mute'),
               onPressed: () => call.setMuted(!call.muted),
               icon: Icon(
-                call.muted
-                    ? CupertinoIcons.mic_slash_fill
-                    : CupertinoIcons.mic_fill,
+                call.muted ? LucideIcons.micOff : LucideIcons.mic,
                 size: 20,
               ),
             ),
@@ -111,11 +109,7 @@ class SpaceCallPanel extends StatelessWidget {
               key: const ValueKey('space.call.end'),
               tooltip: t('挂断', 'Hang up'),
               onPressed: call.stop,
-              icon: const Icon(
-                CupertinoIcons.phone_down_fill,
-                size: 20,
-                color: Nova.red,
-              ),
+              icon: Icon(LucideIcons.phoneOff, size: 20, color: Nova.red),
             )
           else ...[
             TextButton(
@@ -127,7 +121,7 @@ class SpaceCallPanel extends StatelessWidget {
               key: const ValueKey('space.call.dismiss'),
               tooltip: t('关闭', 'Close'),
               onPressed: onDismiss,
-              icon: const Icon(CupertinoIcons.xmark, size: 18),
+              icon: const Icon(LucideIcons.x, size: 18),
             ),
           ],
         ],

@@ -13,21 +13,23 @@
     <link rel="stylesheet" href="./welcome.css">
   </head>
   <body>
-    <section id="welcome-screen" class="welcome-screen" hidden aria-label="开始使用 nova">
+    <section id="welcome-screen" class="welcome-screen" hidden aria-label="开始使用 Nova">
       <div class="welcome-loading">
         <div class="welcome-portrait"><span class="welcome-spinner" role="progressbar" aria-label="正在准备工作台"></span><img data-welcome-avatar alt="助手头像"></div>
-        <h1 data-welcome-name>nova</h1>
+        <h1 data-welcome-name>Nova</h1>
         <p data-welcome-status role="status" aria-live="polite" hidden></p>
-        <button data-welcome-settings type="button" hidden>打开设置并重试</button>
-        <button data-welcome-skip type="button" hidden>先完成欢迎设置</button>
+        <div class="welcome-actions">
+          <button data-welcome-settings class="welcome-primary" type="button" hidden>打开设置</button>
+          <button data-welcome-skip class="welcome-quiet" type="button" hidden>先完成欢迎设置</button>
+        </div>
       </div>
       <div class="welcome-permissions" hidden>
         <div class="welcome-hero" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
-        <p class="welcome-eyebrow">开始之前</p><h1>让 nova 按你的选择工作</h1>
+        <p class="welcome-eyebrow">开始之前</p><h1>让 Nova 按你的选择工作</h1>
         <p class="welcome-lead">选择要开放的权限。你可以随时在设置中调整，也可以稍后再说。</p>
         <div data-permission-cards></div>
         <p class="welcome-footnote">授权屏幕录制后可能需要重启应用。</p>
-        <button type="button" class="welcome-primary" data-permission-continue>继续，认识 nova</button>
+        <button type="button" class="welcome-primary" data-permission-continue>继续，认识 Nova</button>
       </div>
       <div data-welcome-error class="welcome-error" role="alert" hidden>暂时无法读取或保存设置，请重试。</div>
       <button type="button" data-welcome-reload class="welcome-reload" hidden>重新读取设置</button>

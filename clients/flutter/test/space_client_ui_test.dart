@@ -1,11 +1,12 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/app.dart' show BottomAppBarTabs;
 import 'package:nova_mobile/ui/components.dart';
+import 'package:nova_mobile/ui/my_overview.dart';
 import 'support/space_client_fixture.dart';
 import 'support/fake_audio.dart';
 import 'package:nova_mobile/conversation/phone_dictation.dart';
@@ -275,10 +276,10 @@ void main() {
     final tabs = tester.widget<BottomAppBarTabs>(find.byType(BottomAppBarTabs));
     expect(tabs.items.map((i) => i.$3), ['Nova', '任务', '时间线', '我的']);
     expect(tabs.items.map((i) => i.$1), [
-      CupertinoIcons.chat_bubble,
-      CupertinoIcons.square_stack,
-      CupertinoIcons.clock,
-      CupertinoIcons.person,
+      LucideIcons.messageCircle,
+      LucideIcons.layers,
+      LucideIcons.clock,
+      LucideIcons.userRound,
     ]);
     expect(tabs.index, 0);
   });
@@ -352,8 +353,12 @@ void main() {
       await pumpClient(tester, state);
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('全部待办'));
-      await tester.tap(find.text('全部待办'));
+      final todos = find.descendant(
+        of: find.byType(MyOverview),
+        matching: find.text('待办'),
+      );
+      await tester.ensureVisible(todos);
+      await tester.tap(todos);
       await tester.pumpAndSettle();
       expect(find.byType(WorkbenchPage), findsOneWidget);
       final check = find.byType(RoundCheck).first;
@@ -447,8 +452,15 @@ void main() {
       await tester.tap(find.byTooltip('设置'));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsGroup), findsAtLeastNWidgets(2));
-      for (final title in ['模型服务', 'API 密钥', '设备', '宠物头像', '连接器', '助手设置']) {
-        expect(find.text(title), findsOneWidget);
+      for (final title in ['模型服务', 'API 密钥', '设备', '星核兽头像', '连接器', '助手设置']) {
+        // 「我的」, behind the sheet, has its own avatar row.
+        expect(
+          find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text(title),
+          ),
+          findsOneWidget,
+        );
       }
       expect(find.text('Host 模型密钥'), findsNothing);
       await tester.tap(find.text('设备'));
@@ -621,7 +633,7 @@ void main() {
     expect(find.byType(PetAvatarTitle), findsOneWidget);
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('宠物头像'));
+    await tester.tap(find.text('星核兽头像'));
     await tester.pumpAndSettle();
     expect(find.text('仅保存在本机'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);
@@ -828,7 +840,7 @@ void main() {
   }
 
   IconButton sendButton(WidgetTester tester) => tester.widget<IconButton>(
-    find.widgetWithIcon(IconButton, CupertinoIcons.arrow_up),
+    find.widgetWithIcon(IconButton, LucideIcons.arrowUp),
   );
 
   testWidgets('Send stays disabled while dictating and a late transcript '
@@ -849,7 +861,7 @@ void main() {
     await tester.pump();
     expect(find.text('draft\nspoken words'), findsOneWidget);
     expect(sendButton(tester).onPressed, isNotNull);
-    await tester.tap(find.widgetWithIcon(IconButton, CupertinoIcons.arrow_up));
+    await tester.tap(find.widgetWithIcon(IconButton, LucideIcons.arrowUp));
     await tester.pump();
     await tester.pump();
     final afterSend = tester

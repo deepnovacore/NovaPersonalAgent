@@ -106,6 +106,75 @@ void main() {
     },
   );
 
+  test('Volcengine needs only a key on its official endpoints', () async {
+    final asr = VoiceConfiguration.speechDefaults(
+      SpeechProvider.volcengine,
+      asr: true,
+    );
+    final tts = VoiceConfiguration.speechDefaults(
+      SpeechProvider.volcengine,
+      asr: false,
+    );
+    expect(asr.endpoint, VoiceConfiguration.volcengineAsrEndpoint);
+    expect(tts.endpoint, VoiceConfiguration.volcengineTtsEndpoint);
+    expect(tts.voice, VoiceConfiguration.volcengineVoices.first.$1);
+    final saved = await VoiceSettings().saveAsr(
+      provider: SpeechProvider.volcengine,
+      asr: asr.copyWith(key: 'volc-key', resourceId: ''),
+    );
+    expect(saved.asr.resourceId, 'volc.seedasr.sauc.duration');
+  });
+
+  test('any Doubao voice id maps to its generation like the runtime', () {
+    String? of(String voice) =>
+        VoiceConfiguration.volcengineVoiceResource(voice);
+    expect(of('zh_female_vv_uranus_bigtts'), 'seed-tts-2.0');
+    expect(of('saturn_zh_female_cancan_tob'), 'seed-tts-2.0');
+    expect(of('zh_male_someone_mars_bigtts'), 'seed-tts-1.0');
+    expect(of(' zh_female_other_moon_bigtts '), 'seed-tts-1.0');
+    expect(of('S_my_cloned_voice'), isNull);
+  });
+
+  test('a preset Volcengine voice brings its own model generation', () async {
+    final tts = VoiceConfiguration.speechDefaults(
+      SpeechProvider.volcengine,
+      asr: false,
+    );
+    VoiceConfiguration draft(String voice, String resource) =>
+        configured().copyWith(
+          pipeline: VoicePipeline.cascaded,
+          asrProvider: SpeechProvider.volcengine,
+          asr: VoiceConfiguration.speechDefaults(
+            SpeechProvider.volcengine,
+            asr: true,
+          ).copyWith(key: 'volc'),
+          ttsProvider: SpeechProvider.volcengine,
+          tts: tts.copyWith(key: 'volc', voice: voice, resourceId: resource),
+          fastLlm: const VoiceServiceConfiguration(
+            endpoint: 'https://example.com/v1',
+            model: 'model',
+            key: 'llm',
+          ),
+        );
+    final settings = VoiceSettings();
+    const amanda = 'en_female_amanda_mars_bigtts';
+    expect(
+      (await settings.save(draft(amanda, 'seed-tts-2.0'))).tts.resourceId,
+      'seed-tts-1.0',
+    );
+    expect(
+      (await settings.save(draft(tts.voice, ''))).tts.resourceId,
+      'seed-tts-2.0',
+    );
+    // A resource the user typed is theirs, whatever voice they pick.
+    expect(
+      (await settings.save(
+        draft(amanda, 'volc.service_type.10029'),
+      )).tts.resourceId,
+      'volc.service_type.10029',
+    );
+  });
+
   test(
     'ASR save preserves conversation settings and scopes retained secrets',
     () async {
@@ -147,6 +216,38 @@ void main() {
         asr: service.copyWith(key: '', resourceId: ''),
       );
       expect((await settings.readForDictation())!.asr.key, isEmpty);
+    },
+  );
+
+  test(
+    'saving dictation alone leaves the stored synthesis setup as is',
+    () async {
+      final stored = VoiceConfiguration.speechDefaults(
+        SpeechProvider.volcengine,
+        asr: false,
+      ).copyWith(voice: 'zh_female_tianmeitaozi_mars_bigtts');
+      expect(stored.resourceId, 'seed-tts-2.0');
+      FlutterSecureStorage.setMockInitialValues({
+        VoiceSettings.storageKey: jsonEncode(
+          configured()
+              .copyWith(ttsProvider: SpeechProvider.volcengine, tts: stored)
+              .toJson(),
+        ),
+      });
+      final settings = VoiceSettings();
+      await settings.saveAsr(
+        provider: SpeechProvider.volcengine,
+        asr: const VoiceServiceConfiguration(
+          endpoint: 'wss://example.com/asr',
+          key: 'asr-key',
+          resourceId: 'resource',
+        ),
+      );
+      final draft = (await settings.readDraft())!;
+      expect(draft.tts.toJson(), stored.toJson());
+      // A full save corrects the pair.
+      final full = await settings.save(draft);
+      expect(full.tts.resourceId, 'seed-tts-1.0');
     },
   );
 

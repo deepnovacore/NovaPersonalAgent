@@ -105,7 +105,7 @@ void main() {
           home: RepaintBoundary(
             key: const ValueKey('timeline-preview'),
             child: Scaffold(
-              backgroundColor: Nova.ink,
+              backgroundColor: Nova.page,
               body: MediaQuery(
                 data: MediaQueryData(
                   size: Size(width, 700),

@@ -18,6 +18,8 @@ directories:
 
 files:
   - src/**/*
+  # The renderer reads its assets from build/renderer only.
+  - '!src/renderer/assets/**'
   - build/renderer/**/*
   - package.json
   - THIRD_PARTY_NOTICES.md

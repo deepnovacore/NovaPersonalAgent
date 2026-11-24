@@ -45,8 +45,8 @@ class ProviderSetupCopy {
   String get testAndSave => t('测试并保存', 'Test and save');
   String get testing => t('正在测试…', 'Testing…');
   String get testNote => t(
-    '先列出这家的模型，再让其中一个调用一次工具。测试仅用于验证密钥，不会切换当前模型。只要有模型回应过、但没有一个通过，就只保存 Key；一个模型都没有回应（连不上、Key 不对、地址不对、模型都用不了）则什么都不保存。',
-    'Lists this provider’s models, then asks one to call a tool once. Testing validates the key without switching your current model. If at least one model answered but none passed, only the key is saved. If no model answered (cannot connect, key rejected, wrong address, no usable model), nothing is saved.',
+    '会让一个模型试着调用工具来验证 Key，不会切换你正在用的模型。没有模型回应就不保存。',
+    'One model is asked to call a tool to check the key. Your current model stays the same. Nothing is saved if no model answers.',
   );
   String get manualOn => t('手动填写模型名', 'Enter a model name');
   String get manualOff => t('不填模型名', 'Don’t enter a model name');

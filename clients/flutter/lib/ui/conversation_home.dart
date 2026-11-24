@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../conversation/local_conversation_store.dart';
@@ -143,11 +144,11 @@ class _ConversationHomeState extends State<ConversationHome> {
                 children: {
                   false: Text(
                     t('全部', 'All'),
-                    style: const TextStyle(color: Nova.text, fontSize: 13),
+                    style: TextStyle(color: Nova.text, fontSize: 13),
                   ),
                   true: Text(
                     t('定时', 'Scheduled'),
-                    style: const TextStyle(color: Nova.text, fontSize: 13),
+                    style: TextStyle(color: Nova.text, fontSize: 13),
                   ),
                 },
                 onValueChanged: (value) => _selectSegment(value ?? false),
@@ -170,12 +171,12 @@ class _ConversationHomeState extends State<ConversationHome> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(CupertinoIcons.clock, size: 30, color: Nova.tertiary),
+              Icon(LucideIcons.clock, size: 30, color: Nova.tertiary),
               const SizedBox(height: 10),
               Text(
                 t('定时任务尚未就绪', 'Schedules are not ready yet'),
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 15, color: Nova.secondary),
+                style: TextStyle(fontSize: 15, color: Nova.secondary),
               ),
             ],
           ),
@@ -208,7 +209,7 @@ class _ConversationHomeState extends State<ConversationHome> {
               onChanged: (value) => setState(() => query = value),
               decoration: InputDecoration(
                 hintText: t('搜索任务', 'Search tasks'),
-                prefixIcon: const Icon(CupertinoIcons.search, size: 19),
+                prefixIcon: const Icon(LucideIcons.search, size: 19),
               ),
             ),
           ),
@@ -235,10 +236,7 @@ class _ConversationHomeState extends State<ConversationHome> {
                             'Start from a timeline to-do, or create a task.',
                           ),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            color: Nova.secondary,
-                          ),
+                          style: TextStyle(fontSize: 15, color: Nova.secondary),
                         ),
                       ],
                     ),
@@ -248,7 +246,7 @@ class _ConversationHomeState extends State<ConversationHome> {
               ? Center(
                   child: Text(
                     t('没有找到任务', 'No tasks found'),
-                    style: const TextStyle(color: Nova.secondary),
+                    style: TextStyle(color: Nova.secondary),
                   ),
                 )
               : ListView(
@@ -272,14 +270,12 @@ class _ConversationHomeState extends State<ConversationHome> {
                     searching = !searching;
                     query = '';
                   }),
-                  icon: Icon(
-                    searching ? CupertinoIcons.xmark : CupertinoIcons.search,
-                  ),
+                  icon: Icon(searching ? LucideIcons.x : LucideIcons.search),
                 ),
                 const Spacer(),
                 FilledButton.icon(
                   onPressed: widget.onNew,
-                  icon: const Icon(CupertinoIcons.square_pencil, size: 19),
+                  icon: const Icon(LucideIcons.squarePen, size: 19),
                   label: Text(t('新建任务', 'New task')),
                 ),
               ],
@@ -312,14 +308,10 @@ class _ConversationHomeState extends State<ConversationHome> {
         width: 38,
         height: 38,
         decoration: BoxDecoration(
-          color: Nova.mint.withValues(alpha: .08),
+          color: Nova.accent.withValues(alpha: .08),
           borderRadius: BorderRadius.circular(13),
         ),
-        child: const Icon(
-          CupertinoIcons.bubble_left,
-          color: Nova.mint,
-          size: 19,
-        ),
+        child: Icon(LucideIcons.messageSquare, color: Nova.accent, size: 19),
       ),
       trailing: row['delegate_status'] is String
           ? Text(switch (row['delegate_status']) {
@@ -328,12 +320,12 @@ class _ConversationHomeState extends State<ConversationHome> {
               'cancelled' => t('已停止', 'Stopped'),
               'process_interrupted_unknown' => t('已中断', 'Interrupted'),
               _ => t('未完成', 'Incomplete'),
-            }, style: const TextStyle(fontSize: 12, color: Nova.secondary))
+            }, style: TextStyle(fontSize: 12, color: Nova.secondary))
           : messages.isEmpty
           ? null
           : Text(
               _trailingLabel(row),
-              style: const TextStyle(fontSize: 12, color: Nova.secondary),
+              style: TextStyle(fontSize: 12, color: Nova.secondary),
             ),
       onTap: () => widget.onOpen(row['id'] as String),
     );

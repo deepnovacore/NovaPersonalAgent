@@ -11,6 +11,7 @@ import {
   type Settings,
 } from './config.js'
 import {stripLikePython} from '../text/python-text.js'
+import { volcengineTtsResourceForVoice } from './volcengine-tts-resource.js'
 
 export {DASHSCOPE_COMPATIBLE_BASE_URL} from './config.js'
 
@@ -226,7 +227,7 @@ function resolveTtsConfig(settings: Settings, apiKey: string): VolcengineTtsConf
       'DOUBAO_TTS_ENDPOINT',
     ),
     resourceId: requiredSetting(
-      settings.doubao_tts_resource_id,
+      volcengineTtsResourceForVoice(settings.doubao_tts_resource_id, settings.doubao_tts_voice),
       'DOUBAO_TTS_RESOURCE_ID',
     ),
     voice: requiredSetting(settings.doubao_tts_voice, 'DOUBAO_TTS_VOICE'),

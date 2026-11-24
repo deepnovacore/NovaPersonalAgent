@@ -3,9 +3,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -107,7 +107,11 @@ class PetAvatarStore extends ChangeNotifier {
     writePreference,
   );
 
-  PetAvatarStore._(this._supportDirectory, this._pickImage, this._writePreference);
+  PetAvatarStore._(
+    this._supportDirectory,
+    this._pickImage,
+    this._writePreference,
+  );
 
   final Future<Directory> Function() _supportDirectory;
   final Future<Uint8List?> Function()? _pickImage;
@@ -386,7 +390,7 @@ class PetAvatar extends StatelessWidget {
       color: Nova.cell,
       child: Center(
         child: Icon(
-          CupertinoIcons.person_fill,
+          LucideIcons.userRound,
           size: size * .55,
           color: Nova.tertiary,
         ),
@@ -403,20 +407,26 @@ class PetAvatarTitle extends StatelessWidget {
     required this.store,
     this.language = 'zh',
     this.title = 'Nova',
+    this.subtitle,
   });
 
   final PetAvatarStore store;
   final String language;
   final String title;
 
+  /// A second line under the name, e.g. the Space this chat belongs to.
+  final String? subtitle;
+
   @override
   Widget build(BuildContext context) {
-    final label = language == 'zh' ? '$title · 宠物头像' : '$title · Pet avatar';
+    final label = language == 'zh'
+        ? '$title · 星核兽头像'
+        : '$title · Star Beast avatar';
     return Semantics(
       button: true,
       label: label,
       child: Tooltip(
-        message: language == 'zh' ? '宠物头像' : 'Pet avatar',
+        message: language == 'zh' ? '星核兽头像' : 'Star Beast avatar',
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: () =>
@@ -429,16 +439,45 @@ class PetAvatarTitle extends StatelessWidget {
                 PetAvatar(store: store, size: 30),
                 const SizedBox(width: 8),
                 Flexible(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -.5,
-                    ),
-                  ),
+                  child: subtitle == null
+                      ? Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -.5,
+                          ),
+                        )
+                      // Two lines must fit the 64 pt toolbar at large text
+                      // sizes too.
+                      : MediaQuery.withClampedTextScaling(
+                          maxScaleFactor: 1.3,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: NovaText.heading.copyWith(
+                                  letterSpacing: -.2,
+                                ),
+                              ),
+                              Text(
+                                subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Nova.secondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                 ),
               ],
             ),
@@ -458,7 +497,6 @@ Future<void> showPetAvatarSettings(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  backgroundColor: Nova.sheet,
   builder: (context) =>
       _PetAvatarSettingsSheet(store: store, language: language),
 );
@@ -505,7 +543,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  t('宠物头像', 'Pet avatar'),
+                  t('星核兽头像', 'Star Beast avatar'),
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
@@ -516,7 +554,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(
                   t('仅保存在本机', 'Saved on this device only'),
-                  style: const TextStyle(fontSize: 12, color: Nova.secondary),
+                  style: TextStyle(fontSize: 12, color: Nova.secondary),
                 ),
                 if (error != null)
                   Padding(
@@ -524,7 +562,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                     child: Text(
                       _errorText(error, t),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 13, color: Nova.red),
+                      style: TextStyle(fontSize: 13, color: Nova.red),
                     ),
                   ),
                 const SizedBox(height: 20),
@@ -532,7 +570,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                   width: double.infinity,
                   child: FilledButton.icon(
                     onPressed: store.busy ? null : store.pickCustomImage,
-                    icon: const Icon(CupertinoIcons.photo, size: 18),
+                    icon: const Icon(LucideIcons.image, size: 18),
                     label: Text(t('从相册选择', 'Choose image')),
                   ),
                 ),
@@ -543,10 +581,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                     onPressed: store.busy || !store.hasCustom
                         ? null
                         : store.resetToDefault,
-                    icon: const Icon(
-                      CupertinoIcons.arrow_counterclockwise,
-                      size: 18,
-                    ),
+                    icon: const Icon(LucideIcons.rotateCcw, size: 18),
                     label: Text(t('恢复默认', 'Restore default')),
                   ),
                 ),

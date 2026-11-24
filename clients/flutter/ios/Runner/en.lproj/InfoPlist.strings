@@ -1,0 +1,8 @@
+/* Shown by iOS when NovaCore first asks for each permission. */
+"NSCalendarsFullAccessUsageDescription" = "When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.";
+"NSCalendarsUsageDescription" = "When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.";
+"NSRemindersFullAccessUsageDescription" = "When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.";
+"NSRemindersUsageDescription" = "When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.";
+"NSMicrophoneUsageDescription" = "Nova uses the microphone only after you start a call or dictation.";
+"NSPhotoLibraryUsageDescription" = "The photo you pick becomes your Star Beast avatar. It stays on this device.";
+"NSCameraUsageDescription" = "Scan a Nova host pairing code.";

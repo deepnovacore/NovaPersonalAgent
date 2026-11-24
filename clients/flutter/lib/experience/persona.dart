@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_life.dart';
 import '../space/space_storage.dart';
@@ -338,7 +339,7 @@ class _ExperiencePersonaProfileState extends State<ExperiencePersonaProfile> {
                         contentPadding: EdgeInsets.zero,
                         title: Text(row['title'] as String),
                         subtitle: Text(row['text'] as String),
-                        trailing: const Icon(Icons.source_outlined),
+                        trailing: const Icon(LucideIcons.folderOpen),
                         onTap: () =>
                             _showSources(context, sources, row['refs'] as List),
                       ),

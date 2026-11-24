@@ -6,7 +6,7 @@ const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'https://no
 const media={matches:false,addEventListener(){},removeEventListener(){}}
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,Event:dom.window.Event,IS_REACT_ACT_ENVIRONMENT:true,matchMedia:()=>media})
 Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true})
-Object.defineProperty(dom.window,'matchMedia',{value:()=>media})
+Object.defineProperty(dom.window,'matchMedia',{value:()=>media,configurable:true})
 Object.defineProperty(dom.window,'AnimationEvent',{value:dom.window.Event})
 const {render,fireEvent,waitFor,cleanup,act}=await import('@testing-library/react')
 const {ComputerBarApp,ComputerEdgeApp,VisorControlsApp,VisorApp,ReleaseCameraApp,MemoryBoardApp}=await import('../src/renderer/react/auxiliary.tsx')
@@ -63,11 +63,87 @@ test('personal memory search ignores replies for an edited query and next page c
  fireEvent.click(v.getByText('搜索',{selector:'button'}));await waitFor(()=>assert.ok(v.getByText('new query note')));assert.equal(v.queryByText('learned note'),null);fireEvent.click(v.getByText('下一页'));await waitFor(()=>assert.ok(queries.some(q=>q?.before_seq===25&&q.query==='new')))
 })
 
+function welcomeHarness(profile:any={assistantName:'Nova',permissionsSeen:true}) {
+ const view={profile,defaultAvatar:'data:image/png;base64,still',permissions:{}},apiHost=hostApi(view),visibility:any[]=[],get=deferred();let reads=0
+ const api={welcome:{get:async()=>{if(reads++)await get.promise;return view},onChanged:apiHost.onChanged,save:async()=>view},orbMenu:{openSettings(){}},windowControls:{}}
+ const screen=(stage:string)=><WelcomeScreen api={api} startup={{stage}} onProfile={()=>{}} onVisible={(value:any)=>visibility.push(value)}/>
+ const v=render(screen('backend')),find=(selector:string)=>v.container.querySelector(selector) as HTMLElement
+ return {v,visibility,failReads:()=>get.reject(Error('settings unavailable')),stage:(stage:string)=>v.rerender(screen(stage)),root:()=>find('#welcome-screen'),avatar:()=>find('[data-welcome-avatar]') as HTMLImageElement,spinner:()=>find('.welcome-spinner'),portrait:()=>find('.welcome-portrait'),clip:()=>find('.welcome-portrait').hasAttribute('data-clip'),
+  // Phases the screen rendered since the last reset, including ones replaced at once by the next render.
+  async watch(run:()=>unknown){const phases:string[]=[],observer=new dom.window.MutationObserver(records=>{for(const record of records)phases.push(String(record.oldValue))});observer.observe(this.root(),{attributes:true,attributeOldValue:true,attributeFilter:['data-phase']});await act(async()=>{await run()});observer.disconnect();phases.push(String(this.root().dataset.phase));return phases}}
+}
+
+test('the default Star Beast loops while starting, lights its star and fades into the workbench',async context=>{
+ const h=welcomeHarness()
+ await waitFor(()=>assert.match(h.avatar().src,/assets\/pets\/connecting\.webp$/));assert.equal(h.clip(),true)
+ assert.equal(h.portrait().dataset.stage,'backend','the startup paint check finds the clip while the spinner is hidden')
+ fireEvent.load(h.avatar())
+ context.mock.timers.enable({apis:['setTimeout']})
+ h.stage('ready')
+ assert.equal(h.root().dataset.phase,'arriving');assert.equal(h.root().dataset.next,'chat');assert.match(h.avatar().src,/assets\/pets\/connected\.webp$/);assert.ok(h.v.getByText('准备好了'));assert.equal(h.root().hidden,false)
+ await act(async()=>context.mock.timers.tick(1799));assert.equal(h.root().dataset.phase,'arriving');assert.equal(h.root().hidden,false)
+ await act(async()=>context.mock.timers.tick(1));assert.equal(h.root().hidden,true);assert.equal(h.visibility.at(-1),false)
+})
+
+test('a workbench ready before the idle clip was seen opens without the star',async()=>{
+ const h=welcomeHarness()
+ await waitFor(()=>assert.equal(h.clip(),true))
+ h.stage('ready');assert.equal(h.root().hidden,true);assert.equal(h.visibility.at(-1),false)
+})
+
+test('skipping after an error enters the workbench without playing the star',async()=>{
+ const h=welcomeHarness()
+ await waitFor(()=>assert.equal(h.clip(),true));fireEvent.load(h.avatar())
+ window.dispatchEvent(new dom.window.Event('focus'));await act(async()=>h.failReads())
+ assert.deepEqual((await h.watch(()=>fireEvent.click(h.v.getByText('暂时跳过欢迎设置')))).filter(phase=>phase==='arriving'),[]);assert.equal(h.root().hidden,true);assert.equal(h.visibility.at(-1),false)
+ h.v.unmount()
+ const failed=welcomeHarness()
+ await waitFor(()=>assert.equal(failed.clip(),true));fireEvent.load(failed.avatar());failed.stage('failed');assert.equal(failed.root().dataset.phase,'failed');assert.equal(failed.clip(),false)
+ assert.deepEqual((await failed.watch(()=>fireEvent.click(failed.v.getByText('先完成欢迎设置')))).filter(phase=>phase==='arriving'),[]);assert.equal(failed.root().hidden,true)
+})
+
+test('a clip that cannot load falls back to the still portrait and the progress ring',async()=>{
+ const h=welcomeHarness()
+ await waitFor(()=>assert.equal(h.clip(),true));fireEvent.load(h.avatar())
+ fireEvent.error(h.avatar())
+ assert.equal(h.avatar().src,'data:image/png;base64,still');assert.equal(h.clip(),false);assert.equal(h.spinner().hidden,false)
+ h.stage('ready');assert.equal(h.root().hidden,true)
+ h.v.unmount()
+ const star=welcomeHarness()
+ await waitFor(()=>assert.equal(star.clip(),true));fireEvent.load(star.avatar());star.stage('ready');assert.equal(star.root().dataset.phase,'arriving')
+ fireEvent.error(star.avatar());assert.equal(star.root().hidden,true,'a missing star clip never holds the workbench back')
+})
+
+test('turning on reduced motion while starting stops the clip',async()=>{
+ const listeners=new Set<any>(),query={matches:false,addEventListener:(_name:string,fn:any)=>listeners.add(fn),removeEventListener:(_name:string,fn:any)=>listeners.delete(fn)}
+ Object.defineProperty(dom.window,'matchMedia',{value:()=>query,configurable:true})
+ try{
+  const h=welcomeHarness()
+  await waitFor(()=>assert.equal(h.clip(),true))
+  query.matches=true;await act(async()=>{for(const listener of listeners)listener()})
+  assert.equal(h.clip(),false);assert.equal(h.avatar().src,'data:image/png;base64,still');assert.equal(h.spinner().hidden,false)
+  h.v.unmount();assert.equal(listeners.size,0)
+ }finally{Object.defineProperty(dom.window,'matchMedia',{value:()=>media,configurable:true})}
+})
+
+test('a custom avatar stays still with the progress ring, and an already started app skips the star',async()=>{
+ const custom={profile:{assistantName:'Nova',permissionsSeen:true,avatar:'data:image/png;base64,custom'},defaultAvatar:'data:image/png;base64,',permissions:{}}
+ const api=(view:any)=>({welcome:{get:async()=>view,onChanged:hostApi(view).onChanged,save:async()=>view},orbMenu:{openSettings(){}},windowControls:{}})
+ const v=render(<WelcomeScreen api={api(custom)} startup={{stage:'backend'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.equal((v.container.querySelector('[data-welcome-avatar]') as HTMLImageElement).src,'data:image/png;base64,custom'))
+ assert.equal(v.container.querySelector('.welcome-portrait')?.hasAttribute('data-clip'),false);assert.equal(v.container.querySelector('.welcome-spinner')?.hasAttribute('hidden'),false)
+ v.unmount()
+ const fresh={...custom,profile:{assistantName:'Nova',permissionsSeen:false}},phases:string[]=[]
+ const w=render(<WelcomeScreen api={api(fresh)} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>{phases.push((w.container.querySelector('#welcome-screen') as HTMLElement).dataset.phase!);assert.equal(phases.at(-1),'permissions')})
+ assert.ok(!phases.includes('arriving'))
+})
+
 test('welcome saves consent once, keeps failed state retryable and releases listener',async()=>{
  const save=deferred(),view={profile:{assistantName:'Nova',permissionsSeen:false},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'denied',screen:'granted',accessibility:'not_required'}},apiHost=hostApi(view),profiles:any[]=[],visibility:any[]=[];let saves=0
  const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:(value:any)=>{assert.deepEqual(value,{permissionsSeen:true});saves++;return save.promise}},orbMenu:{openSettings(){}},windowControls:{}}
- const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={(p:any)=>profiles.push(p)} onVisible={(value:any)=>visibility.push(value)}/>);await waitFor(()=>assert.equal(v.container.querySelector('.welcome-permissions')?.hasAttribute('hidden'),false));fireEvent.click(v.getByText('继续，认识 nova'));fireEvent.click(v.getByText('继续，认识 nova'));assert.equal(saves,1)
- await act(async()=>save.reject(Error('settings unavailable')));assert.ok(v.getByRole('alert').textContent?.includes('暂时无法读取'));assert.equal((v.getByText('继续，认识 nova') as HTMLButtonElement).disabled,false);v.unmount();assert.equal(apiHost.stopped,1);assert.equal(profiles.length,1);assert.equal(visibility.at(-1),true)
+ const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={(p:any)=>profiles.push(p)} onVisible={(value:any)=>visibility.push(value)}/>);await waitFor(()=>assert.equal(v.container.querySelector('.welcome-permissions')?.hasAttribute('hidden'),false));fireEvent.click(v.getByText('继续，认识 Nova'));fireEvent.click(v.getByText('继续，认识 Nova'));assert.equal(saves,1)
+ await act(async()=>save.reject(Error('settings unavailable')));assert.ok(v.getByRole('alert').textContent?.includes('暂时无法读取'));assert.equal((v.getByText('继续，认识 Nova') as HTMLButtonElement).disabled,false);v.unmount();assert.equal(apiHost.stopped,1);assert.equal(profiles.length,1);assert.equal(visibility.at(-1),true)
 })
 
 
