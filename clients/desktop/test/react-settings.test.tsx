@@ -85,6 +85,11 @@ test('legacy category deep links resolve and connectors, permissions and model p
  fireEvent.click(v.container.querySelector('#category-permissions')!);assert.equal((v.container.querySelector('#desktop-permissions-section') as HTMLElement).hidden,false);assert.equal((v.container.querySelector('#codex-approval-section') as HTMLElement).hidden,false);
  await act(async()=>b.push(base({focusCategory:'pipeline'})));assert.equal(v.container.querySelector('#category-models')?.getAttribute('aria-current'),'true');fireEvent.click(v.container.querySelector('#model-tab-pipeline')!);await act(async()=>{});assert.equal((v.container.querySelector('#pipeline') as HTMLElement).hidden,false);assert.equal((v.container.querySelector('#model-routes') as HTMLElement).hidden,true);
 })
+test('the model-route hint is hidden on the local models pane only',async()=>{
+ const b=bridge(base({focusCategory:'models'}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal(v.container.querySelector('#category-models')?.getAttribute('aria-current'),'true'));
+ const hint=()=>(v.container.querySelector('#models-hint') as HTMLElement).hidden;
+ for(const [pane,hidden] of [['routes',false],['local',true],['pipeline',false]] as const){fireEvent.click(v.container.querySelector(`#model-tab-${pane}`)!);await act(async()=>{});assert.equal(hint(),hidden,pane);}
+})
 test('model routes save exact custom catalog IDs, keyless local models and explicit follow without replacing other lanes',async()=>{
  const b=bridge(base({focusCategory:'models',modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true,stepfunApiKey:true,openaiApiKey:true},modelRoutes:{support:{provider:'qwen',model:'keep-support'},compressor:{provider:'qwen',model:'keep-compressor'}}}));
  const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.ok(v.container.querySelector('[data-lane-provider="conversationText"]'),'conversation model controls should appear'));

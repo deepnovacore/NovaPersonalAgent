@@ -276,6 +276,13 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     openFeishuVerification: url => ipcRenderer.invoke('nova:personal:feishu-verification', url),
     knowledgeAction: payload => ipcRenderer.invoke('nova:knowledge:action', payload),
     spaceCreate: request => ipcRenderer.invoke('nova:space:create', request),
+    localModels: (command, id) => ipcRenderer.invoke('nova:local-models:command', command, id),
+    onLocalModelEvent: callback => {
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event, value) => callback(value)
+      ipcRenderer.on('nova:local-models:event', listener)
+      return () => ipcRenderer.removeListener('nova:local-models:event', listener)
+    },
     onChanged: callback => {
       if (typeof callback !== 'function') return () => {}
       const listener = (_event, value) => callback(value)

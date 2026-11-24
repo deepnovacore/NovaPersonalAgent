@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 
 import {buildAssembly, buildModelRouteGateway} from '../src/composition/assembly.js'
-import {buildTextRealtimeAssembly, cascadedProviderRegistries} from '../src/composition/cascaded-realtime-assembly.js'
+import {buildCascadedRealtimeAssembly, buildTextRealtimeAssembly, cascadedProviderRegistries} from '../src/composition/cascaded-realtime-assembly.js'
 import {loadSettings, resolveMemoryExtractionConnection, resolveModelRoute, settingsSchema, type Settings} from '../src/config/config.js'
 import {VirtualClock} from '../src/core/clock.js'
 import {unconfiguredModelGateway, type ModelGateway} from '../src/model/model-gateway.js'
@@ -254,4 +254,96 @@ test('a fast route never retargets the unrouted support lane', async () => {
     TAVILY_API_KEY: 'search-key',
     MEMORY_CONNECTION: 'disabled',
   }), clock, metrics}), /DEEPSEEK_API_KEY/u)
+})
+
+test('the shared text graph, used by clients without a conversation id, keeps a local model to the local tool set', async () => {
+  const {LOCAL_MODEL_TOOLS} = await import('../src/personal-agent/conversation-tool-policy.js')
+  const {LOCAL_MODEL_INSTRUCTION} = await import('../src/realtime/frontend-instructions.js')
+  const until = async (check: () => boolean) => {
+    for (let attempt = 0; attempt < 200 && !check(); attempt++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.ok(check(), 'timed out')
+  }
+  const {SlowSim} = await import('../src/core/sims.js')
+  const descriptor = (name: string) => ({name, summary: `${name} agent`, ownedChannels: [name]})
+  const accepted = {code: 'accepted' as const, accepted: true as const, detail: {}}
+  const controller = (name: string, dispatched: string[]) => ({descriptor: descriptor(name),
+    dispatch: () => { dispatched.push(name); return Promise.resolve(accepted) }, cancel: () => Promise.resolve(accepted)})
+  const gui = (name: string) => {
+    const sim = new SlowSim()
+    return {manifest: {...sim.manifest, name, model_visibility: 'hidden' as const}, dispatch: sim.dispatch.bind(sim)}
+  }
+  const run = async (profile: 'full' | 'local') => {
+    const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-shared-local-'))
+    const seen = {tools: [] as string[], instructions: '', inputs: [] as string[], dispatched: [] as string[]}
+    const llm = (input: {instructions: string}) => {
+      seen.instructions = input.instructions
+      return {open: () => ({
+        async *stream(turn: {tools: readonly {name: string; parameters: unknown}[]}) {
+          await Promise.resolve()
+          seen.tools = turn.tools.map(tool => tool.name)
+          seen.inputs.push(JSON.stringify(turn))
+          const id = `r${seen.inputs.length}`
+          yield {kind: 'response_started' as const, response_id: id}
+          if (seen.inputs.length === 1) yield {kind: 'tool_call' as const, item_id: 'i1', call_id: 'c1', name: 'confirm', arguments: {id: 'x', accepted: false}}
+          else if (seen.inputs.length === 2) yield {kind: 'tool_call' as const, item_id: 'i2', call_id: 'c2', name: 'dispatch', arguments: {executor: 'computer', instruction: '打开设置'}}
+          else yield {kind: 'text_delta' as const, text: '好的'}
+          yield {kind: 'response_completed' as const, response_id: id}
+        },
+        restoreHistory: () => Promise.resolve(), abandonPendingResponse: () => Promise.resolve(), close: () => Promise.resolve(),
+      })}
+    }
+    const realtime = buildTextRealtimeAssembly({
+      settings: settingsSchema.parse({executors: ['computer', 'notes'], tavily_api_key: 'search', camera_module_enabled: false, cascade_llm_provider: 'qwen', dashscope_api_key: 'test', conversation_tool_profile: profile,
+        workspace_graph_path: join(directory, 'ledger.sqlite')}),
+      metrics, blackboard: {path: join(directory, 'blackboard.sqlite'), ownerId: 'test'},
+      executors: [gui('computer'), gui('notes')],
+      agentDescriptors: [descriptor('computer'), descriptor('notes')],
+      additionalAgentControllers: () => [controller('computer', seen.dispatched), controller('notes', seen.dispatched)],
+    }, {...cascadedProviderRegistries, llm: {qwen: llm, ark: llm}})
+    try {
+      await realtime.start()
+      await realtime.service.submitText('你好')
+      await until(() => seen.inputs.length >= 3 || seen.dispatched.length > 0)
+      return seen
+    } finally {
+      await realtime.stop()
+      await rm(directory, {recursive: true, force: true})
+    }
+  }
+  const full = await run('full'), local = await run('local')
+  assert.ok(full.tools.some(name => !LOCAL_MODEL_TOOLS.has(name)), full.tools.join(','))
+  assert.deepEqual(full.dispatched, ['computer'], 'the full profile reaches the controller')
+  assert.ok(local.tools.includes('dispatch'), local.tools.join(','))
+  assert.deepEqual(local.tools.filter(name => !LOCAL_MODEL_TOOLS.has(name)), [])
+  assert.ok(local.inputs[1]!.includes('chat_tool_forbidden'), 'a call outside the set is refused, not only hidden')
+  assert.deepEqual(local.dispatched, [])
+  assert.ok(local.inputs[2]!.includes('"call_id":"c2","output":{"code":"chat_tool_forbidden"'), 'a dispatch to computer use is refused')
+  assert.ok(local.instructions.includes(LOCAL_MODEL_INSTRUCTION))
+  assert.equal(full.instructions.includes(LOCAL_MODEL_INSTRUCTION), false)
+})
+
+test('the shared cascaded voice graph starts on a local model with computer use enabled, and is told its limits', async () => {
+  const {SlowSim} = await import('../src/core/sims.js')
+  const {LOCAL_MODEL_INSTRUCTION} = await import('../src/realtime/frontend-instructions.js')
+  const descriptor = {name: 'computer', summary: 'computer agent', ownedChannels: ['computer']}
+  const accepted = {code: 'accepted' as const, accepted: true as const, detail: {}}
+  for (const profile of ['full', 'local'] as const) {
+    const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-shared-voice-'))
+    const sim = new SlowSim()
+    let instructions = ''
+    const llm = (input: {instructions: string | (() => string)}) => {
+      instructions = typeof input.instructions === 'function' ? input.instructions() : input.instructions
+      return {open: () => { throw Error('unused') }}
+    }
+    const base = loadSettings({PIPELINE_MODE: 'cascaded', CASCADE_LLM_PROVIDER: 'qwen', CASCADE_LLM_MODEL: 'qwen-turbo', EXECUTORS: 'workspace_coder', CAMERA_MODULE_ENABLED: 'false',
+      MEMORY_CONNECTION: 'disabled', DASHSCOPE_API_KEY: 'fixture', DOUBAO_BIGMODEL_API_KEY: 'fixture', TAVILY_API_KEY: 'fixture'})
+    const realtime = buildCascadedRealtimeAssembly({
+      settings: {...base, executors: ['computer'], conversation_tool_profile: profile, workspace_graph_path: join(directory, 'ledger.sqlite')},
+      metrics, blackboard: {path: join(directory, 'blackboard.sqlite'), ownerId: 'test'},
+      executors: [{manifest: {...sim.manifest, name: 'computer', model_visibility: 'hidden' as const}, dispatch: sim.dispatch.bind(sim)}], agentDescriptors: [descriptor],
+      additionalAgentControllers: () => [{descriptor, dispatch: () => Promise.resolve(accepted), cancel: () => Promise.resolve(accepted)}],
+    }, {...cascadedProviderRegistries, llm: {qwen: llm, ark: llm}})
+    try { assert.equal(instructions.includes(LOCAL_MODEL_INSTRUCTION), profile === 'local') }
+    finally { await realtime.stop(); await rm(directory, {recursive: true, force: true}) }
+  }
 })

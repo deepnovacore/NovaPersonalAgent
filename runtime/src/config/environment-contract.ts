@@ -32,6 +32,8 @@ const rows: readonly Row[] = [
   ['NATIVE_REALTIME_VOICE', 'host_private', false, false, '', 'PersonaPlex server voice name.', 'PersonaPlex 服务音色名。'],
   ['NOVA_LOCAL_TOOL_APPROVAL', 'core', false, true, 'ask', 'Local Build file writes, edits and shell approval: ask or never; independent of executor approval.', '本地 Build 写入、编辑和命令审批：ask 或 never；独立于执行器审批。'],
   ['NOVA_BUILD_REASONING', 'host_private', false, false, '0', 'Private host switch enabling provider reasoning capture for Build and Plan; thoughts stay in the local workbench checkpoint.', '宿主私有开关：为 Build 与 Plan 开启模型思考捕获；思考仅保存在本机工作台检查点。'],
+  ['LOCAL_ENGINE_BASE_URL', 'host_private', false, false, null, 'Desktop-supplied address of its own LLM engine; tool schemas sent there are adapted to llama.cpp.', '桌面提供的本机 LLM 引擎地址；发往该地址的工具 schema 会按 llama.cpp 适配。'],
+  ['CONVERSATION_TOOL_PROFILE', 'host_private', false, false, 'full', 'Desktop-supplied tool set for conversations: full, or local for the stable set offered to on-device models.', '桌面提供的对话工具集：full，或 local（端侧模型使用的固定精简工具集）。'],
   ['COMPATIBLE_ASR_OMIT_RESPONSE_FORMAT', 'core', false, true, 'false', 'Omit response_format for ASR services returning JSON without this field.', '为不支持 response_format 参数的 ASR 服务省略该字段。'],
   ["OPENAI_COMPATIBLE_BASE_URL", "core", false, true, "https://api.openai.com/v1", "OpenAI-compatible LLM API base URL.", "通用 OpenAI LLM API 基础地址。"],
   ["OPENAI_COMPATIBLE_API_KEY", "core", true, true, null, "Dedicated OpenAI-compatible LLM credential.", "通用 OpenAI LLM 专用密钥。"],

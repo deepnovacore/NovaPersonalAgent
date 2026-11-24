@@ -160,7 +160,11 @@ export interface FrontendModuleSelection {
   readonly gui?: boolean
   /** Chat only: retrieval and the user's own memory are allowed; actions require Plan/Build. */
   readonly chatToolPolicy?: boolean
+  /** An on-device model with the local tool set (CONVERSATION_TOOL_PROFILE=local). */
+  readonly localModel?: boolean
 }
+
+export const LOCAL_MODEL_INSTRUCTION = '当前使用本机运行的本地模型，工具比云端模型少：不能创建定时任务、查询飞书或邮件等已同步的沟通记录，也不能操作电脑。提醒和按时间、周期执行的请求都属于定时任务，不要用 memory__remember 记下来代替。用户需要这些时，直接说明本地模型模式下不支持，可以在设置「模型 → 本地模型 → 高级配置」里把「任务执行与对话」改为云端模型；不要声称已经做了，也不要答应之后去做。'
 export function frontendInstructions(modules: FrontendModuleSelection = {}, executorApproval = false, language: PromptLanguage = 'zh-CN'): string {
   const memory = modules.memoryTools ?? FULL_MEMORY_TOOLS
   const chatOnly = modules.chatToolPolicy === true
@@ -168,7 +172,8 @@ export function frontendInstructions(modules: FrontendModuleSelection = {}, exec
     NOVA_VOICE_IDENTITY,
     ...FRONTEND_INSTRUCTIONS_BEFORE_CODEX_APPROVAL,
     ...(modules.coding === false || chatOnly ? [] : CODING_INSTRUCTIONS_BEFORE),
-    ...(modules.chatToolPolicy===true?[memory.remember ? '当前处于 Chat 模式：这个会话只做对话、只读检索（记忆、搜索、知识库、摄像头观察）和用户明确要求的记忆写入，没有委派、执行任务或创建定时任务的能力。用户需要这些时，请他用模式选择器把本会话切换到 Plan 或 Build，并说明切换改变的是本会话的能力范围，不是你所在的位置；不要声称已经切换或已经执行。' : '当前处于 Chat 模式：只做对话和可用的只读检索，不具备确认记忆写入、委派、执行任务或创建定时任务的能力。用户需要执行时，请他用模式选择器把本会话切换到 Plan 或 Build；不要声称已经切换或已经执行。']:[]),
+    // On a local model Plan and Build have no scheduled tasks either; the local line covers them instead.
+    ...(modules.chatToolPolicy===true?[modules.localModel===true?(memory.remember ? '当前处于 Chat 模式：这个会话只做对话、只读检索（记忆、搜索、知识库、摄像头观察）和用户明确要求的记忆写入，没有委派、执行任务或创建定时任务的能力。用户需要这些时，请他用模式选择器把本会话切换到 Plan 或 Build，并说明切换改变的是本会话的能力范围，不是你所在的位置；不要声称已经切换或已经执行。' : '当前处于 Chat 模式：只做对话和可用的只读检索，不具备确认记忆写入、委派、执行任务或创建定时任务的能力。用户需要执行时，请他用模式选择器把本会话切换到 Plan 或 Build；不要声称已经切换或已经执行。').replace('委派、执行任务或创建定时任务','委派或执行任务'):memory.remember ? '当前处于 Chat 模式：这个会话只做对话、只读检索（记忆、搜索、知识库、摄像头观察）和用户明确要求的记忆写入，没有委派、执行任务或创建定时任务的能力。用户需要这些时，请他用模式选择器把本会话切换到 Plan 或 Build，并说明切换改变的是本会话的能力范围，不是你所在的位置；不要声称已经切换或已经执行。' : '当前处于 Chat 模式：只做对话和可用的只读检索，不具备确认记忆写入、委派、执行任务或创建定时任务的能力。用户需要执行时，请他用模式选择器把本会话切换到 Plan 或 Build；不要声称已经切换或已经执行。']:[]),
     ...(!chatOnly && modules.gui === true ? GUI_AGENT_INSTRUCTIONS : []),
     ...(chatOnly || (modules.coding === false && modules.camera === false && modules.gui !== true) ? [] : HOST_CONFIRM_INSTRUCTIONS),
     ...(!chatOnly && executorApproval && (modules.coding !== false || modules.gui === true) ? CODEX_APPROVAL_INSTRUCTIONS : []),
@@ -190,6 +195,7 @@ export function frontendInstructions(modules: FrontendModuleSelection = {}, exec
 
     ...(modules.coding === false || chatOnly ? [] : ['用户追加或修改 coding 任务时，只澄清开始所必需而上下文无法确定的信息，随后调用 dispatch（executor=codex），instruction 保留该任务多轮的完整要求和最新纠正；尚未澄清不调用工具，明确后不能只口头答应。']),
     '回答提议原因或执行情况时只依据已有事实；未提供的触发请求、原因和历史明确说未知，不补出前情。',
+    ...(modules.localModel === true ? [LOCAL_MODEL_INSTRUCTION] : []),
   ].filter(line => !chatOnly || !/\b(?:dispatch|schedule)\b/u.test(line)).map(line => translateSystemPrompt(line, language)).join('\n')
 }
 export const FRONTEND_INSTRUCTIONS = frontendInstructions()

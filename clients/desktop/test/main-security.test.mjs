@@ -83,6 +83,8 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:experience:select',
     'nova:experience:send',
     'nova:knowledge:action',
+    'nova:local-models:command',
+    'nova:local-models:event',
     'nova:memory-board:clear',
     'nova:memory-board:copy-json',
     'nova:memory-board:export',
@@ -989,6 +991,7 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
       exit() { assert.fail('normal shutdown must close windows before quitting') },
     },
     chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    localModelService: null,
     backendSupervisor: hasBackend ? {stop: () => { backendStops++; return new Promise(resolve => { releaseBackend = resolve }) }} : null, backend: null,
     managedWorkspaceMaintenance: {close: () => new Promise(() => {})}, quitDrain: null, quitDrained: false,
     wait: milliseconds => { timeout = milliseconds; return new Promise(resolve => { releaseMaintenanceDeadline = resolve }) },
@@ -1009,6 +1012,28 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
   assert.equal(quits, 1)
   assert.equal(prevented, 2, 'the resumed quit must reach normal window shutdown')
   assert.equal(backendStops, Number(hasBackend))
+})
+
+test('quit kills a local engine that does not stop before its deadline', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  const deadline = Number(source.match(/^const ENGINE_STOP_DEADLINE_MS = (\d+)$/m)[1])
+  let beforeQuit, releaseDeadline, kills = 0, quits = 0
+  const context = vm.createContext({
+    computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}}, tailscaleRelay: {close: async () => {}},
+    app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
+    chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    localModelService: {stop: () => new Promise(() => {}), killNow: () => { kills++ }}, ENGINE_STOP_DEADLINE_MS: deadline,
+    backendSupervisor: null, backend: null, managedWorkspaceMaintenance: null, quitDrain: null, quitDrained: false,
+    wait: milliseconds => new Promise(resolve => { if (milliseconds === deadline) releaseDeadline = resolve }),
+  })
+  vm.runInContext(source.slice(source.indexOf("app.on('before-quit'")), context)
+  beforeQuit({preventDefault() {}})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([kills, quits], [0, 0])
+  releaseDeadline()
+  await context.quitDrain
+  assert.deepEqual([kills, quits], [1, 1])
 })
 
 test('settings IPC restarts for capability commits while wake-only updates stay local', async () => {

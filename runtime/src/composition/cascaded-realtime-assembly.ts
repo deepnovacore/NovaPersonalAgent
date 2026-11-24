@@ -1,3 +1,4 @@
+import {LOCAL_TOOL_SCOPE, localMemoryTools, usesLocalToolProfile} from '../personal-agent/conversation-tool-policy.js'
 import {configuredPrerecallMeta, retrievalPrerecall} from '../memory/prerecall-port.js'
 import {SglangNativeDuplexAdapter} from '../realtime/sglang-native.js'
 import {ResponsesModelGateway} from '../model/responses-model-gateway.js'
@@ -10,7 +11,7 @@ import {createGeminiAsrFactory,createGeminiTtsFactory} from '../realtime/cascade
 import type {GeminiSpeechConfig} from '../config/cascaded-realtime-config.js'
 import {createOpenAIWireProfile} from '../realtime/openai-wire-profile.js'
 import {GeminiLiveAdapter} from '../realtime/gemini.js'
-import {isProviderDefaultCompressor} from '../config/config.js'
+import {cascadedAuxiliaryModels} from '../config/config.js'
 import type {CommittedConversationPair} from '../realtime/history.js'
 import {transcribeDraft} from '../realtime/cascaded/transcribe.js'
 import type {PromptLanguage} from '../realtime/prompt-language.js'
@@ -44,7 +45,6 @@ import {type CodingExecutorResource} from '../executors/coding-executor.js'
 import {MonotonicIdFactory, type IdFactory} from '../core/ids.js'
 import {factoryForMemoryComposition, personalMemoryFactory} from '../memory/factory.js'
 import {unconfiguredModelGateway, OpenAIModelGateway, type ModelGateway} from '../model/model-gateway.js'
-import {stripLikePython} from '../text/python-text.js'
 import {
   composeRealtime,
   configuredMemoryConsumer,
@@ -265,6 +265,7 @@ export function buildTextRealtimeAssembly(
   registry:CascadedProviderRegistries=options.registries??cascadedProviderRegistries,
 ):RealtimeAssembly {
   options=filterDisabledCoding(options)
+  const localModel=usesLocalToolProfile(options.settings,'text',false)
   validateCodingResource(options)
   const selected=requireSelectedCascadedLlmConfig(options.settings)
   const clock=options.clock??new RealClock(),ids=options.ids??new MonotonicIdFactory()
@@ -274,7 +275,7 @@ export function buildTextRealtimeAssembly(
   const memoryComposition = options.memoryComposition ?? configuredMemory?.composition
   options = {...options, ...(memoryComposition ? {memoryComposition} : {})}
   const memoryTools=options.memoryTools??plannedMemoryTools({...options,...(createPersonalMemory?{createPersonalMemory}:{})})
-  const instructions=frontendInstructions({memoryTools,search:capabilities.modules.search.enabled,camera:false,coding:capabilities.modules.coding.enabled,gui:options.settings.executors.some(name=>['browser','computer','mobile'].includes(name)),knowledge:capabilities.modules.knowledge.enabled},(options.executorApproval??options.codexResource?.approvalController)!=null)
+  const instructions=frontendInstructions({memoryTools:localModel?localMemoryTools(memoryTools):memoryTools,localModel,search:capabilities.modules.search.enabled,camera:false,coding:capabilities.modules.coding.enabled,gui:!localModel&&options.settings.executors.some(name=>['browser','computer','mobile'].includes(name)),knowledge:capabilities.modules.knowledge.enabled},(options.executorApproval??options.codexResource?.approvalController)!=null)
   const common={clock,ids,instructions,...(options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,selected.config.baseUrl)!})}
   const llmFactory=selected.provider!=='ark'
     ?registry.llm.qwen({...common,config:selected.config,...(options.qwenLlmFactory===undefined?{}:{factory:options.qwenLlmFactory})})
@@ -292,7 +293,7 @@ export function buildTextRealtimeAssembly(
     },
   })
   const intake=options.intake??defaultIntake(core,core.gateway,core.settings)
-  const composition=composeRealtime(core,provider,{...options,memoryReadMode:'text',...(createPersonalMemory===undefined?{}:{createPersonalMemory}),...(intake===undefined?{}:{intake}),idFactory:()=>ids.next('realtime')},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:4})
+  const composition=composeRealtime(core,provider,{...options,...(localModel?LOCAL_TOOL_SCOPE:{}),memoryReadMode:'text',...(createPersonalMemory===undefined?{}:{createPersonalMemory}),...(intake===undefined?{}:{intake}),idFactory:()=>ids.next('realtime')},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:4})
   return composition
 }
 
@@ -301,6 +302,7 @@ export function buildCascadedRealtimeAssembly(
   registry: CascadedProviderRegistries = options.registries ?? cascadedProviderRegistries,
 ): RealtimeAssembly {
   options = filterDisabledCoding(options)
+  const localModel = usesLocalToolProfile(options.settings, 'voice', false)
   const selected = requireSelectedCascadedRealtimeConfig(options.settings)
   const selection = selected.selection
   validateCodingResource(options)
@@ -313,11 +315,12 @@ export function buildCascadedRealtimeAssembly(
   const capabilities = options.capabilities ?? capabilitiesFromSettings(options.settings)
   const memoryTools = options.memoryTools ?? plannedMemoryTools({...options, ...(createPersonalMemory ? {createPersonalMemory} : {})})
   const currentInstructions = () => frontendInstructions({
-    memoryTools,
+    memoryTools: localModel ? localMemoryTools(memoryTools) : memoryTools,
+    localModel,
     search: capabilities.modules.search.enabled,
     camera: options.cameraModuleEnabled ?? capabilities.modules.camera.enabled,
     coding: capabilities.modules.coding.enabled,
-    gui: options.settings.executors.some(name => ['browser', 'computer', 'mobile'].includes(name)),
+    gui: !localModel && options.settings.executors.some(name => ['browser', 'computer', 'mobile'].includes(name)),
     knowledge: capabilities.modules.knowledge.enabled,
   }, (options.executorApproval ?? options.codexResource?.approvalController) != null)
 
@@ -401,6 +404,7 @@ export function buildCascadedRealtimeAssembly(
   const intake = options.intake ?? defaultIntake(core, core.gateway, core.settings)
   const composition = composeRealtime(core, provider, {
     ...options,
+    ...(localModel ? LOCAL_TOOL_SCOPE : {}),
     ...(intake === undefined ? {} : {intake}),
     ...(createPersonalMemory === undefined ? {} : {createPersonalMemory}),
     idFactory: () => ids.next('realtime'),
@@ -438,18 +442,9 @@ function supportComposition(
     ...(options.metrics === undefined ? {} : {metrics: options.metrics}),
   })
   // A provider-derived default must never overwrite a lane the desktop routed explicitly.
-  const routed = options.settings.model_routes
-  const watchModel = stripLikePython(options.settings.watch_model ?? '')
-    || (provider === 'qwen' ? 'qwen3-vl-plus' : model)
   // Never enumerate the whole settings object: an unselected provider's credential slot must
   // stay unread even when this override exists.
-  const overrides: Record<string, unknown> = {}
-  if (routed.watch === undefined) overrides.watch_model = watchModel
-  if (routed.support === undefined) overrides.support_model = model
-  if (routed.compressor === undefined) {
-    overrides.compressor_model = isProviderDefaultCompressor(options.settings.compressor_model)
-      ? model : options.settings.compressor_model
-  }
+  const overrides: Record<string, unknown> = cascadedAuxiliaryModels(options.settings, provider, model)
   if (Object.keys(overrides).length === 0) return {settings: options.settings, gateway}
   const settings = Object.create(options.settings) as Settings
   Object.assign(settings, overrides)
