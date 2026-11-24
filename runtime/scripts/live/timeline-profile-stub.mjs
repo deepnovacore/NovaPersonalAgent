@@ -13,16 +13,35 @@ function reply(request) {
   const entries = original.inputs ?? original.entries ?? original.messages ?? []
   const ids = entries.map(entry => entry.key ?? entry.id)
   const has = key => keys.includes(key)
+  // Builds differ in schema shape; answer only with fields the requested schema declares (strict schemas reject extras).
+  const itemFields = key => Object.keys(request.jsonSchema?.properties?.[key]?.items?.properties ?? {})
   if (has('topics')) return {topics: [{title: 'Synthetic orchid exhibit', refs: ids}]}
   if (has('groups')) return {groups: original.topics.map(topic => ({members: [topic.id]}))}
   if (has('cards')) {
     if (original.cards) return {cards: original.cards}
-    const first = entries[0]
+    const first = entries[0], companion = itemFields('cards').includes('question')
     return {cards: first ? [{temporal: {kind: 'event', dates: []}, kind: 'progress', status_label: '已确认', people: [], category: '合成展览', title: '合成兰花展布置已确认',
       why_now: '展览布置方案已有明确结论。', facts: [{label: '布置', tone: 'positive', text: '布置方案已确认。', quote: first.text.slice(0, 12), ref: first.key}],
-      next_steps: [], uncertainty: '', actions: [{label: '讨论布置', kind: 'discuss'}], refs: [first.key]}] : []}
+      next_steps: [], uncertainty: '灯光是否还要调整未定。', actions: [{label: '讨论布置', kind: 'discuss'}], refs: [first.key],
+      ...(companion ? {question: {text: '灯光还要再调整吗？', options: [{label: '要调整'}, {label: '不用了'}]}} : {})}] : [],
+      ...(has('opening') ? {opening: '合成兰花展的布置这周有了结论。'} : {})}
   }
-  if (has('observations')) return {observations: ids.length >= 2 ? [{kind: 'work', relevance: 'ongoing_work', text: '你在筹备合成兰花展。', refs: [ids[0]]}, {kind: 'style', relevance: 'repeated_pattern', text: '你习惯提前确认安排。', refs: [ids[0], ids[1]]}] : []}
+  if (has('observations')) {
+    const observations = ids.length >= 2 ? [{kind: 'work', relevance: 'ongoing_work', text: '你在筹备合成兰花展。', refs: [ids[0]]}, {kind: 'style', relevance: 'repeated_pattern', text: '你习惯提前确认安排。', refs: [ids[0], ids[1]]}] : []
+    if (!has('candidates')) return {observations}
+    // The same work and keyword every batch (so later batches exercise dedup) plus one interest only the first batch proposes.
+    const known = original.existing?.work?.length ?? 0
+    return {observations, candidates: ids.length ? {work: [{title: '合成兰花展', text: '你在筹备合成兰花展的布置。', refs: [ids[0]]}],
+      interests: known ? [] : [{label: '展览布置', detail: '你反复关注展台与灯光安排。', refs: ids.slice(0, 2)}], keywords: [{text: '兰花展', refs: [ids[0]]}]} : {work: [], interests: [], keywords: []}}
+  }
+  if (has('about') && itemFields('interests').includes('label')) {
+    // Compaction: keep every stored entry by its own id, add nothing new.
+    const stored = original.stored ?? {work: [], interests: [], keywords: []}
+    return {about: {text: '你在筹备一场合成兰花展，习惯提前确认布置。', refs: ids.slice(0, 2)},
+      work: stored.work.map(item => ({title: item.title, text: item.text, refs: [], from: [item.id]})),
+      interests: stored.interests.map(item => ({label: item.label, detail: item.detail, refs: [], from: [item.id]})),
+      keywords: stored.keywords.map(item => ({text: item.text, refs: [], from: [item.id]}))}
+  }
   if (has('facts')) return {facts: ids.slice(0, 2).map(id => ({text: '【事】筹备合成兰花展', refs: [id]}))}
   if (has('sources')) return {sources: ids.map(id => ({id, relevance: 'ongoing_work'}))}
   const narrative = {about: {paragraphs: [{text: '你在筹备一场合成兰花展，习惯提前确认布置。', refs: ids.slice(0, 2)}]}, work: [{title: '合成兰花展', text: '你负责筹备合成兰花展的布置。', refs: ids.slice(0, 2)}],

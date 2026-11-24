@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, existsSync} from 'node:fs'
+import {mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, existsSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {spawnSync} from 'node:child_process'
@@ -38,9 +38,51 @@ test('timeline/profile live script refuses unsafe locations and runs end to end 
     assert.ok(report.model.totals.calls > 0 && report.model.totals.input_tokens > 0 && report.model.totals.calls_without_token_usage === 0)
     assert.ok(readFileSync(join(out, 'baseline', 'report.md'), 'utf8').includes('PRIVATE'))
 
+    // This build: companion fields and grounding counters on the timeline, append + one compaction on the profile.
+    assert.equal(report.timeline.companion.opening, true); assert.equal(typeof report.timeline.opening, 'string')
+    assert.equal(report.timeline.companion.cards_with_question, 1); assert.equal(report.timeline.companion.cards_with_closing, 0)
+    for (const key of ['quotes_dropped', 'date_claims_dropped', 'reconcile_degraded', 'cards_retired', 'failed_batches']) assert.equal(typeof report.timeline.grounding[key], 'number', key)
+    const p = report.profile
+    assert.equal(p.interface, 'append-compact')
+    assert.ok(p.batches.length >= 1 && p.batches.every(row => row.calls === 1 && row.append), 'one observe call per batch, each followed by an append')
+    assert.ok(p.batches[0].append.appended >= 3, 'the first batch appends work, interest and keyword')
+    for (const row of p.batches.slice(1)) assert.equal(row.append.appended, 0, 'later batches repeat existing names and append nothing')
+    assert.equal(p.calls.final, 1); assert.equal(p.compaction.calls, 1)
+    assert.equal(p.compaction.entries_before, p.appended.entries); assert.equal(p.compaction.entries_after, p.counts.work + p.counts.interests + p.counts.keywords)
+    for (const item of [...p.draft.work, ...p.draft.interests, ...p.draft.keywords]) { assert.match(item.id, /^[wik]_[0-9a-f]{12}/u); assert.ok(item.added_at) }
+    assert.ok(p.draft.about && p.draft.interests[0].label)
+
     const compared = node([script, '--compare', join(out, 'baseline'), join(out, 'after'), '--out', out], {HOME: home})
     assert.equal(compared.status, 0, compared.stderr); assert.match(compared.stdout, /timeline cards: 1 -> 1/)
-    assert.equal(JSON.parse(readFileSync(join(out, 'compare-baseline-vs-after.json'), 'utf8')).timeline.cards.delta, 0)
+    const comparison = JSON.parse(readFileSync(join(out, 'compare-baseline-vs-after.json'), 'utf8'))
+    assert.equal(comparison.timeline.cards.delta, 0); assert.deepEqual(comparison.profile.interface, ['append-compact', 'append-compact'])
+
+    // A baseline whose timeline failed with no cards (and an older report shape) still compares.
+    const failed = {...report, label: 'failed', timeline: {status: 'failed', error: null, failure: {code: 'synthetic_failure'}, card_count: 0, cards: [], diagnostics: null, drops: null},
+      profile: {...report.profile, interface: undefined, calls: undefined, appended: undefined}}
+    mkdirSync(join(out, 'failed'), {mode: 0o700}); writeFileSync(join(out, 'failed', 'report.json'), JSON.stringify(failed))
+    const fromFailed = node([script, '--compare', join(out, 'failed'), join(out, 'after'), '--out', out], {HOME: home})
+    assert.equal(fromFailed.status, 0, fromFailed.stderr); assert.match(fromFailed.stdout, /timeline cards: 0 -> 1; status failed -> completed; failure synthetic_failure -> -/)
+  } finally { rmSync(root, {recursive: true, force: true}) }
+})
+
+// Optional: the same script against a build from before the append/compaction change (legacy interfaces).
+const legacyDist = process.env.NOVA_TP_LIVE_LEGACY_DIST
+test('the script still runs against a legacy build and compares it with this one', {skip: legacyDist ? false : 'set NOVA_TP_LIVE_LEGACY_DIST to a pre-change runtime/dist'}, () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nova-tp-live-legacy-')))
+  try {
+    const home = join(root, 'home'), data = join(root, 'data'), out = join(root, 'out')
+    mkdirSync(home, {mode: 0o700}); mkdirSync(data, {mode: 0o700})
+    assert.equal(node([stub, data, resolve(legacyDist)], {HOME: home}).status, 0)
+    for (const [label, build] of [['legacy', resolve(legacyDist)], ['current', dist]]) {
+      const result = node([script, '--data-root', data, '--out', out, '--label', label, '--dist', build, '--test-models', stub, '--timezone', 'UTC'], {HOME: home})
+      assert.equal(result.status, 0, result.stderr)
+    }
+    const legacy = JSON.parse(readFileSync(join(out, 'legacy', 'report.json'), 'utf8'))
+    assert.equal(legacy.profile.interface, 'legacy-generate'); assert.equal(legacy.profile.status, 'completed'); assert.equal(legacy.timeline.companion.opening, false)
+    assert.equal(legacy.timeline.grounding.quotes_dropped, null)
+    const compared = node([script, '--compare', join(out, 'legacy'), join(out, 'current'), '--out', out], {HOME: home})
+    assert.equal(compared.status, 0, compared.stderr); assert.match(compared.stdout, /interface legacy-generate -> append-compact/)
   } finally { rmSync(root, {recursive: true, force: true}) }
 })
 

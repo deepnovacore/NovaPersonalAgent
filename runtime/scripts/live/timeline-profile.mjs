@@ -180,8 +180,13 @@ async function run() {
       cards: snapshot.cards.map(card => ({id: card.id, kind: card.kind, category: card.category, status_label: card.status_label, title: card.title, why_now: card.why_now,
         anchor_basis: card.time?.anchor_basis ?? null, anchor_date: card.time?.anchor_date ?? null, temporal_kind: card.temporal?.kind ?? null,
         facts_count: card.facts.length, people_count: card.people.length, people: card.people.map(person => person.name),
-        facts: card.facts.map(fact => ({label: fact.label, tone: fact.tone, text: fact.text})), refs_count: card.refs.length,
-        sources: [...new Set((card.sources ?? []).map(source => source.type))]})),
+        facts: card.facts.map(fact => ({label: fact.label, tone: fact.tone, text: fact.text, quoted: fact.quote !== undefined})), refs_count: card.refs.length,
+        sources: [...new Set((card.sources ?? []).map(source => source.type))],
+        // Companion fields exist only in builds after the display-contract change; absent means "not produced".
+        question: card.question ?? null, closing: card.closing ?? null})),
+      opening: snapshot.opening ?? null,
+      companion: {opening: typeof snapshot.opening === 'string', cards_with_question: snapshot.cards.filter(card => card.question).length, cards_with_closing: snapshot.cards.filter(card => card.closing).length},
+      grounding: groundingSummary(diagnostics),
       diagnostics, drops: dropSummary(diagnostics, snapshot.cards.length, report.inputs.timeline)}
     report.unavailable.push(...timelineUnavailable)
     console.log(`timeline: ${report.timeline.status}, ${snapshot.cards.length} cards from ${selected.length} inputs`)
@@ -201,30 +206,60 @@ async function run() {
     report.inputs.profile = {sources_total: sources.length, by_kind: Object.fromEntries([...new Set(sources.map(entry => entry.source?.kind ?? entry.origin))].map(kind => [kind, sources.filter(entry => (entry.source?.kind ?? entry.origin) === kind).length])),
       by_relation: Object.fromEntries([...new Set(sources.map(entry => entry.source?.relation ?? 'none'))].map(relation => [relation, sources.filter(entry => (entry.source?.relation ?? 'none') === relation).length])),
       batches: batches.length, batch_sizes: batches.map(rows => rows.length), entries_used: batches.flat().length}
-    report.profile = {path: 'direct-writer', path_note: 'SourceProcessingAgent needs the scheduled task loop and a conversation agent driving source__process tool calls, which cannot be assembled headless. This run calls the same memory-bound writer methods the agent\'s compose step uses (sourceProcessingObserve per batch, then sourceProcessingProfile with all observations, no continuity, no understanding products, no publish).',
+    // The append + compaction interface (profile-entries.js) exists only in builds after the incremental-profile change.
+    const entries = await load('personal-agent/profile-entries').catch(() => null)
+    const incremental = !!entries?.appendProfileEntries
+    report.profile = {path: 'direct-writer', interface: incremental ? 'append-compact' : 'legacy-generate',
+      path_note: 'SourceProcessingAgent needs the scheduled task loop and a conversation agent driving source__process tool calls, which cannot be assembled headless. This run calls the memory-bound writer methods the agent\'s compose step uses. append-compact: per batch sourceProcessingObserve(rows, existing) and a host append of its candidates, then one sourceProcessingProfile compaction over all batches with the appended draft as `previous`. legacy-generate: per batch sourceProcessingObserve, then one sourceProcessingProfile with all observations. No continuity, no understanding products, no publish.',
       status: 'running', batches: []}
     const signal = AbortSignal.timeout(1_200_000), authorize = async () => {}, observations = []
+    const byId = new Map(sources.map(entry => [entry.id, entry]))
+    const addedAt = refs => entries.earliestAddedAt(refs.map(ref => byId.get(ref.entry_id)?.observed_at))
+    let draft = incremental ? {about: null, work: [], interests: []} : null
+    const entryCount = value => value ? value.work.length + value.interests.length + (value.keywords?.length ?? 0) : 0
     for (const [index, rows] of batches.entries()) {
-      const b = Date.now()
-      try { const observed = await phase.run('profile.observe', () => memory.sourceProcessingObserve(rows, signal, authorize)); observations.push(...observed)
-        report.profile.batches.push({index, entries: rows.length, observations: observed.length, elapsed_ms: Date.now() - b}) }
-      catch (error) { report.profile.batches.push({index, entries: rows.length, error: errorCode(error), elapsed_ms: Date.now() - b}) }
+      const b = Date.now(), callsBefore = calls.length
+      try {
+        const observed = await phase.run('profile.observe', () => memory.sourceProcessingObserve(rows, signal, authorize, undefined, incremental ? draft : undefined))
+        // Older builds return the observation array; newer ones {observations, candidates, stats}.
+        const list = Array.isArray(observed) ? observed : observed.observations ?? []
+        observations.push(...list)
+        const row = {index, entries: rows.length, observations: list.length, calls: calls.length - callsBefore, elapsed_ms: Date.now() - b}
+        if (!Array.isArray(observed) && incremental) {
+          const appended = entries.appendProfileEntries(draft, observed.candidates ?? {work: [], interests: []}, addedAt)
+          draft = appended.draft
+          Object.assign(row, {candidates: observed.stats?.candidates ?? null, writer_dedup_dropped: observed.stats?.dedup_dropped ?? null, append: appended.stats, entries_after_append: entryCount(draft),
+            candidates_by_kind: Object.fromEntries(['work', 'interests', 'keywords'].map(kind => [kind, observed.candidates?.[kind]?.length ?? 0]))})
+        }
+        report.profile.batches.push(row)
+      } catch (error) { report.profile.batches.push({index, entries: rows.length, error: errorCode(error), calls: calls.length - callsBefore, elapsed_ms: Date.now() - b}) }
       await persist()
     }
     report.profile.observations = {count: observations.length, by_kind: Object.fromEntries(['people', 'work', 'style'].map(kind => [kind, observations.filter(item => item.kind === kind).length])), items: observations.map(item => ({kind: item.kind, text: item.text, refs: item.refs.length}))}
+    if (incremental) report.profile.appended = {entries: entryCount(draft), by_kind: {work: draft.work.length, interests: draft.interests.length, keywords: draft.keywords?.length ?? 0},
+      compaction_due_by_size: (['work', 'interests', 'keywords']).some(kind => (draft[kind]?.length ?? 0) > entries.PROFILE_LIMITS[kind] * entries.PROFILE_COMPACT_FACTOR)}
     try {
-      const entries = batches.flat()
-      const draft = entries.length ? await phase.run('profile.generate', () => memory.sourceProcessingProfile(entries, signal, authorize, undefined, observations, undefined)) : {about: null, work: [], interests: []}
-      report.profile.draft = {about_length: draft.about?.text.length ?? 0, about: draft.about?.text ?? null, about_refs: draft.about?.refs.length ?? 0,
-        work: draft.work.map(item => ({title: item.title, text: item.text, refs: item.refs.length})), interests: draft.interests.map(item => ({text: item.text, refs: item.refs.length})),
-        keywords: (draft.keywords ?? []).map(item => ({text: item.text, refs: item.refs.length}))}
-      report.profile.counts = {about_length: report.profile.draft.about_length, work: draft.work.length, interests: draft.interests.length, keywords: (draft.keywords ?? []).length}
+      const all = batches.flat(), callsBefore = calls.length
+      const result = all.length || entryCount(draft) ? await phase.run(incremental ? 'profile.compact' : 'profile.generate', () => memory.sourceProcessingProfile(all, signal, authorize, undefined, observations, incremental ? draft : undefined)) : {about: null, work: [], interests: []}
+      const {stats, ...rest} = result
+      // A compaction keeps merged ids; new entries get theirs the way the store assigns them.
+      const final = incremental ? entries.assignProfileIds(rest) : rest
+      const meta = item => incremental ? {id: item.id ?? null, added_at: item.added_at ?? null} : {}
+      const interestText = item => item.label ? (item.detail ? `${item.label}：${item.detail}` : item.label) : item.text
+      report.profile.compaction = {calls: calls.length - callsBefore, entries_before: stats?.entries_before ?? entryCount(draft), entries_after: stats?.entries_after ?? entryCount(final), stats: stats ?? null}
+      report.profile.draft = {about_length: final.about?.text.length ?? 0, about: final.about?.text ?? null, about_refs: final.about?.refs.length ?? 0,
+        work: final.work.map(item => ({...meta(item), title: item.title, text: item.text, refs: item.refs.length})),
+        interests: final.interests.map(item => ({...meta(item), ...(item.label ? {label: item.label, detail: item.detail ?? ''} : {}), text: interestText(item), refs: item.refs.length})),
+        keywords: (final.keywords ?? []).map(item => ({...meta(item), text: item.text, refs: item.refs.length}))}
+      report.profile.counts = {about_length: report.profile.draft.about_length, work: final.work.length, interests: final.interests.length, keywords: (final.keywords ?? []).length}
       report.profile.status = 'completed'
     } catch (error) { report.profile.status = 'failed'; report.profile.failure = errorCode(error) }
+    report.profile.calls = {observe: report.profile.batches.reduce((sum, row) => sum + (row.calls ?? 0), 0), final: report.profile.compaction?.calls ?? null,
+      per_batch: report.profile.batches.map(row => row.calls ?? 0)}
     report.profile.elapsed_ms = Date.now() - t
-    report.unavailable.push({metric: 'profile drop reasons (observations rejected as one_off_task/reference_material/uncertain, sources classified out, claims rejected by the verifier)',
+    if (!incremental) report.unavailable.push({metric: 'profile drop reasons (observations rejected as one_off_task/reference_material/uncertain, sources classified out, claims rejected by the verifier)',
       reason: 'GatewayPersonalWriter filters these internally and returns only the kept items; the product would need to return per-stage counts (e.g. a diagnostics object from observeProfile/generateProfile) to report them.'})
-    console.log(`profile: ${report.profile.status}, ${observations.length} observations from ${batches.length} batches`)
+    console.log(`profile: ${report.profile.status} (${report.profile.interface}), ${observations.length} observations from ${batches.length} batches${incremental ? `, ${report.profile.appended.entries} appended, ${report.profile.compaction?.entries_after ?? '-'} after compaction` : ''}`)
     await persist()
   }
 }
@@ -235,10 +270,16 @@ const timelineUnavailable = [
   {metric: 'cause of a compose/review attempt-0 validation failure that was repaired', reason: 'the writer retries silently; only the `.retry` call is visible here (model.by_stage). Exposing the first-attempt error class in diagnostics.stages would make it countable.'},
   {metric: 'cards removed by TimelineBrief#dropDuplicates after publish', reason: 'not counted in diagnostics; derived here as published - visible cards (post_publish_dedup_derived).'},
 ]
+/** Counters added with the moderate-evidence change; null when the build does not report them (older builds). */
+function groundingSummary(diagnostics) {
+  const read = key => typeof diagnostics?.[key] === 'number' ? diagnostics[key] : null
+  return {quotes_dropped: read('quotes_dropped'), date_claims_dropped: read('date_claims_dropped'), reconcile_degraded: read('reconcile_degraded'), cards_retired: read('cards_retired'),
+    failed_batches: diagnostics?.failed_batches?.length ?? null}
+}
 function dropSummary(diagnostics, visible, inputs) {
   if (!diagnostics) return null
-  const stage = phaseName => { const totalsByReason = {}; for (const row of diagnostics.stages.filter(row => row.phase === phaseName)) for (const [reason, count] of Object.entries(row.dropped)) totalsByReason[reason] = (totalsByReason[reason] ?? 0) + count; return totalsByReason }
-  const failed = {}; for (const row of diagnostics.failed_batches) failed[row.reason] = (failed[row.reason] ?? 0) + 1
+  const stage = phaseName => { const totalsByReason = {}; for (const row of (diagnostics.stages ?? []).filter(row => row.phase === phaseName)) for (const [reason, count] of Object.entries(row.dropped)) totalsByReason[reason] = (totalsByReason[reason] ?? 0) + count; return totalsByReason }
+  const failed = {}; for (const row of diagnostics.failed_batches ?? []) failed[row.reason] = (failed[row.reason] ?? 0) + 1
   return {before_model: inputs.dropped_before_model, screening_not_selected_inputs: Math.max(0, diagnostics.input_count - diagnostics.selected_inputs), screening_reason: '不可得',
     compose: stage('compose'), review: stage('review'), failed_batches: failed, writer_folded_cards: diagnostics.cards_folded, folded_duplicate_inputs: diagnostics.duplicates_folded,
     stale_state_dropped: diagnostics.stale_state_dropped, host_dropped: diagnostics.host_dropped, post_publish_dedup_derived: Math.max(0, diagnostics.published - visible)}
@@ -308,20 +349,29 @@ function markdown(report) {
   const t = report.timeline
   if (t) {
     lines.push('## Timeline', '', `Status ${t.status}; ${t.card_count} cards; inputs ${JSON.stringify(report.inputs.timeline.by_kind)}, to generator ${report.inputs.timeline.to_generator}.`, '')
+    if (t.failure) lines.push('Failure: `' + JSON.stringify(t.failure) + '`', '')
     if (t.drops) lines.push('Drops: ' + '`' + JSON.stringify(t.drops) + '`', '')
+    if (t.grounding) lines.push('Grounding: `' + JSON.stringify(t.grounding) + '`; companion: `' + JSON.stringify(t.companion) + '`', '')
+    if (t.opening) lines.push(`Opening: ${t.opening}`, '')
     for (const [index, card] of t.cards.entries()) {
       lines.push(`### ${index + 1}. ${card.title}`, '', `${card.kind} · ${card.category}${card.status_label ? ' · ' + card.status_label : ''} · ${card.anchor_basis} ${card.anchor_date ?? '-'} · facts ${card.facts_count} · people ${card.people_count}${card.people.length ? ' (' + card.people.join(', ') + ')' : ''}`, '', `> ${card.why_now}`, '')
-      for (const fact of card.facts) lines.push(`- **${fact.label || '-'}** [${fact.tone}] ${fact.text}`)
+      for (const fact of card.facts) lines.push(`- **${fact.label || '-'}** [${fact.tone}]${fact.quoted === false ? ' (quote removed)' : ''} ${fact.text}`)
+      if (card.question) lines.push(`- question: ${card.question.text} [${card.question.options.map(option => option.label).join(' / ')}]`)
+      if (card.closing) lines.push(`- closing: ${card.closing}`)
       lines.push('')
     }
   }
   const p = report.profile
   if (p) {
-    lines.push('## Profile', '', `Status ${p.status} via ${p.path}; sources ${report.inputs.profile?.sources_total ?? 0}, batches ${report.inputs.profile?.batches ?? 0}, observations ${p.observations?.count ?? 0} ${JSON.stringify(p.observations?.by_kind ?? {})}.`, '')
+    lines.push('## Profile', '', `Status ${p.status} via ${p.path} (${p.interface ?? 'legacy-generate'}); sources ${report.inputs.profile?.sources_total ?? 0}, batches ${report.inputs.profile?.batches ?? 0}, observations ${p.observations?.count ?? 0} ${JSON.stringify(p.observations?.by_kind ?? {})}.`, '')
+    if (p.calls) lines.push(`Calls: observe ${p.calls.observe} (per batch ${p.calls.per_batch.join(', ')}), final ${p.calls.final ?? '-'}.`, '')
+    for (const row of p.batches ?? []) if (row.append) lines.push(`- batch ${row.index}: ${row.entries} entries, ${row.calls} calls, candidates ${row.candidates} ${JSON.stringify(row.candidates_by_kind)}, appended ${row.append.appended} (dedup ${row.append.dedup_dropped}, overflow ${row.append.overflow}), stored ${row.entries_after_append}`)
+    if (p.compaction) lines.push('', `Compaction: ${p.compaction.entries_before} -> ${p.compaction.entries_after} entries in ${p.compaction.calls} calls.`, '')
     if (p.draft) {
+      const tag = item => item.id ? ` \`${item.id}\` ${item.added_at ?? '-'}` : ''
       lines.push(`### About (${p.draft.about_length} chars)`, '', p.draft.about ?? '(none)', '', '### Work', '')
-      for (const item of p.draft.work) lines.push(`- **${item.title}**: ${item.text}`)
-      lines.push('', '### Interests', '', ...p.draft.interests.map(item => `- ${item.text}`), '', '### Keywords', '', ...p.draft.keywords.map(item => `- ${item.text}`), '')
+      for (const item of p.draft.work) lines.push(`- **${item.title}**: ${item.text}${tag(item)}`)
+      lines.push('', '### Interests', '', ...p.draft.interests.map(item => `- ${item.text}${tag(item)}`), '', '### Keywords', '', ...p.draft.keywords.map(item => `- ${item.text}${tag(item)}`), '')
     }
   }
   lines.push('## Model calls by stage', '', '| stage | calls | failed | in | out | ms |', '|---|---|---|---|---|---|')
@@ -342,6 +392,10 @@ async function compare() {
     return result }
   const texts = (report, field) => (report.profile?.draft?.[field] ?? []).map(item => field === 'work' ? item.title : item.text)
   const setDiff = (x, y) => ({added: y.filter(item => !x.includes(item)), removed: x.filter(item => !y.includes(item)), kept: y.filter(item => x.includes(item)).length})
+  const numbers = value => Object.fromEntries(Object.entries(value ?? {}).flatMap(([key, item]) => typeof item === 'number' ? [[key, item]] : typeof item === 'boolean' ? [[key, item ? 1 : 0]] : []))
+  // Older reports have no per-call profile split: derive it from the recorded calls by phase.
+  const profileCalls = report => report.profile?.calls ?? {observe: (report.model?.calls ?? []).filter(call => call.phase === 'profile.observe').length, final: (report.model?.calls ?? []).filter(call => ['profile.generate', 'profile.compact'].includes(call.phase)).length}
+  const entryTotal = report => report.profile?.counts ? report.profile.counts.work + report.profile.counts.interests + report.profile.counts.keywords : 0
   const distribution = (report, key) => { const result = {}; for (const card of report.timeline?.cards ?? []) result[card[key] || '-'] = (result[card[key] || '-'] ?? 0) + 1; return result }
   const result = {a: {label: a.label, status: a.status, local_date: a.config.local_date, dist: a.provenance.dist_sha256}, b: {label: b.label, status: b.status, local_date: b.config.local_date, dist: b.provenance.dist_sha256},
     warnings: [...(a.config.local_date !== b.config.local_date ? ['local_date differs: the 14-day window moved, inputs are not identical'] : []),
@@ -349,18 +403,25 @@ async function compare() {
     inputs: {timeline: keyed(a.inputs.timeline?.by_kind, b.inputs.timeline?.by_kind), to_generator: delta(a.inputs.timeline?.to_generator, b.inputs.timeline?.to_generator), profile_sources: delta(a.inputs.profile?.sources_total, b.inputs.profile?.sources_total)},
     timeline: {status: [a.timeline?.status ?? null, b.timeline?.status ?? null], cards: delta(a.timeline?.card_count, b.timeline?.card_count), by_kind: keyed(distribution(a, 'kind'), distribution(b, 'kind')),
       by_anchor_basis: keyed(distribution(a, 'anchor_basis'), distribution(b, 'anchor_basis')), drops: keyed(flat(a.timeline?.drops), flat(b.timeline?.drops)),
-      titles: setDiff((a.timeline?.cards ?? []).map(card => card.title), (b.timeline?.cards ?? []).map(card => card.title))},
+      titles: setDiff((a.timeline?.cards ?? []).map(card => card.title), (b.timeline?.cards ?? []).map(card => card.title)),
+      // A failed run has no cards and an older build no counters: missing values read as 0 / null, never an error.
+      failure: [a.timeline?.failure?.code ?? a.timeline?.failure ?? null, b.timeline?.failure?.code ?? b.timeline?.failure ?? null],
+      grounding: keyed(numbers(a.timeline?.grounding), numbers(b.timeline?.grounding)), companion: keyed(numbers(a.timeline?.companion), numbers(b.timeline?.companion))},
     model: {totals: keyed(a.model.totals, b.model.totals), by_stage: Object.fromEntries([...new Set([...Object.keys(a.model.by_stage ?? {}), ...Object.keys(b.model.by_stage ?? {})])].sort().map(key => [key, {calls: delta(a.model.by_stage?.[key]?.calls, b.model.by_stage?.[key]?.calls), input_tokens: delta(a.model.by_stage?.[key]?.input_tokens, b.model.by_stage?.[key]?.input_tokens), output_tokens: delta(a.model.by_stage?.[key]?.output_tokens, b.model.by_stage?.[key]?.output_tokens)}]))},
     profile: {status: [a.profile?.status ?? null, b.profile?.status ?? null], about_length: delta(a.profile?.draft?.about_length, b.profile?.draft?.about_length),
-      observations: delta(a.profile?.observations?.count, b.profile?.observations?.count), work: setDiff(texts(a, 'work'), texts(b, 'work')), interests: setDiff(texts(a, 'interests'), texts(b, 'interests')), keywords: setDiff(texts(a, 'keywords'), texts(b, 'keywords'))},
+      observations: delta(a.profile?.observations?.count, b.profile?.observations?.count), interface: [a.profile?.interface ?? 'legacy-generate', b.profile?.interface ?? 'legacy-generate'],
+      calls: {observe: delta(profileCalls(a).observe, profileCalls(b).observe), final: delta(profileCalls(a).final, profileCalls(b).final)},
+      appended: delta(a.profile?.appended?.entries, b.profile?.appended?.entries), entries_after: delta(entryTotal(a), entryTotal(b)), work: setDiff(texts(a, 'work'), texts(b, 'work')), interests: setDiff(texts(a, 'interests'), texts(b, 'interests')), keywords: setDiff(texts(a, 'keywords'), texts(b, 'keywords'))},
     elapsed_ms: delta(a.elapsed_ms, b.elapsed_ms)}
   const changed = rows => Object.entries(rows).filter(([, value]) => value.delta !== 0).map(([key, value]) => `  - ${key}: ${value.a} -> ${value.b} (${value.delta > 0 ? '+' : ''}${value.delta})`)
   const lines = [`# Compare ${a.label} -> ${b.label}`, '', '> PRIVATE when card titles or profile text are present.', '', ...result.warnings.map(item => `- WARNING: ${item}`),
-    `- timeline cards: ${result.timeline.cards.a} -> ${result.timeline.cards.b}; status ${result.timeline.status.join(' -> ')}`, ...changed(result.timeline.by_kind).map(line => line.replace('  - ', '  - kind ')),
+    `- timeline cards: ${result.timeline.cards.a} -> ${result.timeline.cards.b}; status ${result.timeline.status.join(' -> ')}${result.timeline.failure.some(Boolean) ? '; failure ' + result.timeline.failure.map(code => code ?? '-').join(' -> ') : ''}`, ...changed(result.timeline.by_kind).map(line => line.replace('  - ', '  - kind ')),
+    ...changed(result.timeline.by_anchor_basis).map(line => line.replace('  - ', '  - anchor ')), '- timeline grounding / companion (changed only):', ...changed(result.timeline.grounding), ...changed(result.timeline.companion),
     '- timeline drops (changed only):', ...changed(result.timeline.drops), `- card titles: +${result.timeline.titles.added.length} / -${result.timeline.titles.removed.length} / kept ${result.timeline.titles.kept}`,
     `- model totals: calls ${result.model.totals.calls?.a} -> ${result.model.totals.calls?.b}, input tokens ${result.model.totals.input_tokens?.a} -> ${result.model.totals.input_tokens?.b}, output tokens ${result.model.totals.output_tokens?.a} -> ${result.model.totals.output_tokens?.b}`,
     '- model calls by stage (changed only):', ...Object.entries(result.model.by_stage).filter(([, value]) => value.calls.delta || value.input_tokens.delta || value.output_tokens.delta).map(([key, value]) => `  - ${key}: calls ${value.calls.a} -> ${value.calls.b}, in ${value.input_tokens.a} -> ${value.input_tokens.b}, out ${value.output_tokens.a} -> ${value.output_tokens.b}`),
-    `- profile: status ${result.profile.status.join(' -> ')}, about ${result.profile.about_length.a} -> ${result.profile.about_length.b} chars, observations ${result.profile.observations.a} -> ${result.profile.observations.b}`,
+    `- profile: status ${result.profile.status.join(' -> ')}, about ${result.profile.about_length.a} -> ${result.profile.about_length.b} chars, observations ${result.profile.observations.a} -> ${result.profile.observations.b}; interface ${result.profile.interface.join(' -> ')}`,
+    `  - calls: observe ${result.profile.calls.observe.a} -> ${result.profile.calls.observe.b}, final ${result.profile.calls.final.a} -> ${result.profile.calls.final.b}; appended ${result.profile.appended.b}; entries ${result.profile.entries_after.a} -> ${result.profile.entries_after.b}`,
     ...['work', 'interests', 'keywords'].flatMap(field => [`  - ${field}: +${result.profile[field].added.length} / -${result.profile[field].removed.length} / kept ${result.profile[field].kept}`,
       ...result.profile[field].added.map(item => `    + ${item}`), ...result.profile[field].removed.map(item => `    - ${item}`)]),
     `- elapsed: ${result.elapsed_ms.a} -> ${result.elapsed_ms.b} ms`, '']
