@@ -1,0 +1,245 @@
+// Development preview of the timeline cards and profile tags, drawn by the
+// test renderer into PNG pages plus an index.html gallery. No device needed.
+//
+//   NOVA_PREVIEW_OUT=<dir outside the repo> [NOVA_PREVIEW_DATA=<private json>] \
+//     flutter test --no-pub tool/card_preview.dart
+//
+// Without NOVA_PREVIEW_DATA it shows the shared contract fixtures. The data
+// file is `{timeline: {cards, opening?}, profile: {draft: {keywords, interests}}}`
+// (the same file the desktop card preview takes); it may hold private
+// content, so both it and the output stay outside the repository.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/profile_tags.dart';
+import 'package:nova_mobile/ui/theme.dart';
+import 'package:nova_mobile/ui/timeline_briefs.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _contract = '../../tests/fixtures/personal-agent/v1/contract/valid';
+const _pageSize = 8;
+const _widths = [390.0, 320.0];
+// A system face with both Latin and CJK glyphs; the test renderer has no fallback fonts.
+const _fonts = [
+  '/System/Library/Fonts/Hiragino Sans GB.ttc',
+  '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
+  '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+];
+
+Map<String, dynamic> _json(String path) =>
+    Map<String, dynamic>.from(jsonDecode(File(path).readAsStringSync()) as Map);
+
+Map<String, dynamic> _entry(Map card, int index) => {
+  'key': card['id'] ?? 'card-$index',
+  'kind': 'timeline',
+  'text': card['title'],
+  'observed_at': card['observed_at'],
+  'time': card['time'],
+  'evidence_ids': <String>[],
+  if (card['historical'] is bool) 'historical': card['historical'],
+  'brief': {
+    for (final field in card.keys)
+      if (!const {'time', 'observed_at'}.contains(field)) field: card[field],
+  },
+};
+
+({List<Map> cards, Object? opening, Map profile}) _load() {
+  final path = Platform.environment['NOVA_PREVIEW_DATA'];
+  if (path != null && path.isNotEmpty) {
+    final data = _json(path);
+    final timeline = data['timeline'] is Map ? data['timeline'] as Map : {};
+    final profile = data['profile'] is Map ? data['profile'] as Map : {};
+    return (
+      cards: [
+        for (final card in timeline['cards'] is List ? timeline['cards'] : [])
+          if (card is Map) card,
+      ],
+      opening: timeline['opening'],
+      profile: profile['draft'] is Map ? profile['draft'] as Map : profile,
+    );
+  }
+  final files = Directory(_contract).listSync().whereType<File>().toList()
+    ..sort((a, b) => a.path.compareTo(b.path));
+  String name(File file) => file.uri.pathSegments.last;
+  return (
+    cards: [
+      for (final file in files)
+        if (name(file).startsWith('card-')) _json(file.path),
+    ],
+    opening: _json('$_contract/feed-with-opening.json')['opening'],
+    profile: _json('$_contract/profile-full.json'),
+  );
+}
+
+void main() {
+  final out = Platform.environment['NOVA_PREVIEW_OUT'] ?? '';
+  final shots = <({String file, String page, String language, double width})>[];
+
+  setUpAll(() async {
+    final face = _fonts.map(File.new).firstWhere((file) => file.existsSync());
+    final bytes = ByteData.sublistView(await face.readAsBytes());
+    for (final family in [
+      'Roboto',
+      'CupertinoSystemText',
+      'CupertinoSystemDisplay',
+      '.SF Pro Text',
+      '.SF Pro Display',
+    ]) {
+      await (FontLoader(family)..addFont(Future.value(bytes))).load();
+    }
+    final packages =
+        jsonDecode(
+              await File('.dart_tool/package_config.json').readAsString(),
+            )['packages']
+            as List;
+    final config = File('.dart_tool/package_config.json').absolute.uri;
+    Uri root(String package) => config.resolve(
+      '${packages.singleWhere((p) => p['name'] == package)['rootUri']}/',
+    );
+    Future<void> icons(String family, File file) async => (FontLoader(
+      family,
+    )..addFont(file.readAsBytes().then(ByteData.sublistView))).load();
+    await icons(
+      'MaterialIcons',
+      File.fromUri(
+        root('flutter').resolve(
+          '../../bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+        ),
+      ),
+    );
+    await icons(
+      'packages/cupertino_icons/CupertinoIcons',
+      File.fromUri(
+        root('cupertino_icons').resolve('assets/CupertinoIcons.ttf'),
+      ),
+    );
+  });
+
+  Future<void> shoot(
+    WidgetTester tester,
+    Widget child, {
+    required String page,
+    required String language,
+    required double width,
+  }) async {
+    final boundary = GlobalKey();
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = Size(width * 2, 40000);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: novaTheme(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: RepaintBoundary(
+              key: boundary,
+              child: ColoredBox(
+                color: novaTheme().scaffoldBackgroundColor,
+                child: Padding(padding: const EdgeInsets.all(16), child: child),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final render =
+        boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final file = '$page-$language-${width.toInt()}.png';
+    await tester.runAsync(() async {
+      final image = await render.toImage(pixelRatio: 2);
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      await File('$out/$file').writeAsBytes(png!.buffer.asUint8List());
+    });
+    shots.add((file: file, page: page, language: language, width: width));
+  }
+
+  testWidgets('card preview', (tester) async {
+    if (out.isEmpty) {
+      fail('Set NOVA_PREVIEW_OUT to a directory outside the repository.');
+    }
+    Directory(out).createSync(recursive: true);
+    // ignore: invalid_use_of_visible_for_testing_member
+    SharedPreferences.setMockInitialValues({});
+    final data = _load();
+    final entries = sortTimelineEntries([
+      for (final (index, card) in data.cards.indexed) _entry(card, index),
+    ]);
+    for (final language in ['zh', 'en']) {
+      for (final width in _widths) {
+        for (var start = 0; start < entries.length; start += _pageSize) {
+          await shoot(
+            tester,
+            TimelineBriefs(
+              key: UniqueKey(),
+              entries: entries.skip(start).take(_pageSize).toList(),
+              language: language,
+              opening: start == 0 ? data.opening : null,
+              onAction: (_) {},
+            ),
+            page:
+                'timeline-${(start ~/ _pageSize + 1).toString().padLeft(2, '0')}',
+            language: language,
+            width: width,
+          );
+        }
+        await shoot(
+          tester,
+          ProfileTags(
+            key: UniqueKey(),
+            scope: 'preview',
+            keywords: profileKeywordItems(data.profile['keywords']),
+            interests: profileInterestItems(data.profile['interests']),
+            language: language,
+          ),
+          page: 'profile',
+          language: language,
+          width: width,
+        );
+      }
+    }
+    final list = jsonEncode([
+      for (final shot in shots)
+        {
+          'file': shot.file,
+          'page': shot.page,
+          'language': shot.language,
+          'width': shot.width,
+        },
+    ]);
+    File('$out/index.html').writeAsStringSync('''
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mobile card preview</title>
+<style>
+body{margin:0;font:14px system-ui;background:#e9ebee;color:#222}
+header{position:sticky;top:0;display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid #d5d8dc}
+main{display:flex;flex-direction:column;align-items:center;gap:16px;padding:16px}
+img{display:block;max-width:100%;border-radius:12px;box-shadow:0 1px 6px #0002}
+figure{margin:0}figcaption{margin:0 0 6px;color:#667}
+@media(prefers-color-scheme:dark){body{background:#17191c;color:#ddd}header{background:#22252a;border-color:#333}}
+</style>
+<header><b>Mobile card preview</b>
+<label>Page <select id="page"></select></label><label>Language <select id="language"></select></label><label>Width <select id="width"></select></label>
+<span id="count"></span></header><main id="main"></main>
+<script>
+const shots=$list,pick={};
+for(const key of ['page','language','width']){
+ const select=document.getElementById(key),values=[...new Set(shots.map(s=>key==='page'?s.page.replace(/-\\d+\$/,''):String(s[key])))];
+ select.innerHTML=values.map(v=>'<option>'+v+'</option>').join('');select.onchange=draw;pick[key]=select;
+}
+function draw(){
+ const shown=shots.filter(s=>s.page.startsWith(pick.page.value)&&s.language===pick.language.value&&String(s.width)===pick.width.value);
+ document.getElementById('count').textContent=shown.length+' image(s)';
+ document.getElementById('main').innerHTML=shown.map(s=>'<figure><figcaption>'+s.page+'</figcaption><img src="'+s.file+'?'+Date.now()+'" style="width:'+s.width+'px"></figure>').join('');
+}
+draw();
+</script>
+''');
+  });
+}
