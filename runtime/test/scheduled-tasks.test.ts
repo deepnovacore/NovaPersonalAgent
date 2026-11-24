@@ -104,3 +104,76 @@ test('idempotent schedule replays neither rewrite state nor signal a change',asy
   assert.equal((await stat(path)).mtimeMs,written)
  }finally{await s.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('an idle tick neither rewrites state nor signals a change; a reached slot does',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-schedules-idle-')),path=join(dir,'schedules.json')
+ let changes=0,now=new Date('2026-10-12T02:00:00Z')
+ const s=new ScheduleService(path,()=>{changes++},()=>now)
+ try{
+  await s.open();const created=await s.create('create',input,authority),written=(await stat(path)).mtimeMs,cursor=s.get(created.id).cursor
+  for(const minute of [1,2,3]){now=new Date(Date.UTC(2026,9,12,2,minute));assert.deepEqual(await s.claimDue(),[])}
+  assert.equal(changes,1);assert.equal((await stat(path)).mtimeMs,written);assert.equal(s.get(created.id).cursor,cursor)
+  now=new Date('2026-10-12T02:30:00Z');assert.equal((await s.claimDue()).length,1);assert.equal(changes,2)
+  assert.equal(s.get(created.id).next_slot?.local_date,'2026-10-13')
+ }finally{await s.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a content edit keeps the pending slot and a paused rule stays unscheduled',()=>fixture(async(s,_t,set)=>{
+ const once={...input,rule:{kind:'once' as const,timezone:'Asia/Shanghai',date:'2026-10-12',time:'10:30'}}
+ const item=await s.create('create',once,authority),slot=s.get(item.id).next_slot
+ // The slot has passed but no tick has claimed it yet: renaming must not reject or drop it.
+ set('2026-10-12T02:45:00Z');await s.update('rename',item.id,1,{...once,title:'Renamed'})
+ assert.deepEqual(s.get(item.id).next_slot,slot)
+ assert.equal((await s.claimDue()).length,1)
+ const daily=await s.create('daily',input,authority);await s.pause('pause',daily.id,1)
+ await s.update('edit',daily.id,2,{...input,goal:'Other goal'})
+ assert.equal(s.get(daily.id).next_slot,null);assert.equal(s.get(daily.id).enabled,false)
+ await s.update('retime',daily.id,3,{...input,rule:{...input.rule,time:'11:30'}})
+ assert.equal(s.get(daily.id).next_slot,null)
+}))
+
+test('a changed calendar starts from now instead of replaying slots behind a stale cursor',()=>fixture(async(s,_t,set)=>{
+ const item=await s.create('create',input,authority)
+ // Three days without a tick: the cursor still points at creation time.
+ set('2026-10-15T01:00:00Z');await s.update('retime',item.id,1,{...input,rule:{...input.rule,time:'11:30'}})
+ assert.equal(s.get(item.id).next_slot?.local_date,'2026-10-15')
+ assert.deepEqual(await s.claimDue(),[]);assert.equal(s.get(item.id).missed_count,0)
+}))
+
+test('a one-off rule stops after its slot, stays editable and runs again with a new time',()=>fixture(async(s,_t,set)=>{
+ const once={...input,rule:{kind:'once' as const,timezone:'Asia/Shanghai',date:'2026-10-12',time:'10:30'}}
+ const item=await s.create('create',once,authority)
+ set('2026-10-12T02:30:00Z');assert.equal((await s.claimDue()).length,1)
+ assert.equal(s.get(item.id).enabled,false);assert.equal(s.get(item.id).next_slot,null);assert.equal(s.get(item.id).spent,true)
+ const revision=s.get(item.id).revision
+ set('2026-10-12T03:00:00Z');assert.deepEqual(await s.claimDue(),[])
+ await s.update('rename',item.id,revision,{...once,title:'Renamed'})
+ assert.equal(s.get(item.id).title,'Renamed');assert.equal(s.get(item.id).enabled,false)
+ await s.update('again',item.id,revision+1,{...once,title:'Renamed',rule:{...once.rule,date:'2026-10-13'}})
+ assert.equal(s.get(item.id).enabled,true);assert.equal(s.get(item.id).next_slot?.local_date,'2026-10-13');assert.equal(s.get(item.id).spent,undefined)
+}))
+
+test('a paused one-off rule stays paused when retimed, and one that expired offline reports a missed run',()=>fixture(async(s,_t,set)=>{
+ const once={...input,rule:{kind:'once' as const,timezone:'Asia/Shanghai',date:'2026-10-12',time:'10:30'}}
+ const paused=await s.create('paused',once,authority);await s.pause('pause',paused.id,1)
+ const away=await s.create('away',once,authority)
+ set('2026-10-12T08:00:00Z');assert.deepEqual(await s.claimDue(),[])
+ await s.update('retime',paused.id,2,{...once,rule:{...once.rule,date:'2026-10-13'}})
+ assert.equal(s.get(paused.id).enabled,false);assert.equal(s.get(paused.id).next_slot,null)
+ assert.equal(s.get(away.id).enabled,false);assert.equal(s.get(away.id).spent,true)
+ const missed=s.history(away.id).items;assert.equal(missed.length,1)
+ assert.equal(missed[0]!.terminal_summary?.outcome,'missed');assert.equal(missed[0]!.terminal_summary?.published,false)
+ assert.deepEqual(await s.claimDue(),[]);assert.equal(s.history(away.id).items.length,1)
+}))
+
+test('reordered weekdays are the same calendar, and a retired rule answers a replayed create as retired',()=>fixture(async(s,_t,set)=>{
+ const weekly={...input,rule:{kind:'weekly' as const,timezone:'Asia/Shanghai',time:'10:30',weekdays:[1,3]}}
+ const item=await s.create('weekly',weekly,authority),slot=s.get(item.id).next_slot
+ set('2026-10-12T02:45:00Z');await s.update('same',item.id,1,{...weekly,rule:{...weekly.rule,weekdays:[3,1]}})
+ assert.deepEqual(s.get(item.id).next_slot,slot)
+ const first=await s.create('first',input,authority);await s.delete('first-delete',first.id,1)
+ for(let i=0;i<257;i++){const extra=await s.create('c'+i,input,authority);await s.delete('d'+i,extra.id,1)}
+ assert.throws(()=>s.get(first.id),/schedule_not_found/)
+ await assert.rejects(s.create('first',input,authority),/schedule_request_retired/)
+ await assert.rejects(s.create('first',{...input,goal:'Other goal'},authority),/request_conflict/)
+}))

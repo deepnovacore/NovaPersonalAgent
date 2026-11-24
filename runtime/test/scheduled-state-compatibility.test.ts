@@ -80,7 +80,9 @@ for(const origin of [undefined,'non_product'] as const)test(`withholding preserv
   const summary={...(origin?{memory_origin:origin}:{}),outcome:'completed' as const,text:'Private original report',evidence_refs:['private:evidence'],consumer:'producer',published:false}
   await service.markFinished(run.run_id,summary)
   await service.markFinished(run.run_id,summary)
-  await service.markWithheld(run.run_id)
+  // Withholding stays unpublished until the host has told the user; the acknowledgement then publishes it.
+  assert.equal((await service.markWithheld(run.run_id)).terminal_summary?.published,false)
+  await service.markPublished(run.run_id)
   const withheld=service.getRun(run.run_id).terminal_summary!
   assert.equal(withheld.memory_origin,origin)
   assert.equal(withheld.outcome,'failed');assert.equal(withheld.published,true)

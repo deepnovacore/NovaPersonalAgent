@@ -84,7 +84,8 @@ import { identityNameSchema, userNameSchema, personalCommandSchema, personalSett
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
-import {ScheduleService} from './scheduled-tasks.js';
+import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
+const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
 import {ScheduledRunAuthority,type ScheduledRunGrant} from './scheduled-run-authority.js';
 import {SCHEDULE_CATCHUP_MS} from './scheduled-time.js';
 import {ScheduledAppContext,type AppContextSection} from './app-context.js';
@@ -484,7 +485,7 @@ export class PersonalAgentHost {
         // The main-message/feed commit is the delivery receipt even if its ledger acknowledgement was interrupted.
         if(run.terminal_summary&&this.#state.feed.some(item=>item.id==='scheduled-result:'+runId)){await this.schedules.markPublished(runId);return}
         try{
-        if(run.terminal_summary&&run.terminal_summary.outcome!=='completed'){await this.schedules.markPublished(runId);return}
+        if(run.terminal_summary&&run.terminal_summary.outcome!=='completed'){await this.#stopScheduledTask(run);await this.#announceScheduledOutcome(run);await this.schedules.markPublished(runId);return}
         if(!run.task_id)throw Error('run_task_unbound')
         if(!run.terminal_summary){
             const task=this.tasks.get(run.task_id)
@@ -500,7 +501,7 @@ export class PersonalAgentHost {
         }
         // Existing summaries retain production provenance; never infer it from the retry's backend.
         const summary=run.terminal_summary!
-        if(summary.outcome!=='completed'){await this.schedules.markPublished(runId);return}
+        if(summary.outcome!=='completed'){await this.#announceScheduledOutcome(run);await this.schedules.markPublished(runId);return}
         if(!await this.appContext.validateRefs(summary.evidence_refs,summary.consumer??null,run.task_id!))throw Error('context_authorization_changed')
         await this.#serial(async()=>{
             const next=structuredClone(this.#state),key='scheduled-result:'+runId
@@ -513,7 +514,32 @@ export class PersonalAgentHost {
             await this.#commit(next)
         })
         await this.schedules.markPublished(runId)
-        }catch(error){if(error instanceof Error&&error.message==='context_authorization_changed'){await this.schedules.markWithheld(runId);return}throw error}
+        }catch(error){if(error instanceof Error&&error.message==='context_authorization_changed'){const withheld=await this.schedules.markWithheld(runId);if(!withheld.terminal_summary?.published){await this.#announceScheduledOutcome(withheld);await this.schedules.markPublished(runId)}return}throw error}
+    }
+    /**
+     * Tells the user in the main conversation that a run ended without a result. The text is fixed host copy: nothing the
+     * run read or wrote is repeated, so a withheld run leaks nothing. The message carries no schedule_ref, so later turns
+     * do not treat it as a delivered report.
+     */
+    /** A run that ended on the scheduler's decision leaves no task running or waiting behind it. */
+    async #stopScheduledTask(run:ScheduleRun):Promise<void>{
+        if(run.processing||!run.task_id)return
+        let task;try{task=this.tasks.get(run.task_id)}catch{return}
+        if(task.phase!=='completed'&&task.phase!=='cancelled')await this.cancelTask('schedule-ended:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
+        try{await this.#conversationPool?.clear(task.conversation_id)}catch{/* the runtime is released again on the next tick */}
+    }
+    async #announceScheduledOutcome(run:ScheduleRun):Promise<void>{
+        const outcome=run.terminal_summary?.outcome
+        if(run.processing||outcome!=='failed'&&outcome!=='missed')return
+        const text=run.definition.title+'\n'+(outcome==='missed'?SCHEDULED_MISSED_TEXT:run.terminal_summary!.text===SCHEDULED_WITHHELD_TEXT?SCHEDULED_WITHHELD_TEXT:SCHEDULED_UNRESOLVED_TEXT)
+        await this.#serial(async()=>{
+            const next=structuredClone(this.#state),key='scheduled-outcome:'+run.run_id,inbox=next.conversations.items.find(item=>item.id==='chat:main')
+            if(!inbox||inbox.messages.some(item=>item.id===key))return
+            const at=this.#now().toISOString()
+            inbox.messages.push({id:key,conversation_id:inbox.id,role:'assistant',origin:'proactive',text:text.slice(0,16000),created_at:at,delivery:'completed'})
+            inbox.messages=inbox.messages.slice(-512);inbox.updated_at=at
+            await this.#commit(next)
+        })
     }
     async #scheduledProductDependencies(runId:string,refs:readonly string[],consumer?:string|null):Promise<boolean>{
         const run=this.schedules.findRun(runId),summary=run?.terminal_summary;
@@ -580,11 +606,14 @@ export class PersonalAgentHost {
         return this.scheduledAuthority.issue(run,this.tasks.get(run.task_id),lifetime,consumer);
     }
     async #reconcileScheduledRuns():Promise<void>{
-        for(const run of this.schedules.activeRuns()){
+        for(const run of this.schedules.activeRuns())try{
             let task=this.tasks.findByRun(run.run_id)
             task??=await this.tasks.delegate('scheduled:'+run.run_id,{...run.input,execution_route:'nova'})
             if(run.task_id!==task.id)await this.schedules.bindTask(run.run_id,task.id)
             await this.sourceProcessingAgent.bind(run,task)
+        }catch(error){
+            // One run must not stop the other runs or host startup. A run whose task record has retired can never finish.
+            if(error instanceof Error&&error.message==='task_retired')await this.schedules.markFinished(run.run_id,{outcome:'failed',text:SCHEDULED_RETIRED_TEXT,evidence_refs:[],published:true}).catch(()=>{/* retried on the next tick */})
         }
         await this.#syncScheduleConversations();
     }
@@ -613,8 +642,15 @@ export class PersonalAgentHost {
         const operation=this.#scheduledTail.then(async()=>{
             if(!this.#opened||!this.#sourceReady||this.#recovering)return
             await this.sourceProcessingAgent.tick();await this.schedules.claimDue();await this.#reconcileScheduledRuns()
-            for(const run of this.schedules.activeRuns()){
+            for(const run of this.schedules.activeRuns())try{
                 const task=run.task_id?this.tasks.get(run.task_id):null
+                // Host waits (recovery, model outage, uncertain delivery) carry a code and may still resolve within the catch-up
+                // window. A verifier wait is prose, or the correction limit: nobody can answer it in an unattended run.
+                const reason=task?.waiting_reason??'_',withheld=reason==='context_authorization_changed'
+                if(task&&!run.processing&&task.phase==='waiting'&&(withheld||reason==='correction_limit'||!/^[a-z0-9_]+$/.test(reason)||this.#now().getTime()-Date.parse(run.claimed_at)>SCHEDULE_CATCHUP_MS)){
+                    // The outcome is durable first; publishing it stops the task, so an interruption in between is retried.
+                    await this.schedules.markFinished(run.run_id,{outcome:'failed',text:withheld?SCHEDULED_WITHHELD_TEXT:SCHEDULED_UNRESOLVED_TEXT,evidence_refs:[],published:false});continue
+                }
                 if(task&&(task.phase==='completed'||task.phase==='cancelled')&&!task.pending_delivery&&!this.tasks.hasUnresolvedExecution(task.id)){
                     if(task.phase==='completed'){try{await this.publishScheduledResult(run.run_id)}catch{/* this run retries without blocking unrelated work or startup */}try{await this.#conversationPool?.clear(task.conversation_id)}catch{/* completed execution must not block another run */}continue}
                     if(run.processing){await this.#conversationPool?.clear(task.conversation_id);await this.sourceProcessingAgent.finished(run);continue}
@@ -622,7 +658,7 @@ export class PersonalAgentHost {
                     await this.#conversationPool?.clear(task.conversation_id)
                     await this.schedules.markFinished(run.run_id,{outcome:task.phase,text:text.slice(0,16000),evidence_refs:task.evidence_refs.slice(0,128),published:false})
                 }
-            }
+            }catch{/* this run retries on the next tick without blocking the others */}
             for(const run of this.schedules.terminalRuns())if(!run.terminal_summary?.published)try{await this.publishScheduledResult(run.run_id)}catch{/* retry this delivery on the next tick */}
             let prepared=this.schedules.activeRuns().filter(run=>{if(run.stage!=='prepared'||!run.task_id)return false;const task=this.tasks.get(run.task_id);return !['completed','cancelled'].includes(task.phase)||this.tasks.hasUnresolvedExecution(task.id)}).length
             for(const run of this.schedules.activeRuns()){
@@ -630,7 +666,7 @@ export class PersonalAgentHost {
                 if(this.#now().getTime()-Date.parse(run.slot?.scheduled_at??run.claimed_at)>SCHEDULE_CATCHUP_MS){
                     const task=this.tasks.get(run.task_id)
                     await this.tasks.cancel('schedule-missed:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
-                    await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:true});continue
+                    await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:!!run.processing});continue
                 }
                 if(prepared>=2||run.processing&&this.sourceProcessingForegroundBusy())continue
                 try{await this.prepareScheduledRun(run.run_id);prepared++;void this.wakeTask(run.task_id)}catch(error){this.#recoveryBlocked.add(run.task_id);await this.tasks.recoveryWait(run.task_id,error instanceof Error&&error.message.startsWith('task_')?error.message:'task_runtime_unavailable')}
@@ -703,7 +739,8 @@ export class PersonalAgentHost {
     }
     async #decisionNotifications():Promise<void>{
         const state=this.#pendingDecisions();const now=this.#now().getTime();
-        const rows=[...state.pending_approvals.map(x=>({type:'approval',id:x.approval_id,text:x.summary})),...state.pending_confirmations.filter(x=>!!x.proposal_id).map(x=>({type:'confirmation',id:x.proposal_id!,text:x.summary})),...this.tasks.list().filter(t=>t.phase==='waiting'&&(!t.trigger||!this.schedules.findRun(t.trigger.run_id)?.processing)).map(t=>({type:'task_waiting',id:t.id,text:notificationTaskWaitingText(t.waiting_reason)}))];
+        const rows=[...state.pending_approvals.map(x=>({type:'approval',id:x.approval_id,text:x.summary})),...state.pending_confirmations.filter(x=>!!x.proposal_id).map(x=>({type:'confirmation',id:x.proposal_id!,text:x.summary})),// An unattended run has nobody to answer its wait: the scheduler ends it and reports the outcome in fixed copy.
+            ...this.tasks.list().filter(t=>t.phase==='waiting'&&!t.trigger).map(t=>({type:'task_waiting',id:t.id,text:notificationTaskWaitingText(t.waiting_reason)}))];
         for(const row of rows)await this.notifications.publish({event_key:row.type+':'+row.id,revision:hash(row.text),occurrence:'initial',kind:'attention_required',title:'需要你处理',body:row.text+'\n请在 Nova 中查看并处理。',source:{type:row.type,id:row.id},created_at:now,expires_at:null,not_before:0,priority:60,coalesce_key:row.type+':'+row.id,feedback:[]});
     }
     flushNotifications():Promise<void>{

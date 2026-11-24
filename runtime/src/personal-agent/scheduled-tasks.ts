@@ -15,7 +15,7 @@ export type ScheduleInput=z.infer<typeof scheduleInputSchema>
 const authoritySchema=z.object({user_scope:id,source:z.enum(['ui','user_turn','builtin']),origin_ref:id,source_refs:z.array(id).max(128),allowed_context:scheduleContextSchema}).strict()
 export type ScheduleCreateAuthority=z.infer<typeof authoritySchema>
 const slotSchema=z.object({scheduled_at:instant,local_date:z.string(),local_time:z.string(),slot_key:id}).strict()
-const definitionSchema=scheduleInputSchema.extend({shared:z.object({owner_revision:z.number().int().nonnegative()}).optional(),processing:z.object({failures:z.number().int().nonnegative(),next_attempt:instant}).strict().optional(),id,revision:z.number().int().positive(),enabled:z.boolean(),archived:z.boolean(),authority:authoritySchema,cursor:instant,next_slot:slotSchema.nullable(),missed_count:z.number().int().nonnegative(),dst_gap_count:z.number().int().nonnegative()}).strict()
+const definitionSchema=scheduleInputSchema.extend({shared:z.object({owner_revision:z.number().int().nonnegative()}).optional(),processing:z.object({failures:z.number().int().nonnegative(),next_attempt:instant}).strict().optional(),spent:z.literal(true).optional(),id,revision:z.number().int().positive(),enabled:z.boolean(),archived:z.boolean(),authority:authoritySchema,cursor:instant,next_slot:slotSchema.nullable(),missed_count:z.number().int().nonnegative(),dst_gap_count:z.number().int().nonnegative()}).strict()
 export type Schedule=z.infer<typeof definitionSchema>
 const summarySchema=z.object({outcome:z.enum(['completed','cancelled','missed','skipped','failed']),text:z.string().max(16000),evidence_refs:z.array(id).max(128),consumer:id.nullable().optional(),memory_origin:z.enum(['non_product']).optional(),published:z.boolean()}).strict()
 // Preserve accounting metadata written by newer runtimes sharing this local store.
@@ -25,7 +25,10 @@ const adoptionResultSchema=z.object({id,version:z.number().int().positive()}).st
 const stateSchema=z.object({items:z.array(definitionSchema).max(4096),runs:z.array(runSchema).max(4096),receipts:z.record(z.string(),z.object({hash:id,kind:z.enum(['schedule','run']),id}).strict()),adoptions:z.record(z.string(),z.object({hash:id,run_id:id,result:adoptionResultSchema.nullable()}).strict()).default({})}).strict()
 type State=z.infer<typeof stateSchema>
 const empty=():State=>({items:[],runs:[],receipts:{},adoptions:{}})
+export const SCHEDULED_WITHHELD_TEXT='相关资料已变化，本次结果未发送。请重新运行以读取最新资料。'
 export const scheduleHash=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex')
+// Key order and weekday order are not calendar changes.
+const calendar=(rule:ScheduleInput['rule'])=>scheduleHash(rule.kind==='weekly'?{...rule,weekdays:[...rule.weekdays].sort((a,b)=>a-b)}:rule)
 const definition=(item:Schedule):ScheduleInput=>({title:item.title,goal:item.goal,acceptance:item.acceptance,rule:item.rule,context:item.context})
 
 export class ScheduleService{
@@ -118,14 +121,17 @@ export class ScheduleService{
   return this.#edit(requestId,scheduleId,expectedRevision,'update',authority?{input,authority}:input,item=>{
    if(authority){if(authority.user_scope!==item.authority.user_scope)throw Error('schedule_not_owned');item.authority=authority}
    this.#context(input.context,item.authority)
-   const next_slot=nextOccurrence(input.rule,new Date(Math.max(this.now().getTime(),Date.parse(item.cursor))));if(!next_slot)throw Error('schedule_in_past')
-   Object.assign(item,input,{next_slot})
-   // A changed calendar starts in the future; editing content alone preserves pending time slots.
-   if(scheduleHash(input.rule)!==scheduleHash(this.get(scheduleId).rule))item.cursor=new Date(Math.max(this.now().getTime(),Date.parse(item.cursor))).toISOString()
+   // Editing content alone keeps the cursor and the pending slot (a paused or spent rule keeps none), so a slot inside the
+   // catch-up window still runs. A changed calendar starts from now: an old cursor must not replay past slots.
+   if(calendar(input.rule)===calendar(item.rule)){Object.assign(item,input,{rule:item.rule});return}
+   const from=new Date(Math.max(this.now().getTime(),Date.parse(item.cursor))),next_slot=nextOccurrence(input.rule,from);if(!next_slot)throw Error('schedule_in_past')
+   // Giving a finished one-off rule a new time is a request to run it again; a rule the user paused stays paused.
+   const enabled=item.enabled||item.spent===true;delete item.spent
+   Object.assign(item,input,{enabled,next_slot:enabled?next_slot:null,cursor:from.toISOString()})
   })
  }
  pause(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'pause',null,item=>{item.enabled=false;item.next_slot=null})}
- resume(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'resume',null,item=>{item.enabled=true;item.cursor=new Date(Math.max(this.now().getTime(),Date.parse(item.cursor))).toISOString();item.next_slot=nextOccurrence(item.rule,new Date(item.cursor));if(!item.next_slot)throw Error('schedule_in_past')})}
+ resume(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'resume',null,item=>{item.enabled=true;delete item.spent;item.cursor=new Date(Math.max(this.now().getTime(),Date.parse(item.cursor))).toISOString();item.next_slot=nextOccurrence(item.rule,new Date(item.cursor));if(!item.next_slot)throw Error('schedule_in_past')})}
  delete(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'delete',null,item=>{item.archived=true;item.enabled=false;item.next_slot=null})}
  async runNow(requestId:string,scheduleId:string,expectedRevision:number):Promise<ScheduleRun>{
   const item=this.get(scheduleId)
@@ -142,9 +148,17 @@ export class ScheduleService{
    const now=this.now(),claimed:ScheduleRun[]=[]
    for(const item of next.items){
     if(item.processing||!item.enabled||item.archived||+now<=Date.parse(item.cursor))continue
-    const due=collectDueOccurrences(item.rule,new Date(item.cursor),now)
-    item.cursor=now.toISOString();item.next_slot=nextOccurrence(item.rule,now);item.missed_count+=due.missed_count;item.dst_gap_count+=due.dst_gaps.length
-    if(!due.latest)continue
+    const due=collectDueOccurrences(item.rule,new Date(item.cursor),now),next_slot=nextOccurrence(item.rule,now),spent=item.rule.kind==='once'&&!next_slot
+    // The cursor only moves when a slot was reached; an idle tick must leave the state untouched (see #mutate).
+    if(!due.latest&&!due.missed_count&&!due.dst_gaps.length&&!spent&&isDeepStrictEqual(next_slot,item.next_slot))continue
+    item.cursor=now.toISOString();item.next_slot=next_slot;item.missed_count+=due.missed_count;item.dst_gap_count+=due.dst_gaps.length
+    // A one-off rule has nothing left to run once its slot has passed.
+    if(spent){item.enabled=false;item.spent=true}
+    if(!due.latest){
+     // A one-off rule that expired while the device was away has no later run to speak for it.
+     if(spent&&due.missed_count){const run=this.#run(item,null,'scheduled',scheduleHash([item.id,'missed',item.rule]));run.stage='terminal';run.terminal_summary={outcome:'missed',text:'The device was not running within the catchup window',evidence_refs:[],published:false};if(!next.runs.some(prior=>prior.run_id===run.run_id))next.runs.push(run)}
+     continue
+    }
     const runId=scheduleHash([item.id,due.latest.slot_key])
     if(next.runs.some(run=>run.run_id===runId))continue
     const run=this.#run(item,due.latest,'scheduled',runId)
@@ -162,7 +176,8 @@ export class ScheduleService{
   const parsed=summarySchema.parse(summary)
   return this.#changeRun(runId,(run,next)=>{if(run.terminal_summary){if(scheduleHash({...run.terminal_summary,published:false})!==scheduleHash({...parsed,published:false}))throw Error('run_result_conflict');return}run.stage='terminal';run.terminal_summary=parsed;const current=next.items.find(item=>item.id===run.schedule_id);if(current?.processing){current.processing.failures=parsed.outcome==='completed'?0:current.processing.failures+1;current.processing.next_attempt=new Date(this.now().getTime()+(parsed.outcome==='completed'?0:Math.min(3600000,60000*2**Math.min(current.processing.failures-1,6)))).toISOString()}})
  }
- markWithheld(runId:string){return this.#changeRun(runId,run=>{if(run.terminal_summary?.published)return;run.stage='terminal';run.terminal_summary={...(run.terminal_summary?.memory_origin?{memory_origin:run.terminal_summary.memory_origin}:{}),outcome:'failed',text:'相关资料已变化，本次结果未发送。请重新运行以读取最新资料。',evidence_refs:[],published:true}})}
+ /** The caller publishes after telling the user, so an interrupted notice is retried. */
+ markWithheld(runId:string){return this.#changeRun(runId,run=>{if(run.terminal_summary?.published)return;run.stage='terminal';run.terminal_summary={...(run.terminal_summary?.memory_origin?{memory_origin:run.terminal_summary.memory_origin}:{}),outcome:'failed',text:SCHEDULED_WITHHELD_TEXT,evidence_refs:[],published:false}})}
  markPublished(runId:string){return this.#changeRun(runId,run=>{if(!run.terminal_summary)throw Error('run_not_terminal');run.terminal_summary.published=true})}
  #run(item:Schedule,slot:ScheduleSlot|null,trigger:ScheduleRun['trigger'],run_id:string):ScheduleRun{
   const frozen=definition(item),definition_hash=scheduleHash(frozen)
@@ -188,6 +203,12 @@ export class ScheduleService{
    const next=structuredClone(this.#state),result=await change(next)
    const terminal=next.runs.filter(run=>run.stage==='terminal'&&run.terminal_summary?.published),retire=new Set(terminal.slice(0,Math.max(0,terminal.length-2000)).map(run=>run.run_id))
    next.runs=next.runs.filter(run=>!retire.has(run.run_id))
+   // The oldest deleted rules without retained runs leave, and so do the adoptions of retired runs. Request receipts stay:
+   // a replayed request for something retired must answer schedule_request_retired, never run again.
+   const runs=new Set(next.runs.map(run=>run.run_id)),used=new Set(next.runs.map(run=>run.schedule_id))
+   const gone=next.items.filter(item=>item.archived&&!used.has(item.id)),dropped=new Set(gone.slice(0,Math.max(0,gone.length-256)).map(item=>item.id))
+   next.items=next.items.filter(item=>!dropped.has(item.id))
+   for(const [key,adoption] of Object.entries(next.adoptions))if(!runs.has(adoption.run_id))delete next.adoptions[key]
    if(next.runs.length>4096)throw Error('schedule_capacity')
    // Idempotent ticks must not rewrite state or advance context authority, or foreground authorization never settles.
    if(isDeepStrictEqual(next,this.#state))return result
