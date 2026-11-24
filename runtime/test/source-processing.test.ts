@@ -114,7 +114,7 @@ test('profile publication cites raw versions, preserves a good draft on failure,
  }finally{db.close()}
 })
 
-test('a bounded scan can skip disallowed history and resume at the next page',()=>{
+test('a scan reads past disallowed history that spans more than one page',()=>{
  const {db,process,add,commit}=setup()
  try{
   for(let n=0;n<220;n++)add('blocked'+n,'not for this provider','personal:test:')
@@ -122,7 +122,8 @@ test('a bounded scan can skip disallowed history and resume at the next page',()
   add('eligible')
   let scans=0,batch:Batch|null=null
   while(process({action:'status'}).pending_changes&&!batch){batch=process({action:'claim'});scans++;assert.ok(scans<10)}
-  assert.ok(scans>1);assert.equal(batch!.items[0]!.evidence_id,prefix+'e:eligible');commit(batch!)
+  // One claim keeps reading while it finds nothing this provider may process; it used to cost a claim per page.
+  assert.equal(batch!.items[0]!.evidence_id,prefix+'e:eligible');commit(batch!)
  }finally{db.close()}
 })
 

@@ -129,7 +129,7 @@ export function initializeSourceProcessing(db:LedgerDatabase):void{
  WHERE EXISTS(SELECT 1 FROM json_each(processing_profiles.payload_json,'$.refs') r WHERE json_extract(r.value,'$.evidence_id')=OLD.id);
  END;`)
  const scope=(source:string)=>`substr(${source},1,9+instr(substr(${source},10),':'))`
- for(const [event,row] of [['INSERT','NEW'],['UPDATE','NEW'],['DELETE','OLD']] as const){
+ for(const [event,row] of [['INSERT','NEW'],['UPDATE','NEW']] as const){
   db.exec(`CREATE TRIGGER IF NOT EXISTS processing_evidence_${event.toLowerCase()} AFTER ${event} ON memory_evidence
    BEGIN INSERT INTO processing_events(prefix,evidence_id) VALUES(${scope(row+'.source_id')},${row}.id); END;`)
  }
@@ -148,6 +148,12 @@ export function initializeSourceProcessing(db:LedgerDatabase):void{
  // Ledger initialization runs in a transaction. Existing evidence is bootstrapped once.
  db.exec(`INSERT INTO processing_events(prefix,evidence_id) SELECT ${scope('source_id')},id FROM memory_evidence WHERE NOT EXISTS(SELECT 1 FROM processing_meta WHERE id=1);
  INSERT OR IGNORE INTO processing_meta VALUES(1);`)
+ // A ledger with no rows has nothing to compact. One written while the queue was a change log keeps appending, with
+ // its old delete trigger, until compactProcessingQueue has finished: opening must stay cheap whatever its size.
+ if(!db.prepare('SELECT 1 FROM processing_events LIMIT 1').get())db.exec('INSERT OR IGNORE INTO processing_meta VALUES(2)')
+ if(db.prepare('SELECT 1 FROM processing_meta WHERE id=2').get())installItemQueue(db)
+ else db.exec(`CREATE TRIGGER IF NOT EXISTS processing_evidence_delete AFTER DELETE ON memory_evidence
+  BEGIN INSERT INTO processing_events(prefix,evidence_id) VALUES(${scope('OLD.source_id')},OLD.id); END;`)
  db.exec('RELEASE processing_initialize')
  }catch(error){db.exec('ROLLBACK TO processing_initialize; RELEASE processing_initialize');throw error}
 }
@@ -242,6 +248,50 @@ function saveBatch(db:LedgerDatabase,batch:ProcessingBatch){db.prepare('INSERT I
 function saveState(db:LedgerDatabase,prefix:string,provider:string,state:z.infer<typeof stateSchema>){db.prepare('INSERT INTO processing_state VALUES(?,?,?) ON CONFLICT(prefix,provider) DO UPDATE SET payload_json=excluded.payload_json').run(prefix,provider,canonicalJson(state))}
 
 /** Runs exclusively inside the memory worker transaction. No timers or model calls. */
+const QUEUE_COMPACTION_SPAN=50000
+/**
+ * The queue is a view of items, not a log of changes: one row per item, holding the sequence of its latest change. A
+ * newer change replaces the item's row and a deleted item leaves none, so the queue never outgrows the evidence it
+ * points at. Every provider cursor stays valid: a changed item always moves behind all of them. Whether a slice is
+ * actually reprocessed is decided by its stamp and receipts, never by how many times it was queued.
+ */
+function installItemQueue(db:LedgerDatabase){
+ db.exec(`CREATE INDEX IF NOT EXISTS processing_events_item ON processing_events(prefix,evidence_id);
+ DROP TRIGGER IF EXISTS processing_evidence_delete;
+ CREATE TRIGGER processing_evidence_delete AFTER DELETE ON memory_evidence
+  BEGIN DELETE FROM processing_events WHERE prefix=substr(OLD.source_id,1,9+instr(substr(OLD.source_id,10),':')) AND evidence_id=OLD.id; END;
+ CREATE TRIGGER IF NOT EXISTS processing_events_latest AFTER INSERT ON processing_events
+  BEGIN DELETE FROM processing_events WHERE prefix=NEW.prefix AND evidence_id=NEW.evidence_id AND seq<NEW.seq; END;`)
+}
+/**
+ * Ledgers written while the queue was a change log can hold sixty rows for every item that still exists. One span of
+ * the sequence is read per claim, never while the ledger opens, and the latest row of each surviving
+ * item is noted in a small side table; progress is stored, so an interruption resumes. When the whole log has been
+ * read, the queue is replaced by those rows in one step and becomes a view of items. The sequence counter is
+ * untouched, so new changes still sort behind every cursor.
+ */
+export function compactProcessingQueue(db:LedgerDatabase,span=QUEUE_COMPACTION_SPAN):boolean{
+ if(db.prepare('SELECT 1 FROM processing_meta WHERE id=2').get())return true
+ db.exec('CREATE TABLE IF NOT EXISTS processing_events_keep(prefix TEXT NOT NULL,evidence_id TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(prefix,evidence_id))')
+ const from=Number(db.prepare("SELECT value FROM processing_decisions WHERE prefix='' AND kind='queue' AND id='compacted'").get()?.value??0),high=Number(db.prepare('SELECT max(seq) AS seq FROM processing_events').get()?.seq??0),to=Math.min(high,from+span)
+ db.prepare(`INSERT INTO processing_events_keep(prefix,evidence_id,seq) SELECT q.prefix,q.evidence_id,max(q.seq) FROM processing_events q
+  WHERE q.seq>? AND q.seq<=? AND EXISTS(SELECT 1 FROM memory_evidence e WHERE e.id=q.evidence_id) GROUP BY q.prefix,q.evidence_id
+  ON CONFLICT(prefix,evidence_id) DO UPDATE SET seq=max(seq,excluded.seq)`).run(from,to)
+ if(to<high){db.prepare("INSERT INTO processing_decisions(prefix,kind,id,value) VALUES('','queue','compacted',?) ON CONFLICT(prefix,kind,id) DO UPDATE SET value=excluded.value").run(String(to));return false}
+ // The last span and the replacement happen together, so no change can fall between them.
+ db.exec('SAVEPOINT processing_queue_replace')
+ try{
+  db.exec(`DELETE FROM processing_events_keep WHERE NOT EXISTS(SELECT 1 FROM memory_evidence e WHERE e.id=processing_events_keep.evidence_id);
+  DELETE FROM processing_events;
+  INSERT INTO processing_events(seq,prefix,evidence_id) SELECT seq,prefix,evidence_id FROM processing_events_keep ORDER BY seq;
+  DROP TABLE processing_events_keep;
+  DELETE FROM processing_decisions WHERE prefix='' AND kind='queue' AND id='compacted';
+  INSERT OR IGNORE INTO processing_meta VALUES(2);`)
+  installItemQueue(db)
+  db.exec('RELEASE processing_queue_replace')
+ }catch(error){db.exec('ROLLBACK TO processing_queue_replace;RELEASE processing_queue_replace');throw error}
+ return true
+}
 export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unknown{
  const fields=z.record(z.string(),z.unknown()).parse(input),{prefix,provider:consumer,recipe,participants}=base.parse(fields)
  const provider=sha256(canonicalJson({consumer,recipe,participants,algorithm:SOURCE_PROCESSING_VERSION}))
@@ -270,6 +320,9 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
  let state=saved?stateSchema.parse(JSON.parse(String(saved.payload_json))):{cursor:{seq:0,offset:0},completed_batches:0,processed_chars:0,last_success:null}
  const correctionVersion=()=>sha256(canonicalJson({projects:db.prepare("SELECT id,value FROM processing_decisions WHERE prefix=? AND kind='project' ORDER BY id").all(prefix)}))
  const active=()=>{const row=db.prepare("SELECT payload_json FROM processing_batches WHERE prefix=? AND provider=? AND status IN ('claimed','bound')").get(prefix,provider);return row?batchSchema.parse(JSON.parse(String(row.payload_json))):null}
+ // Only with a claim: the scheduler claims when no foreground conversation is busy, and the last span holds the
+ // ledger for about a second on a large queue.
+ if(q.action==='claim')compactProcessingQueue(db)
  if(q.action==='retire'){
   const row=db.prepare('SELECT payload_json FROM processing_batches WHERE id=? AND prefix=?').get(q.batch_id,prefix)
   if(!row)throw Error('STORE_NOT_FOUND')
@@ -312,7 +365,7 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
    const batch:ProcessingBatch={profile_only:true,correction_version:correctionVersion(),id:randomUUID(),prefix,provider,items,end:{...state.cursor},status:'claimed',task_id:null,run_id:null,created_at:new Date().toISOString(),result_hash:null};saveBatch(db,batch);return batch
   }
   if(cached?.synthesis_key&&cached.generation_version!==PROFILE_GENERATION_VERSION){const batch=seedProfile();if(batch)return batch}
-  const events=db.prepare('SELECT seq,evidence_id FROM processing_events WHERE prefix=? AND seq>=? ORDER BY seq LIMIT 200').all(prefix,state.cursor.seq+Number(state.cursor.offset===0))
+  let events=db.prepare('SELECT seq,evidence_id FROM processing_events WHERE prefix=? AND seq>=? ORDER BY seq LIMIT 200').all(prefix,state.cursor.seq+Number(state.cursor.offset===0))
   if(!events.length){
    // A due daily, oversized or manual compaction is work of its own: without new source events it still gets a batch.
    // A first or rebuild compaction waits for inputs (above, or the next source event) instead.
@@ -322,6 +375,10 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
    return due==='daily'||due==='oversize'||due==='manual'?seedProfile():null
   }
   const end={...state.cursor},items:ProcessingRef[]=[],seen=new Set<string>();let chars=0
+  // A stretch of items this provider may not process (other providers' sources, other people's messages) must not cost
+  // one claim per page: keep reading until a batch has content, the queue ends, or a bounded number of pages is spent.
+  for(let page=0;page<25&&events.length;page++){
+  let full=false
   for(const event of events){
    const seq=Number(event.seq),current=source(db,prefix,consumer,String(event.evidence_id),recipe,participants)
    if(!current){end.seq=seq;end.offset=0;continue}
@@ -334,9 +391,12 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
     }
     start=stop
    }
-   if(start===0&&text.length>0&&(items.length>=8||chars+Math.min(4000,text.length)>16000))break
+   if(start===0&&text.length>0&&(items.length>=8||chars+Math.min(4000,text.length)>16000)){full=true;break}
    end.seq=seq;end.offset=start===text.length?0:start
-   if(start<text.length)break
+   if(start<text.length){full=true;break}
+  }
+  if(items.length||full)break
+  events=db.prepare('SELECT seq,evidence_id FROM processing_events WHERE prefix=? AND seq>=? ORDER BY seq LIMIT 200').all(prefix,end.seq+Number(end.offset===0))
   }
   if(!items.length){state.cursor=end;saveState(db,prefix,provider,state);return null}
   const batch:ProcessingBatch={correction_version:correctionVersion(),id:randomUUID(),prefix,provider,items,end,status:'claimed',task_id:null,run_id:null,created_at:new Date().toISOString(),result_hash:null}
