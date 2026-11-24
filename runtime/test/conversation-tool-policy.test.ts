@@ -15,8 +15,8 @@ test('Chat keeps read-only retrieval and the user own memory tools', () => {
   assert.equal(chatToolAllowed('mcp__nova_knowledge__recall', binding('delegate', 'knowledge', 'recall'), readonly), true)
 })
 
-test('Chat rejects work-creating and scheduling tools even if a stale provider asks for them', () => {
-  for (const name of ['dispatch', 'cancel', 'task', 'schedule', 'confirm', 'publish_plan', 'finish_build']) {
+test('Chat rejects work-creating tools even if a stale provider asks for them', () => {
+  for (const name of ['dispatch', 'cancel', 'task', 'confirm', 'publish_plan', 'finish_build']) {
     assert.equal(CHAT_DENIED_TOOLS.has(name), true, name)
     assert.equal(chatToolAllowed(name, binding('host'), readonly), false, name)
   }
@@ -26,4 +26,9 @@ test('Chat rejects work-creating and scheduling tools even if a stale provider a
 
 test('enter_plan_mode is not a Chat tool anymore', () => {
   assert.equal(chatToolAllowed('enter_plan_mode', binding('host'), readonly), false)
+})
+
+test('scheduling is a Chat tool: its rules are judged on creation and its runs only read', () => {
+  assert.equal(CHAT_DENIED_TOOLS.has('schedule'), false)
+  assert.equal(chatToolAllowed('schedule', binding('host'), readonly), true)
 })
