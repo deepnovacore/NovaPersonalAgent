@@ -240,4 +240,21 @@ void main() {
     expect((palette['kind'] as Map).keys.toSet(), timelineCardKinds);
     expect((palette['tone'] as Map).keys.toSet(), timelineFactTones);
   });
+
+  test('profile entry ids follow the vectors shared with the runtime', () {
+    final vectors =
+        _read(File('${_root.path}/profile-entry-ids.json'))
+            as Map<String, dynamic>;
+    final prefixes = vectors['prefixes'] as Map;
+    final cases = (vectors['cases'] as List).cast<Map>();
+    expect(cases.length, greaterThanOrEqualTo(6));
+    for (final item in cases) {
+      final names = (item['names'] as List).cast<String>();
+      expect(
+        profileEntryIds(prefixes[item['kind']] as String, names),
+        item['ids'],
+        reason: item['name'] as String,
+      );
+    }
+  });
 }

@@ -1,5 +1,4 @@
-import {createHash} from 'node:crypto'
-import {profileAddedAt} from './display-contract.js'
+import {profileAddedAt,profileEntryBaseId} from './display-contract.js'
 
 /**
  * The profile is append-only between compactions. Every work item, interest and keyword is an entry with a persistent `id`
@@ -35,7 +34,8 @@ function entryKeys(kind:ProfileKind,entry:{title?:string;label?:string;text?:str
  if(kind!=='keywords'){const body=normalizedEntryText(kind==='work'?entry.text??'':entry.detail||entry.text||'');if(body)keys.push(kind+':body:'+body)}
  return keys.filter(Boolean)
 }
-const baseId=(kind:ProfileKind,name:string)=>PREFIX[kind]+'_'+createHash('sha256').update(name.normalize('NFKC').replace(/\s+/gu,' ').trim().toLowerCase()).digest('hex').slice(0,12)
+/** The same derivation as display-contract `profileEntryIds`, shared with the Dart client. */
+const baseId=(kind:ProfileKind,name:string)=>profileEntryBaseId(PREFIX[kind],name)
 
 /**
  * Gives every entry without an id a persistent one, and re-assigns a stored id that an earlier entry already holds.

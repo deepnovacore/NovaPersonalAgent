@@ -9,32 +9,33 @@ const _kinds = {
 };
 const _roles = {'occurred', 'started', 'deadline', 'scheduled'};
 final _datePattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-final _calendarPattern = RegExp(
-  r'(?<!\d)(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})(?:日)?(?!\d)',
+// The patterns and rules mirror runtime timeline-time.ts `quoteDates`; the
+// cases live in tests/fixtures/personal-agent/v1/contract/dates.json.
+final _absolutePattern = RegExp(
+  r'(?<![\d.vV])(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})日?(?!\d|\.\d)',
 );
-final _relativeDatePattern = RegExp(r'(?<!大)(?:大前天|大后天|前天|昨天|今天|今日|明天|后天)');
-// 周X/星期X/礼拜X with an optional week qualifier; 上周X is never resolved.
-final _weekdayPattern = RegExp(r'(上个?|下个?|本|这个?)?(?:周|星期|礼拜)([一二三四五六日天])');
-final _dayOfMonthPattern = RegExp(r'(?<![\d月/\-.．])(\d{1,2})[号日](?!\d)');
-final _englishRelativePattern = RegExp(
-  r'\b(today|tomorrow|yesterday)\b',
+final _cnRelativePattern = RegExp(r'大前天|大后天|前天|昨天|昨日|今天|今日|明天|明日|后天');
+final _cnWeekPattern = RegExp(r'(本|这个?|下个?|上个?)?(?:周|星期|礼拜)([一二三四五六日天])');
+final _enRelativePattern = RegExp(
+  r'\b(yesterday|today|tomorrow)\b',
   caseSensitive: false,
 );
-final _englishWeekdayPattern = RegExp(
-  r'\b(?:(next|this|last)\s+)?(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b',
+final _enWeekPattern = RegExp(
+  r'\b(?:(next|this|last)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b',
   caseSensitive: false,
 );
-final _numericDate = RegExp(r'\d{1,4}[-/年月]\d{1,2}');
+final _dayOfMonthPattern = RegExp(r'(?<![\d月/\-.年])(\d{1,2})\s*[号日](?!\d)');
 
 /// Whether the quote holds any date expression. A quote without one cannot
 /// prove an occurrence on the message's own day: metadata grounds a report.
-bool _hasDateExpression(String quote) =>
-    _numericDate.hasMatch(quote) ||
-    _relativeDatePattern.hasMatch(quote) ||
-    _weekdayPattern.hasMatch(quote) ||
-    _dayOfMonthPattern.hasMatch(quote) ||
-    _englishRelativePattern.hasMatch(quote) ||
-    _englishWeekdayPattern.hasMatch(quote);
+bool _hasDateExpression(String quote) => [
+  _absolutePattern,
+  _cnRelativePattern,
+  _enRelativePattern,
+  _cnWeekPattern,
+  _enWeekPattern,
+  _dayOfMonthPattern,
+].any((pattern) => pattern.hasMatch(quote));
 
 bool _validDate(Object? value) {
   if (value is! String || !_datePattern.hasMatch(value)) return false;
@@ -52,41 +53,68 @@ String? _calendarDay(int year, int month, int day) {
       : null;
 }
 
+/// Half a year: a year-less month-day within this many days of the message
+/// day in the previous or next year may name that year.
+const _yearlessReachDays = 183;
+
 const _weekdays = '一二三四五六日';
-const _englishWeekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const _englishWeekdays = {
+  'monday': 0,
+  'mon': 0,
+  'tuesday': 1,
+  'tues': 1,
+  'tue': 1,
+  'wednesday': 2,
+  'wed': 2,
+  'thursday': 3,
+  'thurs': 3,
+  'thur': 3,
+  'thu': 3,
+  'friday': 4,
+  'fri': 4,
+  'saturday': 5,
+  'sat': 5,
+  'sunday': 6,
+  'sun': 6,
+};
 
 /// Every calendar day the exact quote can mean, resolved against the
 /// message's own local day [reported] (YYYY-MM-DD, already in the device
-/// timezone). Weeks start on Monday:
-/// - 本周X/这周X/这个星期X/this X: that day of the message's week;
-/// - 下周X/下个礼拜X/next X: that day of the following calendar week
-///   (runtime understanding-products `evidenceDate`);
-/// - bare 周X/星期X/礼拜X/weekday: the message's week, and also the next
-///   week when that day is already past; 上周X/last X resolve nothing;
-/// - N号/N日: that day of the message's month, and also of the next month
-///   once passed (or when the month has no such day);
-/// - M月D日 without a year: the message's year, and also the next year when
-///   that day lies more than half a year back.
-/// `M.D` is never a date, so version numbers such as v1.2 or 10.15.2 resolve
-/// nothing.
+/// timezone); null for a source without a message day (files, memories).
+/// The rules are those of the shared dates fixture: weeks start on Monday;
+/// 本周X/这周X/this X stay in the message's week; 下周X/next X is the
+/// following week and 上周X/last X the previous one; a bare 周X/weekday is the
+/// message's week, and also the next week once that day has passed; N号/N日
+/// is day N of the message's month and of the months either side; a
+/// year-less month-day is the message year, and also the previous or next
+/// year when that day lies within 183 days of the message day. `M.D` is never
+/// a date, so version numbers such as v1.2 or 10.15.2 resolve nothing.
 Set<String> supportedTimelineDates(String quote, String? reported) {
   final dates = <String>{};
+  void add(String? value) {
+    if (value != null) dates.add(value);
+  }
+
   final base = reported != null && _validDate(reported)
       ? DateTime.parse('${reported}T00:00:00Z')
       : null;
-  for (final match in _calendarPattern.allMatches(quote)) {
-    final explicit = match[1];
-    final year = explicit != null ? int.parse(explicit) : base?.year;
-    if (year == null) continue;
+  for (final match in _absolutePattern.allMatches(quote)) {
     final month = int.parse(match[2]!), day = int.parse(match[3]!);
-    final date = _calendarDay(year, month, day);
-    if (date == null) continue;
-    dates.add(date);
-    if (explicit == null &&
-        base != null &&
-        base.difference(DateTime.parse('${date}T00:00:00Z')).inDays > 183) {
-      final next = _calendarDay(year + 1, month, day);
-      if (next != null) dates.add(next);
+    if (match[1] != null) {
+      add(_calendarDay(int.parse(match[1]!), month, day));
+      continue;
+    }
+    if (base == null) continue;
+    add(_calendarDay(base.year, month, day));
+    for (final year in [base.year - 1, base.year + 1]) {
+      final other = _calendarDay(year, month, day);
+      if (other != null &&
+          DateTime.parse(
+                '${other}T00:00:00Z',
+              ).difference(base).inDays.abs() <=
+              _yearlessReachDays) {
+        add(other);
+      }
     }
   }
   if (base == null) return dates;
@@ -95,36 +123,38 @@ Set<String> supportedTimelineDates(String quote, String? reported) {
     '大前天': -3,
     '前天': -2,
     '昨天': -1,
+    '昨日': -1,
     '今天': 0,
     '今日': 0,
     '明天': 1,
+    '明日': 1,
     '后天': 2,
     '大后天': 3,
   };
-  for (final match in _relativeDatePattern.allMatches(quote)) {
-    dates.add(shift(offsets[match[0]]!));
+  for (final match in _cnRelativePattern.allMatches(quote)) {
+    add(shift(offsets[match[0]]!));
   }
   const english = {'yesterday': -1, 'today': 0, 'tomorrow': 1};
-  for (final match in _englishRelativePattern.allMatches(quote)) {
-    dates.add(shift(english[match[1]!.toLowerCase()]!));
+  for (final match in _enRelativePattern.allMatches(quote)) {
+    add(shift(english[match[1]!.toLowerCase()]!));
   }
   // Offsets relative to the message day; Monday of its week is `monday`.
   final current = base.weekday - 1, monday = -current;
-  void weekday(int index, String qualifier) {
-    switch (qualifier) {
+  void weekday(int index, String scope) {
+    switch (scope) {
       case 'last':
-        return;
+        add(shift(monday - 7 + index));
       case 'this':
-        dates.add(shift(monday + index));
+        add(shift(monday + index));
       case 'next':
-        dates.add(shift(monday + 7 + index));
+        add(shift(monday + 7 + index));
       default:
-        dates.add(shift(monday + index));
-        if (index < current) dates.add(shift(monday + 7 + index));
+        add(shift(monday + index));
+        if (index < current) add(shift(monday + 7 + index));
     }
   }
 
-  for (final match in _weekdayPattern.allMatches(quote)) {
+  for (final match in _cnWeekPattern.allMatches(quote)) {
     final prefix = match[1] ?? '';
     weekday(
       _weekdays.indexOf(match[2] == '天' ? '日' : match[2]!),
@@ -133,25 +163,22 @@ Set<String> supportedTimelineDates(String quote, String? reported) {
           : prefix.startsWith('下')
           ? 'next'
           : prefix.isEmpty
-          ? ''
+          ? 'bare'
           : 'this',
     );
   }
-  for (final match in _englishWeekdayPattern.allMatches(quote)) {
+  for (final match in _enWeekPattern.allMatches(quote)) {
     weekday(
-      _englishWeekdays.indexOf(match[2]!.substring(0, 3).toLowerCase()),
-      match[1]?.toLowerCase() ?? '',
+      _englishWeekdays[match[2]!.toLowerCase()]!,
+      match[1]?.toLowerCase() ?? 'bare',
     );
   }
-  final nextYear = base.month == 12 ? base.year + 1 : base.year;
-  final nextMonth = base.month == 12 ? 1 : base.month + 1;
   for (final match in _dayOfMonthPattern.allMatches(quote)) {
     final day = int.parse(match[1]!);
-    final date = _calendarDay(base.year, base.month, day);
-    if (date != null) dates.add(date);
-    if (date == null || date.compareTo(reported!) < 0) {
-      final next = _calendarDay(nextYear, nextMonth, day);
-      if (next != null) dates.add(next);
+    if (day < 1 || day > 31) continue;
+    for (final offset in [-1, 0, 1]) {
+      final month = DateTime.utc(base.year, base.month + offset, 1);
+      add(_calendarDay(month.year, month.month, day));
     }
   }
   return dates;
@@ -330,14 +357,17 @@ Map<String, dynamic>? resolveTimelineTime(
   return {...time, ...effectiveTimelineAnchor(time)};
 }
 
-/// A card is outside the recent window only when its anchor, latest report,
-/// deadline and schedule all fall before it (desktop timeline-brief rule).
+/// A card is outside the recent window when it has at least one of anchor,
+/// latest report, deadline and schedule, and every one it has falls before
+/// [recentSince] (desktop timeline-brief `outsideWindow`). A card without any
+/// of these dates has nothing to age by and stays.
 bool timelineTimeOutsideWindow(Map<String, dynamic> time, String recentSince) {
-  final anchor = time['anchor_date'];
-  if (anchor is! String || anchor.compareTo(recentSince) >= 0) return false;
-  return ![
+  final dates = [
+    time['anchor_date'],
     time['last_reported_on'],
     time['due_on'],
     time['scheduled_on'],
-  ].any((day) => day is String && day.compareTo(recentSince) >= 0);
+  ].whereType<String>().where((day) => day.isNotEmpty).toList();
+  return dates.isNotEmpty &&
+      dates.every((day) => day.compareTo(recentSince) < 0);
 }

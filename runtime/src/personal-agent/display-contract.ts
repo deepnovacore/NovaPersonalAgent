@@ -93,13 +93,23 @@ export function legacyInterestParts(text:string):{label:string;detail:string}{
 export function interestDisplayText(item:{label:string;detail:string}):string{return item.detail?`${item.label}：${item.detail}`:item.label}
 
 /**
+ * The text an entry id is derived from. Deliberately not NFKC: the Dart client has no Unicode normalizer, so both ends
+ * implement exactly this fold — full-width ASCII (U+FF01–U+FF5E) to ASCII and the ideographic space to a space, then
+ * whitespace runs to one space, trim, lower-case. Vectors: tests/fixtures/personal-agent/v1/contract/profile-entry-ids.json.
+ */
+export function profileEntryKey(text:string):string{
+ return text.replace(/[！-～　]/gu,char=>char==='　'?' ':String.fromCharCode(char.charCodeAt(0)-0xfee0)).replace(/\s+/gu,' ').trim().toLowerCase()
+}
+/** `prefix_` plus the first 12 hex digits of sha256 over `profileEntryKey(name)`, without a repeat suffix. */
+export const profileEntryBaseId=(prefix:string,name:string)=>prefix+'_'+createHash('sha256').update(profileEntryKey(name)).digest('hex').slice(0,12)
+/**
  * A stable entry id derived from the entry's naming field (work title, interest label, keyword),
  * so rewording the body keeps the id. Stored ids, once the profile store keeps them, win.
  */
 export function profileEntryIds(prefix:string,keys:readonly string[]):string[]{
  const seen=new Map<string,number>()
  return keys.map(key=>{
-  const base=prefix+'_'+createHash('sha256').update(key.normalize('NFKC').replace(/\s+/gu,' ').trim().toLowerCase()).digest('hex').slice(0,12)
+  const base=profileEntryBaseId(prefix,key)
   const count=(seen.get(base)??0)+1;seen.set(base,count)
   return count===1?base:`${base}-${count}`
  })

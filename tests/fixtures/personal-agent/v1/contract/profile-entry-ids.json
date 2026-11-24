@@ -1,0 +1,122 @@
+{
+  "description": "Profile entry ids shared by the runtime (display-contract profileEntryIds / profile-entries) and the Dart client. id = prefix + \"_\" + first 12 hex of sha256(utf8(key(name))); within one list a repeated id gets \"-2\", \"-3\", ... in order.",
+  "key_rule": [
+    "Map U+FF01..U+FF5E to U+0021..U+007E (subtract 0xFEE0) and U+3000 to U+0020.",
+    "Replace every run of ECMAScript \\s whitespace with one U+0020.",
+    "Trim, then lower-case.",
+    "This is intentionally not NFKC: the Dart client ships no Unicode normalizer, so both ends implement exactly this fold."
+  ],
+  "prefixes": {
+    "work": "w",
+    "interests": "i",
+    "keywords": "k"
+  },
+  "cases": [
+    {
+      "name": "full-width and half-width ASCII are one entry",
+      "kind": "keywords",
+      "names": [
+        "Ｗｅｂ３",
+        "Web3",
+        "ｗｅｂ３"
+      ],
+      "ids": [
+        "k_a0636392b8ed",
+        "k_a0636392b8ed-2",
+        "k_a0636392b8ed-3"
+      ]
+    },
+    {
+      "name": "case does not matter",
+      "kind": "keywords",
+      "names": [
+        "B2B",
+        "b2b"
+      ],
+      "ids": [
+        "k_3345821e031f",
+        "k_3345821e031f-2"
+      ]
+    },
+    {
+      "name": "whitespace runs, tabs, newlines and the ideographic space collapse",
+      "kind": "work",
+      "names": [
+        "  季度  报告\t整理 ",
+        "季度 报告 整理",
+        "季度　报告\n整理"
+      ],
+      "ids": [
+        "w_675ea52f60bd",
+        "w_675ea52f60bd-2",
+        "w_675ea52f60bd-3"
+      ]
+    },
+    {
+      "name": "mixed Chinese and English",
+      "kind": "interests",
+      "names": [
+        "AI 产品设计",
+        "ai 产品设计",
+        "ＡＩ　产品设计"
+      ],
+      "ids": [
+        "i_58c831bb7f9d",
+        "i_58c831bb7f9d-2",
+        "i_58c831bb7f9d-3"
+      ]
+    },
+    {
+      "name": "different names differ",
+      "kind": "interests",
+      "names": [
+        "产品设计",
+        "产品 设计",
+        "产品设计！"
+      ],
+      "ids": [
+        "i_16ec441bc706",
+        "i_ee42b184019c",
+        "i_e69f93d49cf0"
+      ]
+    },
+    {
+      "name": "full-width punctuation folds to ASCII; CJK punctuation stays",
+      "kind": "work",
+      "names": [
+        "周报（草稿）",
+        "周报(草稿)",
+        "周报（草稿）：v2",
+        "周报（草稿）:v2"
+      ],
+      "ids": [
+        "w_8f5327e19c8a",
+        "w_8f5327e19c8a-2",
+        "w_da9e5c679cf2",
+        "w_da9e5c679cf2-2"
+      ]
+    },
+    {
+      "name": "single name",
+      "kind": "work",
+      "names": [
+        "示例项目协调"
+      ],
+      "ids": [
+        "w_bc15c164a277"
+      ]
+    },
+    {
+      "name": "empty after trimming",
+      "kind": "keywords",
+      "names": [
+        "   ",
+        ""
+      ],
+      "ids": [
+        "k_e3b0c44298fc",
+        "k_e3b0c44298fc-2"
+      ]
+    }
+  ]
+}

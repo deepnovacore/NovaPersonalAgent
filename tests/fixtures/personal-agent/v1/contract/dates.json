@@ -11,7 +11,7 @@
     "dates": "Sorted, de-duplicated YYYY-MM-DD dates the quote supports. Empty means the quote supports no date."
   },
   "rules": [
-    "Absolute: YYYY-MM-DD, YYYY/MM/DD, YYYY年M月D日, M月D日, M-D, M/D. A missing year is the message year (never the next year). Impossible calendar dates (2月30日, 2月29日 outside a leap year) support nothing. Not preceded by a digit, '.', 'v' or 'V', not followed by a digit or '.digit'.",
+    "Absolute: YYYY-MM-DD, YYYY/MM/DD, YYYY年M月D日, M月D日, M-D, M/D. A missing year is the message year; the same month-day in the previous or next year is also supported when that day lies within 183 days of the message day (so 1月3日 said on 12-30 may mean the coming January). Impossible calendar dates (2月30日, 2月29日 outside a leap year) support nothing. Not preceded by a digit, '.', 'v' or 'V', not followed by a digit or '.digit'.",
     "M.D (dot-separated month.day) is deliberately not supported, so version numbers such as v1.2 or 10.15.2 never read as dates.",
     "Chinese relative days from the message day: 大前天 -3, 前天 -2, 昨天/昨日 -1, 今天/今日 0, 明天/明日 +1, 后天 +2, 大后天 +3. The longest word wins, so 大后天 is +3 only.",
     "English relative days (whole words, any case): yesterday -1, today 0, tomorrow +1.",
@@ -45,7 +45,21 @@
     {"name": "29 February exists in a leap year", "quote": "2月29日交付", "observed_at": "2028-02-20T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2028-02-20", "dates": ["2028-02-29"]},
     {"name": "29 February does not exist outside a leap year", "quote": "2月29日交付", "observed_at": "2027-02-20T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2027-02-20", "dates": []},
     {"name": "30 February never exists", "quote": "2月30日交付", "observed_at": "2028-02-20T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2028-02-20", "dates": []},
-    {"name": "year-less month-day uses the message year even across new year", "quote": "1月3日评审", "observed_at": "2026-12-30T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-12-30", "dates": ["2026-01-03"]},
+    {"name": "year-less month-day near new year also reaches the next year", "quote": "1月3日评审", "observed_at": "2026-12-30T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-12-30", "dates": ["2026-01-03", "2027-01-03"]},
+    {"name": "year-less month-day just after new year also reaches the previous year", "quote": "12月28日已发", "observed_at": "2027-01-02T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2027-01-02", "dates": ["2026-12-28", "2027-12-28"]},
+    {"name": "year-less reach includes 183 days", "quote": "6月2日上线", "observed_at": "2026-12-01T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-12-01", "dates": ["2026-06-02", "2027-06-02"]},
+    {"name": "year-less reach stops after 183 days", "quote": "6月3日上线", "observed_at": "2026-12-01T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-12-01", "dates": ["2026-06-03"]},
+    {"name": "year-less 29 February reaches the next leap year only when near", "quote": "2月29日交付", "observed_at": "2027-12-20T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2027-12-20", "dates": ["2028-02-29"]},
+    {"name": "zhe-ge xingqi prefix", "quote": "这个星期六补班", "observed_at": "2026-11-25T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-25", "dates": ["2026-11-28"]},
+    {"name": "xia-ge libai prefix", "quote": "下个礼拜二", "observed_at": "2026-11-25T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-25", "dates": ["2026-12-01"]},
+    {"name": "xia xingqi prefix", "quote": "下星期三开会", "observed_at": "2026-11-25T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-25", "dates": ["2026-12-02"]},
+    {"name": "Sunday message: bare Monday is this week or next", "quote": "周一复盘", "observed_at": "2026-11-29T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-29", "dates": ["2026-11-23", "2026-11-30"]},
+    {"name": "bare weekday crosses the year", "quote": "周五放假", "observed_at": "2026-12-30T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-12-30", "dates": ["2027-01-01"]},
+    {"name": "zuo-ri and ming-ri", "quote": "昨日定稿，明日交付", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-22", "2026-11-24"]},
+    {"name": "N hao with a space", "quote": "3 号开会", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-10-03", "2026-11-03", "2026-12-03"]},
+    {"name": "English bare weekday abbreviation already past", "quote": "Mon sync", "observed_at": "2026-11-25T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-25", "dates": ["2026-11-23", "2026-11-30"]},
+    {"name": "English last weekday", "quote": "shipped last Friday", "observed_at": "2026-11-25T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-25", "dates": ["2026-11-20"]},
+    {"name": "English weekday prefix inside a longer word is not a date", "quote": "Monitor the job", "observed_at": "2026-11-25T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-25", "dates": []},
     {"name": "full date and relative word in one quote", "quote": "10月12日完成验收，明天交付", "observed_at": "2026-10-13T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-10-13", "dates": ["2026-10-12", "2026-10-14"]},
     {"name": "slash month-day", "quote": "11/30 之前回复", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "mail", "message_date": "2026-11-23", "dates": ["2026-11-30"]},
     {"name": "N hao spans the neighbouring months", "quote": "25号发版", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-10-25", "2026-11-25", "2026-12-25"]},
@@ -64,5 +78,14 @@
     {"name": "documents have no message day for relative words", "quote": "明天交付，周五评审", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "file", "message_date": null, "dates": []},
     {"name": "documents have no message year for year-less dates", "quote": "11月2日发布", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "file", "message_date": null, "dates": []},
     {"name": "no date expression", "quote": "明确交互以提问为入口", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
+  ],
+  "pending_description": "Known misreadings in both clients, recorded with the intended result. Tests skip this group; a fix moves a case into `cases`. Cases with `claim` are about the date claim, not the quote: the card must stay and only that claim be dropped.",
+  "pending_cases": [
+    {"name": "xia-xia-zhou is two weeks ahead, not next week", "quote": "下下周一上线", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-12-07"]},
+    {"name": "a weekday range is not a single-day anchor", "quote": "周一至周五值班", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a next-week weekday range is not a single-day anchor, and its bare end is not this week", "quote": "下周一至周五集中测试", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a ticket ordinal is not a day of month", "quote": "工单第12号已关闭", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a metro line name is not a day of month", "quote": "坐3号线过去", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a nonexistent claimed date drops only that claim", "quote": "月底前交付", "observed_at": "2026-02-20T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-02-20", "dates": [], "claim": {"role": "deadline", "date": "2026-02-30"}, "expect": "card kept with an ongoing/reported anchor; the claim is dropped and counted, the reply is not rejected"}
   ]
 }

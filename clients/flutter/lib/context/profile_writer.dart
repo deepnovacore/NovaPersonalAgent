@@ -942,6 +942,21 @@ class ProfileWriter {
               dropped.add((reason: 'background', entry: entry));
               continue;
             }
+            // A date claim citing an input that does not exist is an invented
+            // reference: the card goes (desktop resolveTimelineTimeDetailed).
+            // A claim citing a real input that fails verification only loses
+            // that claim.
+            if (temporal is Map &&
+                temporal['dates'] is List &&
+                (temporal['dates'] as List).any(
+                  (claim) =>
+                      claim is Map &&
+                      claim['ref'] is String &&
+                      !allowed.containsKey(claim['ref']),
+                )) {
+              dropped.add((reason: 'unknown_reference', entry: entry));
+              continue;
+            }
             final cited = [
               for (final ref in refs)
                 {

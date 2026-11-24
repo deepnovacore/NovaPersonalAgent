@@ -308,8 +308,18 @@ void main() {
         isFalse,
       );
     }
+    // Desktop parity: without an anchor the old report still ages the card
+    // out; only a card with no dates at all stays.
     expect(
       timelineTimeOutsideWindow({...time, 'anchor_date': null}, '2026-10-16'),
+      isTrue,
+    );
+    expect(
+      timelineTimeOutsideWindow({
+        ...time,
+        'anchor_date': null,
+        'last_reported_on': null,
+      }, '2026-10-16'),
       isFalse,
     );
   });

@@ -4,6 +4,7 @@ import {readdirSync,readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {displayContractJsonSchemas,legacyInterestParts,profileContract,profileEntryIds,TIMELINE_CARD_KINDS,TIMELINE_FACT_TONES,timelineCardContract,timelineFeedContract} from '../src/personal-agent/display-contract.js'
 import {profileDraftSchema} from '../src/personal-agent/profile-warmup.js'
+import {assignProfileIds} from '../src/personal-agent/profile-entries.js'
 import {timelineReplySchema} from '../src/personal-agent/timeline-brief.js'
 
 const root=resolve(import.meta.dirname,'../../../tests/fixtures/personal-agent/v1/contract')
@@ -46,6 +47,17 @@ test('profile entry ids are stable, keyed on the naming field and unique within 
  const [a,b,c]=profileEntryIds('i',['Planning',' planning ','Notes'])
  assert.match(a!,/^i_[0-9a-f]{12}$/u);assert.equal(b,a+'-2');assert.notEqual(c,a)
  assert.deepEqual(profileEntryIds('i',['Planning']),[a])
+})
+test('profile entry ids follow the vectors shared with the Dart client',()=>{
+ const vectors=read('profile-entry-ids.json') as {prefixes:Record<string,string>;cases:{name:string;kind:'work'|'interests'|'keywords';names:string[];ids:string[]}[]}
+ assert.ok(vectors.cases.length>=6)
+ for(const item of vectors.cases){
+  assert.deepEqual(profileEntryIds(vectors.prefixes[item.kind]!,item.names),item.ids,item.name)
+  // Stored profiles assign ids through profile-entries with the same derivation.
+  const field=item.kind==='work'?'title':item.kind==='interests'?'label':'text'
+  const draft=assignProfileIds({work:[],interests:[],keywords:[],[item.kind]:item.names.map(name=>({[field]:name,text:name,detail:'',refs:[]}))} as never) as unknown as Record<string,{id:string}[]>
+  assert.deepEqual(draft[item.kind]!.map(entry=>entry.id),item.ids,item.name)
+ }
 })
 test('timeline replies accept the optional question and closing without requiring them',()=>{
  const card={kind:'insight',status_label:'',category:'Sample',title:'T',why_now:'W',facts:[{text:'F',quote:'q',ref:'e0'}],uncertainty:'',actions:[],refs:['e0']}

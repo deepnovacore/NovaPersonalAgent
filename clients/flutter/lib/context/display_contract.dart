@@ -260,9 +260,11 @@ List<String> profileInterestTexts(Map snapshot) {
   ];
 }
 
-/// Compatibility folding for full-width ASCII and the ideographic space,
-/// standing in for NFKC (no Unicode normalizer ships with the app), then
-/// whitespace collapsing, trimming and lower-casing.
+/// The shared entry-id key (runtime display-contract `profileEntryKey`):
+/// full-width ASCII and the ideographic space folded to ASCII, whitespace
+/// runs collapsed, trimmed and lower-cased. Both ends use exactly this fold,
+/// not NFKC (no Unicode normalizer ships with the app); vectors live in
+/// tests/fixtures/personal-agent/v1/contract/profile-entry-ids.json.
 String profileEntryKey(String text) => String.fromCharCodes(
   text.runes.map(
     (c) => c >= 0xff01 && c <= 0xff5e
@@ -353,10 +355,14 @@ const _timeDates = [
 
 Map<String, dynamic> _time(Object? value) {
   final time = _map(value, 'time');
-  bool date(Object? day) =>
-      day is String &&
-      RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(day) &&
-      DateTime.tryParse(day) != null;
+  // A real calendar day: DateTime.tryParse would roll 2026-02-30 over.
+  bool date(Object? day) {
+    if (day is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(day)) {
+      return false;
+    }
+    final parsed = DateTime.tryParse('${day}T00:00:00Z');
+    return parsed != null && parsed.toIso8601String().substring(0, 10) == day;
+  }
   if (!const {
         'event',
         'ongoing',

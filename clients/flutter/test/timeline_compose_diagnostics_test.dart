@@ -308,4 +308,48 @@ void main() {
       expect(diagnostics, isNot(contains(source)));
     });
   }
+  // Desktop parity: an invented date reference drops the card, while a real
+  // reference whose date cannot be verified only loses that claim.
+  test('a date claim citing an unknown input drops only that card', () {
+    final value = output();
+    value['timeline'][0]['brief']['temporal'] = {
+      'kind': 'deadline',
+      'dates': [
+        {
+          'role': 'deadline',
+          'date': '2026-11-30',
+          'ref': 'not-an-input',
+          'quote': '本人完成接口验收',
+        },
+      ],
+    };
+    final drops = <String>[];
+    final encoded = ProfileWriter.encodeEntries(
+      value,
+      records(),
+      requireBrief: true,
+      onTimelineDrop: (reason, _) => drops.add(reason),
+    );
+    expect(jsonDecode(encoded), isEmpty);
+    expect(drops, ['unknown_reference']);
+  });
+  test('an unverifiable date claim on a real input keeps the card', () {
+    final value = output();
+    value['timeline'][0]['brief']['temporal'] = {
+      'kind': 'deadline',
+      'dates': [
+        {
+          'role': 'deadline',
+          'date': '2026-11-30',
+          'ref': 'e0',
+          'quote': '本人完成接口验收',
+        },
+      ],
+    };
+    final entries = jsonDecode(
+      ProfileWriter.encodeEntries(value, records(), requireBrief: true),
+    );
+    expect(entries, hasLength(1));
+    expect(entries[0]['brief']['temporal'], {'kind': 'ongoing', 'dates': []});
+  });
 }

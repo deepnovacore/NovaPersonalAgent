@@ -28,6 +28,8 @@ const EN_RELATIVE=/\b(yesterday|today|tomorrow)\b/giu
 const EN_OFFSET:Record<string,number>={yesterday:-1,today:0,tomorrow:1}
 const EN_WEEK=/\b(?:(next|this|last)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/giu
 const EN_DAY:Record<string,number>={monday:0,mon:0,tuesday:1,tues:1,tue:1,wednesday:2,wed:2,thursday:3,thurs:3,thur:3,thu:3,friday:4,fri:4,saturday:5,sat:5,sunday:6,sun:6}
+/** Half a year: how far from the message day a year-less month-day may reach into the previous or next year. */
+const YEARLESS_REACH_DAYS=183
 const DAY_OF_MONTH=/(?<![\d月/\-.年])(\d{1,2})\s*[号日](?!\d)/gu
 /** Days a weekday can mean: this, next or last week; a bare weekday also means next week once this week's day has passed. */
 function weekday(reported:string,index:number,scope:'this'|'next'|'last'|'bare'):string[]{
@@ -44,7 +46,14 @@ function weekday(reported:string,index:number,scope:'this'|'next'|'last'|'bare')
 export function quoteDates(quote:string,input:Pick<TimeInput,'kind'|'observed_at'>,timezone:string):string[]{
  const reported=messageDate(input,timezone),dates=new Set<string>()
  const add=(value:string)=>{if(validDate(value))dates.add(value)}
- for(const match of quote.matchAll(ABSOLUTE)){const year=match[1]??reported?.slice(0,4);if(year)add(`${year}-${pad(match[2]!)}-${pad(match[3]!)}`)}
+ for(const match of quote.matchAll(ABSOLUTE)){
+  const day=`${pad(match[2]!)}-${pad(match[3]!)}`
+  if(match[1]){add(`${match[1]}-${day}`);continue}
+  if(!reported)continue
+  const year=Number(reported.slice(0,4));add(`${year}-${day}`)
+  // A year-less month-day may name the neighbouring year when that day lies within half a year of the message day.
+  for(const other of [year-1,year+1]){const value=`${other}-${day}`;if(validDate(value)&&Math.abs(Date.parse(value)-Date.parse(reported))<=YEARLESS_REACH_DAYS*86400000)add(value)}
+ }
  if(reported){
   for(const match of quote.matchAll(CN_RELATIVE))add(shift(reported,CN_OFFSET[match[0]]!))
   for(const match of quote.matchAll(EN_RELATIVE))add(shift(reported,EN_OFFSET[match[1]!.toLowerCase()]!))
