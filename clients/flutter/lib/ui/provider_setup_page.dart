@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../agent_core/model_catalog.dart';
@@ -450,7 +451,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   for (final p in _saved)
                     NovaTile(
                       key: ValueKey('provider.saved.${p.id}'),
-                      leading: const NovaIconTile(CupertinoIcons.cloud),
+                      leading: const NovaIconTile(LucideIcons.cloud),
                       title: p.labelFor(widget.language),
                       subtitle: Text(
                         _shortUrl(p.endpoint) +
@@ -464,7 +465,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   if (!_formOpen)
                     NovaTile(
                       key: const ValueKey('provider.add'),
-                      leading: const NovaIconTile(CupertinoIcons.add),
+                      leading: const NovaIconTile(LucideIcons.plus),
                       title: copy.addProvider,
                       onTap: () => setState(() => _formOpen = true),
                     ),
@@ -478,7 +479,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   children: [
                     NovaTile(
                       key: const ValueKey('provider.chatgpt'),
-                      leading: const NovaIconTile(CupertinoIcons.person_fill),
+                      leading: const NovaIconTile(LucideIcons.userRound),
                       title: 'ChatGPT',
                       subtitle: Text(copy.chatGptRowSubtitle),
                       trailing: const CupertinoListTileChevron(),
@@ -705,7 +706,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     padding: const EdgeInsets.fromLTRB(32, 6, 20, 8),
     child: Text(
       text,
-      style: const TextStyle(
+      style: TextStyle(
         color: Nova.secondary,
         fontSize: 13,
         fontWeight: FontWeight.w500,
@@ -716,14 +717,18 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   Widget _text(
     String text, {
     Key? key,
-    Color color = Nova.secondary,
+    Color? color,
     EdgeInsets pad = const EdgeInsets.fromLTRB(20, 2, 20, 8),
   }) => Padding(
     key: key,
     padding: pad,
     child: Text(
       text,
-      style: TextStyle(color: color, fontSize: 13, height: 1.45),
+      style: TextStyle(
+        color: color ?? Nova.secondary,
+        fontSize: 13,
+        height: 1.45,
+      ),
     ),
   );
 
@@ -1114,10 +1119,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
           TextButton(
             key: const ValueKey('provider.delete.confirm'),
             onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              copy.deleteConfirm,
-              style: const TextStyle(color: Nova.red),
-            ),
+            child: Text(copy.deleteConfirm, style: TextStyle(color: Nova.red)),
           ),
         ],
       ),
@@ -1222,7 +1224,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 onPressed: listing == null ? null : _load,
                 child: Text(
                   copy.refresh,
-                  style: const TextStyle(fontSize: 13, color: Nova.mint),
+                  style: TextStyle(fontSize: 13, color: Nova.accent),
                 ),
               ),
               children: [
@@ -1263,7 +1265,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 child: Text(
                   copy.truncatedNote(listing.models.length),
                   key: const ValueKey('provider.truncated'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
                 ),
               ),
             if (options.isNotEmpty)
@@ -1271,7 +1273,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: Text(
                   copy.modelsNote,
-                  style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
                 ),
               ),
             if (unlisted)
@@ -1280,7 +1282,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 child: Text(
                   copy.noListNote,
                   key: const ValueKey('provider.noListNote'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
                 ),
               ),
             if (_busy) const LinearProgressIndicator(),
@@ -1290,7 +1292,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 NovaTile(
                   key: const ValueKey('provider.delete'),
                   leading: NovaIconTile(
-                    CupertinoIcons.delete,
+                    LucideIcons.trash2,
                     color: _isCurrent ? Nova.tertiary : Nova.red,
                   ),
                   title: copy.delete,
@@ -1332,7 +1334,7 @@ class _KeyToggle extends StatelessWidget {
   );
 }
 
-const _modelIdStyle = TextStyle(
+TextStyle get _modelIdStyle => TextStyle(
   fontFamily: 'monospace',
   fontSize: 15,
   fontWeight: FontWeight.w500,

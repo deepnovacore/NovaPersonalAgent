@@ -159,7 +159,7 @@ void main() {
       );
       expect(fixture.host.store.conversations, hasLength(2));
       await tab(tester, 'Me');
-      for (final label in ['Profile', 'Goals']) {
+      for (final label in ['What Nova knows about you', 'Goals']) {
         expect(find.text(label), findsOneWidget);
       }
       expect(find.byTooltip('Settings'), findsOneWidget);

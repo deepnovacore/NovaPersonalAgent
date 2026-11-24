@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../connectors/feishu/browser.dart';
 import '../connectors/feishu/host.dart';
@@ -215,7 +216,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
       MaterialPageRoute(
         builder: (routeContext) => StatefulBuilder(
           builder: (context, refresh) => Scaffold(
-            backgroundColor: Nova.ink,
+            backgroundColor: Nova.page,
             appBar: AppBar(
               title: Text(t('近况与个人信息', 'Updates and personal info')),
             ),
@@ -259,7 +260,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                           )[category.key] ??
                           t('未填写', 'Not provided'),
                     ),
-                    trailing: const Icon(CupertinoIcons.pencil),
+                    trailing: const Icon(LucideIcons.pencil),
                     onTap: editing || busy || provider == null
                         ? null
                         : () async {
@@ -659,7 +660,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
         Expanded(
           child: Text(
             label,
-            style: const TextStyle(color: Nova.secondary, height: 1.5),
+            style: TextStyle(color: Nova.secondary, height: 1.5),
           ),
         ),
       ],
@@ -675,7 +676,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     return Scaffold(
       // Opaque background: the page is pushed over the translucent shell, and a
       // transparent Scaffold leaves the previous tab visible mid-transition.
-      backgroundColor: Nova.ink,
+      backgroundColor: Nova.page,
       appBar: AppBar(title: Text(t('飞书', 'Feishu'))),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -693,7 +694,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               header: t('连接应用', 'CONNECT AN APP'),
               children: [
                 NovaTile(
-                  leading: const NovaIconTile(CupertinoIcons.add),
+                  leading: const NovaIconTile(LucideIcons.plus),
                   title: t('通过飞书网页绑定', 'Connect in Feishu'),
                   subtitle: Text(
                     t(
@@ -705,7 +706,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   onTap: busy || session != null ? null : () => _run(_register),
                 ),
                 NovaTile(
-                  leading: const NovaIconTile(CupertinoIcons.link),
+                  leading: const NovaIconTile(LucideIcons.link),
                   title: t('手动绑定已有应用', 'Connect an existing app manually'),
                   subtitle: Text(
                     t(
@@ -729,10 +730,12 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   '在飞书开放平台的应用详情中，找到「凭证与基础信息」。',
                   'Find these under Credentials & Basic Info in the Feishu Open Platform app details.',
                 ),
-                style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
+                dropdownColor: Nova.inset,
                 initialValue: brand,
                 decoration: InputDecoration(labelText: t('应用品牌', 'App brand')),
                 items: const [
@@ -778,7 +781,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
             ],
           ] else ...[
             _card(
-              icon: CupertinoIcons.link,
+              icon: LucideIcons.link,
               title: host.auth.authorized
                   ? t('已连接飞书', 'Connected to Feishu')
                   : t('应用已绑定', 'App connected'),
@@ -821,7 +824,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
           ],
           if (session != null)
             _card(
-              icon: CupertinoIcons.clock,
+              icon: LucideIcons.clock,
               title: registering
                   ? t('等待应用绑定', 'Waiting for app connection')
                   : t('等待飞书授权', 'Waiting for authorization'),
@@ -850,7 +853,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
             ),
           if (host.ready) ...[
             _card(
-              icon: Icons.sync_rounded,
+              icon: LucideIcons.history,
               title: t('聊天记录', 'Chat history'),
               children: [
                 Text(
@@ -884,8 +887,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                         : () => _run(_readScope),
                     icon: Icon(
                       host.collection.running
-                          ? CupertinoIcons.pause_fill
-                          : CupertinoIcons.arrow_2_circlepath,
+                          ? LucideIcons.pause
+                          : LucideIcons.refreshCw,
                     ),
                     label: Text(
                       host.collection.running
@@ -898,7 +901,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
             ),
             if (host.sources.sources.isNotEmpty) ...[
               _card(
-                icon: Icons.auto_awesome_outlined,
+                icon: LucideIcons.sparkles,
                 title: t('近况与个人信息', 'Updates and personal info'),
                 subtitle: t(
                   '根据已同步的聊天生成，可查看原文。',
@@ -1012,10 +1015,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                         '先查看已整理的内容，剩余记录稍后继续。',
                         'See verified results now; process the remaining messages later.',
                       ),
-                      style: const TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: Nova.secondary, fontSize: 12),
                     ),
                   ],
                   if (!widget.publication.canPublish)
@@ -1035,8 +1035,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                     borderRadius: BorderRadius.circular(12),
                     clipBehavior: Clip.antiAlias,
                     child: ExpansionTile(
-                      leading: const Icon(
-                        CupertinoIcons.lock_shield,
+                      leading: Icon(
+                        LucideIcons.shieldCheck,
                         color: Nova.secondary,
                       ),
                       title: Text(t('模型与隐私', 'Model and privacy')),
@@ -1101,10 +1101,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   borderRadius: BorderRadius.circular(12),
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
-                    leading: const Icon(
-                      CupertinoIcons.info_circle,
-                      color: Nova.secondary,
-                    ),
+                    leading: Icon(LucideIcons.info, color: Nova.secondary),
                     tilePadding: const EdgeInsets.symmetric(horizontal: 16),
                     title: Text(t('同步详情', 'Sync details')),
                     childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -1131,8 +1128,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   borderRadius: BorderRadius.circular(12),
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
-                    leading: const Icon(
-                      CupertinoIcons.line_horizontal_3_decrease,
+                    leading: Icon(
+                      LucideIcons.listFilter,
                       color: Nova.secondary,
                     ),
                     title: Text(t('同步范围', 'Sync scope')),
@@ -1178,7 +1175,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                                     host.sources.sources.contains(
                                       chat['chat_id'],
                                     )
-                                    ? const Icon(CupertinoIcons.checkmark)
+                                    ? const Icon(LucideIcons.check)
                                     : null,
                                 onTap: busy
                                     ? null
@@ -1282,10 +1279,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   borderRadius: BorderRadius.circular(12),
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
-                    leading: const Icon(
-                      CupertinoIcons.gear,
-                      color: Nova.secondary,
-                    ),
+                    leading: Icon(LucideIcons.settings2, color: Nova.secondary),
                     title: Text(t('连接管理', 'Connection settings')),
                     children: [
                       if (!host.auth.revocationPending)

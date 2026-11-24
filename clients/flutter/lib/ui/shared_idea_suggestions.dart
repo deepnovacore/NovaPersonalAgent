@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../generic/shared_ideas.dart';
 import 'components.dart';
@@ -64,7 +64,7 @@ class _SharedIdeaSuggestionsState extends State<SharedIdeaSuggestions> {
             NovaTile(
               key: ValueKey('shared-idea:${topic.id}'),
               title: topic.text,
-              trailing: const Icon(CupertinoIcons.arrow_up_right, size: 16),
+              trailing: const Icon(LucideIcons.arrowUpRight, size: 16),
               onTap: () => widget.onSend(topic.text),
             ),
         ],
@@ -113,7 +113,7 @@ class _SharedIdeaSuggestionsState extends State<SharedIdeaSuggestions> {
                         child: Text(topic.text, textAlign: TextAlign.start),
                       ),
                       Icon(
-                        CupertinoIcons.arrow_up_right,
+                        LucideIcons.arrowUpRight,
                         size: 15,
                         color: Nova.secondary,
                       ),

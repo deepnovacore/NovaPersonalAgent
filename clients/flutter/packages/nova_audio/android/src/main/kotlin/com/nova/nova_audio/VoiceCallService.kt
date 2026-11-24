@@ -90,7 +90,7 @@ class VoiceCallService : Service() {
             Intent(this, VoiceCallService::class.java).setAction(action).putExtra("call_id", callId), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         val zh = resources.configuration.locales[0].language == "zh"
-        return builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        return builder.setSmallIcon(R.drawable.nova_audio_ic_stat_call)
             .setContentTitle(if (zh) "Nova 实时通话" else "Nova call")
             .setContentText(if (muted) { if (zh) "麦克风已静音" else "Microphone muted" } else { if (zh) "正在使用麦克风" else "Microphone active" })
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setOnlyAlertOnce(true)

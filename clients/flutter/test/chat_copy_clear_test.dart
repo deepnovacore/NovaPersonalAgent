@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
@@ -18,6 +18,7 @@ import 'package:nova_mobile/services/preferences.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/ui/app.dart';
 import 'package:nova_mobile/voice/voice_delegate.dart';
+import 'package:nova_mobile/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'agent_chat_test.dart' show FakeNative;
 import 'agent_core_test.dart' show MemoryPersistence;
@@ -605,15 +606,16 @@ void main() {
 
     // The earlier feedback on "on it" is the turn's, and toggles there.
     final likes = find.byWidgetPredicate(
-      (w) =>
-          w is Icon &&
-          (w.icon == CupertinoIcons.hand_thumbsup_fill ||
-              w.icon == CupertinoIcons.hand_thumbsup),
+      (w) => w is Icon && w.icon == LucideIcons.thumbsUp,
     );
     expect(likes, findsNWidgets(3));
+    // The chosen reaction is drawn in the accent colour.
     expect(
       find.byWidgetPredicate(
-        (w) => w is Icon && w.icon == CupertinoIcons.hand_thumbsup_fill,
+        (w) =>
+            w is IconButton &&
+            (w.icon as Icon).icon == LucideIcons.thumbsUp &&
+            w.color == Nova.accent,
       ),
       findsOneWidget,
     );

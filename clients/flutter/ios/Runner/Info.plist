@@ -8,17 +8,17 @@
 	<key>UIBackgroundModes</key>
 	<array><string>fetch</string><string>audio</string></array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>NovaCore reads and updates your calendar for requests you make in the conversation.</string>
+	<string>When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>NovaCore reads and changes calendar events for tasks you explicitly approve.</string>
+	<string>When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>NovaCore reads and updates your reminders for requests you make in the conversation.</string>
+	<string>When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>NovaCore reads and changes reminders for tasks you explicitly approve.</string>
+	<string>When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>NovaCore uses your microphone after you start voice or dictation.</string>
+	<string>Nova uses the microphone only after you start a call or dictation.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>NovaCore uses the photo you choose as your pet avatar. The image stays on this device.</string>
+	<string>The photo you pick becomes your Star Beast avatar. It stays on this device.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

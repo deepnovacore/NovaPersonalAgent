@@ -1,6 +1,6 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import 'components.dart';
 import 'scheduled_tasks_page.dart' show scheduleRuleText;
@@ -101,6 +101,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   decoration: const InputDecoration(labelText: '具体要做什么'),
                 ),
                 DropdownButton<String>(
+                  borderRadius: BorderRadius.circular(NovaRadius.panel),
+                  dropdownColor: Nova.inset,
                   value: kind,
                   items: const [
                     DropdownMenuItem(value: 'once', child: Text('一次')),
@@ -228,12 +230,12 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       final create = IconButton(
         tooltip: '新建定时任务',
         onPressed: busy ? null : () => _run(_create),
-        icon: const Icon(CupertinoIcons.add),
+        icon: const Icon(LucideIcons.plus),
       );
       final list = ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 32),
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: Text(
               '任务由这台手机负责执行。完成记录表示 Agent 已返回结果，实际效果仍需你核对。',
@@ -264,7 +266,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   const SizedBox(height: 8),
                   SelectableText(
                     approval.arguments.toString(),
-                    style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                    style: TextStyle(color: Nova.secondary, fontSize: 13),
                   ),
                   Wrap(
                     children: [
@@ -282,7 +284,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               ),
             ),
           if (items.isEmpty)
-            const EmptyNote('还没有定时任务。点右上角的 + 新建一个。', icon: CupertinoIcons.clock)
+            const EmptyNote('还没有定时任务。点右上角的 + 新建一个。', icon: LucideIcons.clock)
           else
             NovaSection(
               header: '规则',

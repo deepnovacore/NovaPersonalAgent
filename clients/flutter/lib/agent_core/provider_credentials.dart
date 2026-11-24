@@ -38,6 +38,17 @@ class ProviderCredentials {
   static const storageKey = 'nova.provider-credentials.v1';
   static final Map<String, Future<void>> _tails = {};
 
+  static const _volcAsr = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
+  static const _volcTts =
+      'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
+
+  /// Official scopes whose keys also work for a partner scope. Records keep
+  /// their own endpoint (so older builds still read them); a key saved for one
+  /// side is used by the other only when that side has none of its own.
+  static const _partners = {_volcAsr: _volcTts, _volcTts: _volcAsr};
+  static bool _covers(String stored, String scope) =>
+      stored == scope || _partners[scope] == stored;
+
   Future<T> _run<T>(Future<T> Function(List<ProviderCredential>) body) {
     final old = _tails[storageKey];
     Future<T> execute() async {
@@ -111,9 +122,13 @@ class ProviderCredentials {
     final scope = scopeForEndpoint(endpoint);
     if (credentialId != null) {
       final selected = entries.where((e) => e.id == credentialId).firstOrNull;
-      return selected != null && selected.endpoint == scope ? selected : null;
+      return selected != null && _covers(selected.endpoint, scope)
+          ? selected
+          : null;
     }
-    return entries.where((e) => e.endpoint == scope).firstOrNull;
+    // Doubao recognition and synthesis accept one big-model speech key.
+    return entries.where((e) => e.endpoint == scope).firstOrNull ??
+        entries.where((e) => _covers(e.endpoint, scope)).firstOrNull;
   });
 
   Future<ProviderCredential> save({
@@ -123,8 +138,12 @@ class ProviderCredentials {
     String? label,
     ModelProtocol? protocol,
   }) => _run((entries) async {
-    final scope = scopeForEndpoint(endpoint);
+    final requested = scopeForEndpoint(endpoint);
     final old = entries.where((e) => e.id == id).firstOrNull;
+    // Editing a shared key from its partner side keeps the record where it is.
+    final scope = old != null && _covers(old.endpoint, requested)
+        ? old.endpoint
+        : requested;
     final secret = key.isEmpty && old?.endpoint == scope ? old!.key : key;
     _validateKey(secret);
     if (id != null && old == null) {
