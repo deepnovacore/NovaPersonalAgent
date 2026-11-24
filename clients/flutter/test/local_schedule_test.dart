@@ -250,6 +250,14 @@ void main() {
         legacy('mixed-web', {'life': false, 'web': true, 'workspace': true}),
         legacy('life', {'life': true, 'web': false}),
         legacy('web', {'life': false, 'web': true, 'workspace': false}),
+        {
+          ...legacy('garbled', {
+            'life': false,
+            'web': false,
+            'workspace': true,
+          }),
+          'permission': 'everything',
+        },
       ],
       'runs': [],
     });
@@ -273,6 +281,8 @@ void main() {
     }
     expect(item('life')['permission'], 'read_only');
     expect(item('life')['permission_migrated'], true);
+    // A present but unknown value is not a legacy rule and fails closed.
+    expect(item('garbled')['permission'], 'read_only');
     expect(item('web')['permission'], 'read_only');
     expect(item('web')['permission_migrated'], isNot(true));
     // Migration is persisted and stable across restarts.
@@ -365,6 +375,10 @@ void main() {
       await repo.checkpoint(id, 0, 'completed');
     }
     expect(repo.runs.map((r) => r['run_id']), ids.sublist(2));
+    // A run still in flight never pushes out a finished result.
+    now = DateTime.utc(2026, 10, kept + 3, 9, 30);
+    final live = (await repo.claimDue()).single['run_id'];
+    expect(repo.runs.map((r) => r['run_id']), [...ids.sublist(2), live]);
     // A failed keychain delete is remembered and retried, never forgotten.
     expect(purged, isEmpty);
     failing = false;

@@ -341,10 +341,18 @@ void main() {
       expect(note().readAsStringSync(), 'written');
       expect(repo.runs.single['status'], 'completed');
       final lifeModel = ScheduleModel()..write = true;
+      final front = runner(lifeModel);
+      front.addListener(() => asked |= front.pendingApproval != null);
       now = DateTime.utc(2026, 10, 18, 9);
-      await runner(lifeModel, headless: true).wake();
+      await front.wake();
       expect(asked, false);
       expect((life.snapshot()['todos'] as List).length, 1);
+      // The background engine cannot write Life, so it is not offered there.
+      final background = ScheduleModel();
+      now = DateTime.utc(2026, 10, 19, 9);
+      await runner(background, headless: true).wake();
+      expect(background.advertised, contains('file_write'));
+      expect(background.advertised, isNot(contains('life_create')));
     });
     test(
       'a headless wake defers instead of waiting, and the foreground resumes it',
@@ -400,6 +408,50 @@ void main() {
       expect(note().readAsStringSync(), 'written');
       expect(repo.runs.single['status'], 'completed');
     });
+    test('leaving the app before the first answer parks the run', () async {
+      await create('confirm');
+      final model = ScheduleModel()
+        ..tool = 'file_write'
+        ..arguments = _writeFile;
+      final wake = RecordingWake();
+      final value = runner(model, wake: wake);
+      final asked = approval(value);
+      now = DateTime.utc(2026, 10, 17, 9);
+      final running = value.wake();
+      await asked;
+      value.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await running.timeout(const Duration(seconds: 20));
+      expect(repo.runs.single['status'], 'deferred');
+      expect(wake.waiting, 1);
+      expect(note().existsSync(), false);
+    });
+    test('an unknown stored permission offers no writing tool', () async {
+      await create('auto');
+      now = DateTime.utc(2026, 10, 17, 9);
+      final run = (await repo.claimDue()).single;
+      (run['definition'] as Map)['permission'] = 'everything';
+      final model = ScheduleModel();
+      await runner(model).executeForTest(run);
+      expect(model.advertised, contains('file_read'));
+      for (final name in writes) {
+        expect(model.advertised, isNot(contains(name)), reason: name);
+      }
+    });
+    test(
+      'an unreadable run fails alone and later runs still execute',
+      () async {
+        await create('auto');
+        await create('auto');
+        now = DateTime.utc(2026, 10, 17, 9);
+        final claimed = await repo.claimDue();
+        await SecureContextPersistence(
+          'nova.schedule.task.${claimed.first['run_id']}',
+        ).write('not json');
+        await runner(ScheduleModel()).wake();
+        expect(repo.run(claimed.first['run_id'])['status'], 'failed');
+        expect(repo.run(claimed.last['run_id'])['status'], 'completed');
+      },
+    );
     test('a deferred run too old to resume is closed, not executed', () async {
       await create('confirm');
       final model = ScheduleModel()

@@ -61,6 +61,12 @@ class ScheduleRepository extends ChangeNotifier {
       }
       for (final item in data['items'] as List) {
         if (permissions.contains(item['permission'])) continue;
+        if (item['permission'] != null) {
+          // An unreadable explicit value is not a legacy rule: fail closed.
+          item['permission'] = 'read_only';
+          item['permission_migrated'] = true;
+          continue;
+        }
         // Never widen: only workspace writes ever ran without asking.
         final context = item['context'] as Map,
             asked = context['life'] == true || context['web'] == true;
@@ -82,15 +88,17 @@ class ScheduleRepository extends ChangeNotifier {
 
   void _evict(Map<String, dynamic> data, Object? scheduleId) {
     final runs = data['runs'] as List,
-        mine = runs.where((r) => r['schedule_id'] == scheduleId).toList();
-    var excess = mine.length - runsKeptPerSchedule;
-    for (final run in mine) {
-      if (excess <= 0) break;
-      if (!_settled.contains(run['status']) || run['status'] == 'deferred') {
-        continue;
-      }
-      _discard(data, run);
-      excess--;
+        // Only finished runs count and go; a live or parked run is neither.
+        finished = runs
+            .where(
+              (r) =>
+                  r['schedule_id'] == scheduleId &&
+                  r['status'] != 'deferred' &&
+                  _settled.contains(r['status']),
+            )
+            .toList();
+    for (var i = 0; i < finished.length - runsKeptPerSchedule; i++) {
+      _discard(data, finished[i]);
     }
   }
 
@@ -353,6 +361,16 @@ class ScheduleRepository extends ChangeNotifier {
     int revision,
     String status, {
     String? reason,
+  }) async {
+    await _checkpoint(id, revision, status, reason: reason);
+    await _drainPurges();
+  }
+
+  Future<void> _checkpoint(
+    String id,
+    int revision,
+    String status, {
+    String? reason,
   }) => _write((data) async {
     final run = (data['runs'] as List).firstWhere((e) => e['run_id'] == id);
     if (run['control_revision'] != revision ||
@@ -365,6 +383,7 @@ class ScheduleRepository extends ChangeNotifier {
       throw StateError('stale_run');
     }
     const transitions = {
+      'claimed': {'failed'},
       'bound': {'running', 'failed'},
       'running': {
         'waiting_approval',
@@ -373,13 +392,14 @@ class ScheduleRepository extends ChangeNotifier {
         'outcome_unknown',
         'deferred',
       },
-      'waiting_approval': {'running', 'outcome_unknown'},
+      'waiting_approval': {'running', 'outcome_unknown', 'deferred'},
     };
     if (!(transitions[run['status']] ?? {}).contains(status)) {
       throw StateError('invalid_run_transition');
     }
     run['status'] = status;
     if (reason != null) run['reason'] = reason;
+    _evict(data, run['schedule_id']);
   });
 
   /// A run parked for foreground approval either starts over or is closed.

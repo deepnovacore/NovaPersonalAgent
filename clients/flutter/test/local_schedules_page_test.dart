@@ -29,7 +29,7 @@ void main() {
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
-      (call) async => call.method == 'localTimezone' ? 'UTC' : null,
+      (call) async => call.method == 'localTimezone' ? 'Asia/Kathmandu' : null,
     );
     addTearDown(
       () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -73,14 +73,14 @@ void main() {
   testWidgets('creating states the chosen permission and the device zone', (
     tester,
   ) async {
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      ScheduleClock.channel,
-      (call) async => call.method == 'localTimezone' ? 'UTC' : null,
-    );
     final runner = await open(tester);
     await tester.tap(find.byTooltip('新建定时任务'));
     await settle(tester);
-    expect(find.widgetWithText(TextField, 'UTC'), findsOneWidget);
+    // The device zone, not a hard-coded UTC, is offered.
+    final zone = find.widgetWithText(TextField, 'Asia/Kathmandu');
+    expect(zone, findsOneWidget);
+    // Fixture hosts can only compute UTC calendars.
+    await tester.enterText(zone, 'UTC');
     // The old blanket promise was untrue for workspace writes.
     expect(find.textContaining('写入或访问新网站仍需你确认'), findsNothing);
     expect(find.textContaining('不会修改事项、文件'), findsOneWidget);

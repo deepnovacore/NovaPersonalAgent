@@ -45,6 +45,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   String? activeRun;
   ApprovalOffer? pendingApproval;
   Completer<bool>? _approval;
+  void Function()? _onBackground;
   Timer? _timer;
   bool _disposed = false;
   Future<void>? _wakeInFlight;
@@ -145,6 +146,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = !headless && state == AppLifecycleState.resumed;
+    if (!foreground) _onBackground?.call();
     if (foreground) unawaited(wake());
   }
 
@@ -158,32 +160,39 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _wake() async {
     try {
       await repository.claimDue();
-      if (foreground) {
-        // Runs parked by a background wake start over now that the user can
-        // answer, unless their slot is past the two-hour catch-up window.
-        for (final run in repository.runs.where(
-          (r) => r['status'] == 'deferred',
-        )) {
-          final scheduled = DateTime.parse(run['slot']['scheduled_at']);
-          final fresh = !repository.now().isAfter(
-            scheduled.add(const Duration(hours: 2)),
-          );
-          if (fresh) await purgeScheduleRunStorage(run['run_id']);
-          await repository.releaseDeferred(run['run_id'], resume: fresh);
-        }
-      }
-      for (final run in repository.runs.where(
-        (r) => r['status'] == 'claimed',
+      var failed = false;
+      for (final queued in repository.runs.where(
+        (r) => r['status'] == 'claimed' || r['status'] == 'deferred',
       )) {
         if (_disposed) break;
-        // A rule deleted meanwhile takes its unstarted runs with it.
-        if (!repository.runs.any(
-          (r) => r['run_id'] == run['run_id'] && r['status'] == 'claimed',
-        )) {
-          continue;
+        try {
+          // A rule deleted meanwhile takes its unstarted runs with it.
+          final run = repository.runs
+              .where((r) => r['run_id'] == queued['run_id'])
+              .firstOrNull;
+          if (run == null) continue;
+          if (run['status'] == 'deferred') {
+            // Parked by a background wake: start over now that the user can
+            // answer, unless the slot is past the two-hour catch-up window.
+            // Checked right before starting so a stale release cannot linger.
+            if (!foreground) continue;
+            final scheduled = DateTime.parse(run['slot']['scheduled_at']);
+            final fresh = !repository.now().isAfter(
+              scheduled.add(const Duration(hours: 2)),
+            );
+            if (fresh) await purgeScheduleRunStorage(run['run_id']);
+            await repository.releaseDeferred(run['run_id'], resume: fresh);
+            if (!fresh) continue;
+          } else if (run['status'] != 'claimed') {
+            continue;
+          }
+          await _execute(repository.run(run['run_id']));
+        } catch (_) {
+          // One unreadable run must not starve the rules queued behind it.
+          failed = true;
         }
-        await _execute(run);
       }
+      if (failed) throw StateError('run_failed');
       wakeError = null;
     } catch (_) {
       wakeError = '等待下次唤醒或打开应用后继续检查。';
@@ -192,6 +201,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  @visibleForTesting
+  Future<void> executeForTest(Map<String, dynamic> run) => _execute(run);
+
   Future<void> _execute(Map<String, dynamic> run) async {
     final id = run['run_id'] as String,
         revision = run['control_revision'] as int,
@@ -199,13 +211,11 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     final store = ConversationStore(
       SecureContextPersistence('nova.schedule.task.$id'),
     );
-    await store.open();
     final journal = ToolJournal(
       SecureContextPersistence('nova.schedule.tools.$id'),
     );
-    await journal.open();
-    final taskId = await store.create();
-    await repository.bindTask(id, taskId);
+    // Reserved before the first storage write so a delete cannot race it.
+    activeRun = id;
     AgentCoreHost? agent;
     var deferred = false, granted = false;
     Future<void> park() async {
@@ -223,6 +233,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     try {
+      await store.open();
+      await journal.open();
+      final taskId = await store.create();
+      await repository.bindTask(id, taskId);
       final config = await models.read();
       if (config == null ||
           '${config.endpoint}|${config.model}' != definition['provider']) {
@@ -236,7 +250,13 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       }
       final scopes = definition['context'] as Map,
           permission = definition['permission'] ?? 'read_only',
-          writes = permission != 'read_only';
+              // Anything but the two known write modes is read-only.
+              writes =
+              permission == 'confirm' || permission == 'auto',
+              // The background engine holds a read-only Life store, so an
+              // unattended write there can never land; confirm parks it instead.
+              lifeWrites =
+              writes && !(headless && permission == 'auto');
       final registry = ToolRegistry(
         snapshot: life.snapshot,
         mutate: life.mutate,
@@ -249,7 +269,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           if (scopes['life'] == true) ...[
             'life.list',
             'life.get',
-            if (writes) ...['life.create', 'life.update'],
+            if (lifeWrites) ...['life.create', 'life.update'],
           ],
           if (scopes['web'] == true) 'web.fetch',
           if (scopes['workspace'] == true) ...[
@@ -276,7 +296,6 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         },
       );
       _active = host;
-      activeRun = id;
       _changed();
       await repository.checkpoint(id, revision, 'running');
       await host.send(
@@ -296,14 +315,28 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           await repository.checkpoint(id, revision, 'waiting_approval');
           pendingApproval = offer;
           _approval = Completer<bool>();
+          // Leaving the app before the first answer parks the run as well.
+          _onBackground = granted
+              ? null
+              : () {
+                  deferred = true;
+                  host.cancel();
+                  approve(false);
+                };
           _changed();
-          if (!foreground) await _nativeWake?.notifyWaiting();
+          if (!foreground) {
+            _onBackground == null
+                ? await _nativeWake?.notifyWaiting()
+                : _onBackground!();
+          }
           final accepted = await _approval!.future.timeout(
             const Duration(minutes: 2),
             onTimeout: () => false,
           );
           _approval = null;
+          _onBackground = null;
           pendingApproval = null;
+          if (deferred) return false;
           if (repository.run(id)['control_revision'] != revision) return false;
           await repository.checkpoint(id, revision, 'running');
           _changed();
@@ -342,9 +375,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             'deferred',
           ].contains(current['status'])) {
         // Nothing has run before the task starts; later the outcome is unknown.
-        final bound = current['status'] == 'bound';
+        final status = current['status'],
+            bound = status == 'claimed' || status == 'bound';
         if (deferred &&
-            current['status'] == 'running' &&
+            (status == 'running' || status == 'waiting_approval') &&
             !journal.hasUnresolved) {
           await park();
         } else {
@@ -362,6 +396,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       activeRun = null;
       pendingApproval = null;
       _approval = null;
+      _onBackground = null;
       _changed();
     }
   }
