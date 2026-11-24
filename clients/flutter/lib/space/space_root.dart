@@ -1614,6 +1614,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       sourceTimeline: TimelineBriefs(
         language: language,
         entries: entries,
+        opening: state.snapshot['timeline_opening'],
         availableEvidenceIds:
             state.snapshot['timeline_available_evidence_ids'] as List? ?? [],
         onAction: (draft) => setState(() {

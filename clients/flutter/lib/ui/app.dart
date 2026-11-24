@@ -2233,6 +2233,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           language: language,
                                           revision: _profileRevision,
                                           emptyHint: profileHint.hint,
+                                          onAction: (draft) =>
+                                              unawaited(_delegate(draft)),
                                           onOpenConnectors: profileHint.connect
                                               ? () =>
                                                     unawaited(_openConnectors())

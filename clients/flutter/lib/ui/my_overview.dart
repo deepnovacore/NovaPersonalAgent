@@ -120,7 +120,7 @@ class MyOverview extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            t('查看与编辑', 'View and edit'),
+                            t('查看完整资料', 'View full profile'),
                             style: TextStyle(
                               fontSize: 12,
                               color: Theme.of(context).colorScheme.primary,

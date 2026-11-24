@@ -124,11 +124,11 @@ void main() {
         });
       }
       await tester.scrollUntilVisible(
-        find.text('继续查看进展').hitTestable(),
+        find.textContaining('继续查看进展').hitTestable(),
         500,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('继续查看进展'));
+      await tester.tap(find.textContaining('继续查看进展'));
       await tester.pumpAndSettle();
       expect(find.text('真实进展1'), findsOneWidget);
       await tester.tap(find.text('任务'));
@@ -178,7 +178,7 @@ void main() {
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
       expect(find.text('电脑整理的介绍'), findsOneWidget);
-      await tester.tap(find.text('查看与编辑'));
+      await tester.tap(find.text('查看完整资料'));
       await tester.pumpAndSettle();
       expect(find.text('项目进展'), findsOneWidget);
       expect(find.text('天文摄影'), findsOneWidget);
@@ -222,10 +222,15 @@ void main() {
       await pumpClient(tester, state);
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('查看与编辑'));
+      await tester.tap(find.text('查看完整资料'));
       await tester.pumpAndSettle();
       expect(find.text('项目进展'), findsOneWidget);
-      expect(find.text('天文摄影 · 读书：每周记笔记'), findsOneWidget);
+      expect(find.text('天文摄影'), findsOneWidget);
+      expect(find.text('读书'), findsOneWidget);
+      expect(find.text('摄影'), findsOneWidget);
+      await tester.tap(find.text('读书'));
+      await tester.pumpAndSettle();
+      expect(find.text('每周记笔记'), findsOneWidget);
       expect(state.snapshot['timeline_opening'], '这周整体平稳。');
     },
   );
@@ -556,7 +561,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
       expect(find.text('Host 连接'), findsNothing);
-      await tester.tap(find.text('查看与编辑'));
+      await tester.tap(find.text('查看完整资料'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
       // The generated profile has no manual edit entry.
