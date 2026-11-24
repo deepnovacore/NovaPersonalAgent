@@ -620,8 +620,8 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .timeline-fact p{margin:0;font-size:12px;line-height:1.6;color:var(--ink-dim);text-wrap:pretty}
 .timeline-attention-card[data-kind="attention"] .timeline-attention-facts,.timeline-attention-card[data-kind="deadline"] .timeline-attention-facts{gap:8px}
 .timeline-attention-card[data-kind="attention"] .timeline-fact,.timeline-attention-card[data-kind="deadline"] .timeline-fact{padding:11px 12px;border:0;border-radius:10px;background:var(--timeline-inset)}
-.timeline-fact[data-tone="risk"] h4::before,.timeline-fact[data-tone="warning"] h4::before,.timeline-fact[data-tone="positive"] h4::before{content:"";display:inline-block;width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%;background:#dc5364}
-.timeline-fact[data-tone="warning"] h4::before{background:#d49020}.timeline-fact[data-tone="positive"] h4::before{background:#229778}
+.timeline-fact-tone{float:left;width:6px;height:6px;margin:7px 6px 0 0;border-radius:50%;background:#dc5364}
+.timeline-fact[data-tone="warning"] .timeline-fact-tone{background:#d49020}.timeline-fact[data-tone="positive"] .timeline-fact-tone{background:#229778}
 .timeline-attention-reason{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:10px;margin:0;padding:11px 13px;border-radius:10px;background:color-mix(in srgb,var(--brief-accent) 7%,transparent)}
 .timeline-attention-reason>span{font-size:10px;color:var(--brief-accent);font-weight:650;white-space:nowrap}
 .timeline-attention-reason p{margin:0;font-size:12px;line-height:1.6;color:var(--ink)}

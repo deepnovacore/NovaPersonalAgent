@@ -72,8 +72,26 @@ const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|d
  * A closing line says a matter is over. Completion wording needs a cited quote that itself says so; a deadline or appointment
  * that merely passed only supports saying the date passed, never that the work was done.
  */
+/** Words that turn a completion word into a negation, plan, expectation or condition when they precede it in the same clause. */
+const NOT_DONE_CN=/未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快/u
+const NOT_DONE_EN=/\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b/iu
+/**
+ * Whether a quote affirms that something finished: a completion word counts only in a clause that is not a question and where
+ * no negation, plan or condition precedes it (验收尚未完成 / not yet resolved / 如果周五完成 / will be done support nothing).
+ */
+export function affirmsCompletion(quote:string):boolean{
+ return quote.split(/[，。,;；!！\n]|\.(?:\s|$)/u).some(clause=>{
+  if(/[?？]|吗\s*$/u.test(clause))return false
+  for(const match of clause.matchAll(new RegExp(COMPLETION.source,'giu'))){
+   const before=clause.slice(0,match.index)
+   const head=/[a-z]/iu.test(match[0])?before.split(/\s+/u).slice(-4).join(' '):before.slice(-6)
+   if(!NOT_DONE_CN.test(head)&&!NOT_DONE_EN.test(head))return true
+  }
+  return false
+ })
+}
 const closingSupported=(closing:string,quotes:readonly string[],time:z.infer<typeof resolvedTimeSchema>,localDate:string)=>{
- if(quotes.some(quote=>COMPLETION.test(quote)))return true
+ if(quotes.some(affirmsCompletion))return true
  const passed=!!time.due_on&&time.due_on<localDate||!!time.scheduled_on&&time.scheduled_on<localDate
  return passed&&!COMPLETION.test(closing)&&DATE_PASSED.test(closing)
 }
@@ -265,7 +283,7 @@ export class TimelineBrief {
   const placed=<T extends {time?:z.infer<typeof resolvedTimeSchema>}>(card:T):T=>card.time?{...card,time:{...card.time,...effectiveTimelineAnchor(card.time)}}:card
   const cards=structuredClone(this.#visibleCards(state).map(raw=>placed(raw)).map(card=>({...card,sources_available:this.#sourcesAvailable(card,state,!this.#checking()),sources_checking:this.#checking(),historical:card.policy_revision!==1||!this.#sourcesAvailable(card,state,!this.#checking())})))
   const activeCount=cards.filter(card=>card.sources_available).length
-  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,...(this.#current(state)&&state.opening&&state.opening.scope===this.#access?.scope&&cards.some(card=>card.sources_available&&state.opening!.card_ids.includes(card.id))?{opening:state.opening.text}:{}),input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
+  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,...(this.#current(state)&&state.opening&&state.opening.scope===(this.#access?.scope??'local')&&state.opening.card_ids.every(id=>cards.some(card=>card.id===id&&card.sources_available))?{opening:state.opening.text}:{}),input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
    /** Active cards still have their original evidence; archived cards are retained history whose sources moved or were withdrawn. */
    active_count:activeCount,archived_count:cards.length-activeCount,
    /** Stable across batch-progress publishes, so an expanded page stays expanded while the same generation runs. */
@@ -334,9 +352,9 @@ export class TimelineBrief {
    const drop=(reason:string)=>{diagnostics.host_dropped[reason]=(diagnostics.host_dropped[reason]??0)+1;return []}
    const byId=new Map(inputs.map(input=>[input.id,input])),seen=new Set<string>()
    // A delta synthesis may revise an already published card; prior_id keeps that card's stable identity and history.
-   // Hidden cards of this scope join the identity match (never the prompt): a rewrite of a hidden matter keeps its id and stays hidden.
+   // Hidden cards of this scope are matched on their own (never in the prompt, never as the sole sharer of one source): only a card
+   // most of whose refs are a hidden card's evidence is that hidden matter rewritten, keeps its id and stays hidden.
    const hiddenCards=this.#access?.allowed?this.#state.cards.filter(card=>card.artifact_scope===this.#access!.scope&&this.#dismissed(card)).map(card=>({id:card.id,evidence_ids:[...new Set(card.refs)]})):[]
-   const revisionCards=[...priorCards,...hiddenCards]
    const cards=result.cards.flatMap(raw=>{
     const grounded=groundTimelineCard(raw,id=>byId.get(id),context)
     if('reason' in grounded)return drop(grounded.reason)
@@ -347,7 +365,7 @@ export class TimelineBrief {
     if(sensitive(JSON.stringify(card)))return drop('sensitive_content')
     if(outsideWindow(time,context.local_date))return drop('outside_window')
     const newInputs=context.new_input_ids??[]
-    const stable=timelineRevisionId(priorId,refs,revisionCards,newInputs.length>0)
+    const stable=timelineRevisionId(priorId,refs,priorCards,newInputs.length>0)
     // A revision has to be grounded in at least one new original: unchanged sources alone cannot
     // justify rewriting a published conclusion, so the previous card is kept instead.
     if(stable&&!refs.some(id=>newInputs.includes(id)))return drop('unsupported_revision')
@@ -372,12 +390,13 @@ export class TimelineBrief {
    const complete=done&&!diagnostics.failed_batches.length&&!diagnostics.pending_batches&&covered.length===basis.length
    diagnostics.published=cards.length
    // updated_at only moves when a card actually changed; a no-op or empty refresh keeps the earlier briefing timestamp.
-   // The opening belongs to this scope and to the published cards it was written for (those citing its inputs). A final publish
+   // The opening belongs to this scope and to the published cards it was written for (those citing its inputs). It cannot be
+   // attributed to one card, so it shows only while every one of them is visible with its sources. A final publish
    // without a valid opening clears the old one; a progress publish keeps it until the synthesis finishes.
    const openingText=result.opening&&!sensitive(result.opening)?timelineOpeningSchema.safeParse(stripInternalIds(result.opening)).data:undefined
    const openingRefs=generated.opening_refs
    const openingCards=cards.filter(card=>!openingRefs||card.refs.some(id=>openingRefs.includes(id))).map(card=>card.id).slice(0,64)
-   const opening=openingText&&openingCards.length?{text:openingText,scope:this.#access!.scope,card_ids:openingCards}:done?undefined:this.#state.opening
+   const opening=openingText&&openingCards.length?{text:openingText,scope:this.#access?.scope??'local',card_ids:openingCards}:done?undefined:this.#state.opening
    const {opening:_previousOpening,...rest}=this.#state
    this.#state={...rest,...(opening?{opening}:{}),perspective_revision:1,diagnostics,failure:null,key,local_date:context.local_date,timezone:context.timezone,basis,cards:retainedCards,updated_at:changed?now:this.#state.updated_at,checkpoint:{last_success_at:complete?now:this.#state.checkpoint.last_success_at,input_versions:covered,generation:complete?key:this.#state.checkpoint.generation}};this.#pruneDismissed();this.#dropDuplicates();await this.#save();this.#loadFailed=false;if(done)this.#status='ready';this.changed()
   }

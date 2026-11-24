@@ -125,8 +125,6 @@ const priorCardEvidence=(cards:readonly {evidence_ids?:readonly string[]}[]):Set
 export class GatewayPersonalWriter {
   readonly #gateway: ModelGateway
   readonly #model: string
-  /** Composition calls made so far; a refresh measures its own spend against the value it started from. */
-  #timelineCalls = 0
   constructor(options: {readonly gateway: ModelGateway; readonly model: string}) {
     this.#gateway = options.gateway
     this.#model = options.model
@@ -136,7 +134,8 @@ export class GatewayPersonalWriter {
     const handle=safeTimelineRun(run)
     // One refresh has a composition call budget: batches that no longer fit wait
     // for the next refresh (they stay pending, so the checkpoint keeps their inputs uncovered and the brief retries them).
-    const counted=this.#gateway
+    // The count lives in this call: both workers and the repair path of this refresh share it, and an overlapping refresh on the same writer has its own.
+    const spend={calls:0},counted:ModelGateway={stream:request=>this.#gateway.stream(request),complete:request=>{spend.calls++;return this.#gateway.complete(request)}}
     try{
     // Prior-card ids and the new-input list guide an incremental synthesis; screening still sees only the ordinary context.
     const {prior_cards:priorCards,new_input_ids:newInputIds,...context}=rawContext
@@ -193,13 +192,13 @@ export class GatewayPersonalWriter {
       return pool.filter(input=>!unfinished.has(input.id)).map(input=>input.id)
     };
     // Bound individual calls and concurrency without capping the number of independent updates.
-    const composeStart=this.#timelineCalls;let running=0
-    const fits=()=>next===0||this.#timelineCalls-composeStart+(running+1)*TIMELINE_BATCH_CALLS_MAX<=TIMELINE_REFRESH_CALL_BUDGET
+    const composeStart=spend.calls;let running=0
+    const fits=()=>next===0||spend.calls-composeStart+(running+1)*TIMELINE_BATCH_CALLS_MAX<=TIMELINE_REFRESH_CALL_BUDGET
     await Promise.all(Array.from({length:Math.min(2,batches.length)},async()=>{
       while(next<batches.length&&fits()){
         signal.throwIfAborted();const batch=next++;running++
 
-        try{const composed=await this.#composeTimelineBatch(batches[batch]!,perspective,delta,signal,diagnostics,batch,stage,dirty);results[batch]=composed.cards;openings[batch]=composed.opening;completed.add(batch)}
+        try{const composed=await this.#composeTimelineBatch(batches[batch]!,perspective,delta,signal,diagnostics,batch,counted,stage,dirty);results[batch]=composed.cards;openings[batch]=composed.opening;completed.add(batch)}
         catch(error){signal.throwIfAborted();diagnostics.failed_batches.push({batch,reason:error instanceof z.ZodError?'invalid_format':error instanceof SyntaxError?'invalid_json':error instanceof Error&&error.message==='invalid_timeline_evidence'?'invalid_evidence':'generation_failed'})}
         running--;diagnostics.pending_batches--;await progress?.({cards:results.flat(),diagnostics,completed_input_ids:completedInputIds()});
       }
@@ -213,7 +212,7 @@ export class GatewayPersonalWriter {
     return {cards:distinct,...(opening?{opening:opening.line,opening_refs:opening.refs}:{}),diagnostics,completed_input_ids:completedInputIds()};
     }finally{pending.abort();await handle?.commit()}
   }
-  async #composeTimelineBatch(topics:TimelineTopic[],context:Parameters<TimelineGenerator>[1],delta:{prior_cards:NonNullable<TimelineContext['prior_cards']>;new_input_ids:string[]}|undefined,signal:AbortSignal,diagnostics:TimelineDiagnostics,batch:number,stage?:TimelineStagePort,allTopics:readonly TimelineTopic[]=topics):Promise<{cards:TimelineReplyCard[];opening?:string}>{
+  async #composeTimelineBatch(topics:TimelineTopic[],context:Parameters<TimelineGenerator>[1],delta:{prior_cards:NonNullable<TimelineContext['prior_cards']>;new_input_ids:string[]}|undefined,signal:AbortSignal,diagnostics:TimelineDiagnostics,batch:number,gateway:Pick<ModelGateway,'complete'>,stage?:TimelineStagePort,allTopics:readonly TimelineTopic[]=topics):Promise<{cards:TimelineReplyCard[];opening?:string}>{
     const pooled=[...new Map(topics.flatMap(topic=>topic.inputs).map(input=>[input.id,input])).values()];
     // Identical routine alerts are folded into their newest copy; the count travels with the batch.
     const folded=foldRepeatedAlerts(pooled),inputs=folded.inputs
@@ -247,7 +246,7 @@ export class GatewayPersonalWriter {
     const replySchema=phase===0?timelineModelReplySchema:timelineReviewReplySchema
     const originalPrompt=request.prompt;reply=undefined;
     for(let attempt=0;attempt<2;attempt++){
-      this.#timelineCalls++;const response=await this.#gateway.complete({...request,usage:{feature:'timeline',operation:(phase===0?'compose':'review')+(attempt?'.retry':'')}});signal.throwIfAborted();
+      const response=await gateway.complete({...request,usage:{feature:'timeline',operation:(phase===0?'compose':'review')+(attempt?'.retry':'')}});signal.throwIfAborted();
       try{
         const raw=parseTimelineJson(response.text,'cards') as {cards:unknown[];opening?:unknown};
         const parsed:{cards:TimelineReplyCard[]}=attempt?{cards:z.object({cards:z.array(z.unknown())}).parse(raw).cards.flatMap(card=>{const result=replySchema.shape.cards.element.safeParse(card);return result.success?[result.data]:[]})}:replySchema.parse(raw);
@@ -275,7 +274,7 @@ export class GatewayPersonalWriter {
     }
     }
     if(!reply)throw Error('invalid_timeline_evidence');
-    reply=await this.#freshStateGuard(reply,byKey,allTopics,delta,context,signal,diagnostics)
+    reply=await this.#freshStateGuard(reply,byKey,allTopics,delta,context,signal,diagnostics,gateway)
     const cards=reply.cards.filter(card=>[...card.refs,...card.facts.map(f=>f.ref),...card.temporal.dates.map(d=>d.ref)].every(ref=>byKey.has(ref))).map(card=>({...card,...(card.question?{question:{...card.question,text:scrub(card.question.text),options:card.question.options.map(option=>({...option,label:scrub(option.label)}))}}:{}),...(card.closing?{closing:scrub(card.closing)}:{}),people:card.people.map(person=>({...person,ref:byKey.get(person.ref)!.id})),category:scrub(card.category),title:scrub(card.title),status_label:scrub(card.status_label),why_now:scrub(card.why_now),uncertainty:coverageGapFree(scrub(card.uncertainty)),next_steps:card.next_steps.slice(0,1).map(step=>({title:scrub(step.title),detail:scrub(step.detail)})),actions:card.actions.map(action=>({...action,label:scrub(action.label)})),refs:card.refs.map(ref=>byKey.get(ref)!.id),facts:card.facts.map(f=>({...f,label:scrub(f.label),text:scrub(f.text),ref:byKey.get(f.ref)!.id})),temporal:{...card.temporal,dates:card.temporal.dates.map(d=>({...d,ref:byKey.get(d.ref)!.id}))}}));
     // Counted from the last accepted phase only, so a quote the reviewer repaired is not counted as dropped.
     diagnostics.quotes_dropped+=quotesDropped;diagnostics.date_claims_dropped+=datesDropped
@@ -287,7 +286,7 @@ export class GatewayPersonalWriter {
   * Ask once for the missed original to be cited; if that fails, keep the published card instead of
   * shipping an update the new evidence does not support.
   */
-  async #freshStateGuard(reply:z.infer<typeof timelineReplySchema>,byKey:ReadonlyMap<string,TimelineInput>,topics:readonly TimelineTopic[],delta:{prior_cards:NonNullable<TimelineContext['prior_cards']>;new_input_ids:string[]}|undefined,context:Parameters<TimelineGenerator>[1],signal:AbortSignal,diagnostics:TimelineDiagnostics):Promise<z.infer<typeof timelineReplySchema>>{
+  async #freshStateGuard(reply:z.infer<typeof timelineReplySchema>,byKey:ReadonlyMap<string,TimelineInput>,topics:readonly TimelineTopic[],delta:{prior_cards:NonNullable<TimelineContext['prior_cards']>;new_input_ids:string[]}|undefined,context:Parameters<TimelineGenerator>[1],signal:AbortSignal,diagnostics:TimelineDiagnostics,gateway:Pick<ModelGateway,'complete'>):Promise<z.infer<typeof timelineReplySchema>>{
     const newIds=new Set(delta?.new_input_ids??[])
     if(!newIds.size)return reply
     const refsOf=(card:z.infer<typeof timelineReplySchema>['cards'][number])=>[...new Set([...card.refs,...card.facts.map(fact=>fact.ref),...card.temporal.dates.map(date=>date.ref)])]
@@ -316,7 +315,7 @@ export class GatewayPersonalWriter {
     diagnostics.stale_state_repairs+=1
     try{
       const schema=z.toJSONSchema(timelineModelReplySchema) as unknown as Readonly<Record<string,JsonValue>>
-      this.#timelineCalls++;const response=await this.#gateway.complete({usage:{feature:'timeline',operation:'compose.repair'},model:this.#model,signal,reasoning:'disabled',maxTokens:10000,
+      const response=await gateway.complete({usage:{feature:'timeline',operation:'compose.repair'},model:this.#model,signal,reasoning:'disabled',maxTokens:10000,
         system:TIMELINE_PERSPECTIVE_RULES+CLAIM_SCOPE+'\n这是发布前补充核对：以下修订没有覆盖所属主题的带状态变化的新原文（prior_id 为 '+affected.map(card=>card.prior_id).join('、')+'）。请修改卡片，让对应事项引用所属主题最新的状态变化原文并陈述其当前状态；没有原文依据的状态不得补写。previous 只是上一版草稿，不是事实来源。只返回符合 schema 的 JSON。',
         prompt:JSON.stringify({previous:reply.cards,inputs:[...byKey].map(([key,input])=>({key,kind:input.kind,at:input.observed_at,relation:input.relation,author:input.author,text:input.text})),schema}),jsonSchema:schema})
       signal.throwIfAborted()

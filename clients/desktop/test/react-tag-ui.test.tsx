@@ -139,6 +139,42 @@ test('a brief question answers through the existing discuss action and a closing
  }finally{await plain.close()}
 })
 
+test('a malformed question never breaks the card: bad options are filtered and fewer than two leave only the question text',async()=>{
+ const cards=[
+  brief({id:'bad',question:{text:'Still on Friday?',options:[null,{label:'Later'}]}}),
+  brief({id:'mixed',question:{text:'Which day?',options:[{label:'Mon'},{label:5},{label:'  '},'Tue',{label:'Wed'},{label:'Thu'}]}}),
+  brief({id:'notext',question:{text:'   ',options:[{label:'Yes'},{label:'No'}]}}),
+  brief({id:'notarray',question:{text:'Broken?',options:'Yes,No'}}),
+  brief({id:'old',historical:true,question:{text:'Was it settled?',options:[{label:'Yes'},{label:'No'}]}}),
+ ]
+ const p=await mount('timeline',{life,timeline:{status:'ready',generation_id:'g1',cards}})
+ try{
+  const box=(id:string)=>p.host.querySelector(`[data-object-id="${id}"] .timeline-question`)
+  const labels=(id:string)=>[...(box(id)?.querySelectorAll('button')??[])].map(node=>node.textContent)
+  for(const id of ['bad','mixed','notext','notarray','old'])assert.ok(p.host.querySelector(`[data-object-id="${id}"]`),id+' still renders')
+  assert.ok(box('bad')!.textContent!.includes('Still on Friday?'));assert.deepEqual(labels('bad'),[],'one valid label is not enough for options')
+  assert.deepEqual(labels('mixed'),['Mon','Wed','Thu'],'only non-empty string labels count, at most three')
+  assert.equal(box('notext'),null,'a question needs non-empty text');assert.equal(box('notarray')?.querySelector('button')??null,null)
+  assert.ok(box('old')!.textContent!.includes('Was it settled?'),'a historical card keeps its question text');assert.deepEqual(labels('old'),[],'but takes no answers')
+ }finally{await p.close()}
+})
+
+test('every non-neutral fact tone shows a dot with a localized accessible name, labelled or not',async()=>{
+ const facts=[{text:'Budget numbers are missing',tone:'risk'},{text:'Review moved',label:'Schedule',tone:'warning'},{text:'Outline approved',tone:'positive'},{text:'Shared with the team',tone:'neutral'}]
+ const p=await mount('timeline',{life,timeline:{status:'ready',generation_id:'g1',cards:[brief({facts})]}})
+ try{
+  const marks=[...p.host.querySelectorAll('.timeline-fact')].map(node=>node.querySelector('.timeline-fact-tone')?.getAttribute('aria-label')??null)
+  assert.deepEqual(marks,['风险','需注意','正面',null])
+ }finally{await p.close()}
+ setLanguage('en')
+ const q=await mount('timeline',{life,timeline:{status:'ready',generation_id:'g1',cards:[brief({facts})]}})
+ try{
+  assert.deepEqual([...q.host.querySelectorAll('.timeline-fact-tone')].map(node=>node.getAttribute('aria-label')),['Risk','Caution','Positive'])
+ }finally{await q.close();setLanguage('zh')}
+ const css=await readFile(new URL('src/renderer/workbench.css',ROOT),'utf8')
+ assert.ok(css.includes('.timeline-fact-tone'),'the dot hangs on the fact, not on its optional heading')
+})
+
 // ── Profile ──────────────────────────────────────────────────────────────
 
 const ref=(id:string)=>[{entry_id:id,version:1}]
@@ -197,6 +233,18 @@ test('entries added since the last visit are marked new with one noticing line; 
  Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){throw Error('denied')}})
  try{const q=await mount('profile',{life,profile_preparation:{status:'ready',draft,sources}});try{assert.equal(q.host.querySelectorAll('.profile-new').length,0);assert.ok(q.host.querySelector('.interest-tag'))}finally{await q.close()}}
  finally{Object.defineProperty(globalThis,'localStorage',original)}
+})
+
+test('a visit records the later of its own time and the newest shown entry, so a host clock ahead of this one does not re-mark seen entries',async()=>{
+ localStorage.clear()
+ const ahead=new Date(Date.now()+5*60000).toISOString()
+ const draft=portrait({interests:[{id:'i1',label:'Photography',detail:'x',refs:ref('s2'),added_at:'2026-10-01T00:00:00Z'},{id:'i4',label:'Pottery',detail:'z',refs:ref('s2'),added_at:ahead}]})
+ localStorage.setItem(PROFILE_LAST_VIEWED_KEY,String(Date.now()-86400000))
+ const first=await mount('profile',{life,profile_preparation:{status:'ready',draft,sources}})
+ try{assert.ok([...first.host.querySelectorAll('.profile-new')].some(node=>node.parentElement?.textContent?.includes('Pottery')),'new on the visit that first shows it')}finally{await first.close()}
+ assert.ok(Number(localStorage.getItem(PROFILE_LAST_VIEWED_KEY))>=Date.parse(ahead),'the stored visit covers the shown entry')
+ const again=await mount('profile',{life,profile_preparation:{status:'ready',draft,sources}})
+ try{assert.equal(again.host.querySelectorAll('.profile-new').length,0,'a seen entry is not new on the next visit')}finally{await again.close()}
 })
 
 test('projects show the current judgement and keep the classification correction',async()=>{

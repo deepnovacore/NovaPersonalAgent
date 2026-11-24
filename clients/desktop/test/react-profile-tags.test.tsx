@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {JSDOM} from 'jsdom'
 const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'https://nova.local/'})
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,localStorage:dom.window.localStorage})
-const {profileInterests,profileKeywords,isNewEntry,noticedLabels,readLastViewed,writeLastViewed,PROFILE_LAST_VIEWED_KEY}=await import('../src/renderer/react/pages/profile-tags')
+const {profileInterests,profileKeywords,isNewEntry,noticedLabels,readLastViewed,visitedAt,writeLastViewed,PROFILE_LAST_VIEWED_KEY}=await import('../src/renderer/react/pages/profile-tags')
 
 test('profileInterests reads structured items first and legacy shapes without clipping or inventing words',()=>{
  const long='A long legacy interest sentence, followed closely over time and never clipped'
@@ -39,4 +39,10 @@ test('the last-viewed time survives a missing or throwing storage',()=>{
  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage')!
  Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){throw Error('denied')}})
  try{assert.equal(readLastViewed(),null);assert.doesNotThrow(()=>writeLastViewed(1))}finally{Object.defineProperty(globalThis,'localStorage',original)}
+})
+
+test('a visit records the later of the device clock and the newest shown added_at',()=>{
+ assert.equal(visitedAt(1000,[]),1000)
+ assert.equal(visitedAt(1000,[{added_at:new Date(5000).toISOString()},{},{added_at:'not a date'}]),5000)
+ assert.equal(visitedAt(9000,[{added_at:new Date(5000).toISOString()}]),9000)
 })

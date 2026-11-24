@@ -46,7 +46,7 @@ test('an unsupported, contradictory, impossible or future date claim is dropped 
 test('shared date fixture: every quote supports exactly the documented dates',()=>{
  const fixture=JSON.parse(readFileSync(resolvePath(import.meta.dirname,import.meta.dirname.includes('/dist/')?'../../..':'../..','tests/fixtures/personal-agent/v1/contract/dates.json'),'utf8')) as {cases:FixtureCase[];strict_cases:FixtureCase[];pending_cases:unknown[]}
  assert.ok(fixture.cases.length>=30)
- assert.ok(fixture.strict_cases.length>=13);assert.deepEqual(fixture.pending_cases,[],'every known misreading is fixed')
+ assert.ok(fixture.strict_cases.length>=18);assert.deepEqual(fixture.pending_cases,[],'every known misreading is fixed')
  for(const item of [...fixture.cases,...fixture.strict_cases]){
   const input={id:'q',kind:item.source_kind,observed_at:item.observed_at,text:item.text??item.quote}
   assert.equal(messageDate(input,item.timezone),item.message_date,item.name)

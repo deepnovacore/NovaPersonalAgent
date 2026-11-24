@@ -41,6 +41,13 @@ export function writeLastViewed(at:number){
  try{globalThis.localStorage?.setItem(PROFILE_LAST_VIEWED_KEY,String(at))}catch{}
 }
 
+/**
+ * The time a visit records: the later of this device's clock and the newest `added_at` it showed, so a host clock running ahead
+ * never makes an entry already seen read as new on the next visit (the same rule as the Flutter client).
+ */
+export function visitedAt(now:number,shown:readonly {added_at?:string}[]):number{
+ return Math.max(now,...shown.map(item=>item.added_at?Date.parse(item.added_at):Number.NaN).filter(Number.isFinite))
+}
 /** An entry is new when it was added after the last visit; without a previous visit nothing is new. */
 export const isNewEntry=(item:{added_at?:string},lastViewed:number|null)=>lastViewed!==null&&!!item.added_at&&Date.parse(item.added_at)>lastViewed
 
