@@ -100,7 +100,7 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
         {service === 'local' && !selectedInstalled && <p className="warning" role="status">{t('请先下载并选择一个语言模型，否则本地模式无法回复。')}</p>}
         {service === 'local' && local?.engine?.error && <p className="warning" role="status">{t(ERRORS[local.engine.error] ?? '本地模型启动失败')}</p>}
         <h3>{t('语言模型')}</h3>
-        <p className="hint">{t('模型从 ModelScope 下载，失败时改用 Hugging Face；下载前会校验文件完整性。')}</p>
+        <p className="hint">{t('模型从 ModelScope 下载，失败时改用 Hugging Face；使用前会校验文件完整性。')}</p>
         {!local ? <p className="hint">{t('正在读取本地模型…')}</p> : llms.map((model: any) => <ModelCard key={model.id} model={model} selected={selection.llm === model.id} onSelect={choose} onCommand={command} busy={busy} supported={local.device.supported}/>)}
         {service === 'local' && selectedLlm?.capabilities?.taskExecution === 'experimental' && selection.stages?.task !== 'cloud' && <p className="hint" role="note">{t('这个模型调用工具不太稳定，偶尔会说做了实际没做的事，请以对话里显示的工具记录为准。复杂任务建议在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}
         {service === 'local' && selectedLlm?.capabilities?.taskExecution === 'unsupported' && selection.stages?.task !== 'cloud' && <p className="warning" role="status">{t('这个模型在评测中经常选错工具，甚至声称做了实际没做的事，只适合简单对话。请换更大的模型，或在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}
