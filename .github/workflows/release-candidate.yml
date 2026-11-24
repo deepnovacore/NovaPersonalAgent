@@ -15,8 +15,14 @@ on:
         options:
           - full
           - windows
+      repeat_tests:
+        description: Run the test suites even if CI already passed for this code
+        required: true
+        default: false
+        type: boolean
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -41,18 +47,29 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: node clients/desktop/scripts/check-release-version.mjs
+      # CI tests the same images. When it already passed for this code, only packaging, installation and launch
+      # are exercised again; otherwise, and on any doubt, the suites below run here.
+      - name: Look for a successful CI run of the same code
+        id: evidence
+        # Without an answer the suites run.
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_FULL: ${{ inputs.repeat_tests }}
+        run: node .github/scripts/ci-evidence.mjs
       - run: npm install --global npm@11.6.0
       - run: npm ci
       - run: npm run check
-        if: inputs.candidate_scope == 'full'
+        if: steps.evidence.outputs.full != 'false' && inputs.candidate_scope == 'full'
         env:
           NODE_OPTIONS: --max-old-space-size=4096
       - run: npm run test:runtime
-        if: inputs.candidate_scope == 'full' && runner.os != 'Windows'
+        if: steps.evidence.outputs.full != 'false' && inputs.candidate_scope == 'full' && runner.os != 'Windows'
       # Full runtime regression runs on macOS/Linux; Windows keeps platform
       # coverage plus the desktop/native/installer acceptance below.
       - run: npm run test:runtime:win:platform
-        if: runner.os == 'Windows'
+        if: steps.evidence.outputs.full != 'false' && runner.os == 'Windows'
       - name: Install Linux desktop test dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb libasound2 libgtk-3-0 libnss3 libgbm1 libsecret-1-0
@@ -67,10 +84,18 @@ jobs:
       # cache. The pinned install script is idempotent and closes that gap.
       - run: node clients/desktop/node_modules/electron/install.js
       - run: npm run test:desktop
+        if: steps.evidence.outputs.full != 'false'
       - run: npm run test:server-cli
-        if: inputs.candidate_scope == 'full'
+        if: steps.evidence.outputs.full != 'false' && inputs.candidate_scope == 'full'
       - run: npm run test:cli
-        if: inputs.candidate_scope == 'full'
+        if: steps.evidence.outputs.full != 'false' && inputs.candidate_scope == 'full'
+      # Documentation is not part of the evidence; check it whenever the suites that read it are skipped.
+      - name: Documentation contracts
+        if: steps.evidence.outputs.full == 'false' && (runner.os == 'Linux' || inputs.candidate_scope == 'windows')
+        shell: bash
+        run: |
+          npm run check:env-contract
+          node --test runtime/dist/test/documentation-contract.test.js clients/desktop/test/computer-use-ui.test.mjs
       - name: Build unsigned candidate bytes
         env:
           PACKAGE_SCRIPT: ${{ fromJSON('{"darwin-arm64":"package:mac:candidate","win32-x64":"package:win","linux-x64":"package:linux"}')[matrix.target] }}
