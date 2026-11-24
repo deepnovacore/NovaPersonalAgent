@@ -4,7 +4,8 @@
     "Map U+FF01..U+FF5E to U+0021..U+007E (subtract 0xFEE0) and U+3000 to U+0020.",
     "Replace every run of ECMAScript \\s whitespace with one U+0020.",
     "Trim, then lower-case.",
-    "This is intentionally not NFKC: the Dart client ships no Unicode normalizer, so both ends implement exactly this fold."
+    "This is intentionally not NFKC: the Dart client ships no Unicode normalizer, so both ends implement exactly this fold.",
+    "The same key is the dedup key for entry names: two names with one key are one entry (c++ and C++); names whose keys differ stay separate entries even when their base ids collide, and the later one takes the next \"-N\" suffix."
   ],
   "prefixes": {
     "work": "w",
@@ -94,6 +95,22 @@
         "w_8f5327e19c8a-2",
         "w_da9e5c679cf2",
         "w_da9e5c679cf2-2"
+      ]
+    },
+    {
+      "name": "symbols stay: C++, C# and .NET are distinct, c++ is the same entry as C++",
+      "kind": "keywords",
+      "names": [
+        "C++",
+        "C#",
+        ".NET",
+        "c++"
+      ],
+      "ids": [
+        "k_cedb1bac7efc",
+        "k_951a4d36e0a9",
+        "k_fb74851c8bc7",
+        "k_cedb1bac7efc-2"
       ]
     },
     {

@@ -214,7 +214,9 @@ async function run() {
       status: 'running', batches: []}
     const signal = AbortSignal.timeout(1_200_000), authorize = async () => {}, observations = []
     const byId = new Map(sources.map(entry => [entry.id, entry]))
-    const addedAt = refs => entries.earliestAddedAt(refs.map(ref => byId.get(ref.entry_id)?.observed_at))
+    // added_at: builds whose PROFILE_ENTRY_REFS keeps every reference (> 24) date an entry by the moment it is appended (a string);
+    // earlier append-compact builds took a function that dated it from its sources.
+    const addedAt = (entries?.PROFILE_ENTRY_REFS ?? 0) > 24 ? new Date().toISOString() : refs => entries.earliestAddedAt(refs.map(ref => byId.get(ref.entry_id)?.observed_at))
     let draft = incremental ? {about: null, work: [], interests: []} : null
     const entryCount = value => value ? value.work.length + value.interests.length + (value.keywords?.length ?? 0) : 0
     for (const [index, rows] of batches.entries()) {

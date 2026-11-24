@@ -27,6 +27,7 @@ import type {PersonalMemoryResource, PersonalMemoryRememberTurn, PersonalMemoryR
 import {CandidateSchema, EntryRevisionSchema, EvidenceRecordSchema, contentHash, type Candidate,type EntryRevision, type EvidenceRecord} from './store.js'
 import {prepareAutomaticCandidate} from './candidates.js'
 import {SOUL_BODY_MAX} from './memory-documents.js'
+import {PROFILE_STATEMENT_LOCATOR,PROFILE_STATEMENT_SOURCE} from './profile-statement.js'
 import {prepareConsolidation,generateConsolidation,memoryReadContext} from './consolidation.js'
 import {resolutionSchema,validateResolution,type ResolutionContext,type ResolutionDecision,type LifeResolution,type ResolvedLifeCandidate} from './resolution.js'
 
@@ -568,13 +569,16 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
    * Once per version: a hand-written self-introduction (a removed feature) becomes an ordinary user statement that the profile reads
    * like any other conversation input. Its id derives from the version and the text, so running again never duplicates it; the
    * old field itself stays readable and is never rewritten.
+   * The two steps (evidence, processing grant) are resumable: an interrupted run finds the evidence but no grant record and grants it
+   * under the consent in effect now. Any existing grant record, including a later revocation, is respected and never overwritten.
    */
   async migrateProfileStatement(about:string,version:number):Promise<boolean>{
     const text=about.trim();if(!text||version<1)return false
-    const sourceId='profile-statement',source=MemorySourceRefSchema.parse({type:'conversation',ref:'profile-statement:v'+version,observed_at:new Date().toISOString()}),body='用户陈述（原手写自我介绍）：\n'+text
+    const sourceId=PROFILE_STATEMENT_SOURCE,source=MemorySourceRefSchema.parse({type:'conversation',ref:PROFILE_STATEMENT_LOCATOR+version,observed_at:new Date().toISOString()}),body='用户陈述（原手写自我介绍）：\n'+text
     const record=this.#evidenceRecord(source,body,'conversation',sourceId,undefined,true,undefined,false)
-    if(await this.options.client.memory('evidence',{id:record.id})!==null)return false
-    await this.#admit(source,body,'conversation',sourceId,undefined,true);return true
+    if(await this.options.client.memory('evidence',{id:record.id})===null){await this.#admit(source,body,'conversation',sourceId,undefined,true);return true}
+    if(this.options.inputConsent!==true||await this.options.client.memory('source_grant',{source_id:this.prefix+sourceId,action:'get'})!==null)return false
+    await this.setProcessingConsent(sourceId,this.processingGrant(true));return true
   }
   async observeSource(input:MemoryObservation):Promise<MemoryEntry|null>{
     const q=MemoryObservationSchema.parse(input)
@@ -865,8 +869,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     const expected_revision=z.number().int().positive().parse(version),request_id=z.string().min(1).max(200).parse(requestId)
     // Invalidate all model work already in flight, including candidates whose keys drift.
     this.#invalidatePurgeWork()
-    // Purging the hand-written profile also removes the user statement migrated from it, before the purge compacts the ledger.
-    if(id.startsWith(this.prefix+'life:profile:'))await this.options.client.memory('delete_source',{source_id:this.prefix+'profile-statement'})
+    // The ledger purge removes a migrated profile statement in its own transaction, after the target and revision checks.
     try{return purgeResultSchema.parse(await this.options.client.memory('purge',{request_id,entry_prefix:this.prefix,selection:{kind:'entry',id,expected_revision}}))}
     finally{await this.#refreshAfterPurge()}
   }

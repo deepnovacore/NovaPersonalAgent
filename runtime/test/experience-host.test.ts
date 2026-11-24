@@ -64,7 +64,14 @@ test('structured Timeline details survive refresh and restart and reject ungroun
   timeline=[{...timeline[0]!,facts:[{...details.facts[0]!,ref:'missing'}]}]
   await assert.rejects(refresh(),/experience_reference_invalid/)
   assert.deepEqual(host.snapshot().timeline.cards[0],card)
-  timeline=[{...timeline[0]!,facts:[{...details.facts[0]!,quote:'Invented quote'}]}]
+  // A fact quote follows the main timeline rule: a mismatched quote is removed and the fact stays; a fact without one is valid.
+  timeline=[{...timeline[0]!,facts:[{...details.facts[0]!,quote:'Invented quote'},{label:'',tone:'neutral',text:'No quote here',ref:'sample:1'} as typeof details.facts[0]]}]
+  await refresh()
+  assert.deepEqual(host.snapshot().timeline.cards[0]!.facts?.map(fact=>[fact.text,fact.quote]),[['Review is pending',undefined],['No quote here',undefined]])
+  // People quotes and date claims stay strict.
+  timeline=[{...timeline[0]!,people:[{name:'Sample',quote:'Invented quote',ref:'sample:1'}]} as typeof timeline[0]]
+  await assert.rejects(refresh(),/experience_reference_invalid/)
+  timeline=[{...details,...base.snapshot.timeline[0]!,temporal:{kind:'deadline',dates:[{role:'deadline',date:'2026-10-10',ref:'sample:1',quote:'Invented quote'}]}} as typeof timeline[0]]
   await assert.rejects(refresh(),/experience_reference_invalid/)
  }finally{await host.close();await rm(root,{recursive:true,force:true})}
 })

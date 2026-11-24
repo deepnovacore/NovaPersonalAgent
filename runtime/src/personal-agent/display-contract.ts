@@ -51,7 +51,11 @@ export type TimelineFeedContract=z.infer<typeof timelineFeedContract>
 
 /** Ids are opaque, but never blank: surrounding whitespace is trimmed and a whitespace-only id is rejected. */
 const entryId=z.string().trim().min(1).max(128).regex(/\S/)
-/** When an entry first appeared, from its own source times; omitted when unknown (never "now"). Clients compare it with their last-viewed time. */
+/**
+ * `added_at`: the moment the entry was first appended to the profile (not a source-message time). A compaction that merges
+ * entries keeps the earliest `added_at` among them; it is never moved forward afterwards. Omitted on entries stored before it
+ * existed. Clients compare it with their last-viewed time to mark entries added since then.
+ */
 export const profileAddedAt=z.iso.datetime({offset:true})
 /** A real calendar date (2026-02-30 is rejected). */
 export const calendarDate=z.iso.date()

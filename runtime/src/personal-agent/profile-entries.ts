@@ -1,8 +1,9 @@
-import {profileAddedAt,profileEntryBaseId} from './display-contract.js'
+import {profileAddedAt,profileEntryBaseId,profileEntryKey} from './display-contract.js'
 
 /**
  * The profile is append-only between compactions. Every work item, interest and keyword is an entry with a persistent `id`
- * (assigned once, when it is first stored, never recomputed) and `added_at` (when it first appeared, from its own source times).
+ * (assigned once, when it is first stored, never recomputed) and `added_at` (when it was first appended to the profile; a
+ * merge keeps the earliest of the merged entries). `added_at` is not a source-message time.
  * Appending never rewrites an existing entry; a periodic compaction merges duplicates, retires stale entries and converges to
  * the display caps. Between compactions the visible profile is the newest `PROFILE_LIMITS` entries of each kind.
  */
@@ -11,7 +12,11 @@ export const PROFILE_LIMITS={work:6,interests:8,keywords:6} as const
 export const PROFILE_COMPACT_FACTOR=2
 /** Appends stop at four times the cap; candidates beyond it wait for the next compaction. */
 export const PROFILE_STORE_FACTOR=4
-export const PROFILE_ENTRY_REFS=24
+/**
+ * Every reference an entry depends on is kept, so deleting any of its sources still finds it. A merge whose union would exceed
+ * this bound is not applied (its stored entries stay as they are); display code limits what it shows on its own.
+ */
+export const PROFILE_ENTRY_REFS=256
 export type ProfileKind=keyof typeof PROFILE_LIMITS
 const PREFIX:Record<ProfileKind,string>={work:'w',interests:'i',keywords:'k'}
 
@@ -22,18 +27,27 @@ type Interest=EntryMeta&{label:string;detail:string;text:string;refs:Ref[]}
 type Keyword=EntryMeta&{text:string;refs:Ref[]}
 export interface ProfileEntries {work:Work[];interests:Interest[];keywords?:Keyword[]|undefined}
 
-/** Case, width, whitespace and punctuation do not make a different entry. */
-export const normalizedEntryText=(text:string)=>text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu,'')
+/**
+ * Case, width, whitespace and punctuation do not make a different entry, but symbols that carry meaning inside a word do:
+ * `+` and `#` after a letter, digit or another of themselves (C++, C#), and `.` before a letter or digit (.NET, Node.js).
+ * Built on the shared id fold `profileEntryKey` (not NFKC), so a client can derive the same key.
+ */
+export const normalizedEntryText=(text:string)=>{
+ const chars=[...profileEntryKey(text)],word=/[\p{L}\p{N}]/u,mark=/[\s\p{P}\p{S}]/u
+ return chars.filter((char,index)=>{
+  if(!mark.test(char))return true
+  if(char==='+'||char==='#'){let i=index-1;while(i>=0&&chars[i]===char)i--;return i>=0&&word.test(chars[i]!)}
+  return char==='.'&&index+1<chars.length&&word.test(chars[index+1]!)
+ }).join('')
+}
 /** The naming field of an entry: a work title, an interest label, a keyword. */
 export function profileEntryName(kind:ProfileKind,entry:{title?:string;label?:string;text?:string}):string{
  return kind==='work'?entry.title??'':kind==='interests'?entry.label??entry.text??'':entry.text??''
 }
-/** Keys an entry is a duplicate under: its name, and for work and interests also its body. */
-function entryKeys(kind:ProfileKind,entry:{title?:string;label?:string;text?:string;detail?:string}):string[]{
- const keys=[normalizedEntryText(profileEntryName(kind,entry))]
- if(kind!=='keywords'){const body=normalizedEntryText(kind==='work'?entry.text??'':entry.detail||entry.text||'');if(body)keys.push(kind+':body:'+body)}
- return keys.filter(Boolean)
-}
+/** The normalized full name an entry is a duplicate under: the shared id fold, so case and width fold but symbols stay (C++, C# and .NET are distinct; c++ equals C++). */
+const nameKey=(kind:ProfileKind,entry:{title?:string;label?:string;text?:string})=>profileEntryKey(profileEntryName(kind,entry))
+/** The normalized body of a work item or interest. A body match alone is a duplicate only when the two share a source. */
+const bodyKey=(kind:ProfileKind,entry:{text?:string;detail?:string})=>kind==='keywords'?'':normalizedEntryText(kind==='work'?entry.text??'':entry.detail||entry.text||'')
 /** The same derivation as display-contract `profileEntryIds`, shared with the Dart client. */
 const baseId=(kind:ProfileKind,name:string)=>profileEntryBaseId(PREFIX[kind],name)
 
@@ -56,30 +70,34 @@ export function assignProfileIds<T extends ProfileEntries>(draft:T):T{
  return next
 }
 
-/** Earliest valid source time among an entry's references; undefined when none is known (never "now"). */
+/** Earliest valid time among the given ones; undefined when none is valid. */
 export function earliestAddedAt(times:readonly (string|undefined)[]):string|undefined{
  return times.flatMap(at=>{if(!at||!profileAddedAt.safeParse(at).success)return [];const ms=Date.parse(at);return Number.isFinite(ms)?[{at,ms}]:[]}).sort((a,b)=>a.ms-b.ms)[0]?.at
 }
 
 export interface AppendStats {candidates:number;dedup_dropped:number;appended:number;overflow:number}
 /**
- * Appends new candidates after the stored entries. A candidate whose name or body already exists (normalized), or repeats an
- * earlier candidate, is dropped; existing entries are never touched. `addedAt` dates each new entry from its own references.
+ * Appends new candidates after the stored entries. A candidate whose name already exists (normalized), or whose body matches an
+ * entry that shares one of its sources, or that repeats an earlier candidate that way, is dropped; existing entries are never
+ * touched. `addedAt` is the moment of this append: a new entry records when it first entered the profile.
  */
-export function appendProfileEntries<T extends ProfileEntries>(previous:T,candidates:ProfileEntries,addedAt:(refs:readonly Ref[])=>string|undefined):{draft:T;stats:AppendStats}{
+export function appendProfileEntries<T extends ProfileEntries>(previous:T,candidates:ProfileEntries,addedAt:string|undefined):{draft:T;stats:AppendStats}{
  const stats:AppendStats={candidates:0,dedup_dropped:0,appended:0,overflow:0}
  const next={...previous,work:[...previous.work],interests:[...previous.interests],...(previous.keywords||candidates.keywords?.length?{keywords:[...(previous.keywords??[])]}:{})} as T
  for(const kind of ['work','interests','keywords'] as const){
   const stored=(next[kind]??[]) as (EntryMeta&{title?:string;label?:string;text?:string;detail?:string;refs:Ref[]})[]
-  const seen=new Set(stored.flatMap(entry=>entryKeys(kind,entry)))
+  const names=new Set(stored.map(entry=>nameKey(kind,entry)))
+  const duplicate=(candidate:typeof stored[number])=>{
+   const body=bodyKey(kind,candidate),sources=new Set(candidate.refs.map(ref=>ref.entry_id))
+   return names.has(nameKey(kind,candidate))||!!body&&stored.some(entry=>bodyKey(kind,entry)===body&&entry.refs.some(ref=>sources.has(ref.entry_id)))
+  }
   for(const candidate of (candidates[kind]??[]) as typeof stored){
    stats.candidates++
-   const keys=entryKeys(kind,candidate)
-   if(!keys.length||keys.some(key=>seen.has(key))){stats.dedup_dropped++;continue}
+   if(!nameKey(kind,candidate)||duplicate(candidate)){stats.dedup_dropped++;continue}
    if(stored.length>=PROFILE_LIMITS[kind]*PROFILE_STORE_FACTOR){stats.overflow++;continue}
-   for(const key of keys)seen.add(key)
-   const {id:_,added_at:__,...fields}=candidate,at=addedAt(candidate.refs)
-   stored.push({...fields,...(at?{added_at:at}:{})});stats.appended++
+   names.add(nameKey(kind,candidate))
+   const {id:_,added_at:__,...fields}=candidate
+   stored.push({...fields,...(addedAt?{added_at:addedAt}:{})});stats.appended++
   }
   if(kind==='keywords'&&!stored.length)delete (next as Record<string,unknown>).keywords
   else (next as Record<string,unknown>)[kind]=stored
@@ -108,7 +126,8 @@ export function profileCompactionDue(state:{draft:ProfileEntries|null;generation
  if(!state.draft)return 'first'
  if(!state.generation_current)return 'rebuild'
  if(state.manual)return 'manual'
- if((['work','interests','keywords'] as const).some(kind=>(state.draft![kind]?.length??0)>PROFILE_LIMITS[kind]*PROFILE_COMPACT_FACTOR))return 'oversize'
+ // Only appends make a kind oversized; a compaction that could not shrink it is not retried until something new arrives.
+ if(state.appended_since>0&&(['work','interests','keywords'] as const).some(kind=>(state.draft![kind]?.length??0)>PROFILE_LIMITS[kind]*PROFILE_COMPACT_FACTOR))return 'oversize'
  if(state.appended_since>0&&state.local_day&&state.compacted_day!==state.local_day)return 'daily'
  return null
 }
@@ -116,18 +135,20 @@ export function profileCompactionDue(state:{draft:ProfileEntries|null;generation
 export interface CompactedEntry {from?:readonly string[];refs:Ref[]}
 /**
  * Applies a compaction to the stored entries. An entry that merges stored ones (`from`) keeps the earliest of their ids and
- * `added_at` and the union of their references; a new entry gets a new id and is dated by its own references.
+ * `added_at` and the complete union of their references; a new entry gets a new id and `addedAt` (the moment of this
+ * compaction). A merge whose references could not all be kept is not applied: the stored entries it named stay unchanged.
  */
-export function mergeCompacted<K extends ProfileKind,E extends EntryMeta&CompactedEntry>(kind:K,previous:readonly (EntryMeta&{refs:Ref[]})[],compacted:readonly E[],addedAt:(refs:readonly Ref[])=>string|undefined):(Omit<E,'from'>&EntryMeta)[]{
+export function mergeCompacted<K extends ProfileKind,E extends EntryMeta&CompactedEntry>(kind:K,previous:readonly (EntryMeta&{refs:Ref[]})[],compacted:readonly E[],addedAt:string|undefined):(Omit<E,'from'>&EntryMeta)[]{
  const byId=new Map(previous.flatMap(entry=>entry.id?[[entry.id,entry] as const]:[]))
  const claimed=new Set<string>()
- return compacted.slice(0,PROFILE_LIMITS[kind]).map(entry=>{
+ return compacted.slice(0,PROFILE_LIMITS[kind]).flatMap(entry=>{
   const {from,...fields}=entry
   const sources=(from??[]).flatMap(id=>{const prior=byId.get(id);return prior&&!claimed.has(id)?[prior]:[]})
+  const refs=[...new Map([...fields.refs,...sources.flatMap(prior=>prior.refs)].map(ref=>[ref.entry_id+'\u0000'+String(ref.version),ref])).values()]
+  if(refs.length>PROFILE_ENTRY_REFS)return sources.map(prior=>{claimed.add(prior.id!);return prior as unknown as Omit<E,'from'>&EntryMeta})
   const earliest=sources.map((prior,index)=>({prior,index,ms:prior.added_at?Date.parse(prior.added_at):Infinity})).sort((a,b)=>a.ms-b.ms||a.index-b.index)[0]?.prior
   for(const prior of sources)claimed.add(prior.id!)
-  const refs=[...new Map([...fields.refs,...sources.flatMap(prior=>prior.refs)].map(ref=>[ref.entry_id+'\u0000'+String(ref.version),ref])).values()].slice(0,PROFILE_ENTRY_REFS)
-  const at=earliestAddedAt([...sources.map(prior=>prior.added_at),addedAt(fields.refs)])
-  return {...fields,refs,...(earliest?.id?{id:earliest.id}:{}),...(at?{added_at:at}:{})} as Omit<E,'from'>&EntryMeta
+  const at=sources.length?earliestAddedAt(sources.map(prior=>prior.added_at))??addedAt:addedAt
+  return [{...fields,refs,...(earliest?.id?{id:earliest.id}:{}),...(at?{added_at:at}:{})} as Omit<E,'from'>&EntryMeta]
  })
 }

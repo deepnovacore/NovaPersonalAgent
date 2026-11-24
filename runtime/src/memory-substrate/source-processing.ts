@@ -6,7 +6,7 @@ import {canonicalJson} from '../text/canonical-json.js'
 import {sha256} from './source-state.js'
 import {effectiveEvidence,processingStamp,type EvidenceRecord} from './store.js'
 import {type ProfileDraft,profileDraftSchema,PROFILE_GENERATION_VERSION} from '../personal-agent/profile-warmup.js'
-import {appendProfileEntries,assignProfileIds,earliestAddedAt,profileCompactionDue} from '../personal-agent/profile-entries.js'
+import {appendProfileEntries,assignProfileIds,profileCompactionDue} from '../personal-agent/profile-entries.js'
 /** Keywords are optional: an empty list is stored as an absent key so older drafts and their hashes stay unchanged. */
 const keywordsField=<T>(items:readonly T[])=>items.length?{keywords:[...items]}:{}
 
@@ -41,7 +41,7 @@ export const SOURCE_PROCESSING_VERSION='source-processing-v5'
 const base=z.object({prefix:z.string().regex(/^personal:[^:]+:$/u),provider:id,recipe:id.default(SOURCE_PROCESSING_VERSION),participants:z.boolean().default(false),correction_provider:z.string().max(256).default('')})
 const owner={batch_id:id,task_id:id,run_id:id}
 export const processingRequestSchema=z.discriminatedUnion('action',[
- z.object({action:z.literal('claim')}).strict(),
+ z.object({action:z.literal('claim'),local_day:localDaySchema.optional()}).strict(),
  z.object({action:z.literal('status')}).strict(),
  z.object({action:z.literal('batch'),batch_id:id}).strict(),
  z.object({action:z.literal('bind'),...owner}).strict(),
@@ -304,13 +304,23 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   // A generation-rule change is work even when the source event queue is empty.
   // Keep observation receipts; one authorized seed batch rehydrates the whole selection.
   const stored=db.prepare('SELECT payload_json FROM processing_profiles WHERE prefix=? AND provider=?').get(prefix,provider),cached=stored?profileCacheSchema.parse(JSON.parse(String(stored.payload_json))):null
-  if(cached?.synthesis_key&&cached.generation_version!==PROFILE_GENERATION_VERSION){
+  const seedProfile=()=>{
+   if(!cached)return null
    const items:ProcessingRef[]=[];let chars=0
    for(const ref of cached.refs){if(!readRefs(db,prefix,consumer,[ref],recipe,participants))continue;if(items.length>=8||chars+ref.end-ref.start>16000)break;items.push(ref);chars+=ref.end-ref.start}
-   if(items.length){const batch:ProcessingBatch={profile_only:true,correction_version:correctionVersion(),id:randomUUID(),prefix,provider,items,end:{...state.cursor},status:'claimed',task_id:null,run_id:null,created_at:new Date().toISOString(),result_hash:null};saveBatch(db,batch);return batch}
+   if(!items.length)return null
+   const batch:ProcessingBatch={profile_only:true,correction_version:correctionVersion(),id:randomUUID(),prefix,provider,items,end:{...state.cursor},status:'claimed',task_id:null,run_id:null,created_at:new Date().toISOString(),result_hash:null};saveBatch(db,batch);return batch
   }
+  if(cached?.synthesis_key&&cached.generation_version!==PROFILE_GENERATION_VERSION){const batch=seedProfile();if(batch)return batch}
   const events=db.prepare('SELECT seq,evidence_id FROM processing_events WHERE prefix=? AND seq>=? ORDER BY seq LIMIT 200').all(prefix,state.cursor.seq+Number(state.cursor.offset===0))
-  if(!events.length)return null
+  if(!events.length){
+   // A due daily, oversized or manual compaction is work of its own: without new source events it still gets a batch.
+   // A first or rebuild compaction waits for inputs (above, or the next source event) instead.
+   if(!cached||!q.local_day)return null
+   const hasProfile=!!cached.draft.about||cached.draft.work.length>0||cached.draft.interests.length>0
+   const due=profileCompactionDue({draft:hasProfile?cached.draft:null,generation_current:!!cached.synthesis_key&&cached.generation_version===PROFILE_GENERATION_VERSION,manual:!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='compact' AND id=? AND value='pending'").get(prefix,provider),compacted_day:cached.compacted_day,appended_since:cached.appended_since??0,local_day:q.local_day})
+   return due==='daily'||due==='oversize'||due==='manual'?seedProfile():null
+  }
   const end={...state.cursor},items:ProcessingRef[]=[],seen=new Set<string>();let chars=0
   for(const event of events){
    const seq=Number(event.seq),current=source(db,prefix,consumer,String(event.evidence_id),recipe,participants)
@@ -364,7 +374,7 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   }
   if(q.action==='profile'&&q.batch_id)track(q.batch_id,content.refs.filter(ref=>readRefs(db,prefix,consumer,[ref],recipe,participants)!==null))
   const {keywords:cachedKeywords,...cachedDraft}=content.draft
-  const draft=assignProfileIds({...cachedDraft,about:content.about_parts?joinAbout(content.about_parts.filter(valid)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))})
+  const draft=assignProfileIds({...cachedDraft,about:content.about_parts?.length?joinAbout(content.about_parts.filter(valid)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))})
   const result={revision:Number(saved?.revision??0),draft:draft.about||draft.work.length||draft.interests.length||draft.keywords?.length?draft:null}
   if(q.action==='profile')return result
   const decisions=db.prepare('SELECT kind,id,value FROM processing_decisions WHERE prefix=?').all(prefix)
@@ -506,23 +516,30 @@ const profileContext=(localDay?:string)=>{
   const merge=<T>(fresh:T[],prior:T[],key:(item:T)=>string,limit:number)=>[...new Map([...fresh,...prior].map(item=>[key(item),item] as const).reverse()).values()].reverse().slice(0,limit)
   const empty=(draft:ProfileDraft)=>!draft.about&&!draft.work.length&&!draft.interests.length&&!(draft.keywords??[]).length
   const kept=(oldDraft?{about:oldDraft.about&&authorizedFact(oldDraft.about)?oldDraft.about:null,work:oldDraft.work.filter(authorizedFact),interests:oldDraft.interests.filter(authorizedFact),...keywordsField((oldDraft.keywords??[]).filter(authorizedFact))}:{about:null,work:[],interests:[]}) as ProfileDraft
-  // An entry's added_at comes from its own originals' source times, never from "now".
-  const addedAt=(refs:readonly {entry_id:string}[])=>earliestAddedAt(refs.map(ref=>originals.items.find(item=>item.evidence_id===ref.entry_id)?.observed_at))
+  // added_at is the moment an entry first enters the profile (this append), not a source-message time.
+  const addedAt=new Date().toISOString()
   let appended=0
-  const aboutParts=q.defer_profile||q.profile_mode==='append'?(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(authorizedFact):q.profile_context_key?(q.draft.about?[q.draft.about]:[]):[...(q.draft.about?[q.draft.about]:[]),...(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(fact=>retain(fact))].slice(0,6)
+  let aboutParts=q.defer_profile||q.profile_mode==='append'?(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(authorizedFact):q.profile_context_key?(q.draft.about?[q.draft.about]:[]):[...(q.draft.about?[q.draft.about]:[]),...(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(fact=>retain(fact))].slice(0,6)
   let draft:ProfileDraft
   if(q.defer_profile)draft=kept
   else if(q.profile_mode==='append'){
    // Appending never rewrites an existing entry: new candidates go after the stored ones, duplicates are dropped.
    const result=appendProfileEntries(kept,q.draft,addedAt);draft=result.draft;appended=result.stats.appended
-  }else if(q.profile_context_key)draft=empty(q.draft)&&!empty(kept)?kept:assignProfileIds(q.draft)
+  }else if(q.profile_context_key){
+   // An empty compaction keeps the stored profile, including the about parts it is read from.
+   if(empty(q.draft)&&!empty(kept)){draft=kept;aboutParts=(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(authorizedFact)}
+   else draft=assignProfileIds(q.draft)
+  }
   else draft=assignProfileIds(profileDraftSchema.parse({...q.draft,about:joinAbout(aboutParts),work:merge(q.draft.work,(oldDraft?.work??[]).filter(fact=>retain(fact,'work')),(item)=>item.title,6),interests:merge(q.draft.interests,(oldDraft?.interests??[]).filter(fact=>retain(fact,'interests')),(item)=>item.text,8),...keywordsField(merge(q.draft.keywords??[],(oldDraft?.keywords??[]).filter(fact=>retain(fact,'keywords')),(item)=>item.text.toLowerCase(),6))}))
   draft=profileDraftSchema.parse(draft)
   const products=q.products?understandingProductsSchema.parse({projects:merge(q.products.projects,(old?.products?.projects??[]).filter(fact=>retain(fact)),(item)=>item.id,24),suggestions:merge(q.products.suggestions,(old?.products?.suggestions??[]).filter(fact=>retain(fact)),(item)=>item.id,24)}):batch.profile_only&&old?.products?{projects:old.products.projects.filter(authorizedFact),suggestions:old.products.suggestions.filter(authorizedFact)}:undefined
   const entryFacts=[...draft.work.map(fact=>({fact,kind:'work' as const})),...draft.interests.map(fact=>({fact,kind:'interests' as const})),...(draft.keywords??[]).map(fact=>({fact,kind:'keywords' as const}))]
   const facts=[...(draft.about?[draft.about]:[]),...entryFacts.map(item=>item.fact),...(products?.projects??[]),...(products?.suggestions??[])],ids=new Set(facts.flatMap(f=>f.refs.map(r=>r.entry_id)))
   const refs=[...new Map([...q.refs,...(old?.refs??[])].filter((r:ProcessingRef)=>ids.has(r.evidence_id)&&readRefs(db,prefix,consumer,[r],recipe,participants)!==null).map((r:ProcessingRef)=>[canonicalJson(r),r])).values()]
-  const scopeOf=(fact:{refs:{entry_id:string}[]},key:string)=>oldScopes.get(key)??q.refs.filter(ref=>fact.refs.some(r=>r.entry_id===ref.evidence_id))
+  // A compaction may merge stored entries under one surviving id: its scope is rebuilt from the slices of every evidence it now
+  // cites (old and new), so rescanning any merged source still refreshes it.
+  const citedSlices=(fact:{refs:{entry_id:string}[]})=>[...q.refs,...(old?.refs??[])].filter((ref:ProcessingRef)=>fact.refs.some(r=>r.entry_id===ref.evidence_id))
+  const scopeOf=(fact:{refs:{entry_id:string}[]},key:string)=>compaction?[...new Map([...(oldScopes.get(key)??[]),...citedSlices(fact)].map((ref:ProcessingRef)=>[canonicalJson(ref),ref])).values()]:oldScopes.get(key)??q.refs.filter(ref=>fact.refs.some(r=>r.entry_id===ref.evidence_id))
   const fact_scopes:Record<string,ProcessingRef[]>={}
   for(const {fact,kind} of entryFacts)fact_scopes[factKey(fact,kind)]=scopeOf(fact,factKey(fact,kind))
   for(const fact of [...(draft.about?[draft.about]:[]),...(products?.projects??[]),...(products?.suggestions??[]),...aboutParts])fact_scopes[factKey(fact)]=scopeOf(fact,factKey(fact))
@@ -534,7 +551,7 @@ const profileContext=(localDay?:string)=>{
   const archived=latest?JSON.parse(String(latest.payload_json)) as {draft:unknown;generated_at?:string}:null
   // Compare display shape only: ids, first-seen times and a legacy interest's derived fields are not a new publication.
   const reused=!!archived&&publicationShape(archived.draft)===publicationShape(draft)
-  const payload=canonicalJson({draft,refs,about_parts:aboutParts,fact_scopes,publication_key:publicationKey,profile_pending:q.defer_profile===true,...Object.fromEntries(Object.entries(profileState).filter(([,value])=>value!==undefined)),...(q.profile_context_key&&!q.defer_profile?{synthesis_key:q.profile_context_key,generation_version:PROFILE_GENERATION_VERSION}:{}),...(products?{products,generated_at:reused?archived?.generated_at??old?.generated_at:batch.profile_only?old?.generated_at:batch.created_at}:{})})
+  const payload=canonicalJson({draft,refs,about_parts:aboutParts,fact_scopes,publication_key:publicationKey,profile_pending:q.defer_profile===true,...Object.fromEntries(Object.entries(profileState).filter(([,value])=>value!==undefined)),...(q.profile_context_key&&!q.defer_profile?{synthesis_key:q.profile_context_key,generation_version:PROFILE_GENERATION_VERSION}:old?.synthesis_key&&old.generation_version?{synthesis_key:old.synthesis_key,generation_version:old.generation_version}:{}),...(products?{products,generated_at:reused?archived?.generated_at??old?.generated_at:batch.profile_only?old?.generated_at:batch.created_at}:{})})
   for(const item of products?.suggestions??[]){const original=readRefs(db,prefix,consumer,refs.filter((ref:ProcessingRef)=>item.refs.some(r=>r.entry_id===ref.evidence_id)),recipe,participants)?.items[0];if(!original)continue;const identity={id:item.id,kind:item.kind,title:item.title,project_id:item.project_id,source_key:original.source_key};db.prepare('INSERT INTO processing_identities VALUES(?,?,?,?,?) ON CONFLICT(prefix,id) DO UPDATE SET evidence_id=excluded.evidence_id,source_key=excluded.source_key,payload_json=excluded.payload_json').run(prefix,item.id,original.evidence_id,original.source_key,canonicalJson(identity))}
   db.prepare('DELETE FROM processing_identities WHERE prefix=? AND rowid NOT IN (SELECT rowid FROM processing_identities WHERE prefix=? ORDER BY rowid DESC LIMIT 1000)').run(prefix,prefix)
   db.prepare('INSERT INTO processing_profiles VALUES(?,?,?,?) ON CONFLICT(prefix,provider) DO UPDATE SET revision=excluded.revision,payload_json=excluded.payload_json').run(prefix,provider,revision+1,payload)

@@ -631,8 +631,61 @@ test('companion fields: a malformed question is dropped alone, a closing needs h
   assert.equal(cards.get('Ended release')!.closing,'这件事已经收尾')
   assert.equal(brief.snapshot().opening,'先看看节点告警')
   opening={not:'a line'};await brief.refresh()
-  assert.equal(brief.snapshot().opening,'先看看节点告警','a malformed opening never fails the batch and keeps the previous line')
+  assert.equal(brief.snapshot().opening,undefined,'a malformed opening never fails the batch; a finished synthesis without one clears the old line')
   assert.equal(brief.snapshot().cards.length,3)
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a closing claiming completion needs a cited quote that says so; a passed deadline only supports saying the date passed',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-closing-'))
+ const card=reply.cards[0]!,started={...input,id:'started',text:'昨天开始联调',observed_at:'2026-10-16T01:00:00Z'},due={...input,id:'due',text:'10月10日截止提交',observed_at:'2026-10-09T01:00:00Z'}
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards:[
+  {...card,title:'Started only',refs:['started'],facts:[{text:'Integration started',quote:'昨天开始联调',ref:'started'}],temporal:{kind:'event',dates:[{role:'started',date:'2026-10-15',ref:'started',quote:'昨天开始联调'}]},closing:'联调已经完成'},
+  {...card,title:'Due passed, claims done',refs:['due'],facts:[{text:'Submission due',quote:'10月10日截止提交',ref:'due'}],temporal:{kind:'deadline',dates:[{role:'deadline',date:'2026-10-10',ref:'due',quote:'10月10日截止提交'}]},closing:'提交已完成'},
+ ]} as never),()=>undefined)
+ const brief2=new TimelineBrief(join(dir,'timeline2.json'),()=>Promise.resolve({cards:[
+  {...card,title:'Due passed, says so',refs:['due'],facts:[{text:'Submission due',quote:'10月10日截止提交',ref:'due'}],temporal:{kind:'deadline',dates:[{role:'deadline',date:'2026-10-10',ref:'due',quote:'10月10日截止提交'}]},closing:'截止日已过'},
+ ]} as never),()=>undefined)
+ try{
+  await brief.open();brief.update([started,due],'2026-10-17','Asia/Shanghai');await brief.refresh()
+  const cards=new Map(brief.snapshot().cards.map(item=>[item.title,item]))
+  assert.equal(cards.get('Started only')!.closing,undefined,'a start is not a completion')
+  assert.equal(cards.get('Due passed, claims done')!.closing,undefined,'a passed deadline is not a completion')
+  await brief2.open();brief2.update([due],'2026-10-17','Asia/Shanghai');await brief2.refresh()
+  assert.equal(brief2.snapshot().cards[0]!.closing,'截止日已过')
+ }finally{await brief.close();await brief2.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('the opening belongs to its account and its cards: another account, a hidden last card or withdrawn sources never show it',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-opening-'))
+ const access=(scope:string,refs:string[]=[])=>({scope,allowed:true,legacy_refs:refs})
+ let opening:string|undefined='先看看节点告警'
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({...reply,...(opening?{opening,opening_refs:['message']}:{})}),()=>undefined)
+ try{
+  await brief.open();brief.update([input],'2026-10-17','UTC',access('account-a',[input.id]));await brief.refresh()
+  assert.equal(brief.snapshot().opening,'先看看节点告警')
+  // Account B has cards of its own but no opening of its own: A's line never appears there.
+  const other={...input,version:'v-b'}
+  opening=undefined;brief.update([other],'2026-10-17','UTC',access('account-b',[other.id]));await brief.refresh({force:true})
+  assert.ok(brief.snapshot().cards.length>0);assert.equal(brief.snapshot().opening,undefined)
+  // Back on A, after B's finished synthesis cleared the stored line, nothing stale shows either.
+  brief.update([input],'2026-10-17','UTC',access('account-a',[input.id]));assert.equal(brief.snapshot().opening,undefined)
+  opening='先看看节点告警';await brief.refresh({force:true});assert.equal(brief.snapshot().opening,'先看看节点告警')
+  brief.unavailable();assert.equal(brief.snapshot().opening,undefined,'withdrawn sources hide the line with its cards')
+  brief.update([input],'2026-10-17','UTC',access('account-a',[input.id]));assert.equal(brief.snapshot().opening,'先看看节点告警')
+  await brief.dismiss(brief.snapshot().cards[0]!.id);assert.equal(brief.snapshot().opening,undefined,'hiding the last card it was written for hides it')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a hidden matter rewritten by a manual refresh under a new title keeps its id and stays hidden',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-hidden-'))
+ let title='Check the node'
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards:[{...reply.cards[0]!,title}]} as never),()=>undefined)
+ try{
+  await brief.open();brief.update([input],'2026-10-17','UTC');await brief.refresh()
+  await brief.dismiss(brief.snapshot().cards[0]!.id);assert.equal(brief.snapshot().cards.length,0)
+  title='The node outage, rewritten';await brief.refresh({force:true})
+  assert.equal(brief.snapshot().cards.length,0,'no new id resurrects the hidden matter')
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 
