@@ -589,7 +589,7 @@ test('the compose prompt asks for the optional question, closing and opening, ne
  let system=''
  const gateway={complete:(request:CompleteRequest)=>{if(request.usage?.operation==='compose')system=request.system;return Promise.resolve({text:JSON.stringify({cards:[]})})}} as unknown as ModelGateway
  await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline([{id:'m',version:'v1',kind:'im',text:'Ask first',observed_at:'2026-10-13T01:00:00Z'}],{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
- assert.match(system,/question 仅当/);assert.match(system,/closing 仅当/);assert.match(system,/顶层 opening/);assert.match(system,/不扮演角色/)
+ assert.match(system,/就填写 question/);assert.match(system,/closing 在本卡引用的原文明确写了/);assert.match(system,/顶层 opening/);assert.match(system,/不扮演角色/)
 })
 
 test('each batch receives only the published cards citing its inputs, as keys, and prose never repeats an identifier the request sent',async()=>{
@@ -605,17 +605,17 @@ test('each batch receives only the published cards citing its inputs, as keys, a
 })
 
 test('one timeline refresh stops composing at its call budget and leaves the remaining batches pending for the next one',async()=>{
- let compose=0
+ let compose=0,composition=0
  const gateway={complete:(request:CompleteRequest)=>{
   const body=JSON.parse(request.prompt) as {inputs:{key:string}[];topics:{id:string}[]}
   if(request.usage?.operation==='select')return Promise.resolve({text:JSON.stringify({topics:body.inputs.map(input=>({title:'Topic '+input.key,refs:[input.key]}))})})
   if(request.usage?.operation==='reconcile')return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})})
-  if(request.usage?.operation==='compose')compose++
+  composition++;if(request.usage?.operation==='compose')compose++
   return Promise.resolve({text:'{"cards":[]}'})
  }} as unknown as ModelGateway
- const pool=Array.from({length:120},(_,i)=>({id:'m'+i,version:'v1',kind:'im',text:('Separate matter '+i+' ').padEnd(3000,'x'),observed_at:'2026-10-16T01:00:00Z'}))
+ const pool=Array.from({length:400},(_,i)=>({id:'m'+i,version:'v1',kind:'im',text:('Separate matter '+i+' ').padEnd(3000,'x'),observed_at:'2026-10-16T01:00:00Z'}))
  const result=await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline(pool,{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
- assert.ok(compose>0&&compose<=TIMELINE_REFRESH_CALL_BUDGET/TIMELINE_BATCH_CALLS_MAX,'composition stops within the budget: '+compose)
+ assert.ok(compose>=TIMELINE_REFRESH_CALL_BUDGET/TIMELINE_BATCH_CALLS_MAX&&composition<=TIMELINE_REFRESH_CALL_BUDGET,'composition stops within the budget: '+composition)
  assert.ok((result.diagnostics?.pending_batches??0)>0,'the rest stays pending')
  assert.ok((result.completed_input_ids?.length??0)<pool.length,'pending inputs are not reported as covered')
 })
