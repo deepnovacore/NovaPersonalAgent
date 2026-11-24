@@ -196,6 +196,7 @@ class ToolRegistry {
     this.contextOnly = false,
     this.allowedNames,
     this.automaticExecution = false,
+    this.requireApproval,
     Set<String> allowedWebDomains = const {},
   }) : allowedWebDomains = Set.unmodifiable(
          allowedWebDomains.map((e) => e.toLowerCase()),
@@ -227,6 +228,11 @@ class ToolRegistry {
   LocalMemoryStore? get standaloneMemory =>
       spaceMode == SpaceMode.standalone ? localMemory : null;
   final bool automaticExecution;
+
+  /// Caller policy that can only add approvals on top of each tool's own
+  /// rule. Chat passes none, so its behaviour is the built-in one.
+  final bool Function(ToolDefinition tool, Map<String, dynamic> args)?
+  requireApproval;
   final bool contextOnly;
   final Set<String>? allowedNames;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
@@ -550,14 +556,15 @@ class ToolRegistry {
 
   bool needsApproval(ToolDefinition tool, Map<String, dynamic> args) =>
       !automaticExecution &&
-      !(tool.name == 'device.run_task' &&
-          requestDeviceTask != null &&
-          runChatTask == null) &&
-      (tool.eachApproval ||
-          (tool.name == 'web.fetch' &&
-              !allowedWebDomains.contains(
-                Uri.parse(args['url'] as String).host.toLowerCase(),
-              )));
+      ((requireApproval?.call(tool, args) ?? false) ||
+          (!(tool.name == 'device.run_task' &&
+                  requestDeviceTask != null &&
+                  runChatTask == null) &&
+              (tool.eachApproval ||
+                  (tool.name == 'web.fetch' &&
+                      !allowedWebDomains.contains(
+                        Uri.parse(args['url'] as String).host.toLowerCase(),
+                      )))));
 
   Future<Map<String, dynamic>> execute(
     ToolDefinition tool,
