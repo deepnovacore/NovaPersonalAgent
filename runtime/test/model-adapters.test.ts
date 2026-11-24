@@ -620,6 +620,25 @@ test('one timeline refresh stops composing at its call budget and leaves the rem
  assert.ok((result.completed_input_ids?.length??0)<pool.length,'pending inputs are not reported as covered')
 })
 
+test('two overlapping refreshes on one writer each spend their own call budget',async()=>{
+ const compose={A:0,B:0,C:0}
+ const gateway={complete:async(request:CompleteRequest)=>{
+  const body=JSON.parse(request.prompt) as {inputs:{key:string}[];topics:{id:string}[]}
+  if(request.usage?.operation==='select')return {text:JSON.stringify({topics:body.inputs.map(input=>({title:'Topic '+input.key,refs:[input.key]}))})}
+  if(request.usage?.operation==='reconcile')return {text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})}
+  // Yield so the two refreshes interleave their composition calls.
+  await new Promise(resolve=>setImmediate(resolve))
+  if(request.usage?.operation==='compose')compose[request.prompt.includes('Pool A matter')?'A':request.prompt.includes('Pool B matter')?'B':'C']++
+  return {text:'{"cards":[]}'}
+ }} as unknown as ModelGateway
+ const pool=(name:string)=>Array.from({length:400},(_,i)=>({id:name+i,version:'v1',kind:'im',text:('Pool '+name+' matter '+i+' ').padEnd(3000,'x'),observed_at:'2026-10-16T01:00:00Z'}))
+ const writer=new GatewayPersonalWriter({gateway,model:'same'}),context={local_date:'2026-10-17',timezone:'Asia/Shanghai'}
+ // A refresh alone sets the reference spend.
+ await writer.generateTimeline(pool('C'),context,new AbortController().signal)
+ await Promise.all([writer.generateTimeline(pool('A'),context,new AbortController().signal),writer.generateTimeline(pool('B'),context,new AbortController().signal)])
+ for(const name of ['A','B'] as const)assert.equal(compose[name],compose.C,name+' composed as many batches as a refresh alone: the other refresh did not eat its budget')
+})
+
 test('timeline can retain nine original references for a multi-day synthesis within conversation limits',async()=>{
  const card={temporal:{kind:'synthesis',dates:[]},category:'Design',title:'Design decisions converged across discussions',why_now:'Several dated messages support the same decision',facts:[{text:'Ask first',quote:'Ask first',ref:'e0'}],uncertainty:'',actions:[],refs:Array.from({length:9},(_,i)=>'e'+i)}
  const gateway=new ScriptedGateway([],JSON.stringify({cards:[card]})),writer=new GatewayPersonalWriter({gateway,model:'same'})

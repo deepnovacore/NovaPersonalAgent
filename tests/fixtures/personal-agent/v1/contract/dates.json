@@ -21,7 +21,7 @@
     "下周X / 下个周X / 下星期X / 下礼拜X / next <weekday>: the following week.",
     "上周X / 上个周X / 上星期X / 上礼拜X / last <weekday>: the previous week.",
     "下下周X / 下下个周X: two weeks after the message week; 上上周X / 上上个周X: two weeks before it.",
-    "A weekday range (<weekday> 至|到|~|～|-|–|—|to|through <weekday>, either end with or without a week prefix, e.g. 周一至周五, 下周一到周五, Mon-Fri) is a span, not a day: no weekday inside it supports any date.",
+    "A weekday range (<weekday> 至|到|~|～|-|–|—|to|through <weekday>, either end with or without a week prefix, e.g. 周一至周五, 下周一到周五, Mon-Fri, Mon–Fri) is a span, not a day: no weekday inside it supports any date. The start always carries 周/星期/礼拜 (or is an English weekday). An end may drop 周/星期/礼拜 only when it still reads as a weekday: 一|二|三|四|五|六 not followed by one of 楼层号点个次月年日天位名届期十百千万栋座室间组班批轮周时分 or a digit (so 周五到三楼 and 周一到五点 are not ranges), or 日 not followed by one of 本期子常程记报历元语文志 (so 周五到日本 is not a range, 周一至日 is).",
     "Bare 周X / 星期X / 礼拜X / <weekday> (also 每周X): the message's week, plus the following week when that day is already before the message day.",
     "English weekday words: monday|mon, tuesday|tues|tue, wednesday|wed, thursday|thurs|thur|thu, friday|fri, saturday|sat, sunday|sun.",
     "N号 / N日 without a month (N = 1..31, not preceded by a digit, 月, '/', '-', '.', 年, 第 or an ASCII letter, and not followed by a digit or one of 线楼门房室位床车道口窗台厅馆院座机柜包箱, so ordinals such as 第12号, codes such as A3号 and names such as 3号线 or 2号室 are not days): day N of the message's month and of the previous and next months, where that day exists.",
@@ -98,7 +98,12 @@
     {"name": "a whole expression inside a longer text still counts", "text": "前天聊过，下周一上线", "quote": "下周一上线", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-30"]},
     {"name": "a day-of-month range is not a single-day anchor", "quote": "1号到5号放假", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
     {"name": "a letter-prefixed number is a code, not a day of month", "quote": "A3号已关闭", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
-    {"name": "a room name is not a day of month", "quote": "2号室开会", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
+    {"name": "a room name is not a day of month", "quote": "2号室开会", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a weekday followed by a floor is a single day, not a range", "quote": "周五到三楼开会", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-27"]},
+    {"name": "the weekday cut from a weekday-then-floor sentence still counts", "text": "周五到三楼开会", "quote": "周五", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-27"]},
+    {"name": "a weekday range whose end drops the week word is still a range", "quote": "周一至五值班", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "an English weekday range is not a single-day anchor", "quote": "Mon–Fri on call", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "an English weekday cut from a range supports nothing", "text": "Mon–Fri on call", "quote": "Fri", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
   ],
   "pending_description": "Known misreadings in both clients, recorded with the intended result. Tests skip this group; a fix moves a case into `strict_cases`.",
   "pending_cases": []

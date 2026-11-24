@@ -41,6 +41,13 @@ export const timelineCardContract=z.object({
  actions:z.array(z.object({label:z.string().trim().min(1).max(40),kind:z.enum(['discuss','draft'])})).max(2).optional(),
  question:timelineQuestionSchema.optional(),
  closing:timelineClosingSchema.optional(),
+ /**
+  * Per-card state from the host, optional so older senders and readers ignore it. `historical`: an archived card, read only
+  * (its question text may show, its options never do). `sources_available`: false once the card's sources are withdrawn.
+  * A reader without them treats the card as current with its sources available.
+  */
+ historical:z.boolean().optional(),
+ sources_available:z.boolean().optional(),
  time:resolvedTimeSchema,
  observed_at:z.iso.datetime({offset:true}),
 })

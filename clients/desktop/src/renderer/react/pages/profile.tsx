@@ -4,7 +4,7 @@ import {Action,Sources,usePage,t} from './shared'
 import {MemorySection} from './memory'
 import {Warmup} from './preferences'
 import {currentLanguage} from '../../locale.mjs'
-import {isNewEntry,noticedLabels,profileInterests,profileKeywords,readLastViewed,writeLastViewed,type ProfileInterest,type ProfileKeyword,type ProfileRef} from './profile-tags'
+import {isNewEntry,noticedLabels,profileInterests,profileKeywords,readLastViewed,visitedAt,writeLastViewed,type ProfileInterest,type ProfileKeyword,type ProfileRef} from './profile-tags'
 
 const NewMark=({show}:{show:boolean})=>show?<span className="profile-new">{t('新')}</span>:null
 
@@ -29,8 +29,8 @@ export function ProfilePage(){
  const labels=(refs:ProfileRef[]=[])=>refs.map(ref=>sources.get(ref.entry_id)).filter((label):label is string=>!!label)
  const interests=profileInterests(portrait),keywords=profileKeywords(portrait,interests)
  // Read once per visit; the visit is recorded only once there are entries, so the first portrait is never all "new".
- const [lastViewed]=React.useState(readLastViewed),hasEntries=interests.length+keywords.length>0
- React.useEffect(()=>{if(hasEntries)writeLastViewed(Date.now())},[hasEntries])
+ const [lastViewed]=React.useState(readLastViewed),hasEntries=interests.length+keywords.length>0,newestShown=visitedAt(0,[...interests,...keywords])
+ React.useEffect(()=>{if(hasEntries)writeLastViewed(Math.max(Date.now(),newestShown))},[hasEntries,newestShown])
  const noticed=noticedLabels(interests,keywords,lastViewed)
  return <><h2>{t('关于我')}</h2><Warmup/><div className="profile-main">
   <section className="preference-card"><h3>{t('我眼中的你')}</h3>

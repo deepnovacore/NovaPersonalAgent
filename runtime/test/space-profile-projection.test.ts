@@ -56,6 +56,19 @@ test('shared mobile pages receive real timeline structure and conversation metad
  assert.equal(JSON.stringify(value).includes('PRIVATE_'),false);
 });
 
+test('shared timeline entries carry each card\'s historical and sources_available state, and omit it when the host has none',()=>{
+ const base={kind:'progress',version:'v1',category:'Project',status_label:'',why_now:'A milestone',facts:[{text:'Done'}],next_steps:[],time:{anchor_date:'2026-11-01'}}
+ const host={options:{memory:()=>undefined},snapshot:()=>({revision:1,profile_preparation:{status:'idle'},timeline:{updated_at:'2026-11-01T07:00:00Z',cards:[
+  {...base,id:'archived',title:'Archived card',historical:true,sources_available:true},
+  {...base,id:'withdrawn',title:'Withdrawn card',historical:false,sources_available:false},
+  {...base,id:'plain',title:'Plain card',historical:'yes'},
+ ]},conversations:{items:[]},feed:[]}),life:{snapshot:()=>({profile:{about:'',version:0},goals:[],todos:[],ideas:[]})},notifications:{display:()=>[]},spaceChatMessages:()=>[]} as unknown as PersonalAgentHost
+ const briefs=new Map((displaySnapshot(host).timeline_entries as {key:string;brief:Record<string,unknown>}[]).map(entry=>[entry.key,entry.brief]))
+ assert.equal(briefs.get('archived')!.historical,true);assert.equal(briefs.get('archived')!.sources_available,true)
+ assert.equal(briefs.get('withdrawn')!.historical,false);assert.equal(briefs.get('withdrawn')!.sources_available,false)
+ assert.ok(!('historical' in briefs.get('plain')!)&&!('sources_available' in briefs.get('plain')!),'a malformed or missing state is left out, never guessed')
+});
+
 test('timeline projection normalizes legacy future placement and carries temporal kind and basis',()=>{
  for(const kind of ['scheduled','deadline'] as const){
   const planned=kind==='scheduled'?'2026-12-11':'2026-11-24'

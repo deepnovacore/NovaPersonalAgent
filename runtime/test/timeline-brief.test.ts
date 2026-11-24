@@ -5,7 +5,7 @@ import {mkdtemp,rm,realpath,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
-import {TimelineBrief,type TimelineInput} from '../src/personal-agent/timeline-brief.js'
+import {affirmsCompletion,TimelineBrief,type TimelineInput} from '../src/personal-agent/timeline-brief.js'
 const input:TimelineInput={id:'message',version:'v1',kind:'im',text:'Synthetic node is still down',observed_at:'2026-10-17T01:00:00Z',relation:'participant'}
 const reply={cards:[{category:'需要关注',title:'Check the node',why_now:'Repeated alert needs checking',facts:[{text:'The node is down',quote:'node is still down',ref:'message'}],uncertainty:'No recovery confirmed',actions:[{label:'Draft a question',kind:'draft' as const}],refs:['message']}]}
 test('timeline uses ordinary evidence, caches across restart, and keeps a fact whose quote no longer matches without the quote',async()=>{
@@ -636,10 +636,17 @@ test('companion fields: a malformed question is dropped alone, a closing needs h
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 
+test('only an affirmative statement supports completion: negations, plans, conditions and questions do not',()=>{
+ for(const quote of ['发布已完成','验收已经结束了','会议已结束','The migration is done','Release shipped on Friday','主要功能已完成'])assert.equal(affirmsCompletion(quote),true,quote)
+ for(const quote of ['验收尚未完成，周五再试','还没完成','计划周五完成','如果明天上线就通知大家','预计下周交付','完成了吗','not yet resolved','The issue is not resolved','will be done tomorrow','We plan to ship next week','if it is released today','Is it finished?'])assert.equal(affirmsCompletion(quote),false,quote)
+})
+
 test('a closing claiming completion needs a cited quote that says so; a passed deadline only supports saying the date passed',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-closing-'))
  const card=reply.cards[0]!,started={...input,id:'started',text:'昨天开始联调',observed_at:'2026-10-16T01:00:00Z'},due={...input,id:'due',text:'10月10日截止提交',observed_at:'2026-10-09T01:00:00Z'}
+ const pending={...input,id:'pending',text:'验收尚未完成，周五再试',observed_at:'2026-10-16T01:00:00Z'}
  const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards:[
+  {...card,title:'Not yet done',refs:['pending'],facts:[{text:'Acceptance pending',quote:'验收尚未完成',ref:'pending'}],temporal:{kind:'ongoing',dates:[]},closing:'验收已完成'},
   {...card,title:'Started only',refs:['started'],facts:[{text:'Integration started',quote:'昨天开始联调',ref:'started'}],temporal:{kind:'event',dates:[{role:'started',date:'2026-10-15',ref:'started',quote:'昨天开始联调'}]},closing:'联调已经完成'},
   {...card,title:'Due passed, claims done',refs:['due'],facts:[{text:'Submission due',quote:'10月10日截止提交',ref:'due'}],temporal:{kind:'deadline',dates:[{role:'deadline',date:'2026-10-10',ref:'due',quote:'10月10日截止提交'}]},closing:'提交已完成'},
  ]} as never),()=>undefined)
@@ -647,8 +654,9 @@ test('a closing claiming completion needs a cited quote that says so; a passed d
   {...card,title:'Due passed, says so',refs:['due'],facts:[{text:'Submission due',quote:'10月10日截止提交',ref:'due'}],temporal:{kind:'deadline',dates:[{role:'deadline',date:'2026-10-10',ref:'due',quote:'10月10日截止提交'}]},closing:'截止日已过'},
  ]} as never),()=>undefined)
  try{
-  await brief.open();brief.update([started,due],'2026-10-17','Asia/Shanghai');await brief.refresh()
+  await brief.open();brief.update([started,due,pending],'2026-10-17','Asia/Shanghai');await brief.refresh()
   const cards=new Map(brief.snapshot().cards.map(item=>[item.title,item]))
+  assert.ok(cards.get('Not yet done'),'only the closing goes, the card stays');assert.equal(cards.get('Not yet done')!.closing,undefined,'a negated completion is not a completion')
   assert.equal(cards.get('Started only')!.closing,undefined,'a start is not a completion')
   assert.equal(cards.get('Due passed, claims done')!.closing,undefined,'a passed deadline is not a completion')
   await brief2.open();brief2.update([due],'2026-10-17','Asia/Shanghai');await brief2.refresh()
@@ -677,6 +685,20 @@ test('the opening belongs to its account and its cards: another account, a hidde
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 
+test('an opening written for several cards leaves as soon as any one of them is hidden, and works without an account scope',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-opening-batch-'))
+ const second={...input,id:'second',text:'Synthetic backup job failed'}
+ const cardB={...reply.cards[0]!,title:'Check the backup',facts:[{text:'The backup failed',quote:'backup job failed',ref:'second'}],refs:['second']}
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards:[reply.cards[0]!,cardB],opening:'先看看节点告警',opening_refs:['message','second']} as never),()=>undefined)
+ try{
+  await brief.open();brief.update([input,second],'2026-10-17','UTC');await brief.refresh()
+  assert.equal(brief.snapshot().cards.length,2);assert.equal(brief.snapshot().opening,'先看看节点告警')
+  const node=brief.snapshot().cards.find(card=>card.title==='Check the node')!
+  await brief.dismiss(node.id)
+  assert.equal(brief.snapshot().cards.length,1);assert.equal(brief.snapshot().opening,undefined,'the line may be about the hidden card, so it goes')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
 test('a hidden matter rewritten by a manual refresh under a new title keeps its id and stays hidden',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-hidden-'))
  let title='Check the node'
@@ -686,6 +708,24 @@ test('a hidden matter rewritten by a manual refresh under a new title keeps its 
   await brief.dismiss(brief.snapshot().cards[0]!.id);assert.equal(brief.snapshot().cards.length,0)
   title='The node outage, rewritten';await brief.refresh({force:true})
   assert.equal(brief.snapshot().cards.length,0,'no new id resurrects the hidden matter')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a new matter sharing only background with a hidden card is not hidden with it',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-hidden-background-'))
+ const source=(id:string,text:string)=>({...input,id,text})
+ const minutes=source('minutes','Meeting notes: purchase and office move'),buy=source('buy','Purchase order sent'),moves=['m1','m2','m3'].map(id=>source(id,'Office move step '+id)),moveFacts=moves.slice(0,2)
+ const fact=(item:TimelineInput)=>({text:item.text,quote:item.text,ref:item.id})
+ const purchase={...reply.cards[0]!,title:'Purchase',facts:[fact(minutes),fact(buy)],refs:['minutes','buy']}
+ const move={...reply.cards[0]!,title:'Office move',facts:[fact(minutes),...moveFacts.map(fact)],refs:['minutes','m1','m2','m3']}
+ let cards:unknown[]=[purchase]
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards} as never),()=>undefined)
+ try{
+  await brief.open();brief.update([minutes,buy],'2026-10-17','UTC');await brief.refresh()
+  await brief.dismiss(brief.snapshot().cards[0]!.id);assert.equal(brief.snapshot().cards.length,0)
+  // An incremental refresh: the meeting notes are shared background, the move is grounded in three new sources.
+  cards=[purchase,move];brief.update([minutes,buy,...moves],'2026-10-17','UTC');await brief.refresh()
+  assert.deepEqual(brief.snapshot().cards.map(card=>card.title),['Office move'],'the hidden purchase stays hidden, the move is shown')
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 

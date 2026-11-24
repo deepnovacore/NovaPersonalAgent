@@ -31,8 +31,11 @@ const ABSOLUTE=/(?<![\d.vV])(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})日?(?!\
 const CN_RELATIVE=/大前天|大后天|前天|昨天|昨日|今天|今日|明天|明日|后天/gu
 const CN_OFFSET:Record<string,number>={'大前天':-3,'前天':-2,'昨天':-1,'昨日':-1,'今天':0,'今日':0,'明天':1,'明日':1,'后天':2,'大后天':3}
 const CN_WEEK=/(本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)([一二三四五六日天])/gu
-/** A weekday range (周一至周五, 下周一到周三, Mon-Fri) names a span, not a day: neither end is a single-day anchor. */
-const WEEK_RANGE=/(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)[一二三四五六日天]|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)\s*(?:至|到|~|～|-|–|—|through|to)\s*(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)?[一二三四五六日天]|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)/giu
+/**
+ * A weekday range (周一至周五, 下周一到周三, 周一至五, Mon-Fri, Mon–Fri) names a span, not a day: neither end is a single-day anchor.
+ * An end without 周/星期/礼拜 must still read as a weekday: 一–六 not followed by a counter or place (三楼, 五点), 日 not starting a word (日本).
+ */
+const WEEK_RANGE=/(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)[一二三四五六日天]|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)\s*(?:至|到|~|～|-|–|—|through|to)\s*(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)[一二三四五六日天]|[一二三四五六](?![楼层号点个次月年日天位名届期十百千万栋座室间组班批轮周时分\d])|日(?![本期子常程记报历元语文志])|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)/giu
 const EN_RELATIVE=/\b(yesterday|today|tomorrow)\b/giu
 const EN_OFFSET:Record<string,number>={yesterday:-1,today:0,tomorrow:1}
 const EN_WEEK=/\b(?:(next|this|last)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/giu
