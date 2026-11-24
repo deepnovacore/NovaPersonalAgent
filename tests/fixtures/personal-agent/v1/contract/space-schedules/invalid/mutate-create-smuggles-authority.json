@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "type": "intent",
+  "op_id": "op-1",
+  "kind": "schedule.mutate",
+  "input": {
+    "op": "create",
+    "input": {
+      "title": "Morning review",
+      "goal": "List the three things that matter most today.",
+      "acceptance": [
+        "At most three items, each with a next step."
+      ],
+      "rule": {
+        "kind": "daily",
+        "timezone": "Asia/Shanghai",
+        "time": "09:00"
+      },
+      "context": {
+        "todos": true,
+        "goals": true,
+        "tasks": true,
+        "memory": false,
+        "knowledge": false,
+        "search": false
+      },
+      "authority": {
+        "source": "builtin"
+      }
+    }
+  },
+  "created_at": 1795500000000
+}

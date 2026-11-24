@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "intent",
+  "op_id": "op-1",
+  "kind": "schedule.adopt_result",
+  "input": {
+    "run_id": "run-1",
+    "kind": "idea",
+    "title": "Idea",
+    "note": "From the morning review",
+    "goal_id": "goal-1",
+    "goal_version": 3
+  },
+  "created_at": 1795500000000
+}

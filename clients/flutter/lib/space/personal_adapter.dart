@@ -1,12 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import '../personal/personal_store.dart';
 import 'client_state.dart';
+import 'schedule_contract.dart';
 import 'space_language.dart';
 import 'space_storage.dart';
 
 /// Shared personal pages, backed only by the encrypted Host outbox and cache.
 class RemotePersonalAdapter {
-  RemotePersonalAdapter(this.state, {required this.onSync}) {
+  RemotePersonalAdapter(
+    this.state, {
+    required this.onSync,
+    this.receiptTimeout = const Duration(seconds: 20),
+  }) {
     store = PersonalStore(
       send: (frame) {
         unawaited(_command(frame));
@@ -19,6 +25,13 @@ class RemotePersonalAdapter {
   }
   final SpaceClientState state;
   final Future<void> Function() onSync;
+
+  /// How long a schedule change waits for the Host's receipt. Shorter than the
+  /// store's own command timeout, so the caller gets this adapter's verdict.
+  final Duration receiptTimeout;
+
+  /// A sealed intent must fit one relay message (512 KiB after encoding).
+  static const maxScheduleIntentBytes = 256 * 1024;
   late final PersonalStore store;
   int _revision = 0;
   bool _disposed = false;
@@ -46,6 +59,17 @@ class RemotePersonalAdapter {
             'status': 'active',
           },
     ];
+    // Only the owner is sent rules, and only a Host that can run them
+    // advertises the capability; a malformed projection hides the pages.
+    Map<String, dynamic>? schedules;
+    if (snapshot['owner'] == true && snapshot['schedules'] != null) {
+      try {
+        schedules = parseSpaceSchedules(snapshot['schedules']);
+      } on FormatException {
+        schedules = null;
+      }
+    }
+    final capabilities = snapshot['capabilities'];
     store.receive({
       'type': 'personal.state',
       'revision': ++_revision,
@@ -53,10 +77,116 @@ class RemotePersonalAdapter {
       'profile_preparation': {'draft': snapshot['profile_presentation'] ?? {}},
       'tasks': snapshot['tasks'] ?? [],
       'feed': snapshot['feed'] ?? [],
+      'schedules': schedules ?? {},
+      'capabilities': {
+        'schedules':
+            schedules != null &&
+            capabilities is Map &&
+            capabilities['schedules'] == true,
+      },
+      if (schedules != null) 'settings': {'timezone': schedules['timezone']},
     });
   }
 
+  /// Sends one schedule change as a Host intent and waits for its receipt, so
+  /// the caller gets the Host's result (the new rule's id) or its refusal.
+  /// [requestId] is the op id: a retry of the same request joins the same op
+  /// and the Host never runs it twice.
+  Future<Object?> _schedule(
+    String requestId,
+    String method,
+    Map<String, dynamic> params,
+  ) async {
+    final op = method.substring('schedules.'.length);
+    if (!const [
+      'create',
+      'update',
+      'pause',
+      'resume',
+      'delete',
+      'run_now',
+      'adopt_result',
+    ].contains(op)) {
+      throw const PersonalCommandError('computer_only');
+    }
+    final kind = op == 'adopt_result'
+        ? 'schedule.adopt_result'
+        : 'schedule.mutate';
+    final input = op == 'adopt_result' ? params : {'op': op, ...params};
+    if (state.snapshot['owner'] != true) {
+      throw const PersonalCommandError('owner_required');
+    }
+    if (!scheduleIntentValid(kind, input)) {
+      throw const PersonalCommandError('invalid_params');
+    }
+    if (utf8.encode(jsonEncode(input)).length > maxScheduleIntentBytes) {
+      throw const PersonalCommandError('schedule_too_large');
+    }
+    Object? answer(Map<String, dynamic> receipt) {
+      if (receipt['status'] != 'accepted') {
+        throw PersonalCommandError(
+          receipt['error'] as String? ?? 'schedule_rejected',
+        );
+      }
+      return receipt['result'] ?? <String, dynamic>{};
+    }
+
+    // A request the Host already answered is never queued again.
+    final known = state.scheduleReceipts[requestId];
+    if (known != null) return answer(known);
+    if (state.completedOperations.contains(requestId)) {
+      throw const PersonalCommandError('op_expired');
+    }
+    if (!state.pending.any((item) => item['op_id'] == requestId) &&
+        const [
+          SpaceLinkStatus.disconnected,
+          SpaceLinkStatus.blocked,
+        ].contains(state.linkStatus())) {
+      throw const PersonalCommandError('schedule_not_sent');
+    }
+    await state.enqueue(
+      kind,
+      input,
+      operationId: requestId,
+      // "Run now" is about now: a Host that returns much later must not run it.
+      expiresAt: op == 'run_now'
+          ? DateTime.now().millisecondsSinceEpoch + 15 * 60 * 1000
+          : null,
+    );
+    unawaited(onSync().catchError((Object _) {}));
+    final settled = Completer<Map<String, dynamic>?>();
+    void check() {
+      final receipt = state.scheduleReceipts[requestId];
+      if (receipt != null && !settled.isCompleted) settled.complete(receipt);
+    }
+
+    state.addListener(check);
+    check();
+    final Map<String, dynamic>? receipt;
+    try {
+      receipt = await settled.future.timeout(
+        receiptTimeout,
+        onTimeout: () => null,
+      );
+    } finally {
+      state.removeListener(check);
+    }
+    if (receipt == null) {
+      // Never sealed means never sent: drop it so nothing runs later behind
+      // the user's back. A sealed intent may already be at the Host, so it
+      // stays queued and a retry of this request joins it.
+      if (await state.discardUnsent(requestId)) {
+        throw const PersonalCommandError('schedule_not_sent');
+      }
+      final late = state.scheduleReceipts[requestId];
+      if (late != null) return answer(late);
+      throw const PersonalCommandError('schedule_unconfirmed');
+    }
+    return answer(receipt);
+  }
+
   Future<void> _command(Map<String, dynamic> frame) async {
+    Object? data;
     try {
       final method = frame['method'];
       final params = Map<String, dynamic>.from(frame['params'] as Map? ?? {});
@@ -86,6 +216,8 @@ class RemotePersonalAdapter {
           dependsOn: dependencies,
         );
         unawaited(onSync().catchError((Object _) {}));
+      } else if (method is String && method.startsWith('schedules.')) {
+        data = await _schedule(frame['request_id'] as String, method, params);
       } else {
         throw StateError(spaceText('请在电脑上完成这项操作', 'Do this on your computer'));
       }
@@ -94,18 +226,25 @@ class RemotePersonalAdapter {
           'type': 'personal.result',
           'request_id': frame['request_id'],
           'ok': true,
+          'data': ?data,
         });
       }
-    } catch (_) {
+    } catch (error) {
       if (!_disposed) {
         store.receive({
           'type': 'personal.result',
           'request_id': frame['request_id'],
           'ok': false,
-          'error': spaceText(
-            '未能保存，请刷新后重试。',
-            'Could not save. Refresh and try again.',
-          ),
+          // A code the Host or this adapter named stays a code, so each page
+          // can say what happened; anything else is a failed save.
+          'error': error is PersonalCommandError
+              ? error.code
+              : error is StateError
+              ? error.message
+              : spaceText(
+                  '未能保存，请刷新后重试。',
+                  'Could not save. Refresh and try again.',
+                ),
         });
       }
     }
