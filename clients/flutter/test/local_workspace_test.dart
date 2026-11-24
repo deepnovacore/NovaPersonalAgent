@@ -31,9 +31,7 @@ Future<void> mount(WidgetTester tester, LocalLife repo) async {
 }
 
 void main() {
-  testWidgets('profile reads and edits phone data without a computer', (
-    tester,
-  ) async {
+  testWidgets('profile reads phone data without a computer', (tester) async {
     final repo = LocalLife(MemoryLifePersistence());
     await repo.open();
     await repo.mutate({
@@ -48,16 +46,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('A phone-owned profile'), findsOneWidget);
     expect(find.textContaining('Reconnect to make changes'), findsNothing);
-    await tester.tap(find.text('Edit'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byType(TextField).last,
-      'Updated on this phone',
-    );
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(repo.life['profile']['about'], 'Updated on this phone');
-    expect(find.text('Updated on this phone'), findsOneWidget);
+    // The profile is generated only; there is no manual edit entry.
+    expect(find.text('Edit'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

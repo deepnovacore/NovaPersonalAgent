@@ -10,7 +10,6 @@ import '../space/space_storage.dart';
 import '../connectors/feishu/host.dart';
 import 'profile_repository.dart';
 import 'secure_persistence.dart';
-import 'profile_corrections.dart';
 import 'profile_evidence.dart';
 import 'profile_writer.dart';
 import 'timeline_pipeline.dart';
@@ -88,7 +87,6 @@ String profileRunErrorCode(Object error) {
     'profile_timeline_partial',
     'profile_timeline_deferred',
     'profile_result_capacity',
-    'corrections_changed',
     'authorization_changed',
     'provider_changed',
     'stale_inputs',
@@ -140,8 +138,7 @@ Future<Map<String, dynamic>> decodeCompletedProfileResponse(
   } on FormatException {
     throw const ProfileResponseFormatFailure();
   }
-  if (value is List &&
-      (collection == 'topics' || collection == 'review_notes')) {
+  if (value is List && collection == 'topics') {
     return {collection!: value};
   }
   if (value is! Map<String, dynamic>) {
@@ -236,11 +233,7 @@ class ProfileAgent extends ChangeNotifier {
       throw const AgentFailure('source_expired');
     }
     if (evidence.records.isEmpty) return null;
-    final scope = _generationScope(
-      model,
-      evidence,
-      corrections.context(repository.correctionScope, provider),
-    );
+    final scope = _generationScope(model, evidence);
     final value = repository.value;
     final sameScope = value?['generation_scope'] == scope;
     final coverage = sameScope ? (value?['coverage'] as Map?) : null;
@@ -266,15 +259,11 @@ class ProfileAgent extends ChangeNotifier {
     );
   }
 
-  String _generationScope(
-    ModelConfiguration model,
-    ProfileEvidence evidence,
-    String correctionContext,
-  ) {
+  String _generationScope(ModelConfiguration model, ProfileEvidence evidence) {
     return ProfileObservationCheckpoint.digest({
       'result_recipe': useTimelinePipeline
-          ? 'timeline-batched-v7'
-          : 'timeline-brief-v5',
+          ? 'timeline-batched-v8'
+          : 'profile-append-v1',
       'provider': '${model.endpoint}|${model.model}',
       'protocol': model.protocol.name,
       'account': connector.sources.identity,
@@ -284,7 +273,6 @@ class ProfileAgent extends ChangeNotifier {
       'consent_revision': connector.sources.processingRevision,
       'space': publication.spaceId,
       'publisher_device': publication.deviceId,
-      'corrections': correctionContext,
       'evidence': evidence.checkpointDigest,
     });
   }
@@ -310,13 +298,18 @@ class ProfileAgent extends ChangeNotifier {
   final FeishuHost connector;
   final LocalPublicationContext publication;
   final ModelSettings models;
-  final corrections = ProfileCorrections();
   late final repository = ProfileRepository(
     SecureContextPersistence('nova.profile.local.v1'),
     publication,
     connector.sources,
-    corrections: corrections,
+    // Removed manual corrections: cleared on open, never read.
+    legacyCorrections: SecureContextPersistence('nova.profile.corrections.v1'),
   );
+  bool _compactionRequested = false;
+
+  /// The next run compacts the profile even if it already did so today
+  /// (an explicit user retry).
+  void requestCompaction() => _compactionRequested = true;
   final _clients = <ModelClient>{};
   bool _cancelled = false;
   static bool _running = false;
@@ -433,10 +426,6 @@ class ProfileAgent extends ChangeNotifier {
     publication.requireCurrent();
     connector.sources.validateProcessing(provider, 'profile', consentRevision);
     await repository.open();
-    final correctionContext = corrections.context(
-      repository.correctionScope,
-      provider,
-    );
     final originals = await connector.sources.readAuthorizedEvidenceAsync(
       provider,
       'profile',
@@ -485,13 +474,8 @@ class ProfileAgent extends ChangeNotifier {
 
     Future<void> validate({bool ignoreCancellation = false}) async {
       checkRun(ignoreCancellation: ignoreCancellation);
-      await corrections.open();
       final current = await models.readForPurpose(ModelPurpose.support);
       checkRun(ignoreCancellation: ignoreCancellation);
-      if (corrections.context(repository.correctionScope, provider) !=
-          correctionContext) {
-        throw StateError('corrections_changed');
-      }
       if (current == null ||
           '${current.endpoint}|${current.model}' != provider ||
           current.protocol != model.protocol ||
@@ -518,7 +502,6 @@ class ProfileAgent extends ChangeNotifier {
               'space': publication.spaceId,
               'device': publication.deviceId,
               'consent_revision': consentRevision,
-              'corrections': correctionContext,
             }),
             expiresAt: evidence.expiresAt!,
             maxBytes: 4 * 1024 * 1024,
@@ -526,11 +509,7 @@ class ProfileAgent extends ChangeNotifier {
             authorize: () => validate(ignoreCancellation: true),
           );
 
-    final generationScope = _generationScope(
-      model,
-      evidence,
-      correctionContext,
-    );
+    final generationScope = _generationScope(model, evidence);
     final pipelineCheckpoint = evidence.expiresAt == null
         ? null
         : ProfilePipelineCheckpoint(
@@ -555,42 +534,9 @@ class ProfileAgent extends ChangeNotifier {
       if (const {
         'observations',
         ...pipelineStages,
-        'draft',
-        'review',
-        'edit',
-        'repair',
+        'profile_compact',
       }.contains(stage)) {
         lastStage = stage;
-      }
-      if (!useTimelinePipeline &&
-          (stage == 'draft' || stage == 'timeline_select') &&
-          (savedObservationsOnly || maxNewBatches != null)) {
-        final coverage = Map<String, int>.from(input['coverage'] as Map);
-        if (coverage['validated_observation_records']! <
-            coverage['eligible_records']!) {
-          final scope = _generationScope(model, evidence, correctionContext);
-          final existing = repository.value;
-          // Compare the actual original count again once selection is complete.
-          final checkedCoverage = {
-            ...coverage,
-            if (stage == 'timeline_select' &&
-                existing?['generation_scope'] == scope)
-              'final_original_records':
-                  existing?['coverage']?['final_original_records'] as int? ?? 0,
-          };
-          repository.validatePartialCoverage(
-            checkedCoverage,
-            generationScope: scope,
-          );
-          final oldCovered = existing?['generation_scope'] == scope
-              ? existing?['coverage']?['validated_observation_records']
-              : null;
-          if (maxNewBatches != null &&
-              oldCovered is int &&
-              coverage['validated_observation_records']! <= oldCovered) {
-            throw StateError('profile_no_progress');
-          }
-        }
       }
       for (var attempt = 0; attempt < 2; attempt++) {
         await validate();
@@ -629,11 +575,7 @@ class ProfileAgent extends ChangeNotifier {
           }
           return await decodeCompletedProfileResponse(
             content,
-            collection: stage == 'timeline_select'
-                ? 'topics'
-                : stage == 'review'
-                ? 'review_notes'
-                : null,
+            collection: stage == 'timeline_select' ? 'topics' : null,
             validate: validate,
             settleUsage: reservation != null && client.completedUsage != null
                 ? () => budget!.settle(reservation, client.completedUsage!)
@@ -700,9 +642,9 @@ class ProfileAgent extends ChangeNotifier {
         previousPublication?['consent_revision'] == consentRevision &&
         previousPublication?['source_generation'] ==
             connector.sources.generation;
-    final correctionDigest = ProfileObservationCheckpoint.digest(
-      correctionContext,
-    );
+    // Corrections were removed; the basis keeps the digest of their empty
+    // context so existing timeline input bases stay comparable.
+    final correctionDigest = ProfileObservationCheckpoint.digest('');
     final previousBasis =
         sameTimelineScope &&
             previousPublication?['timeline_basis_corrections'] ==
@@ -794,6 +736,7 @@ class ProfileAgent extends ChangeNotifier {
         mergeTimelineHistory: true,
         timelineInputBasis: timelineInputBasis,
         timelineBasisCorrections: correctionDigest,
+        profileState: writer.profileState,
       );
       await validate();
       _report('已保存核对完成的内容，正在继续整理…');
@@ -821,25 +764,6 @@ class ProfileAgent extends ChangeNotifier {
         : null;
     writer = ProfileWriter(
       timelinePipeline: pipeline,
-      loadProfileOutput: pipelineCheckpoint == null
-          ? null
-          : (key) async {
-              await validate();
-              final cached = await pipelineCheckpoint.load(key);
-              await validate();
-              if (cached == null) return null;
-              if (cached['entries'] is! String) {
-                throw StateError('profile_timeline_checkpoint_invalid');
-              }
-              return cached['entries'] as String;
-            },
-      saveProfileOutput: pipelineCheckpoint == null
-          ? null
-          : (key, entries) async {
-              await validate();
-              await pipelineCheckpoint.save(key, {'entries': entries});
-              await validate();
-            },
       onProfilePublish: (entries, coverage) =>
           publishProgress(entries, coverage, partial: writer.isPartial),
       complete: complete,
@@ -880,6 +804,35 @@ class ProfileAgent extends ChangeNotifier {
               await validate();
             },
     );
+    // The published profile in this run's local ids; items whose sources
+    // are gone lose those references.
+    final priorProfile = <Map<String, dynamic>>[
+      for (final entry in previousPublication?['entries'] as List? ?? [])
+        if (entry is Map && entry['kind'] == 'profile')
+          {
+            ...Map<String, dynamic>.from(entry),
+            'evidence_ids': evidence.localRefs(
+              entry['evidence_ids'] as List? ?? const [],
+            ),
+            if (entry['items'] is List)
+              'items': [
+                for (final item in entry['items'] as List)
+                  if (item is Map)
+                    {
+                      ...Map<String, dynamic>.from(item),
+                      'refs': evidence.localRefs(
+                        item['refs'] as List? ?? const [],
+                      ),
+                    },
+              ],
+          },
+    ];
+    final priorProfileState = previousPublication?['profile_state'] is Map
+        ? Map<String, dynamic>.from(
+            previousPublication!['profile_state'] as Map,
+          )
+        : null;
+    final forceCompaction = _compactionRequested;
     final cachedCounts = connector.sources.statusCounts;
     final skippedSources = connector.sources.skippedSummary;
     final excludedEvidence = {
@@ -902,12 +855,15 @@ class ProfileAgent extends ChangeNotifier {
       );
       final entries = await writer.generate(
         evidence.records,
-        corrections: correctionContext,
         savedObservationsOnly: savedObservationsOnly,
         maxNewBatches: maxNewBatches,
         priorCards: priorCards,
         newInputIds: newInputIds,
+        priorProfile: priorProfile,
+        priorProfileState: priorProfileState,
+        forceCompaction: forceCompaction,
       );
+      if (writer.profileState != null) _compactionRequested = false;
       await validate();
       checkRun();
       await repository.publish(
@@ -921,6 +877,7 @@ class ProfileAgent extends ChangeNotifier {
         generationScope: generationScope,
         mergeTimelineHistory: useTimelinePipeline,
         timelineBasisCorrections: correctionDigest,
+        profileState: writer.profileState,
         timelineInputBasis: pipeline == null
             ? null
             : timelineBasis(
@@ -940,15 +897,11 @@ class ProfileAgent extends ChangeNotifier {
       if (writer.profileFailureCode != null) {
         throw const AgentFailure('profile_output_invalid');
       }
-      if ((writer.coverage['timeline_deferred_batches'] ?? 0) > 0) {
-        throw StateError('profile_timeline_deferred');
-      }
       if ((writer.coverage['timeline_incomplete_batches'] ?? 0) > 0) {
         throw StateError('profile_timeline_partial');
       }
       _report(
-        '${writer.isPartial ? '已生成部分结果，未整理的消息可继续补充；' : ''}整理完成：缓存中 ${cachedCounts['available'] ?? 0} 条可用文本，${writer.observedRecordCount + writer.reusedObservationRecordCount} 条合格文本完成分批观察（本轮 ${writer.observedRecordCount} 条、复用 ${writer.reusedObservationRecordCount} 条）；最终撰写与审查使用 ${writer.selectedOriginalCount} 条完整原文和 ${writer.selectedObservationCount} 条观察。'
-        '未进入最终上下文：${writer.sourceRecordCount - writer.selectedOriginalCount} 条原文、${writer.observationCount - writer.selectedObservationCount} 条观察（按相关性与容量筛选）。'
+        '${writer.isPartial ? '已生成部分结果，未整理的消息可继续补充；' : ''}整理完成：缓存中 ${cachedCounts['available'] ?? 0} 条可用文本，${writer.observedRecordCount + writer.reusedObservationRecordCount} 条合格文本完成分批观察（本轮 ${writer.observedRecordCount} 条、复用 ${writer.reusedObservationRecordCount} 条）；结果引用 ${writer.selectedOriginalCount} 条原文。'
         '${skippedSources.isEmpty ? '' : '未送入模型：$skippedSources。'}'
         '${excludedEvidence.values.every((n) => n == 0) ? '' : '观察前排除：${evidence.expiringCount} 条即将到期、${evidence.copiedCount} 条重复转贴他人正文、${evidence.emptyOrRedactedCount} 条空白或脱敏后无内容。'}'
         '${writer.incompleteBatches == 0 ? '' : '${writer.incompleteBatches} 批观察未全部通过核对，仅使用已通过部分，结果不完整。'}',
@@ -964,7 +917,6 @@ class ProfileAgent extends ChangeNotifier {
         await pipelineCheckpoint?.clear();
         if (const {
           'source_expired',
-          'corrections_changed',
           'authorization_changed',
           'provider_changed',
           'stale_inputs',

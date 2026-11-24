@@ -4,11 +4,12 @@ import '../context/local_publication.dart';
 import '../personal/local_life.dart';
 import '../personal/life_reducer.dart';
 import 'source_store.dart';
-import 'profile_corrections.dart';
+import 'profile_entries.dart';
 import 'timeline_brief.dart';
 import 'timeline_time.dart';
 import 'profile_validation.dart';
 export 'profile_validation.dart';
+export 'profile_entries.dart' show profileSectionLabels;
 
 bool _trustedTimeline(dynamic entry) =>
     entry is Map &&
@@ -114,15 +115,14 @@ void _validateDisplayQuality(Map item, int index, Map originals) {
   }
 }
 
-/// Profile entry categories: the three text sections plus `keywords`.
-final profileEntryCategories = {
-  ...ProfileCorrections.categories.keys,
-  'keywords',
-};
+/// Profile entry categories: `about` plus the appended item sections.
+final profileEntryCategories = profileSectionLabels.keys.toSet();
 
-/// Structured items an `interests` or `keywords` profile entry may carry, in
-/// the display-contract shape (`{label, detail}` / `{text}`, optional `id`
-/// and `added_at`).
+/// Structured items a `work`, `interests` or `keywords` profile entry may
+/// carry, in the display-contract shape (`{title, text}`, `{label, detail}`,
+/// `{text}`) with optional `id`, `added_at` and `refs`. Between compactions a
+/// section may hold up to [profileStoredCap] items; only the newest within the
+/// display cap are shown.
 bool validProfileItems(String key, Object? items) {
   bool bounded(Object? value, int min, int max) =>
       value is String && value.trim().length >= min && value.length <= max;
@@ -130,32 +130,37 @@ bool validProfileItems(String key, Object? items) {
       (!item.containsKey('id') || bounded(item['id'], 1, 128)) &&
       (!item.containsKey('added_at') ||
           item['added_at'] is String &&
-              DateTime.tryParse(item['added_at'] as String) != null);
+              DateTime.tryParse(item['added_at'] as String) != null) &&
+      (!item.containsKey('refs') ||
+          item['refs'] is List &&
+              (item['refs'] as List).isNotEmpty &&
+              (item['refs'] as List).every((ref) => ref is String));
+  const common = {'id', 'added_at', 'refs'};
+  if (items is! List || items.length > profileStoredCap) return false;
   return switch (key) {
-    'interests' =>
-      items is List &&
-          items.length <= 8 &&
-          items.every(
-            (item) =>
-                item is Map &&
-                item.keys.every(
-                  {'id', 'label', 'detail', 'added_at'}.contains,
-                ) &&
-                bounded(item['label'], 1, 24) &&
-                (!item.containsKey('detail') ||
-                    bounded(item['detail'], 0, 120)) &&
-                extra(item),
-          ),
-    'keywords' =>
-      items is List &&
-          items.length <= 6 &&
-          items.every(
-            (item) =>
-                item is Map &&
-                item.keys.every({'id', 'text', 'added_at'}.contains) &&
-                bounded(item['text'], 2, 24) &&
-                extra(item),
-          ),
+    'work' => items.every(
+      (item) =>
+          item is Map &&
+          item.keys.every({...common, 'title', 'text'}.contains) &&
+          bounded(item['title'], 1, 80) &&
+          bounded(item['text'], 0, 500) &&
+          extra(item),
+    ),
+    'interests' => items.every(
+      (item) =>
+          item is Map &&
+          item.keys.every({...common, 'label', 'detail'}.contains) &&
+          bounded(item['label'], 1, 24) &&
+          (!item.containsKey('detail') || bounded(item['detail'], 0, 120)) &&
+          extra(item),
+    ),
+    'keywords' => items.every(
+      (item) =>
+          item is Map &&
+          item.keys.every({...common, 'text'}.contains) &&
+          bounded(item['text'], 2, 24) &&
+          extra(item),
+    ),
     _ => false,
   };
 }
@@ -280,9 +285,7 @@ void validateProfileEntries(
     if (kind == 'profile' && !profileEntryCategories.contains(item['key'])) {
       throw ProfileValidationFailure('invalid_profile_category', {
         'path': 'entries[$index].key',
-        // Repair feedback keeps naming the writer's own sections; `keywords`
-        // is accepted for structured producers but not suggested to it yet.
-        'allowed_values': ProfileCorrections.categories.keys.toList(),
+        'allowed_values': profileEntryCategories.toList(),
       });
     }
     if (item.containsKey('items')) {
@@ -290,6 +293,16 @@ void validateProfileEntries(
           kind == 'profile' &&
           validProfileItems(item['key'] as String, item['items']);
       if (!valid) reject('entry_items', '.items');
+      // Every item cites the entry's own evidence, at least one message by
+      // the user among it.
+      for (final (position, entry) in (item['items'] as List).indexed) {
+        final refs = (entry as Map)['refs'];
+        if (refs is! List) continue;
+        if (!refs.every(evidenceIds.contains) ||
+            !refs.any((id) => originals[id]?['relation'] == 'self')) {
+          reject('entry_item_refs', '.items[$position].refs');
+        }
+      }
     }
     if (item.containsKey('brief')) {
       if (kind != 'timeline') throw StateError('invalid_projection_kind');
@@ -326,8 +339,10 @@ void validateProfileEntries(
       item['brief'] = brief;
     }
     final refs = (item['evidence_ids'] as List).map((id) => originals[id]!);
+    // Context from others may accompany a profile entry; at least one cited
+    // message must be the user's own.
     if ((kind == 'profile' || kind == 'todo_candidate') &&
-        refs.any((e) => e['relation'] != 'self')) {
+        !refs.any((e) => e['relation'] == 'self')) {
       final invalid = (item['evidence_ids'] as List)
           .where((id) => originals[id]!['relation'] != 'self')
           .toList();
@@ -380,10 +395,14 @@ class ProfileRepository {
     this.persistence,
     this.publication,
     this.sources, {
-    this.corrections,
+    this.legacyCorrections,
   });
-  final ProfileCorrections? corrections;
-  String get correctionScope => '${publication.spaceId}|${sources.identity}';
+
+  /// Storage of the removed manual profile corrections
+  /// (`nova.profile.corrections.v1`). [open] clears it; its content is never
+  /// read, so a corrupt value cannot fail a profile read.
+  final LifePersistence? legacyCorrections;
+  String get ownerScope => '${publication.spaceId}|${sources.identity}';
   final LifePersistence persistence;
   final LocalPublicationContext publication;
   final SourceStore sources;
@@ -467,22 +486,9 @@ class ProfileRepository {
         current['source_revision'] != sources.revision ||
         current['consent_revision'] != sources.processingRevision ||
         available.length != refs.length;
-    final explicit = corrections?.values(correctionScope) ?? <String, String>{};
-    result['entries'] = [
-      ...(result['entries'] as List)
-          .where(_trustedTimeline)
-          .where(
-            (e) => e['kind'] == 'timeline' || !explicit.containsKey(e['key']),
-          ),
-      for (final item in explicit.entries)
-        {
-          'key': item.key,
-          'kind': 'profile',
-          'text': item.value,
-          'explicit': true,
-          'evidence_ids': <String>[],
-        },
-    ];
+    result['entries'] = (result['entries'] as List)
+        .where(_trustedTimeline)
+        .toList();
     return result;
   }
 
@@ -550,7 +556,17 @@ class ProfileRepository {
 
   Future<void> open() {
     final result = _tail.then((_) async {
-      await corrections?.open();
+      final corrections = legacyCorrections;
+      if (corrections != null) {
+        try {
+          final stored = await corrections.read();
+          if (stored != null && stored != 'null') {
+            await corrections.write('null');
+          }
+        } catch (_) {
+          // Removed feature: its leftover data never blocks the profile.
+        }
+      }
       final raw = await persistence.read();
       if (raw != null) _replace(jsonDecode(raw) as Map<String, dynamic>?);
       final legacy = _value;
@@ -626,6 +642,7 @@ class ProfileRepository {
     bool mergeTimelineHistory = false,
     Map<String, String>? timelineInputBasis,
     String? timelineBasisCorrections,
+    Map<String, dynamic>? profileState,
   }) {
     final result = _tail.then((_) async {
       final previous = _value;
@@ -657,8 +674,8 @@ class ProfileRepository {
       }
       final retained = value;
       final noNewContent = entries.isEmpty && retained != null;
-      // value gates account/publication ownership. Preserve the underlying
-      // publication, not its temporary overlay of explicit user corrections.
+      // value gates account/publication ownership; preserve the stored
+      // publication itself.
       final oldEntries = retained == null
           ? <dynamic>[]
           : _value!['entries'] as List;
@@ -681,7 +698,12 @@ class ProfileRepository {
                   (!hasNewTimeline || mergeTimelineHistory)
             : kind == 'profile' &&
                   profileEntryCategories.contains(e['key']) &&
-                  !newProfileKeys.contains(e['key']);
+                  !newProfileKeys.contains(e['key']) &&
+                  // Appended profiles replace the legacy single-text work and
+                  // interests sections; `about` stays until compaction.
+                  (profileState == null ||
+                      e['key'] == 'about' ||
+                      e['items'] is List);
       }).toList();
       final publishedKeys = entries.map((e) => e['key'] as String).toSet();
       for (var index = 0; index < preserved.length; index++) {
@@ -770,6 +792,11 @@ class ProfileRepository {
         'partial': partial,
         'generation_scope': ?generationScope,
         if (coverage != null) 'coverage': Map<String, int>.from(coverage),
+        // Append/compaction bookkeeping; kept across timeline-only updates.
+        if (profileState != null)
+          'profile_state': copyJson(profileState)
+        else if (_value?['profile_state'] is Map)
+          'profile_state': _value!['profile_state'],
       };
       await persistence.write(jsonEncode(next));
       try {
@@ -818,7 +845,7 @@ class ProfileRepository {
     }
     final operation = lifeFingerprint({
       'kind': 'adopt_feishu_todo',
-      'scope': correctionScope,
+      'scope': ownerScope,
       'text': candidate['text'],
       'evidence': (candidate['evidence_ids'] as List).cast<String>().toList()
         ..sort(),

@@ -34,10 +34,10 @@ class _Fixture {
   bool failSecondCompose = true;
   bool retitle = false;
   bool replacedSecond = false;
-  bool failProfileDraft = false;
-  bool failProfileReview = false;
+  bool failCompaction = false;
+  bool invalidCompaction = false;
   bool failSelection = false;
-  bool revokeDuringProfileReview = false;
+  bool revokeDuringCompaction = false;
   String? profileAtRevocation;
   bool revokeDuringReview = false;
   bool revoked = false;
@@ -127,21 +127,17 @@ class _Fixture {
             ? (input.containsKey('draft')
                   ? 'timeline_review'
                   : 'timeline_compose')
-            : instructions.contains('独立审查草稿')
-            ? 'profile_review'
-            : input.containsKey('review_notes')
-            ? 'profile_edit'
-            : 'profile_draft';
+            : 'profile_compact';
         counts[stage] = (counts[stage] ?? 0) + 1;
         bodies.putIfAbsent(stage, () => []).add(input);
-        if (stage == 'profile_review' && revokeDuringProfileReview) {
+        if (stage == 'profile_compact' && revokeDuringCompaction) {
           revoked = true;
           profileAtRevocation = await SecureContextPersistence(
             'nova.profile.local.v1',
           ).read();
           await sources.grantProcessing(provider, 'profile', false);
         }
-        if (stage == 'profile_draft' && failProfileDraft ||
+        if (stage == 'profile_compact' && failCompaction ||
             stage == 'timeline_select' && failSelection) {
           request.response.statusCode = 503;
           await request.response.close();
@@ -149,14 +145,13 @@ class _Fixture {
         }
         Map<String, dynamic> response;
         if (stage == 'observations') {
+          final ids = input['allowed_evidence_ids'] as List;
           response = {
-            'facts': [
-              for (final id in input['allowed_evidence_ids'] as List)
-                {
-                  'text': '【事】本人完成项目核验',
-                  'relevance': 'ongoing_work',
-                  'refs': [id],
-                },
+            'work': [
+              {'title': '项目核验', 'text': '本人完成项目核验', 'refs': ids},
+            ],
+            'keywords': [
+              {'text': '核验', 'refs': ids},
             ],
           };
         } else if (stage == 'timeline_select') {
@@ -232,20 +227,22 @@ class _Fixture {
               },
             ],
           };
-        } else if (stage == 'profile_review') {
-          response = {'review_notes': failProfileReview ? 'invalid' : []};
+        } else if (invalidCompaction) {
+          response = {'profile': 'invalid'};
         } else {
+          expect(instructions, contains('画像整理'));
           response = {
-            'timeline': [],
-            'profile': {
-              'work': {
-                'text': '本人完成项目核验，关注交付的核验结果。',
-                'evidence_ids': [
-                  (input['messages'] as List).first['evidence_id'],
-                ],
-              },
-            },
-            'todos': [],
+            'about': '本人关注项目核验。',
+            for (final section in ['work', 'interests', 'keywords'])
+              section: [
+                for (final item in input[section] as List)
+                  {
+                    ...Map<String, dynamic>.from(item as Map)
+                      ..remove('id')
+                      ..remove('added_at'),
+                    'from': [item['id']],
+                  },
+              ],
           };
         }
         request.response.headers.contentType = ContentType(
@@ -309,10 +306,17 @@ void main() {
           );
           final legacy = jsonDecode((await storage.read())!) as Map;
           expect(legacy['batches'], isNotEmpty);
-          legacy['scope'] = 'profile-observations-v3-author';
+          // A cache from the observation-fact recipe never feeds candidates.
+          legacy['scope'] = 'profile-observations-v4-relevance';
           for (final batch in (legacy['batches'] as Map).values) {
             for (final fact in batch as List) {
-              (fact as Map).remove('relevance');
+              (fact as Map)
+                ..clear()
+                ..addAll(<String, dynamic>{
+                  'text': '【事】本人完成项目核验',
+                  'relevance': 'ongoing_work',
+                  'refs': ['e1'],
+                });
             }
           }
           await storage.write(jsonEncode(legacy));
@@ -450,35 +454,6 @@ void main() {
         firstKeys,
       );
       expect(agent.repository.value!['timeline_input_basis'], hasLength(6));
-      fixture.retitle = true;
-      final beforeCorrection = fixture.counts['timeline_compose']!;
-      await agent.corrections.correct(
-        agent.repository.correctionScope,
-        'interests',
-        '本人更关注已复核的交付结果。',
-        fixture.provider,
-      );
-      await agent.run();
-      expect(fixture.counts['timeline_compose'], greaterThan(beforeCorrection));
-      final revised = (agent.repository.value!['entries'] as List)
-          .where((e) => e['kind'] == 'timeline')
-          .toList();
-      expect(revised, hasLength(2));
-      expect(revised.map((e) => e['key']).toSet(), firstKeys);
-      expect(
-        revised.every((e) => (e['brief']['title'] as String).contains('复核')),
-        true,
-      );
-      expect(
-        fixture.bodies['timeline_compose']!.last['context']['prior_cards'],
-        hasLength(2),
-      );
-      expect(
-        fixture.bodies['timeline_compose']!.last['context'].containsKey(
-          'new_input_ids',
-        ),
-        false,
-      );
       await fixture.sources.grantProcessing(fixture.provider, 'profile', false);
       await fixture.sources.grantProcessing(fixture.provider, 'profile', true);
       await agent.run();
@@ -503,87 +478,62 @@ void main() {
   );
 
   test(
-    'profile failure preserves all Timeline batches and cached restart completes once',
+    'a failed compaction keeps Timeline and the appended profile, and retries',
     () async {
       final fixture = _Fixture()
         ..failSecondCompose = false
-        ..failProfileReview = true;
+        ..invalidCompaction = true;
       await fixture.open();
       final first = fixture.createAgent();
-      await expectLater(
-        first.run(),
-        throwsA(isA<ProfileGenerationTerminalFailure>()),
-      );
+      await first.run();
       expect(fixture.counts, {
         'observations': 6,
+        'profile_compact': 1,
         'timeline_select': 2,
         'timeline_reconcile': 1,
         'timeline_compose': 2,
         'timeline_review': 2,
-        'profile_draft': 1,
-        'profile_review': 1,
       });
-      final partial = first.repository.value!;
+      final published = first.repository.value!;
+      final entries = published['entries'] as List;
+      expect(entries.where((e) => e['kind'] == 'timeline'), hasLength(2));
+      // Appended items are published without the compaction's about.
       expect(
-        (partial['entries'] as List)
-            .where((e) => e['kind'] == 'timeline')
-            .length,
-        2,
+        entries.singleWhere((e) => e['key'] == 'work')['text'],
+        contains('项目核验'),
       );
-      expect(partial['coverage']['timeline_completed_batches'], 2);
-      expect(partial['coverage']['timeline_pending_batches'], 0);
-      expect(partial['coverage']['profile_pending'], 1);
-      final failedReceipt = jsonDecode(
+      expect(entries.where((e) => e['key'] == 'about'), isEmpty);
+      expect(published['coverage']['profile_compaction_failed'], 1);
+      expect(published['coverage']['profile_pending'], 0);
+      expect(published['profile_state']['appended_since_compaction'], 2);
+      expect(published['profile_state'].containsKey('compacted_on'), isFalse);
+      final receipt = jsonDecode(
         (await SecureContextPersistence(ProfileAgent.receiptKey).read())!,
       );
-      expect(failedReceipt['error_code'], 'profile_output_invalid');
-      expect(
-        failedReceipt['profile_validation_error'],
-        'invalid_profile_review',
-      );
-      final pending = await first.inspectGeneration();
-      expect(pending!.pendingOutput, true);
-      expect(pending.complete, false);
+      expect(receipt['status'], 'completed');
       first.dispose();
-      fixture.failProfileReview = false;
+      fixture.invalidCompaction = false;
       final next = fixture.createAgent();
       addTearDown(next.dispose);
       await next.run(savedObservationsOnly: true);
-      expect(fixture.counts, {
-        'observations': 6,
-        'timeline_select': 2,
-        'timeline_reconcile': 1,
-        'timeline_compose': 2,
-        'timeline_review': 2,
-        'profile_draft': 2,
-        'profile_review': 2,
-        'profile_edit': 1,
-      });
-      final completed = next.repository.value!;
+      expect(fixture.counts['profile_compact'], 2);
+      expect(fixture.counts['observations'], 6);
+      final compacted = next.repository.value!;
       expect(
-        (completed['entries'] as List)
-            .where((e) => e['kind'] == 'timeline')
-            .length,
-        2,
-      );
-      expect(
-        (completed['entries'] as List).singleWhere(
-          (e) => e['key'] == 'work',
+        (compacted['entries'] as List).singleWhere(
+          (e) => e['key'] == 'about',
         )['text'],
-        contains('项目核验'),
+        '本人关注项目核验。',
       );
-      expect(completed['coverage']['profile_pending'], 0);
-      expect((await next.inspectGeneration())!.complete, true);
+      expect(compacted['profile_state']['appended_since_compaction'], 0);
+      // Compacted today: a further run does not ask again.
       final beforeReplay = Map<String, int>.from(fixture.counts);
       await next.run(savedObservationsOnly: true);
       expect(fixture.counts, beforeReplay);
-      expect((await next.inspectGeneration())!.complete, true);
-      expect(
-        (next.repository.value!['entries'] as List)
-            .where((e) => e['kind'] == 'timeline')
-            .length,
-        2,
-      );
+      // An explicit retry compacts again the same day.
+      next.requestCompaction();
+      await next.run(savedObservationsOnly: true);
+      expect(fixture.counts['profile_compact'], 3);
     },
   );
 
@@ -601,9 +551,7 @@ void main() {
         'timeline_reconcile': 1,
         'timeline_compose': 2,
         'timeline_review': 1,
-        'profile_draft': 1,
-        'profile_review': 1,
-        'profile_edit': 1,
+        'profile_compact': 1,
       });
       final partial = first.repository.value!;
       expect(
@@ -622,7 +570,9 @@ void main() {
       expect(partial['timeline_input_basis'], hasLength(3));
       expect(partial['coverage']['timeline_completed_batches'], 1);
       expect(partial['coverage']['timeline_pending_batches'], 1);
-      expect(partial['coverage']['final_original_records'], 4);
+      // The profile's only reference is the earliest original, which the
+      // first Timeline batch already read.
+      expect(partial['coverage']['final_original_records'], 3);
       final state = await first.inspectGeneration();
       expect(state!.pendingOutput, true);
       expect(state.complete, false);
@@ -633,7 +583,8 @@ void main() {
       final savedStages = await SecureContextPersistence(
         ProfilePipelineCheckpoint.storageKey,
       ).read();
-      expect((jsonDecode(savedStages!)['entries'] as Map).length, 6);
+      // Timeline stages only; the appended profile lives in the publication.
+      expect((jsonDecode(savedStages!)['entries'] as Map).length, 5);
       first.dispose();
       fixture.failSecondCompose = false;
       final next = fixture.createAgent();
@@ -645,9 +596,7 @@ void main() {
         'timeline_reconcile': 1,
         'timeline_compose': 3,
         'timeline_review': 2,
-        'profile_draft': 1,
-        'profile_review': 1,
-        'profile_edit': 1,
+        'profile_compact': 1,
       });
       final completed = next.repository.value!;
       expect(
@@ -694,7 +643,11 @@ void main() {
       final first = fixture.createAgent();
       await expectLater(first.run(), throwsA(isA<AgentFailure>()));
       final partial = first.repository.value!;
-      expect((partial['entries'] as List).single['key'], 'work');
+      expect((partial['entries'] as List).map((e) => e['key']), [
+        'about',
+        'work',
+        'keywords',
+      ]);
       expect(partial['partial'], true);
       expect(partial['coverage']['profile_pending'], 0);
       expect(partial['coverage']['timeline_pending'], 1);
@@ -705,27 +658,25 @@ void main() {
       final next = fixture.createAgent();
       addTearDown(next.dispose);
       await next.run(savedObservationsOnly: true);
-      expect(fixture.counts['profile_draft'], 1);
-      expect(fixture.counts['profile_review'], 1);
-      expect(fixture.counts['profile_edit'], 1);
+      expect(fixture.counts['profile_compact'], 1);
       expect(next.repository.value!['coverage']['timeline_pending'], 0);
       expect(next.repository.value!['partial'], false);
     },
   );
 
   test(
-    'invalid Profile followed by Timeline network failure keeps primary cause and retry boundary',
+    'a failed compaction never turns a Timeline network failure terminal',
     () async {
-      final fixture = _Fixture()..failProfileReview = true;
+      final fixture = _Fixture()..invalidCompaction = true;
       await fixture.open();
       final agent = fixture.createAgent();
       addTearDown(agent.dispose);
       await expectLater(
         agent.run(),
         throwsA(
-          isA<ProfileGenerationTerminalFailure>().having(
+          isA<ModelRequestFailure>().having(
             profileRunErrorCode,
-            'underlying code',
+            'code',
             'model_http_503',
           ),
         ),
@@ -734,16 +685,16 @@ void main() {
         (await SecureContextPersistence(ProfileAgent.receiptKey).read())!,
       );
       expect(receipt['error_code'], 'model_http_503');
-      expect(receipt['profile_validation_error'], 'invalid_profile_review');
-      expect(agent.repository.value!['coverage']['profile_pending'], 1);
+      expect(receipt.containsKey('profile_validation_error'), isFalse);
+      expect(agent.repository.value!['coverage']['profile_pending'], 0);
       expect(agent.repository.value!['coverage']['timeline_pending'], 1);
     },
   );
 
   test(
-    'revocation during Profile review prevents early publication and Timeline',
+    'revocation during profile compaction prevents publication and Timeline',
     () async {
-      final fixture = _Fixture()..revokeDuringProfileReview = true;
+      final fixture = _Fixture()..revokeDuringCompaction = true;
       await fixture.open();
       final agent = fixture.createAgent();
       addTearDown(agent.dispose);
@@ -754,7 +705,6 @@ void main() {
       );
       expect(fixture.revoked, true);
       expect(fixture.counts['timeline_select'], isNull);
-      expect(fixture.counts['profile_edit'], isNull);
       expect(
         await SecureContextPersistence('nova.profile.local.v1').read(),
         fixture.profileAtRevocation,

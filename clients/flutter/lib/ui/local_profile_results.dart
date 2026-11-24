@@ -7,7 +7,6 @@ import 'timeline_briefs.dart';
 import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
 import '../connectors/feishu/host.dart';
-import '../context/profile_corrections.dart';
 import '../context/profile_repository.dart';
 import '../context/secure_persistence.dart';
 import '../context/source_store.dart' show sourceAccessExpiry;
@@ -132,7 +131,7 @@ class LocalProfileResults extends StatelessWidget
                 onPressed: onOpenConnectors,
                 child: Text(t('打开连接器', 'Open connectors')),
               ),
-            for (final key in ProfileCorrections.categories.keys)
+            for (final key in const ['about', 'work', 'interests'])
               for (final row in rows.where((e) => e['key'] == key).take(1))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
@@ -141,7 +140,7 @@ class LocalProfileResults extends StatelessWidget
                     children: [
                       Text(
                         language == 'zh'
-                            ? ProfileCorrections.categories[key]!
+                            ? profileSectionLabels[key]!
                             : {
                                 'about': 'About you',
                                 'work': 'Work',
@@ -166,8 +165,8 @@ class LocalProfileResults extends StatelessWidget
             if (rows.isNotEmpty)
               Text(
                 t(
-                  'Nova 整理 · 来源与修正见完整资料',
-                  'Organized by Nova · Sources and corrections in Profile',
+                  'Nova 整理 · 来源见完整资料',
+                  'Organized by Nova · Sources in Profile',
                 ),
                 style: TextStyle(
                   fontSize: 11,
@@ -550,8 +549,7 @@ class LocalProfileResults extends StatelessWidget
       children: [
         if (section == 'profile') ...[
           Text(
-            ProfileCorrections.categories[entry['key']] ??
-                t('个人信息', 'About you'),
+            profileSectionLabels[entry['key']] ?? t('个人信息', 'About you'),
             style: Theme.of(context).textTheme.labelLarge,
           ),
           const SizedBox(height: 8),
@@ -600,12 +598,10 @@ class LocalProfileResults extends StatelessWidget
             ),
           )
         : Text(
-            entry['explicit'] == true
-                ? t('你填写的信息', 'Added by you')
-                : t(
-                    '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '你的' : ''}消息',
-                    'From ${(entry['evidence_ids'] as List).length} messages',
-                  ),
+            t(
+              '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '相关' : ''}消息',
+              'From ${(entry['evidence_ids'] as List).length} messages',
+            ),
           ),
     trailing: section == 'todo_candidate' && adoptTodo != null
         ? TextButton(
@@ -670,9 +666,7 @@ class LocalProfileResults extends StatelessWidget
             child: Text(t('加入待办', 'Add to to-dos')),
           )
         : null,
-    onTap: entry['explicit'] == true
-        ? null
-        : () => _showSources(context, profile, entry),
+    onTap: () => _showSources(context, profile, entry),
   );
 
   Future<void> _showSources(
@@ -786,7 +780,6 @@ class _ProfileScopeState extends State<_ProfileScope> {
         SecureContextPersistence('nova.profile.local.v1'),
         widget.publication,
         widget.host.sources,
-        corrections: ProfileCorrections(),
       );
   Timer? expiry;
   bool loaded = false;

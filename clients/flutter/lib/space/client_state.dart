@@ -104,6 +104,13 @@ class SpaceClientState extends ChangeNotifier {
       pending.addAll(
         (value['pending'] as List? ?? []).map((v) => _copy(v as Map)),
       );
+      // Manual profile corrections were removed; unsent ones are dropped.
+      pending.removeWhere(
+        (p) =>
+            _isProfileCorrection(p['kind'], p['input']) &&
+            p['status'] == 'pending' &&
+            p['envelope'] == null,
+      );
       messages.addAll(
         (value['messages'] as List? ?? []).map((v) => _copy(v as Map)),
       );
@@ -158,6 +165,9 @@ class SpaceClientState extends ChangeNotifier {
     changed();
   }
 
+  static bool _isProfileCorrection(Object? kind, Object? input) =>
+      kind == 'source.input' && input is Map && input['kind'] == 'correction';
+
   Future<void> save() => persistence.write(
     jsonEncode({
       'v': 1,
@@ -201,6 +211,9 @@ class SpaceClientState extends ChangeNotifier {
   }) => transaction(() async {
     if (kind == 'chat.send' || kind == 'chat.cancel') {
       throw StateError('chat_is_online_only');
+    }
+    if (_isProfileCorrection(kind, input)) {
+      throw StateError('profile_corrections_removed');
     }
     final id = operationId ?? newSpaceId();
     if (completedOperations.contains(id) ||

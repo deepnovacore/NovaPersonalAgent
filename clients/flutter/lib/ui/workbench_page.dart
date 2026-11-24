@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'shared_idea_suggestions.dart';
 import 'scheduled_tasks_page.dart';
+import '../context/display_contract.dart' show profileInterestTexts;
 import 'news_interests.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -961,73 +962,19 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final suggested = version > 0 ? '' : draft['about'] as String? ?? '';
     final work = version > 0 ? const [] : _rows(draft['work']);
     final about = confirmed.isNotEmpty ? confirmed : suggested;
-    // Host snapshots send `{id, label, detail}`; older hosts sent strings.
-    final interests = [
-      for (final item in draft['interests'] as List? ?? [])
-        if (item is String)
-          item
-        else if (item is Map && item['label'] is String)
-          '${item['detail'] ?? ''}'.isEmpty
-              ? item['label'] as String
-              : '${item['label']}：${item['detail']}',
-    ];
+    final interests = profileInterestTexts(draft);
     final memory = snapshot?.object('memory') ?? {};
     final overview = memory['overview'] as Map?;
     final entries = _rows(
       memory['entries'],
     ).where((e) => '${e['content'] ?? ''}'.trim().isNotEmpty).toList();
-    Future<void> editAbout() async {
-      final text = await _edit(
-        'About you',
-        confirmed.isNotEmpty
-            ? confirmed
-            : [
-                suggested,
-                for (final item in work) '${item['title']}：${item['text']}',
-              ].where((s) => s.isNotEmpty).join('\n\n'),
-        limit: 5000,
-      );
-      if (text == null) return;
-      await _run(
-        () => store.mutate({
-          'op': 'profile',
-          'about': text,
-          'expected_version': version,
-        }),
-      );
-    }
-
     return [
       NovaSection(
         header: t('About me'),
-        footer:
-            widget.localProfile != null &&
-                version == 0 &&
-                confirmed.isEmpty &&
-                suggested.isEmpty
-            ? t(
-                'Add your introduction here. Information from connected sources appears below.',
-              )
-            : t(
-                confirmed.isNotEmpty
-                    ? 'Written by you'
-                    : version > 0
-                    ? 'You cleared your introduction. Write a new one any time.'
-                    : suggested.isNotEmpty || work.isNotEmpty
-                    ? 'Drafted by Nova from your recent work. Edit any time.'
-                    : 'Nova will draft one after reading your sources, or write your own.',
-              ),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(0, 22),
-          onPressed: store.available ? editAbout : null,
-          child: Text(
-            t(about.isEmpty ? 'Write' : 'Edit'),
-            style: TextStyle(
-              fontSize: 15,
-              color: store.available ? Nova.mint : Nova.tertiary,
-            ),
-          ),
+        footer: t(
+          about.isNotEmpty || work.isNotEmpty
+              ? 'Drafted by Nova from your recent work.'
+              : 'Nova will draft one after reading your sources.',
         ),
         children: [
           Container(
