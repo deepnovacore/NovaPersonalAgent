@@ -20,6 +20,12 @@ const page=get('page','timeline'),en=get('lang','zh')==='en',theme=get('theme','
 setLanguage(en?'en':'zh-CN')
 // The app follows the system colour scheme; the preview pins it so both can be checked side by side.
 if(theme!=='system'){const original=window.matchMedia.bind(window);window.matchMedia=(query:string)=>/prefers-color-scheme:\s*dark/.test(query)?{...original(query),matches:theme==='dark',media:query,addEventListener(){},removeEventListener(){}} as any:original(query)}
+// Stylesheets ask the system for the scheme themselves, so their media conditions are pinned to the same theme.
+const pinScheme=(rules:CSSRuleList)=>{for(const rule of Array.from(rules)){
+ if(rule instanceof CSSMediaRule)rule.media.mediaText=rule.media.mediaText.replace(/\(prefers-color-scheme:\s*(dark|light)\)/g,(_,scheme)=>scheme===theme?'(min-width:0px)':'(max-width:0px)')
+ if('cssRules' in rule)pinScheme((rule as CSSGroupingRule).cssRules)
+}}
+if(theme!=='system')for(const sheet of Array.from(document.styleSheets))pinScheme(sheet.cssRules)
 new EventSource('/esbuild').addEventListener('change',()=>location.reload())
 const day=(offset:number)=>new Date(Date.now()+offset*86400000).toLocaleDateString('en-CA'),today=day(0)
 const iso=(offset:number)=>new Date(Date.now()+offset*86400000).toISOString()

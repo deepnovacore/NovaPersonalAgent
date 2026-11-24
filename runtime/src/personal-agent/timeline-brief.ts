@@ -74,8 +74,8 @@ const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|d
  */
 /** Words that turn a completion word into a negation, plan, expectation or condition when they precede it in the same clause. */
 const NOT_DONE_CN=/未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快/u
-/** Plans and conditions hold for the whole clause, however far before the completion word they stand (如果下周五前全部完成). */
-const PLANNED_CN=/如果|若|假如|一旦|计划(?![中内里的])|准备|打算|预计|争取|希望|能否|是否|即将/u
+/** Plans and conditions hold for the whole clause, however far before the completion word they stand (如果下周五前全部完成); 计划中的… only modifies a noun, but 计划中午… is a plan. */
+const PLANNED_CN=/如果|若|假如|一旦|计划(?![中内里]?的)|准备|打算|预计|争取|希望|能否|是否|即将/u
 const NOT_DONE_EN=/\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b/iu
 /**
  * Whether a quote affirms that something finished: a completion word counts only in a clause that is not a question and where

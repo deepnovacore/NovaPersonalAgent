@@ -156,6 +156,26 @@ void main() {
       expect(find.text('Old role'), findsNothing);
       expect(find.text('Planning'), findsOneWidget);
       expect(find.text('Drafted by Nova'), findsOneWidget);
+      // Interests alone are still a profile; topics are short names.
+      await pump(const {
+        'about': '',
+        'source': 'current',
+        'interests': ['Running: runs on weekends'],
+        'interest_items': [
+          {'id': 'i1', 'label': 'Running', 'detail': 'runs on weekends'},
+        ],
+        'work': [
+          {'id': 'w1', 'title': 'Orchard', 'text': 'Keeps building Orchard.'},
+        ],
+      });
+      expect(find.text('Running · Orchard'), findsOneWidget);
+      expect(find.text('Drafted by Nova'), findsOneWidget);
+      await pump(const {
+        'about': '',
+        'source': 'current',
+        'interests': ['Running'],
+      });
+      expect(find.text('Running'), findsOneWidget);
     },
   );
 }

@@ -18,6 +18,8 @@ const base=process.env.NOVA_PREVIEW_OUT,chosen=base??join(homedir(),'.cache','no
 // ever emptied; inside a directory named by NOVA_PREVIEW_OUT each run gets a new empty subdirectory, so nothing already there
 // (a symlink, an earlier run's data.json) is followed, overwritten or served.
 if(inside(canonical(chosen),repo)||data&&inside(canonical(data),repo)){console.error('ERROR the preview output and --data file must be outside the repository');process.exit(2)}
+// Emptying the default directory would delete a data file kept inside it.
+if(!base&&data&&inside(canonical(data),canonical(chosen))){console.error('ERROR --data may not be inside the preview output '+chosen);process.exit(2)}
 if(!base)await rm(chosen,{recursive:true,force:true})
 await mkdir(chosen,{recursive:true})
 const out=base?await mkdtemp(join(chosen,'run-')):chosen
