@@ -76,6 +76,9 @@ class ExperiencePersonaSources {
     'next_steps',
     'uncertainty',
     'actions',
+    // Optional display-contract companion fields; dropped when malformed.
+    'question',
+    'closing',
   };
   static const _timeKinds = {
     'event',
@@ -117,6 +120,22 @@ class ExperiencePersonaSources {
         (records[claim['ref']]!['text'] as String).contains(
           claim['quote'] as String,
         );
+    // Companion fields degrade instead of rejecting the whole persona.
+    final question = row['question'];
+    if (row.containsKey('question') &&
+        !(_fields(question, {'text', 'options'}) &&
+            _bounded((question as Map)['text'], 80) &&
+            _rows(
+              question['options'],
+              3,
+              (v) => _fields(v, {'label'}) && _bounded(v['label'], 16),
+              min: 2,
+            ))) {
+      row.remove('question');
+    }
+    if (row.containsKey('closing') && !_bounded(row['closing'], 60)) {
+      row.remove('closing');
+    }
     for (final field in _richFields.where(row.containsKey)) {
       final value = row[field];
       final valid = switch (field) {
@@ -173,6 +192,7 @@ class ExperiencePersonaSources {
               _bounded(v['label'], 40) &&
               const {'discuss', 'draft'}.contains(v['kind']),
         ),
+        'question' || 'closing' => true,
         'temporal' =>
           _fields(value, {'kind', 'dates'}) &&
               _timeKinds.contains((value as Map)['kind']) &&

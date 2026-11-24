@@ -1,5 +1,3 @@
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js';
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,28 +36,20 @@ test('source deletion fences late outboxes and retention cannot be renewed by re
   assert.equal(db.prepare('SELECT count(*) n FROM memory_evidence').get()!.n,0);
  }finally{db.close()}
 });
-test('explicit corrections stay provider scoped and retain authenticated origin without fabricated evidence',()=>{
+test('a profile correction from an older client is acknowledged and ignored: nothing is stored or read back',()=>{
  const {db,apply}=fixture();try{
-  apply('correction',{kind:'correction',key:'about',value:'I design software',provider});
-  const snapshot=memoryOperation(db,'space_source_snapshot',{prefix,provider}) as {corrections:Record<string,{value:string;sender:string}>};
-  assert.equal(snapshot.corrections.about!.value,'I design software');assert.equal(snapshot.corrections.about!.sender,'phone');
+  assert.deepEqual(apply('correction',{kind:'correction',key:'about',value:'I design software',provider}),{ignored:'correction'});
+  assert.deepEqual(apply('correction',{kind:'correction',key:'about',value:'I design software',provider}),{ignored:'correction'},'a replay returns the same receipt');
+  assert.deepEqual((memoryOperation(db,'space_source_snapshot',{prefix,provider}) as {corrections:unknown}).corrections,{});
+  assert.equal(db.prepare('SELECT count(*) n FROM space_source_corrections').get()!.n,0);
   assert.equal(db.prepare('SELECT count(*) n FROM memory_evidence').get()!.n,0);
-  assert.deepEqual((memoryOperation(db,'space_source_snapshot',{prefix,provider:'other'}) as {corrections:unknown}).corrections,{});
  }finally{db.close()}
 });
-
-test('Host profile processing honors local explicit corrections without a Hub bridge',async()=>{
- const {mkdtemp,rm,realpath}=await import('node:fs/promises');
- const {MemoryLedgerClient}=await import('../src/memory-ledger/store-client.js');const {SubstrateMemoryResource}=await import('../src/memory-substrate/resource.js');
- const root=await mkdtemp(join(await realpath(tmpdir()),'space-source-profile-'));
- const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'fixture',model:'fixture',sourceProcessingLlm:{baseUrl:'https://model.invalid',apiKey:'fixture'},personalMemoryEnabled:false,gateway:{stream(){return {[Symbol.asyncIterator]:()=>({next:()=>Promise.reject(Error('unused'))})}},complete(request){assert.match(request.system,/I design software/);return Promise.reject(Error('fixture_stop'))}}});
- try{
-  await memory.open({deferBackground:true});
-  await memory.receiveSpaceSourceInput({space:'space',sender:'phone',opId:'correction'},{kind:'correction',key:'about',value:'I design software',provider});
-  const profile=await memory.sourceProcessing({action:'profile'}) as {explicit_corrections:Record<string,{value:string}>};
-  assert.equal(profile.explicit_corrections.about!.value,'I design software');
-  await assert.rejects(memory.sourceProcessingProfile([{id:'fixture',version:1,content:'I used to teach',origin:'inferred'}],new AbortController().signal,()=>Promise.resolve()),/fixture_stop/);
- }finally{await memory.close();await rm(root,{recursive:true,force:true})}
+test('a correction stored by an earlier version never reaches the model context',()=>{
+ const {db}=fixture();try{
+  db.prepare('INSERT INTO space_source_corrections VALUES(?,?,?,?)').run(prefix,provider,'about',JSON.stringify({value:'I design software',event_id:'old',sender:'phone'}))
+  assert.deepEqual((memoryOperation(db,'space_source_snapshot',{prefix,provider}) as {corrections:unknown}).corrections,{});
+ }finally{db.close()}
 });
 
 test('invalid source inputs return a bounded code without reflecting private field names',async()=>{

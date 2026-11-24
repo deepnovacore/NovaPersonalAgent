@@ -1,1064 +1,720 @@
-import 'support/profile_writer_fixtures.dart';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/context/profile_entries.dart';
 import 'package:nova_mobile/context/profile_writer.dart';
 
-void main() {
-  test(
-    'overbroad observation references are repaired rather than silently truncated',
-    () async {
-      final records = List.generate(
-        ProfileWriter.maxObservationRefs + 1,
-        (i) => <String, dynamic>{
-          'evidence_id': 'e$i',
-          'chat': 'c',
-          'relation': 'self',
-          'created_at': '2026-10-17T00:00:00Z',
-          'text': '核对项目依据',
-        },
-      );
-      var attempts = 0;
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
-          expect(stage, 'observations');
-          if (attempts++ > 0) {
-            expect(input['validation_error'], 'observation_refs_too_many');
-            expect(
-              ((input['previous_facts'] as List).single['refs'] as List).length,
-              ProfileWriter.maxObservationRefs + 1,
-            );
-          }
-          return {
-            'facts': [
-              {
-                'text': '【风】反复核对依据',
-                'relevance': 'ongoing_work',
-                'refs': records.map((r) => r['evidence_id']).toList(),
-              },
-            ],
-          };
-        },
-      );
-      await expectLater(
-        writer.generate(records),
-        throwsA(
-          isA<ProfileObservationFailure>().having(
-            (e) => e.message,
-            'reason',
-            'observation_refs_too_many',
-          ),
-        ),
-      );
-      expect(attempts, 3);
-      expect(writer.incompleteBatches, 1);
-    },
-  );
+final _now = DateTime.utc(2026, 10, 20, 4);
 
-  test(
-    'a repeated pattern retains all twenty-four valid references without repair',
-    () async {
-      final records = List.generate(
-        ProfileWriter.maxObservationRefs,
-        (i) => <String, dynamic>{
-          'evidence_id': 'e$i',
-          'chat': 'c',
-          'relation': 'self',
-          'created_at': '2026-10-17T00:00:00Z',
-          'text': '核对项目依据 $i',
+Map<String, dynamic> _record(
+  String id, {
+  String relation = 'self',
+  String chat = 'c1',
+  int minute = 0,
+  String text = '本人推进示例项目的接口整理',
+}) => {
+  'evidence_id': id,
+  'chat': chat,
+  'relation': relation,
+  'created_at': DateTime.utc(2026, 10, 19, 8, minute).toIso8601String(),
+  'text': text,
+};
+
+ProfileWriter _writer(
+  ProfileCompletion complete, {
+  DateTime? now,
+  Future<void> Function(String, Map<String, int>)? onProfilePublish,
+}) => ProfileWriter(
+  complete: complete,
+  now: () => now ?? _now,
+  onProfilePublish: onProfilePublish,
+);
+
+List<Map<String, dynamic>> _decode(String encoded) =>
+    (jsonDecode(encoded) as List).cast<Map<String, dynamic>>();
+
+Map<String, dynamic>? _section(List<Map<String, dynamic>> entries, String key) {
+  for (final entry in entries) {
+    if (entry['key'] == key) return entry;
+  }
+  return null;
+}
+
+void main() {
+  group('batch candidates', () {
+    final messages = [
+      _record('e1'),
+      _record('e2', relation: 'participant', minute: 1),
+    ];
+    test('a malformed response asks for repair; bad items are dropped', () {
+      for (final bad in [
+        'not a map',
+        {'facts': []},
+        {'work': 'not a list'},
+      ]) {
+        expect(
+          ProfileWriter.batchCandidates(bad, messages).error,
+          'invalid_profile_observations',
+        );
+      }
+      final result = ProfileWriter.batchCandidates({
+        'work': [
+          {
+            'title': '示例项目',
+            'text': '整理接口',
+            'refs': ['e1', 'e2'],
+          },
+          // Only someone else's message: never the user's item.
+          {
+            'title': '他人项目',
+            'text': '对方的工作',
+            'refs': ['e2'],
+          },
+          // A reference outside this batch.
+          {
+            'title': '外部项目',
+            'text': '无据',
+            'refs': ['e9'],
+          },
+          {'title': '缺引用', 'text': '无据'},
+        ],
+        'interests': [
+          {
+            'label': '甲' * 25,
+            'refs': ['e1'],
+          },
+          {
+            'label': '接口设计',
+            'refs': ['e1'],
+          },
+        ],
+        'keywords': [
+          {
+            'text': '2026-10-19',
+            'refs': ['e1'],
+          },
+          {
+            'text': 'v1.2.3',
+            'refs': ['e1'],
+          },
+          {
+            'text': 'Web3',
+            'refs': ['e1'],
+          },
+        ],
+      }, messages);
+      expect(result.error, isNull);
+      expect(result.items, [
+        {
+          'section': 'work',
+          'title': '示例项目',
+          'text': '整理接口',
+          'refs': ['e1', 'e2'],
         },
+        {
+          'section': 'interests',
+          'label': '接口设计',
+          'detail': '',
+          'refs': ['e1'],
+        },
+        {
+          'section': 'keywords',
+          'text': 'Web3',
+          'refs': ['e1'],
+        },
+      ]);
+    });
+    test('observation batches keep one chat together in time order', () {
+      final records = [
+        _record('a2', chat: 'b', minute: 2),
+        _record('b1', chat: 'a', minute: 1),
+        _record('a1', chat: 'b', minute: 1),
+        _record('b0', chat: 'a', minute: 0),
+      ];
+      expect(
+        ProfileWriter.observationBatches(
+          records,
+        ).map((b) => b.map((r) => r['evidence_id']).toList()),
+        [
+          ['b0', 'b1', 'a1', 'a2'],
+        ],
       );
-      final refs = records.map((r) => r['evidence_id']).toList();
-      var attempts = 0;
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
+      // Under a tight budget each chat becomes its own batch, newest first.
+      final size = jsonEncode(records.first).length;
+      expect(
+        ProfileWriter.observationBatches(
+          records,
+          maxCharacters: size * 2,
+        ).map((b) => b.map((r) => r['evidence_id']).toList()),
+        [
+          ['a1', 'a2'],
+          ['b0', 'b1'],
+        ],
+      );
+    });
+  });
+
+  group('append', () {
+    test(
+      'new items get ids and added_at; normalized repeats are ignored',
+      () async {
+        final prompts = <Map<String, dynamic>>[];
+        final writer = _writer((stage, instructions, input) async {
           if (stage == 'observations') {
-            attempts++;
+            prompts.add(input);
             return {
-              'facts': [
-                {'text': '【风】反复核对依据', 'relevance': 'repeated_pattern', 'refs': refs},
+              'work': [
+                {
+                  'title': '示例　项目',
+                  'text': '再次说明',
+                  'refs': ['e1'],
+                },
+                {
+                  'title': '新服务',
+                  'text': '本人整理接口',
+                  'refs': ['e1'],
+                },
+                {
+                  'title': '新服务',
+                  'text': '同批重复',
+                  'refs': ['e1'],
+                },
+              ],
+              'keywords': [
+                {
+                  'text': 'Interface',
+                  'refs': ['e1'],
+                },
               ],
             };
           }
-          expect(
-            (input['messages'] as List).map((r) => r['evidence_id']).toList(),
-            refs,
-          );
-          expect((input['observations'] as List).single['refs'], refs);
-          if (stage == 'review') return {'review_notes': []};
-          return {
-            'timeline': [],
-            'profile': {
-              'about': {
-                'text': '持续核对依据。',
-                'evidence_ids': ['e0'],
-              },
-            },
-          };
-        },
-      );
-      await writer.generate(records);
-      expect(attempts, 1);
-      expect(writer.incompleteBatches, 0);
-      expect(writer.validatedObservationRecordCount, records.length);
-    },
-  );
-
-  test(
-    'larger valid reference groups still reject even one outside-batch ID',
-    () async {
-      final records = List.generate(
-        8,
-        (i) => <String, dynamic>{
-          'evidence_id': 'e$i',
-          'chat': 'c',
-          'relation': 'self',
-          'created_at': '2026-10-17T00:00:00Z',
-          'text': '核对项目依据',
-        },
-      );
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async => {
-          'facts': [
-            {
-              'text': '【风】反复核对依据',
-              'relevance': 'ongoing_work',
-              'refs': [...records.map((r) => r['evidence_id']), 'e999'],
-            },
-          ],
-        },
-      );
-      await expectLater(
-        writer.generate(records),
-        throwsA(
-          isA<ProfileObservationFailure>().having(
-            (e) => e.message,
-            'reason',
-            'observation_ref_outside_batch',
-          ),
-        ),
-      );
-      expect(writer.validatedObservationRecordCount, 0);
-    },
-  );
-
-  test(
-    'observations see all inputs while final complete originals and facts are bounded',
-    () async {
-      final records = List.generate(
-        12,
-        (index) => <String, dynamic>{
-          'evidence_id': 'e${index + 1}',
-          'chat': 'c1',
-          'relation': 'self',
-          'created_at': DateTime.utc(2026, 1, index + 1).toIso8601String(),
-          'text': 'x' * 12000,
-        },
-      );
-      final seen = <String>{};
-      final progress = <String>[];
-      final finalStages = <String>[];
-      late ProfileWriter writer;
-      writer = fixtureProfileWriter(
-        onProgress: progress.add,
-        complete: (stage, instructions, input) async {
-          if (stage == 'observations') {
-            final messages = (input['messages'] as List)
-                .cast<Map<String, dynamic>>();
-            for (final message in messages) {
-              seen.add(message['evidence_id'] as String);
-              expect(message['text'], records.first['text']);
-            }
-            return {
-              'facts': List.generate(
-                24,
-                (index) => {
-                  'text':
-                      '【风】${messages.first['evidence_id']}-$index ${'y' * 280}',
-                  'relevance': 'ongoing_work',
-                  'refs': [messages.first['evidence_id']],
-                },
-              ),
-            };
-          }
-          finalStages.add(stage);
-          final originals = (input['messages'] as List)
-              .cast<Map<String, dynamic>>();
-          final facts = input['observations'] as List;
-          expect(seen, records.map((r) => r['evidence_id']).toSet());
-          expect(originals, hasLength(3));
-          expect(
-            jsonEncode(originals).length,
-            lessThanOrEqualTo(ProfileWriter.finalOriginalCharacters),
-          );
-          expect(
-            jsonEncode(facts).length,
-            lessThanOrEqualTo(ProfileWriter.finalObservationCharacters),
-          );
-          expect(
-            instructions.length + jsonEncode(input).length,
-            lessThanOrEqualTo(ProfileWriter.finalInputCharacters),
-          );
-          final ids = originals.map((r) => r['evidence_id']).toSet();
-          for (final original in originals) {
-            expect(
-              original,
-              records.firstWhere(
-                (r) => r['evidence_id'] == original['evidence_id'],
-              ),
-            );
-          }
-          for (final fact in facts) {
-            expect((fact['refs'] as List).every(ids.contains), true);
-          }
-          if (stage == 'review') return {'review_notes': []};
-          return {
-            'timeline': [],
-            'profile': {
-              'about': {
-                'text': '持续核对依据。',
-                'evidence_ids': [originals.first['evidence_id']],
-              },
-            },
-          };
-        },
-      );
-      await writer.generate(records);
-      expect(finalStages, ['draft', 'review', 'edit']);
-      expect(writer.coverage['observation_model_records'], 12);
-      expect(writer.coverage['validated_observation_records'], 12);
-      expect(writer.coverage['final_original_records'], 3);
-      expect(writer.coverage['original_records_not_in_final'], 9);
-      expect(writer.observationCount, 288);
-      expect(writer.selectedObservationCount, lessThanOrEqualTo(72));
-      expect(writer.selectedObservationCount, greaterThan(24));
-      expect(progress.any((p) => p.contains('最终撰写选用 3 条完整原文')), true);
-    },
-  );
-
-  test(
-    'oversized final corrections fail visibly after observations without truncation',
-    () async {
-      final calls = <String>[];
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
-          calls.add(stage);
-          return {
-            'facts': [
+          return {};
+        });
+        final prior = [
+          {
+            'key': 'work',
+            'kind': 'profile',
+            'text': '示例 项目：早先的工作',
+            'evidence_ids': ['e1'],
+            'items': [
               {
-                'text': '【风】核对依据',
-                'relevance': 'ongoing_work',
+                'id': profileItemBaseId('work', '示例 项目'),
+                'title': '示例 项目',
+                'text': '早先的工作',
                 'refs': ['e1'],
+                'added_at': '2026-10-01T00:00:00.000Z',
+              },
+            ],
+          },
+        ];
+        final entries = _decode(
+          await writer.generate(
+            [_record('e1')],
+            priorProfile: prior,
+            // Compacted today with nothing pending: no compaction this run.
+            priorProfileState: {
+              'seen_ids': [profileItemBaseId('keywords', 'interface')],
+              'compacted_on': '2026-10-20',
+              'appended_since_compaction': 0,
+            },
+          ),
+        );
+        expect(prompts.single['existing'], ['示例 项目']);
+        final work = _section(entries, 'work')!;
+        expect(work['items'], [
+          (prior.single['items'] as List).single,
+          {
+            'id': profileItemBaseId('work', '新服务'),
+            'title': '新服务',
+            'text': '本人整理接口',
+            'refs': ['e1'],
+            'added_at': _now.toIso8601String(),
+          },
+        ]);
+        expect(work['items'][1]['id'], matches(RegExp(r'^w_[0-9a-f]{12}$')));
+        // A keyword seen before (e.g. removed by compaction) is not re-added.
+        expect(_section(entries, 'keywords'), isNull);
+        expect(writer.coverage['profile_appended_items'], 1);
+        expect(writer.coverage['profile_compacted'], 0);
+        expect(writer.profileState, {
+          'seen_ids': [
+            profileItemBaseId('keywords', 'interface'),
+            profileItemBaseId('work', '新服务'),
+          ],
+          'compacted_on': '2026-10-20',
+          'appended_since_compaction': 1,
+        });
+      },
+    );
+    test('an item needs at least one message the user sent', () async {
+      final writer = _writer((stage, _, input) async {
+        if (stage == 'observations') {
+          return {
+            'interests': [
+              {
+                'label': '接口设计',
+                'detail': '多次讨论',
+                'refs': ['p1', 'e1'],
+              },
+              {
+                'label': '他人偏好',
+                'refs': ['p1'],
               },
             ],
           };
-        },
+        }
+        return {};
+      });
+      final entries = _decode(
+        await writer.generate([
+          _record('e1'),
+          _record('p1', relation: 'participant', minute: 1),
+        ]),
       );
-      await expectLater(
-        writer.generate([
-          {
-            'evidence_id': 'e1',
-            'chat': 'c1',
-            'relation': 'self',
-            'created_at': '2026-10-17T00:00:00Z',
-            'text': '核对依据',
+      final interests = _section(entries, 'interests')!;
+      expect((interests['items'] as List).single['label'], '接口设计');
+      expect((interests['items'] as List).single['refs'], ['p1', 'e1']);
+    });
+    test('prior items citing an unreadable message are dropped', () async {
+      final writer = _writer((stage, _, _) async => {'work': []});
+      final entries = _decode(
+        await writer.generate(
+          [_record('e1')],
+          priorProfile: [
+            {
+              'key': 'keywords',
+              'kind': 'profile',
+              'items': [
+                {
+                  'id': 'k_000000000001',
+                  'text': '接口',
+                  'refs': ['e1'],
+                },
+                {
+                  'id': 'k_000000000003',
+                  'text': '部分来源已删除',
+                  'refs': ['gone', 'e1'],
+                },
+                {
+                  'id': 'k_000000000002',
+                  'text': '已删除',
+                  'refs': ['gone'],
+                },
+              ],
+            },
+          ],
+          priorProfileState: {
+            'compacted_on': '2026-10-20',
+            'appended_since_compaction': 0,
           },
-        ], corrections: 'z' * ProfileWriter.finalInputCharacters),
+        ),
+      );
+      expect(_section(entries, 'keywords')!['items'], [
+        {
+          'id': 'k_000000000001',
+          'text': '接口',
+          'refs': ['e1'],
+        },
+      ]);
+    });
+    test(
+      'a section whose prior items all lost their evidence is reported invalidated',
+      () async {
+        final writer = _writer((stage, _, _) async => {'work': []});
+        final entries = _decode(
+          await writer.generate(
+            [_record('e1')],
+            priorProfile: [
+              {
+                'key': 'work',
+                'kind': 'profile',
+                'items': [
+                  {
+                    'id': 'w_000000000001',
+                    'title': '旧采购',
+                    'text': '本人负责采购',
+                    'refs': ['gone'],
+                  },
+                ],
+              },
+              {
+                'key': 'keywords',
+                'kind': 'profile',
+                'items': [
+                  {
+                    'id': 'k_000000000001',
+                    'text': '接口',
+                    'refs': ['e1'],
+                  },
+                ],
+              },
+            ],
+            priorProfileState: {
+              'compacted_on': '2026-10-20',
+              'appended_since_compaction': 0,
+            },
+          ),
+        );
+        expect(_section(entries, 'work'), isNull);
+        expect(writer.invalidatedProfileSections, {'work'});
+      },
+    );
+    test('a malformed batch is retried, then counted incomplete', () async {
+      var calls = 0;
+      final writer = _writer((stage, _, input) async {
+        if (stage != 'observations') return {};
+        calls++;
+        if (calls > 1) expect(input['validation_error'], isNotNull);
+        return {'facts': []};
+      });
+      await expectLater(
+        writer.generate([_record('e1')]),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
             'code',
-            'profile_context_too_large',
+            'insufficient_profile_evidence',
           ),
         ),
       );
-      expect(calls, ['observations']);
-      expect(writer.observedRecordCount, 1);
-    },
-  );
+      expect(calls, 3);
+      expect(writer.incompleteBatches, 1);
+    });
+  });
 
-  test(
-    'final original selection accounts for JSON escaping and keeps reference groups whole',
-    () {
-      final records = [
+  group('compaction', () {
+    Map<String, dynamic> observed(String title) => {
+      'work': [
         {
-          'evidence_id': 'e1',
-          'created_at': '2026-01-01',
-          'text': '\u0001' * 16000,
-        },
-        {'evidence_id': 'e2', 'created_at': '2026-01-02', 'text': 'short'},
-        {'evidence_id': 'e3', 'created_at': '2026-01-03', 'text': 'another'},
-      ];
-      final selected = ProfileWriter.selectOriginals(records, [
-        {
-          'text': '【人】两条共同支持',
-          'relevance': 'ongoing_work',
-          'refs': ['e1', 'e2'],
-        },
-        {
-          'text': '【风】独立依据',
-          'relevance': 'ongoing_work',
-          'refs': ['e3'],
-        },
-      ]);
-      expect(selected.map((r) => r['evidence_id']), ['e3']);
-      expect(
-        jsonEncode(selected).length,
-        lessThanOrEqualTo(ProfileWriter.finalOriginalCharacters),
-      );
-    },
-  );
-
-  test('structured repair preserves the complete prior result', () async {
-    final valid = <String, dynamic>{
-      'timeline': [
-        {
-          'text': '计划核对项目。',
-          'evidence_ids': ['e1'],
-          'time_ref': 'e1',
+          'title': title,
+          'text': '本人整理',
+          'refs': ['e1'],
         },
       ],
-      'profile': {
-        'about': {
-          'text': '关注依据。',
-          'evidence_ids': ['e1'],
-        },
-      },
     };
-    final invalid = {
-      ...valid,
-      'profile': {
-        ...valid['profile'] as Map,
-        'work_projects': {
-          'text': '持续核对项目。',
-          'evidence_ids': ['e1'],
-        },
-      },
-    };
-    var repaired = false;
-    final writer = fixtureProfileWriter(
-      complete: (stage, _, input) async {
-        if (stage == 'observations') {
-          return {
-            'facts': [
-              {
-                'text': '【事】计划核对项目',
-                'relevance': 'ongoing_work',
-                'refs': ['e1'],
-              },
-            ],
-          };
+
+    Future<int> compactions({
+      Map<String, dynamic>? state,
+      bool force = false,
+      List<Map<String, dynamic>> prior = const [],
+      String title = '新事项',
+    }) async {
+      var count = 0;
+      await _writer((stage, _, _) async {
+        if (stage == 'profile_compact') {
+          count++;
+          return {};
         }
-        if (stage == 'draft') return valid;
-        if (stage == 'review') return {'review_notes': []};
-        if (stage == 'edit') return invalid;
-        expect(stage, 'repair');
-        expect(input['validation_error'], 'invalid_profile_category');
-        expect(input['previous_result'], invalid);
-        expect((input['validation_detail'] as Map)['path'], 'profile');
-        repaired = true;
-        return {
-          ...valid,
-          'profile': {
-            ...valid['profile'] as Map,
-            'work': {
-              'text': '持续核对项目。',
-              'evidence_ids': ['e1'],
-            },
-          },
-        };
-      },
-    );
-    final output =
-        jsonDecode(
-              await writer.generate([
-                {
-                  'evidence_id': 'e1',
-                  'chat': 'c1',
-                  'relation': 'self',
-                  'created_at': '2026-10-17T00:00:00Z',
-                  'text': '计划核对项目。',
-                },
-              ]),
-            )
-            as List;
-    expect(repaired, true);
-    expect(output.map((e) => e['key']), ['timeline_1', 'about', 'work']);
-    expect(output.first['text'], contains('计划核对项目。'));
-  });
-
-  test(
-    'structured sections get program-owned identifiers and source dates',
-    () {
-      final value =
-          jsonDecode(
-                ProfileWriter.encodeEntries(
-                  {
-                    'timeline': [
-                      {
-                        'text': '提出核对计划。',
-                        'evidence_ids': ['e1'],
-                        'time_ref': 'e1',
-                      },
-                    ],
-                    'profile': {
-                      'about': {
-                        'text': '关注依据。',
-                        'evidence_ids': ['e1'],
-                      },
-                      'work': {
-                        'text': '反复核对项目依据。',
-                        'evidence_ids': ['e1'],
-                      },
-                      'interests': null,
-                    },
-                  },
-                  [
-                    {
-                      'evidence_id': 'e1',
-                      'relation': 'self',
-                      'created_at': '2026-10-17T00:00:00Z',
-                    },
-                  ],
-                ),
-              )
-              as List;
-      expect(value.map((e) => e['key']), ['timeline_1', 'about', 'work']);
-      expect(value.first['kind'], 'timeline');
-      expect(value.first['observed_at'], '2026-10-17T00:00:00Z');
-      expect(value.last['kind'], 'profile');
-      expect(value.last['text'], '反复核对项目依据。');
-    },
-  );
-  test('structured sections retain citation and attribution validation', () {
-    for (final relation in ['self', 'participant']) {
-      final output = {
-        'timeline': <Object>[],
-        'profile': {
-          'about': {
-            'text': '关注依据。',
-            'evidence_ids': [relation == 'self' ? 'forged' : 'e1'],
-          },
-        },
-      };
-      expect(
-        () => ProfileWriter.encodeEntries(output, [
-          {
-            'evidence_id': 'e1',
-            'relation': relation,
-            'created_at': '2026-10-17T00:00:00Z',
-          },
-        ]),
-        throwsStateError,
+        return observed(title);
+      }).generate(
+        [_record('e1')],
+        priorProfile: prior,
+        priorProfileState: state,
+        forceCompaction: force,
       );
+      return count;
     }
-  });
-  test('structured sections reject unknown or injected identifiers', () {
-    for (final profile in [
-      {
-        'about': {
-          'text': '关注依据。',
-          'evidence_ids': ['e1'],
-        },
-        'work_projects': {
-          'text': '项目',
-          'evidence_ids': ['e1'],
-        },
-      },
-      {
-        'work': {
-          'key': 'about',
-          'text': '项目',
-          'evidence_ids': ['e1'],
-        },
-      },
-    ]) {
-      expect(
-        () => ProfileWriter.encodeEntries(
-          {'timeline': [], 'profile': profile},
-          [
-            {
-              'evidence_id': 'e1',
-              'relation': 'self',
-              'created_at': '2026-10-17T00:00:00Z',
+
+    test(
+      'runs on first generation, once a day, on overflow or retry',
+      () async {
+        expect(await compactions(), 1);
+        final today = {'compacted_on': '2026-10-20'};
+        // Same day: new items wait for tomorrow.
+        expect(
+          await compactions(state: {...today, 'appended_since_compaction': 5}),
+          0,
+        );
+        // A later day with pending items.
+        expect(
+          await compactions(
+            state: {
+              'compacted_on': '2026-10-19',
+              'appended_since_compaction': 0,
             },
-          ],
-        ),
-        throwsStateError,
-      );
-    }
-  });
-
-  test(
-    'category repair identifies the exact entry and allowed stable keys',
-    () async {
-      var repairs = 0;
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
-          if (stage == 'observations') {
-            return {
-              'facts': [
-                {
-                  'text': '【风】反复核对项目依据',
-                  'relevance': 'ongoing_work',
-                  'refs': ['e1'],
-                },
-              ],
-            };
-          }
-          if (stage == 'review') return {'review_notes': []};
-          if (stage == 'repair') {
-            repairs++;
-            expect(input['validation_error'], 'invalid_profile_category');
-            expect(input['validation_detail'], {
-              'path': 'entries[0].key',
-              'allowed_values': ['about', 'work', 'interests'],
-            });
-          }
-          return {
-            'entries': [
+          ),
+          1,
+        );
+        // A later day with nothing new: nothing to do.
+        expect(
+          await compactions(
+            state: {
+              'compacted_on': '2026-10-19',
+              'appended_since_compaction': 0,
+            },
+            title: '示例',
+            prior: [
               {
+                'key': 'work',
                 'kind': 'profile',
-                'key': stage == 'repair' ? 'work' : 'work_projects',
-                'text': '反复核对项目依据。',
-                'evidence_ids': ['e1'],
-              },
-            ],
-          };
-        },
-      );
-      final entries =
-          jsonDecode(
-                await writer.generate([
+                'items': [
                   {
-                    'evidence_id': 'e1',
-                    'chat': 'c1',
-                    'relation': 'self',
-                    'created_at': '2026-10-17T00:00:00Z',
-                    'text': '再次核对项目依据。',
+                    'id': profileItemBaseId('work', '示例'),
+                    'title': '示例',
+                    'text': '',
+                    'refs': ['e1'],
                   },
-                ]),
-              )
-              as List;
-      expect(repairs, 1);
-      expect(entries.single['key'], 'work');
-      expect(entries.single['text'], '反复核对项目依据。');
-    },
-  );
-
-  test(
-    'sampled events do not force a Timeline card without personal value',
-    () async {
-      final records = List.generate(
-        121,
-        (i) => <String, dynamic>{
-          'evidence_id': 'e$i',
-          'chat': 'c',
-          'created_at': '2026-10-17T00:00:00Z',
-          'relation': 'self',
-          'text': '计划推进项目' * 200,
-        },
-      );
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
-          if (stage == 'observations') {
-            return {
-              'facts': [
-                for (final message in input['messages'] as List)
-                  {
-                    'text': message['evidence_id'] == 'e120'
-                        ? '【事】计划推进项目'
-                        : '【人】项目协作关系',
-                    'relevance': 'ongoing_work',
-                    'refs': [message['evidence_id']],
-                  },
-              ],
-            };
-          }
-          expect((input['messages'] as List).length, lessThan(records.length));
-          expect(
-            (input['observations'] as List).any(
-              (f) => (f['text'] as String).startsWith('【事】'),
-            ),
-            true,
-          );
-          if (stage == 'review') return {'review_notes': []};
-          return {
-            'entries': [
-              {
-                'key': 'about',
-                'kind': 'profile',
-                'text': '持续推进项目',
-                'evidence_ids': [
-                  (input['messages'] as List).first['evidence_id'],
                 ],
               },
             ],
-          };
-        },
-      );
-      final result = jsonDecode(await writer.generate(records)) as List;
-      expect(result.where((row) => row['kind'] == 'timeline'), isEmpty);
-    },
-  );
-  test(
-    'retains valid observations when a different observation cannot be repaired',
-    () async {
-      var attempts = 0;
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
-          if (stage == 'observations') {
-            attempts++;
-            return {
-              'facts': [
-                {
-                  'text': '【风】反复核对依据',
-                  'relevance': 'ongoing_work',
-                  'refs': ['e1'],
-                },
-                {
-                  'text': '【事】unsupported detail',
-                  'relevance': 'ongoing_work',
-                  'refs': ['not-in-batch'],
-                },
-              ],
-            };
-          }
-          if (stage == 'review') return {'review_notes': []};
-          expect((input['observations'] as List).length, 1);
-          expect(jsonEncode(input), isNot(contains('unsupported detail')));
-          return {
-            'entries': [
+          ),
+          0,
+        );
+        // An explicit retry.
+        expect(
+          await compactions(
+            state: {...today, 'appended_since_compaction': 0},
+            force: true,
+          ),
+          1,
+        );
+        // A section above twice its display cap.
+        final cap = profileDisplayCaps['work']!;
+        expect(
+          await compactions(
+            state: {...today, 'appended_since_compaction': 0},
+            prior: [
               {
-                'key': 'about',
+                'key': 'work',
                 'kind': 'profile',
-                'text': '讨论时重视依据。',
-                'evidence_ids': ['e1'],
+                'items': [
+                  for (var i = 0; i < 2 * cap; i++)
+                    {
+                      'id': profileItemBaseId('work', '事项$i'),
+                      'title': '事项$i',
+                      'text': '',
+                      'refs': ['e1'],
+                    },
+                ],
               },
             ],
-          };
-        },
-      );
-      expect(
-        jsonDecode(
-          await writer.generate([
-            {
-              'evidence_id': 'e1',
-              'chat': 'c1',
-              'created_at': '2026-10-17T00:00:00Z',
-              'relation': 'self',
-              'text': '请反复核对依据',
-            },
-          ]),
-        ),
-        hasLength(1),
-      );
-      expect(attempts, 3);
-      expect(writer.incompleteBatches, 1);
-    },
-  );
-  test('repeated patterns may cite more than eight valid originals', () async {
-    final records = List.generate(
-      12,
-      (i) => <String, dynamic>{
-        'evidence_id': 'e$i',
-        'chat': 'c1',
-        'created_at': '2026-10-17T00:00:00Z',
-        'relation': 'self',
-        'text': '反复讨论项目$i',
+          ),
+          1,
+        );
       },
     );
-    var observations = 0;
-    final writer = fixtureProfileWriter(
-      complete: (stage, _, input) async {
+
+    test('merges by source ids, caps sections and rewrites about', () async {
+      Map<String, dynamic>? compactInput;
+      final writer = _writer((stage, instructions, input) async {
         if (stage == 'observations') {
-          observations++;
           return {
-            'facts': [
-              for (var group = 0; group < 4; group++)
+            'work': [
+              {
+                'title': '接口整理',
+                'text': '本人整理接口',
+                'refs': ['e2'],
+              },
+            ],
+            'keywords': [
+              for (final word in ['接口', '文档', '测试', '部署', '监控', '设计', '评审'])
                 {
-                  'text': '【风】反复核对项目依据 $group',
-                  'relevance': 'ongoing_work',
-                  'refs': records
-                      .skip(group * 3)
-                      .take(3)
-                      .map((r) => r['evidence_id'])
-                      .toList(),
+                  'text': word,
+                  'refs': ['e1'],
                 },
             ],
           };
         }
-        if (stage == 'review') return {'review_notes': []};
-        expect(
-          (input['observations'] as List)
-              .expand((fact) => fact['refs'] as List)
-              .toSet()
-              .length,
-          12,
-        );
+        expect(stage, 'profile_compact');
+        compactInput = input;
+        final work = input['work'] as List;
         return {
-          'entries': [
+          'about': '本人近期主要整理接口与文档。',
+          'work': [
             {
-              'key': 'about',
-              'kind': 'profile',
-              'text': '讨论中反复核对依据。',
-              'evidence_ids': records.map((r) => r['evidence_id']).toList(),
+              'title': '接口与文档',
+              'text': '整理接口并补充文档',
+              'from': [for (final item in work) item['id']],
             },
           ],
-        };
-      },
-    );
-    expect(jsonDecode(await writer.generate(records)), hasLength(1));
-    expect(observations, 1);
-  });
-  test('failed observation diagnostics never expose model prose', () async {
-    final writer = fixtureProfileWriter(
-      complete: (_, _, _) async => {
-        'facts': [
-          {
-            'text': '【事】计划',
-            'relevance': 'ongoing_work',
-            'refs': ['private-model-output', 'e999'],
-          },
-        ],
-      },
-    );
-    await expectLater(
-      writer.generate([
-        {
-          'evidence_id': 'e42',
-          'chat': 'c1',
-          'created_at': '2026-10-17T00:00:00Z',
-          'relation': 'self',
-          'text': '计划',
-        },
-      ]),
-      throwsA(
-        isA<ProfileObservationFailure>()
-            .having((e) => e.message, 'code', 'observation_ref_outside_batch')
-            .having((e) => e.detail, 'safe IDs', contains('String,e999'))
-            .having(
-              (e) => e.detail,
-              'no prose',
-              isNot(contains('private-model-output')),
-            ),
-      ),
-    );
-  });
-  test(
-    'invalid batch references are repaired against the same originals',
-    () async {
-      var observations = 0;
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
-          if (stage == 'observations') {
-            observations++;
-            expect((input['messages'] as List).single['evidence_id'], 'e42');
-            expect(input['allowed_evidence_ids'], ['e42']);
-            if (observations == 2) {
-              expect(
-                input['validation_error'],
-                'observation_ref_outside_batch',
-              );
-            }
-            return {
-              'facts': [
-                {
-                  'text': '【事】本人计划推进项目',
-                  'relevance': 'ongoing_work',
-                  'refs': [observations == 1 ? 'e1' : 'e42'],
-                },
-              ],
-            };
-          }
-          if (stage == 'review') return {'review_notes': []};
-          return {
-            'entries': [
+          'keywords': [
+            // The model keeps the newest within the cap; more than the cap
+            // would fail the section.
+            for (final item in (input['keywords'] as List).take(
+              profileDisplayCaps['keywords']!,
+            ))
               {
-                'key': 'event',
-                'kind': 'timeline',
-                'text': '计划推进项目',
-                'evidence_ids': ['e42'],
-                'time_ref': 'e42',
+                'text': item['text'],
+                'from': [item['id']],
               },
-            ],
-          };
-        },
-      );
-      final output =
-          jsonDecode(
-                await writer.generate([
-                  {
-                    'evidence_id': 'e42',
-                    'chat': 'c1',
-                    'created_at': '2026-10-17T00:00:00Z',
-                    'relation': 'self',
-                    'text': '计划推进项目',
-                  },
-                ]),
-              )
-              as List;
-      expect(observations, 2);
-      expect(output.single['evidence_ids'], ['e42']);
-    },
-  );
-  for (final corrected in [true, false]) {
-    test('invalid edit has bounded correction attempts: $corrected', () async {
-      var repairs = 0;
-      final valid = {
-        'entries': [
-          {
-            'key': 'event',
-            'kind': 'timeline',
-            'text': '计划推进项目',
-            'evidence_ids': ['e1'],
-            'time_ref': 'e1',
-          },
-          {
-            'key': 'about',
-            'kind': 'profile',
-            'text': '反复讨论项目。',
-            'evidence_ids': ['e1'],
-          },
-        ],
-      };
-      final writer = fixtureProfileWriter(
-        complete: (stage, _, input) async {
-          if (stage == 'observations') {
-            return {
-              'facts': [
-                {
-                  'text': '【事】计划推进项目',
-                  'relevance': 'ongoing_work',
-                  'refs': ['e1'],
-                },
-              ],
-            };
-          }
-          if (stage == 'draft') return valid;
-          if (stage == 'review') return {'review_notes': []};
-          if (stage == 'repair') {
-            repairs++;
-            expect(input['validation_error'], 'invalid_projection');
-            if (corrected) return valid;
-          }
-          return {'entries': 'invalid'};
-        },
-      );
-      final run = writer.generate([
+          ],
+        };
+      });
+      final prior = [
         {
-          'evidence_id': 'e1',
-          'chat': 'c1',
-          'created_at': '2026-10-17T00:00:00Z',
-          'relation': 'self',
-          'text': '计划推进项目',
+          'key': 'work',
+          'kind': 'profile',
+          'items': [
+            {
+              'id': profileItemBaseId('work', '文档补充'),
+              'title': '文档补充',
+              'text': '本人补充文档',
+              'refs': ['e1'],
+              'added_at': '2026-10-02T00:00:00.000Z',
+            },
+          ],
         },
-      ]);
-      if (corrected) {
-        expect(jsonDecode(await run), hasLength(2));
-        expect(repairs, 1);
-      } else {
-        await expectLater(run, throwsStateError);
-        expect(repairs, 2);
-      }
-    });
-  }
-  test(
-    'empty timeline is allowed while other-speaker profile stays invalid',
-    () {
-      final originals = [
+        // Earlier keywords plus the four appended ones exceed the cap.
         {
-          'evidence_id': 'e1',
-          'relation': 'self',
-          'created_at': '2026-10-17T00:00:00.123Z',
-        },
-        {
-          'evidence_id': 'e2',
-          'relation': 'participant',
-          'created_at': '2026-10-18T00:00:00Z',
+          'key': 'keywords',
+          'kind': 'profile',
+          'items': [
+            for (final word in ['排期', '复盘', '巡检'])
+              {
+                'id': profileItemBaseId('keywords', word),
+                'text': word,
+                'refs': ['e1'],
+                'added_at': '2026-10-02T00:00:00.000Z',
+              },
+          ],
         },
       ];
-      final profile = {
-        'key': 'about',
-        'kind': 'profile',
-        'text': '研究项目',
-        'evidence_ids': ['e1'],
-      };
-      for (final text in ['', '   ', 'password=synthetic-value']) {
+      final entries = _decode(
+        await writer.generate(
+          [_record('e1'), _record('e2', minute: 1)],
+          priorProfile: prior,
+          priorProfileState: {
+            'compacted_on': '2026-10-19',
+            'appended_since_compaction': 0,
+          },
+        ),
+      );
+      // The model sees items without their references.
+      expect(jsonEncode(compactInput), isNot(contains('refs')));
+      final work = _section(entries, 'work')!;
+      expect(work['items'], [
+        {
+          'id': profileItemBaseId('work', '接口与文档'),
+          'title': '接口与文档',
+          'text': '整理接口并补充文档',
+          // The union of the merged items' references, newest item first.
+          'refs': ['e2', 'e1'],
+          'added_at': '2026-10-02T00:00:00.000Z',
+        },
+      ]);
+      final keywords = _section(entries, 'keywords')!['items'] as List;
+      expect(keywords, hasLength(profileDisplayCaps['keywords']));
+      expect(_section(entries, 'about')!['text'], '本人近期主要整理接口与文档。');
+      expect(entries.first['key'], 'about');
+      expect(writer.coverage['profile_compacted'], 1);
+      expect(writer.profileState!['compacted_on'], '2026-10-20');
+      expect(writer.profileState!['appended_since_compaction'], 0);
+    });
+
+    test('a failed compaction keeps the appended profile', () async {
+      final writer = _writer((stage, _, _) async {
+        if (stage == 'observations') return observed('新事项');
+        throw const ProfileResponseFormatFailure();
+      });
+      final entries = _decode(await writer.generate([_record('e1')]));
+      expect(_section(entries, 'work')!['items'], hasLength(1));
+      expect(writer.coverage['profile_compaction_failed'], 1);
+      // Still due: the next run tries again.
+      expect(writer.profileState!.containsKey('compacted_on'), isFalse);
+      expect(writer.profileState!['appended_since_compaction'], 1);
+    });
+  });
+
+  group('projection', () {
+    test(
+      'structured sections get program-owned identifiers and source dates',
+      () {
+        final value =
+            jsonDecode(
+                  ProfileWriter.encodeEntries(
+                    {
+                      'timeline': [
+                        {
+                          'text': '提出核对计划。',
+                          'evidence_ids': ['e1'],
+                          'time_ref': 'e1',
+                        },
+                      ],
+                      'profile': {
+                        'about': {
+                          'text': '关注依据。',
+                          'evidence_ids': ['e1'],
+                        },
+                        'work': {
+                          'text': '反复核对项目依据。',
+                          'evidence_ids': ['e1'],
+                        },
+                        'interests': null,
+                      },
+                    },
+                    [
+                      {
+                        'evidence_id': 'e1',
+                        'relation': 'self',
+                        'created_at': '2026-10-17T00:00:00Z',
+                      },
+                    ],
+                  ),
+                )
+                as List;
+        expect(value.map((e) => e['key']), ['timeline_1', 'about', 'work']);
+        expect(value.first['kind'], 'timeline');
+        expect(value.first['observed_at'], '2026-10-17T00:00:00Z');
+        expect(value.last['kind'], 'profile');
+        expect(value.last['text'], '反复核对项目依据。');
+      },
+    );
+    test('structured sections retain citation and attribution validation', () {
+      for (final relation in ['self', 'participant']) {
+        final output = {
+          'timeline': <Object>[],
+          'profile': {
+            'about': {
+              'text': '关注依据。',
+              'evidence_ids': [relation == 'self' ? 'forged' : 'e1'],
+            },
+          },
+        };
         expect(
-          () => ProfileWriter.encodeEntries({
-            'entries': [
-              {...profile, 'text': text},
-            ],
-          }, originals),
+          () => ProfileWriter.encodeEntries(output, [
+            {
+              'evidence_id': 'e1',
+              'relation': relation,
+              'created_at': '2026-10-17T00:00:00Z',
+            },
+          ]),
           throwsStateError,
         );
       }
-      expect(
-        jsonDecode(
-          ProfileWriter.encodeEntries({
-            'entries': [profile],
-          }, originals),
-        ),
-        hasLength(1),
-      );
-      expect(
-        () => ProfileWriter.encodeEntries({
-          'entries': [
-            {
-              ...profile,
-              'evidence_ids': ['e2'],
-            },
-          ],
-        }, originals),
-        throwsStateError,
-      );
-      expect(
-        () => ProfileWriter.encodeEntries({
-          'entries': [
-            {...profile, 'kind': 'timeline', 'time_ref': 'e2'},
-          ],
-        }, originals),
-        throwsStateError,
-      );
-    },
-  );
-
-  test(
-    'selection spans time and observation kinds within original-message budget',
-    () {
-      final originals = List.generate(
-        1000,
-        (i) => <String, dynamic>{
-          'evidence_id': 'e$i',
-          'created_at': DateTime.utc(
-            2026,
-          ).add(Duration(hours: i)).toIso8601String(),
-        },
-      );
-      final facts = List.generate(
-        1000,
-        (i) => <String, dynamic>{
-          'text': '${['【事】', '【人】', '【风】'][i % 3]} observation',
-          'relevance': 'ongoing_work',
-          'refs': ['e$i'],
-        },
-      );
-      final selected = ProfileWriter.selectOriginals(originals, facts);
-      expect(selected.length, 120);
-      final indices = selected
-          .map((e) => int.parse((e['evidence_id'] as String).substring(1)))
-          .toList();
-      expect(indices.where((i) => i < 100), isNotEmpty);
-      expect(indices.where((i) => i >= 900), isNotEmpty);
-      for (var kind = 0; kind < 3; kind++) {
-        expect(indices.where((i) => i % 3 == kind).length, greaterThan(20));
-      }
-    },
-  );
-  test(
-    'batches all originals, reviews draft, restores timeline time from cited source',
-    () async {
-      final records = List.generate(
-        320,
-        (i) => <String, dynamic>{
-          'evidence_id': 'e$i',
-          'chat': 'c${i % 3}',
-          'speaker': 'self',
-          'relation': 'self',
-          'created_at': '2026-10-17T00:00:00.${i.toString().padLeft(3, '0')}Z',
-          'text': 'Project detail $i ${List.filled(200, 'x').join()}',
-        },
-      );
-      final seen = <String>{};
-      final stages = <String>[];
-      final writer = fixtureProfileWriter(
-        complete: (stage, instructions, input) async {
-          stages.add(stage);
-          if (stage == 'observations') {
-            final batch = input['messages'] as List;
-            seen.addAll(batch.map((e) => e['evidence_id'] as String));
-            return {
-              'facts': [
-                {
-                  'text': '【事】本人计划推进项目',
-                  'relevance': 'ongoing_work',
-                  'refs': [batch.first['evidence_id']],
-                },
-              ],
-            };
-          }
-          if (stage == 'review') {
-            expect((input['draft'] as Map)['timeline'], isNotEmpty);
-            expect((input['draft'] as Map)['profile'], contains('about'));
-            return {
-              'review_notes': ['计划不能写成已完成'],
-            };
-          }
-          if (stage == 'edit') expect(input['review_notes'], ['计划不能写成已完成']);
-          final ref = (input['messages'] as List).first['evidence_id'];
-          return {
-            'timeline': [
-              {
-                'text': '计划推进项目',
-                'evidence_ids': [ref],
-                'time_ref': ref,
-              },
-            ],
-            'profile': {
-              'about': {
-                'text': '反复讨论项目方案。',
-                'evidence_ids': [ref],
-              },
-            },
-          };
-        },
-      );
-      final output = jsonDecode(await writer.generate(records)) as List;
-      expect(seen.length, 320);
-      expect(stages.where((s) => s == 'observations').length, greaterThan(1));
-      expect(stages.sublist(stages.length - 3), ['draft', 'review', 'edit']);
-      final timeline = output.first;
-      expect(
-        timeline['observed_at'],
-        records.firstWhere(
-          (e) => e['evidence_id'] == timeline['evidence_ids'].first,
-        )['created_at'],
-      );
-      expect(timeline.containsKey('time_ref'), false);
-    },
-  );
-
-  test(
-    'forged batch citations fail instead of retaining unsupported prose',
-    () async {
-      var attempts = 0;
-      final writer = fixtureProfileWriter(
-        complete: (_, _, _) async {
-          attempts++;
-          return {
-            'facts': [
-              {
-                'text': '【事】unsupported',
-                'relevance': 'ongoing_work',
-                'refs': ['not-in-batch'],
-              },
-            ],
-          };
-        },
-      );
-      await expectLater(
-        writer.generate([
-          {
-            'evidence_id': 'e1',
-            'chat': 'c1',
-            'created_at': '2026-10-17T00:00:00Z',
-            'relation': 'self',
-            'text': 'hello',
+    });
+    test('structured sections reject unknown or injected identifiers', () {
+      for (final profile in [
+        {
+          'about': {
+            'text': '关注依据。',
+            'evidence_ids': ['e1'],
           },
-        ]),
-        throwsStateError,
-      );
-      expect(attempts, 3);
-    },
-  );
+          'work_projects': {
+            'text': '项目',
+            'evidence_ids': ['e1'],
+          },
+        },
+        {
+          'work': {
+            'key': 'about',
+            'text': '项目',
+            'evidence_ids': ['e1'],
+          },
+        },
+      ]) {
+        expect(
+          () => ProfileWriter.encodeEntries(
+            {'timeline': [], 'profile': profile},
+            [
+              {
+                'evidence_id': 'e1',
+                'relation': 'self',
+                'created_at': '2026-10-17T00:00:00Z',
+              },
+            ],
+          ),
+          throwsStateError,
+        );
+      }
+    });
+  });
 }

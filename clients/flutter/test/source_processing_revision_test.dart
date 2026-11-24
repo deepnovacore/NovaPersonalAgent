@@ -171,9 +171,9 @@ void main() {
       );
       await checkpoint.save(originals, [
         {
-          'text': '【事】确定的计划',
+          'section': 'keywords',
+          'text': '确定的计划',
           'refs': ['e1'],
-          'relevance': 'ongoing_work',
         },
       ]);
       final savedProfile = profileDisk.value,

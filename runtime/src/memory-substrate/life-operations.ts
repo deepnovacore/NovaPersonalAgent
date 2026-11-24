@@ -147,7 +147,7 @@ export function lifeOperation(db:LedgerDatabase,operation:'life_load'|'life_muta
   if(checked.id!==id)throw Error('candidate_id_mismatch')
   evaluated={...q.provenance.row,candidate:checked};assertAcceptable(evaluated,evaluated.source)
   if(q.provenance.type==='explicit_candidate'&&(evaluated.candidate.operation!=='update'||evaluated.decision.capture!=='explicit'))throw Error('candidate_not_explicit')
-  if((q.input.op==='profile'&&evaluated.candidate.kind!=='profile')||(q.input.op==='create'&&q.input.kind!==evaluated.candidate.kind)||(q.input.op==='update'&&q.input.kind!==evaluated.candidate.kind)||!['profile','create','update'].includes(q.input.op))throw Error('candidate_kind_mismatch')
+  if((q.input.op==='create'&&q.input.kind!==evaluated.candidate.kind)||(q.input.op==='update'&&q.input.kind!==evaluated.candidate.kind)||!['create','update'].includes(q.input.op))throw Error('candidate_kind_mismatch')
   const resolution=q.provenance.resolution
   if(evaluated.candidate.operation==='update'&&(q.input.op!=='update'||!resolution))throw Error('candidate_update_no_match')
   if(q.input.op==='update'&&!resolution)throw Error('candidate_missing_resolution')
@@ -177,8 +177,6 @@ export function lifeOperation(db:LedgerDatabase,operation:'life_load'|'life_muta
  const automaticWorkbench=q.input.op==='from_workbench'&&q.input.automatic
  const command=q.input.op==='from_workbench'?Object.fromEntries(Object.entries(q.input).filter(([key])=>key!=='evidence')):q.input
  const now=new Date().toISOString(),next=applyLifeMutation(state,q.input,q.requestId,now),evidenceId=q.namespace+'e:'+hash(q.requestId)
- // Empty UI state remains version zero; a new incarnation cannot reuse an old editor's version.
- if(q.input.op==='profile'){const version=Math.max(next.state.profile.version,(meta.profile_version??0)+1);next.state.profile.version=version;next.result.version=version;next.state.receipts[q.requestId]!.result.version=version}
  run('append_evidence',EvidenceRecordSchema.parse({id:evidenceId,source_id:q.namespace+'event:'+hash(q.requestId),source_kind:automaticWorkbench?'task_result':'user_correction',locator:evaluated?'host-source:'+evaluated.source.id:'life-command:'+q.requestId,observed_at:evaluated?.source.observed_at??now,recorded_at:now,raw_text:evaluated?.source.text??canonicalJson(command),hash:hash(canonicalJson({namespace:q.namespace,input:q.input,requestId:q.requestId,provenance:q.provenance??null})),trust:automaticWorkbench?'trusted_system':'trusted_user',extracted:{event:automaticWorkbench?'workbench_capture':q.provenance?.type??'life_command',command,...(evaluated?{source:evaluated.source,candidate:evaluated.candidate,decision:evaluated.decision}: {})}}))
  if(q.processingGrant)run('source_grant',{source_id:q.namespace+'event:'+hash(q.requestId),expected_revision:0,grant:q.processingGrant})
  persist(run,q.namespace,entries,next.state,evidenceId,now,false,undefined,automaticWorkbench,q.input.op==='delete'?'delete':'undo_create')

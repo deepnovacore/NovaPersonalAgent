@@ -28,7 +28,9 @@ void main() {
                 brief['title'] = '与p99完成核验';
               } else {
                 expect(input['validation_detail']['reason'], 'internal_alias');
-                if (!finalValid) brief['facts'][0]['quote'] = 'not in source';
+                // A bad quote is only dropped; a fact citing no evidence of
+                // this input is still a distinct failure past the cap.
+                if (!finalValid) brief['facts'][0]['ref'] = 'missing';
               }
             }
             return response;
@@ -114,10 +116,10 @@ void main() {
                 'status_label≤18',
                 'facts.text≤160',
                 'quote≤600',
-                'why_now≤200',
+                'why_now≤160',
                 'next_steps.title≤40',
-                'next_steps.detail≤120',
-                'uncertainty≤200',
+                'next_steps.detail≤100',
+                'uncertainty≤160',
               ]) {
                 expect(instructions, contains(cap));
               }
@@ -208,11 +210,19 @@ void main() {
     },
   );
   test(
-    'writing capacity applies per batch with full refs and deferred giant topics',
+    'writing capacity applies per batch; a giant topic keeps its newest part',
     () {
       final records = List.generate(
         260,
-        (i) => <String, dynamic>{'evidence_id': 'e$i', 'text': '完整原文$i'},
+        (i) => <String, dynamic>{
+          'evidence_id': 'e$i',
+          'text': '完整原文$i',
+          'created_at': DateTime.utc(
+            2026,
+            10,
+            1,
+          ).add(Duration(minutes: i)).toIso8601String(),
+        },
       );
       final topics = [
         TimelinePipelineTopic('甲', [0], [for (var i = 0; i < 100; i++) 'e$i']),
@@ -228,11 +238,26 @@ void main() {
         ),
       ];
       final plan = timelineWritingPlan(topics, records);
-      expect(plan.batches.length, 2);
-      expect(plan.batches.expand((b) => b).toList(), topics.take(2).toList());
-      expect(plan.deferred.single, topics.last);
+      expect(plan.batches.length, 3);
+      expect(plan.batches.take(2).expand((b) => b).toList(), topics.take(2));
+      expect(plan.deferred, isEmpty);
       expect(plan.batches.first.single.refs.length, 100);
-      expect(plan.batches.last.single.refs.length, 100);
+      expect(plan.batches[1].single.refs.length, 100);
+      // Only the newest 120 originals of the giant topic are written, in
+      // their original order; the topic is marked truncated.
+      final part = plan.batches.last.single;
+      expect(part.title, '过大事项');
+      expect(part.refs, [for (var i = 140; i < 260; i++) 'e$i']);
+      expect(plan.truncated.single, same(part));
+      // A record that alone exceeds the budget is the only deferral left.
+      final huge = [
+        <String, dynamic>{'evidence_id': 'x', 'text': '长' * 50000},
+      ];
+      final only = timelineWritingPlan([
+        TimelinePipelineTopic('单条过大', [0], ['x']),
+      ], huge);
+      expect(only.batches, isEmpty);
+      expect(only.deferred.single.title, '单条过大');
     },
   );
   test('shared background never unions independent writing topics', () {
@@ -292,6 +317,8 @@ Map<String, dynamic> written(Map<String, dynamic> input) {
               'evidence_ids': [ref],
               'time_ref': ref,
               'brief': {
+                'kind': 'progress',
+                'category': '进展',
                 'title': topic['title'],
                 'status_label': '已核验',
                 'facts': [
@@ -493,22 +520,24 @@ void pipelineIntegrationTests() {
       expect(calls, previousCalls);
       expect(published, previousPublications);
       denied = false;
-      final cached = cache.values.firstWhere(
+      // The reviewed output is the last stage; corrupting it needs no rerun.
+      final cached = cache.values.lastWhere(
         (v) => (v['response'] as Map).containsKey('timeline'),
       );
       cached['response']['timeline'][0]['brief']['facts'][0]['quote'] =
           'invented';
-      await expectLater(
-        create().generate(
-          data.observations,
-          data.records,
-          now: DateTime(2026, 10, 30),
-          historyComplete: false,
-        ),
-        throwsStateError,
+      // A non-verbatim quote is dropped on replay; the fact and card stay.
+      final replay = await create().generate(
+        data.observations,
+        data.records,
+        now: DateTime(2026, 10, 30),
+        historyComplete: false,
       );
       expect(calls, previousCalls);
-      expect(published, previousPublications);
+      expect(replay.entries, isNot(contains('invented')));
+      final facts =
+          (jsonDecode(replay.entries) as List).first['brief']['facts'];
+      expect((facts as List).first.containsKey('quote'), isFalse);
     },
   );
   test(
@@ -610,8 +639,8 @@ void pipelineIntegrationTests() {
               ],
             };
           }
-          expect(input['history_complete'], true);
-          expect(instructions, contains('不得推断当前仍未完成'));
+          // The caller's historyComplete=false reaches the writer unchanged.
+          expect(input['history_complete'], false);
           expect(
             (input['timeline_topics'] as List)
                 .map((t) => t['evidence_ids'])
@@ -799,10 +828,11 @@ void pipelineIntegrationTests() {
     );
   }
   test(
-    'genuinely oversized complete topic is deferred after one refinement and never paid-written',
+    'oversized complete topic keeps its newest part after one refinement',
     () async {
       final data = fixture(3);
-      var calls = 0;
+      final selects = <int>[];
+      final written = <Map<String, dynamic>>[];
       final observations = [
         <String, dynamic>{
           'text': '【事】一个不可分割事项',
@@ -814,36 +844,39 @@ void pipelineIntegrationTests() {
         cacheScope: 'scope',
         authorize: () async {},
         complete: (stage, instructions, input) async {
-          calls++;
-          expect(stage, 'timeline_select');
-          return {
-            'topics': [
-              {
-                'title': '完整不可分割事项',
-                'observation_indices': [0, 1, 2],
-              },
-            ],
-          };
+          if (stage == 'timeline_select') {
+            selects.add(selects.length);
+            return {
+              'topics': [
+                {
+                  'title': '完整不可分割事项',
+                  'observation_indices': [0, 1, 2],
+                },
+              ],
+            };
+          }
+          if (stage == 'timeline_compose') written.add(input);
+          return normalComplete(stage, instructions, input);
         },
       );
-      await expectLater(
-        pipeline.generate(
-          observations,
-          data.records,
-          now: DateTime(2026, 10, 30),
-          historyComplete: true,
-        ),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'code',
-            'profile_timeline_deferred',
-          ),
-        ),
+      final result = await pipeline.generate(
+        observations,
+        data.records,
+        now: DateTime(2026, 10, 30),
+        historyComplete: true,
       );
-      expect(calls, 2);
-      expect(pipeline.coverage['timeline_pending_batches'], 1);
-      expect(pipeline.coverage['timeline_completed_batches'], 0);
+      expect(selects.length, 2);
+      // The newest two originals are written; the older one is left out and
+      // the writer is told the history is incomplete. Nothing is terminal.
+      expect(written.single['timeline_topics'].single['evidence_ids'], [
+        'e1',
+        'e2',
+      ]);
+      expect(written.single['history_complete'], false);
+      expect(result.coverage['timeline_truncated_topics'], 1);
+      expect(result.coverage['timeline_deferred_batches'], 0);
+      expect(result.coverage['timeline_pending_batches'], 0);
+      expect(result.coverage['timeline_completed_batches'], 1);
     },
   );
   test('empty reviewed timeline never invokes publication', () async {
@@ -1541,7 +1574,7 @@ void hostFallbackTests() {
                 ['e1'],
               ],
             );
-            expect(input['history_complete'], true);
+            expect(input['history_complete'], false);
           }
           return normalComplete(stage, instructions, input);
         },

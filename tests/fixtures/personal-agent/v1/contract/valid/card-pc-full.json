@@ -1,0 +1,80 @@
+{
+  "kind": "attention",
+  "category": "Sample project",
+  "status_label": "Needs a reply",
+  "title": "The sample report draft is waiting for review",
+  "facts": [
+    {
+      "text": "The draft was shared for comments on Tuesday.",
+      "label": "Shared",
+      "tone": "neutral",
+      "quote": "draft shared for comments"
+    },
+    {
+      "text": "Two sections still have open questions.",
+      "label": "Open items",
+      "tone": "warning",
+      "quote": "two sections still open"
+    },
+    {
+      "text": "The outline was approved last week.",
+      "label": "Approved",
+      "tone": "positive"
+    }
+  ],
+  "why_now": "Reviewers asked for a reply before the next planning session.",
+  "next_steps": [
+    {
+      "title": "Reply to reviewers",
+      "detail": "Answer the two open questions in the draft."
+    }
+  ],
+  "uncertainty": "It is not yet clear who owns the final edit.",
+  "people": [
+    {
+      "name": "Alex"
+    },
+    {
+      "name": "Sam"
+    }
+  ],
+  "actions": [
+    {
+      "label": "Talk it through",
+      "kind": "discuss"
+    },
+    {
+      "label": "Draft a reply",
+      "kind": "draft"
+    }
+  ],
+  "question": {
+    "text": "Who should own the final edit of the draft?",
+    "options": [
+      {
+        "label": "I will"
+      },
+      {
+        "label": "Alex will"
+      },
+      {
+        "label": "Not decided"
+      }
+    ]
+  },
+  "closing": "The draft review has wrapped up.",
+  "time": {
+    "kind": "event",
+    "anchor_date": "2026-03-10",
+    "anchor_basis": "occurred",
+    "occurred_on": "2026-03-10",
+    "started_on": null,
+    "due_on": null,
+    "scheduled_on": null,
+    "last_reported_on": "2026-03-10",
+    "evidence_from": "2026-03-09",
+    "evidence_to": "2026-03-10",
+    "as_of": "2026-03-11"
+  },
+  "observed_at": "2026-03-10T09:30:00+08:00"
+}

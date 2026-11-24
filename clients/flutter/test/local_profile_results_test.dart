@@ -973,35 +973,63 @@ void main() {
     publication.dispose();
   });
 
-  testWidgets('an explicitly cleared introduction suppresses inferred about', (
-    tester,
-  ) async {
-    final store = PersonalStore(send: (_) => false)
-      ..restore(
-        PersonalSnapshot({
-          'revision': 1,
-          'life': {
-            'profile': {'version': 1, 'about': ''},
-          },
-        }),
-      );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: WorkbenchPage(
-            store: store,
-            page: 5,
-            onSettings: () {},
-            localProfile: (excludeAbout) =>
-                Text(excludeAbout ? 'explicit wins' : 'inferred about'),
+  // Manual editing is gone, so nothing can lift a once-edited state: only a
+  // typed introduction that is still the one shown excludes the local about.
+  for (final (about, draft, shown, label) in [
+    ('', const <String, dynamic>{}, 'inferred about', 'cleared, no profile'),
+    ('Typed long ago', const <String, dynamic>{}, 'typed wins', 'typed'),
+    (
+      'Typed long ago',
+      const <String, dynamic>{
+        'about': 'Generated intro',
+        'work': [
+          {'title': 'Report', 'text': 'Drafting the report'},
+        ],
+      },
+      'inferred about',
+      'generated profile',
+    ),
+  ]) {
+    testWidgets('a once-edited profile ($label) shows what exists now', (
+      tester,
+    ) async {
+      final store = PersonalStore(send: (_) => false)
+        ..restore(
+          PersonalSnapshot({
+            'revision': 1,
+            'life': {
+              'profile': {'version': 2, 'about': about},
+            },
+            'profile_preparation': {'draft': draft},
+          }),
+        );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WorkbenchPage(
+              store: store,
+              page: 5,
+              onSettings: () {},
+              localProfile: (excludeAbout) =>
+                  Text(excludeAbout ? 'typed wins' : 'inferred about'),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('explicit wins'), findsOneWidget);
-    expect(find.text('inferred about'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-    store.dispose();
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(shown), findsOneWidget);
+      final generated = draft.isNotEmpty;
+      expect(
+        find.text('Generated intro'),
+        generated ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('Report'), generated ? findsOneWidget : findsNothing);
+      expect(
+        find.text('Typed long ago'),
+        about.isNotEmpty && !generated ? findsOneWidget : findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+    });
+  }
 }

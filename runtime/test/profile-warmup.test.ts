@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath,chmod,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {ProfileWarmup,PROFILE_GENERATION_VERSION,type ProfileInput,type ProfileOutcome} from '../src/personal-agent/profile-warmup.js'
+import {ProfileWarmup,PROFILE_GENERATION_VERSION,profileDraftSchema,type ProfileInput,type ProfileOutcome} from '../src/personal-agent/profile-warmup.js'
+/** Stored drafts carry the derived interest label/detail beside the legacy text. */
+const parsed=(value:unknown)=>profileDraftSchema.parse(value)
+/** Entry ids and added_at are covered by their own tests; these compare content only. */
+const plain=<T,>(value:T):T=>value&&typeof value==='object'?JSON.parse(JSON.stringify(value,(key,inner:unknown)=>key==='id'||key==='added_at'?undefined:inner)) as T:value
 const until=async(check:()=>boolean)=>{for(let i=0;i<200&&!check();i++)await new Promise(r=>setTimeout(r,5));assert.ok(check())}
 const entries=[{id:'a',version:1,content:'I study voice interfaces',origin:'stated' as const}]
 const draft={about:{text:'I study voice interfaces',refs:[{entry_id:'a',version:1}]},work:[],interests:[{text:'Voice interfaces',refs:[{entry_id:'a',version:1}]}]}
@@ -11,7 +15,7 @@ test('warmup caches grounded drafts without repeating generation on reopen',asyn
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-'));let calls=0
  const make=()=>new ProfileWarmup(join(dir,'draft.json'),()=>{calls++;return Promise.resolve(draft)},()=>{/* observer fixture */})
  let service=make()
- try{await service.open();service.update(entries);await service.refresh();assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,draft)
+ try{await service.open();service.update(entries);await service.refresh();assert.equal(service.snapshot().status,'ready');assert.deepEqual(plain(service.snapshot().draft),parsed(draft))
   await service.close();service=make();await service.open();service.update(entries);await service.refresh();assert.equal(calls,1)
   service.update([]);assert.equal(service.snapshot().draft,null);assert.equal(service.snapshot().status,'idle')
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
@@ -35,10 +39,13 @@ test('inferred memories may suggest topics but cannot supply personal facts',asy
 const fileA={id:'source:a',version:'f1',content:'Active voice project',origin:'inferred' as const,source:{project:'Nova',document:'README.md'}}
 const fileB={id:'source:b',version:'f1',content:'Reads papers on speech models',origin:'inferred' as const,source:{project:'Notes',document:'papers.md'}}
 const fileDraft={about:{text:'Builds a voice agent',refs:[{entry_id:fileA.id,version:fileA.version}]},work:[],interests:[{text:'Speech models',refs:[{entry_id:fileB.id,version:fileB.version}]}]}
-test('incremental drafts retain grounded work and interests omitted by the next batch',async()=>{
- const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-incremental-'));let calls=0;
- const service=new ProfileWarmup(join(dir,'draft.json'),()=>Promise.resolve(++calls===1?{...fileDraft,work:[{title:'Nova',text:'Builds the agent',refs:[{entry_id:fileA.id,version:fileA.version}]}]}:{about:{text:'Works on speech',refs:[{entry_id:fileA.id,version:fileA.version}]},work:[],interests:[]}),()=>{/* snapshot observer */});
- try{await service.open();service.update([fileA,fileB]);await service.refresh();service.update([fileA,fileB,{...fileB,id:'source:c'}]);await service.refresh();assert.equal(service.snapshot().draft?.work[0]?.title,'Nova');assert.equal(service.snapshot().draft?.interests[0]?.text,'Speech models');}
+test('each generation is one compaction that receives the stored entries with their ids',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-incremental-'));let calls=0;const previous:unknown[]=[]
+ const service=new ProfileWarmup(join(dir,'draft.json'),(_entries,_signal,_observations,prior)=>{previous.push(prior);return Promise.resolve(++calls===1?{...fileDraft,work:[{title:'Nova',text:'Builds the agent',refs:[{entry_id:fileA.id,version:fileA.version}]}]}:{about:{text:'Works on speech',refs:[{entry_id:fileA.id,version:fileA.version}]},work:prior?.work??[],interests:[]})},()=>{/* snapshot observer */});
+ try{await service.open();service.update([fileA,fileB]);await service.refresh();const id=service.snapshot().draft?.work[0]?.id;assert.match(id??'',/^w_[0-9a-f]{12}$/)
+  service.update([fileA,fileB,{...fileB,id:'source:c'}]);await service.refresh()
+  assert.equal(previous[0]??null,null,'the first generation has nothing to compact');assert.equal((previous[1] as {work:{id:string}[]}).work[0]!.id,id,'the compaction sees the stored id')
+  assert.equal(service.snapshot().draft?.work[0]?.id,id,'a kept entry keeps its id');assert.deepEqual(service.snapshot().draft?.interests,[],'the compaction result replaces the draft whole')}
  finally{await service.close();await rm(dir,{recursive:true,force:true})}
 });
 test('external message facts disappear when their exact version changes',async()=>{
@@ -91,7 +98,7 @@ test('a source change during generation keeps the in-flight answer and only the 
   await service.open();service.update([fileA,fileB]);const run=service.refresh()
   service.update([fileA,{...fileB,id:'source:c'}]);assert.equal(service.snapshot().status,'working')
   resolve(fileDraft);await run
-  assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,{...fileDraft,interests:[]})
+  assert.equal(service.snapshot().status,'ready');assert.deepEqual(plain(service.snapshot().draft),{...fileDraft,interests:[]})
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
 test('re-reading a cited file keeps the draft visible and waits before regenerating',async()=>{
@@ -100,9 +107,9 @@ test('re-reading a cited file keeps the draft visible and waits before regenerat
  try{
   await service.open();service.update([fileA,fileB]);await service.refresh()
   service.update([{...fileA,version:'f2',content:'Active voice project, now with a workbench'},fileB])
-  assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,fileDraft)
+  assert.equal(service.snapshot().status,'ready');assert.deepEqual(plain(service.snapshot().draft),parsed(fileDraft))
   service.update([]);assert.equal(service.snapshot().draft,null)
-  service.update([fileA,fileB]);assert.deepEqual(service.snapshot().draft,fileDraft,'a root that is briefly absent does not delete its facts');assert.equal(calls,1)
+  service.update([fileA,fileB]);assert.deepEqual(plain(service.snapshot().draft),parsed(fileDraft),'a root that is briefly absent does not delete its facts');assert.equal(calls,1)
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
 test('a withdrawn source leaves disk while the rest of the draft survives',async()=>{
@@ -113,7 +120,7 @@ test('a withdrawn source leaves disk while the rest of the draft survives',async
   await service.open();service.update([fileA,fileB]);await service.refresh()
   await service.forgetUnavailable(new Set([fileA.id]));await service.close()
   service=make();await service.open();service.update([fileA,fileB])
-  assert.deepEqual(service.snapshot().draft,{...fileDraft,interests:[]})
+  assert.deepEqual(plain(service.snapshot().draft),{...fileDraft,interests:[]})
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
 test('invented references are dropped, and a draft with nothing grounded fails as evidence',async()=>{
@@ -123,7 +130,7 @@ test('invented references are dropped, and a draft with nothing grounded fails a
   await service.open();service.update(entries);await service.refresh()
   assert.equal(service.snapshot().status,'failed');assert.equal(service.snapshot().draft,null)
   invent=false;await service.refresh(true)
-  assert.equal(service.snapshot().status,'ready');assert.deepEqual(service.snapshot().draft,{...draft,about:null})
+  assert.equal(service.snapshot().status,'ready');assert.deepEqual(plain(service.snapshot().draft),parsed({...draft,about:null}))
   await until(()=>outcomes.length===2);assert.deepEqual(outcomes,['evidence','ok'])
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
@@ -162,7 +169,7 @@ test('a withdrawal during generation or during the draft write never leaves the 
    else{resolve(fileDraft);await until(()=>service.snapshot().draft!==null);await service.forgetUnavailable(new Set([fileA.id]))}
    await run;await service.close()
    service=make(()=>new Promise(()=>{/* never regenerates */}));await service.open();service.update([fileA,fileB])
-   assert.deepEqual(service.snapshot().draft,{...fileDraft,interests:[]},when)
+   assert.deepEqual(plain(service.snapshot().draft),{...fileDraft,interests:[]},when)
   }finally{await service.close();await rm(dir,{recursive:true,force:true})}
  }
 })
@@ -204,7 +211,7 @@ test('a profile answer citing a withdrawn project digest is dropped even when th
   assert.equal(service.snapshot().draft?.about??null,null,'the fact grounded in the withdrawn digest never lands')
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
-test('a reply without about keeps the previous about only while its evidence is current and was not withdrawn',async()=>{
+test('a compaction without about replaces the about, and a withdrawn source never lands',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-'))
  const withoutAbout={about:null,work:[],interests:[{text:'Speech models',refs:[{entry_id:fileB.id,version:'f2'}]}]}
  let reply:()=>Promise<unknown>=()=>Promise.resolve(fileDraft)
@@ -213,7 +220,7 @@ test('a reply without about keeps the previous about only while its evidence is 
  try{
   await service.open();service.update([fileA,fileB]);await service.refresh()
   reply=()=>Promise.resolve(withoutAbout);service.update([fileA,fileB2]);await service.refresh()
-  assert.deepEqual(service.snapshot().draft,{...withoutAbout,about:fileDraft.about},'the new work and interests replace the old; the missing about is kept')
+  assert.deepEqual(plain(service.snapshot().draft),parsed(withoutAbout),'the compaction replaces the draft whole; the model rewrites about from the stored entries')
   reply=()=>service.forgetUnavailable(new Set([fileB2.id])).then(()=>{service.update([fileA,{...fileB2,version:'f3'}]);return withoutAbout})
   service.update([fileA,{...fileB2,version:'f4'}]);await service.refresh()
   assert.equal(service.snapshot().draft?.about??null,null,'an about whose source was withdrawn during the call is not kept, even when the source returns')
@@ -330,7 +337,7 @@ test('failed background refresh keeps the previous draft and exposes a retryable
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-failure-'));let fail=false
  const service=new ProfileWarmup(join(dir,'draft.json'),()=>fail?Promise.reject(Error('offline')):Promise.resolve(draft),()=>{/* Snapshot observer. */})
  try{await service.open();service.update(entries);await service.refresh();fail=true;await service.refresh(true)
-  assert.equal(service.snapshot().status,'failed');assert.deepEqual(service.snapshot().draft,draft)
+  assert.equal(service.snapshot().status,'failed');assert.deepEqual(plain(service.snapshot().draft),parsed(draft))
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -343,7 +350,7 @@ test('deferred generation restores draft eligibility without starting model work
   await service.open();service.update(entries);await service.refresh();await service.close();assert.equal(calls,1)
   service=make();await service.open({deferGeneration:true});service.update(entries)
   await service.forgetUnavailable(new Set());await service.refresh(true)
-  assert.deepEqual(service.snapshot().draft,draft);assert.equal(calls,1)
+  assert.deepEqual(plain(service.snapshot().draft),parsed(draft));assert.equal(calls,1)
   service.startGeneration();await service.refresh(true);assert.equal(calls,2)
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })

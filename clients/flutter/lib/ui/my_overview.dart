@@ -38,13 +38,33 @@ class MyOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final profile = life['profile'] as Map? ?? {};
-    final confirmed = profile['about'] as String? ?? '';
-    final edited = (profile['version'] as int? ?? 0) > 0;
-    final about = confirmed.isNotEmpty
-        ? confirmed
-        : edited
-        ? ''
-        : draft['about'] as String? ?? '';
+    // The profile is written only by source processing. An introduction the
+    // user once typed is shown until a generated profile exists (the desktop
+    // profile page follows the same rule).
+    final written = profile['about'] as String? ?? '';
+    final generated =
+        draft['source'] != 'empty' &&
+        [
+          draft['about'],
+          draft['work'],
+          draft['interests'],
+          draft['keywords'],
+        ].any(
+          (value) => value is String
+              ? value.isNotEmpty
+              : value is List && value.isNotEmpty,
+        );
+    // A profile without an introduction still says what it holds.
+    final topics = !generated
+        ? const <String>[]
+        : [
+            for (final key in const ['keywords', 'work'])
+              for (final item in draft[key] is List ? draft[key] as List : [])
+                if (item is Map)
+                  '${item['text'] ?? item['title'] ?? ''}'.trim(),
+          ].where((text) => text.isNotEmpty).take(6).toList();
+    final about = generated ? draft['about'] as String? ?? '' : written;
+    final confirmed = !generated && written.isNotEmpty;
     bool active(Map row) => row['status'] == 'active';
     final goals = _rows('goals', active), ideas = _rows('ideas', active);
     final todos = _rows(
@@ -64,7 +84,13 @@ class MyOverview extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
         children: [
-          _knowledge(context, about, confirmed.isNotEmpty, edited),
+          _knowledge(
+            context,
+            about.isEmpty && generatedProfile == null
+                ? topics.join(' · ')
+                : about,
+            confirmed,
+          ),
           const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -136,13 +162,7 @@ class MyOverview extends StatelessWidget {
     );
   }
 
-  Widget _knowledge(
-    BuildContext context,
-    String about,
-    bool confirmed,
-    bool edited,
-  ) {
-    final drafted = about.isNotEmpty && !confirmed;
+  Widget _knowledge(BuildContext context, String about, bool confirmed) {
     return Material(
       color: Nova.cell,
       borderRadius: BorderRadius.circular(NovaRadius.panel),
@@ -166,12 +186,6 @@ class MyOverview extends StatelessWidget {
                       style: NovaText.heading,
                     ),
                   ),
-                  if (drafted)
-                    _Tag(
-                      t('待确认', 'For review'),
-                      color: Nova.amber,
-                      icon: LucideIcons.sparkle,
-                    ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -182,13 +196,13 @@ class MyOverview extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),
                 )
-              else if (!edited && generatedProfile != null)
+              else if (generatedProfile != null)
                 generatedProfile!
               else
                 Text(
                   t(
-                    '还没有个人介绍。和 Nova 多聊几次，或在这里写几句关于你的事。',
-                    'No introduction yet. Chat with Nova a few times, or write a few lines about yourself here.',
+                    '还没有个人介绍。多聊几次，Nova 会慢慢了解你。',
+                    'No introduction yet. Nova will get to know you as you chat.',
                   ),
                   style: TextStyle(
                     color: Nova.secondary,
@@ -210,7 +224,7 @@ class MyOverview extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    t('查看与编辑', 'View and edit'),
+                    t('查看完整资料', 'View full profile'),
                     style: TextStyle(
                       color: Nova.accent,
                       fontSize: 13,
@@ -287,40 +301,6 @@ class MyOverview extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    ),
-  );
-}
-
-class _Tag extends StatelessWidget {
-  const _Tag(this.label, {required this.color, this.icon});
-  final String label;
-  final Color color;
-  final IconData? icon;
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: .12),
-      borderRadius: BorderRadius.circular(999),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 12, color: color),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
       ),
     ),
   );

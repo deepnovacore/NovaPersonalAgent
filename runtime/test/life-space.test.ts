@@ -17,8 +17,8 @@ test('five-tab objects persist, conversion is idempotent, links and versions are
   assert.equal(life.snapshot().goals[0]!.progress.done,1);assert.equal(life.snapshot().goals[0]!.status,'active')
   await assert.rejects(life.mutate({op:'update',kind:'todo',id:todo.id,expected_version:todo.version,title:'Stale'},'six'),/version_conflict/)
   await assert.rejects(life.mutate({op:'create',kind:'todo',title:'Bad link',goal_id:'missing'},'seven'),/goal_not_found/)
-  await life.mutate({op:'profile',expected_version:0,about:'I like language learning'},'eight')
-  life=new LifeService(join(dir,'life.json'));await life.open();assert.equal(life.snapshot().profile.about,'I like language learning');assert.equal(life.snapshot().todos[0]!.status,'done')
+  await assert.rejects(async()=>life.mutate({op:'profile',expected_version:0,about:'I like language learning'},'eight'),'the hand-written profile is read-only')
+  life=new LifeService(join(dir,'life.json'));await life.open();assert.deepEqual(life.snapshot().profile,{about:'',version:0});assert.equal(life.snapshot().todos[0]!.status,'done')
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 test('news conversions retain provenance and dedupe by article and kind after receipt eviction and restart',async()=>{
@@ -27,7 +27,7 @@ test('news conversions retain provenance and dedupe by article and kind after re
  try{
   const input={op:'from_news',kind:'todo',title:'Check this research',note:'My intended action',article}
   const first=await life.mutate(input,'conversion');await life.mutate({op:'update',kind:'todo',id:first.id,expected_version:1,title:'My revised plan',status:'done'},'edit')
-  for(let i=0;i<257;i++)await life.mutate({op:'profile',expected_version:i,about:'Synthetic profile'},'profile:'+i)
+  for(let i=0;i<257;i++)await life.mutate({op:'create',kind:'idea',title:'Synthetic idea '+i},'filler:'+i)
   await life.close();life=new LifeService(path);await life.open()
   const again=await life.mutate({...input,article:{...article,content_hash:'hash-v2'},title:'Must not replace edited title'},'conversion-again')
   assert.equal(again.id,first.id);assert.equal(again.version,2);assert.equal(life.snapshot().todos.length,1)

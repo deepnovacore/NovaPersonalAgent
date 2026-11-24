@@ -1,5 +1,6 @@
 import {selectTimelineInputs} from './timeline-inputs.js'
-import {temporalSchema,resolvedTimeSchema,resolveTimelineTime,effectiveTimelineAnchor} from './timeline-time.js'
+import {modelTemporalSchema,temporalSchema,resolvedTimeSchema,resolveTimelineTimeDetailed,effectiveTimelineAnchor} from './timeline-time.js'
+import {stripInternalIds} from './internal-ids.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
@@ -8,6 +9,7 @@ import {abortable} from '../core/camera-session.js'
 import {sourceTagSchema,type SourceTag} from '../memory/provenance.js'
 import type {TimelineCachePort,TimelineRunOptions} from './timeline-cache.js'
 import {clusterCards} from './timeline-cluster.js'
+import {profileAddedAt,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema} from './display-contract.js'
 
 export interface TimelineAccess {scope:string;allowed:boolean;legacy_refs:readonly string[]}
 export interface TimelineInput {account_scope?:string;history_only?:boolean;id:string;version:string;kind:string;text:string;observed_at:string;group?:string;evidence_refs?:string[];relation?:'self'|'addressed'|'participant'|'system';source?:SourceTag;author?:{key:string;name?:string;kind:'person'|'system'|'unknown';is_user:boolean}}
@@ -30,19 +32,109 @@ const TIMELINE_IDLE_SPACING_MS=4*3600_000
 const MESSAGE_KINDS=new Set(['im','mail','calendar'])
 export const TIMELINE_MAX_REFS=16
 const ref=z.string().min(1).max(600)
-export const timelineReplySchema=z.object({cards:z.array(z.object({
- temporal:temporalSchema.default({kind:'unknown',dates:[]}),
+/** An optional field that does not meet its format is dropped on its own: it never fails the card, the batch or a retry. */
+const lenient=<T extends z.ZodType>(schema:T)=>z.preprocess(value=>schema.safeParse(value).success?value:undefined,schema.optional())
+/**
+ * The model must quote every fact (`quoteRequired`); a stored card may have lost a quote the host could not find
+ * verbatim, because a mismatched quote only removes the quote, never the fact or the card.
+ */
+const timelineReply=(quoteRequired:boolean,modelDates=quoteRequired)=>z.object({cards:z.array(z.object({
+ temporal:(modelDates?modelTemporalSchema:temporalSchema).default({kind:'unknown',dates:[]}),
  kind:z.enum(['attention','deadline','progress','insight']).default('insight'),status_label:z.string().trim().max(18).default(''),
  people:z.array(z.object({name:z.string().trim().min(1).max(60),quote:z.string().min(1).max(600),ref}).strict()).max(8).default([]),
  category:z.string().trim().min(1).max(40),title:z.string().trim().min(1).max(96),why_now:z.string().trim().min(1).max(160),
- facts:z.array(z.object({label:z.string().trim().max(32).default(''),tone:z.enum(['neutral','risk','warning','positive']).default('neutral'),text:z.string().trim().min(1).max(160),quote:z.string().min(1).max(600),ref}).strict()).min(1).max(3),
+ facts:z.array(z.object({label:z.string().trim().max(32).default(''),tone:z.enum(['neutral','risk','warning','positive']).default('neutral'),text:z.string().trim().min(1).max(160),quote:quoteRequired?z.string().min(1).max(600):z.string().min(1).max(600).optional(),ref}).strict()).min(1).max(3),
  next_steps:z.array(z.object({title:z.string().trim().min(1).max(40),detail:z.string().trim().min(1).max(100)}).strict()).max(3).default([]),
- uncertainty:z.string().max(160),actions:z.array(z.object({label:z.string().trim().min(1).max(40),kind:z.enum(['discuss','draft'])}).strict()).max(2),refs:z.array(ref).min(1).max(TIMELINE_MAX_REFS),
+ uncertainty:z.string().max(160),
+ /** Optional companion fields (display contract); absent from older replies and stored cards. */
+ question:lenient(timelineQuestionSchema),closing:lenient(timelineClosingSchema),
+ actions:z.array(z.object({label:z.string().trim().min(1).max(40),kind:z.enum(['discuss','draft'])}).strict()).max(2),refs:z.array(ref).min(1).max(TIMELINE_MAX_REFS),
  /** Set only when this output revises an already published card; the host then keeps that stable identity. */
  prior_id:z.string().min(1).max(128).optional(),
-}).strict())}).strict()
+}).strict()),
+ /** One line on what is most worth seeing today; optional, dropped alone when malformed. */
+ opening:lenient(timelineOpeningSchema)}).strict()
+/** What the composing model returns: every fact carries a verbatim quote. */
+export const timelineModelReplySchema=timelineReply(true)
+/** What the host stores and publishes: a fact whose quote could not be found verbatim keeps its text and loses the quote. */
+export const timelineReplySchema=timelineReply(false)
+/** What the reviewing model returns: quotes may be missing like a stored card, but dates are only shaped until the host checks them. */
+export const timelineReviewReplySchema=timelineReply(false,true)
+export type TimelineReplyCard=z.infer<typeof timelineReplySchema>['cards'][number]
+interface GroundingInput {id:string;kind:string;text:string;observed_at:string}
+export interface GroundedTimelineCard<C extends TimelineReplyCard> {card:C;time:z.infer<typeof resolvedTimeSchema>;quotes_dropped:number;date_claims_dropped:number}
+export type TimelineGroundingFailure='reference_limit'|'unknown_reference'|'invalid_time_or_background'
+export const timelineCardRefs=(card:Pick<TimelineReplyCard,'refs'|'facts'|'temporal'>)=>[...new Set([...card.refs,...card.facts.map(fact=>fact.ref),...card.temporal.dates.map(date=>date.ref)])]
+/** A closing line is a claim that the matter is over, so it stays only when host-verified time shows it ended or its date passed. */
+const COMPLETION=/已?完成(?![率度])|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b/iu
+const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|due date)[^，。,.]{0,8}(?:已过|过了|已经过|已到)|已过期|逾期|过期|(?:deadline|due date)\s+(?:has\s+)?passed|overdue/iu
+/**
+ * A closing line says a matter is over. Completion wording needs a cited quote that itself says so; a deadline or appointment
+ * that merely passed only supports saying the date passed, never that the work was done.
+ */
+/** Words that turn a completion word into a negation, plan, expectation or condition when they precede it in the same clause. */
+const NOT_DONE_CN=/未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快/u
+/** Plans and conditions hold for the whole clause, however far before the completion word they stand (如果下周五前全部完成). */
+const PLANNED_CN=/如果|若|假如|一旦|计划(?![中内里的])|准备|打算|预计|争取|希望|能否|是否|即将/u
+const NOT_DONE_EN=/\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b/iu
+/**
+ * Whether a quote affirms that something finished: a completion word counts only in a clause that is not a question and where
+ * no negation, plan or condition precedes it (验收尚未完成 / not yet resolved / 如果周五完成 / will be done support nothing).
+ */
+export function affirmsCompletion(quote:string):boolean{
+ return quote.split(/[，。,;；!！\n]|\.(?:\s|$)/u).some(clause=>{
+  if(/[?？]|吗\s*$/u.test(clause))return false
+  for(const match of clause.matchAll(new RegExp(COMPLETION.source,'giu'))){
+   const before=clause.slice(0,match.index)
+   const head=/[a-z]/iu.test(match[0])?before:before.slice(-6)
+   if(!NOT_DONE_CN.test(head)&&!NOT_DONE_EN.test(head)&&!PLANNED_CN.test(before))return true
+  }
+  return false
+ })
+}
+const closingSupported=(closing:string,quotes:readonly string[],time:z.infer<typeof resolvedTimeSchema>,localDate:string)=>{
+ if(quotes.some(affirmsCompletion))return true
+ const passed=!!time.due_on&&time.due_on<localDate||!!time.scheduled_on&&time.scheduled_on<localDate
+ return passed&&!COMPLETION.test(closing)&&DATE_PASSED.test(closing)
+}
+const companionText=(text:string)=>{const clean=stripInternalIds(text);return clean&&!sensitive(clean)?clean:undefined}
+/**
+ * The one grounding rule shared by composition, review, the fresh-state repair, cached batches and publication.
+ * Only references decide a card's fate: too many, or one to an input that is not there. A quote that is not found verbatim
+ * only loses the quote; a date claim the host cannot verify is dropped alone and the card falls back to its reported anchor.
+ * `refs` are the caller's keys; `lookup` returns the input each key names.
+ */
+/**
+ * The fact-quote rule every reader of a card shares: a fact quote not found verbatim in its input is removed and the fact stays.
+ * The caller still checks ref membership; people quotes and date claims stay strict.
+ */
+export function groundTimelineFactQuotes<F extends {ref:string;quote?:string|undefined}>(facts:readonly F[],text:(ref:string)=>string|undefined):{facts:F[];dropped:number}{
+ let dropped=0
+ const kept=facts.map(fact=>{if(fact.quote===undefined||text(fact.ref)?.includes(fact.quote))return fact;dropped++;const {quote:_,...rest}=fact;return rest as F})
+ return {facts:kept,dropped}
+}
+export function groundTimelineCard<C extends TimelineReplyCard>(card:C,lookup:(ref:string)=>GroundingInput|undefined,context:{local_date:string;timezone:string}):GroundedTimelineCard<C>|{reason:TimelineGroundingFailure}{
+ const refs=timelineCardRefs(card)
+ if(refs.length>TIMELINE_MAX_REFS)return {reason:'reference_limit'}
+ if(refs.some(id=>!lookup(id)))return {reason:'unknown_reference'}
+ const {facts,dropped:quotes}=groundTimelineFactQuotes(card.facts,ref=>lookup(ref)?.text)
+ const resolved=resolveTimelineTimeDetailed(card.temporal,refs.map(id=>({...lookup(id)!,id})),context)
+ if(!resolved)return {reason:'invalid_time_or_background'}
+ const grounded={...card,facts,temporal:resolved.temporal} as C
+ delete grounded.question;delete grounded.closing
+ if(card.question){
+  const text=companionText(card.question.text),options=card.question.options.flatMap(option=>{const label=companionText(option.label);return label?[{label}]:[]})
+  const question=timelineQuestionSchema.safeParse(text?{text,options}:undefined);if(question.success)grounded.question=question.data
+ }
+ if(card.closing){const closing=timelineClosingSchema.safeParse(companionText(card.closing));const quotes=[...facts.flatMap(fact=>fact.quote?[fact.quote]:[]),...resolved.temporal.dates.map(claim=>claim.quote)];if(closing.success&&closingSupported(closing.data,quotes,resolved.time,context.local_date))grounded.closing=closing.data}
+ return {card:grounded,time:resolved.time,quotes_dropped:quotes,date_claims_dropped:resolved.dropped}
+}
+/** The newest valid source time among a card's verified references; the card shows this, not the brief's update time. */
+export function timelineObservedAt(inputs:readonly {observed_at:string}[]):string|undefined{
+ return inputs.flatMap(input=>{const ms=Date.parse(input.observed_at);return Number.isFinite(ms)&&profileAddedAt.safeParse(input.observed_at).success?[{at:input.observed_at,ms}]:[]}).sort((a,b)=>b.ms-a.ms)[0]?.at
+}
 /** Names are presentation hints, not inferred assignments or authority. */
-export function groundedTimelinePeople(card:z.infer<typeof timelineReplySchema>['cards'][number],inputs:ReadonlyMap<string,TimelineInput>){
+export function groundedTimelinePeople(card:TimelineReplyCard,inputs:ReadonlyMap<string,TimelineInput>){
  const cited=new Set([...card.refs,...card.facts.map(fact=>fact.ref)]),seen=new Set<string>()
  const prose=[card.title,...card.facts.map(fact=>fact.text)].join('\n')
  return card.people.filter(person=>{
@@ -64,13 +156,21 @@ export const timelineDiagnosticsSchema=z.object({
  cache_skipped_topics:count.default(0),
  /** Repeated routine alerts folded into one batch entry, and revisions that ignored a new state change. */
  duplicates_folded:count.default(0),cards_folded:count.default(0),stale_state_repairs:count.default(0),stale_state_dropped:count.default(0),
+ /** Facts kept without a quote the host could not find verbatim, and date claims dropped alone because the host could not verify them. */
+ quotes_dropped:count.default(0),date_claims_dropped:count.default(0),
+ /** Topic reconciliation fell back to treating every topic as independent. */
+ reconcile_degraded:count.default(0),
+ /** Cards removed because their matter left the two-week window. */
+ cards_retired:count.default(0),
 })
 export type TimelineDiagnostics=z.infer<typeof timelineDiagnosticsSchema>
-export type TimelineGenerated=z.input<typeof timelineReplySchema>&{diagnostics?:z.input<typeof timelineDiagnosticsSchema>;/** Inputs whose screening and composition completed, including valid empty results. */completed_input_ids?:string[]}
+export type TimelineGenerated=z.input<typeof timelineReplySchema>&{diagnostics?:z.input<typeof timelineDiagnosticsSchema>;/** Inputs whose screening and composition completed, including valid empty results. */completed_input_ids?:string[];/** The inputs the opening line was written from (its batch's final cards); the host binds the opening to the cards citing them. */opening_refs?:string[]}
 /** `prior_cards` and `new_input_ids` only describe what is already published and what changed since the last checkpoint; they are never evidence. */
 export interface TimelineContext {local_date:string;timezone:string;viewer_names?:string[];prior_cards?:TimelinePriorCard[];new_input_ids?:string[]}
 export type TimelineGenerator=(inputs:readonly TimelineInput[],context:TimelineContext,signal:AbortSignal,progress?:(result:TimelineGenerated)=>Promise<void>,run?:TimelineRunOptions)=>Promise<TimelineGenerated>
-const cardSchema=timelineReplySchema.shape.cards.element.omit({prior_id:true}).extend({id:z.string(),version:z.string(),timezone:z.string().optional(),artifact_scope:z.string().optional(),evidence_basis:z.array(z.object({id:ref,version:z.string()})).optional(),policy_revision:z.number().int().optional(),sources:z.array(sourceTagSchema),time:resolvedTimeSchema})
+const cardSchema=timelineReplySchema.shape.cards.element.omit({prior_id:true}).extend({id:z.string(),version:z.string(),timezone:z.string().optional(),artifact_scope:z.string().optional(),evidence_basis:z.array(z.object({id:ref,version:z.string()})).optional(),policy_revision:z.number().int().optional(),sources:z.array(sourceTagSchema),time:resolvedTimeSchema,
+ /** Newest source time among the card's verified references, computed when the card is generated. */
+ observed_at:z.string().optional()})
 const failureSchema=z.object({name:z.string(),code:z.string(),issues:z.array(z.object({code:z.string(),path:z.array(z.union([z.string(),z.number()])),maximum:z.number().optional()})).optional()})
 /** State v2 stores the last successful synthesis as a checkpoint: which inputs it covered and which generation it produced. */
 const checkpointSchema=z.object({last_success_at:z.string().nullable(),input_versions:z.array(z.object({id:ref,version:z.string()})),generation:z.string()})
@@ -82,9 +182,22 @@ const migrateTimelineState=(raw:unknown):unknown=>{
  if(state.version!==1&&state.version!==2&&state.version!==undefined)return raw
  return {...state,version:2,checkpoint:{last_success_at:typeof state.updated_at==='string'?state.updated_at:null,input_versions:Array.isArray(state.basis)?state.basis:[],generation:typeof state.key==='string'?state.key:''}}
 }
-const stateSchema=z.preprocess(migrateTimelineState,z.object({diagnostics:timelineDiagnosticsSchema.nullable().default(null),failure:failureSchema.nullable().default(null),version:z.literal(2),checkpoint:checkpointSchema,perspective_revision:z.number().int().default(0),key:z.string(),local_date:z.string(),timezone:z.string().nullable().default(null),basis:z.array(z.object({id:ref,version:z.string()})),cards:z.array(cardSchema),updated_at:z.string().nullable(),last_attempt:z.number(),dismissed:z.array(z.string()).max(256)}))
+const stateSchema=z.preprocess(migrateTimelineState,z.object({diagnostics:timelineDiagnosticsSchema.nullable().default(null),failure:failureSchema.nullable().default(null),version:z.literal(2),checkpoint:checkpointSchema,perspective_revision:z.number().int().default(0),key:z.string(),local_date:z.string(),timezone:z.string().nullable().default(null),basis:z.array(z.object({id:ref,version:z.string()})),cards:z.array(cardSchema),updated_at:z.string().nullable(),last_attempt:z.number(),
+ /** Dismissals of cards that still exist; a retired card takes its dismissal with it, so the list is bounded by the cards. */
+ dismissed:z.array(z.string()),
+ /** One line on what is most worth seeing today, bound to the account scope and the cards it was written for: it is shown only while one of those cards is visible there. */
+ opening:lenient(z.object({text:timelineOpeningSchema,scope:z.string().min(1),card_ids:z.array(z.string()).min(1).max(64)}).strict())}))
 type State=z.infer<typeof stateSchema>
 const empty=():State=>({diagnostics:null,failure:null,version:2,checkpoint:{last_success_at:null,input_versions:[],generation:''},perspective_revision:1,key:'',local_date:'',timezone:null,basis:[],cards:[],updated_at:null,last_attempt:0,dismissed:[]})
+/** A card belongs to the recent window while any of its dates (anchor, last report, deadline, appointment) is within two weeks of the briefing day. */
+const RECENT_WINDOW_DAYS=14
+function outsideWindow(time:z.infer<typeof resolvedTimeSchema>,localDate:string){
+ const at=Date.parse(localDate+'T00:00:00Z');if(!Number.isFinite(at))return false
+ const since=new Date(at-RECENT_WINDOW_DAYS*86400000).toISOString().slice(0,10)
+ // A card without any date (a file or a saved note) has nothing to age by and stays until its sources go.
+ const dates=[time.anchor_date,time.last_reported_on,time.due_on,time.scheduled_on].filter((day):day is string=>!!day)
+ return dates.length>0&&dates.every(day=>day<since)
+}
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const scrubber=new SensitiveContentPolicy()
 const sensitive=(text:string)=>scrubber.scrub('timeline',text).kind!=='clean'
@@ -142,10 +255,12 @@ export class TimelineBrief {
   if(!ids.size)return 0
   const before=this.#state.cards.length
   this.#state.cards=this.#state.cards.filter(card=>!card.refs.some(ref=>ids.has(ref)))
-  const removed=before-this.#state.cards.length
+  const removed=before-this.#state.cards.length;this.#pruneDismissed()
   if(removed){await this.#save();this.changed()}
   return removed
  }
+ /** Keeps only dismissals of cards that still exist: a removed card never comes back, and bounding the list by the cards means no old dismissal is cut off and resurrected. */
+ #pruneDismissed(){const live=new Set(this.#state.cards.flatMap(card=>[`${card.artifact_scope??''}:${card.id}`,...(card.artifact_scope?[]:[card.id])]));this.#state.dismissed=this.#state.dismissed.filter(entry=>live.has(entry))}
  /** Deletes cards that repeat a stronger card (same cited message, same matter). Cards that revise a published card are kept. */
  #dropDuplicates():number{
   const byScope=new Map<string|undefined,State['cards']>()
@@ -170,7 +285,7 @@ export class TimelineBrief {
   const placed=<T extends {time?:z.infer<typeof resolvedTimeSchema>}>(card:T):T=>card.time?{...card,time:{...card.time,...effectiveTimelineAnchor(card.time)}}:card
   const cards=structuredClone(this.#visibleCards(state).map(raw=>placed(raw)).map(card=>({...card,sources_available:this.#sourcesAvailable(card,state,!this.#checking()),sources_checking:this.#checking(),historical:card.policy_revision!==1||!this.#sourcesAvailable(card,state,!this.#checking())})))
   const activeCount=cards.filter(card=>card.sources_available).length
-  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
+  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,...(this.#current(state)&&state.opening&&state.opening.scope===(this.#access?.scope??'local')&&state.opening.card_ids.every(id=>cards.some(card=>card.id===id&&card.sources_available))?{opening:state.opening.text}:{}),input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
    /** Active cards still have their original evidence; archived cards are retained history whose sources moved or were withdrawn. */
    active_count:activeCount,archived_count:cards.length-activeCount,
    /** Stable across batch-progress publishes, so an expanded page stays expanded while the same generation runs. */
@@ -203,13 +318,16 @@ export class TimelineBrief {
   */
  #scheduleDelay():number|undefined{
   const state=this.#state,now=Date.now()
-  if(state.perspective_revision!==1||!state.checkpoint.generation||!state.checkpoint.last_success_at)return 1000
   const covered=new Map(state.checkpoint.input_versions.map(input=>[input.id,input.version]))
   const live=this.#inputs.filter(input=>!input.history_only)
   const added=live.filter(input=>!covered.has(input.id)).length
+  const wait=(spacing:number)=>Math.max(1000,state.last_attempt+spacing-now)
+  // The call budget ended the last run early: its remaining batches continue at the batch spacing, however few messages they
+  // hold, and also during a first synthesis that has no successful checkpoint yet.
+  if(state.perspective_revision===1&&added>0&&state.diagnostics?.pending_batches&&!state.diagnostics.failed_batches.length)return wait(TIMELINE_BATCH_SPACING_MS)
+  if(state.perspective_revision!==1||!state.checkpoint.generation||!state.checkpoint.last_success_at)return 1000
   const editedStatic=live.some(input=>covered.has(input.id)&&covered.get(input.id)!==input.version&&!MESSAGE_KINDS.has(input.kind))
   const dayChanged=!!state.local_date&&state.local_date!==this.#date
-  const wait=(spacing:number)=>Math.max(1000,state.last_attempt+spacing-now)
   if(added>=TIMELINE_BATCH_INPUTS)return wait(TIMELINE_BATCH_SPACING_MS)
   // The inputs are exactly what was synthesized, yet the key moved: a new day, time zone or recipe.
   const sameInputs=live.every(input=>covered.get(input.id)===input.version)
@@ -233,37 +351,43 @@ export class TimelineBrief {
   this.#status='working';this.#error=null;this.changed()
   const publish=async(generated:TimelineGenerated,done:boolean)=>{
    if(signal.aborted||!this.#compatible(inputs,context.local_date,context.timezone)||!this.#opened)return
-   const result=timelineReplySchema.parse({cards:generated.cards});
+   const result=timelineReplySchema.parse({cards:generated.cards,...(generated.opening!==undefined?{opening:generated.opening}:{})});
    const diagnostics=timelineDiagnosticsSchema.parse(generated.diagnostics??{input_count:inputs.length,selected_inputs:inputs.length,screened_topics:0,composition_batches:1,stages:[]})
    diagnostics.host_received=result.cards.length;diagnostics.host_dropped={}
    const drop=(reason:string)=>{diagnostics.host_dropped[reason]=(diagnostics.host_dropped[reason]??0)+1;return []}
    const byId=new Map(inputs.map(input=>[input.id,input])),seen=new Set<string>()
    // A delta synthesis may revise an already published card; prior_id keeps that card's stable identity and history.
-   const revisionCards=priorCards
+   // Hidden cards of this scope are matched on their own (never in the prompt, never as the sole sharer of one source): only a card
+   // most of whose refs are a hidden card's evidence is that hidden matter rewritten, keeps its id and stays hidden.
+   const hiddenCards=this.#access?.allowed?this.#state.cards.filter(card=>card.artifact_scope===this.#access!.scope&&this.#dismissed(card)).map(card=>({id:card.id,evidence_ids:[...new Set(card.refs)]})):[]
    const cards=result.cards.flatMap(raw=>{
-    const card={...raw,people:groundedTimelinePeople(raw,byId)}
+    const grounded=groundTimelineCard(raw,id=>byId.get(id),context)
+    if('reason' in grounded)return drop(grounded.reason)
+    diagnostics.quotes_dropped+=grounded.quotes_dropped;diagnostics.date_claims_dropped+=grounded.date_claims_dropped
+    const card={...grounded.card,people:groundedTimelinePeople(grounded.card,byId)},time=grounded.time
     const priorId=card.prior_id;delete card.prior_id
-    const refs=[...new Set([...card.refs,...card.facts.map(fact=>fact.ref),...card.temporal.dates.map(date=>date.ref)])]
-    if(refs.length>TIMELINE_MAX_REFS)return drop('reference_limit')
-    if(refs.some(id=>!byId.has(id)))return drop('unknown_reference')
-    if(card.facts.some(fact=>!byId.get(fact.ref)!.text.includes(fact.quote)))return drop('unsupported_quote')
+    const refs=timelineCardRefs(card)
     if(sensitive(JSON.stringify(card)))return drop('sensitive_content')
-    const time=resolveTimelineTime(card.temporal,refs.map(id=>byId.get(id)!),context);if(!time)return drop('invalid_time_or_background')
-    const recentSince=new Date(Date.parse(context.local_date+'T00:00:00Z')-14*86400000).toISOString().slice(0,10)
-    if(time.anchor_date&&time.anchor_date<recentSince&&(!time.last_reported_on||time.last_reported_on<recentSince)&&(!time.due_on||time.due_on<recentSince)&&(!time.scheduled_on||time.scheduled_on<recentSince))return drop('outside_window')
+    if(outsideWindow(time,context.local_date))return drop('outside_window')
     const newInputs=context.new_input_ids??[]
-    const stable=timelineRevisionId(priorId,refs,revisionCards,newInputs.length>0)
+    const stable=timelineRevisionId(priorId,refs,priorCards,newInputs.length>0)
     // A revision has to be grounded in at least one new original: unchanged sources alone cannot
     // justify rewriting a published conclusion, so the previous card is kept instead.
     if(stable&&!refs.some(id=>newInputs.includes(id)))return drop('unsupported_revision')
-    const id=stable??hash([card.title,refs.sort()]);if(seen.has(id))return drop('duplicate');seen.add(id)
-    const sources=refs.flatMap(id=>{const source=byId.get(id)!.source;return source?[{...source,summary:card.facts.filter(fact=>fact.ref===id).map(fact=>fact.quote).join('\n').slice(0,700)||source.summary}]:[]})
-    return [{...card,time,timezone:context.timezone,artifact_scope:this.#access!.scope,evidence_basis:refs.map(id=>({id,version:byId.get(id)!.version})),policy_revision:1,refs,id,version:hash([card,refs.map(id=>byId.get(id)!.version)]),sources}]
+    // A rewrite of a hidden matter (more than half of its refs are a hidden card's evidence) takes that hidden id, so it stays hidden.
+    const hidden=stable?undefined:hiddenCards.find(prior=>2*refs.filter(id=>prior.evidence_ids.includes(id)).length>refs.length)
+    const id=stable??hidden?.id??hash([card.title,refs.sort()]);if(seen.has(id))return drop('duplicate');seen.add(id)
+    const sources=refs.flatMap(id=>{const source=byId.get(id)!.source;return source?[{...source,summary:card.facts.filter(fact=>fact.ref===id&&fact.quote).map(fact=>fact.quote).join('\n').slice(0,700)||source.summary}]:[]})
+    const observedAt=timelineObservedAt(refs.map(id=>byId.get(id)!))
+    return [{...card,time,timezone:context.timezone,artifact_scope:this.#access!.scope,evidence_basis:refs.map(id=>({id,version:byId.get(id)!.version})),policy_revision:1,refs,id,version:hash([card,refs.map(id=>byId.get(id)!.version)]),sources,...(observedAt?{observed_at:observedAt}:{})}]
    })
    // A new synthesis updates matching cards; omission is not a withdrawal.
    const merged=new Map(this.#state.cards.map(card=>[`${card.artifact_scope??''}:${card.id}`,card]))
    for(const card of cards)merged.set(`${card.artifact_scope}:${card.id}`,card)
-   const retainedCards=[...merged.values()],changed=hash(retainedCards)!==hash(this.#state.cards)
+   // Cards whose matter left the two-week window retire, and their dismissals go with them.
+   const kept=[...merged.values()].filter(card=>!outsideWindow(card.time,context.local_date))
+   diagnostics.cards_retired=merged.size-kept.length
+   const retainedCards=kept,changed=hash(retainedCards)!==hash(this.#state.cards)
    const basis=inputs.map(({id,version})=>({id,version})),now=new Date().toISOString()
    const completed=new Set(generated.completed_input_ids??(done&&!diagnostics.failed_batches.length&&!diagnostics.pending_batches?inputs.map(input=>input.id):[]))
    const previous=new Map(this.#state.checkpoint.input_versions.map(input=>[input.id,input.version]))
@@ -271,7 +395,15 @@ export class TimelineBrief {
    const complete=done&&!diagnostics.failed_batches.length&&!diagnostics.pending_batches&&covered.length===basis.length
    diagnostics.published=cards.length
    // updated_at only moves when a card actually changed; a no-op or empty refresh keeps the earlier briefing timestamp.
-   this.#state={...this.#state,perspective_revision:1,diagnostics,failure:null,key,local_date:context.local_date,timezone:context.timezone,basis,cards:retainedCards,updated_at:changed?now:this.#state.updated_at,checkpoint:{last_success_at:complete?now:this.#state.checkpoint.last_success_at,input_versions:covered,generation:complete?key:this.#state.checkpoint.generation}};this.#dropDuplicates();await this.#save();this.#loadFailed=false;if(done)this.#status='ready';this.changed()
+   // The opening belongs to this scope and to the published cards it was written for (those citing its inputs). It cannot be
+   // attributed to one card, so it shows only while every one of them is visible with its sources. A final publish
+   // without a valid opening clears the old one; a progress publish keeps it until the synthesis finishes.
+   const openingText=result.opening&&!sensitive(result.opening)?timelineOpeningSchema.safeParse(stripInternalIds(result.opening)).data:undefined
+   const openingRefs=generated.opening_refs
+   const openingCards=cards.filter(card=>!openingRefs||card.refs.some(id=>openingRefs.includes(id))).map(card=>card.id).slice(0,64)
+   const opening=openingText&&openingCards.length?{text:openingText,scope:this.#access?.scope??'local',card_ids:openingCards}:done?undefined:this.#state.opening
+   const {opening:_previousOpening,...rest}=this.#state
+   this.#state={...rest,...(opening?{opening}:{}),perspective_revision:1,diagnostics,failure:null,key,local_date:context.local_date,timezone:context.timezone,basis,cards:retainedCards,updated_at:changed?now:this.#state.updated_at,checkpoint:{last_success_at:complete?now:this.#state.checkpoint.last_success_at,input_versions:covered,generation:complete?key:this.#state.checkpoint.generation}};this.#pruneDismissed();this.#dropDuplicates();await this.#save();this.#loadFailed=false;if(done)this.#status='ready';this.changed()
   }
   const work=(async()=>{try{
    this.#state.last_attempt=Date.now();this.#state.failure=null;await this.#save();signal.throwIfAborted()
@@ -281,7 +413,7 @@ export class TimelineBrief {
   }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{this.#run=undefined;this.changed();this.#schedule()}})()
   this.#run=work;await work
  }
- async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])].slice(-256);await this.#save();this.#loadFailed=false;this.changed()}
+ async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])];await this.#save();this.#loadFailed=false;this.changed()}
  /** Looks the card up directly: a full snapshot() would also format a date for every input, which is the slow part with thousands of messages. */
  discussion(id:string,version:string){const card=this.#visibleCards().find(card=>card.id===id&&card.version===version);if(!card||!this.#sourcesAvailable(card)||card.policy_revision!==1)throw Error('stale_reference');return {card:structuredClone({...card,sources_available:true,sources_checking:this.#checking(),historical:false}),evidence_refs:[...new Set(card.refs.flatMap(ref=>{const input=this.#inputs.find(input=>input.id===ref)!;return input.kind==='file'?[]:input.evidence_refs??[ref]}))],originals:card.refs.map(ref=>{const input=this.#inputs.find(input=>input.id===ref)!;return {text:input.text,observed_at:input.observed_at,relation:input.relation,author:input.author}})}}
  async close(){this.#opened=false;clearTimeout(this.#timer);this.#timer=undefined;this.#abort.abort();await this.#run;await this.#tail}

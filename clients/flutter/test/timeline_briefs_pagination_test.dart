@@ -38,11 +38,11 @@ void main() {
       expect(find.text('future activity'), findsNothing);
       expect(find.text('近况 2'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('继续查看进展'),
+        find.text('继续查看进展（还有 1 条）'),
         500,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('继续查看进展'));
+      await tester.tap(find.text('继续查看进展（还有 1 条）'));
       await tester.pumpAndSettle();
       expect(find.text('future activity'), findsOneWidget);
       expect(
@@ -68,7 +68,7 @@ void main() {
   );
 
   testWidgets(
-    'shared brief list pages by eight and preserves progress across equivalent snapshots',
+    'shared brief list pages by eight and keeps progress across refreshes',
     (tester) async {
       final rows = [for (var i = 1; i <= 20; i++) entry(i)];
       Future<void> pump(List<Map> entries) async {
@@ -88,22 +88,24 @@ void main() {
       expect(find.text('近况 20'), findsOneWidget);
       expect(find.text('近况 12'), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('继续查看进展'),
+        find.text('继续查看进展（还有 12 条）'),
         500,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('继续查看进展'));
+      await tester.tap(find.text('继续查看进展（还有 12 条）'));
       await tester.pumpAndSettle();
       expect(find.text('近况 5'), findsOneWidget);
       expect(find.text('近况 4'), findsNothing);
       await pump([for (final row in rows) Map.of(row)]);
       expect(find.text('近况 5'), findsOneWidget);
+      // A refresh keeps the expanded count: 16 cards, newest first.
       await pump([...rows, entry(21)]);
       expect(find.text('近况 21'), findsOneWidget);
+      expect(find.text('近况 6'), findsOneWidget);
       expect(find.text('近况 5'), findsNothing);
       expect(find.textContaining('条原文 ›'), findsNothing);
       expect(find.textContaining('原始来源已不可用'), findsNothing);
-      expect(find.text('原文请在电脑上查看'), findsNWidgets(8));
+      expect(find.text('原文请在电脑上查看'), findsNWidgets(16));
     },
   );
 }

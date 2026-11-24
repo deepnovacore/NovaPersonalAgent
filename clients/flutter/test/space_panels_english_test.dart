@@ -94,9 +94,8 @@ void main() {
     _expectNoCjk(tester, 'collect dialog');
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Correct profile'));
-    await tester.pumpAndSettle();
-    _expectNoCjk(tester, 'correction dialog');
+    // Manual profile corrections were removed.
+    expect(find.text('Correct profile'), findsNothing);
   });
 
   testWidgets('Push notification status follows the platform language', (

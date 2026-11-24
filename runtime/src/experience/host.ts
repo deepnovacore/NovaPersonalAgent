@@ -3,7 +3,7 @@ import {readFile,writeFile,rename} from 'node:fs/promises'
 import {z} from 'zod'
 import {PersonalAgentHost} from '../personal-agent/host.js'
 import {resolvedTimeSchema} from '../personal-agent/timeline-time.js'
-import {timelineReplySchema} from '../personal-agent/timeline-brief.js'
+import {groundTimelineFactQuotes,timelineReplySchema} from '../personal-agent/timeline-brief.js'
 import {SuggestionPool} from '../core/suggestions.js'
 import type {JsonValue} from '../core/events.js'
 
@@ -11,7 +11,7 @@ const recordSchema=z.object({id:z.string().min(1),source_id:z.string(),kind:z.st
 const attributionSchema=z.object({sender_name:z.string().max(200).optional(),thread_id:z.string().max(600).optional()})
 const memorySchema=z.object({key:z.string().optional(),text:z.string(),kind:z.string().optional(),source:z.string().optional(),quote:z.string().optional()})
 const cardSchema=z.object({title:z.string().max(500),text:z.string().max(16000).optional(),summary:z.string().max(16000).optional(),refs:z.array(z.string()).max(100),time:resolvedTimeSchema.optional()})
-const timelineCardSchema=cardSchema.extend(timelineReplySchema.shape.cards.element.pick({temporal:true,kind:true,status_label:true,people:true,category:true,why_now:true,facts:true,next_steps:true,uncertainty:true,actions:true}).partial().shape)
+const timelineCardSchema=cardSchema.extend(timelineReplySchema.shape.cards.element.pick({temporal:true,kind:true,status_label:true,people:true,category:true,why_now:true,facts:true,next_steps:true,uncertainty:true,actions:true,question:true,closing:true}).partial().shape)
 const snapshotSchema=z.object({source_version:z.string().optional(),profile:z.array(cardSchema).max(100),timeline:z.array(timelineCardSchema).max(200)})
 export interface ExperienceHostOptions {
  path:string;personaId:string;name:string;sourceVersion:string;profile:unknown;records:unknown[];memory:unknown[];snapshot:unknown
@@ -32,10 +32,14 @@ export async function createExperienceHost(options:ExperienceHostOptions){
  const abort=new AbortController()
  const validateRefs=(value:z.infer<typeof snapshotSchema>)=>{
   for(const row of [...value.profile,...value.timeline])if(row.refs.some(id=>!byId.has(id)))throw Error('experience_reference_invalid')
-  for(const row of value.timeline)for(const claim of [...row.facts??[],...row.people??[],...row.temporal?.dates??[]])if(!row.refs.includes(claim.ref)||!byId.get(claim.ref)?.text.includes(claim.quote))throw Error('experience_reference_invalid')
-  return value
+  // Ref membership, people quotes and date claims are strict; a fact quote follows the shared timeline rule (removed, fact kept).
+  for(const row of value.timeline){
+   for(const fact of row.facts??[])if(!row.refs.includes(fact.ref))throw Error('experience_reference_invalid')
+   for(const claim of [...row.people??[],...row.temporal?.dates??[]])if(!row.refs.includes(claim.ref)||!byId.get(claim.ref)?.text.includes(claim.quote))throw Error('experience_reference_invalid')
+  }
+  return {...value,timeline:value.timeline.map(row=>row.facts?{...row,facts:groundTimelineFactQuotes(row.facts,ref=>byId.get(ref)?.text).facts}:row)}
  }
- validateRefs(original)
+ projection=validateRefs(original)
  let saved:string|undefined
  try{saved=await readFile(projectionPath,'utf8')}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
  if(saved!==undefined){

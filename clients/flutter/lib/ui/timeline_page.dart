@@ -13,6 +13,12 @@ abstract interface class TimelineBriefSummary {
   int todayBriefCount(DateTime now);
 }
 
+/// Optional opening line for the generated brief: one sentence that replaces
+/// the section name above it. Null keeps the section name.
+abstract interface class TimelineOpeningSource {
+  String? timelineOpening();
+}
+
 /// The same complete due-date grouping as Nova's desktop Timeline.
 List<Map<String, dynamic>> timelineGroups(
   Map<String, dynamic> life, {
@@ -135,12 +141,21 @@ class TimelinePage extends StatelessWidget {
           children: [
             _todayHeader(context, current, life, briefs),
             if (sourceTimeline != null) ...[
-              _sectionLabel(
-                context,
-                t('晨间简报', 'Morning brief'),
-                labelKey: const ValueKey('timeline-morning-brief-label'),
-                color: Theme.of(context).colorScheme.primary,
-              ),
+              if (sourceTimeline is TimelineOpeningSource &&
+                  (sourceTimeline! as TimelineOpeningSource)
+                          .timelineOpening() !=
+                      null)
+                _opening(
+                  context,
+                  (sourceTimeline! as TimelineOpeningSource).timelineOpening()!,
+                )
+              else
+                _sectionLabel(
+                  context,
+                  t('近期简报', 'Recent briefing'),
+                  labelKey: const ValueKey('timeline-morning-brief-label'),
+                  color: Theme.of(context).colorScheme.primary,
+                ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 26),
                 child: sourceTimeline,
@@ -233,6 +248,38 @@ class TimelinePage extends StatelessWidget {
             color: Theme.of(context).colorScheme.onSurfaceVariant,
             fontSize: 13,
             height: 1.45,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  /// The brief's opening sentence, in place of its section name.
+  Widget _opening(BuildContext context, String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          margin: const EdgeInsets.only(top: 4),
+          width: 3,
+          height: 14,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            key: const ValueKey('timeline-opening'),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 15,
+              height: 1.5,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ],

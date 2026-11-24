@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/context/timeline_brief.dart';
 import 'package:nova_mobile/context/timeline_pipeline.dart';
 import 'timeline_pipeline_test.dart' show written;
 
@@ -34,6 +35,8 @@ void main() {
             'timeline': [
               {
                 'brief': {
+                  'kind': 'progress',
+                  'category': '进展',
                   'title': '本人完成核验',
                   'facts': [
                     {'text': '本人完成核验', 'ref': 'e1', 'quote': '我验证完成'},
@@ -216,7 +219,7 @@ void main() {
   }
 
   test(
-    'temporal roles are checked per card before partial publication',
+    'a kind without its date role degrades to ongoing instead of dropping the card',
     () async {
       final raw = {
         ...record('e0', 'self', true),
@@ -228,6 +231,8 @@ void main() {
         'evidence_ids': ['e0'],
         'time_ref': 'e0',
         'brief': {
+          'kind': 'progress',
+          'category': '进展',
           'title': '接口核验完成',
           'status_label': '完成',
           'facts': [
@@ -260,15 +265,24 @@ void main() {
               },
       ).generate([], [raw], historyComplete: true, now: DateTime(2026, 10, 30));
       final entries = jsonDecode(result.entries) as List;
-      expect(entries, hasLength(1));
-      expect(entries.single['policy_revision'], 2);
-      expect(entries.single['time']['anchor_date'], '2026-10-28');
-      expect(result.partial, true);
+      expect(entries, hasLength(2));
+      for (final entry in entries) {
+        expect(entry['policy_revision'], timelinePolicyRevision);
+      }
+      // A deadline without a deadline date keeps its card as ongoing work;
+      // its unusable claim is dropped and it falls back to the report day.
+      final byKind = {
+        for (final e in entries) e['brief']['temporal']['kind']: e['time'],
+      };
+      expect(byKind.keys.toSet(), {'event', 'ongoing'});
+      expect(byKind['event']['anchor_date'], '2026-10-28');
+      expect(byKind['ongoing']['anchor_date'], '2026-10-29');
+      expect(result.partial, false);
     },
   );
 
   test(
-    'background and old occurrence are omitted, not repaired into recent events',
+    'background is omitted; an old occurrence reported recently stays dated',
     () async {
       final raw = {
         ...record('e0', 'self', true),
@@ -289,6 +303,8 @@ void main() {
                   'evidence_ids': ['e0'],
                   'time_ref': 'e0',
                   'brief': {
+                    'kind': 'progress',
+                    'category': '进展',
                     'title': '历史核验结果',
                     'status_label': '完成',
                     'facts': [
@@ -314,13 +330,18 @@ void main() {
           };
         },
       ).generate([], [raw], historyComplete: true, now: DateTime(2026, 10, 30));
-      expect(jsonDecode(result.entries), isEmpty);
+      // Outside the window only when every date, including the report day,
+      // precedes it; the card keeps its grounded occurrence date.
+      final entries = jsonDecode(result.entries) as List;
+      expect(entries, hasLength(1));
+      expect(entries.single['time']['anchor_date'], '2026-09-01');
+      expect(entries.single['time']['last_reported_on'], '2026-10-29');
       expect(result.partial, false);
       expect(compose, 1);
     },
   );
   test(
-    'oversized raw is deferred whole without losing usable neighbors',
+    'a single raw record over capacity is skipped without losing neighbors',
     () async {
       final raw = [
         {...record('huge', 'self', true), 'text': '甲' * 49000},
@@ -346,9 +367,11 @@ void main() {
         },
       ).generate([], raw, historyComplete: true);
       expect(seen, ['timeline_select', 'timeline_compose', 'timeline_review']);
-      expect(result.partial, true);
+      // It cannot be truncated, so it is skipped rather than left pending.
+      expect(result.partial, false);
       expect(result.deferredTopics, 1);
-      expect(result.pendingBatches, 1);
+      expect(result.pendingBatches, 0);
+      expect(result.coverage['timeline_skipped_topics'], 1);
     },
   );
   test(

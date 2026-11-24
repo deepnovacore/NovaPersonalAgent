@@ -10,6 +10,7 @@ import {MarkdownRepository} from './markdown-repository.js'
 import {enableMemoryFiles,forgetMemoryFileCache} from './file-authority.js'
 import {EvidenceRecordSchema,reconcileMemoryFiles,type EntryRevision} from './store.js'
 import {rebuildWorkspaceProjections} from './workspace-projections.js'
+import {PROFILE_STATEMENT_SOURCE} from './profile-statement.js'
 
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex')
 const inputSchema=z.object({request_id:z.string().min(1).max(256),entry_prefix:z.string().min(1).max(512),selection:z.object({kind:z.literal('entry'),id:z.string().min(1).max(512),expected_revision:z.number().int().positive()}).strict()}).strict()
@@ -166,7 +167,12 @@ export function purgeEntry(db:LedgerDatabase,path:string,input:unknown):PurgeRes
  if(!current)throw Error('STORE_NOT_FOUND');if(current.revision!==q.selection.expected_revision)throw Error('STORE_STALE_REVISION')
  const selectedIds=new Set([current.entry_id]);let changed=true
  while(changed){changed=false;for(const row of snapshot.revisions)if((row.kind==='memory_summary'||row.kind==='diary')&&Array.isArray(row.content.basis)&&row.content.basis.some(item=>item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.id==='string'&&selectedIds.has(item.id))&&!selectedIds.has(row.entry_id)){selectedIds.add(row.entry_id);changed=true}}
- const selected=snapshot.revisions.filter(row=>selectedIds.has(row.entry_id)),refs=[...new Set(snapshot.revisions.filter(row=>row.entry_id===current.entry_id).flatMap(row=>row.evidence_refs))]
+ const selected=snapshot.revisions.filter(row=>selectedIds.has(row.entry_id))
+ // A legacy hand-written profile was migrated into a user statement under one source (resource.migrateProfileStatement); purging the
+ // profile removes that statement in this same transaction, only after the target, revision and receipt checks above passed.
+ const statementSource=current.kind==='profile'?q.entry_prefix+PROFILE_STATEMENT_SOURCE:null
+ const statementIds=statementSource?db.prepare('SELECT id FROM memory_evidence WHERE source_id=?').all(statementSource).map(row=>String(row.id)):[]
+ const refs=[...new Set([...snapshot.revisions.filter(row=>row.entry_id===current.entry_id).flatMap(row=>row.evidence_refs),...statementIds])]
  if(selectedIds.size>4096||refs.length>4096)throw Error('STORE_INVALID_OPERATION')
  const evidence=refs.flatMap(id=>{const row=db.prepare('SELECT payload_json FROM memory_evidence WHERE id=?').get(id);return row?[EvidenceRecordSchema.parse(JSON.parse(String(row.payload_json)))]:[]})
  const pendingIndex=refs.filter(id=>db.prepare("SELECT 1 FROM memory_extractions WHERE evidence_id=? AND attempt_id='knowledge-index'").get(id)!==undefined)
@@ -186,6 +192,7 @@ export function purgeEntry(db:LedgerDatabase,path:string,input:unknown):PurgeRes
    for(const entry of selectedHere)if(entry.kind==='profile'&&entry.content.life_data!==undefined)meta.profile_version=Math.max(meta.profile_version??0,lifeStateSchema.shape.profile.parse(entry.content.life_data).version)
    meta.receipts=Object.fromEntries(Object.entries(meta.receipts).filter(([,receipt])=>!selectedLife.has(receipt.result.id)));db.prepare('UPDATE memory_life_meta SET payload_json=? WHERE namespace=?').run(canonicalJson(meta),String(row.namespace))
   }
+  if(statementSource&&statementIds.length)db.prepare('INSERT OR IGNORE INTO memory_deleted_sources VALUES(?)').run(statementSource)
   rebuildWorkspaceProjections(db,intent.revisions);save(db,intent);db.exec('COMMIT')
  }catch(error){db.exec('ROLLBACK');throw error}
  return finish(db,path,intent)

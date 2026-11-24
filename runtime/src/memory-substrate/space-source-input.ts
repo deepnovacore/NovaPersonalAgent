@@ -8,6 +8,7 @@ export const spaceSourceInputSchema=z.discriminatedUnion('kind',[
  z.object({kind:z.literal('grant'),source_id:id,revision,provider:z.string().min(1).max(256),allow_upload:z.boolean(),allow_processing:z.boolean()}).strict(),
  z.object({kind:z.literal('source_fact'),source_id:id,grant_revision:revision,resource_id:z.string().min(1).max(200),source_version:z.string().min(1).max(100),text:z.string().min(1).max(16000),relation:z.enum(['self','participant','unknown']),occurred_at:z.string().datetime(),fetched_at:z.string().datetime().optional()}).strict(),
  z.object({kind:z.literal('delete_source'),source_id:id}).strict(),
+ /** Accepted only so older clients keep working; ignored, since manual profile corrections were removed. */
  z.object({kind:z.literal('correction'),key:z.enum(['about','work','interests']),value:z.string().max(4000),provider:z.string().min(1).max(256).optional()}).strict(),
 ]);
 export interface SpaceSourceScope {space:string;sender:string;opId:string}
@@ -21,7 +22,8 @@ type Run=(operation:MemoryOperation,input:unknown)=>unknown;
 export function spaceSourceOperation(db:LedgerDatabase,operation:string,input:unknown,run:Run):unknown{
  if(operation==='space_source_snapshot'){
   const q=z.object({prefix:z.string().regex(/^personal:[^:]+:$/),provider:z.string().max(256)}).strict().parse(input);
-  return {revision:Number(db.prepare('SELECT revision FROM space_source_clock WHERE prefix=?').get(q.prefix)?.revision??0),corrections:Object.fromEntries(db.prepare('SELECT key,value FROM space_source_corrections WHERE prefix=? AND provider=?').all(q.prefix,q.provider).map(row=>[String(row.key),JSON.parse(String(row.value)) as unknown]))};
+  // Profile corrections were removed: stored ones are no longer read into any model context.
+  return {revision:Number(db.prepare('SELECT revision FROM space_source_clock WHERE prefix=?').get(q.prefix)?.revision??0),corrections:{}};
  }
  const q=z.object({prefix:z.string().regex(/^personal:[^:]+:$/),space:id,sender:id,op_id:z.string().min(1).max(128),provider:z.string().max(256),consumer:z.string().max(256),input:spaceSourceInputSchema}).strict().parse(input);
  const actor=sha256(canonicalJson([q.prefix,q.space,q.sender])),digest=sha256(canonicalJson(q.input));
@@ -30,8 +32,8 @@ export function spaceSourceOperation(db:LedgerDatabase,operation:string,input:un
  if(Number(db.prepare('SELECT count(*) n FROM space_source_receipts WHERE scope=?').get(actor)!.n)>=10000)throw Error('STORE_INVALID_OPERATION');
  const value=q.input;let result:Record<string,unknown>;
  if(value.kind==='correction'){
-  const correction={value:value.value,event_id:q.op_id,sender:q.sender,...(value.provider?{provider:value.provider}:{})};
-  db.prepare('INSERT INTO space_source_corrections VALUES(?,?,?,?) ON CONFLICT(prefix,provider,key) DO UPDATE SET value=excluded.value').run(q.prefix,value.provider??'',value.key,canonicalJson(correction));result={corrected:value.key};
+  // An older client may still send a profile correction; it is acknowledged and ignored, never stored or applied.
+  result={ignored:'correction'};
  }else{
   const key=sha256(canonicalJson([actor,value.source_id]));
   const row=db.prepare('SELECT value FROM space_source_inputs WHERE scope=?').get(key);

@@ -25,9 +25,6 @@ test('timeline mutations are versioned and planning starts a referenced conversa
 test('news conversion draft survives conflict and retains article content hash',async()=>{
  const p=await mount('feeds',{life,news:{enabled:true,items:[{id:'a1',title:'Article',content_hash:'hash1',source_id:'s',summary:'Summary'}],saved:[],interests:[],sources:[]}},async()=>{throw Error('version_conflict')});await p.click('转为个人事项');await p.input('个人事项标题','My idea');await p.click('保存个人事项');assert.equal((p.host.querySelector('[aria-label="个人事项标题"]') as HTMLInputElement).value,'My idea');assert.equal(p.calls[0][1].content_hash,'hash1');await p.close()
 })
-test('profile and soul edits retain original versions when snapshot changes',async()=>{
- const p=await mount('profile',{life,soul:{available:true,role:'Helpful',version:3,assistant_name:'Nova'},news:{enabled:false,interests:[],profile_version:1}},async()=>{throw Error('stale')});await p.click('编辑介绍');await p.input('关于我','Revised bio');await p.click('保存介绍');assert.equal((p.host.querySelector('[aria-label="关于我"]') as HTMLTextAreaElement).value,'Revised bio');assert.equal(p.calls[0][1].expected_version,2);await p.close()
-})
 test('pending idea mutations stay single flight and unlock after rejection',async()=>{
  let reject:any;const wait=new Promise((_,r)=>{reject=r});const p=await mount('ideas',{life},async()=>wait);await p.click('编辑');await p.click('保存修改');const save=[...p.host.querySelectorAll('button')].find(b=>b.textContent==='保存修改')!;assert.equal(save.disabled,true);await act(async()=>save.click());assert.equal(p.calls.length,1);await act(async()=>reject(Error('version_conflict')));assert.equal(save.disabled,false);await p.close()
 })
@@ -102,15 +99,17 @@ test('saved full profile remains readable without a current recipe draft and nev
   assert.equal(saved.textContent!.includes('只读'),false)
   assert.equal(saved.textContent!.includes('资料'),false)
   assert.equal(saved.querySelector('input,textarea,select'),null)
-  await p.click('补充介绍');assert.equal((p.host.querySelector('[aria-label="关于我"]') as HTMLTextAreaElement).value,'')
+  assert.equal([...p.host.querySelectorAll("button")].some(b=>["补充介绍","编辑介绍","介绍一下自己"].includes(b.textContent??"")),false,"no hand-written introduction editor")
   assert.equal(p.calls.length,0)
  }finally{await p.close()}
 })
-test('current and manually cleared profiles do not fall back to archived prose',async()=>{
+test('a legacy hand-written introduction never hides the generated portrait and is shown only before one exists',async()=>{
  for(const profile of [{version:0,about:''},{version:2,about:''},{version:3,about:'Manual biography'}]){
-  const p=await mount('profile',{life:{...life,profile},profile_preparation:{status:'ready',draft:profile.version===0?{about:{text:'Current portrait',refs:[]},work:[],interests:[]}:null,last_success:savedPortrait}})
-  try{assert.equal(p.host.querySelector('.profile-about')?.textContent??'',profile.version===0?'Current portrait':profile.about);assert.equal(p.host.textContent!.includes(savedPortrait.draft.about.text),false)}finally{await p.close()}
+  const p=await mount('profile',{life:{...life,profile},profile_preparation:{status:'ready',draft:{about:{text:'Current portrait',refs:[]},work:[],interests:[]},last_success:savedPortrait}})
+  try{assert.equal(p.host.querySelector('.profile-about')?.textContent??'','Current portrait');assert.equal(p.host.querySelector('textarea'),null)}finally{await p.close()}
  }
+ const p=await mount('profile',{life:{...life,profile:{version:3,about:'Manual biography'}},profile_preparation:{status:'idle',draft:null,last_success:null}})
+ try{assert.equal(p.host.querySelector('.profile-about')?.textContent??'','Manual biography')}finally{await p.close()}
 })
 test('manual daily suggestions refresh forces another run for unchanged inputs on ideas and goals',async()=>{
  for(const page of ['ideas','goals']){

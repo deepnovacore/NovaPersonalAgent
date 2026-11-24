@@ -16,8 +16,10 @@ import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import type {ScheduleRun} from './scheduled-tasks.js'
 import type {TaskRecord} from './tasks.js'
 import type {TaskDecision} from './task-loop.js'
-import type {ProfileInput,ProfileDraft,ProfileObservation,ProfileContinuity} from './profile-warmup.js'
+import type {ProfileInput,ProfileDraft,ProfileObservation,ProfileCandidates} from './profile-warmup.js'
 import type {ProfileHistoryItem} from '../memory-substrate/source-processing.js'
+import {appendProfileEntries,visibleProfile} from './profile-entries.js'
+import {PROFILE_STATEMENT_LOCATOR} from '../memory-substrate/profile-statement.js'
 
 const batchResult=z.object({batch:z.custom<ProcessingBatch>(),valid:z.boolean(),observed:z.boolean().optional(),published:z.boolean().optional()})
 const originalSchema=z.object({items:z.array(processingRefSchema.and(z.object({source_key:z.string(),text:z.string(),version:z.string(),source_kind:z.string(),observed_at:z.string(),locator:z.string(),source_metadata:z.record(z.string(),z.unknown()).nullable()})))})
@@ -42,7 +44,8 @@ export class SourceProcessingAgent{
   const revision=++this.#revision
   try{const snapshot=await this.operation({action:'products',presentation:true,...(typeof account==='string'?{account_scope:account}: {})}) as UnderstandingSnapshot&{history?:ProfileHistoryItem[];refresh_pending?:boolean};const current=this.#account();if(revision!==this.#revision||current!==account)return
    const {history,refresh_pending,...products}=snapshot
-   this.#products=products;this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false
+   // Between compactions the stored profile may exceed the caps; presentation shows the newest entries of each kind.
+   this.#products={...products,draft:products.draft?visibleProfile(products.draft):products.draft,...(products.last_success?{last_success:{...products.last_success,draft:visibleProfile(products.last_success.draft)}}:{})};this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false
    if(products.news_cleanup_pending)try{await this.host.news.clearSeededInterests();await this.operation({action:'confirm_cleanup'});this.#products.news_cleanup_pending=false}catch{/* Durable marker survives a failed write; retry on the next wake. */}}
   catch{const current=this.#account();if(revision!==this.#revision)return;const sameAccount=(typeof current==='string'?current:undefined)===this.#presentationAccount,retained=sameAccount?this.#products.last_success:null;this.#products={...emptyUnderstanding(),last_success:retained??null};this.#history=sameAccount?this.#history:[];this.#refreshPending=false;this.#error=true}
  }
@@ -119,7 +122,7 @@ export class SourceProcessingAgent{
    if(active.task_id){const task=this.host.tasks.get(active.task_id);if(!['completed','cancelled'].includes(task.phase)||task.pending_delivery||this.host.tasks.hasUnresolvedExecution(task.id))return}
    if(status.reconciliation_required||active.task_id)await this.operation({action:'retire',batch_id:active.id,task_id:active.task_id,run_id:active.run_id,reason:active.task_id?'task_terminal':'no_task_dispatched'})
   }
-  const batch=await this.operation({action:'claim'}) as ProcessingBatch|null
+  const batch=await this.operation({action:'claim',local_day:new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})}) as ProcessingBatch|null
   if(batch)await this.host.schedules.claimSourceProcessing(schedule.id,batch.id,batch.provider)
  }
  async bind(run:ScheduleRun,task:TaskRecord){if(run.processing&&!['completed','cancelled'].includes(task.phase)){const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null;recipe:string};if(status.recipe!==run.processing.recipe){await this.host.tasks.recoveryWait(task.id,'processing_recipe_changed');return}if(status.active_batch?.task_id===task.id)return;await this.operation({action:'bind',batch_id:run.processing.batch_id,task_id:task.id,run_id:run.run_id})}}
@@ -160,7 +163,7 @@ export class SourceProcessingAgent{
    const processingRefs=batch?.items??args.refs
    const original=originalSchema.parse(await this.operation({action:'evidence',refs:processingRefs,...owner}))
    const previous=await this.operation({action:'profile',batch_id:owner.batch_id}) as {revision:number;draft:ProfileDraft|null}
-   const inputs=(items:z.infer<typeof originalSchema>['items']):ProfileInput[]=>items.map(item=>item.source_kind==='conversation'||item.source_kind==='user_correction'?{id:item.evidence_id,version:item.version,content:item.text,origin:item.source_kind==='user_correction'?'stated':'inferred',observed_at:item.observed_at,source:{project:'Conversation',document:item.locator}}:item.source_kind==='file'?{id:item.evidence_id,version:item.version,content:item.text,origin:'inferred',source:{project:'资料',document:item.locator}}:profileSourceInput({id:item.evidence_id,hash:item.version,raw_text:item.text,observed_at:item.observed_at,source_kind:item.source_kind as 'im'|'mail',source_id:item.locator,source_metadata:item.source_metadata as EvidenceRecord['source_metadata']},4000))
+   const inputs=(items:z.infer<typeof originalSchema>['items']):ProfileInput[]=>items.map(item=>item.source_kind==='conversation'||item.source_kind==='user_correction'?{id:item.evidence_id,version:item.version,content:item.text,origin:item.source_kind==='user_correction'||item.locator.startsWith(PROFILE_STATEMENT_LOCATOR)?'stated':'inferred',observed_at:item.observed_at,source:{project:'Conversation',document:item.locator}}:item.source_kind==='file'?{id:item.evidence_id,version:item.version,content:item.text,origin:'inferred',source:{project:'资料',document:item.locator}}:profileSourceInput({id:item.evidence_id,hash:item.version,raw_text:item.text,observed_at:item.observed_at,source_kind:item.source_kind as 'im'|'mail',source_id:item.locator,source_metadata:item.source_metadata as EvidenceRecord['source_metadata']},4000))
    const entries=inputs(original.items)
    const signal=AbortSignal.any([this.host.scheduledAuthority.signal(grant),AbortSignal.timeout(600000)]),authorize=async()=>{this.host.scheduledAuthority.assert(grant,grant.fence);if(!await this.validate(grant))throw Error('processing_context_unavailable')}
    const projects=await this.projects(processingRefs),projectStamp=canonicalJson(projects),todoContext=await memory?.sourceProcessingTodoContext?.()
@@ -173,37 +176,49 @@ export class SourceProcessingAgent{
    const previousProducts=await this.operation({action:'products',include_dismissed:true}) as UnderstandingSnapshot
    const products=!batch?.profile_only&&memory?.sourceProcessingProducts?await memory.sourceProcessingProducts(entries,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:this.host.snapshot().settings.timezone??'UTC',todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall):undefined
    let profileEntries=entries,observations:ProfileObservation[]|undefined,profileContextKey:string|undefined,profileRefs=processingRefs,deferProfile=false,unchangedProfile=false
+   // Append between compactions: the observe call proposes new entries and the host appends them. A compaction runs on the
+   // first generation, a rebuild, a manual refresh, an oversized kind, or once per new local day after appends.
+   let candidates:ProfileCandidates|undefined,compaction:string|null=null,stats:Record<string,number>={}
+   const localDay=new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})
    if(memory?.sourceProcessingObserve){
     if(!batch?.profile_only){
-    const observed=await memory.sourceProcessingObserve(entries,signal,authorizeWithProjects,modelCall)
-    const indexed:ProcessingObservation[]=observed.map(item=>({...item,refs:[...new Map(item.refs.flatMap(ref=>processingRefs.filter(original=>original.evidence_id===ref.entry_id)).map(ref=>[canonicalJson(ref),ref])).values()]}))
+    const observed=await memory.sourceProcessingObserve(entries,signal,authorizeWithProjects,modelCall,previous.draft)
+    const indexed:ProcessingObservation[]=observed.observations.map(item=>({...item,refs:[...new Map(item.refs.flatMap(ref=>processingRefs.filter(original=>original.evidence_id===ref.entry_id)).map(ref=>[canonicalJson(ref),ref])).values()]}))
+    candidates=observed.candidates;stats={...observed.stats}
     await authorizeWithProjects()
     await this.operation({action:'observe',...owner,refs:processingRefs,observations:indexed})
     }
-    const context=await this.operation({action:'profile_context',...owner}) as z.infer<typeof originalSchema>&{observations:ProcessingObservation[];refs:typeof processingRefs;key:string;ready:boolean;unchanged:boolean}
-    const grouped=new Map<string,ProfileInput>();for(const entry of inputs(context.items)){const existing=grouped.get(entry.id);grouped.set(entry.id,existing?{...existing,content:existing.content+'\n\n'+entry.content}:entry)}
-    profileEntries=[...grouped.values()];profileRefs=[...new Map([...processingRefs,...context.refs].map(ref=>[canonicalJson(ref),ref])).values()];profileContextKey=context.key;deferProfile=!context.ready;unchangedProfile=context.unchanged
-    // Rehydrate current original slices; cached observations are never used as factual text.
-    observations=context.observations.map(item=>({...item,refs:item.refs.map(ref=>({entry_id:ref.evidence_id,version:context.items.find(original=>original.evidence_id===ref.evidence_id)!.version}))}))
+    const context=await this.operation({action:'profile_context',...owner,local_day:localDay}) as z.infer<typeof originalSchema>&{observations:ProcessingObservation[];refs:typeof processingRefs;key:string;ready:boolean;unchanged:boolean;compaction:string|null}
+    compaction=context.compaction??null
+    if(compaction){
+     const grouped=new Map<string,ProfileInput>();for(const entry of inputs(context.items)){const existing=grouped.get(entry.id);grouped.set(entry.id,existing?{...existing,content:existing.content+'\n\n'+entry.content}:entry)}
+     // A daily, oversized or manual compaction must rewrite even when the observation selection is unchanged.
+     profileEntries=[...grouped.values()];profileRefs=[...new Map([...processingRefs,...context.refs].map(ref=>[canonicalJson(ref),ref])).values()];profileContextKey=context.key;deferProfile=!context.ready;unchangedProfile=context.unchanged&&!['daily','oversize','manual'].includes(compaction)
+     // Rehydrate current original slices; cached observations are never used as factual text.
+     observations=context.observations.map(item=>({...item,refs:item.refs.map(ref=>({entry_id:ref.evidence_id,version:context.items.find(original=>original.evidence_id===ref.evidence_id)!.version}))}))
+    }
    }
-   // Read-only continuity: the current card's prose (already pruned to live evidence) shapes voice only, never facts.
-   // Archived prose is a fallback only when every cited source is still available, so a deleted version cannot be resurrected.
-   // Continuity stays off unless the previous prose looks healthy (several paragraphs and interests), so a thin paraphrase-style version cannot lock itself in.
-   const healthy=(prior:ProfileDraft)=>prior.interests.length>0&&(prior.about?.text.split(/\n{2,}/u).filter(part=>part.trim()).length??0)>=2
-   const continuityOf=(prior:ProfileDraft|null,generatedAt:string|null):ProfileContinuity|undefined=>prior&&healthy(prior)?{generated_at:generatedAt,about:prior.about?.text??null,work:prior.work.map(item=>({title:item.title,text:item.text})),interests:prior.interests.map(item=>item.text)}:undefined
-   let continuity=continuityOf(previous.draft,previousProducts.generated_at)
-   if(!continuity&&!deferProfile&&!unchangedProfile)try{
-    const account=this.#account(),history=await this.operation({action:'profile.history',limit:3,...(typeof account==='string'?{account_scope:account}: {})}) as {items:ProfileHistoryItem[]}
-    const archived=history.items.find(item=>item.unavailable_sources===0)
-    continuity=archived?continuityOf(archived.draft,archived.generated_at):undefined
-   }catch{/* An unreadable archive only removes continuity; generation continues from current evidence. */}
-   // Reuse still commits product/revision updates; publish deduplicates archived prose by draft hash.
-   const draft=deferProfile||unchangedProfile?(previous.draft??{about:null,work:[],interests:[]}):await generate(profileEntries,signal,authorizeWithProjects,modelCall,observations,continuity)
+   // A deferred compaction still keeps this batch's candidates: they are appended now and compacted later.
+   if(compaction&&deferProfile&&!batch?.profile_only){compaction=null;profileContextKey=undefined;deferProfile=false;profileRefs=processingRefs}
+   const append=!!memory?.sourceProcessingObserve&&!compaction
+   const empty:ProfileDraft={about:null,work:[],interests:[]}
+   const candidateDraft:ProfileDraft={...empty,work:candidates?.work??[],interests:candidates?.interests??[],...(candidates?.keywords.length?{keywords:candidates.keywords}:{})}
+   let draft:ProfileDraft
+   if(append)draft=candidateDraft
+   else if(deferProfile||unchangedProfile&&!candidates)draft=previous.draft??empty
+   else{
+    // This batch's candidates join the stored entries first, so the compaction sees them; an empty result keeps that merged
+    // profile (the host never replaces an existing profile with nothing).
+    const base=candidates?appendProfileEntries(previous.draft??empty,candidateDraft,new Date().toISOString()).draft:previous.draft
+    const {stats:compacted,...result}=await generate(profileEntries,signal,authorizeWithProjects,modelCall,observations,base)
+    const generated=result as ProfileDraft
+    draft=!generated.about&&!generated.work.length&&!generated.interests.length&&!generated.keywords?.length&&base?base:generated;stats={...stats,...compacted}
+   }
 
    await authorizeWithProjects()
    this.host.scheduledAuthority.assert(grant,grant.fence)
    if(!await this.validate(grant))throw Error('processing_context_unavailable')
-   const result=await this.operation({action:'publish',...owner,expected_revision:previous.revision,draft,refs:profileRefs,product_refs:processingRefs,...(profileContextKey?{profile_context_key:profileContextKey,...(deferProfile?{defer_profile:true}:{})}:{}),...(products?{products}:{})});await this.reload();this.host.understandingProductsChanged();return result
+   const result=await this.operation({action:'publish',...owner,expected_revision:previous.revision,draft,refs:profileRefs,product_refs:processingRefs,local_day:localDay,...(append?{profile_mode:'append' as const}:{}),...(Object.keys(stats).length?{profile_stats:stats}:{}),...(profileContextKey?{profile_context_key:profileContextKey,...(deferProfile?{defer_profile:true}:{})}:{}),...(products?{products}:{})});await this.reload();this.host.understandingProductsChanged();return result
    })
   }
   const current=batchResult.parse(await this.operation({action:'batch',batch_id:owner.batch_id}))

@@ -36,7 +36,9 @@ void main() {
           home: Scaffold(
             body: MyOverview(
               life: life,
-              draft: const {'about': 'Stale draft'},
+              // No generated profile yet: the introduction typed before
+              // manual editing was removed is still shown.
+              draft: const {},
               language: 'en',
               onOpen: (id) => opened = id,
             ),
@@ -44,7 +46,7 @@ void main() {
         ),
       );
       expect(find.text('I build useful tools.'), findsOneWidget);
-      expect(find.text('Stale draft'), findsNothing);
+      expect(find.text('Written by you'), findsOneWidget);
       expect(find.text('Done goal'), findsNothing);
       await tester.tap(find.text('Ship a useful prototype'));
       expect(opened, 4);
@@ -77,18 +79,83 @@ void main() {
             life: const {
               'profile': {'about': '', 'version': 2},
             },
-            draft: const {'about': 'Stale draft'},
+            draft: const {'about': 'Generated intro'},
             generatedProfile: const Text('Generated profile'),
             onOpen: (_) {},
           ),
         ),
       ),
     );
-    expect(find.text('Stale draft'), findsNothing);
+    // A profile once edited by hand (version > 0) no longer hides what Nova
+    // wrote: there is no editor left to lift that state.
+    expect(find.text('Generated intro'), findsOneWidget);
     expect(find.text('Generated profile'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.drag(find.byType(ListView), const Offset(0, -800));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a generated profile replaces the typed introduction', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MyOverview(
+            life: const {
+              'profile': {'about': 'Typed long ago', 'version': 3},
+            },
+            draft: const {
+              'about': '',
+              'keywords': [
+                {'id': 'k1', 'text': 'Planning'},
+              ],
+            },
+            generatedProfile: const Text('Generated profile'),
+            language: 'en',
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Typed long ago'), findsNothing);
+    expect(find.text('Generated profile'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a paired phone tells a typed introduction from a generated one',
+    (tester) async {
+      Future<void> pump(Map<String, dynamic> draft) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MyOverview(
+              key: UniqueKey(),
+              life: const {
+                'profile': {'about': 'Old role', 'version': 1},
+              },
+              draft: draft,
+              language: 'en',
+              onOpen: (_) {},
+            ),
+          ),
+        ),
+      );
+      // Before a profile exists the Host projects the typed text itself.
+      await pump(const {'about': 'Old role', 'source': 'empty'});
+      expect(find.text('Old role'), findsOneWidget);
+      expect(find.text('Written by you'), findsOneWidget);
+      // A generated profile without an introduction replaces it all the same.
+      await pump(const {
+        'about': '',
+        'source': 'current',
+        'keywords': [
+          {'id': 'k1', 'text': 'Planning'},
+        ],
+      });
+      expect(find.text('Old role'), findsNothing);
+      expect(find.text('Planning'), findsOneWidget);
+      expect(find.text('Drafted by Nova'), findsOneWidget);
+    },
+  );
 }

@@ -117,6 +117,35 @@ void main() {
     }
   });
 
+  test('companion fields pass through and degrade instead of rejecting', () {
+    final data =
+        jsonDecode(jsonEncode(richSnapshot(sources.version)))
+            as Map<String, dynamic>;
+    final row = data['timeline'][0] as Map;
+    row['question'] = {
+      'text': 'Which option fits?',
+      'options': [
+        {'label': 'First'},
+        {'label': 'Second'},
+      ],
+    };
+    row['closing'] = 'All wrapped up.';
+    final valid = sources.validateSnapshot(data)['timeline'][0] as Map;
+    expect(valid['question']['options'], hasLength(2));
+    expect(valid['closing'], 'All wrapped up.');
+    row['question'] = {
+      'text': 'Only one option',
+      'options': [
+        {'label': 'First'},
+      ],
+    };
+    row['closing'] = 'x' * 61;
+    final degraded = sources.validateSnapshot(data)['timeline'][0] as Map;
+    expect(degraded.containsKey('question'), isFalse);
+    expect(degraded.containsKey('closing'), isFalse);
+    expect(degraded['kind'], 'progress');
+  });
+
   test(
     'rich snapshot rejects unknown fields, invalid types, dates and citations',
     () {

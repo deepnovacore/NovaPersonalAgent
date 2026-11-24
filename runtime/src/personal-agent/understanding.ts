@@ -16,7 +16,7 @@ export class PersonalUnderstanding{
   if(row.candidate.kind==='profile')throw Error('candidate_kind_mismatch')
   return {input:{op:'create',kind:row.candidate.kind,title:text.slice(0,200),note:text.length>200?text:''}}
  }
- snapshot(){const source=this.options.source();return {available:!!this.options.pipeline,status:this.#status,error:this.#error,items:this.#rows.filter(r=>r.status==='proposed'&&r.decision.capture!=='none'&&!this.#accepted.has(r.candidate.id)&&!this.#dismissed.has(r.candidate.id)&&!!source&&this.#current(r.source)).map(r=>({id:r.candidate.id,kind:r.candidate.kind,text:r.candidate.text,quote:r.candidate.span.quote,source_id:r.source.id,importance:r.decision.importance}))}}
+ snapshot(){const source=this.options.source();return {available:!!this.options.pipeline,status:this.#status,error:this.#error,items:this.#rows.filter(r=>r.status==='proposed'&&r.decision.capture!=='none'&&r.candidate.kind!=='profile'&&!this.#accepted.has(r.candidate.id)&&!this.#dismissed.has(r.candidate.id)&&!!source&&this.#current(r.source)).map(r=>({id:r.candidate.id,kind:r.candidate.kind,text:r.candidate.text,quote:r.candidate.span.quote,source_id:r.source.id,importance:r.decision.importance}))}}
  /** Called after durable host commits. Selection/replay invalidates but never starts extraction. */
  observe(newMessage=false){const source=this.options.source(),key=JSON.stringify(source);if(key!==this.#key){this.#abort.abort();this.#abort=new AbortController();this.#key=key;this.#rows=[];this.#run=undefined;this.#status='idle';this.#error=null}if(newMessage&&source&&this.options.pipeline&&!this.#seen.has(key))this.start(true)}
  start(automatic=false){if(!this.options.pipeline)throw Error('understanding_unavailable');this.observe();if(this.#run)return
@@ -40,8 +40,9 @@ export class PersonalUnderstanding{
   if(this.#accepted.has(p.id))return
   const text=p.text??row.candidate.text,kind=row.candidate.kind
   const signal=this.#abort.signal,guard=()=>{signal.throwIfAborted();const current=this.options.source();if(!current)throw Error('candidate_stale_source');assertAcceptable(row,current)}
-  if(kind==='profile'){const profile=this.options.life.snapshot().profile;if(p.expected_profile_version!==profile.version)throw Error('version_conflict');await this.options.life.mutate({op:'profile',expected_version:profile.version,about:[profile.about,text].filter(Boolean).join('\n')},'candidate:'+p.id,guard,{type:'accepted_candidate',row})}
-  else {const resolved=await this.#resolve(row,signal,guard);guard();if(resolved.input!==null){const input=resolved.input as Record<string,unknown>;if(p.text&&input.op==='update'&&text!==row.candidate.text)throw Error('candidate_update_text_edit_unsupported');await this.options.life.mutate(input.op==='create'?{...input,title:text.slice(0,200),note:text.length>200?text:''}:input,'candidate:'+p.id,guard,{type:'accepted_candidate',row,...(resolved.resolution?{resolution:resolved.resolution}:{})})}}
+  // The profile is written only by source processing; a self-introduction candidate is no longer offered or accepted.
+  if(kind==='profile')throw Error('candidate_kind_unsupported')
+  {const resolved=await this.#resolve(row,signal,guard);guard();if(resolved.input!==null){const input=resolved.input as Record<string,unknown>;if(p.text&&input.op==='update'&&text!==row.candidate.text)throw Error('candidate_update_text_edit_unsupported');await this.options.life.mutate(input.op==='create'?{...input,title:text.slice(0,200),note:text.length>200?text:''}:input,'candidate:'+p.id,guard,{type:'accepted_candidate',row,...(resolved.resolution?{resolution:resolved.resolution}:{})})}}
   this.#accepted.add(p.id);this.options.changed()
  }
  async close(){this.#abort.abort();await this.#run}

@@ -202,9 +202,8 @@ class ProfileEvidence {
   ) => [
     for (final fact in facts)
       {
-        'text': fact['text'],
+        ...fact,
         'refs': [for (final ref in fact['refs'] as List) _ids[ref]!],
-        'relevance': fact['relevance'],
       },
   ];
   Set<String> restoreCheckpointIds(Set<String> ids) => {
@@ -218,11 +217,17 @@ class ProfileEvidence {
     return [
       for (final fact in facts)
         {
-          'text': fact['text'],
+          ...fact,
           'refs': [for (final ref in fact['refs'] as List) refs[ref]!],
-          'relevance': fact['relevance'],
         },
     ];
+  }
+
+  /// Durable ids that are still readable, as this run's local ids; the rest
+  /// are left out.
+  List<String> localRefs(Iterable<Object?> durable) {
+    final local = {for (final entry in _ids.entries) entry.value: entry.key};
+    return [for (final ref in durable) ?local[ref]];
   }
 
   DateTime? _expiresAt;
@@ -268,6 +273,16 @@ class ProfileEvidence {
           throw StateError('invalid_projection');
         }
         citations.addAll(temporal['dates'] as List);
+      }
+      // Profile items cite their own subset of the entry's references.
+      for (final item in entry['items'] is List ? entry['items'] as List : []) {
+        if (item is! Map || item['refs'] == null) continue;
+        if (item['refs'] is! List) throw StateError('invalid_projection');
+        item['refs'] = (item['refs'] as List).map((ref) {
+          final id = _ids[ref];
+          if (id == null) throw StateError('ungrounded_projection');
+          return id;
+        }).toList();
       }
       for (final citation in citations) {
         if (citation is! Map ||

@@ -6,6 +6,7 @@ import {canonicalJson} from '../text/canonical-json.js'
 import {sha256} from './source-state.js'
 import {effectiveEvidence,processingStamp,type EvidenceRecord} from './store.js'
 import {type ProfileDraft,profileDraftSchema,PROFILE_GENERATION_VERSION} from '../personal-agent/profile-warmup.js'
+import {appendProfileEntries,assignProfileIds,profileCompactionDue} from '../personal-agent/profile-entries.js'
 /** Keywords are optional: an empty list is stored as an absent key so older drafts and their hashes stay unchanged. */
 const keywordsField=<T>(items:readonly T[])=>items.length?{keywords:[...items]}:{}
 
@@ -24,7 +25,13 @@ export function profileLaneOrder<T>(lane:readonly T[]):T[]{
  return [...lane.slice(split).reverse(),...sampled]
 }
 
-const profileCacheSchema=z.object({about_parts:z.array(profileDraftSchema.shape.about.unwrap()).optional(),draft:profileDraftSchema,refs:z.array(processingRefSchema),products:understandingProductsSchema.optional(),generated_at:z.string().optional()}).extend({generation_version:z.string().optional(),fact_scopes:z.record(z.string(),z.array(processingRefSchema)).optional(),publication_key:z.string().optional(),synthesis_key:z.string().optional(),profile_pending:z.boolean().optional()})
+const profileStatsSchema=z.record(z.string(),z.number().int().nonnegative())
+const profileCacheSchema=z.object({about_parts:z.array(profileDraftSchema.shape.about.unwrap()).optional(),draft:profileDraftSchema,refs:z.array(processingRefSchema),products:understandingProductsSchema.optional(),generated_at:z.string().optional()}).extend({generation_version:z.string().optional(),fact_scopes:z.record(z.string(),z.array(processingRefSchema)).optional(),publication_key:z.string().optional(),synthesis_key:z.string().optional(),profile_pending:z.boolean().optional(),
+ /** The local day of the last compaction and how many entries were appended since; together they schedule the daily compaction. */
+ compacted_day:z.string().optional(),appended_since:z.number().int().nonnegative().optional(),
+ /** Counts from the last profile step (append or compaction), for diagnostics. */
+ profile_stats:profileStatsSchema.optional()})
+const localDaySchema=z.string().regex(/^\d{4}-\d{2}-\d{2}$/u)
 const storedIdentitySchema=z.object({id:z.string(),kind:z.string(),title:z.string(),project_id:z.string().nullable(),source_key:z.string()})
 export const processingTopicSchema=z.object({title:z.string().trim().min(1).max(120),summary:z.string().trim().min(1).max(1500),refs:z.array(processingRefSchema).min(1).max(8)}).strict()
 const batchSchema=z.object({profile_only:z.boolean().optional(),priority:z.boolean().optional(),correction_version:z.string().optional(),id,prefix:id,provider:id,items:z.array(processingRefSchema).min(1).max(8),end:cursorSchema,status:z.enum(['claimed','bound','completed','failed','invalidated']),task_id:id.nullable(),run_id:id.nullable(),created_at:z.string(),result_hash:id.nullable()}).strict()
@@ -34,7 +41,7 @@ export const SOURCE_PROCESSING_VERSION='source-processing-v5'
 const base=z.object({prefix:z.string().regex(/^personal:[^:]+:$/u),provider:id,recipe:id.default(SOURCE_PROCESSING_VERSION),participants:z.boolean().default(false),correction_provider:z.string().max(256).default('')})
 const owner={batch_id:id,task_id:id,run_id:id}
 export const processingRequestSchema=z.discriminatedUnion('action',[
- z.object({action:z.literal('claim')}).strict(),
+ z.object({action:z.literal('claim'),local_day:localDaySchema.optional()}).strict(),
  z.object({action:z.literal('status')}).strict(),
  z.object({action:z.literal('batch'),batch_id:id}).strict(),
  z.object({action:z.literal('bind'),...owner}).strict(),
@@ -48,7 +55,7 @@ export const processingRequestSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('profile'),batch_id:id.optional()}).strict(),
  z.object({action:z.literal('profile.history'),account_scope:id.optional(),limit:z.number().int().min(1).max(20).default(10)}).strict(),
  z.object({action:z.literal('observe'),...owner,refs:z.array(processingRefSchema).min(1).max(8),observations:z.array(processingObservationSchema).max(24)}).strict(),
- z.object({action:z.literal('profile_context'),...owner}).strict(),
+ z.object({action:z.literal('profile_context'),...owner,local_day:localDaySchema.optional()}).strict(),
  z.object({action:z.literal('identities'),...owner,refs:z.array(processingRefSchema).min(1).max(8)}).strict(),
  z.object({action:z.literal('products'),include_dismissed:z.boolean().optional(),presentation:z.boolean().optional(),account_scope:id.optional()}).strict(),
  z.object({action:z.literal('confirm_cleanup')}).strict(),
@@ -56,7 +63,11 @@ export const processingRequestSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('correct_project'),id,value:projectCorrectionSchema}).strict(),
  z.object({action:z.literal('refresh')}).strict(),
  z.object({action:z.literal('project_state'),ids:z.array(id).min(1).max(512),fingerprint:id}).strict(),
- z.object({action:z.literal('publish'),...owner,expected_revision:z.number().int().nonnegative(),draft:profileDraftSchema,refs:z.array(processingRefSchema).max(128),profile_context_key:id.optional(),defer_profile:z.boolean().optional(),product_refs:z.array(processingRefSchema).max(8).optional(),products:understandingProductsSchema.optional()}).strict(),
+ /**
+  * `profile_mode:'append'` adds the draft's entries after the stored ones and never rewrites an existing entry; with
+  * `profile_context_key` the draft is a compaction that replaces the stored profile (an empty one never does).
+  */
+ z.object({action:z.literal('publish'),...owner,expected_revision:z.number().int().nonnegative(),draft:profileDraftSchema,refs:z.array(processingRefSchema).max(128),profile_context_key:id.optional(),defer_profile:z.boolean().optional(),profile_mode:z.literal('append').optional(),local_day:localDaySchema.optional(),profile_stats:profileStatsSchema.optional(),product_refs:z.array(processingRefSchema).max(8).optional(),products:understandingProductsSchema.optional()}).strict(),
 ])
 export type ProcessingRequest=z.input<typeof processingRequestSchema>
 
@@ -152,7 +163,7 @@ function archivePublication(db:LedgerDatabase,prefix:string,provider:string,payl
  if(db.prepare('SELECT 1 FROM processing_publications WHERE prefix=? AND provider=? AND publication_key=?').get(prefix,provider,key))return
  // Initialization also imports the cache; it must not undo publish's prose deduplication.
  const latest=db.prepare('SELECT payload_json FROM processing_publications WHERE prefix=? AND provider=? ORDER BY rowid DESC LIMIT 1').get(prefix,provider)
- if(latest&&sha256(canonicalJson((JSON.parse(String(latest.payload_json)) as {draft:unknown}).draft))===sha256(canonicalJson(content.draft)))return
+ if(latest&&publicationShape((JSON.parse(String(latest.payload_json)) as {draft:unknown}).draft)===publicationShape(content.draft))return
  const refs=[...(content.draft.about?.refs??[]),...content.draft.work.flatMap(f=>f.refs),...content.draft.interests.flatMap(f=>f.refs),...(content.draft.keywords??[]).flatMap(f=>f.refs),...(content.products?.projects.flatMap(f=>f.refs)??[]),...(content.products?.suggestions.flatMap(f=>f.refs)??[])],accounts=new Set<string>(),sources=[]
  for(const ref of [...new Map(refs.map(ref=>[ref.entry_id,ref])).values()]){
   if(!ref.entry_id.startsWith(prefix))return
@@ -191,6 +202,12 @@ function profileHistory(db:LedgerDatabase,prefix:string,consumer:string,accountS
  return visiblePublications(publicationRows(db,prefix,'recent'),accountScope).slice(0,limit).map(row=>hydratePublication(db,consumer,row.saved))
 }
 
+/** The display content of a draft, without persistent ids or first-seen times, read through the current schema. */
+function publicationShape(draft:unknown):string{
+ const parsed=profileDraftSchema.safeParse(draft);if(!parsed.success)return sha256(canonicalJson(draft))
+ const strip=<T extends {id?:string|undefined;added_at?:string|undefined}>(items:readonly T[])=>items.map(({id:_,added_at:__,...item})=>item)
+ return sha256(canonicalJson({about:parsed.data.about,work:strip(parsed.data.work),interests:strip(parsed.data.interests),keywords:strip(parsed.data.keywords??[])}))
+}
 function joinAbout(parts:z.infer<typeof profileDraftSchema>['about'][]){
  const selected:NonNullable<z.infer<typeof profileDraftSchema>['about']>[]=[];let length=0
  for(const part of parts){if(!part||length+part.text.length+2>2600)continue;selected.push(part);length+=part.text.length+2}
@@ -231,9 +248,7 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
  const {prefix:ignoredPrefix,provider:ignoredProvider,recipe:ignoredRecipe,participants:ignoredParticipants,correction_provider:ignoredCorrectionProvider,...request}=fields
  void ignoredPrefix;void ignoredProvider;void ignoredRecipe;void ignoredParticipants;void ignoredCorrectionProvider
  const q=processingRequestSchema.parse(request)
- const correctionProvider=typeof fields.correction_provider==='string'?fields.correction_provider:''
- const explicitCorrections=correctionProvider?Object.fromEntries(db.prepare('SELECT key,value FROM space_source_corrections WHERE prefix=? AND provider=?').all(prefix,correctionProvider).map(row=>[String(row.key),JSON.parse(String(row.value)) as {value:string;event_id:string;sender:string;provider:string}])):{}
- const suppressCorrected=(draft:ProfileDraft):ProfileDraft=>{const {keywords,...rest}=draft;return {...rest,about:explicitCorrections.about?null:draft.about,work:explicitCorrections.work?[]:draft.work,interests:explicitCorrections.interests?[]:draft.interests,...keywordsField(explicitCorrections.interests?[]:keywords??[])}}
+ // Manual profile corrections were removed: `correction_provider` is still accepted from older callers and ignored.
  const decision=(kind:string,key:string,value:string)=>db.prepare('INSERT INTO processing_decisions VALUES(?,?,?,?) ON CONFLICT(prefix,kind,id) DO UPDATE SET value=excluded.value').run(prefix,kind,key,value)
  const priorRecipe=db.prepare("SELECT value FROM processing_decisions WHERE prefix=? AND kind='policy' AND id='active_recipe'").get(prefix)
  if(priorRecipe?priorRecipe.value!==provider:!!db.prepare('SELECT 1 FROM processing_profiles WHERE prefix=? AND provider<>? LIMIT 1').get(prefix,provider))decision('policy','cleanup','pending')
@@ -253,7 +268,7 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
 
  const saved=db.prepare('SELECT payload_json FROM processing_state WHERE prefix=? AND provider=?').get(prefix,provider)
  let state=saved?stateSchema.parse(JSON.parse(String(saved.payload_json))):{cursor:{seq:0,offset:0},completed_batches:0,processed_chars:0,last_success:null}
- const correctionVersion=()=>sha256(canonicalJson({projects:db.prepare("SELECT id,value FROM processing_decisions WHERE prefix=? AND kind='project' ORDER BY id").all(prefix),explicitCorrections}))
+ const correctionVersion=()=>sha256(canonicalJson({projects:db.prepare("SELECT id,value FROM processing_decisions WHERE prefix=? AND kind='project' ORDER BY id").all(prefix)}))
  const active=()=>{const row=db.prepare("SELECT payload_json FROM processing_batches WHERE prefix=? AND provider=? AND status IN ('claimed','bound')").get(prefix,provider);return row?batchSchema.parse(JSON.parse(String(row.payload_json))):null}
  if(q.action==='retire'){
   const row=db.prepare('SELECT payload_json FROM processing_batches WHERE id=? AND prefix=?').get(q.batch_id,prefix)
@@ -289,13 +304,23 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   // A generation-rule change is work even when the source event queue is empty.
   // Keep observation receipts; one authorized seed batch rehydrates the whole selection.
   const stored=db.prepare('SELECT payload_json FROM processing_profiles WHERE prefix=? AND provider=?').get(prefix,provider),cached=stored?profileCacheSchema.parse(JSON.parse(String(stored.payload_json))):null
-  if(cached?.synthesis_key&&cached.generation_version!==PROFILE_GENERATION_VERSION){
+  const seedProfile=()=>{
+   if(!cached)return null
    const items:ProcessingRef[]=[];let chars=0
    for(const ref of cached.refs){if(!readRefs(db,prefix,consumer,[ref],recipe,participants))continue;if(items.length>=8||chars+ref.end-ref.start>16000)break;items.push(ref);chars+=ref.end-ref.start}
-   if(items.length){const batch:ProcessingBatch={profile_only:true,correction_version:correctionVersion(),id:randomUUID(),prefix,provider,items,end:{...state.cursor},status:'claimed',task_id:null,run_id:null,created_at:new Date().toISOString(),result_hash:null};saveBatch(db,batch);return batch}
+   if(!items.length)return null
+   const batch:ProcessingBatch={profile_only:true,correction_version:correctionVersion(),id:randomUUID(),prefix,provider,items,end:{...state.cursor},status:'claimed',task_id:null,run_id:null,created_at:new Date().toISOString(),result_hash:null};saveBatch(db,batch);return batch
   }
+  if(cached?.synthesis_key&&cached.generation_version!==PROFILE_GENERATION_VERSION){const batch=seedProfile();if(batch)return batch}
   const events=db.prepare('SELECT seq,evidence_id FROM processing_events WHERE prefix=? AND seq>=? ORDER BY seq LIMIT 200').all(prefix,state.cursor.seq+Number(state.cursor.offset===0))
-  if(!events.length)return null
+  if(!events.length){
+   // A due daily, oversized or manual compaction is work of its own: without new source events it still gets a batch.
+   // A first or rebuild compaction waits for inputs (above, or the next source event) instead.
+   if(!cached||!q.local_day)return null
+   const hasProfile=!!cached.draft.about||cached.draft.work.length>0||cached.draft.interests.length>0
+   const due=profileCompactionDue({draft:hasProfile?cached.draft:null,generation_current:!!cached.synthesis_key&&cached.generation_version===PROFILE_GENERATION_VERSION,manual:!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='compact' AND id=? AND value='pending'").get(prefix,provider),compacted_day:cached.compacted_day,appended_since:cached.appended_since??0,local_day:q.local_day})
+   return due==='daily'||due==='oversize'||due==='manual'?seedProfile():null
+  }
   const end={...state.cursor},items:ProcessingRef[]=[],seen=new Set<string>();let chars=0
   for(const event of events){
    const seq=Number(event.seq),current=source(db,prefix,consumer,String(event.evidence_id),recipe,participants)
@@ -329,13 +354,14 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   return {ok:true}
  }
  if(q.action==='refresh'){
-  decision('refresh',provider,'pending')
+  // A manual refresh also asks the next profile step to compact.
+  decision('refresh',provider,'pending');decision('compact',provider,'pending')
   return {queued:true}
  }
  if(q.action==='profile.history')return {items:profileHistory(db,prefix,consumer,q.account_scope,q.limit)}
  if(q.action==='profile'||q.action==='products'){
   const saved=db.prepare('SELECT revision,payload_json FROM processing_profiles WHERE prefix=? AND provider=?').get(prefix,provider)
-  if(!saved&&q.action==='profile')return {revision:0,draft:null,...(Object.keys(explicitCorrections).length?{explicit_corrections:explicitCorrections}:{})}
+  if(!saved&&q.action==='profile')return {revision:0,draft:null}
   const content=profileCacheSchema.parse(saved?JSON.parse(String(saved.payload_json)):{draft:{about:null,work:[],interests:[]},refs:[]})
   const valid=(fact:{refs:{entry_id:string;version:unknown}[]})=>fact.refs.every(ref=>{
    const refs=content.refs.filter(item=>item.evidence_id===ref.entry_id)
@@ -348,8 +374,8 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   }
   if(q.action==='profile'&&q.batch_id)track(q.batch_id,content.refs.filter(ref=>readRefs(db,prefix,consumer,[ref],recipe,participants)!==null))
   const {keywords:cachedKeywords,...cachedDraft}=content.draft
-  const draft=suppressCorrected({...cachedDraft,about:content.about_parts?joinAbout(content.about_parts.filter(valid)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))})
-  const result={revision:Number(saved?.revision??0),draft:draft.about||draft.work.length||draft.interests.length?draft:null,...(Object.keys(explicitCorrections).length?{explicit_corrections:explicitCorrections}:{})}
+  const draft=assignProfileIds({...cachedDraft,about:content.about_parts?.length?joinAbout(content.about_parts.filter(valid)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))})
+  const result={revision:Number(saved?.revision??0),draft:draft.about||draft.work.length||draft.interests.length||draft.keywords?.length?draft:null}
   if(q.action==='profile')return result
   const decisions=db.prepare('SELECT kind,id,value FROM processing_decisions WHERE prefix=?').all(prefix)
   const corrections=Object.fromEntries(decisions.filter(row=>row.kind==='project').map(row=>[String(row.id),String(row.value)]))
@@ -362,7 +388,7 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   const originals=content.refs.flatMap(ref=>readRefs(db,prefix,consumer,[ref],recipe,participants)?.items??[])
   const profile_needs_update=!result.draft&&!!db.prepare("SELECT 1 FROM processing_profiles WHERE prefix=? AND provider<>? AND (json_type(payload_json,'$.draft.about')='object' OR json_array_length(payload_json,'$.draft.work')>0 OR json_array_length(payload_json,'$.draft.interests')>0) LIMIT 1").get(prefix,provider)
   const refresh_pending=!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='refresh' AND value='pending'").get(prefix)
-  return {...result,projects,suggestions,corrections,...(q.presentation?{last_success:lastPublication(db,prefix,consumer,q.account_scope),history:profileHistory(db,prefix,consumer,q.account_scope,10)}:{}),profile_needs_update,profile_pending:content.profile_pending===true,refresh_pending,news_cleanup_pending:decisions.some(row=>row.kind==='policy'&&row.id==='cleanup'&&row.value==='pending'),generated_at:content.generated_at??null,sources:[...new Map(originals.map(item=>[item.evidence_id,{id:item.evidence_id,version:item.version,label:item.locator,observed_at:item.observed_at,type:item.source_kind==='user_correction'?'conversation':item.source_kind==='task_result'?'task':item.source_kind,...(item.source_metadata?.provider?{provider:item.source_metadata.provider.slice(0,80)}:{}),...(item.source_metadata?.source_url?{url:item.source_metadata.source_url}:{})}])).values()]}
+  return {...result,projects,suggestions,corrections,...(q.presentation?{last_success:lastPublication(db,prefix,consumer,q.account_scope),history:profileHistory(db,prefix,consumer,q.account_scope,10)}:{}),profile_needs_update,profile_pending:content.profile_pending===true,refresh_pending,...(content.profile_stats?{profile_stats:content.profile_stats}:{}),news_cleanup_pending:decisions.some(row=>row.kind==='policy'&&row.id==='cleanup'&&row.value==='pending'),generated_at:content.generated_at??null,sources:[...new Map(originals.map(item=>[item.evidence_id,{id:item.evidence_id,version:item.version,label:item.locator,observed_at:item.observed_at,type:item.source_kind==='user_correction'?'conversation':item.source_kind==='task_result'?'task':item.source_kind,...(item.source_metadata?.provider?{provider:item.source_metadata.provider.slice(0,80)}:{}),...(item.source_metadata?.source_url?{url:item.source_metadata.source_url}:{})}])).values()]}
 
  }
  const row=db.prepare('SELECT payload_json FROM processing_batches WHERE id=? AND prefix=? AND provider=?').get(q.batch_id,prefix,provider)
@@ -373,7 +399,7 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   if(result)track(batch.id,refs)
   return result
  }
-const profileContext=()=>{
+const profileContext=(localDay?:string)=>{
   // Unreadable observations are dropped before any sampling, and repeats of the same observation merge their refs: recurrence across batches is itself the evidence.
   type Readable=NonNullable<ReturnType<typeof readRefs>>
   const merged=new Map<string,{observation:ProcessingObservation;originals:Readable;at:string}>(),refKey=(ref:ProcessingRef)=>canonicalJson({evidence_id:ref.evidence_id,stamp:ref.stamp,start:ref.start,end:ref.end})
@@ -419,7 +445,9 @@ const profileContext=()=>{
    return ref.end>0&&!current.has(canonicalJson(ref))&&!db.prepare('SELECT 1 FROM processing_receipts WHERE prefix=? AND provider=? AND ref_key=?').get(prefix,provider,sha256(canonicalJson(ref)))
   }):false
   const prior=db.prepare('SELECT payload_json FROM processing_profiles WHERE prefix=? AND provider=?').get(prefix,provider),cached=prior?profileCacheSchema.parse(JSON.parse(String(prior.payload_json))):null
-  return {refs,items,observations,key,ready:!pending,unchanged:cached?.generation_version===PROFILE_GENERATION_VERSION&&cached.synthesis_key===key}
+  const hasProfile=!!cached&&(!!cached.draft.about||cached.draft.work.length>0||cached.draft.interests.length>0)
+  const compaction=profileCompactionDue({draft:hasProfile?cached!.draft:null,generation_current:!!cached?.synthesis_key&&cached.generation_version===PROFILE_GENERATION_VERSION,manual:!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='compact' AND id=? AND value='pending'").get(prefix,provider),compacted_day:cached?.compacted_day,appended_since:cached?.appended_since??0,local_day:localDay})
+  return {refs,items,observations,key,ready:!pending,unchanged:cached?.generation_version===PROFILE_GENERATION_VERSION&&cached.synthesis_key===key,compaction}
 
  }
  if(q.action==='observe'){
@@ -438,7 +466,7 @@ const profileContext=()=>{
  }
  if(q.action==='profile_context'){
   if(batch.status!=='bound')throw Error('STORE_INVALID_OPERATION')
-  const context=profileContext();track(batch.id,context.refs);return context
+  const context=profileContext(q.local_day);track(batch.id,context.refs);return context
  }
  if(q.action==='batch'){const reads=db.prepare('SELECT payload_json FROM processing_reads WHERE batch_id=?').all(batch.id);return {batch,published:!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='published' AND id=? AND value='done'").get(prefix,batch.id),observed:!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='observed' AND id=? AND value='done'").get(prefix,batch.id),valid:(!batch.correction_version||batch.correction_version===correctionVersion())&&readRefs(db,prefix,consumer,batch.items,recipe,participants)!==null&&reads.every(row=>row.payload_json&&readRefs(db,prefix,consumer,[processingRefSchema.parse(JSON.parse(String(row.payload_json)))],recipe,participants)!==null)}}
  if(q.action==='read')return ['claimed','bound'].includes(batch.status)?read(batch.items):null
@@ -469,31 +497,68 @@ const profileContext=()=>{
   const originals=readRefs(db,prefix,consumer,q.refs,recipe,participants);if(!originals)return {applied:false,revision}
   if(q.refs.some(ref=>!db.prepare('SELECT 1 FROM processing_reads WHERE batch_id=? AND ref_key=?').get(batch.id,sha256(canonicalJson(ref)))))throw Error('STORE_INVALID_OPERATION')
   const cited=[...(q.products?.projects.flatMap(item=>item.refs)??[]),...(q.products?.suggestions.flatMap(item=>item.refs)??[]),...(q.defer_profile?[]:[...(q.draft.about?.refs??[]),...q.draft.work.flatMap(item=>item.refs),...q.draft.interests.flatMap(item=>item.refs),...(q.draft.keywords??[]).flatMap(item=>item.refs)])]
-  // Shared explicit corrections may remove every inferred clause; originals remain authorized above.
-  if(cited.some(ref=>!originals.items.some(item=>item.evidence_id===ref.entry_id&&item.version===ref.version)))throw Error('STORE_INVALID_OPERATION')
-  // A bounded batch revises only its evidence scope. Keep other currently authorized facts.
-  const factKey=(fact:unknown)=>sha256(canonicalJson(fact))
+  // A compaction may carry a stored entry forward with its own references, which are still authorized but outside this batch.
+  const compaction=!!q.profile_context_key&&!q.defer_profile
+  const storedRef=(ref:{entry_id:string;version:unknown})=>compaction&&(old?.refs??[]).some((r:ProcessingRef)=>r.evidence_id===ref.entry_id&&readRefs(db,prefix,consumer,[r],recipe,participants)?.items[0]?.version===ref.version)
+  if(cited.some(ref=>!originals.items.some(item=>item.evidence_id===ref.entry_id&&item.version===ref.version)&&!storedRef(ref)))throw Error('STORE_INVALID_OPERATION')
+  // Scope keys follow the entry's persistent id. Records written before ids existed are migrated on read: their key was the
+  // canonical JSON of the stored item, so each stored item maps its old scope onto its id.
+  const rawOld=saved?(JSON.parse(String(saved.payload_json)) as {draft?:Record<string,unknown>}).draft:undefined
+  const oldDraft=old?assignProfileIds(old.draft):null
+  const factKey=(fact:unknown,kind?:'work'|'interests'|'keywords')=>{const id=kind&&fact&&typeof fact==='object'?(fact as {id?:unknown}).id:undefined;return typeof id==='string'?sha256(canonicalJson(['entry',kind,id])):sha256(canonicalJson(fact))}
+  const oldScopes=new Map<string,ProcessingRef[]>(Object.entries(old?.fact_scopes??{}))
+  for(const kind of ['work','interests','keywords'] as const){
+   const raw=Array.isArray(rawOld?.[kind])?rawOld[kind] as unknown[]:[],parsed=oldDraft?.[kind]??[]
+   raw.forEach((item,index)=>{const legacy=old?.fact_scopes?.[sha256(canonicalJson(item))],entry=parsed[index];if(legacy&&entry&&!oldScopes.has(factKey(entry,kind)))oldScopes.set(factKey(entry,kind),legacy)})
+  }
   const authorizedFact=(fact:{refs:{entry_id:string;version:unknown}[]})=>fact.refs.every(ref=>{const refs=(old?.refs??[]).filter((r:ProcessingRef)=>r.evidence_id===ref.entry_id);return refs.length>0&&readRefs(db,prefix,consumer,refs,recipe,participants)!==null})
-  const retain=(fact:{refs:{entry_id:string;version:unknown}[]})=>!(old?.fact_scopes?.[factKey(fact)]??(old?.refs??[]).filter((r:ProcessingRef)=>fact.refs.some(ref=>ref.entry_id===r.evidence_id))).some((prior:ProcessingRef)=>(q.product_refs??q.refs).some(next=>next.evidence_id===prior.evidence_id&&next.start<prior.end&&prior.start<next.end))&&authorizedFact(fact)
+  const retain=(fact:{refs:{entry_id:string;version:unknown}[]},kind?:'work'|'interests'|'keywords')=>!(oldScopes.get(factKey(fact,kind))??(old?.refs??[]).filter((r:ProcessingRef)=>fact.refs.some(ref=>ref.entry_id===r.evidence_id))).some((prior:ProcessingRef)=>(q.product_refs??q.refs).some(next=>next.evidence_id===prior.evidence_id&&next.start<prior.end&&prior.start<next.end))&&authorizedFact(fact)
   const merge=<T>(fresh:T[],prior:T[],key:(item:T)=>string,limit:number)=>[...new Map([...fresh,...prior].map(item=>[key(item),item] as const).reverse()).values()].reverse().slice(0,limit)
-  const aboutParts=q.defer_profile?(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(authorizedFact):q.profile_context_key?(q.draft.about?[q.draft.about]:[]):[...(q.draft.about?[q.draft.about]:[]),...(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(retain)].slice(0,6)
-  const draft=suppressCorrected(profileDraftSchema.parse(q.defer_profile?{about:joinAbout(aboutParts),work:(old?.draft.work??[]).filter(authorizedFact),interests:(old?.draft.interests??[]).filter(authorizedFact),...keywordsField((old?.draft.keywords??[]).filter(authorizedFact))}:q.profile_context_key?q.draft:{...q.draft,about:joinAbout(aboutParts),work:merge(q.draft.work,(old?.draft.work??[]).filter(retain),(item)=>item.title,6),interests:merge(q.draft.interests,(old?.draft.interests??[]).filter(retain),(item)=>item.text,8),...keywordsField(merge(q.draft.keywords??[],(old?.draft.keywords??[]).filter(retain),(item)=>item.text.toLowerCase(),6))}))
-  const products=q.products?understandingProductsSchema.parse({projects:merge(q.products.projects,(old?.products?.projects??[]).filter(retain),(item)=>item.id,24),suggestions:merge(q.products.suggestions,(old?.products?.suggestions??[]).filter(retain),(item)=>item.id,24)}):batch.profile_only&&old?.products?{projects:old.products.projects.filter(authorizedFact),suggestions:old.products.suggestions.filter(authorizedFact)}:undefined
-  const facts=[...(draft.about?[draft.about]:[]),...draft.work,...draft.interests,...(draft.keywords??[]),...(products?.projects??[]),...(products?.suggestions??[])],ids=new Set(facts.flatMap(f=>f.refs.map(r=>r.entry_id)))
+  const empty=(draft:ProfileDraft)=>!draft.about&&!draft.work.length&&!draft.interests.length&&!(draft.keywords??[]).length
+  const kept=(oldDraft?{about:oldDraft.about&&authorizedFact(oldDraft.about)?oldDraft.about:null,work:oldDraft.work.filter(authorizedFact),interests:oldDraft.interests.filter(authorizedFact),...keywordsField((oldDraft.keywords??[]).filter(authorizedFact))}:{about:null,work:[],interests:[]}) as ProfileDraft
+  // added_at is the moment an entry first enters the profile (this append), not a source-message time.
+  const addedAt=new Date().toISOString()
+  let appended=0
+  let aboutParts=q.defer_profile||q.profile_mode==='append'?(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(authorizedFact):q.profile_context_key?(q.draft.about?[q.draft.about]:[]):[...(q.draft.about?[q.draft.about]:[]),...(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(fact=>retain(fact))].slice(0,6)
+  let draft:ProfileDraft
+  if(q.defer_profile)draft=kept
+  else if(q.profile_mode==='append'){
+   // Appending never rewrites an existing entry: new candidates go after the stored ones, duplicates are dropped.
+   const result=appendProfileEntries(kept,q.draft,addedAt);draft=result.draft;appended=result.stats.appended
+  }else if(q.profile_context_key){
+   // An empty compaction keeps the stored profile, including the about parts it is read from.
+   if(empty(q.draft)&&!empty(kept)){draft=kept;aboutParts=(old?.about_parts??(old?.draft.about?[old.draft.about]:[])).filter(authorizedFact)}
+   else draft=assignProfileIds(q.draft)
+  }
+  else draft=assignProfileIds(profileDraftSchema.parse({...q.draft,about:joinAbout(aboutParts),work:merge(q.draft.work,(oldDraft?.work??[]).filter(fact=>retain(fact,'work')),(item)=>item.title,6),interests:merge(q.draft.interests,(oldDraft?.interests??[]).filter(fact=>retain(fact,'interests')),(item)=>item.text,8),...keywordsField(merge(q.draft.keywords??[],(oldDraft?.keywords??[]).filter(fact=>retain(fact,'keywords')),(item)=>item.text.toLowerCase(),6))}))
+  draft=profileDraftSchema.parse(draft)
+  const products=q.products?understandingProductsSchema.parse({projects:merge(q.products.projects,(old?.products?.projects??[]).filter(fact=>retain(fact)),(item)=>item.id,24),suggestions:merge(q.products.suggestions,(old?.products?.suggestions??[]).filter(fact=>retain(fact)),(item)=>item.id,24)}):batch.profile_only&&old?.products?{projects:old.products.projects.filter(authorizedFact),suggestions:old.products.suggestions.filter(authorizedFact)}:undefined
+  const entryFacts=[...draft.work.map(fact=>({fact,kind:'work' as const})),...draft.interests.map(fact=>({fact,kind:'interests' as const})),...(draft.keywords??[]).map(fact=>({fact,kind:'keywords' as const}))]
+  const facts=[...(draft.about?[draft.about]:[]),...entryFacts.map(item=>item.fact),...(products?.projects??[]),...(products?.suggestions??[])],ids=new Set(facts.flatMap(f=>f.refs.map(r=>r.entry_id)))
   const refs=[...new Map([...q.refs,...(old?.refs??[])].filter((r:ProcessingRef)=>ids.has(r.evidence_id)&&readRefs(db,prefix,consumer,[r],recipe,participants)!==null).map((r:ProcessingRef)=>[canonicalJson(r),r])).values()]
-  const fact_scopes=Object.fromEntries(facts.map(fact=>[factKey(fact),old?.fact_scopes?.[factKey(fact)]??q.refs.filter(ref=>fact.refs.some(r=>r.entry_id===ref.evidence_id))]));for(const part of aboutParts)fact_scopes[factKey(part)]=old?.fact_scopes?.[factKey(part)]??q.refs.filter(ref=>part.refs.some((r:{entry_id:string})=>r.entry_id===ref.evidence_id))
+  // A compaction may merge stored entries under one surviving id: its scope is rebuilt from the slices of every evidence it now
+  // cites (old and new), so rescanning any merged source still refreshes it.
+  const citedSlices=(fact:{refs:{entry_id:string}[]})=>[...q.refs,...(old?.refs??[])].filter((ref:ProcessingRef)=>fact.refs.some(r=>r.entry_id===ref.evidence_id))
+  const scopeOf=(fact:{refs:{entry_id:string}[]},key:string)=>compaction?[...new Map([...(oldScopes.get(key)??[]),...citedSlices(fact)].map((ref:ProcessingRef)=>[canonicalJson(ref),ref])).values()]:oldScopes.get(key)??q.refs.filter(ref=>fact.refs.some(r=>r.entry_id===ref.evidence_id))
+  const fact_scopes:Record<string,ProcessingRef[]>={}
+  for(const {fact,kind} of entryFacts)fact_scopes[factKey(fact,kind)]=scopeOf(fact,factKey(fact,kind))
+  for(const fact of [...(draft.about?[draft.about]:[]),...(products?.projects??[]),...(products?.suggestions??[]),...aboutParts])fact_scopes[factKey(fact)]=scopeOf(fact,factKey(fact))
+  const compacted=compaction&&!q.defer_profile
+  const profileState={...(compacted?{compacted_day:q.local_day??old?.compacted_day,appended_since:0}:{compacted_day:old?.compacted_day,appended_since:(old?.appended_since??0)+appended}),...(q.profile_stats||q.profile_mode==='append'?{profile_stats:{...(q.profile_stats??{}),...(q.profile_mode==='append'?{appended}:{})}}:old?.profile_stats?{profile_stats:old.profile_stats}:{})}
   // Publication identity is prose, not the optimistic cache revision or batch timestamp.
   // This also covers unchangedProfile/deferred synthesis without trusting a caller flag.
   const latest=db.prepare('SELECT payload_json FROM processing_publications WHERE prefix=? AND provider=? ORDER BY rowid DESC LIMIT 1').get(prefix,provider)
   const archived=latest?JSON.parse(String(latest.payload_json)) as {draft:unknown;generated_at?:string}:null
-  const reused=!!archived&&sha256(canonicalJson(archived.draft))===sha256(canonicalJson(draft))
-  const payload=canonicalJson({draft,refs,about_parts:aboutParts,fact_scopes,publication_key:publicationKey,profile_pending:q.defer_profile===true,...(q.profile_context_key&&!q.defer_profile?{synthesis_key:q.profile_context_key,generation_version:PROFILE_GENERATION_VERSION}:{}),...(products?{products,generated_at:reused?archived?.generated_at??old?.generated_at:batch.profile_only?old?.generated_at:batch.created_at}:{})})
+  // Compare display shape only: ids, first-seen times and a legacy interest's derived fields are not a new publication.
+  const reused=!!archived&&publicationShape(archived.draft)===publicationShape(draft)
+  const payload=canonicalJson({draft,refs,about_parts:aboutParts,fact_scopes,publication_key:publicationKey,profile_pending:q.defer_profile===true,...Object.fromEntries(Object.entries(profileState).filter(([,value])=>value!==undefined)),...(q.profile_context_key&&!q.defer_profile?{synthesis_key:q.profile_context_key,generation_version:PROFILE_GENERATION_VERSION}:old?.synthesis_key&&old.generation_version?{synthesis_key:old.synthesis_key,generation_version:old.generation_version}:{}),...(products?{products,generated_at:reused?archived?.generated_at??old?.generated_at:batch.profile_only?old?.generated_at:batch.created_at}:{})})
   for(const item of products?.suggestions??[]){const original=readRefs(db,prefix,consumer,refs.filter((ref:ProcessingRef)=>item.refs.some(r=>r.entry_id===ref.evidence_id)),recipe,participants)?.items[0];if(!original)continue;const identity={id:item.id,kind:item.kind,title:item.title,project_id:item.project_id,source_key:original.source_key};db.prepare('INSERT INTO processing_identities VALUES(?,?,?,?,?) ON CONFLICT(prefix,id) DO UPDATE SET evidence_id=excluded.evidence_id,source_key=excluded.source_key,payload_json=excluded.payload_json').run(prefix,item.id,original.evidence_id,original.source_key,canonicalJson(identity))}
   db.prepare('DELETE FROM processing_identities WHERE prefix=? AND rowid NOT IN (SELECT rowid FROM processing_identities WHERE prefix=? ORDER BY rowid DESC LIMIT 1000)').run(prefix,prefix)
   db.prepare('INSERT INTO processing_profiles VALUES(?,?,?,?) ON CONFLICT(prefix,provider) DO UPDATE SET revision=excluded.revision,payload_json=excluded.payload_json').run(prefix,provider,revision+1,payload)
   if(!reused)archivePublication(db,prefix,provider,payload)
   decision('published',batch.id,'done')
-  if(batch.profile_only&&q.profile_context_key&&!q.defer_profile)decision('observed',batch.id,'done')
+  if(batch.profile_only&&(q.profile_mode==='append'||q.profile_context_key&&!q.defer_profile))decision('observed',batch.id,'done')
+  if(compacted)decision('compact',provider,'done')
   return {applied:true,revision:revision+1}
  }
  if(q.action==='fail'){

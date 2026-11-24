@@ -7,7 +7,6 @@ import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/context/local_publication.dart';
-import 'package:nova_mobile/context/profile_corrections.dart';
 import 'package:nova_mobile/context/profile_repository.dart';
 import 'package:nova_mobile/context/profile_tool.dart';
 import 'package:nova_mobile/context/source_store.dart';
@@ -656,37 +655,6 @@ void main() {
       expect(timeline['entries'].first['date'], '2026-11-09');
       final filtered = await read({'section': 'timeline', 'query': 'OLDER'});
       expect([for (final e in filtered['entries']) e['key']], ['older']);
-    });
-
-    test('corrections reach only the model they were granted to', () async {
-      final corrections = ProfileCorrections(
-        persistence: MemoryLifePersistence(),
-      );
-      profile = ProfileRepository(
-        MemoryLifePersistence(),
-        publication,
-        sources,
-        corrections: corrections,
-      );
-      // Re-publish into the corrections-aware repository.
-      await profile.publish(
-        jsonEncode(published),
-        sourceRevision: sources.revision,
-        consentRevision: sources.processingRevision,
-        provider: 'p',
-      );
-      await sources.grantProcessing('q', 'profile', true);
-      await corrections.correct(
-        profile.correctionScope,
-        'work',
-        'Says Q only',
-        'q',
-      );
-      final forP = await read({'section': 'profile'});
-      expect(jsonEncode(forP), isNot(contains('Says Q only')));
-      expect(jsonEncode(forP), contains('Builds voice agents'));
-      final forQ = await read({'section': 'profile'}, provider: 'q');
-      expect(jsonEncode(forQ), contains('Says Q only'));
     });
 
     test('entries from a removed source are withheld from the model', () async {

@@ -104,6 +104,23 @@ class SpaceClientState extends ChangeNotifier {
       pending.addAll(
         (value['pending'] as List? ?? []).map((v) => _copy(v as Map)),
       );
+      // Manual profile corrections were removed. Every queued one goes, with
+      // its text and sealed envelope, whatever its state; one that was
+      // sealed may already have reached the Host, so only its id stays as a
+      // receipt and it is never sent again. Operations depending on a
+      // removed correction are rejected below.
+      final corrections = <String>{};
+      pending.removeWhere((p) {
+        if (!_isProfileCorrection(p['kind'], p['input'])) return false;
+        final id = p['op_id'];
+        if (id is String) {
+          corrections.add(id);
+          if (p['envelope'] != null && p['status'] != 'rejected') {
+            _legacyCorrectionReceipts.add(id);
+          }
+        }
+        return true;
+      });
       messages.addAll(
         (value['messages'] as List? ?? []).map((v) => _copy(v as Map)),
       );
@@ -133,9 +150,10 @@ class SpaceClientState extends ChangeNotifier {
           (k, v) => MapEntry(k as String, _copy(v as Map)),
         ),
       );
-      completedOperations.addAll(
-        (value['completed'] as List? ?? []).cast<String>(),
-      );
+      completedOperations
+        ..addAll((value['completed'] as List? ?? []).cast<String>())
+        ..addAll(_legacyCorrectionReceipts);
+      _legacyCorrectionReceipts.clear();
       cursor = value['cursor'] as int? ?? 0;
       chunks.addAll(
         (value['chunks'] as Map? ?? {}).map(
@@ -153,10 +171,15 @@ class SpaceClientState extends ChangeNotifier {
         for (final p in pending)
           if (p['status'] == 'rejected') p['op_id'] as String,
       }, 'dependency_rejected');
+      _rejectDependents(corrections, 'dependency_discarded');
       await save();
     }
     changed();
   }
+
+  final _legacyCorrectionReceipts = <String>{};
+  static bool _isProfileCorrection(Object? kind, Object? input) =>
+      kind == 'source.input' && input is Map && input['kind'] == 'correction';
 
   Future<void> save() => persistence.write(
     jsonEncode({
@@ -201,6 +224,9 @@ class SpaceClientState extends ChangeNotifier {
   }) => transaction(() async {
     if (kind == 'chat.send' || kind == 'chat.cancel') {
       throw StateError('chat_is_online_only');
+    }
+    if (_isProfileCorrection(kind, input)) {
+      throw StateError('profile_corrections_removed');
     }
     final id = operationId ?? newSpaceId();
     if (completedOperations.contains(id) ||
@@ -533,6 +559,7 @@ class SpaceClientState extends ChangeNotifier {
         'profile',
         'profile_presentation',
         'timeline_entries',
+        'timeline_opening',
         'timeline_available_evidence_ids',
         'conversations',
         'schedules',

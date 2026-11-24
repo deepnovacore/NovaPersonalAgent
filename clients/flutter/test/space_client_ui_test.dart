@@ -125,11 +125,11 @@ void main() {
         });
       }
       await tester.scrollUntilVisible(
-        find.text('继续查看进展').hitTestable(),
+        find.textContaining('继续查看进展').hitTestable(),
         500,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('继续查看进展'));
+      await tester.tap(find.textContaining('继续查看进展'));
       await tester.pumpAndSettle();
       expect(find.text('真实进展1'), findsOneWidget);
       await tester.tap(find.text('任务'));
@@ -179,11 +179,60 @@ void main() {
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
       expect(find.text('电脑整理的介绍'), findsOneWidget);
-      await tester.tap(find.text('查看与编辑'));
+      await tester.tap(find.text('查看完整资料'));
       await tester.pumpAndSettle();
       expect(find.text('项目进展'), findsOneWidget);
       expect(find.text('天文摄影'), findsOneWidget);
       expect(state.snapshot['profile'], {'about': '', 'version': 0});
+    },
+  );
+  testWidgets(
+    'structured Host interests and new contract fields are read without breaking older views',
+    (tester) async {
+      final state = seededState();
+      await state.apply({
+        'v': 1,
+        'type': 'snapshot',
+        'snapshot': {
+          ...state.snapshot,
+          'schema_version': 1,
+          'revision': 2,
+          'profile': {'about': '', 'version': 0},
+          'timeline_opening': '这周整体平稳。',
+          'profile_presentation': {
+            'about': '电脑整理的介绍',
+            'source': 'current',
+            'work': [
+              {'id': 'w_1', 'title': '当前项目', 'text': '项目进展'},
+            ],
+            'interests': [
+              {'id': 'i_1', 'label': '天文摄影', 'detail': ''},
+              {
+                'id': 'i_2',
+                'label': '读书',
+                'detail': '每周记笔记',
+                'added_at': '2026-03-02T08:00:00Z',
+              },
+            ],
+            'keywords': [
+              {'id': 'k_1', 'text': '摄影'},
+            ],
+          },
+        },
+      });
+      await pumpClient(tester, state);
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看完整资料'));
+      await tester.pumpAndSettle();
+      expect(find.text('项目进展'), findsOneWidget);
+      expect(find.text('天文摄影'), findsOneWidget);
+      expect(find.text('读书'), findsOneWidget);
+      expect(find.text('摄影'), findsOneWidget);
+      await tester.tap(find.text('读书'));
+      await tester.pumpAndSettle();
+      expect(find.text('每周记笔记'), findsOneWidget);
+      expect(state.snapshot['timeline_opening'], '这周整体平稳。');
     },
   );
   testWidgets(
@@ -524,10 +573,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
       expect(find.text('Host 连接'), findsNothing);
-      await tester.tap(find.text('查看与编辑'));
+      await tester.tap(find.text('查看完整资料'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
-      expect(find.text('编辑'), findsOneWidget);
+      // The generated profile has no manual edit entry.
+      expect(find.text('编辑'), findsNothing);
       expect(find.byType(WorkbenchPage), findsOneWidget);
       state.snapshot['profile'] = {'about': 'Host 更新后的介绍', 'version': 3};
       state.notifyListeners();

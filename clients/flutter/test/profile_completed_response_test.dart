@@ -30,15 +30,14 @@ void main() {
           ],
         },
       );
-      expect(
-        await decodeCompletedProfileResponse(
+      // Only Timeline selection may answer with a bare array.
+      await expectLater(
+        decodeCompletedProfileResponse(
           '["核对执行者"]',
           validate: () async {},
           collection: 'review_notes',
         ),
-        {
-          'review_notes': ['核对执行者'],
-        },
+        throwsFormatException,
       );
       for (final invalid in [
         '[]',

@@ -9,13 +9,13 @@ import type {LifeBackend} from '../src/personal-agent/life.js'
 test('configured Life backend receives legacy state once and never rewrites the legacy JSON',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-life-backend-')),path=join(dir,'life.json')
  try{
-  const old=new LifeService(path);await old.open();await old.mutate({op:'profile',expected_version:0,about:'用户手改的完整自由文本\n没有逐句来源'},'legacy-profile');await old.close()
+  const old=new LifeService(path);await old.open();await old.mutate({op:'create',kind:'idea',title:'旧想法',note:'用户手改的完整自由文本\n没有逐句来源'},'legacy-profile');await old.close()
   const before=await readFile(path,'utf8');let loads=0,mutations=0
   const state=lifeStateSchema.parse(JSON.parse(before))
   const backend:LifeBackend={load:(legacy,options)=>{loads++;assert.equal(options?.legacyPath,path);assert.deepEqual(legacy,state);return Promise.resolve({state,revision:4})},mutate:q=>{mutations++;assert.equal(q.expectedRevision,4);assert.equal(q.requestId,'new-profile');return Promise.resolve({state:{...state,profile:{about:'更新内容',version:2}},revision:5,result:{id:'profile',version:2}})}}
   const life=new LifeService(path,()=>undefined,backend)
   await life.open();assert.equal(loads,1)
-  await life.mutate({op:'profile',expected_version:1,about:'更新内容'},'new-profile')
+  await life.mutate({op:'create',kind:'idea',title:'新想法'},'new-profile')
   assert.equal(mutations,1);assert.equal(life.snapshot().profile.about,'更新内容');assert.equal(await readFile(path,'utf8'),before)
   await life.close()
  }finally{await rm(dir,{recursive:true,force:true})}
@@ -24,12 +24,12 @@ test('configured Life backend receives legacy state once and never rewrites the 
 test('backend failure never falls back to a JSON write',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-life-backend-failure-')),path=join(dir,'life.json')
  try{
-  const old=new LifeService(path);await old.open();await old.mutate({op:'profile',expected_version:0,about:'保留'},'old');await old.close()
+  const old=new LifeService(path);await old.open();await old.mutate({op:'create',kind:'idea',title:'保留'},'old');await old.close()
   const before=await readFile(path,'utf8'),state=lifeStateSchema.parse(JSON.parse(before))
   const backend:LifeBackend={load:()=>Promise.resolve({state,revision:1}),mutate:()=>Promise.reject(Error('backend_offline'))}
   const life=new LifeService(path,()=>undefined,backend);await life.open()
-  await assert.rejects(life.mutate({op:'profile',expected_version:1,about:'不得本地回退'},'new'),/backend_offline/)
-  assert.equal(await readFile(path,'utf8'),before);assert.equal(life.snapshot().profile.about,'保留');await life.close()
+  await assert.rejects(life.mutate({op:'create',kind:'idea',title:'不得本地回退'},'new'),/backend_offline/)
+  assert.equal(await readFile(path,'utf8'),before);assert.deepEqual(life.snapshot().ideas.map(row=>row.title),['保留']);await life.close()
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 

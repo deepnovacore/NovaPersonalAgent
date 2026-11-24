@@ -62,26 +62,17 @@ function renderProfileBody(panel,{products,state,news,warmup,command,button,loca
  renderWarmup(panel,{warmup,command,button})
  if(warmup)panel.append(el('p',warmup.automatic_available===false?'今日自动更新次数已用完，如需再次更新可手动触发。':'每天最多自动更新一次，额外更新可手动触发。'))
  const card=el('section');card.className='preference-card';panel.append(card)
- const confirmed=state?.profile?.about??'',suggested=state?.profile?.version>0?'':displayDraft?.about?.text??'',about=confirmed||suggested
- const work=state?.profile?.version>0?[]:displayDraft?.work??[]
  const sources=new Map((warmup?.sources??[]).map(source=>[source.id,source.label+(source.available===false?' · 来源已不可用':'')]))
  const sourceDetails=(host,refs)=>attachSources(host,refs?.map(ref=>sources.get(ref.entry_id)),{title:'查看来源'})
  card.append(el('h3','关于我'))
- if(local.profile){
-  const draft=local.profile,input=el('textarea');input.value=draft.about;input.maxLength=5000;input.setAttribute('aria-label','关于我');input.addEventListener('input',()=>{draft.about=input.value});card.append(input);input.pendingKey='profile:save'
-  const actions=el('div');actions.className='preference-actions';card.append(actions)
-  button('保存介绍',async()=>{await command('life.mutate',{op:'profile',expected_version:draft.version,about:draft.about});delete local.profile;rerender()},actions,'profile:save').className='page-add'
-  button('取消编辑',()=>{delete local.profile;rerender()},actions,'profile:save')
- }else{
-  const caption=el('p',confirmed?'你写下的介绍':state?.profile?.version>0?'你已清空个人介绍，可以随时重新写一段。':suggested||work.length?'我照你最近的工作写的，随时可以改':warmup?.needs_update?'个人资料需要更新，原有资料仍保存在本机。':'我还不太了解你。看完你的资料会先写一版，你也可以自己写一段。');caption.className='preference-caption';card.append(caption)
-  if(about){const holder=el('div');holder.className='profile-about';const preview=el('p',about);preview.className='profile-preview';holder.append(preview);card.append(holder);if(state?.profile?.version===0&&displayDraft?.about)sourceDetails(holder,displayDraft.about.refs)}
-  if(work.length){const grid=el('div');grid.className='profile-work';card.append(grid);for(const item of work){const block=el('article');block.className='profile-work-item';block.append(el('h4',item.title),el('p',item.text));sourceDetails(block,item.refs);grid.append(block)}}
-  const actions=el('div');actions.className='preference-actions';card.append(actions)
-  button(about||work.length?'编辑概览':'自己写一段',()=>{local.profile={about:confirmed||[suggested,...work.map(item=>`${item.title}：${item.text}`)].filter(Boolean).join('\n\n'),version:state?.profile?.version??0};rerender()},actions)
-  if(delegate)button('和 Nova 聊聊',()=>delegate('我想完善个人介绍，请根据已有资料和我一起调整。'),actions)
-  // The draft is only on screen until the user writes their own; a first draft that is still working or has failed shows its own status box above.
-  if(warmup){const working=warmup.status==='working',update=button(working?'正在更新…':'立即更新',()=>command('profile.refresh',{}),actions);update.disabled=working;if(working)update.setAttribute('aria-busy','true')}
- }
+ // The profile is written only by source processing; a legacy hand-written introduction shows until a portrait exists.
+ const about=displayDraft?displayDraft.about?.text??'':state?.profile?.about??'',work=displayDraft?.work??[]
+ const caption=el('p',about||work.length?'我照你最近的工作写的。':warmup?.needs_update?'个人资料需要更新，原有资料仍保存在本机。':'我还不太了解你。看完你的资料会先写一版。');caption.className='preference-caption';card.append(caption)
+ if(about){const holder=el('div');holder.className='profile-about';const preview=el('p',about);preview.className='profile-preview';holder.append(preview);card.append(holder);if(displayDraft?.about)sourceDetails(holder,displayDraft.about.refs)}
+ if(work.length){const grid=el('div');grid.className='profile-work';card.append(grid);for(const item of work){const block=el('article');block.className='profile-work-item';block.append(el('h4',item.title),el('p',item.text));sourceDetails(block,item.refs);grid.append(block)}}
+ const actions=el('div');actions.className='preference-actions';card.append(actions)
+ if(delegate)button('和 Nova 聊聊',()=>delegate('我想完善个人介绍，请根据已有资料和我一起调整。'),actions)
+ if(warmup){const working=warmup.status==='working',update=button(working?'正在更新…':'立即更新',()=>command('profile.refresh',{}),actions);update.disabled=working;if(working)update.setAttribute('aria-busy','true')}
  // Published versions are display-only history: they never replace the current card and never become generation input.
  if(warmup?.history?.length){
   const section=el('section',undefined,'profile-history');section.append(el('h3',t('历史版本')),el('p',t('只读快照，仅保留在本机；历史内容不会回到当前资料。'),'hint'))

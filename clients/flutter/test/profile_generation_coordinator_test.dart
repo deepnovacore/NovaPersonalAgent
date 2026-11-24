@@ -103,12 +103,65 @@ void main() {
     },
   );
 
+  test('an oversized topic no longer blocks automatic reruns', () async {
+    final disk = MemoryLifePersistence();
+    var calls = 0;
+    var time = DateTime.utc(2026);
+    final coordinator = ProfileGenerationCoordinator(
+      persistence: disk,
+      autoSchedule: false,
+      now: () => time,
+      inspect: () async => const ProfileGenerationSnapshot(
+        scope: 's',
+        complete: false,
+        hasResult: false,
+        covered: 0,
+        total: 10,
+      ),
+      generate:
+          ({required savedObservationsOnly, required maxNewBatches}) async {
+            calls++;
+            // Only an old build could still report it.
+            if (calls == 1) throw 'profile_timeline_deferred';
+          },
+      cancel: () {},
+      failureCode: (e) => '$e',
+    );
+    addTearDown(coordinator.dispose);
+    await coordinator.start();
+    await coordinator.poll();
+    expect(coordinator.phase, ProfileGenerationPhase.failed);
+    expect(jsonDecode(disk.value!)['terminal_code'], isNull);
+    time = time.add(const Duration(hours: 1));
+    await coordinator.poll();
+    expect(calls, 2);
+  });
+
+  test('an explicit retry notifies its owner before the next run', () async {
+    final events = <String>[];
+    final coordinator = ProfileGenerationCoordinator(
+      persistence: MemoryLifePersistence(),
+      autoSchedule: false,
+      inspect: () async => null,
+      generate:
+          ({required savedObservationsOnly, required maxNewBatches}) async {
+            events.add('run');
+          },
+      cancel: () {},
+      failureCode: (e) => '$e',
+      onExplicitRetry: () => events.add('retry'),
+    );
+    addTearDown(coordinator.dispose);
+    await coordinator.start();
+    await coordinator.retry();
+    expect(events.first, 'retry');
+  });
+
   for (final failure in [
     'profile_selection_invalid',
     'profile_timeline_checkpoint_invalid',
     'profile_timeline_invalid',
     'profile_timeline_partial',
-    'profile_timeline_deferred',
     'profile_result_capacity',
     'profile_context_too_large',
   ]) {

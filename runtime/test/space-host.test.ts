@@ -31,8 +31,8 @@ test('Host retains Life idempotency, remaps dependencies, conflicts, and display
   assert.equal(host.life.snapshot().goals.length,1);
   await space.receive('phone',intent('t',{op:'create',kind:'todo',title:'Todo',goal_id:'local-g'},{depends_on:['g']}));
   assert.equal(host.life.snapshot().todos[0]!.goal_id,host.life.snapshot().goals[0]!.id);
-  await space.receive('phone',intent('p',{op:'profile',about:'first'},{base_version:0}));await space.receive('phone',intent('p2',{op:'profile',about:'second'},{base_version:0}));
-  assert.equal(sent.find(x=>x.op_id==='p2')?.status,'conflict');assert.equal(host.life.snapshot().profile.about,'first');
+  await space.receive('phone',intent('p',{op:'profile',about:'first'},{base_version:0}));
+  assert.ok(!['accepted','completed'].includes(String(sent.find(x=>x.op_id==='p')?.status)),'a hand-written profile intent is not applied');assert.deepEqual(host.life.snapshot().profile,{about:'',version:0});
   const snapshot=space.snapshot();assert.ok(Array.isArray(snapshot.timeline));assert.ok(Array.isArray(snapshot.chat));assert.equal('receipts' in snapshot,false);
   const revision=space.snapshot().revision;await space.close();await host.close();host=make();space=new SpaceHost({path:join(dir,'space.json'),space:'s',host,transport});await host.open({deferBackground:true});await space.open();await space.receive('phone',goal);assert.equal(host.life.snapshot().goals.length,1);await space.receive('phone',intent('next',{op:'create',kind:'idea',title:'after restart'}));assert.ok(space.snapshot().revision>revision);
  }finally{await space.close();await host.close();await rm(dir,{recursive:true,force:true})}

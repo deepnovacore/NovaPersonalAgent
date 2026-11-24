@@ -10,6 +10,8 @@ import {enableMemoryFiles} from '../src/memory-substrate/file-authority.js'
 import {purgeEntry} from '../src/memory-substrate/purge.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
+import {canonicalJson} from '../src/text/canonical-json.js'
+import {sha256} from '../src/memory-substrate/source-state.js'
 
 const prefix='personal:test:',provider='fixture-provider'
 interface Item {evidence_id:string;stamp:string;start:number;end:number}
@@ -200,8 +202,27 @@ test('deleting one input preserves unrelated profile items and queues surviving 
   process({action:'publish',...owner,expected_revision:0,draft:{about:{text:'A',refs:[{entry_id:a,version:'A'}]},work:[keep],interests:[]},refs:batch.items})
   process({action:'commit',...owner,topics:[{title:'mixed',summary:'A and B',refs:batch.items}]})
   memoryOperation(db,'delete_source',{source_id:prefix+'source:A'})
-  assert.deepEqual((process({action:'profile'}) as {draft:unknown}).draft,{about:null,work:[keep],interests:[]})
+  const draft=(process({action:'profile'}) as {draft:{about:unknown;work:{id:string}[];interests:unknown[]}}).draft
+  assert.match(draft.work[0]!.id,/^w_[0-9a-f]{12}$/,'a stored entry gets a persistent id')
+  assert.deepEqual(draft,{about:null,work:[{...keep,id:draft.work[0]!.id}],interests:[]})
   const next=process({action:'claim'})!;assert.deepEqual(next.items.map(item=>item.evidence_id),[b])
+ }finally{db.close()}
+})
+
+test('the erase trigger drops only entries of the deleted input in the append-only entry shape',()=>{
+ const {db,process,add,bind}=setup()
+ try{
+  const a=add('A'),b=add('B'),batch=process({action:'claim'})!,owner={batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id}
+  bind(batch);process({action:'read',batch_id:batch.id})
+  const gone={id:'w_gone',added_at:'2026-10-01T08:00:00+08:00',title:'A only',text:'From A',refs:[{entry_id:a,version:'A'}]}
+  const mixed={id:'i_mixed',added_at:'2026-10-02T08:00:00+08:00',label:'Mixed',detail:'A and B',text:'Mixed：A and B',refs:[{entry_id:a,version:'A'},{entry_id:b,version:'B'}]}
+  const kept={id:'k_kept',added_at:'2026-10-03T08:00:00+08:00',text:'Kept',refs:[{entry_id:b,version:'B'}]}
+  process({action:'publish',...owner,expected_revision:0,draft:{about:null,work:[gone],interests:[mixed],keywords:[kept]},refs:batch.items})
+  memoryOperation(db,'delete_source',{source_id:prefix+'source:A'})
+  const draft=(process({action:'profile'}) as {draft:{work:unknown[];interests:unknown[];keywords?:unknown[]}}).draft
+  assert.deepEqual(draft.work,[],'an entry supported only by the deleted input is erased')
+  assert.deepEqual(draft.interests,[],'an entry that cited the deleted input is erased')
+  assert.deepEqual(draft.keywords,[kept],'unrelated entries keep their id and added_at')
  }finally{db.close()}
 })
 
@@ -344,6 +365,33 @@ test('later slices of one document preserve earlier Profile parts and suggestion
  for(const [index,title] of ['First work','Later work'].entries()){const batch=process({action:'claim'})!;bind(batch);process({action:'read',batch_id:batch.id});process({action:'publish',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,expected_revision:index,refs:batch.items,draft:{about:{text:title,refs},work:[{title,text:title,refs}],interests:[]},products:{projects:[],suggestions:[{id:title,kind:'action',title,body:title,project_id:null,todo_id:null,due:null,refs}]}});commit(batch)}
  const current=process({action:'products'}) as {draft:{about:{text:string};work:unknown[]};suggestions:unknown[]}
  assert.equal(current.draft.work.length,2);assert.equal(current.suggestions.length,2);assert.match(current.draft.about.text,/First work/);assert.match(current.draft.about.text,/Later work/)
+ }finally{db.close()}
+})
+
+test('a parent-format profile migrates its section scopes onto entry ids, so refreshing one section keeps the other',()=>{
+ const {db,process,add,bind,commit}=setup()
+ try{const id=add('long-profile','a'.repeat(24000)),refs=[{entry_id:id,version:'long-profile'}]
+  const sections:Item[][]=[]
+  for(const [index,title] of ['First section','Later section'].entries()){const batch=process({action:'claim'})!;sections.push(batch.items);bind(batch);process({action:'read',batch_id:batch.id});process({action:'publish',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,expected_revision:index,refs:batch.items,draft:{about:null,work:[{title,text:title,refs}],interests:[]}});commit(batch)}
+  // Rewrite the stored payload into the parent commit's format: no entry ids, scopes keyed by the canonical JSON of each item.
+  const row=db.prepare('SELECT payload_json FROM processing_profiles WHERE prefix=?').get(prefix)!
+  const payload=JSON.parse(String(row.payload_json)) as {draft:{work:{id?:string;added_at?:string}[]};fact_scopes:Record<string,unknown>}
+  const scopes:Record<string,unknown>={}
+  payload.draft.work=payload.draft.work.map(item=>{const {id,added_at:_,...legacy}=item;scopes[sha256(canonicalJson(legacy))]=payload.fact_scopes[sha256(canonicalJson(['entry','work',id]))];return legacy})
+  assert.equal(Object.values(scopes).filter(Boolean).length,2,'both parent scopes were present')
+  payload.fact_scopes=scopes
+  db.prepare('UPDATE processing_profiles SET payload_json=? WHERE prefix=?').run(JSON.stringify(payload),prefix)
+  db.prepare('UPDATE processing_publications SET payload_json=? WHERE prefix=?').run(JSON.stringify(payload),prefix)
+  // Refresh only the first section of the same document.
+  db.prepare('DELETE FROM processing_receipts WHERE ref_key=?').run(sha256(canonicalJson(sections[0]![0])))
+  db.prepare('INSERT INTO processing_events(prefix,evidence_id) VALUES(?,?)').run(prefix,id)
+  const again=process({action:'claim'})!
+  assert.deepEqual(again.items,[sections[0]![0]],'only a slice of the first section is processed again')
+  const owner={batch_id:again.id,task_id:'task:'+again.id,run_id:'run:'+again.id}
+  bind(again);process({action:'read',batch_id:again.id})
+  process({action:'publish',...owner,expected_revision:2,refs:again.items,draft:{about:null,work:[{title:'First section rewritten',text:'Rewritten',refs}],interests:[]}})
+  const work=(process({action:'profile'}) as {draft:{work:{title:string}[]}}).draft.work.map(item=>item.title)
+  assert.deepEqual(work.sort(),['First section rewritten','Later section'],'the untouched section keeps its entry; the refreshed one is replaced')
  }finally{db.close()}
 })
 

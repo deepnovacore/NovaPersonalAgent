@@ -400,7 +400,8 @@ void main() {
       await tester.tap(find.text('查看近况'));
       await tester.pumpAndSettle();
       expect(find.text('示例个人记忆'), findsOneWidget);
-      expect(find.text('补充或修改个人信息'), findsOneWidget);
+      // The profile is generated only; it offers no manual edit entry.
+      expect(find.text('补充或修改个人信息'), findsNothing);
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
