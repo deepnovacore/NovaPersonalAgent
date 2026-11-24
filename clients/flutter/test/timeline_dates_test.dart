@@ -70,8 +70,11 @@ void main() {
           ? item['message_date'] as String
           : null;
       expect(
-        supportedTimelineDates(item['quote'] as String, reported).toList()
-          ..sort(),
+        supportedTimelineDates(
+          item['quote'] as String,
+          reported,
+          text: item['text'] as String?,
+        ).toList()..sort(),
         (item['dates'] as List).cast<String>(),
       );
     });

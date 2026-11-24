@@ -106,9 +106,14 @@ const _englishWeekdays = {
 /// year when that day lies within 183 days of the message day. A range of
 /// weekdays or days (周一至周五, 3号到5号) names no single day. `M.D` is never
 /// a date, so version numbers such as v1.2 or 10.15.2 resolve nothing.
-Set<String> supportedTimelineDates(String quote, String? reported) => {
-  for (final span in _dateSpans(quote, reported)) ...span.dates,
-};
+///
+/// [text] is the whole cited original the quote was cut from; without it the
+/// quote is read as the whole text.
+Set<String> supportedTimelineDates(
+  String quote,
+  String? reported, {
+  String? text,
+}) => _quotedDates(text ?? quote, quote, reported);
 
 /// The days [quote] supports where it stands in [text]: only expressions
 /// found in the whole original and lying entirely inside one occurrence of
