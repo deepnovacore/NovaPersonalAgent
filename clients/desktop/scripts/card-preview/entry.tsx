@@ -58,7 +58,7 @@ function Preview({data}:{data:any}){
  const report=(...args:any[])=>setSaid(args.map(arg=>typeof arg==='string'?arg:JSON.stringify(arg)).join(' · ').slice(0,400))
  const c={connected:true,everConnected:true,snapshot:data,command:async(...args:any[])=>report('command',...args)}
  const props:any={page,c,run:async(fn:any)=>{try{await fn()}catch(error){report('error',String(error))}},api:{},discuss:async(...args:any[])=>report(...args),startConversation:async(...args:any[])=>report(...args),openTask:()=>{},openSettings:()=>{}}
- return <DesktopTheme><Bar said={said}/><main className="workbench personal-workspace" style={{maxWidth:width,margin:'0 auto',padding:'16px 20px'}}><div className="workbench-page"><WorkspacePage {...props}/></div></main></DesktopTheme>
+ return <DesktopTheme><Bar said={said}/><main className="workbench personal-workspace" style={{display:'block',maxWidth:width,margin:'0 auto',padding:'16px 20px'}}><div className="workbench-page"><WorkspacePage {...props}/></div></main></DesktopTheme>
 }
 const root=createRoot(document.getElementById('root')!)
 if(source==='file')fetch('/data.json').then(reply=>reply.ok?reply.json():Promise.reject(new Error('no --data file was given'))).then(data=>root.render(<Preview data={fromFile(data)}/>),error=>root.render(<pre style={{padding:24}}>{String(error)}</pre>))

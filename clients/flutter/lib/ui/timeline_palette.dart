@@ -1,37 +1,38 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Card kind colours, mirrored from the shared contract palette
 /// (tests/fixtures/personal-agent/v1/contract/kind-tone-palette.json).
-/// timeline_palette_test.dart asserts the two stay equal.
+/// timeline_palette_test.dart asserts the two stay equal. The values are the
+/// desktop `--nova-*` tokens, so text here can differ by a shade from `Nova`.
 typedef TimelineKindColors = ({Color accent, Color wash});
 
 const timelineKindPalette =
     <String, ({TimelineKindColors light, TimelineKindColors dark})>{
       'insight': (
-        light: (accent: Color(0xFF087FAE), wash: Color(0xFFE9F5FB)),
-        dark: (accent: Color(0xFF72BDDC), wash: Color(0xFF1B303C)),
+        light: (accent: Color(0xFF2251C6), wash: Color(0xFFE4EDFE)),
+        dark: (accent: Color(0xFF9EBDFD), wash: Color(0xFF1A2742)),
       ),
       'attention': (
-        light: (accent: Color(0xFFB34D53), wash: Color(0xFFFFF0ED)),
-        dark: (accent: Color(0xFFF29A9E), wash: Color(0xFF39262D)),
+        light: (accent: Color(0xFFB42318), wash: Color(0xFFFDECEA)),
+        dark: (accent: Color(0xFFFF7B72), wash: Color(0xFF34181A)),
       ),
       'deadline': (
-        light: (accent: Color(0xFF9C6B19), wash: Color(0xFFFFF5DF)),
-        dark: (accent: Color(0xFFE4BC77), wash: Color(0xFF352E22)),
+        light: (accent: Color(0xFF884D07), wash: Color(0xFFFFF1DC)),
+        dark: (accent: Color(0xFFF2B54F), wash: Color(0xFF2E2414)),
       ),
       'progress': (
-        light: (accent: Color(0xFF138478), wash: Color(0xFFE5F5EF)),
-        dark: (accent: Color(0xFF72C9B6), wash: Color(0xFF1B342F)),
+        light: (accent: Color(0xFF1E7A3A), wash: Color(0xFFE6F4EA)),
+        dark: (accent: Color(0xFF4CC27A), wash: Color(0xFF13281B)),
       ),
     };
 
 /// Fact tone dots; `neutral` shows no dot.
 const timelineTonePalette = <String, ({Color? light, Color? dark})>{
   'neutral': (light: null, dark: null),
-  'risk': (light: Color(0xFFDC5364), dark: Color(0xFFDC5364)),
-  'warning': (light: Color(0xFFD49020), dark: Color(0xFFD49020)),
-  'positive': (light: Color(0xFF229778), dark: Color(0xFF229778)),
+  'risk': (light: Color(0xFFB42318), dark: Color(0xFFFF7B72)),
+  'warning': (light: Color(0xFFF29A1F), dark: Color(0xFFF2A93B)),
+  'positive': (light: Color(0xFF1E7A3A), dark: Color(0xFF4CC27A)),
 };
 
 /// A card's kind; anything unknown (including legacy cards) reads as insight.
@@ -57,10 +58,10 @@ Color? timelineToneColor(BuildContext context, Object? tone) {
 
 /// Same glyphs as the desktop card (TriangleAlert, Clock, Check, Lightbulb).
 const timelineKindIcons = <String, IconData>{
-  'attention': CupertinoIcons.exclamationmark_triangle,
-  'deadline': CupertinoIcons.clock,
-  'progress': CupertinoIcons.checkmark_alt,
-  'insight': CupertinoIcons.lightbulb,
+  'attention': LucideIcons.triangleAlert,
+  'deadline': LucideIcons.clock,
+  'progress': LucideIcons.check,
+  'insight': LucideIcons.lightbulb,
 };
 
 /// The heading above `why_now`, per kind (desktop timeline.tsx).

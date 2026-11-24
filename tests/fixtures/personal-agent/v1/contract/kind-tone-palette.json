@@ -1,49 +1,49 @@
 {
   "version": 1,
-  "source": "clients/desktop/src/renderer/workbench.css (.timeline-attention-card[data-kind] and .timeline-fact[data-tone] h4::before)",
+  "source": "clients/desktop/src/renderer/react/theme.css (--nova-accent-ink, --nova-danger, --nova-star-ink, --nova-ok and their washes; dots use --nova-danger, --nova-star, --nova-ok)",
   "kind": {
     "insight": {
       "semantic": "default",
       "light": {
-        "accent": "#087fae",
-        "wash": "#e9f5fb"
+        "accent": "#2251c6",
+        "wash": "#e4edfe"
       },
       "dark": {
-        "accent": "#72bddc",
-        "wash": "#1b303c"
+        "accent": "#9ebdfd",
+        "wash": "#1a2742"
       }
     },
     "attention": {
       "semantic": "attention",
       "light": {
-        "accent": "#b34d53",
-        "wash": "#fff0ed"
+        "accent": "#b42318",
+        "wash": "#fdecea"
       },
       "dark": {
-        "accent": "#f29a9e",
-        "wash": "#39262d"
+        "accent": "#ff7b72",
+        "wash": "#34181a"
       }
     },
     "deadline": {
       "semantic": "deadline",
       "light": {
-        "accent": "#9c6b19",
-        "wash": "#fff5df"
+        "accent": "#884d07",
+        "wash": "#fff1dc"
       },
       "dark": {
-        "accent": "#e4bc77",
-        "wash": "#352e22"
+        "accent": "#f2b54f",
+        "wash": "#2e2414"
       }
     },
     "progress": {
       "semantic": "progress",
       "light": {
-        "accent": "#138478",
-        "wash": "#e5f5ef"
+        "accent": "#1e7a3a",
+        "wash": "#e6f4ea"
       },
       "dark": {
-        "accent": "#72c9b6",
-        "wash": "#1b342f"
+        "accent": "#4cc27a",
+        "wash": "#13281b"
       }
     }
   },
@@ -55,19 +55,19 @@
     },
     "risk": {
       "semantic": "risk",
-      "light": "#dc5364",
-      "dark": "#dc5364"
+      "light": "#b42318",
+      "dark": "#ff7b72"
     },
     "warning": {
       "semantic": "warning",
-      "light": "#d49020",
-      "dark": "#d49020"
+      "light": "#f29a1f",
+      "dark": "#f2a93b"
     },
     "positive": {
       "semantic": "positive",
-      "light": "#229778",
-      "dark": "#229778"
+      "light": "#1e7a3a",
+      "dark": "#4cc27a"
     }
   },
-  "notes": "Tone dots have no dark override in the desktop stylesheet, so dark repeats light. Neutral facts show no dot."
+  "notes": "Resolved values of the desktop Nova tokens in both schemes; workbench.css reads the tokens. Neutral facts show no dot."
 }
