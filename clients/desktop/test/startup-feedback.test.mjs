@@ -49,8 +49,8 @@ test('startup stage diagnostics log one safe marker per real stage change', () =
 test('the first paint fence accepts a visible same-stage spinner and requires credential prose',async()=>{
   const body=source.slice(source.indexOf('async function paintStartup('),source.indexOf('async function accessCredentials('))
   const node=(stage,visible)=>({dataset:{stage},visible,getClientRects(){return this.visible?[{}]:[]}})
-  const notice=node('configuration',false),spinner=node('configuration',true),welcome=node('configuration',false)
-  const nodes={'#startup-notice':notice,'#welcome-screen .welcome-spinner':spinner,'#welcome-screen [data-welcome-status]':welcome}
+  const notice=node('configuration',false),spinner=node('configuration',true),welcome=node('configuration',false),clip=node('configuration',false)
+  const nodes={'#startup-notice':notice,'#welcome-screen .welcome-spinner':spinner,'#welcome-screen .welcome-portrait[data-clip]':clip,'#welcome-screen [data-welcome-status]':welcome}
   let frames=0
   const renderer=vm.createContext({document:{visibilityState:'visible',querySelector:selector=>nodes[selector],querySelectorAll:selector=>selector.split(',').map(part=>nodes[part.trim()]).filter(Boolean)},requestAnimationFrame:fn=>{frames++;fn()}})
   const window={isDestroyed:()=>false,isVisible:()=>true,isMinimized:()=>false,webContents:{executeJavaScript:code=>vm.runInContext(code,renderer)}}
@@ -59,6 +59,11 @@ test('the first paint fence accepts a visible same-stage spinner and requires cr
   await context.paintStartup('configuration');assert.equal(frames,2)
   spinner.visible=false
   await assert.rejects(context.paintStartup('configuration'),error=>error.code==='startup_presentation_required')
+  // The idle clip stands in for the hidden spinner, but never for credential prose.
+  clip.visible=true;await context.paintStartup('configuration')
+  clip.dataset.stage='credentials'
+  await assert.rejects(context.paintStartup('credentials'),error=>error.code==='startup_presentation_required')
+  clip.visible=false
   spinner.visible=true;spinner.dataset.stage='backend'
   await assert.rejects(context.paintStartup('configuration'),error=>error.code==='startup_presentation_required')
   spinner.dataset.stage='credentials'
@@ -370,7 +375,7 @@ test('startup notice displays fixed actionable memory configuration hints, never
   }
   for (const configuration of [{code: privateDetail, variables: ['MEMORY_PROVIDER']},
     {code: 'memory_configuration_invalid', variables: [privateDetail]}]) {
-    assert.equal(startupMessage({stage: 'failed', startupConfiguration: configuration}), '后台启动失败，请打开设置检查配置后重试。')
+    assert.equal(startupMessage({stage: 'failed', startupConfiguration: configuration}), 'Nova 没能启动。到设置里检查模型密钥和工作区，再点「重启」。')
   }
 })
 

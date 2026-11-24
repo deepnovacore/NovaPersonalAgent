@@ -15,23 +15,18 @@
  */
 .workbench{
  color-scheme:light dark;
- --surface:#f4f5f7;--surface-raised:#ffffff;--surface-inset:#eceef1;
- --line:rgba(20,24,31,.09);--line-strong:rgba(20,24,31,.18);
- --ink:#1b2027;--ink-dim:#5c6570;--ink-faint:#8a939e;
- --accent:#2f6fde;--accent-wash:rgba(47,111,222,.10);--accent-ink:#fff;
- --ok:#1e7a3a;--ok-wash:rgba(30,122,58,.10);--warn:#b42318;--warn-wash:rgba(180,35,24,.08);
+ /* Palette: shared Nova tokens (react/theme.css) with their own dark values. */
+ --surface:var(--nova-canvas);--surface-raised:var(--nova-surface);--surface-inset:var(--nova-inset);
+ --line:var(--nova-line);--line-strong:var(--nova-line-strong);
+ --ink:var(--nova-ink);--ink-dim:var(--nova-ink-dim);--ink-faint:var(--nova-ink-faint);
+ --accent:var(--nova-accent);--accent-hover:var(--nova-accent-hover);--accent-wash:var(--nova-accent-wash);--accent-ink:var(--nova-on-accent);--accent-text:var(--nova-accent-ink);
+ --voice:var(--nova-voice);--voice-ink:var(--nova-on-voice);--voice-wash:var(--nova-voice-wash);--star:var(--nova-star);
+ --ok:var(--nova-ok);--ok-wash:var(--nova-ok-wash);--warn:var(--nova-danger);--warn-wash:var(--nova-danger-wash);
  --radius:var(--radius-md);--radius-sm:var(--radius-xs);--radius-window:var(--radius-xl);--frame:rgba(20,24,31,.16);
  --font:var(--font-sans);
  --mono:var(--font-mono);
 }
-@media(prefers-color-scheme:dark){.workbench{
- --surface:#0f1216;--surface-raised:#171b21;--surface-inset:#0b0e12;
- --line:rgba(220,226,235,.09);--line-strong:rgba(220,226,235,.18);
- --ink:#e6e9ee;--ink-dim:#9aa4b1;--ink-faint:#6b7480;
- --accent:#6b9cff;--accent-wash:rgba(107,156,255,.14);--accent-ink:#0b1220;
- --ok:#5fc48a;--ok-wash:rgba(95,196,138,.12);--warn:#ff7b6e;--warn-wash:rgba(255,123,110,.12);
- --frame:rgba(255,255,255,.14);
-}}
+@media(prefers-color-scheme:dark){.workbench{--frame:rgba(255,255,255,.14)}}
 body[data-personal-collapsed="false"]{background:transparent;overflow:hidden}
 .workbench,.workbench *{box-sizing:border-box}
 .workbench{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));height:100vh;border:1px solid var(--frame);border-radius:var(--radius-window);background:var(--surface);color:var(--ink);font:13px/1.6 var(--font);text-align:left;user-select:text;overflow:hidden}
@@ -252,7 +247,7 @@ body[data-platform="win32"] .workbench{border-radius:0}
 .composer-actions .composer-mode-active:disabled{cursor:default}
 /* The composer's execution choice promotes one plan action without hiding the other. */
 .workbench-plan-actions button[data-primary="true"]{border:0;border-radius:var(--radius-sm);padding:0 12px;color:var(--accent-ink);font-weight:600;background:var(--accent);box-shadow:none}
-.workbench-plan[data-execution="delegate"] .workbench-plan-actions button[data-primary="true"]{background:var(--ok);color:#fff}
+.workbench-plan[data-execution="delegate"] .workbench-plan-actions button[data-primary="true"]{background:var(--ok);color:var(--nova-on-accent)}
 .workbench-plan-actions button[data-primary="true"]:disabled{opacity:.55;box-shadow:none}
 .composer-actions .composer-dictate{flex:0 0 32px;width:32px;height:32px;padding:0;margin-left:auto;display:grid;place-items:center;color:var(--ink-dim);border-radius:50%}
 .composer-actions .composer-dictate:hover:not(:disabled){color:var(--ink)}
@@ -436,7 +431,6 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .workbench .chat-head{padding:12px 24px;border-bottom:0}
 .workbench .chat-history{padding:20px 32px;gap:24px;scrollbar-gutter:stable}
 .workbench .message{width:min(100%,var(--chat-message-width));align-self:center;font-size:14px;line-height:1.8}
-.workbench .message.user{width:auto;max-width:min(88%,680px);align-self:flex-end;border-radius:var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);padding:12px 18px;background:var(--accent-wash)}
 .workbench .message.assistant{padding:0;background:transparent;border:0}
 .workbench .message.assistant:not(.message-feed)>.message-body>.md{min-width:0;max-width:100%;padding:0;background:transparent;border:0}
 .workbench .message-role{margin-bottom:8px;letter-spacing:.04em;color:var(--ink-dim)}
@@ -654,8 +648,7 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .timeline-meta-line{margin:0;font-size:11px;line-height:1.5;color:var(--ink-dim)}
 .timeline-meta-issue summary{font-size:11px;color:#b87a14}.timeline-meta-issue{font-size:11px}
 .timeline-people .tag-person{font-size:11px;font-weight:500;border-radius:999px;padding:3px 10px;color:var(--ink-dim);background:color-mix(in srgb,var(--brief-accent) 7%,var(--surface));border-color:color-mix(in srgb,var(--brief-accent) 15%,transparent)}
-/* Ordinary speech has a quiet surface; actionable feeds retain their own card. */
-.workbench .message.assistant:not(.message-feed)>.message-body{padding:14px 18px;border:1px solid color-mix(in srgb,var(--line) 45%,transparent);border-radius:var(--radius-xl);background:color-mix(in srgb,var(--surface-raised) 70%,transparent)}
+/* Ordinary speech sits on the page (react/theme.css); actionable feeds retain their own card. */
 .workbench .message.assistant:not(.message-feed){padding:0;border:0;background:transparent;align-self:flex-start}
 .workbench .message.assistant.message-feed{background:transparent;padding:0;border:0}
 /* Assistant turns carry the identity avatar in a fixed gutter; continuation bubbles align under the first. */
@@ -927,7 +920,8 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
    image; the orb uses the production particle visual. Pet surfaces also
    consume the shared data-companion-state aura tokens defined in index.css. */
 .workbench .chat-companion{position:relative}
-.workbench .chat-companion[data-form=pet] .idle-avatar img{background:#fbf4e8;object-fit:cover;animation:companion-bob 5.5s ease-in-out infinite}
+.workbench .chat-companion[data-form=pet] .idle-avatar img{background:var(--nova-plate);object-fit:cover;animation:companion-bob 5.5s ease-in-out infinite}
+.workbench .chat-companion[data-form=pet] .idle-avatar video{border-radius:0;background:var(--nova-plate)}
 .workbench .chat-companion-orb{display:block;width:84px;height:84px;border-radius:50%;pointer-events:none}
 .workbench .chat-companion[data-form=pet]::after{
   content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
@@ -937,7 +931,7 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
   transition:opacity .35s ease,border-color .35s ease,box-shadow .35s ease;
 }
 .workbench .voice-stage-pet-frame{position:relative;display:block;width:96px;height:96px;flex:none}
-.workbench .voice-stage-pet{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%;background:#fbf4e8;box-shadow:0 10px 26px -18px rgba(20,20,60,.5)}
+.workbench .voice-stage-pet{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%;background:var(--nova-plate);box-shadow:0 10px 26px -18px rgba(20,20,60,.5)}
 .workbench .voice-stage-pet-frame .companion-aura{
   position:absolute;inset:0;border-radius:50%;pointer-events:none;
   border:2px solid var(--companion-ring);

@@ -98,6 +98,43 @@ test('model routes save exact custom catalog IDs, keyless local models and expli
  const watch=v.container.querySelector('[data-lane-provider="watch"]') as HTMLSelectElement;assert.ok(![...watch.options].some(o=>o.value==='openai'));
 })
 
+test('a key typed but not yet saved replaces the keyless conversation provider with the first configured one',async()=>{
+ const b=bridge(base({modelCatalog:routeCatalog,secretsPresent:{}}));const v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.ok(v.container.querySelector('#dashscopeApiKey')));
+ fireEvent.input(v.container.querySelector('#dashscopeApiKey')!,{target:{value:'dash-key'}});
+ fireEvent.click(v.container.querySelector('#category-models')!);
+ await waitFor(()=>assert.equal((v.container.querySelector('[data-lane-provider="conversationText"]') as HTMLSelectElement).value,'qwen'));
+ assert.equal((v.container.querySelector('[data-lane-model="conversationText"]') as HTMLSelectElement).value,'catalog-model');
+ assert.match(v.container.querySelector('#model-routes .model-route-autopick')?.textContent??'',/Qwen/);
+ fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));
+ const patch=b.calls[0].settingsPatch;assert.equal(patch.secrets.dashscopeApiKey,'dash-key');assert.deepEqual(patch.modelRoutes.conversationText,{provider:'qwen',model:'catalog-model'});assert.equal(patch.cascadedLlmProvider,'qwen');
+ await waitFor(()=>assert.equal(v.container.querySelectorAll('#model-routes .model-route-autopick').length,0,'the save-to-apply note ends with the save'))
+})
+test('an automatic pick drops its note once its own route is saved, even while another edit is pending',async()=>{
+ let resolve:any;const b=bridge(base({modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true},focusCategory:'models'}),()=>new Promise(r=>{resolve=r})),v=render(<SettingsApp bridge={b.bridge}/>),notes=()=>v.container.querySelectorAll('#model-routes .model-route-autopick').length;
+ await waitFor(()=>assert.equal(notes(),1));
+ fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));assert.equal(notes(),1,'kept until the save is confirmed');
+ fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});
+ await act(async()=>resolve(base({modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true},...b.calls[0].settingsPatch,saved:true,restarted:false})));
+ assert.equal(notes(),0);assert.equal((v.container.querySelector('#settings-save') as HTMLButtonElement).disabled,false)
+})
+test('an automatic pick in a Space drops its note once the Space choice is saved or reloaded',async()=>{
+ const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:{version:1,applied_version:1,source:'space',locked:false},modelRoutes:{support:{provider:'deepseek',model:'gone'}}}),notes=(r:any)=>r.container.querySelectorAll('#model-routes .model-route-autopick').length;
+ const b=bridge(initial,()=>({...initial,saved:true})),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(notes(v),1));
+ fireEvent.click(v.getByText('重新读取模型选择'));await waitFor(()=>assert.equal(notes(v),0));
+ v.unmount();
+ const c=bridge(initial,()=>({...initial,saved:true})),w=render(<SettingsApp bridge={c.bridge}/>);
+ await waitFor(()=>assert.equal(notes(w),1));
+ fireEvent.click(w.getByText('保存模型选择'));await waitFor(()=>assert.equal(c.calls.length,1));
+ await waitFor(()=>assert.equal(notes(w),0))
+})
+test('saving an unrelated setting never carries an unseen model switch',async()=>{
+ const b=bridge(base({modelCatalog:routeCatalog}));const v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));
+ fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});fireEvent.click(v.container.querySelector('#settings-save')!);
+ await waitFor(()=>assert.equal(b.calls.length,1));assert.deepEqual(b.calls[0].settingsPatch,{startupView:'orb'})
+})
 test('Space model choices save separately from API keys and preserve the first edited Host version', async () => {
  const host={version:4,applied_version:4,source:'space',locked:false};
  const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:host,modelRoutes:{}});
@@ -152,7 +189,8 @@ test('an unfinished local model blocks every settings write until fixed or expli
  const b=bridge(base({focusCategory:'models',modelCatalog:routeCatalog}));const v=render(<SettingsApp bridge={b.bridge}/>);
  await waitFor(()=>assert.ok(v.container.querySelector('[data-lane-provider="fast"]'),'local model controls should appear'));fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:'self-hosted'}});
  fireEvent.click(v.container.querySelector('#category-general')!);fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});fireEvent.click(v.container.querySelector('#settings-save')!);assert.equal(b.calls.length,0);assert.equal(v.container.querySelector('#category-models')?.getAttribute('aria-current'),'true');
- fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:''}});fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));assert.deepEqual(b.calls[0].settingsPatch,{modelRoutes:{fast:null},startupView:'orb'});
+ fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:''}});fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));// The keyless conversation provider was replaced by the first configured one when the page opened.
+ assert.deepEqual(b.calls[0].settingsPatch,{cascadedLlmModels:{qwen:'catalog-model'},cascadedLlmProvider:'qwen',modelRoutes:{conversationText:{provider:'qwen',model:'catalog-model'},fast:null},startupView:'orb'});
 })
 
 test('leaving an untouched idle input does not create a settings draft',async()=>{
@@ -174,7 +212,8 @@ test('configured StepFun survives the real settings controller and is selectable
 test('all settings categories have decorative Lucide icons and permission rows share their cards',async()=>{
  const b=bridge(base({focusCategory:'permissions'}));(b.bridge as any).welcome={get:async()=>({permissions:{microphone:'granted',screen:'granted',accessibility:'granted'}}),onChanged:()=>()=>{}};
  const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal(v.container.querySelector('#category-permissions')?.getAttribute('aria-current'),'true'));
- const tabs=[...v.container.querySelectorAll('.settings-nav .nav-item')];assert.equal(tabs.length,SETTINGS_CATEGORIES.length);for(const tab of tabs)assert.ok(tab.querySelector('svg[aria-hidden="true"]'),tab.textContent??'category');
+ const tabs=[...v.container.querySelectorAll('.settings-nav .nav-item')];// 体验码 appears only when the build ships experience Spaces; this bridge has none.
+ assert.equal(tabs.length,SETTINGS_CATEGORIES.filter(c=>c.id!=='experience').length);assert.equal(v.container.querySelector('#category-experience'),null);for(const tab of tabs)assert.ok(tab.querySelector('svg[aria-hidden="true"]'),tab.textContent??'category');
  await waitFor(()=>assert.equal(v.container.querySelectorAll('.permission-icon svg').length,3));
  const permissionActions=v.container.querySelector('#desktop-permissions-section .permission-actions');assert.ok(permissionActions,'permission note and refresh share one action row');assert.ok(permissionActions!.querySelector('.permission-note'));assert.ok(within(permissionActions as HTMLElement).getByRole('button',{name:'重新检查权限'}));
  const states=[...v.container.querySelectorAll('#desktop-permissions-section .permission-state')];assert.equal(states.length,3);assert.ok(states.every(node=>node.getAttribute('data-status')));
@@ -236,4 +275,40 @@ test('display settings render one label, select and hint per row without nested 
  for(const row of rows){assert.equal(row.querySelectorAll('label').length,1);assert.equal(row.querySelectorAll('select').length,1);assert.equal(row.querySelectorAll('small').length,1)}
  assert.deepEqual(rows.map(r=>r.querySelector('label')!.textContent),['工作步骤展示','工作步骤收起时机'])
  assert.deepEqual([...section.querySelectorAll('#display-steps option')].map(o=>(o as HTMLOptionElement).value),['compact','standard','detailed'])
+})
+
+const personas=[{id:'ada',name:'Ada',occupation:'Engineer',avatar:null},{id:'ben',name:'Ben',occupation:'Writer',avatar:null}]
+function experienceBridge(overrides:any={}){const b=bridge(base({focusCategory:'experience'}));let state:any={available:true,active:null,personas},lists=0;const experience={list:async()=>{lists++;return state},onChanged:()=>()=>{},redeem:async()=>{},select:async(id:any)=>(state={...state,active:id}),...overrides};return {bridge:{...b.bridge,experience},lists:()=>lists}}
+test('experience Spaces read their state once and tell loading apart from unavailable',async()=>{
+ let resolve:any;const b=experienceBridge({list:()=>new Promise(done=>{resolve=done})}),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(v.container.querySelector('#experience-section .hint')?.textContent,'正在读取…'));
+ const tabStops=()=>[...v.container.querySelectorAll<HTMLElement>('.settings-nav .nav-item')].filter(item=>item.tabIndex===0).map(item=>item.id);
+ assert.deepEqual(tabStops(),['category-general'],'the nav keeps a tab stop while its category is hidden');
+ fireEvent.keyDown(v.container.querySelector('#category-general')!,{key:'ArrowDown'});assert.deepEqual(tabStops(),['category-diary']);
+ v.unmount();
+ const absent=experienceBridge({list:async()=>({available:false})}),w=render(<SettingsApp bridge={absent.bridge}/>);
+ await waitFor(()=>assert.match(w.container.querySelector('#experience-section .hint')?.textContent??'',/当前版本没有提供体验服务/));
+ resolve({available:false});w.unmount();
+ const broken=experienceBridge({list:async()=>{throw Error('offline')}}),x=render(<SettingsApp bridge={broken.bridge}/>);
+ await waitFor(()=>assert.match(x.container.querySelector('#experience-section .hint')?.textContent??'',/当前版本没有提供体验服务/));x.unmount();
+ const ready=experienceBridge(),y=render(<SettingsApp bridge={ready.bridge}/>);
+ await waitFor(()=>assert.equal(y.getAllByRole('radio').length,3));assert.equal(ready.lists(),1);
+})
+test('a failed Space switch reports beside the Spaces and never as a code result',async()=>{
+ const b=experienceBridge({select:async()=>{throw Error('busy')},redeem:async()=>{throw Error('bad code')}}),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(v.getAllByRole('radio').length,3));
+ const [code,spaces]=[...v.container.querySelectorAll('.experience-block')];
+ fireEvent.click(v.getByText('Ada').closest('button')!);await waitFor(()=>assert.match(spaces.querySelector('.experience-message')?.textContent??'',/切换失败/));
+ assert.equal(code.querySelector('.experience-message'),null);
+ fireEvent.change(v.container.querySelector('#experience-code')!,{target:{value:'code'}});fireEvent.click(v.getByText('验证'));
+ await waitFor(()=>assert.match(code.querySelector('.experience-message')?.textContent??'',/没有验证成功/));assert.equal(spaces.querySelector('.experience-message'),null)
+})
+test('Space radios have one tab stop and arrow keys switch with wrap-around',async()=>{
+ const b=experienceBridge(),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(v.getAllByRole('radio').length,3));
+ const radios=()=>v.getAllByRole('radio') as HTMLButtonElement[],checked=()=>radios().findIndex(radio=>radio.getAttribute('aria-checked')==='true'),stops=()=>radios().map(radio=>radio.tabIndex);
+ assert.deepEqual(stops(),[0,-1,-1]);radios()[0].focus();
+ fireEvent.keyDown(radios()[0],{key:'ArrowUp'});await waitFor(()=>assert.equal(checked(),2));assert.deepEqual(stops(),[-1,-1,0]);assert.equal(document.activeElement,radios()[2]);
+ fireEvent.keyDown(radios()[2],{key:'ArrowRight'});await waitFor(()=>assert.equal(checked(),0));assert.equal(document.activeElement,radios()[0]);
+ fireEvent.keyDown(radios()[0],{key:'ArrowDown'});await waitFor(()=>assert.equal(checked(),1))
 })

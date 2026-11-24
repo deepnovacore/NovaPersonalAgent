@@ -3,6 +3,7 @@ import {ShieldCheck, Mic, Monitor, Accessibility, ExternalLink} from 'lucide-rea
 import {t} from '../../locale.mjs'
 import {startupMessage} from '../../startup-notice.mjs'
 import {OrbDragGesture} from '../../drag-gesture.mjs'
+import {CLIP_IDLE,CLIP_STAR} from '../pet-clips'
 
 export function WindowChrome({api}: any) {
  const gesture = useRef(new OrbDragGesture())
@@ -36,6 +37,14 @@ export function PermissionCards({api, value, onChange}:any) {
   <p className="welcome-error" role="alert" hidden={!error}>{error}</p>
  </>
 }
+// The chest star lights at ~1.3 s and peaks at ~1.8 s; the screen fades from 1.4 s.
+const ARRIVE_MS=1800
+const reducedMotion=()=>typeof window==='undefined'?undefined:window.matchMedia?.('(prefers-reduced-motion: reduce)')
+function useReducedMotion(){
+ const [reduced,setReduced]=useState(()=>!!reducedMotion()?.matches)
+ useEffect(()=>{const query=reducedMotion();if(!query)return;const update=()=>setReduced(query.matches);update();query.addEventListener?.('change',update);return()=>query.removeEventListener?.('change',update)},[])
+ return reduced
+}
 export function WelcomeScreen({api,startup,onProfile,onVisible}:any) {
  const [view,setView]=useState<any>(null),[entered,setEntered]=useState(false),[skip,setSkip]=useState(false),[error,setError]=useState(false),[busy,setBusy]=useState(false)
  const enteredRef=useRef(entered);enteredRef.current=entered
@@ -44,7 +53,20 @@ export function WelcomeScreen({api,startup,onProfile,onVisible}:any) {
  const load=()=>api.welcome?.get().then(accept).catch(()=>{if(alive.current)setError(true)})
  useEffect(()=>{alive.current=true;void load();const stop=api.welcome?.onChanged(accept);const focus=()=>{if(!enteredRef.current)void load()};window.addEventListener('focus',focus);return()=>{alive.current=false;stop?.();window.removeEventListener('focus',focus)}},[api])
  const stage=skip?'ready':startup?.stage??'configuration'
- const phase=entered||!api.welcome?'chat':stage==='failed'?'failed':stage!=='ready'||!view?'loading':view.profile.permissionsSeen?'chat':'permissions'
+ const base=entered||!api.welcome?'chat':stage==='failed'?'failed':stage!=='ready'||!view?'loading':view.profile.permissionsSeen?'chat':'permissions'
+ // The default Star Beast loops its idle clip while the workbench starts and
+ // lights its chest star as the screen fades into the next step. A custom
+ // avatar, reduced motion or a clip that cannot load keeps the still portrait
+ // and the progress ring. Only someone who saw the idle clip waits for the star.
+ const still=useReducedMotion(),[arrived,setArrived]=useState(false),[waited,setWaited]=useState(false),[broken,setBroken]=useState(false)
+ const clip=!!view&&!view.profile.avatar&&!still&&!broken
+ useEffect(()=>{if(base==='failed')setWaited(false)},[base])
+ const arriving=!entered&&clip&&waited&&!arrived&&(base==='chat'||base==='permissions')
+ const phase=arriving?'arriving':base
+ useEffect(()=>{if(!arriving)return;const timer=setTimeout(()=>setArrived(true),ARRIVE_MS);return()=>clearTimeout(timer)},[arriving])
+ useEffect(()=>{if(clip&&base==='loading')new window.Image().src=CLIP_STAR},[clip,base])
  useEffect(()=>{visibleCallback.current(phase!=='chat');if(phase==='chat')setEntered(true)},[phase])
- return <section id="welcome-screen" className="welcome-screen" hidden={phase==='chat'} data-phase={phase} aria-label={t('开始使用 nova')}><WindowChrome api={api}/><div className="welcome-loading" hidden={phase==='permissions'}><div className="welcome-portrait"><span className="welcome-spinner" data-stage={stage} role="progressbar" aria-label={t('正在准备工作台')} hidden={phase==='failed'}/><img data-welcome-avatar="" src={view?.profile.avatar??view?.defaultAvatar} alt={t('助手头像')}/></div><h1 data-welcome-name="">{view?.profile.assistantName??'nova'}</h1><p data-welcome-status="" role="status" aria-live="polite" data-stage={stage} hidden={!startupMessage({...startup,stage})}>{startupMessage({...startup,stage})}</p><button type="button" data-welcome-settings="" hidden={phase!=='failed'} onClick={()=>api.orbMenu.openSettings()}>{t('打开设置并重试')}</button><button type="button" data-welcome-skip="" hidden={phase!=='failed'} onClick={()=>setSkip(true)}>{t('先完成欢迎设置')}</button></div><div className="welcome-permissions" hidden={phase!=='permissions'}><div className="welcome-hero" aria-hidden="true"><ShieldCheck/></div><p className="welcome-eyebrow">{t('开始之前')}</p><h1>{t('让 nova 按你的选择工作')}</h1><p className="welcome-lead">{t('选择要开放的权限。你可以随时在设置中调整，也可以稍后再说。')}</p><div data-permission-cards=""><PermissionCards api={api.welcome} value={view?.permissions} onChange={accept}/></div><p className="welcome-footnote">{t('授权屏幕录制后可能需要重启应用。')}</p><button type="button" className="welcome-primary" data-permission-continue="" disabled={busy} onClick={async()=>{if(busy)return;setBusy(true);try{accept(await api.welcome.save({permissionsSeen:true}))}catch{setError(true)}finally{setBusy(false)}}}>{t('继续，认识 nova')}</button></div><div data-welcome-error="" className="welcome-error" role="alert" hidden={!error}>{t('暂时无法读取或保存设置，请重试。')}</div><button type="button" data-welcome-reload="" className="welcome-reload" hidden={!error} onClick={()=>void load()}>{t('重新读取设置')}</button><button type="button" hidden={!error} onClick={()=>setEntered(true)}>{t('暂时跳过欢迎设置')}</button></section>
+ const playing=clip&&(phase==='loading'||phase==='arriving')
+ const status=phase==='arriving'?t('准备好了'):startupMessage({...startup,stage})
+ return <section id="welcome-screen" className="welcome-screen" hidden={phase==='chat'} data-phase={phase} data-next={arriving?base:undefined} aria-label={t('开始使用 Nova')}><WindowChrome api={api}/><div className="welcome-loading" hidden={phase==='permissions'}><div className="welcome-portrait" data-clip={playing?'':undefined} data-stage={playing?stage:undefined}><span className="welcome-spinner" data-stage={stage} role="progressbar" aria-label={t('正在准备工作台')} hidden={phase==='failed'}/><img data-welcome-avatar="" src={playing?(phase==='arriving'?CLIP_STAR:CLIP_IDLE):view?.profile.avatar??view?.defaultAvatar} alt={t('助手头像')} onLoad={e=>{if(playing&&phase==='loading'&&e.currentTarget.src===CLIP_IDLE)setWaited(true)}} onError={()=>{if(playing)setBroken(true)}}/></div><h1 data-welcome-name="">{view?.profile.assistantName??'Nova'}</h1><p data-welcome-status="" role="status" aria-live="polite" data-stage={stage} hidden={!status}>{status}</p><div className="welcome-actions" hidden={phase!=='failed'}><button type="button" className="welcome-primary" data-welcome-settings="" hidden={phase!=='failed'} onClick={()=>api.orbMenu.openSettings()}>{t('打开设置')}</button><button type="button" className="welcome-quiet" data-welcome-skip="" hidden={phase!=='failed'} onClick={()=>setSkip(true)}>{t('先完成欢迎设置')}</button></div></div><div className="welcome-permissions" hidden={phase!=='permissions'}><div className="welcome-hero" aria-hidden="true"><ShieldCheck/></div><p className="welcome-eyebrow">{t('开始之前')}</p><h1>{t('让 Nova 按你的选择工作')}</h1><p className="welcome-lead">{t('选择要开放的权限。你可以随时在设置中调整，也可以稍后再说。')}</p><div data-permission-cards=""><PermissionCards api={api.welcome} value={view?.permissions} onChange={accept}/></div><p className="welcome-footnote">{t('授权屏幕录制后可能需要重启应用。')}</p><button type="button" className="welcome-primary" data-permission-continue="" disabled={busy} onClick={async()=>{if(busy)return;setBusy(true);try{accept(await api.welcome.save({permissionsSeen:true}))}catch{setError(true)}finally{setBusy(false)}}}>{t('继续，认识 Nova')}</button></div><div data-welcome-error="" className="welcome-error" role="alert" hidden={!error}>{t('暂时无法读取或保存设置，请重试。')}</div><button type="button" data-welcome-reload="" className="welcome-reload" hidden={!error} onClick={()=>void load()}>{t('重新读取设置')}</button><button type="button" hidden={!error} onClick={()=>setEntered(true)}>{t('暂时跳过欢迎设置')}</button></section>
 }
