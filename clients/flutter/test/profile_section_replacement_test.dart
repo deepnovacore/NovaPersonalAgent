@@ -114,6 +114,17 @@ void main() {
       expect(section('work')['items'], hasLength(1));
       expect(section('interests')['text'], '接口设计');
       expect(section('about')['text'], '本人负责示例项目。');
+      // A round in which the writer judged the work items invalid removes
+      // the section instead of preserving it as "not produced this round".
+      await repo.publish(
+        jsonEncode([]),
+        sourceRevision: source.revision,
+        consentRevision: source.processingRevision,
+        provider: 'provider',
+        profileState: state,
+        invalidatedProfileSections: {'work'},
+      );
+      expect(keys(), {'about', 'interests', 'keywords'});
     },
   );
 }

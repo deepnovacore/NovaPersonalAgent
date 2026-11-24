@@ -322,7 +322,9 @@ class LocalProfileResults extends StatelessWidget
                   onOpenSources: (entry) =>
                       _showSources(context, profile, entry),
                   onAction: onAction,
-                  historical: value['historical'] == true,
+                  historicalKeys: value['historical_keys'] is List
+                      ? value['historical_keys'] as List
+                      : const [],
                 ),
               ] else ...[
                 ListTile(
@@ -348,7 +350,7 @@ class LocalProfileResults extends StatelessWidget
                         ),
                       ))
                   _entry(context, profile, entry, section, value),
-                if (section == 'profile') _tags(entries),
+                if (section == 'profile') _tags(context, profile, entries),
               ],
             ],
           _coverage(context, value),
@@ -551,14 +553,28 @@ class LocalProfileResults extends StatelessWidget
     ),
   );
 
+  String _spaceId() {
+    try {
+      return publication.spaceId;
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Keyword and interest sections with structured items render as chips.
   static bool _tagged(Map entry) =>
       (entry['key'] == 'keywords' || entry['key'] == 'interests') &&
       entry['items'] is List;
 
-  Widget _tags(List<Map> entries) {
+  Widget _tags(
+    BuildContext context,
+    ProfileRepository profile,
+    List<Map> entries,
+  ) {
+    Map? section(String key) =>
+        entries.where((e) => e['key'] == key && _tagged(e)).firstOrNull;
     List<Map<String, dynamic>> items(String key) {
-      final entry = entries.where((e) => e['key'] == key && _tagged(e));
+      final entry = section(key) == null ? const [] : [section(key)!];
       if (entry.isEmpty) return const [];
       final raw = (entry.first['items'] as List)
           .whereType<Map>()
@@ -573,10 +589,25 @@ class LocalProfileResults extends StatelessWidget
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: ProfileTags(
-        scope: 'local',
+        // One visit time per Space and source identity.
+        scope: 'local.${_spaceId()}.${host.sources.identity ?? ''}',
         keywords: keywords,
         interests: interests,
         language: language,
+        onKeywordSources: section('keywords') == null
+            ? null
+            : () => _showSources(context, profile, section('keywords')!),
+        onInterestSources: section('interests') == null
+            ? null
+            : () => _showSources(context, profile, section('interests')!),
+        // The section's own key and text keep the dialog's freshness check;
+        // the references narrow it to this interest.
+        onInterestSourcesFor: section('interests') == null
+            ? null
+            : (item) => _showSources(context, profile, {
+                ...section('interests')!,
+                'evidence_ids': item['refs'],
+              }),
       ),
     );
   }

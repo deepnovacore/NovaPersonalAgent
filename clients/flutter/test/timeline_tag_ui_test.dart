@@ -199,9 +199,10 @@ void main() {
     await _pump(
       tester,
       TimelineBriefs(
-        entries: [hostEntry(_card('card-pc-full'))],
+        entries: [
+          {...hostEntry(_card('card-pc-full')), 'historical': true},
+        ],
         language: 'en',
-        historical: true,
         onAction: (_) {},
       ),
     );
@@ -210,6 +211,54 @@ void main() {
       find.text('Who should own the final edit of the draft?'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a local result keeps answers on its new cards beside history', (
+    tester,
+  ) async {
+    final sources = SourceStore(MemoryLifePersistence());
+    final host = ReadyHost(sources);
+    final publication = LocalPublicationContext(MemoryLifePersistence());
+    final card = _card('card-pc-full');
+    final older = hostEntry(card, key: 'older');
+    older['time'] = {...card['time'] as Map, 'anchor_date': '2026-03-01'};
+    final drafts = <String>[];
+    await _pump(
+      tester,
+      LocalProfileResults(
+        host: host,
+        publication: publication,
+        repository: _Saved(MemoryLifePersistence(), publication, sources, {
+          // The whole result counts as historical once any card is carried
+          // over; answers follow each card instead.
+          'historical': true,
+          'historical_keys': ['older'],
+          'entries': [hostEntry(card, key: 'newer'), older],
+          'available_evidence_ids': <String>[],
+        }),
+        kind: 'timeline',
+        language: 'en',
+        onAction: drafts.add,
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-option-newer-Alex will')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-option-older-Alex will')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('timeline-card-older')),
+        matching: find.text('Who should own the final edit of the draft?'),
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+    host.dispose();
+    publication.dispose();
   });
 
   testWidgets('a minimal local card shows no placeholders', (tester) async {
@@ -437,5 +486,65 @@ void main() {
       host.dispose();
       publication.dispose();
     });
+  });
+
+  for (final (language, labels) in [
+    ('zh', ['需留意', '进展良好']),
+    ('en', ['Needs attention', 'Going well']),
+  ]) {
+    testWidgets('tone dots have a $language screen-reader name', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(
+        tester,
+        TimelineBriefs(
+          entries: [hostEntry(_card('card-pc-full'), key: 'tone')],
+          language: language,
+        ),
+      );
+      for (final label in labels) {
+        expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+      }
+      handle.dispose();
+    });
+  }
+
+  testWidgets('risk tone is named too', (tester) async {
+    final handle = tester.ensureSemantics();
+    final entry = hostEntry(_card('card-pc-full'), key: 'risk');
+    ((entry['brief'] as Map)['facts'] as List)[0] = {
+      'text': 'Only text and a tone.',
+      'tone': 'risk',
+    };
+    await _pump(tester, TimelineBriefs(entries: [entry], language: 'en'));
+    expect(find.bySemanticsLabel('Risk'), findsOneWidget);
+    handle.dispose();
+  });
+
+  testWidgets('quick action drafts follow the interface language', (
+    tester,
+  ) async {
+    final drafts = <String>[];
+    await _pump(
+      tester,
+      TimelineBriefs(
+        entries: [hostEntry(_card('card-pc-full'), key: 'act')],
+        language: 'en',
+        onAction: drafts.add,
+      ),
+    );
+    await tester.ensureVisible(find.text('Draft a reply'));
+    await tester.tap(find.text('Draft a reply'));
+    await tester.tap(find.text('Talk it through'));
+    expect(drafts, hasLength(2));
+    for (final draft in drafts) {
+      expect(draft, contains('The sample report draft is waiting for review'));
+      expect(
+        RegExp(r'[\u4e00-\u9fff]').hasMatch(draft),
+        isFalse,
+        reason: draft,
+      );
+    }
   });
 }

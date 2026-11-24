@@ -1593,6 +1593,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         child: WorkbenchPage(
           store: personal!.store,
           page: page,
+          profileScope: 'host.${widget.space.id}',
           showHeading: false,
           language: language,
           onSettings: () => _settings(controller!),
