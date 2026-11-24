@@ -769,7 +769,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return _petAvatarStore = store;
   }
 
-  Future<void> _newChat() async {
+  /// The last starter text prefilled by the artifact gallery; while untouched
+  /// it may be replaced by another one.
+  String? _artifactDraft;
+
+  /// Opens an empty task, optionally with [draft] waiting in its composer for
+  /// the user to finish and send.
+  Future<void> _newChat({String? draft}) async {
     final host = agentCore;
     if (host == null || _creatingChat) return;
     setState(() => _creatingChat = true);
@@ -780,7 +786,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 c['id'] != ConversationStore.mainId &&
                 c['source_todo'] == null &&
                 c['backend'] == 'local' &&
-                (c['messages'] as List).isEmpty,
+                (c['messages'] as List).isEmpty &&
+                // A prefilled task must not mix with unsent work.
+                (draft == null ||
+                    localConversation.currentState?.hasDraft(
+                          c['id'] as String,
+                          prefilled: _artifactDraft,
+                        ) !=
+                        true),
           )
           .toList();
       final id =
@@ -794,6 +807,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _taskOpen = true;
           _tab = 1;
         });
+      }
+      if (draft != null) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted && chatId == id) {
+          localConversation.currentState?.prefill(draft);
+          _artifactDraft = draft;
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -2145,7 +2165,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     activeConversationId: taskChatId,
                                     language: language,
                                     schedules: localSchedules,
+                                    workspace: host.tools?.registry.workspace,
                                     onNew: _newChat,
+                                    onCreateArtifact: (draft) =>
+                                        unawaited(_newChat(draft: draft)),
                                     onOpen: (id) => setState(() {
                                       taskChatId = id;
                                       _taskOpen = true;

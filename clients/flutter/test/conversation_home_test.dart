@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
+import 'package:nova_mobile/agent_core/agent_workspace.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/schedule_repository.dart';
 import 'package:nova_mobile/agent_core/schedule_time.dart';
@@ -10,6 +12,7 @@ import 'package:nova_mobile/agent_core/scheduled_agent_runner.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/ui/artifacts_page.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/conversation_home.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
@@ -44,6 +47,8 @@ Widget _home(
   String? activeConversationId,
   ValueChanged<String>? onOpen,
   VoidCallback? onNew,
+  AgentWorkspace? workspace,
+  ValueChanged<String>? onCreateArtifact,
 }) => MaterialApp(
   home: Scaffold(
     body: ConversationHome(
@@ -53,9 +58,17 @@ Widget _home(
       activeConversationId: activeConversationId,
       onOpen: onOpen ?? (_) {},
       onNew: onNew ?? () {},
+      workspace: workspace,
+      onCreateArtifact: onCreateArtifact,
     ),
   ),
 );
+
+class _EmptyWorkspace extends AgentWorkspace {
+  _EmptyWorkspace() : super(Directory('/unused-home-workspace'));
+  @override
+  Future<List<WorkspaceArtifact>> listArtifacts() async => const [];
+}
 
 Future<ScheduledAgentRunner> _runner() async {
   final life = LifeHost(
@@ -229,6 +242,67 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('three segments switch, and artifacts wait for the workspace', (
+    tester,
+  ) async {
+    final store = await _openStore([
+      _conversation('chat:a', 'Morning plan', [
+        _message('user', 'Morning plan', DateTime.now()),
+      ]),
+    ]);
+    final host = AgentCoreHost(store: store, settings: ModelSettings());
+    addTearDown(host.dispose);
+    await tester.pumpWidget(_home(host));
+    for (final label in ['全部', '定时', '作品']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.tap(find.text('作品'));
+    await tester.pumpAndSettle();
+    expect(find.text('作品尚未就绪'), findsOneWidget);
+    expect(find.byType(NovaTile), findsNothing);
+    final drafts = <String>[];
+    await tester.pumpWidget(
+      _home(host, workspace: _EmptyWorkspace(), onCreateArtifact: drafts.add),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('作品尚未就绪'), findsNothing);
+    expect(find.byType(ArtifactsPage), findsOneWidget);
+    await tester.tap(find.text('表格'));
+    expect(drafts, ['帮我做一个表格：']);
+    await tester.tap(find.text('定时'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtifactsPage), findsNothing);
+    expect(find.text('定时任务尚未就绪'), findsOneWidget);
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NovaTile), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a Space client still has no phone-only segments', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationHome(
+            changes: ValueNotifier(0),
+            conversations: () => [
+              {'id': 'chat:a', 'title': 'On the computer', 'preview': 'x'},
+            ],
+            showSchedules: false,
+            onNew: null,
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('On the computer'), findsOneWidget);
+    for (final label in ['全部', '定时', '作品']) {
+      expect(find.text(label), findsNothing);
+    }
+  });
 
   testWidgets('the schedules segment embeds the phone scheduler page', (
     tester,

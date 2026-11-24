@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -7,14 +8,85 @@ import '../space/space_storage.dart';
 import 'workspace_posix.dart';
 import 'model_client.dart';
 
+enum ArtifactType { web, document, sheet, slides, image, audio, video }
+
+/// A finished file the user can open with [AgentWorkspace.openFile]. Sources,
+/// inputs and repository plumbing are never artifacts.
+class WorkspaceArtifact {
+  const WorkspaceArtifact({
+    required this.path,
+    required this.type,
+    required this.bytes,
+    required this.modified,
+  });
+
+  /// Virtual path below /workspace.
+  final String path;
+  final ArtifactType type;
+  final int bytes;
+  final DateTime modified;
+
+  bool sameVersion(WorkspaceArtifact other) =>
+      path == other.path && modified == other.modified && bytes == other.bytes;
+
+  String get name => path.split('/').last;
+  String get extension => name.split('.').last.toLowerCase();
+
+  /// A generated page is usually `<project>/index.html`, where only the
+  /// directory says what it is.
+  String get title {
+    final parts = path.split('/');
+    final stem = name.substring(0, name.length - extension.length - 1);
+    return stem.toLowerCase() == 'index' &&
+            type == ArtifactType.web &&
+            parts.length > 3
+        ? parts[parts.length - 2]
+        : stem;
+  }
+}
+
 /// The native Linux host bind-mounts this same directory at /workspace.
 /// Model paths are virtual paths, never host filesystem paths.
 class AgentWorkspace {
-  AgentWorkspace(this.root, {this.inspect, this.present});
+  AgentWorkspace(this.root, {this.inspect, this.present, this.snapshot});
   final Directory root;
   final Future<Map<String, dynamic>> Function(String html, String script)?
   inspect;
   final Future<void> Function(String title, String html)? present;
+
+  /// Renders self-contained HTML in the same isolated WebView as [inspect]
+  /// and returns the encoded first viewport.
+  final Future<Uint8List?> Function(String html)? snapshot;
+  static const htmlBytes = 256 * 1024;
+  static const artifactDepth = 6, artifactEntries = 5000, artifactLimit = 200;
+  static const _artifactTypes = {
+    'html': ArtifactType.web,
+    'htm': ArtifactType.web,
+    'pdf': ArtifactType.document,
+    'docx': ArtifactType.document,
+    'doc': ArtifactType.document,
+    'md': ArtifactType.document,
+    'txt': ArtifactType.document,
+    'rtf': ArtifactType.document,
+    'xlsx': ArtifactType.sheet,
+    'csv': ArtifactType.sheet,
+    'pptx': ArtifactType.slides,
+    'png': ArtifactType.image,
+    'jpg': ArtifactType.image,
+    'jpeg': ArtifactType.image,
+    'webp': ArtifactType.image,
+    'gif': ArtifactType.image,
+    'svg': ArtifactType.image,
+    'mp3': ArtifactType.audio,
+    'wav': ArtifactType.audio,
+    'm4a': ArtifactType.audio,
+    'mp4': ArtifactType.video,
+    'mov': ArtifactType.video,
+  };
+  static final _plumbing = RegExp(
+    r'^(?:readme|changelog|license|agents|claude)(?:[.-][^.]+)*\.(?:md|txt|rtf)$',
+    caseSensitive: false,
+  );
   static const documentBytes = 25 * 1024 * 1024;
   static const documentExtensions = {'pdf', 'xlsx', 'csv', 'txt', 'md', 'json'};
   static const channel = MethodChannel('nova/artifacts/v1');
@@ -37,6 +109,8 @@ class AgentWorkspace {
       ),
       present: (title, html) =>
           channel.invokeMethod<void>('open', {'title': title, 'html': html}),
+      snapshot: (html) =>
+          channel.invokeMethod<Uint8List>('snapshot', {'html': html}),
     );
     await workspace.initialize();
     await workspace.migrateLegacy(
@@ -217,6 +291,105 @@ class AgentWorkspace {
         input.close();
       }
     });
+  }
+
+  /// Finished files, newest first: documents and media Nova published to
+  /// /workspace/outputs plus HTML anywhere, which is what [openFile] accepts.
+  /// Every level is opened relative to its parent's held descriptor, so no
+  /// symlink is followed even if the guest swaps one in mid-walk.
+  Future<List<WorkspaceArtifact>> listArtifacts() async {
+    await initialize();
+    final found = <WorkspaceArtifact>[];
+    var entries = 0, directories = 0;
+    Future<void> walk(WorkspaceDirectory directory, List<String> parts) async {
+      if (++directories % 16 == 0) await Future<void>.delayed(Duration.zero);
+      if (entries >= artifactEntries) return;
+      final rows =
+          directory.listing(limit: artifactEntries - entries)['entries']
+              as List<Map<String, dynamic>>;
+      entries += rows.length;
+      final children = <String>[];
+      for (final row in rows) {
+        final name = row['name'] as String, type = row['type'] as String;
+        if (name.startsWith('.') ||
+            name == 'node_modules' ||
+            (parts.isEmpty && name == 'inbox') ||
+            type == 'link') {
+          continue;
+        }
+        if (type != 'directory') {
+          final artifact = _artifactFile(directory, parts, name);
+          if (artifact != null) found.add(artifact);
+        }
+        // Filesystems without d_type report "unknown"; a failed child open
+        // below sorts those out.
+        if (type == 'directory' || type == 'unknown') children.add(name);
+      }
+      if (parts.length >= artifactDepth) return;
+      // A large project tree must not use up the budget before outputs.
+      if (parts.isEmpty && children.remove('outputs')) {
+        children.insert(0, 'outputs');
+      }
+      for (final name in children) {
+        WorkspaceDirectory? child;
+        try {
+          child = directory.child(name);
+          await walk(child, [...parts, name]);
+        } on FileSystemException {
+          // Removed, replaced by a link, or unreadable since it was listed.
+        } finally {
+          child?.close();
+        }
+      }
+    }
+
+    final top = WorkspaceDirectory.openRoot(root.path);
+    try {
+      await walk(top, const []);
+    } finally {
+      top.close();
+    }
+    found.sort((a, b) {
+      final order = b.modified.compareTo(a.modified);
+      return order != 0 ? order : a.path.compareTo(b.path);
+    });
+    return found.take(artifactLimit).toList();
+  }
+
+  static WorkspaceArtifact? _artifactFile(
+    WorkspaceDirectory directory,
+    List<String> parts,
+    String name,
+  ) {
+    final dot = name.lastIndexOf('.');
+    final type = dot < 1
+        ? null
+        : _artifactTypes[name.substring(dot + 1).toLowerCase()];
+    if (type == null ||
+        _plumbing.hasMatch(name) ||
+        (type != ArtifactType.web &&
+            (parts.isEmpty || parts.first != 'outputs'))) {
+      return null;
+    }
+    try {
+      final file = directory.file(name);
+      try {
+        // Nothing larger can be opened, so listing it would only mislead.
+        return file.length >
+                (type == ArtifactType.web ? htmlBytes : documentBytes)
+            ? null
+            : WorkspaceArtifact(
+                path: ['/workspace', ...parts, name].join('/'),
+                type: type,
+                bytes: file.length,
+                modified: file.modified,
+              );
+      } finally {
+        file.close();
+      }
+    } on FileSystemException {
+      return null;
+    }
   }
 
   Future<void> openFile(String pathOrUrl) async {
@@ -477,17 +650,39 @@ class AgentWorkspace {
     });
   }
 
+  /// The exact HTML [openPreview] would show.
+  Future<String> previewSource(String pathOrUrl) =>
+      _browserSource(previewPath(pathOrUrl), htmlBytes);
+
+  int _inspections = 0;
+  Completer<void>? _inspectionsDone;
+
+  /// Completes once no Agent browser check is running, so thumbnail rendering
+  /// can stay out of its way.
+  Future<void> get inspectionsIdle => _inspections == 0
+      ? Future.value()
+      : (_inspectionsDone ??= Completer<void>()).future;
+
   Future<Map<String, dynamic>> inspectFiles(
     String path,
     String scriptPath,
   ) async {
     if (inspect == null) throw const AgentFailure('browser_unavailable');
-    final html = await _browserSource(path, 256 * 1024);
+    final html = await _browserSource(path, htmlBytes);
     final script = await _browserSource(scriptPath, 8000);
-    final result = await inspect!(
-      html,
-      script,
-    ).timeout(const Duration(seconds: 20));
+    final Map<String, dynamic> result;
+    _inspections++;
+    try {
+      result = await inspect!(
+        html,
+        script,
+      ).timeout(const Duration(seconds: 20));
+    } finally {
+      if (--_inspections == 0) {
+        _inspectionsDone?.complete();
+        _inspectionsDone = null;
+      }
+    }
     if (utf8.encode(jsonEncode(result)).length > 32768) {
       throw const AgentFailure('browser_result_too_large');
     }
@@ -497,7 +692,7 @@ class AgentWorkspace {
   Future<void> openPreview(String pathOrUrl) async {
     if (present == null) throw const AgentFailure('browser_unavailable');
     final path = previewPath(pathOrUrl);
-    final html = await _browserSource(path, 256 * 1024);
+    final html = await _browserSource(path, htmlBytes);
     await present!(path.split('/').last, html);
   }
 }

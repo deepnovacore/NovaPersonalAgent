@@ -64,3 +64,28 @@ for (const [platform, template] of [['Android', android], ['iOS', ios]]) {
     assert.equal(inspect('throw Error("check");', Array(20).fill('page')).value.errors.length, 20);
   });
 }
+
+// Thumbnails run generated scripts without a tap, so both hosts must carry the
+// same no-network policy and let the Agent's inspection go first.
+const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const swift = source('../ios/Runner/ArtifactWebHost.swift');
+const kotlin = source('../android/app/src/main/kotlin/com/nova/nova_mobile/ArtifactWebHost.kt');
+const contract = source('../android/app/src/main/kotlin/com/nova/nova_mobile/ArtifactWebContract.kt');
+
+test('snapshot sandbox policy and viewport match across platforms', () => {
+  assert.equal(
+    swift.match(/static let snapshotPolicy = "([^"]+)"/)[1],
+    contract.match(/const val contentPolicy = "([^"]+)"/)[1],
+  );
+  const [, width, height] = swift.match(/snapshotSize = CGSize\(width: (\d+), height: (\d+)\)/);
+  assert.equal(width, contract.match(/snapshotWidth = (\d+)/)[1]);
+  assert.equal(height, contract.match(/snapshotHeight = (\d+)/)[1]);
+  assert.match(swift, /call\.method == "snapshot" \? ArtifactPage\.contained\(html\) : html/);
+});
+
+test('an inspection preempts a snapshot, and a snapshot yields while one runs', () => {
+  assert.match(swift, /self\.shot\?\.cancelSnapshot\(\)\s+self\.probe = page/);
+  assert.match(swift, /guard self\.probe == nil, self\.shot == nil/);
+  assert.match(kotlin, /if \(probe != null \|\| shot != null \|\| retiring != null \|\| preview != null\) \{\s+reply\.error\("artifact_snapshot_busy"/);
+  for (const host of [swift, kotlin]) assert.match(host, /artifact_snapshot_preempted/);
+});
