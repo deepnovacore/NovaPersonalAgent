@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/phone_channel.dart';
 import 'package:nova_mobile/agent/phone_run.dart';
@@ -71,7 +71,7 @@ Future<void> _emit(
 
 final _working = find.byKey(const ValueKey('pip-working'));
 final _needsYou = find.byKey(const ValueKey('pip-needs-you'));
-final _cross = find.byIcon(CupertinoIcons.xmark);
+final _cross = find.byIcon(LucideIcons.x);
 
 void main() {
   testWidgets('takeover maps known reasons and hides future reason codes', (

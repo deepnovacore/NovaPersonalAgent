@@ -138,7 +138,7 @@ void main() {
         find.byType(NovaApp),
         matchesGoldenFile('goldens/chat-home.png'),
       );
-      await tester.tap(find.text('Profile'));
+      await tester.tap(find.text('What Nova knows about you'));
       await tester.pumpAndSettle();
       await expectLater(
         find.byType(NovaApp),

@@ -218,7 +218,7 @@ void main() {
             child: RepaintBoundary(
               key: boundary,
               child: ColoredBox(
-                color: Nova.ink,
+                color: Nova.page,
                 child: Padding(padding: const EdgeInsets.all(16), child: child),
               ),
             ),

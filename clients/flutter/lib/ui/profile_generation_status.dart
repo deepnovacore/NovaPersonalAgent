@@ -103,10 +103,7 @@ class ProfileGenerationStatus extends StatelessWidget {
                     Expanded(
                       child: Text(
                         title,
-                        style: const TextStyle(
-                          color: Nova.secondary,
-                          height: 1.5,
-                        ),
+                        style: TextStyle(color: Nova.secondary, height: 1.5),
                       ),
                     ),
                   ],
@@ -121,14 +118,14 @@ class ProfileGenerationStatus extends StatelessWidget {
                 liveRegion: true,
                 child: Text(
                   title,
-                  style: const TextStyle(color: Nova.secondary, height: 1.5),
+                  style: TextStyle(color: Nova.secondary, height: 1.5),
                 ),
               ),
             ],
             if (detail != null)
               Text(
                 detail,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Nova.tertiary,
                   fontSize: 12,
                   height: 1.5,

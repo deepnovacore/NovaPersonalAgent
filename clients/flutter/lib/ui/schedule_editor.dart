@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/personal_store.dart';
 import '../protocol/request_id.dart';
 import 'strings.dart';
@@ -297,7 +297,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
                 IconButton(
                   tooltip: t('Close'),
                   onPressed: busy ? null : () => Navigator.maybePop(context),
-                  icon: const Icon(CupertinoIcons.xmark),
+                  icon: const Icon(LucideIcons.x),
                 ),
               ],
             ),
@@ -353,13 +353,13 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
               children: [
                 OutlinedButton.icon(
                   onPressed: locked ? null : _pickTime,
-                  icon: const Icon(CupertinoIcons.clock, size: 18),
+                  icon: const Icon(LucideIcons.clock, size: 18),
                   label: Text(time),
                 ),
                 if (kind == 'once')
                   OutlinedButton.icon(
                     onPressed: locked ? null : _pickDate,
-                    icon: const Icon(CupertinoIcons.calendar, size: 18),
+                    icon: const Icon(LucideIcons.calendar, size: 18),
                     label: Text(date),
                   ),
               ],

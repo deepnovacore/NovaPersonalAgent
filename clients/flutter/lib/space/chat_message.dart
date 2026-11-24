@@ -125,9 +125,15 @@ class SpaceChatMessage extends StatelessWidget {
                   children: [
                     if (text.isNotEmpty)
                       DecoratedBox(
+                        // Same brand bubble as the standalone chat.
                         decoration: BoxDecoration(
-                          color: Nova.cell,
-                          borderRadius: BorderRadius.circular(22),
+                          color: Nova.wash,
+                          borderRadius: const BorderRadius.only(
+                            topLeft: Radius.circular(NovaRadius.bubble),
+                            topRight: Radius.circular(NovaRadius.bubble),
+                            bottomLeft: Radius.circular(NovaRadius.bubble),
+                            bottomRight: Radius.circular(6),
+                          ),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -136,7 +142,7 @@ class SpaceChatMessage extends StatelessWidget {
                           ),
                           child: SelectableText(
                             text,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Nova.text,
                               fontSize: 16,
                               height: 1.5,
@@ -155,7 +161,7 @@ class SpaceChatMessage extends StatelessWidget {
                 if (text.isNotEmpty)
                   SelectableText(
                     text,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: Nova.text,
                       fontSize: 16,
                       height: 1.6,

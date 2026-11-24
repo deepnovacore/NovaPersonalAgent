@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/assistant_text.dart';
@@ -165,7 +166,7 @@ void main() {
       ),
     );
     expect(find.widgetWithText(TextButton, 'report.pdf'), findsOneWidget);
-    expect(find.byIcon(Icons.insert_drive_file_outlined), findsNWidgets(3));
+    expect(find.byIcon(LucideIcons.file), findsNWidgets(3));
     for (final name in ['report.pdf', 'sales.xlsx', '摘要.txt']) {
       await tester.tap(find.widgetWithText(TextButton, name));
     }

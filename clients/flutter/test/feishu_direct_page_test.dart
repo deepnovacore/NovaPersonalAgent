@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/connectors/feishu/host.dart';
 import 'package:nova_mobile/connectors/feishu/collection.dart';
@@ -228,8 +229,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('同步消息'), findsOneWidget);
       expect(find.byType(Card), findsNothing);
-      expect(find.byIcon(Icons.sync_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.auto_awesome_outlined), findsOneWidget);
+      expect(find.byIcon(LucideIcons.history), findsOneWidget);
+      expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('近况与个人信息')).dy,
         greaterThan(tester.getTopLeft(find.text('聊天记录')).dy),

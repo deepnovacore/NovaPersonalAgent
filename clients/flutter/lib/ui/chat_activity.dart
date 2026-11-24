@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Tooltip;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 
 /// Activity is driven by real stream/tool events; elapsed time is not a percent.
@@ -66,7 +67,7 @@ class _ChatActivityState extends State<ChatActivity>
     final summary = widget.summary?.trim();
     final label = Text(
       widget.label,
-      style: const TextStyle(
+      style: TextStyle(
         color: Nova.secondary,
         fontSize: 14,
         fontWeight: FontWeight.w500,
@@ -101,11 +102,7 @@ class _ChatActivityState extends State<ChatActivity>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        CupertinoIcons.sparkles,
-                        size: 16,
-                        color: Nova.mint,
-                      ),
+                      Icon(LucideIcons.sparkles, size: 16, color: Nova.accent),
                       const SizedBox(width: 8),
                       Flexible(
                         child: animate
@@ -116,9 +113,9 @@ class _ChatActivityState extends State<ChatActivity>
                                   shaderCallback: (rect) => LinearGradient(
                                     begin: Alignment(-3 + 6 * shimmer.value, 0),
                                     end: Alignment(-1 + 6 * shimmer.value, 0),
-                                    colors: const [
+                                    colors: [
                                       Nova.secondary,
-                                      Nova.mint,
+                                      Nova.accent,
                                       Nova.secondary,
                                     ],
                                     stops: const [0, .5, 1],
@@ -136,7 +133,7 @@ class _ChatActivityState extends State<ChatActivity>
                             summary,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Nova.tertiary,
                               fontSize: 12,
                             ),
@@ -144,10 +141,10 @@ class _ChatActivityState extends State<ChatActivity>
                         ),
                       ],
                       if (widget.details != null)
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.only(left: 8),
                           child: Icon(
-                            CupertinoIcons.chevron_down,
+                            LucideIcons.chevronDown,
                             size: 12,
                             color: Nova.tertiary,
                           ),
@@ -155,10 +152,7 @@ class _ChatActivityState extends State<ChatActivity>
                       const SizedBox(width: 12),
                       Text(
                         elapsed,
-                        style: const TextStyle(
-                          color: Nova.tertiary,
-                          fontSize: 12,
-                        ),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 12),
                       ),
                     ],
                   ),

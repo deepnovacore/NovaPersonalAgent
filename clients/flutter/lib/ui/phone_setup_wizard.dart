@@ -4,9 +4,9 @@
 // rows, per-step failure card, always-available "not now") driven by the
 // nova/phone/v1 status; no Mika code or assets are copied.
 import 'dart:async';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_channel.dart';
 import '../agent/phone_status_watcher.dart';
 import 'phone_setup_copy.dart';
@@ -335,7 +335,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
                         children: [
                           Text(
                             c.unavailable,
-                            style: const TextStyle(color: Nova.secondary),
+                            style: TextStyle(color: Nova.secondary),
                           ),
                           TextButton(
                             onPressed: () {
@@ -368,7 +368,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
   Widget _laterBar() => SafeArea(
     top: false,
     child: DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Nova.sheet,
         border: Border(top: BorderSide(color: Nova.separator, width: .5)),
       ),
@@ -398,22 +398,14 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
             child: Text(
               c.tooOldLine,
-              style: const TextStyle(
-                color: Nova.amber,
-                fontSize: 13,
-                height: 1.45,
-              ),
+              style: TextStyle(color: Nova.amber, fontSize: 13, height: 1.45),
             ),
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
           child: Text(
             c.intro,
-            style: const TextStyle(
-              color: Nova.secondary,
-              fontSize: 13,
-              height: 1.45,
-            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.45),
           ),
         ),
         DecoratedBox(
@@ -425,7 +417,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
             children: [
               for (final (i, step) in PhoneSetupStep.values.indexed) ...[
                 if (i > 0)
-                  const Divider(height: 1, indent: 56, color: Nova.separator),
+                  Divider(height: 1, indent: 56, color: Nova.separator),
                 _stepRow(i, step, s, p, open),
               ],
             ],
@@ -436,7 +428,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
             padding: const EdgeInsets.only(top: 10, left: 16),
             child: Text(
               c.actionFailed,
-              style: const TextStyle(color: Nova.red, fontSize: 13),
+              style: TextStyle(color: Nova.red, fontSize: 13),
             ),
           ),
         if (needsAck) _experimentalCard(p.firstOpen == null),
@@ -464,21 +456,13 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
         const SizedBox(height: 4),
         Text(
           stepsDone ? c.experimentalWizardNote : c.experimentalBody,
-          style: const TextStyle(
-            color: Nova.secondary,
-            fontSize: 13,
-            height: 1.4,
-          ),
+          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
         ),
         if (stepsDone) ...[
           const SizedBox(height: 4),
           Text(
             c.experimentalBody,
-            style: const TextStyle(
-              color: Nova.secondary,
-              fontSize: 13,
-              height: 1.4,
-            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
           ),
         ],
         const SizedBox(height: 8),
@@ -504,11 +488,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
         Text(
           c.successNote,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Nova.secondary,
-            fontSize: 13,
-            height: 1.4,
-          ),
+          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
         ),
         const SizedBox(height: 14),
         FilledButton(
@@ -528,11 +508,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
               ? c.revisitNote
               : c.wizardIntroSkip,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Nova.secondary,
-            fontSize: 13,
-            height: 1.4,
-          ),
+          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
         ),
       ],
     ),
@@ -542,9 +518,9 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
     final Color color = failed
         ? Nova.red
         : done
-        ? Nova.mint
+        ? Nova.accent
         : isCurrent
-        ? Nova.mint
+        ? Nova.accent
         : Nova.tertiary;
     return Container(
       width: 28,
@@ -556,12 +532,15 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
         border: Border.all(color: color, width: 1.5),
       ),
       child: failed
-          ? const Text(
+          ? Text(
               '!',
-              style: TextStyle(color: Nova.ink, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                color: Nova.onAccent,
+                fontWeight: FontWeight.w700,
+              ),
             )
           : done
-          ? const Icon(CupertinoIcons.checkmark_alt, size: 16, color: Nova.ink)
+          ? Icon(LucideIcons.check, size: 16, color: Nova.onAccent)
           : Text(
               '${index + 1}',
               style: TextStyle(
@@ -603,7 +582,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
                     copy.brief,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: Nova.secondary,
                       fontSize: 13,
                       height: 1.35,
@@ -618,7 +597,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
             padding: const EdgeInsets.only(left: 8, top: 2),
             child: Text(
               c.doneValue(step),
-              style: const TextStyle(color: Nova.mint, fontSize: 13),
+              style: TextStyle(color: Nova.accent, fontSize: 13),
             ),
           ),
       ],
@@ -669,11 +648,15 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
     _maybeStartPairing();
   }
 
-  Widget _text(String text, {Color color = Nova.secondary}) => Padding(
+  Widget _text(String text, {Color? color}) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: Text(
       text,
-      style: TextStyle(color: color, fontSize: 13, height: 1.45),
+      style: TextStyle(
+        color: color ?? Nova.secondary,
+        fontSize: 13,
+        height: 1.45,
+      ),
     ),
   );
 
@@ -701,7 +684,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
         Expanded(
           child: Text(
             text,
-            style: const TextStyle(color: Nova.secondary, fontSize: 13),
+            style: TextStyle(color: Nova.secondary, fontSize: 13),
           ),
         ),
       ],
@@ -729,11 +712,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
           const SizedBox(height: 4),
           Text(
             copy.body,
-            style: const TextStyle(
-              color: Nova.secondary,
-              fontSize: 13,
-              height: 1.4,
-            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
           ),
           const SizedBox(height: 8),
           FilledButton.tonal(
@@ -823,7 +802,7 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
       else ...[
         for (final (i, line) in c.notifyGuide.indexed) _text('${i + 1}. $line'),
       ],
-      if (found) _text(c.portFound, color: Nova.mint),
+      if (found) _text(c.portFound, color: Nova.accent),
       if (stage == PairingStage.pairing || stage == PairingStage.connecting)
         _working(c.working),
       _button(c.step(PhoneSetupStep.pairingCode).action!, () {

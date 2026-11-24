@@ -1,11 +1,13 @@
+import 'dart:math' as math;
 import 'dart:async';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import '../ui/theme.dart';
 import '../ui/pet_avatar.dart';
+import '../ui/pet_clip.dart';
 import '../ui/virtual_screen_pip.dart';
 import 'phone_voice_session.dart';
 import 'voice_companion.dart';
@@ -115,10 +117,10 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
 
   Widget _compact() => Material(
     key: const ValueKey('voice-compact-bar'),
-    color: Colors.white,
+    color: Nova.sheetCell,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(18),
-      side: const BorderSide(color: Color(0xffe2e9e5)),
+      borderRadius: BorderRadius.circular(NovaRadius.bubble),
+      side: BorderSide(color: Nova.separator),
     ),
     child: InkWell(
       borderRadius: BorderRadius.circular(18),
@@ -139,36 +141,32 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                   _actionError ?? 'Nova · $_status',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Nova.text, fontSize: 13),
+                  style: TextStyle(color: Nova.text, fontSize: 13),
                 ),
               ),
             ),
             IconButton(
               tooltip: t('返回通话', 'Return to call'),
               onPressed: widget.onExpand,
-              color: const Color(0xff1d2d27),
-              icon: const Icon(CupertinoIcons.arrow_up_left_arrow_down_right),
+              color: Nova.text,
+              icon: const Icon(LucideIcons.maximize2),
             ),
             IconButton(
               tooltip: session.muted ? t('取消静音', 'Unmute') : t('静音', 'Mute'),
               onPressed: session.active && !_ending
                   ? () => unawaited(_action(session.toggleMute))
                   : null,
-              color: session.muted
-                  ? const Color(0xffc85450)
-                  : const Color(0xff1d2d27),
-              icon: Icon(
-                session.muted ? CupertinoIcons.mic_slash : CupertinoIcons.mic,
-              ),
+              color: session.muted ? Nova.red : Nova.text,
+              icon: Icon(session.muted ? LucideIcons.micOff : LucideIcons.mic),
             ),
             IconButton.filled(
               tooltip: t('结束通话', 'End call'),
               onPressed: _ending ? null : () => unawaited(_end()),
               style: IconButton.styleFrom(
-                backgroundColor: const Color(0xffc85450),
-                foregroundColor: Colors.white,
+                backgroundColor: Nova.red,
+                foregroundColor: Nova.onAccent,
               ),
-              icon: const Icon(CupertinoIcons.phone_down_fill),
+              icon: const Icon(LucideIcons.phoneOff),
             ),
           ],
         ),
@@ -177,17 +175,20 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   );
 
   Widget _full() => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.dark.copyWith(
-      statusBarColor: Colors.transparent,
-      systemNavigationBarColor: const Color(0xfffaf9f6),
-      systemNavigationBarIconBrightness: Brightness.dark,
-    ),
+    value: (Nova.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+        .copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Nova.page,
+          systemNavigationBarIconBrightness: Nova.dark
+              ? Brightness.light
+              : Brightness.dark,
+        ),
     child: _fullSurface(),
   );
 
   Widget _fullSurface() => Material(
     key: const ValueKey('voice-fullscreen'),
-    color: const Color(0xfffaf9f6),
+    color: Nova.page,
     child: SafeArea(
       child: Column(
         children: [
@@ -198,17 +199,14 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                 IconButton(
                   tooltip: t('收起通话', 'Minimize call'),
                   onPressed: widget.onMinimize,
-                  icon: const Icon(
-                    CupertinoIcons.chevron_down,
-                    color: Nova.secondary,
-                  ),
+                  icon: Icon(LucideIcons.chevronDown, color: Nova.secondary),
                 ),
                 if ((defaultTargetPlatform == TargetPlatform.android ||
                         session.floatingSupported) &&
                     session.active)
                   IconButton(
                     tooltip: t('悬浮通话', 'Float call'),
-                    icon: const Icon(CupertinoIcons.rectangle_on_rectangle),
+                    icon: const Icon(LucideIcons.pictureInPicture2),
                     onPressed: () => _action(() async {
                       final shown = await session.minimizeToFloating();
                       if (!shown && mounted) {
@@ -228,7 +226,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                 Expanded(
                   child: _nativePip
                       ? Center(child: _pipSource(110, 58))
-                      : const Text(
+                      : Text(
                           'Nova',
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -243,10 +241,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                   onPressed: session.active || session.connecting
                       ? null
                       : widget.onSettings,
-                  icon: const Icon(
-                    CupertinoIcons.slider_horizontal_3,
-                    size: 21,
-                  ),
+                  icon: const Icon(LucideIcons.slidersHorizontal, size: 21),
                 ),
               ],
             ),
@@ -287,7 +282,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                       child: Text(
                         _status,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Nova.secondary,
                           fontSize: 13,
                           fontWeight: FontWeight.w400,
@@ -360,7 +355,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                                     : session.captionIsUser
                                     ? t('你', 'You')
                                     : 'Nova',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   color: Nova.secondary,
                                   fontSize: 12,
                                   fontWeight: FontWeight.w400,
@@ -408,7 +403,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                                   'Device audio was interrupted. Please restart the call.',
                                 ),
                                 'microphone_denied' => t(
-                                  '麦克风权限未授予，请在系统设置中允许 NovaCore 使用麦克风。',
+                                  '麦克风没有权限。去系统设置里允许 NovaCore 使用麦克风，再重新开始通话。',
                                   'Microphone permission was denied. Allow NovaCore to use the microphone in system settings.',
                                 ),
                                 'connection_http_401' => t(
@@ -505,7 +500,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     child: Text(
       text,
       textAlign: TextAlign.center,
-      style: const TextStyle(color: Nova.secondary, fontSize: 12, height: 1.4),
+      style: TextStyle(color: Nova.secondary, fontSize: 12, height: 1.4),
     ),
   );
 
@@ -515,6 +510,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     required VoidCallback? onPressed,
     bool selected = false,
     bool end = false,
+    bool start = false,
   }) => Expanded(
     child: Column(
       mainAxisSize: MainAxisSize.min,
@@ -524,15 +520,25 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
           onPressed: onPressed,
           style: IconButton.styleFrom(
             minimumSize: const Size(50, 50),
-            side: end
+            side: end || start || selected
                 ? BorderSide.none
-                : const BorderSide(color: Color(0xffe5e5de)),
+                : BorderSide(color: Nova.separator),
+            // Starting a call is the one primary action here, so it carries
+            // the voice colour; ending carries danger.
             backgroundColor: end
-                ? const Color(0xffb94f4c)
+                ? Nova.red
+                : start
+                ? Nova.voice
                 : selected
-                ? const Color(0xffdceee4)
-                : const Color(0xfffdfcf9),
-            foregroundColor: end ? Colors.white : Nova.text,
+                ? Nova.wash
+                : Nova.sheetCell,
+            foregroundColor: end || start
+                ? Nova.onAccent
+                : selected
+                ? Nova.accentInk
+                : Nova.text,
+            disabledBackgroundColor: Nova.cell,
+            disabledForegroundColor: Nova.tertiary,
           ),
           icon: Icon(icon, size: 22),
         ),
@@ -542,7 +548,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 11, color: Nova.secondary),
+          style: TextStyle(fontSize: 11, color: Nova.secondary),
         ),
       ],
     ),
@@ -558,9 +564,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
           children: [
             _control(
               label: session.muted ? t('取消静音', 'Unmute') : t('静音', 'Mute'),
-              icon: session.muted
-                  ? CupertinoIcons.mic_slash
-                  : CupertinoIcons.mic,
+              icon: session.muted ? LucideIcons.micOff : LucideIcons.mic,
               selected: session.muted,
               onPressed: session.active
                   ? () => unawaited(_action(session.toggleMute))
@@ -570,9 +574,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
               label: session.recordingCompatible
                   ? t('录屏外放', 'Recording speaker')
                   : t('扬声器', 'Speaker'),
-              icon: session.speaker
-                  ? CupertinoIcons.speaker_2
-                  : CupertinoIcons.ear,
+              icon: session.speaker ? LucideIcons.volume2 : LucideIcons.ear,
               selected: session.speaker,
               onPressed: session.active && !session.recordingCompatible
                   ? () => unawaited(_action(session.toggleSpeaker))
@@ -583,9 +585,10 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                   ? t('结束通话', 'End call')
                   : t('开始通话', 'Start call'),
               icon: session.active || session.connecting
-                  ? CupertinoIcons.phone_down_fill
-                  : CupertinoIcons.phone,
+                  ? LucideIcons.phoneOff
+                  : LucideIcons.phone,
               end: session.active || session.connecting,
+              start: !session.active && !session.connecting,
               onPressed: _ending
                   ? null
                   : session.active || session.connecting
@@ -594,6 +597,20 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
             ),
           ],
         ),
+        if (session.connecting && !session.active)
+          Padding(
+            key: const ValueKey('voice-controls-pending'),
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              session.recordingCompatible
+                  ? t(
+                      '接通后可静音；录屏模式固定外放',
+                      'Mute works once connected; recording mode keeps the speaker on',
+                    )
+                  : t('静音和扬声器在接通后可用', 'Mute and speaker work once connected'),
+              style: TextStyle(color: Nova.tertiary, fontSize: 12),
+            ),
+          ),
         const SizedBox(height: 4),
         TextButton(
           onPressed: session.active && session.isPlaying
@@ -621,15 +638,11 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     final delegate = session.delegates!;
     if (!delegate.busy) return const SizedBox.shrink();
     return Material(
-      color: const Color(0xffeef2ed),
-      borderRadius: BorderRadius.circular(16),
+      color: Nova.cell,
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
       child: ListTile(
         key: const ValueKey('voice-task'),
-        leading: const Icon(
-          CupertinoIcons.sparkles,
-          color: Nova.mint,
-          size: 19,
-        ),
+        leading: Icon(LucideIcons.sparkles, color: Nova.accent, size: 19),
         title: Text(
           _taskLabel(delegate.activeTool),
           style: const TextStyle(fontSize: 13),
@@ -663,9 +676,18 @@ class VoicePetVisual extends StatefulWidget {
 }
 
 class _VoicePetVisualState extends State<VoicePetVisual>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final _pulse = AnimationController(vsync: this);
+
+  /// Two iris rings closing in on the pet while the call connects.
+  late final _rings = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
   bool _reduced = false;
+
+  /// True from the moment a call stops connecting until the star clip ends.
+  bool _greeting = false;
   bool get _moving =>
       !_reduced &&
       const [
@@ -683,12 +705,11 @@ class _VoicePetVisualState extends State<VoicePetVisual>
     },
   );
   Color get _color => switch (widget.status) {
-    'error' => const Color(0xffff7b83),
-    'muted' => const Color(0xffcdd0da),
-    'connecting' || 'thinking' => const Color(0xffb8a7ff),
-    'speaking' => const Color(0xffffb46b),
-    'listening' => const Color(0xff86e5ff),
-    _ => const Color(0xffffe4c2),
+    'error' => Nova.red,
+    'muted' => Nova.tertiary,
+    'speaking' => Nova.accent,
+    'connecting' || 'thinking' || 'listening' => Nova.voice,
+    _ => Nova.separator,
   };
   void _sync() {
     if (_moving) {
@@ -700,63 +721,173 @@ class _VoicePetVisualState extends State<VoicePetVisual>
       _pulse.stop();
       _pulse.value = 0;
     }
+    if (!_reduced && widget.status == 'connecting') {
+      if (!_rings.isAnimating) _rings.repeat();
+    } else {
+      _rings.stop();
+      _rings.value = 0;
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
+    if (_reduced) _greeting = false;
     _sync();
   }
+
+  static const _live = ['listening', 'speaking', 'thinking'];
 
   @override
   void didUpdateWidget(covariant VoicePetVisual oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.status == 'connecting' && _live.contains(widget.status)) {
+      _greeting = !_reduced;
+      unawaited(HapticFeedback.lightImpact());
+    } else if (!_live.contains(widget.status)) {
+      // Hanging up, muting, failing or reconnecting ends the greeting.
+      _greeting = false;
+    }
     _sync();
+  }
+
+  /// The default pet acts out the call: an idle loop while connecting, then
+  /// the chest star lights once on connect. A custom photo stays still, and so
+  /// does everything under reduced motion.
+  Widget _pet(Widget still) {
+    if (_reduced || widget.petAvatar.hasCustom) return still;
+    final String asset;
+    if (widget.status == 'connecting') {
+      asset = PetClips.connecting;
+    } else if (_greeting) {
+      asset = PetClips.connected;
+    } else {
+      return still;
+    }
+    final decode = (130 * MediaQuery.devicePixelRatioOf(context)).ceil();
+    return ClipOval(
+      child: ColoredBox(
+        // The default portrait's own cream, so swapping to the clip is seamless.
+        color: const Color(0xFFFEFBF1),
+        child: SizedBox.square(
+          dimension: 148,
+          // One clip widget for both assets, so connecting hands over to the
+          // star without a gap; only the decoded frames are inset.
+          child: PetClip(
+            asset: asset,
+            loop: asset == PetClips.connecting,
+            decodeWidth: decode,
+            framePadding: const EdgeInsets.fromLTRB(9, 6, 9, 12),
+            placeholder: still,
+            onDone: () {
+              if (mounted) setState(() => _greeting = false);
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
     _pulse.dispose();
+    _rings.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Center(
     child: FittedBox(
-      child: AnimatedBuilder(
-        animation: _pulse,
-        child: PetAvatar(
-          store: widget.petAvatar,
-          size: 148,
-          borderRadius: BorderRadius.circular(74),
-        ),
-        builder: (context, avatar) {
-          final level = widget.isUserSpeaking && widget.inputLevel.isFinite
-              ? widget.inputLevel.clamp(0.0, 1.0)
-              : 0.0;
-          final scale = _reduced ? 1.0 : 1 + _pulse.value * .012 + level * .025;
-          return Transform.scale(
-            scale: scale,
-            child: DecoratedBox(
-              key: ValueKey('voice-pet-${widget.status}'),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: _color, width: 2),
-                boxShadow: [
-                  BoxShadow(
-                    color: _color.withValues(
-                      alpha: widget.status == 'muted' ? 0 : .20,
-                    ),
-                    blurRadius: 22 + (_reduced ? 0 : _pulse.value * 6),
-                  ),
-                ],
-              ),
-              child: Padding(padding: const EdgeInsets.all(3), child: avatar),
+      // The portrait or clip is built once per avatar change; the pulse only
+      // repaints the aura and rings around it.
+      child: ListenableBuilder(
+        listenable: widget.petAvatar,
+        builder: (context, _) => AnimatedBuilder(
+          animation: Listenable.merge([_pulse, _rings]),
+          builder: _aura,
+          child: _pet(
+            PetAvatar(
+              store: widget.petAvatar,
+              size: 148,
+              borderRadius: BorderRadius.circular(74),
             ),
-          );
-        },
+          ),
+        ),
       ),
     ),
   );
+
+  Widget _aura(BuildContext context, Widget? shown) {
+    final level = widget.isUserSpeaking && widget.inputLevel.isFinite
+        ? widget.inputLevel.clamp(0.0, 1.0)
+        : 0.0;
+    final scale = _reduced ? 1.0 : 1 + _pulse.value * .012 + level * .025;
+    final pet = Transform.scale(
+      scale: scale,
+      child: DecoratedBox(
+        key: const ValueKey('voice-pet-aura'),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: _color, width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: _color.withValues(
+                alpha: widget.status == 'muted' ? 0 : .20,
+              ),
+              blurRadius: 22 + (_reduced ? 0 : _pulse.value * 6),
+            ),
+          ],
+        ),
+        child: Padding(padding: const EdgeInsets.all(3), child: shown),
+      ),
+    );
+    return CustomPaint(
+      key: const ValueKey('voice-pet-rings'),
+      painter: widget.status == 'connecting'
+          ? _ClosingRings(_reduced ? null : _rings.value, Nova.voice)
+          : null,
+      child: Padding(padding: const EdgeInsets.all(28), child: pet),
+    );
+  }
+}
+
+/// Two thin rings that start wide and close onto the pet, one half a cycle
+/// behind the other. A null [t] (reduced motion) draws one still ring.
+class _ClosingRings extends CustomPainter {
+  _ClosingRings(this.t, this.color);
+  final double? t;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final inner = size.shortestSide / 2 - 28 + 6;
+    final outer = size.shortestSide / 2 - 2;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final t = this.t;
+    if (t == null) {
+      canvas.drawCircle(
+        center,
+        inner + (outer - inner) * .4,
+        paint..color = color.withValues(alpha: .35),
+      );
+      return;
+    }
+    for (final phase in [t, (t + .5) % 1]) {
+      // Ease in so the ring settles as it reaches the pet.
+      final eased = Curves.easeInCubic.transform(phase);
+      final radius = outer - (outer - inner) * eased;
+      final alpha = math.sin(math.pi * phase) * .55;
+      canvas.drawCircle(
+        center,
+        radius,
+        paint..color = color.withValues(alpha: alpha),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ClosingRings old) => old.t != t || old.color != color;
 }

@@ -329,8 +329,52 @@ class VoiceConfiguration {
     ),
     SpeechProvider.gemini =>
       asr ? const VoiceConfiguration().asr : const VoiceConfiguration().tts,
+    // Doubao big-model speech: one key for recognition and synthesis.
+    SpeechProvider.volcengine =>
+      asr
+          ? const VoiceServiceConfiguration(
+              endpoint: volcengineAsrEndpoint,
+              resourceId: 'volc.seedasr.sauc.duration',
+            )
+          : const VoiceServiceConfiguration(
+              endpoint: volcengineTtsEndpoint,
+              resourceId: 'seed-tts-2.0',
+              voice: 'zh_female_vv_uranus_bigtts',
+            ),
     _ => const VoiceServiceConfiguration(),
   };
+
+  /// Stock synthesis resources: Doubao 2.0 (`*_uranus_*` voices) and 1.0.
+  static const volcengineTtsResources = {'seed-tts-2.0', 'seed-tts-1.0'};
+
+  /// The stock resource a Doubao voice id needs, by its generation suffix
+  /// (the same rule as the runtime): 2.0 for `*_uranus_bigtts` and
+  /// `saturn_*`, 1.0 for `*_mars_bigtts` and `*_moon_bigtts`, otherwise null
+  /// (cloned or unknown voices keep their configured resource).
+  static String? volcengineVoiceResource(String voice) {
+    final name = voice.trim();
+    if (name.endsWith('_uranus_bigtts') || name.startsWith('saturn_')) {
+      return 'seed-tts-2.0';
+    }
+    if (name.endsWith('_mars_bigtts') || name.endsWith('_moon_bigtts')) {
+      return 'seed-tts-1.0';
+    }
+    return null;
+  }
+
+  /// Doubao voices offered on desktop too; any other id stays editable.
+  static const volcengineVoices = [
+    ('zh_female_vv_uranus_bigtts', 'Vivi 2.0（默认）', 'Vivi 2.0 (default)'),
+    ('zh_female_tianmeitaozi_mars_bigtts', '甜美桃子', 'Tianmei Taozi'),
+    ('zh_male_wenrouxiaoge_mars_bigtts', '温柔小哥', 'Wenrou Xiaoge'),
+    ('en_female_amanda_mars_bigtts', 'Amanda（英语）', 'Amanda (English)'),
+    ('en_male_jackson_mars_bigtts', 'Jackson（英语）', 'Jackson (English)'),
+  ];
+
+  static const volcengineAsrEndpoint =
+      'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
+  static const volcengineTtsEndpoint =
+      'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
 
   ModelConfiguration get fastLlmConfiguration => ModelConfiguration(
     endpoint: fastLlm.endpoint,
@@ -558,7 +602,10 @@ class VoiceSettings {
       asrProvider: provider,
       asr: asr,
     );
-    final value = await _prepare(_mergeDraft(draft, old), asrOnly: true);
+    final value = await _prepare(
+      _mergeDraft(draft, old, asrOnly: true),
+      asrOnly: true,
+    );
     final resolved = value.copyWith(
       asr: await _resolveService(
         value.asr,
@@ -628,8 +675,9 @@ class VoiceSettings {
 
   VoiceConfiguration _mergeDraft(
     VoiceConfiguration draft,
-    VoiceConfiguration? old,
-  ) {
+    VoiceConfiguration? old, {
+    bool asrOnly = false,
+  }) {
     VoiceServiceConfiguration merge(
       VoiceServiceConfiguration next,
       VoiceServiceConfiguration? previous,
@@ -664,10 +712,48 @@ class VoiceSettings {
         old?.integrated,
         draft.integratedProfile == old?.integratedProfile,
       ),
-      asr: merge(draft.asr, old?.asr, draft.asrProvider == old?.asrProvider),
-      tts: merge(draft.tts, old?.tts, draft.ttsProvider == old?.ttsProvider),
+      asr: _withDefaultResource(
+        merge(draft.asr, old?.asr, draft.asrProvider == old?.asrProvider),
+        draft.asrProvider,
+        asr: true,
+      ),
+      // Saving dictation alone leaves the stored synthesis setup untouched.
+      tts: asrOnly
+          ? merge(draft.tts, old?.tts, true)
+          : _withDefaultResource(
+              merge(draft.tts, old?.tts, draft.ttsProvider == old?.ttsProvider),
+              draft.ttsProvider,
+              asr: false,
+            ),
       fastLlm: merge(draft.fastLlm, old?.fastLlm, true),
     );
+  }
+
+  /// A blank Resource ID on the official Volcengine endpoint means the
+  /// public default, as on desktop; custom endpoints still need their own.
+  /// A preset synthesis voice also needs the model generation it belongs to,
+  /// so a stock Resource ID follows the chosen preset; any other ID is kept.
+  static VoiceServiceConfiguration _withDefaultResource(
+    VoiceServiceConfiguration value,
+    SpeechProvider provider, {
+    required bool asr,
+  }) {
+    if (provider != SpeechProvider.volcengine) return value;
+    final defaults = VoiceConfiguration.speechDefaults(provider, asr: asr);
+    if (value.endpoint != defaults.endpoint) return value;
+    final preset = asr
+        ? null
+        : VoiceConfiguration.volcengineVoiceResource(value.voice);
+    if (preset != null &&
+        (value.resourceId.isEmpty ||
+            VoiceConfiguration.volcengineTtsResources.contains(
+              value.resourceId,
+            ))) {
+      return value.copyWith(resourceId: preset);
+    }
+    return value.resourceId.isEmpty
+        ? value.copyWith(resourceId: defaults.resourceId)
+        : value;
   }
 
   Future<void> _write(VoiceConfiguration value) async {

@@ -101,7 +101,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Profile'));
+      await tester.tap(find.text('What Nova knows about you'));
       await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();

@@ -42,7 +42,7 @@ void main() {
     await mount(tester, repo);
     await tester.tap(find.text('Me'));
     await tester.pump();
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.text('What Nova knows about you'));
     await tester.pumpAndSettle();
     expect(find.text('A phone-owned profile'), findsOneWidget);
     expect(find.textContaining('Reconnect to make changes'), findsNothing);
@@ -63,7 +63,8 @@ void main() {
       });
       await mount(tester, repo);
       await openLibrary(tester, 'Todos');
-      expect(find.text('Read locally'), findsOneWidget);
+      // The Me overview previews the newest to-do as well.
+      expect(find.text('Read locally'), findsWidgets);
       expect(find.byTooltip('本机空间'), findsNothing);
       expect(find.textContaining('1 项待同步'), findsNothing);
       await tester.pageBack();

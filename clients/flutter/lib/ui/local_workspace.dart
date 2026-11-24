@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/life_host.dart';
 import 'components.dart';
 import 'local_tasks.dart';
@@ -18,7 +19,7 @@ class LifeControls extends StatelessWidget {
           (host.repo == null ? '正在打开本机事项' : '独立运行，事项保存在这个 Space。'),
       children: [
         NovaTile(
-          leading: const NovaIconTile(CupertinoIcons.play_circle),
+          leading: const NovaIconTile(LucideIcons.circlePlay),
           title: '任务与执行记录',
           trailing: const CupertinoListTileChevron(),
           onTap: host.repo == null

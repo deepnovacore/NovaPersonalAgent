@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
@@ -50,7 +50,7 @@ class _ComposerFixture {
 
   Future<TestGesture> record(WidgetTester tester) async {
     final gesture = await tester.startGesture(
-      tester.getCenter(find.byIcon(CupertinoIcons.mic_fill)),
+      tester.getCenter(find.byIcon(LucideIcons.mic)),
     );
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
@@ -88,7 +88,7 @@ void main() {
     await fixture.open();
     await tester.pumpWidget(fixture.panel(fixture.first));
     await tester.pumpAndSettle();
-    expect(find.byIcon(CupertinoIcons.mic_fill), findsOneWidget);
+    expect(find.byIcon(LucideIcons.mic), findsOneWidget);
     expect(fixture.microphoneRequests, 0);
     expect(fixture.audio.startCount, 0);
     expect(fixture.key.currentState!.dictation!.busy, false);
@@ -104,7 +104,7 @@ void main() {
       await tester.pumpWidget(fixture.panel(fixture.first));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Keep my draft');
-      await tester.tap(find.byIcon(CupertinoIcons.mic_fill));
+      await tester.tap(find.byIcon(LucideIcons.mic));
       await tester.pumpAndSettle();
       final hint = find.text('按住麦克风说话，松开后转成文字');
       expect(hint, findsOneWidget);
@@ -113,7 +113,7 @@ void main() {
         tester.getBottomLeft(hint).dy,
         lessThan(tester.getTopLeft(find.byType(TextField)).dy),
       );
-      final send = find.widgetWithIcon(IconButton, CupertinoIcons.arrow_up);
+      final send = find.widgetWithIcon(IconButton, LucideIcons.arrowUp);
       expect(tester.widget<IconButton>(send).onPressed, isNotNull);
       expect(fixture.microphoneRequests, 0);
       expect(fixture.audio.startCount, 0);
@@ -137,7 +137,7 @@ void main() {
     fixture.key.currentState!.input.text = 'Keep my existing draft';
     await tester.pump();
     final gesture = await fixture.record(tester);
-    final send = find.widgetWithIcon(IconButton, CupertinoIcons.arrow_up);
+    final send = find.widgetWithIcon(IconButton, LucideIcons.arrowUp);
     expect(tester.widget<IconButton>(send).onPressed, isNull);
     expect(fixture.key.currentState!.input.text, 'Keep my existing draft');
     expect(fixture.store.conversation(fixture.first)['messages'], isEmpty);

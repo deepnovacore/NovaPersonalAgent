@@ -123,11 +123,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
     _draft = support
         ? await settings.readSupportDraft()
         : await settings.readConversationDraft();
-    final draft = _draft ?? const <String, dynamic>{};
-    final endpoint = draft['endpoint'] as String?;
-    final address = endpoint ?? ModelPreset.byId('openrouter')!.endpoint;
+    var draft = _draft ?? const <String, dynamic>{};
     final saved = await savedProviders();
-    final selected = saved
+    SavedProvider? match(Map<String, dynamic> draft, String address) => saved
         .where(
           (p) => draft['credentialId'] != null
               ? p.id == draft['credentialId']
@@ -135,6 +133,30 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
                     ProviderCredentials.scopeForEndpoint(address),
         )
         .firstOrNull;
+    var address =
+        draft['endpoint'] as String? ??
+        ModelPreset.byId('openrouter')!.endpoint;
+    final proposing = !support && !credentialsOnly;
+    var selected = proposing && _draft == null ? null : match(draft, address);
+    // Coming back from adding a key should not leave the conversation model
+    // unselected: with nothing usable chosen, propose the first saved key and
+    // its recommended model (blank when the provider has none to suggest).
+    // Saving still happens only on the user's confirm.
+    final fallback = saved.firstOrNull;
+    if (proposing && selected == null && fallback != null) {
+      draft = {
+        'endpoint': fallback.endpoint,
+        'credentialId': fallback.id,
+        'protocol': fallback.protocol.name,
+        'model':
+            ModelPreset.forEndpoint(
+              fallback.endpoint,
+            )?.recommendedModels.firstOrNull ??
+            '',
+      };
+      address = fallback.endpoint;
+      selected = fallback;
+    }
     return ModelSettingsView(
       providerId: credentialsOnly
           ? ModelPreset.forEndpoint(address)?.id
@@ -160,7 +182,10 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
             ],
       customEndpoint: credentialsOnly,
       endpoint: address,
-      model: draft['model'] as String? ?? 'openai/gpt-4.1-mini',
+      // With no key saved yet there is no provider to name a model for.
+      model:
+          draft['model'] as String? ??
+          (proposing && saved.isEmpty ? '' : 'openai/gpt-4.1-mini'),
       protocol: ModelProtocol.values.byName(
         draft['protocol'] as String? ?? 'chatCompletions',
       ),

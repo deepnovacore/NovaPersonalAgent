@@ -280,7 +280,7 @@ On 2026-11-20 the project owner approved these files for the public website and 
 
 ## Desktop tray icons (2026-11-23)
 
-On 2026-11-23 the project owner reviewed and approved the desktop tray icons introduced in commit `bc7b2ee1` for the public repository and the v1.0.1 release. They replace the earlier crescent tray icon with the Eclipse ring on a dark square, derived from the approved Eclipse app icon. The approval covers these exact files; new sizes or edits need separate review.
+On 2026-11-23 the project owner reviewed and approved the desktop tray icons introduced in commit `bc7b2ee1` for the public repository and the v1.0.2 release. They replace the earlier crescent tray icon with the Eclipse ring on a dark square, derived from the approved Eclipse app icon. The approval covers these exact files; new sizes or edits need separate review.
 
 | File | SHA-256 |
 | --- | --- |
@@ -290,3 +290,21 @@ On 2026-11-23 the project owner reviewed and approved the desktop tray icons int
 | `clients/desktop/resources/tray/tray-22@2x.png` | `9db6c945971f84b28c2def6c2de980502f9445aae3f163b60481b13a52510d96` |
 | `clients/desktop/resources/tray/tray-32.png` | `7f7191f25c333ba99960947febf23e472ebdffed2abc7fab55033a730675fc6d` |
 | `clients/desktop/resources/tray/tray-32@2x.png` | `9a5da61f89f89a68a39ba7196d0a68438ea3c832ac5ee12532303a95492fcd6e` |
+
+## Mobile call Star Beast clips (2026-11-23)
+
+On 2026-11-23 the project owner approved two animations of the already approved default Star Beast from the launch-film work, an idle loop and the chest star lighting up, as call-screen animations in the public mobile app. The files below are derived by `scripts/derive-pet-clips.py` (every second frame of the 480×480, 30 fps transparent PNG sequences, resized to 360×360, light green despill on soft edges, animated WebP at 15 fps). A user's own avatar photo is never animated. The approval covers these exact bytes; re-encoded, retimed or new clips need separate review.
+
+| File | Source | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/pets/anim/connecting.webp` | idle sequence, 61 frames | `e1d1179c4e261307c9b956c306e05bc4dc57ca43d3eb7b7551c15604b8c16211` |
+| `clients/flutter/assets/pets/anim/connected.webp` | chest-star sequence, 61 frames | `0c1a6bffb4a88e107196a6c546f9bea8ab7c25c6f32292217ec6f20080f131fb` |
+
+## Desktop startup Star Beast clips (2026-11-23)
+
+On 2026-11-23 the project owner asked for the default Star Beast call animation to play on the desktop startup screen: the idle sequence while the workbench starts, then the chest-star sequence as it opens. Both desktop files are byte-identical to the mobile call animation approved on 2026-11-23 (animated WebP, 360×360, 61 frames at 15 fps); no new derivative was made. Only the default avatar is animated, and reduced motion keeps the still portrait. Re-encoded, retimed or new clips need separate review.
+
+| File | Sequence | SHA-256 |
+| --- | --- | --- |
+| `clients/desktop/src/renderer/assets/pets/connecting.webp` | Idle sequence | `e1d1179c4e261307c9b956c306e05bc4dc57ca43d3eb7b7551c15604b8c16211` |
+| `clients/desktop/src/renderer/assets/pets/connected.webp` | Chest-star sequence | `0c1a6bffb4a88e107196a6c546f9bea8ab7c25c6f32292217ec6f20080f131fb` |

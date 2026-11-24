@@ -89,14 +89,11 @@ const openBuild=async id=>{
  await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
 }
 const choose=async value=>{
- for(let i=0;i<4;i++){
-  await until(()=>evaluate(`(()=>{const button=document.querySelector('.composer-mode-active');return !button.disabled&&button.getAttribute('aria-busy')!=='true'})()`),Boolean,'mode ready')
-  const current=await evaluate(`document.querySelector('.composer-mode').dataset.mode`)
-  if(current===value)return
-  await evaluate(`document.querySelector('.composer-mode-active').click()`)
-  await until(()=>evaluate(`document.querySelector('.composer-mode').dataset.mode`),mode=>mode!==current,'mode changed')
- }
- assert.equal(await evaluate(`document.querySelector('.composer-mode').dataset.mode`),value)
+ // One button per mode, in MODES order.
+ const option=`document.querySelectorAll('.composer-mode .composer-mode-option')[${['chat','plan','build','delegate'].indexOf(value)}]`
+ await until(()=>evaluate(`(()=>{const group=document.querySelector('.composer-mode'),button=${option};return !!button&&!button.disabled&&group.getAttribute('aria-busy')!=='true'})()`),Boolean,'mode ready')
+ await evaluate(`${option}.click()`)
+ await until(()=>evaluate(`document.querySelector('.composer-mode').dataset.mode`),mode=>mode===value,'mode '+value)
 }
 
 const approval=async name=>{

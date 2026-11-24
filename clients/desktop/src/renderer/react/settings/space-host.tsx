@@ -1,4 +1,3 @@
-import {ExperienceSpacesPanel} from './experience-spaces'
 import React, {useEffect, useRef, useState} from 'react'
 import {Button} from '@radix-ui/themes'
 import {Action, Field, useCommand} from './controls'
@@ -10,8 +9,7 @@ const RELAY_CODES=new Set(['relay_unreachable','relay_unavailable','relay_respon
 // Rendered inside the standalone #space-host-section page (the left-nav heading
 // already names the category), so this panel must not wrap itself in a card.
 
-export function SpaceHostPanel({api}: any) {
- const [experienceActive,setExperienceActive]=useState(false)
+export function SpaceHostPanel({api,experienceActive=false}: any) {
  const {state, busy, error, command}=useCommand(api,'personalCommand','space.status')
  const [pending,setPending]=useState<any[]>([]),[pairingError,setPairingError]=useState(''),[fingerprints,setFingerprints]=useState<Record<string,string>>({}),[invitation,setInvitation]=useState<any>(null),[revoke,setRevoke]=useState<string|null>(null)
  const [detailsOpen,setDetailsOpen]=useState(false),[invitationFailed,setInvitationFailed]=useState(false)
@@ -32,7 +30,7 @@ export function SpaceHostPanel({api}: any) {
   return ()=>{active=false}
  },[api,state])
  const {qr_image,...wire}=invitation??{}
- return <><ExperienceSpacesPanel api={api} onActiveChange={setExperienceActive}/><div className="space-host-panel" aria-busy={busy} hidden={experienceActive}>
+ return <>{experienceActive&&<p className="hint" role="status">{label('体验空间开启时不能连接手机。回到「我的空间」后再配对。','Phone pairing is off while an experience Space is active. Switch back to My Space to pair.')}</p>}<div className="space-host-panel" aria-busy={busy} hidden={experienceActive}>
   <h3>{label('连接手机','Connect your phone')}</h3>
   <p className="personal-hint">{label('扫码后，在电脑确认手机指纹。','Scan the code, then confirm your phone’s fingerprint on this computer.')}</p>
   {(error||pairingError)&&<div className="space-host-actions" role="alert"><p>{pairingMessage(error||pairingError)}</p><Action disabled={busy} action={invitationFailed?createInvitation:()=>command()}>{invitationFailed?label('重试生成配对码','Retry pairing code'):error&&state?label('刷新连接状态','Refresh connection status'):label('重试','Retry')}</Action></div>}
@@ -166,7 +164,7 @@ export function SpaceCreateForm({api,label,onReady}:{api:any;label:(zh:string,en
   </div>
   </>}
   <div className="space-host-actions">
-   <Button type="button" disabled={working||phase==='restart_failed'} aria-busy={working} onClick={()=>void create()}>{dataMode==='existing'?label('连接本机数据','Connect existing data'):label('创建空间','Create Space')}</Button>
+   <Button type="button" className="space-create" disabled={working||phase==='restart_failed'} aria-busy={working} onClick={()=>void create()}>{dataMode==='existing'?label('连接本机数据','Connect existing data'):label('创建空间','Create Space')}</Button>
    {phase==='restart_failed'&&<Button type="button" onClick={()=>void restart()}>{label('重启后台','Restart backend')}</Button>}
   </div>
   {phase==='creating'&&<p role="status">{label('正在创建空间…','Creating the Space…')}</p>}

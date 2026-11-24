@@ -5,8 +5,8 @@
 // auto-expand on takeover, reduced motion); no Mika code or assets are copied.
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
@@ -16,8 +16,8 @@ const pipCollapsedWidth = 96.0;
 const pipExpandedWidth = 220.0;
 const _controlsHeight = 48.0;
 const _pipRadius = 14.0;
-const pipWorkingColor = Nova.mint;
-const pipNeedsYouColor = Color(0xffe8913a);
+Color get pipWorkingColor => Nova.accent;
+Color get pipNeedsYouColor => Nova.star;
 
 String _takeoverPrompt(PhoneRun run, String language) {
   final zh = language == 'zh';
@@ -342,7 +342,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
             return DecoratedBox(
               key: ValueKey(needs ? 'pip-needs-you' : 'pip-working'),
               decoration: BoxDecoration(
-                color: Nova.ink,
+                color: Nova.page,
                 borderRadius: BorderRadius.circular(_pipRadius),
                 border: Border.all(
                   color: color.withValues(alpha: needs ? .55 + pulse * .45 : 1),
@@ -417,7 +417,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                         width: 24,
                         height: 24,
                         child: Icon(
-                          CupertinoIcons.xmark,
+                          LucideIcons.x,
                           size: 13,
                           color: Colors.white,
                         ),
@@ -448,18 +448,14 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                 style: const TextStyle(color: Colors.white70, fontSize: 13),
               ),
             )
-          : const Icon(
-              CupertinoIcons.device_phone_portrait,
-              color: Colors.white38,
-              size: 22,
-            ),
+          : const Icon(LucideIcons.smartphone, color: Colors.white38, size: 22),
     ),
   );
 
   Widget _controls(PhoneRun run) => SizedBox(
     height: _controlsHeight,
     child: ColoredBox(
-      color: Nova.ink,
+      color: Nova.page,
       child: Row(
         children: [
           Expanded(
@@ -475,7 +471,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                     key: const ValueKey('pip-take-over'),
                     onPressed: () =>
                         _command(() => tracker.takeover(run.taskId)),
-                    style: _buttonStyle(Nova.mint),
+                    style: _buttonStyle(Nova.accent),
                     child: Text(t('我来', 'Take over')),
                   ),
           ),
@@ -489,11 +485,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                 backgroundColor: Nova.red.withValues(alpha: 0.14),
                 shape: const CircleBorder(),
               ),
-              icon: const Icon(
-                CupertinoIcons.stop_fill,
-                size: 18,
-                color: Nova.red,
-              ),
+              icon: Icon(LucideIcons.square, size: 18, color: Nova.red),
             ),
         ],
       ),
@@ -647,7 +639,7 @@ class _VirtualScreenViewState extends State<VirtualScreenView>
                                         ),
                                       )
                                     : const Icon(
-                                        CupertinoIcons.device_phone_portrait,
+                                        LucideIcons.smartphone,
                                         color: Colors.white38,
                                         size: 22,
                                       ),

@@ -13,7 +13,7 @@ import {WorkspacePage} from './pages'
 import {TasksPage,TaskDetail,ScheduledTasksPage,ExecutorFloat} from './tasks'
 import type {WorkbenchRuntime} from './personal-view'
 
-const PAGES=[{id:'timeline',label:'时间线',Icon:Clock3},{id:'ideas',label:'想法',Icon:Lightbulb},{id:'goals',label:'目标',Icon:Target},{id:'feeds',label:'资讯',Icon:Newspaper},{id:'tasks',label:'任务',Icon:Zap},{id:'profile',label:'关于我',Icon:User},{id:'assistant',label:'nova',Icon:Bot}]
+const PAGES=[{id:'timeline',label:'时间线',Icon:Clock3},{id:'ideas',label:'想法',Icon:Lightbulb},{id:'goals',label:'目标',Icon:Target},{id:'feeds',label:'资讯',Icon:Newspaper},{id:'tasks',label:'任务',Icon:Zap},{id:'profile',label:'关于我',Icon:User},{id:'assistant',label:'Nova',Icon:Bot}]
 function activeCount(c:any,work:any){const tasks=c.snapshot?.tasks??[],owned=new Set(tasks.flatMap((task:any)=>task.work_ids??[]));return tasks.filter((task:any)=>!task.trigger?.schedule_id?.startsWith('builtin-source-')&&['queued','running','verifying','waiting'].includes(task.phase)).length+(work?.tasks??[]).filter((task:any)=>!owned.has(task.work_id)&&['started','working'].includes(task.phase)).length}
 function WindowGrip({api}:{api:any}){
  const gesture=useMemo(()=>new OrbDragGesture(),[])
@@ -41,7 +41,7 @@ function SharedIdeas({ideas,compact=false,disabled,onSend}:{ideas:SharedIdea[],c
 }
 export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  const revision=useSyncExternalStore(runtime.subscribe,runtime.snapshot,runtime.snapshot)
- const assistantName=((runtime.controller.ordinarySpace?runtime.identityValue?.profile?.assistantName:undefined)??runtime.controller.snapshot?.soul?.assistant_name??'nova').trim()||'nova'
+ const assistantName=((runtime.controller.ordinarySpace?runtime.identityValue?.profile?.assistantName:undefined)??runtime.controller.snapshot?.soul?.assistant_name??'Nova').trim()||'Nova'
  const pageLabel=(id:string,label:string)=>id==='assistant'?assistantName:t(label)
  const c=runtime.controller,{api,tasks,speakingLevel}=runtime.options,run=runtime.run
  const [selected,setSelected]=useState('timeline'),[taskTab,setTaskTab]=useState('tasks'),[taskId,setTaskId]=useState<string|null>(null),[approvalFocus,setApprovalFocus]=useState(false),[scheduleId,setScheduleId]=useState<string|null>(null),[previewPlan,setPreviewPlan]=useState(false),[planPending,setPlanPending]=useState(false),[maximized,setMaximized]=useState(false),[clock,setClock]=useState(0)
@@ -142,7 +142,7 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
   <section className="nova-column" aria-label={t('Nova · 主对话')}>
    <header className="page-head"><WindowGrip api={api}/><span className="workbench-status" role="status" data-state={startupFailed?'disconnected':c.connected?'connected':c.everConnected?'disconnected':'connecting'}>{status}</span><select aria-label={t('显示模式')} value={c.presentationMode} disabled={c.presentationPending} onChange={event=>void run(()=>c.setPresentation(event.target.value))}>{[['workbench','工作台'],['orb','悬浮球'],['background','隐藏']].map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select><Tooltip content={t('打开设置')}><button type="button" className="workspace-utility" aria-label={`${t('设置')} · ${t('打开设置')}`} onClick={()=>openSettings()}><Settings/><span className="utility-label">{t('设置')}</span></button></Tooltip><Tooltip content={t('收起为悬浮球')}><button type="button" className="workspace-utility" aria-label={`${t('收起')} · ${t('收起为悬浮球')}`} onClick={()=>void run(()=>c.setPresentation('orb'))}><Minimize2/><span className="utility-label">{t('收起')}</span></button></Tooltip></header>
    {(c.ordinarySpace||runtime.startupValue?.stage==='credentials')&&startupMessage(runtime.startupValue)&&<p id="startup-notice" data-stage={runtime.startupValue?.stage} className={startupFailed?'page-error':'page-notice'} role={startupFailed?'alert':'status'}>{startupMessage(runtime.startupValue)}{startupFailed&&<Button variant="soft" onClick={()=>openSettings()}>{t('打开设置')}</Button>}</p>}
-   {c.experience&&<Button variant="soft" onClick={()=>openSettings('space')}>{c.snapshot?.experience?.name} · Space</Button>}
+   {c.experience&&<Button variant="soft" onClick={()=>openSettings('experience')}>{c.snapshot?.experience?.name} · Space</Button>}
    {stateNotice&&<p className="page-notice" role="status">{t('状态文件无法读取（{0}），已从空状态启动。原文件：{1}；已保留备份：{2}。',stateNotice.code,stateNotice.original_path,stateNotice.backup_path)}</p>}
    {c.error&&<p className="page-error" role="alert">{t(c.error)}</p>}{c.taskNotice&&<p className="chat-notice" role="status" aria-live="polite">{t(c.taskNotice)}</p>}
    <ChatPane key={c.experience?.id??'personal'} ref={runtime.chat} c={c} run={run} api={pageApi} onHome={showHome} openTask={(id:string)=>void run(()=>openTask(id))} openSchedule={openSchedule} onPreviewPlan={openPlan} speakingLevel={speakingLevel} revision={revision} companionForm={runtime.companionForm} openingIdeas={canSendIdea()&&<SharedIdeas ideas={ideas.slice(0,3)} compact disabled={false} onSend={sendIdea}/>}/>

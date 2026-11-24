@@ -44,7 +44,8 @@
   --shadow-3: 0 12px 32px rgba(20, 24, 31, .12);
 
   /* Typography. */
-  --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* System UI faces only (no bundled fonts); the same stack as Radix in react/theme.css. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
   --text-2xs: 10px;
   --text-xs: 11px;

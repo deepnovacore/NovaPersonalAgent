@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/ui/tool_step.dart';
@@ -437,7 +438,7 @@ void main() {
     ) async {
       await _pumpGroup(tester, _shells(8));
       expect(find.text('8 次工具调用'), findsOneWidget);
-      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+      expect(find.byIcon(LucideIcons.circleCheck), findsOneWidget);
       expect(find.text('执行命令 · step0'), findsNothing);
       await tester.tap(find.text('8 次工具调用'));
       await tester.pumpAndSettle();
@@ -456,7 +457,7 @@ void main() {
         const ToolStep(name: 'shell_execute', status: 'outcome_unknown'),
       ]);
       expect(find.text('3 次工具调用 · 有 1 步没完成或需要你确认'), findsOneWidget);
-      expect(find.byIcon(Icons.info_outline), findsOneWidget);
+      expect(find.byIcon(LucideIcons.info), findsOneWidget);
     });
 
     testWidgets('animations follow the reduced-motion setting', (tester) async {
@@ -545,7 +546,7 @@ void main() {
 
   group('StepRail', () {
     test('dots use Nova colors per state', () {
-      expect(StepRailPainter.dotColor(ToolStepState.run), Nova.mint);
+      expect(StepRailPainter.dotColor(ToolStepState.run), Nova.accent);
       expect(StepRailPainter.dotColor(ToolStepState.wait), Nova.amber);
       expect(StepRailPainter.dotColor(ToolStepState.ok), Nova.secondary);
       expect(

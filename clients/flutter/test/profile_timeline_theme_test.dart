@@ -63,7 +63,7 @@ void main() {
         MaterialApp(
           theme: ThemeData(
             colorScheme: ColorScheme.fromSeed(
-              seedColor: Nova.mint,
+              seedColor: Nova.accent,
               brightness: brightness,
             ),
           ),
@@ -81,15 +81,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    final theme = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: Nova.mint,
-        brightness: brightness,
-      ),
-    );
+    final theme = novaTheme(brightness);
     testWidgets('Profile text and labels contrast in $brightness', (
       tester,
     ) async {
+      Nova.dark = brightness == Brightness.dark;
+      addTearDown(() => Nova.dark = false);
       await tester.pumpWidget(
         MaterialApp(
           theme: theme,
@@ -107,7 +104,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expectReadable(tester, 'Sample profile');
-      expectReadable(tester, 'Profile');
+      expectReadable(tester, 'What Nova knows about you');
       expectReadable(tester, 'Written by you');
       expectReadable(tester, 'View full profile');
       expect(tester.takeException(), isNull);
@@ -115,6 +112,8 @@ void main() {
     testWidgets('Timeline cards and nested step contrast in $brightness', (
       tester,
     ) async {
+      Nova.dark = brightness == Brightness.dark;
+      addTearDown(() => Nova.dark = false);
       tester.view.physicalSize = const Size(440, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
