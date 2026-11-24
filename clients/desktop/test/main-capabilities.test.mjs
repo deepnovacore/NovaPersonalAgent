@@ -10,7 +10,7 @@ import {resolveSecretConfiguration} from '../src/main/backend.mjs'
 import {createBackendSupervisor} from '../src/main/backend-supervisor.mjs'
 import {classifyBackendFailure} from '../src/main/backend-supervisor.mjs'
 import {capabilityPath, capabilityDocumentRevision, readCapabilityDocument} from '../src/main/capabilities-settings.mjs'
-import {applyLocalModelEnvironment, localModelConflict} from '../src/main/local-models/settings.mjs'
+import {configureLocalEnvironment} from '../src/main/local-models/settings.mjs'
 import {normalizeSettings} from '../src/main/settings-store.mjs'
 
 const LOCAL_ENDPOINT = Object.freeze({baseUrl: 'http://127.0.0.1:45000/v1', apiKey: 'local-key', model: 'qwen3.5-4b'})
@@ -37,16 +37,16 @@ test('actual main prelaunch registry failures stop the supervisor without schedu
     await supervisor.stop()
   }
 })
-async function launchEnvironment({codingBackend, desktopConfig = {}, codexStatus = {status: 'ready'}, settings}) {
+async function launchEnvironment({codingBackend, desktopConfig = {}, codexStatus = {status: 'ready'}, settings, quitDrain = null}) {
   const specs = []
   const context = vm.createContext({refreshSpaceModels: async () => {}, acceptance: null, readCapabilityDocument: () => ({version: 1}), classifyBackendFailure,
     accessCredentials: fn => fn(), refreshCapabilityEditor() {}, preferredLanguage: () => 'en', acceptanceBackendSettings: value => value,
-    currentSettings: settings ?? (codingBackend === undefined ? {} : {codingBackend}), process: {env: {}, cwd: () => '/tmp'}, desktopConfig, codexStatus, codingBlockedByCodex,
+    quitDrain, currentSettings: settings ?? (codingBackend === undefined ? {} : {codingBackend}), process: {env: {}, cwd: () => '/tmp'}, desktopConfig, codexStatus, codingBlockedByCodex,
     randomBytes: () => Buffer.alloc(16), createReadinessListener: () => ({endpoint: Promise.resolve('ep'), close() {}}), createBackendDiagnosticCollector: () => ({}),
     decryptSecretsForSpawn: () => ({}), secretCodec: {}, settingsGeneration: 0, launchGeneration: 0, mainWindow: null, app: {isPackaged: false, getAppPath: () => '/app', getPreferredSystemLanguages: () => ['en']},
     nodeRuntimeEntry: () => 'entry', packageRoot: '/pkg', realpathSync: value => value, existsSync: () => false, chatGptFile: () => '/tmp/fixture-chatgpt-accounts.enc', resolve: (...parts) => parts.join('/'), openSetupWindow: () => {},
     backendLaunchSpec: () => { const spec = {env: {}}; specs.push(spec); return spec },
-    applyLocalModelEnvironment, localModelConflict, localModels: () => ({llmEndpoint: async settings => settings?.modelService === 'local' ? LOCAL_ENDPOINT : null}),
+    configureLocalEnvironment, loadModelRuntime: async () => ({loadSettings: env => env, implicitModelRoutes: () => ({support: {provider: 'qwen', model: 'cloud-support'}, watch: {provider: 'qwen', model: 'cloud-watch'}})}), localModels: () => ({llmEndpoint: async settings => settings?.modelService === 'local' ? LOCAL_ENDPOINT : null}),
     // Stop right after the spawn environment is built; the fork itself is not under test.
     describeHostBlockingEnvironment: (_environment, textConversations) => {assert.equal(textConversations, true); return {pipeline: 'cascaded', missing: ['DASHSCOPE_API_KEY']}}})
   vm.runInContext(launch, context)
@@ -140,4 +140,11 @@ test('actual main points the launch environment at the local LLM when local mode
   assert.equal(env.SELF_HOSTED_LLM_API_KEY, LOCAL_ENDPOINT.apiKey)
   const cloud = await launchEnvironment({settings: normalizeSettings({localModels: {llm: 'qwen3.5-4b'}})})
   assert.equal(cloud.CASCADE_LLM_PROVIDER, undefined)
+  assert.equal(cloud.MODEL_ROUTES, undefined)
+  const mixed = await launchEnvironment({settings: normalizeSettings({modelService: 'local', localModels: {llm: 'qwen3.5-4b', stages: {task: 'local', support: 'cloud'}}})})
+  assert.deepEqual(JSON.parse(mixed.MODEL_ROUTES).support, {provider: 'qwen', model: 'cloud-support'}, 'a stage left in the cloud keeps the model it had')
+  assert.equal(JSON.parse(mixed.MODEL_ROUTES).conversationText.provider, 'self-hosted')
+  assert.equal(JSON.parse(mixed.MODEL_ROUTES).watch.model, 'cloud-watch')
+  const late = await launchEnvironment({settings: normalizeSettings({modelService: 'local', localModels: {llm: 'qwen3.5-4b'}}), quitDrain: Promise.resolve()})
+  assert.equal(late.SELF_HOSTED_LLM_BASE_URL, '', 'a launch still running when the app quits loads no model')
 })

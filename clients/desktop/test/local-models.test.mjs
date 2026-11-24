@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import {spawnSync} from 'node:child_process'
+import {spawn, spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
-import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
@@ -10,7 +10,7 @@ import test from 'node:test'
 import tar from 'tar-stream'
 
 import {assessModel, defaultLocalSelection, loadCatalog, validateCatalog} from '../src/main/local-models/catalog.mjs'
-import {LocalModelManager, selectArchiveEntry} from '../src/main/local-models/manager.mjs'
+import {LocalModelManager, orderSources, selectArchiveEntry} from '../src/main/local-models/manager.mjs'
 
 const GIB = 1024 ** 3
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -68,6 +68,7 @@ test('the shipped catalog validates and every LLM carries a vision projector', (
   for (const model of catalog.models.filter(model => model.stage === 'llm')) {
     assert.ok(model.files.some(file => file.role === 'mmproj'), model.id)
     assert.ok(model.files.every(file => file.sources.some(source => source.startsWith('https://modelscope.cn/'))), `${model.id} has a ModelScope mirror`)
+    assert.ok(model.files.every(file => file.sources.some(source => source.startsWith('https://huggingface.co/'))), `${model.id} has a Hugging Face mirror`)
   }
   for (const stage of ['llm', 'asr', 'tts']) assert.ok(catalog.models.some(model => model.stage === stage), stage)
 })
@@ -93,6 +94,13 @@ test('default selection prefers the largest recommended Chinese-first LLM and th
   assert.deepEqual(defaultLocalSelection(catalog, {platform: 'macos', ramBytes: 32 * GIB, arch: 'arm64'}),
     {llm: 'qwen3.5-4b', asr: 'sensevoice-small-int8', tts: 'kokoro-zh-en-v1.1-int8'})
   assert.equal(defaultLocalSelection(catalog, {platform: 'macos', ramBytes: 8 * GIB, arch: 'arm64'}).llm, 'qwen3.5-2b')
+  const failed = catalog.models.filter(model => model.capabilities?.taskExecution === 'unsupported').map(model => model.id)
+  assert.deepEqual(failed.sort(), ['minicpm-v4.7-1b', 'qwen3.5-0.8b'])
+  // The largest tier that fits is skipped once it fails the task evaluation.
+  const demoted = {...catalog, models: catalog.models.map(model => model.id === 'qwen3.5-4b' ? {...model, capabilities: {...model.capabilities, taskExecution: 'unsupported'}} : model)}
+  const fallback = defaultLocalSelection(demoted, {platform: 'macos', ramBytes: 32 * GIB, arch: 'arm64'}).llm
+  assert.ok(fallback, 'a smaller tier is chosen instead')
+  assert.notEqual(fallback, 'qwen3.5-4b', 'a tier that failed the task evaluation is never the default')
 })
 
 test('archive entries drop the wrapper directory and never escape it', () => {
@@ -145,6 +153,26 @@ test('a server that ignores Range restarts the file instead of appending a dupli
   writeFileSync(resolve(root, '.partial', 'test-llm', 'model.gguf.part'), model.subarray(0, 20_000))
   const files = await manager.download('test-llm')
   assert.equal(statSync(files.model).size, model.length)
+})
+
+test('mirrors are ordered by interface language and keep the others as fallbacks', () => {
+  const sources = ['https://modelscope.cn/m', 'https://huggingface.co/m', 'https://github.com/m']
+  assert.deepEqual(orderSources(sources, 'zh-CN'), sources)
+  assert.deepEqual(orderSources(sources, 'en'), ['https://huggingface.co/m', 'https://modelscope.cn/m', 'https://github.com/m'])
+  assert.deepEqual(orderSources(['https://github.com/a.tar.bz2'], 'en'), ['https://github.com/a.tar.bz2'])
+})
+
+test('an English interface downloads from Hugging Face first', async t => {
+  const model = Buffer.from('weights')
+  const server = await serve({'/ms/model.gguf': {body: model}, '/hf/model.gguf': {body: model}})
+  t.after(server.close)
+  const root = temporary()
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const catalog = catalogWith([{role: 'model', name: 'model.gguf', bytes: model.length, sha256: sha(model),
+    sources: ['https://modelscope.cn/ms/model.gguf', 'https://huggingface.co/hf/model.gguf']}])
+  const fetchImpl = (url, init) => fetch(url.replace(/^https:\/\/(modelscope\.cn|huggingface\.co)/, server.base), init)
+  await new LocalModelManager({root, catalog, fetchImpl, language: () => 'en'}).download('test-llm')
+  assert.deepEqual(server.requests.map(request => request.url), ['/hf/model.gguf'])
 })
 
 test('a failing mirror falls back to the next source', async t => {
@@ -267,9 +295,11 @@ test('archives extract selected entries and remove deletes everything', async t 
   assert.equal((await manager.status('test-asr')).state, 'absent')
 })
 
-import {applyLocalModelEnvironment, localLlmRequired, localModelConflict, normalizeLocalModels} from '../src/main/local-models/settings.mjs'
+import {applyLocalModelEnvironment, configureLocalEnvironment, localLlmRequired, localModelConflict, normalizeLocalModels} from '../src/main/local-models/settings.mjs'
 import {normalizeSettings, publicSettings} from '../src/main/settings-store.mjs'
-import {LlamaServerSupervisor, llamaServerArguments} from '../src/main/local-models/llama-server.mjs'
+import {LlamaServerSupervisor, engineFailureReason, llamaServerArguments, sweepStaleServers} from '../src/main/local-models/llama-server.mjs'
+import {createLocalModelService} from '../src/main/local-models/service.mjs'
+import {completeConfiguredExperience} from '../src/main/experience-model.mjs'
 import {EventEmitter} from 'node:events'
 
 const ENDPOINT = Object.freeze({baseUrl: 'http://127.0.0.1:41234/v1', apiKey: 'k'.repeat(48), model: 'qwen3.5-4b'})
@@ -300,6 +330,7 @@ test('the local environment routes selected lanes to the loopback llama-server',
   assert.deepEqual(routes.conversationText, {provider: 'self-hosted', model: 'qwen3.5-4b'})
   assert.deepEqual(routes.compressor, {provider: 'self-hosted', model: 'qwen3.5-4b'})
   assert.deepEqual(routes.watch, {provider: 'qwen', model: 'qwen-vl'}, 'lanes without a local engine keep their cloud route')
+  assert.equal(env.CONVERSATION_TOOL_PROFILE, 'local', 'a local conversation model gets the local tool set')
 })
 
 test('cloud stages and the cloud service leave the environment untouched', () => {
@@ -308,8 +339,9 @@ test('cloud stages and the cloud service leave the environment untouched', () =>
   assert.equal(env.CASCADE_LLM_PROVIDER, 'deepseek')
   assert.equal(JSON.parse(env.MODEL_ROUTES).conversationText, undefined)
   assert.deepEqual(JSON.parse(env.MODEL_ROUTES).support, {provider: 'self-hosted', model: 'qwen3.5-4b'})
-  const cloud = applyLocalModelEnvironment({CASCADE_LLM_PROVIDER: 'deepseek'}, normalizeSettings({localModels: {llm: 'qwen3.5-4b'}}), ENDPOINT)
-  assert.deepEqual(cloud, {CASCADE_LLM_PROVIDER: 'deepseek'})
+  assert.equal(env.CONVERSATION_TOOL_PROFILE, undefined, 'a cloud conversation model keeps the full tool set')
+  const cloud = applyLocalModelEnvironment({CASCADE_LLM_PROVIDER: 'deepseek', CONVERSATION_TOOL_PROFILE: 'local'}, normalizeSettings({localModels: {llm: 'qwen3.5-4b'}}), ENDPOINT)
+  assert.deepEqual(cloud, {CASCADE_LLM_PROVIDER: 'deepseek'}, 'an inherited profile does not outlive local mode')
 })
 
 test('an unavailable local engine fails visibly instead of falling back to a paid provider', () => {
@@ -337,7 +369,7 @@ test('a lane left on a remote self-hosted deployment conflicts with local lanes'
   assert.deepEqual(localModelConflict(remote, supportOnly), {code: 'self_hosted_conflict', lanes: ['conversationText']})
   const routed = {SELF_HOSTED_LLM_BASE_URL: 'https://llm.example.com/v1', MODEL_ROUTES: JSON.stringify({watch: {provider: 'self-hosted', model: 'vl'}})}
   assert.deepEqual(localModelConflict(routed, normalizeSettings({modelService: 'local', localModels: {llm: 'qwen3.5-4b'}})).lanes, ['watch'])
-  assert.equal(localModelConflict({CASCADE_LLM_PROVIDER: 'self-hosted'}, supportOnly), null, 'no remote deployment is configured')
+  assert.deepEqual(localModelConflict({CASCADE_LLM_PROVIDER: 'self-hosted'}, supportOnly)?.lanes, ['conversationText'], 'a missing remote address must not become the local engine')
   assert.equal(localModelConflict({...remote, CASCADE_LLM_PROVIDER: 'deepseek'}, supportOnly), null)
   assert.equal(localModelConflict(remote, normalizeSettings({localModels: {llm: 'qwen3.5-4b'}})), null, 'the cloud service never conflicts')
 })
@@ -352,8 +384,12 @@ test('llama-server runs on loopback with a bearer key, Jinja tool templates and 
   assert.ok(args.includes('--jinja'))
 })
 
-function fakeChild() {
+function fakeChild(args) {
   const child = new EventEmitter()
+  // Like llama-server, it says which address it listens on once the model is loaded.
+  if (args) queueMicrotask(() => { child.stderr.emit('data', 'srv  server_on_li: listening on http://127.'); child.stderr.emit('data', `0.0.1:${args[args.indexOf('--port') + 1]}\n`) })
+  // No process has this pid; only its presence matters (a failed spawn has none).
+  child.pid = 2 ** 30
   child.stdout = new EventEmitter(); child.stderr = new EventEmitter()
   child.exitCode = null; child.signalCode = null
   child.kill = signal => { child.signalCode = signal; queueMicrotask(() => child.emit('exit', null, signal)) }
@@ -368,7 +404,7 @@ test('the supervisor reuses a ready server and restarts it for a different model
     binary: '/bin/llama-server',
     keyDirectory,
     spawnImpl: (binary, args) => {
-      const child = fakeChild()
+      const child = fakeChild(args)
       spawned.push({args, child, key: readFileSync(args[args.indexOf('--api-key-file') + 1], 'utf8').trim()})
       return child
     },
@@ -379,8 +415,7 @@ test('the supervisor reuses a ready server and restarts it for a different model
   const first = await supervisor.ensure({modelId: 'a', files})
   assert.equal(first.baseUrl, 'http://127.0.0.1:40000/v1')
   assert.equal(spawned[0].key, first.apiKey)
-  const {readdirSync} = await import('node:fs')
-  assert.deepEqual(readdirSync(keyDirectory), [], 'the key file is removed once the server is ready')
+  assert.deepEqual(readdirSync(keyDirectory).filter(name => name.endsWith('.key')), [], 'the key file is removed once the server is ready')
   assert.equal(await supervisor.ensure({modelId: 'a', files}), first)
   assert.equal(spawned.length, 1)
   const second = await supervisor.ensure({modelId: 'b', files: {model: '/b.gguf'}})
@@ -389,6 +424,7 @@ test('the supervisor reuses a ready server and restarts it for a different model
   assert.notEqual(second.apiKey, first.apiKey)
   await supervisor.stop()
   assert.equal(supervisor.endpoint, null)
+  assert.deepEqual(readdirSync(keyDirectory), [])
 })
 
 test('stop() abandons a start that has not spawned yet', async t => {
@@ -422,4 +458,310 @@ test('a server that exits while loading reports engine_exited with its recent lo
     portImpl: async () => 40100,
   })
   await assert.rejects(supervisor.ensure({modelId: 'a', files: {model: '/a.gguf'}}), error => error.code === 'engine_exited' && error.log.includes('failed to load model'))
+})
+
+test('a conversation moved to the local engine leaves unset cloud lanes on their own provider', async () => {
+  const settings = normalizeSettings({modelService: 'local', localModels: {llm: 'qwen3.5-4b', stages: {support: 'cloud'}}})
+  const implicit = {support: {provider: 'qwen', model: 'qwen-flash'}, fast: {provider: 'qwen', model: 'qwen-flash'}, compressor: {provider: 'qwen', model: 'qwen-flash'}, watch: {provider: 'qwen', model: 'qwen3-vl-plus'}}
+  const loaded = []
+  const loadRuntime = async () => ({loadSettings: (env, text) => { loaded.push([env, text]); return 'settings' }, implicitModelRoutes: value => { assert.equal(value, 'settings'); return implicit }})
+  const explicit = {support: {provider: 'deepseek', model: 'deepseek-flash'}, fast: null}
+  const base = {CASCADE_LLM_PROVIDER: 'qwen', CASCADE_LLM_MODEL: 'qwen3.8-flash', MODEL_ROUTES: JSON.stringify(explicit)}
+  const env = await configureLocalEnvironment({...base}, settings, {loadRuntime, engine: async ({blocked}) => { assert.equal(blocked, undefined); return ENDPOINT }})
+  assert.equal(loaded[0][0].CASCADE_LLM_PROVIDER, 'qwen', 'read before the conversation moves')
+  assert.equal(loaded[0][1], true)
+  const routes = JSON.parse(env.MODEL_ROUTES)
+  assert.deepEqual(routes.conversationText, {provider: 'self-hosted', model: 'qwen3.5-4b'})
+  assert.deepEqual(routes.support, explicit.support, 'an explicit route wins')
+  for (const lane of ['fast', 'compressor', 'watch']) assert.deepEqual(routes[lane], implicit[lane], lane)
+  assert.equal(env.LOCAL_ENGINE_BASE_URL, ENDPOINT.baseUrl)
+
+  const everything = normalizeSettings({modelService: 'local', localModels: {llm: 'qwen3.5-4b'}})
+  const all = JSON.parse((await configureLocalEnvironment({...base}, everything, {loadRuntime, engine: async () => ENDPOINT})).MODEL_ROUTES)
+  for (const lane of ['support', 'fast', 'compressor']) assert.equal(all[lane].provider, 'self-hosted', lane)
+
+  const unpinnable = await configureLocalEnvironment({...base, WATCH_MODEL: 'custom-vision'}, settings, {loadRuntime: async () => ({loadSettings: () => null, implicitModelRoutes: () => ({support: implicit.support})}), engine: async () => ENDPOINT})
+  assert.equal(unpinnable.WATCH_MODEL, undefined, 'a watch lane that follows the conversation does not keep a cloud model name')
+
+  for (const MODEL_ROUTES of ['{"support":', '[]']) {
+    const broken = await configureLocalEnvironment({...base, MODEL_ROUTES}, settings, {loadRuntime, engine: async () => ENDPOINT})
+    assert.equal(broken.MODEL_ROUTES, MODEL_ROUTES, 'the runtime reports routes it cannot read')
+  }
+
+  const taskCloud = normalizeSettings({modelService: 'local', localModels: {llm: 'qwen3.5-4b', stages: {task: 'cloud'}}})
+  const cloudTask = await configureLocalEnvironment({...base}, taskCloud, {loadRuntime: () => assert.fail('nothing to pin'), engine: async () => ENDPOINT})
+  assert.equal(JSON.parse(cloudTask.MODEL_ROUTES).watch, undefined)
+  assert.equal(cloudTask.LOCAL_ENGINE_BASE_URL, ENDPOINT.baseUrl, 'support work reaches the engine too')
+
+  let blockedBy
+  const remote = {support: {provider: 'self-hosted', model: 'remote'}}
+  const conflicted = await configureLocalEnvironment({CASCADE_LLM_PROVIDER: 'self-hosted', SELF_HOSTED_LLM_BASE_URL: 'https://llm.example.com/v1'}, settings,
+    {loadRuntime: async () => ({loadSettings: () => null, implicitModelRoutes: () => remote}), engine: async ({blocked}) => { blockedBy = blocked; return null }})
+  assert.equal(blockedBy, 'self_hosted_conflict', 'an unset lane that follows a remote deployment is a conflict too')
+  assert.equal(conflicted.SELF_HOSTED_LLM_BASE_URL, '')
+})
+
+function slowChild(exitDelayMs, args) {
+  const child = fakeChild(args)
+  child.kills = []
+  child.kill = signal => { child.kills.push(signal); if (exitDelayMs !== null && child.kills.length === 1) setTimeout(() => { child.signalCode = signal; child.emit('exit', null, signal) }, exitDelayMs); return true }
+  return child
+}
+
+function supervisorWith(t, spawnImpl, extra = {}) {
+  const keyDirectory = temporary()
+  t.after(() => rmSync(keyDirectory, {recursive: true, force: true}))
+  return new LlamaServerSupervisor({binary: '/bin/llama-server', keyDirectory, spawnImpl, fetchImpl: async () => ({ok: true}), portImpl: async () => 40300, ...extra})
+}
+const within = (promise, ms = 2_000) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), ms).unref())])
+
+test('a spawn that fails leaves nothing behind and never blocks stop or the next start', async t => {
+  for (const binary of ['/no/such/llama-server', temporary()]) {
+    const keyDirectory = temporary()
+    t.after(() => rmSync(keyDirectory, {recursive: true, force: true}))
+    const supervisor = new LlamaServerSupervisor({binary, keyDirectory})
+    for (let attempt = 0; attempt < 2; attempt++) await assert.rejects(within(supervisor.ensure({modelId: 'a', files: {model: '/a.gguf'}})), {code: 'engine_exited'})
+    assert.equal(supervisor.current, null)
+    assert.deepEqual(readdirSync(keyDirectory), [])
+    await within(supervisor.stop())
+  }
+})
+
+test('stopping between a failed spawn and its error event neither hangs nor signals the process group', async t => {
+  let child
+  const supervisor = supervisorWith(t, (...args) => { child = spawn('/no/such/llama-server', [], args[2]); child.kill = () => assert.fail('a child without a pid must not be signalled'); return child })
+  const starting = supervisor.ensure({modelId: 'a', files: {model: '/a.gguf'}})
+  starting.catch(() => {})
+  let stopped
+  for (let tick = 0; tick < 60 && !stopped; tick++) { await null; if (supervisor.current) stopped = supervisor.stop() }
+  assert.ok(stopped, 'the window was reached')
+  await within(stopped)
+  await assert.rejects(within(starting), {code: 'engine_stopped'})
+})
+
+test('stop and a newer start wait for a server that is still going down', async t => {
+  const children = []
+  const supervisor = supervisorWith(t, (binary, args) => { const child = slowChild(150, args); children.push(child); return child })
+  await supervisor.ensure({modelId: 'a', files: {model: '/a.gguf'}})
+  const second = supervisor.ensure({modelId: 'b', files: {model: '/b.gguf'}})
+  second.catch(() => {})
+  await new Promise(done => setTimeout(done, 20))
+  const third = supervisor.ensure({modelId: 'c', files: {model: '/c.gguf'}})
+  await new Promise(done => setTimeout(done, 20))
+  assert.equal(children.length, 1, 'no second model is loaded next to the first')
+  assert.equal(supervisor.usesModel('a'), true, 'its files are still in use')
+  await assert.rejects(second, {code: 'engine_stopped'})
+  await third
+  assert.equal(children.length, 2)
+  const fourth = supervisor.ensure({modelId: 'd', files: {model: '/d.gguf'}})
+  fourth.catch(() => {})
+  await new Promise(done => setTimeout(done, 20))
+  await supervisor.stop()
+  assert.equal(children[1].signalCode, 'SIGTERM', 'stop returns only after the process is gone')
+  await assert.rejects(fourth, {code: 'engine_stopped'})
+  assert.equal(supervisor.live.size, 0)
+})
+
+test('a server that ignores every signal cannot hold a quit, and killNow reaches it', async t => {
+  let child
+  const supervisor = supervisorWith(t, (binary, args) => child = slowChild(null, args), {stopGraceMs: 30})
+  await supervisor.ensure({modelId: 'a', files: {model: '/a.gguf'}})
+  await within(supervisor.stop())
+  assert.deepEqual(child.kills, ['SIGTERM', 'SIGKILL'])
+  supervisor.killNow()
+  assert.equal(child.kills.length, 3, 'process exit still signals it')
+  assert.deepEqual(readdirSync(supervisor.keyDirectory).map(name => name.slice(-4)), ['.pid'], 'the record stays until the process is seen to exit')
+  child.emit('exit', null, 'SIGKILL')
+  assert.deepEqual(readdirSync(supervisor.keyDirectory), [])
+})
+
+test('a crashed server comes back on the same port and key', async t => {
+  const children = [], ports = [], keys = []
+  const supervisor = supervisorWith(t, (binary, args) => {
+    const child = fakeChild(args)
+    children.push(child); ports.push(args[args.indexOf('--port') + 1]); keys.push(readFileSync(args[args.indexOf('--api-key-file') + 1], 'utf8'))
+    return child
+  }, {portImpl: async () => 40400 + children.length})
+  const exits = []
+  supervisor.on('exit', event => exits.push(event))
+  const endpoint = await supervisor.ensure({modelId: 'a', files: {model: '/a.gguf'}})
+  children[0].exitCode = 1; children[0].emit('exit', 1, null)
+  assert.equal(exits[0].unexpected, true)
+  assert.deepEqual(await supervisor.restart(exits[0].endpoint), endpoint)
+  assert.equal(ports[0], ports[1])
+  assert.equal(keys[0], keys[1])
+})
+
+test('another program answering on the port is never taken for the engine', async t => {
+  let child
+  const supervisor = supervisorWith(t, () => child = fakeChild())
+  const starting = supervisor.ensure({modelId: 'a', files: {model: '/a.gguf'}})
+  starting.catch(() => {})
+  await new Promise(done => setTimeout(done, 400))
+  assert.equal(supervisor.endpoint, null, 'the health probe alone is not enough')
+  child.stderr.emit('data', "couldn't bind HTTP server socket"); child.emit('exit', 1, null)
+  await assert.rejects(starting, {code: 'engine_exited'})
+})
+
+test('a later start clears what a crashed app left, and only that', async t => {
+  const directory = temporary()
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const owned = (parent, hex, pid) => {
+    const base = `llama-server-${parent}-${hex.repeat(16)}`
+    writeFileSync(join(directory, `${base}.key`), 'k')
+    if (pid !== null) writeFileSync(join(directory, `${base}.pid`), String(pid))
+    return base
+  }
+  const orphan = owned(11, 'a', 101), live = owned(12, 'b', 102), reused = owned(13, 'c', 103), gone = owned(14, 'd', 104), keyOnly = owned(15, 'e', null), keyLive = owned(16, 'f', null)
+  const unreadable = owned(17, '1', 107), mentions = owned(18, '2', 108), elsewhere = owned(19, '3', 109)
+  writeFileSync(join(directory, 'notes.pid'), '105')
+  const server = (base, dir = directory) => `/Apps/Nova Personal Agent.app/native/llama.cpp/llama-server --model /m.gguf --api-key-file ${dir}/${base}.key --alias a`
+  const processes = {101: {parent: 1, command: server(orphan)}, 102: {parent: 12, command: server(live)}, 103: {parent: 1, command: '/usr/bin/vim'}, 105: {parent: 1, command: 'notes.key'},
+    108: {parent: 1, command: `/usr/bin/tail -f ${directory}/${mentions}.key`}, 109: {parent: 1, command: server(elsewhere, '/other')}}
+  const killed = []
+  await sweepStaleServers(directory, {describe: async pid => processes[pid] ?? null, alive: pid => [16, 107].includes(pid), kill: (pid, signal) => killed.push([pid, signal])})
+  assert.deepEqual(killed, [[101, 'SIGKILL']], 'only a llama-server started with exactly the recorded key file')
+  assert.deepEqual(readdirSync(directory).sort(), [`${live}.key`, `${live}.pid`, `${keyLive}.key`, `${unreadable}.key`, `${unreadable}.pid`, 'notes.pid'].sort())
+  assert.ok(reused && gone && keyOnly)
+  await sweepStaleServers(join(directory, 'missing'))
+})
+
+test('engine failures are logged as a reason, never as the raw log with local paths', () => {
+  assert.equal(engineFailureReason(["error: failed to load model '/Users/someone/model.gguf'"]), 'model_load_failed')
+  assert.equal(engineFailureReason(['ggml_metal: error: Insufficient Memory (00000008)']), 'out_of_memory')
+  assert.equal(engineFailureReason(['couldn\'t bind HTTP server socket']), 'port_in_use')
+  assert.equal(engineFailureReason(['something else']), 'unknown')
+  assert.equal(engineFailureReason(), 'unknown')
+})
+
+test('download progress is reported a few times a second, with the first and last values', async t => {
+  const model = Buffer.alloc(4 * 1024 * 1024, 3)
+  const root = temporary()
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const catalog = catalogWith([{role: 'model', name: 'model.gguf', bytes: model.length, sha256: sha(model), sources: ['https://models.test/m']}])
+  const manager = new LocalModelManager({root, catalog, fetchImpl: async () => new Response(new ReadableStream({start(controller) {
+    for (let offset = 0; offset < model.length; offset += 4096) controller.enqueue(new Uint8Array(model.subarray(offset, offset + 4096)))
+    controller.close()
+  }}))})
+  const progress = []
+  manager.on('progress', event => progress.push(event.receivedBytes))
+  const started = performance.now()
+  await manager.download('test-llm')
+  assert.equal(progress[0], 0)
+  assert.equal(progress.at(-1), model.length)
+  assert.ok(progress.length <= 4 + (performance.now() - started) / 200, `${progress.length} events for 1024 chunks`)
+})
+
+class FakeSupervisor extends EventEmitter {
+  calls = []; endpoint = null; uses = null
+  usesModel(id) { return this.uses === id }
+  recentLog() { return ['loading /Users/someone/model.gguf'] }
+  async stop() { this.calls.push('stop') }
+  killNow() {}
+  async restart(endpoint) { this.calls.push(['restart', endpoint]); if (this.failRestart) throw Object.assign(new Error('x'), {code: 'engine_exited', log: ['/Users/someone']}) }
+}
+
+function serviceWith(t, extra = {}) {
+  const userData = temporary()
+  t.after(() => rmSync(userData, {recursive: true, force: true}))
+  const supervisor = new FakeSupervisor(), events = [], logs = [], failures = []
+  const service = createLocalModelService({userData, isPackaged: false, resourcesPath: '/x', packageRoot: '/nonexistent', platform: 'darwin', arch: 'arm64', language: () => 'zh-CN',
+    fetchImpl: async () => assert.fail('no download'), notify: event => events.push(event), log: (...entry) => logs.push(entry), onEngineFailure: () => failures.push(1), supervisor, ...extra})
+  return {service, supervisor, events, logs, failures}
+}
+const localSettings = {modelService: 'local', localModels: {llm: 'qwen3.5-4b', stages: {task: 'local', support: 'local'}}}
+
+test('only Apple silicon Macs are offered local models', async t => {
+  for (const [platform, arch] of [['win32', 'arm64'], ['linux', 'arm64'], ['win32', 'x64'], ['darwin', 'x64']]) {
+    const {service} = serviceWith(t, {platform, arch})
+    const view = await service.view()
+    assert.equal(view.device.supported, false, `${platform}-${arch}`)
+    assert.ok(view.models.every(model => model.fit === 'unsupported'))
+    assert.throws(() => service.download('qwen3.5-0.8b'), {code: 'platform_unsupported'})
+  }
+  assert.equal((await serviceWith(t).service.view()).device.supported, true)
+})
+
+test('engine state changes reach an open panel', async t => {
+  const {service, events} = serviceWith(t)
+  assert.equal(await service.llmEndpoint(localSettings), null)
+  assert.deepEqual(events.at(-1), {type: 'engine', error: 'model_missing'})
+  assert.equal(await service.llmEndpoint(localSettings, {blocked: 'self_hosted_conflict'}), null)
+  assert.deepEqual(events.at(-1), {type: 'engine', error: 'self_hosted_conflict'})
+  assert.equal(await service.llmEndpoint({modelService: 'cloud'}), null)
+  assert.deepEqual(events.at(-1), {type: 'engine', error: null})
+})
+
+test('a model in use is stopped before its files go, and nothing starts on it meanwhile', async t => {
+  const {service, supervisor} = serviceWith(t)
+  supervisor.uses = 'qwen3.5-0.8b'
+  let release
+  supervisor.stop = () => new Promise(done => { supervisor.calls.push('stop'); release = done })
+  const removal = service.remove('qwen3.5-0.8b')
+  assert.deepEqual(supervisor.calls, ['stop'])
+  assert.throws(() => service.download('qwen3.5-0.8b'), {code: 'busy'})
+  release()
+  await removal
+  supervisor.uses = null
+  await service.remove('qwen3.5-2b')
+  assert.deepEqual(supervisor.calls, ['stop'], 'a model that is not loaded needs no stop')
+})
+
+test('a crash restarts the engine twice, then reports it and stops trying', async t => {
+  const {service, supervisor, events, logs, failures} = serviceWith(t)
+  const endpoint = {baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'k', model: 'qwen3.5-4b'}
+  const crash = async () => { supervisor.emit('exit', {unexpected: true, endpoint, code: null, signal: 'SIGABRT'}); await new Promise(done => setTimeout(done, 5)) }
+  supervisor.emit('exit', {unexpected: false})
+  assert.deepEqual(events, [])
+  await crash(); await crash()
+  assert.deepEqual(supervisor.calls, [['restart', endpoint], ['restart', endpoint]])
+  assert.deepEqual(events.map(event => event.error), ['engine_restarting', null, 'engine_restarting', null])
+  assert.equal(failures.length, 0)
+  await crash()
+  assert.equal(supervisor.calls.length, 2)
+  assert.equal(events.at(-1).error, 'engine_exited')
+  assert.equal(failures.length, 1)
+  assert.equal((await service.view()).engine.error, 'engine_exited')
+  assert.doesNotMatch(JSON.stringify(logs), /Users/u)
+
+  const failing = serviceWith(t)
+  failing.supervisor.failRestart = true
+  failing.supervisor.emit('exit', {unexpected: true, endpoint})
+  await new Promise(done => setTimeout(done, 5))
+  assert.equal(failing.events.at(-1).error, 'engine_exited')
+  assert.equal(failing.failures.length, 1)
+  assert.doesNotMatch(JSON.stringify(failing.logs), /Users/u)
+})
+
+test('the running endpoint is offered only for the configured model, without loading one', t => {
+  const {service, supervisor} = serviceWith(t)
+  assert.equal(service.runningEndpoint(localSettings), null)
+  supervisor.endpoint = {model: 'qwen3.5-2b'}
+  assert.equal(service.runningEndpoint(localSettings), null)
+  supervisor.endpoint = {model: 'qwen3.5-4b'}
+  assert.equal(service.runningEndpoint(localSettings), supervisor.endpoint)
+  assert.equal(service.runningEndpoint({...localSettings, modelService: 'cloud'}), null)
+})
+
+test('the trial experience follows local mode instead of a stored cloud key or the hosted model', async () => {
+  const used = []
+  const loadRuntime = async () => ({
+    loadSettings: env => env,
+    implicitModelRoutes: () => ({}),
+    resolveModelRoute: (env, lane) => { const route = JSON.parse(env.MODEL_ROUTES)[lane]; return route ? {...route, baseUrl: env.SELF_HOSTED_LLM_BASE_URL, missing: env.SELF_HOSTED_LLM_BASE_URL ? null : 'SELF_HOSTED_LLM_BASE_URL'} : null },
+    resolveSelectedModelConnection: env => ({provider: env.CASCADE_LLM_PROVIDER, missing: env.DASHSCOPE_API_KEY ? null : 'DASHSCOPE_API_KEY'}),
+    buildModelRouteGateway: route => ({complete: async () => { used.push(route.provider); return {text: 'ok'} }}),
+    RealClock: class {},
+  })
+  const run = (settings, engine, secrets = {dashscopeApiKey: 'stored-key'}) => completeConfiguredExperience({settings: normalizeSettings({cascadedLlmProvider: 'qwen', ...settings}), secrets, loadRuntime,
+    configureLocal: env => configureLocalEnvironment(env, normalizeSettings({cascadedLlmProvider: 'qwen', ...settings}), {loadRuntime, engine: async () => engine})}, [{role: 'user', content: 'hi'}])
+  const local = {modelService: 'local', localModels: {llm: 'qwen3.5-4b'}}
+  assert.equal(await run(local, ENDPOINT), 'ok')
+  assert.deepEqual(used.splice(0), ['self-hosted'])
+  await assert.rejects(run(local, null), /experience_unavailable/u)
+  assert.deepEqual(used, [], 'no cloud request')
+  assert.equal(await run({...local, localModels: {llm: 'qwen3.5-4b', stages: {task: 'cloud'}}}, ENDPOINT), 'ok')
+  assert.deepEqual(used.splice(0), ['qwen'], 'a conversation the user left in the cloud stays there')
+  assert.equal(await run({modelService: 'cloud'}, null), 'ok')
+  assert.equal(await run({modelService: 'cloud'}, null, {}), null, 'cloud mode without a key still reaches the hosted trial')
 })

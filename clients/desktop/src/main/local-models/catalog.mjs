@@ -85,7 +85,9 @@ export function assessModel(model, {platform = 'macos', ramBytes = totalmem(), a
 export function defaultLocalSelection(catalog, device) {
   const selection = {}
   for (const stage of LOCAL_MODEL_STAGES) {
-    const candidates = catalog.models.filter(model => model.stage === stage && assessModel(model, device) === 'recommended')
+    // An LLM that failed the task-execution evaluation is never the default, since tasks run on it.
+    const candidates = catalog.models.filter(model => model.stage === stage && assessModel(model, device) === 'recommended'
+      && (stage !== 'llm' || model.capabilities?.taskExecution !== 'unsupported'))
     const preferred = {asr: 'sensevoice-small-int8', tts: 'kokoro-zh-en-v1.1-int8'}[stage]
     const pick = candidates.find(model => model.id === preferred)
       ?? candidates.filter(model => model.languages[0] === 'zh').sort((a, b) => modelDownloadBytes(b) - modelDownloadBytes(a))[0]

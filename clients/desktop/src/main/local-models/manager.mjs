@@ -11,6 +11,7 @@ import {findModel, modelDownloadBytes} from './catalog.mjs'
 const MARKER = '.nova-installed.json'
 const PARTIAL = '.partial'
 const IDLE_TIMEOUT_MS = 60_000
+const PROGRESS_INTERVAL_MS = 200
 const DISK_MARGIN_BYTES = 512 * 1024 ** 2
 const REMOVE = {recursive: true, force: true, maxRetries: 10, retryDelay: 100}
 
@@ -67,14 +68,28 @@ async function extractArchive(archivePath, targetDirectory, extract) {
   if (written.size === 0) throw new LocalModelError('archive_invalid', '模型压缩包为空')
 }
 
+const PREFERRED_HOSTS = Object.freeze({'zh-CN': 'modelscope.cn', en: 'huggingface.co'})
+
+/**
+ * Orders a file's mirrors for the interface language: Chinese users start at ModelScope, which is
+ * reachable from mainland China, and English users at Hugging Face. The others stay as fallbacks in
+ * catalog order.
+ */
+export function orderSources(sources, language) {
+  const host = PREFERRED_HOSTS[language === 'en' ? 'en' : 'zh-CN']
+  const preferred = source => new URL(source).hostname === host || new URL(source).hostname.endsWith(`.${host}`)
+  return [...sources.filter(preferred), ...sources.filter(source => !preferred(source))]
+}
+
 /**
  * Downloads catalog models into `root/<id>/`. Partial files survive cancellation and restarts so a later
  * download resumes with an HTTP Range request; nothing is visible under `root/<id>/` until every file has
  * matched its pinned sha256 and the staging directory has been renamed into place.
  */
 export class LocalModelManager extends EventEmitter {
-  constructor({root, catalog, fetchImpl = fetch, statfs = fs.statfs}) {
+  constructor({root, catalog, fetchImpl = fetch, statfs = fs.statfs, language = () => 'zh-CN'}) {
     super()
+    this.language = language
     this.root = resolve(root)
     this.catalog = catalog
     this.fetchImpl = fetchImpl
@@ -212,12 +227,17 @@ export class LocalModelManager extends EventEmitter {
     await this.#ensureSpace(model, partial)
     const done = new Map()
     for (const file of model.files) done.set(file.name, Math.min(file.bytes, await sizeOf(resolve(partial, `${file.name}.part`))))
-    const report = () => {
+    let reportedAt = -Infinity
+    // A chunk arrives every few KB; each report crosses IPC and renders the panel.
+    const report = complete => {
       state.receivedBytes = [...done.values()].reduce((sum, value) => sum + value, 0)
+      const now = performance.now()
+      if (!complete && now - reportedAt < PROGRESS_INTERVAL_MS) return
+      reportedAt = now
       this.emit('progress', {id: model.id, receivedBytes: state.receivedBytes, totalBytes: modelDownloadBytes(model)})
     }
     for (const file of model.files) {
-      await this.#fetchFile(file, resolve(partial, `${file.name}.part`), state.controller.signal, bytes => { done.set(file.name, bytes); report() })
+      await this.#fetchFile(file, resolve(partial, `${file.name}.part`), state.controller.signal, bytes => { done.set(file.name, bytes); report(bytes === file.bytes) })
     }
     state.controller.signal.throwIfAborted()
     state.committing = true
@@ -249,7 +269,7 @@ export class LocalModelManager extends EventEmitter {
 
   async #fetchFile(file, partPath, signal, onBytes) {
     let lastError
-    for (const source of file.sources) {
+    for (const source of orderSources(file.sources, this.language())) {
       try {
         await this.#fetchFrom(source, file, partPath, signal, onBytes)
         return

@@ -4,7 +4,7 @@
 // copied as regular files: the packaged app signs every one and forbids symbolic links.
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {LLAMA_CPP_RELEASE} from '../src/main/local-models/llama-server.mjs'
@@ -49,13 +49,14 @@ try {
   if (untar.status !== 0) throw new Error('llama.cpp archive could not be unpacked')
   const find = directory => {
     for (const name of readdirSync(directory)) {
-      const path = join(directory, name)
-      if (name === 'llama-server' && statSync(path).isFile()) return directory
-      if (statSync(path).isDirectory()) { const found = find(path); if (found) return found }
+      const path = join(directory, name), entry = lstatSync(path)
+      if (name === 'llama-server' && entry.isFile()) return directory
+      if (entry.isDirectory()) { const found = find(path); if (found) return found }
     }
     return null
   }
-  const binaries = find(unpacked)
+  // Dependencies are compared by real path, so an output under a symbolic link (macOS /tmp) must be resolved too.
+  const binaries = find(realpathSync(unpacked))
   if (!binaries) throw new Error('llama-server is missing from the release archive')
   const selected = join(work, 'selected')
   mkdirSync(selected)

@@ -10,7 +10,7 @@
       "tier": "0.8B",
       "languages": ["zh", "en"],
       "license": {"name": "Apache-2.0", "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF"},
-      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "unsupported"},
+      "capabilities": {"vision": true, "tools": true, "taskExecution": "unsupported", "mobileUse": "unsupported"},
       "requirements": {
         "macos": {"minRamGB": 8, "recommendedRamGB": 8},
         "ios": {"minRamGB": 6, "recommendedRamGB": 6}
@@ -43,7 +43,7 @@
       "tier": "1B",
       "languages": ["zh", "en"],
       "license": {"name": "Apache-2.0", "url": "https://huggingface.co/openbmb/MiniCPM-V-4.7-1B-gguf"},
-      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "experimental"},
+      "capabilities": {"vision": true, "tools": true, "taskExecution": "unsupported", "mobileUse": "experimental"},
       "requirements": {
         "macos": {"minRamGB": 8, "recommendedRamGB": 8},
         "ios": {"minRamGB": 6, "recommendedRamGB": 8}
