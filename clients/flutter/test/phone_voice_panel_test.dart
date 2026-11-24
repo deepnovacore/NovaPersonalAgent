@@ -189,7 +189,7 @@ void main() {
         session.notifyListeners();
         await tester.pump();
         final aura = tester.widget<DecoratedBox>(
-          find.byKey(ValueKey('voice-pet-${entry.key}')),
+          find.byKey(const ValueKey('voice-pet-aura')),
         );
         final decoration = aura.decoration as BoxDecoration;
         expect((decoration.border as Border).top.color, entry.value);

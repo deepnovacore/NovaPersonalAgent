@@ -407,20 +407,26 @@ class PetAvatarTitle extends StatelessWidget {
     required this.store,
     this.language = 'zh',
     this.title = 'Nova',
+    this.subtitle,
   });
 
   final PetAvatarStore store;
   final String language;
   final String title;
 
+  /// A second line under the name, e.g. the Space this chat belongs to.
+  final String? subtitle;
+
   @override
   Widget build(BuildContext context) {
-    final label = language == 'zh' ? '$title · 宠物头像' : '$title · Pet avatar';
+    final label = language == 'zh'
+        ? '$title · 星核兽头像'
+        : '$title · Star Beast avatar';
     return Semantics(
       button: true,
       label: label,
       child: Tooltip(
-        message: language == 'zh' ? '宠物头像' : 'Pet avatar',
+        message: language == 'zh' ? '星核兽头像' : 'Star Beast avatar',
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: () =>
@@ -433,16 +439,45 @@ class PetAvatarTitle extends StatelessWidget {
                 PetAvatar(store: store, size: 30),
                 const SizedBox(width: 8),
                 Flexible(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -.5,
-                    ),
-                  ),
+                  child: subtitle == null
+                      ? Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -.5,
+                          ),
+                        )
+                      // Two lines must fit the 64 pt toolbar at large text
+                      // sizes too.
+                      : MediaQuery.withClampedTextScaling(
+                          maxScaleFactor: 1.3,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: NovaText.heading.copyWith(
+                                  letterSpacing: -.2,
+                                ),
+                              ),
+                              Text(
+                                subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Nova.secondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                 ),
               ],
             ),
@@ -508,7 +543,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  t('宠物头像', 'Pet avatar'),
+                  t('星核兽头像', 'Star Beast avatar'),
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,

@@ -223,6 +223,8 @@ ThemeData _build(bool dark) {
     canvasColor: Nova.page,
     splashFactory: NoSplash.splashFactory,
     highlightColor: (dark ? Colors.white : Colors.black).withValues(alpha: .04),
+    // The open dropdown marks the current item with this; keep it on-brand.
+    focusColor: Nova.wash,
     dividerColor: Nova.separator,
     textTheme: base.apply(bodyColor: Nova.text, displayColor: Nova.text),
     iconTheme: IconThemeData(color: Nova.secondary),

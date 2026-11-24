@@ -79,6 +79,16 @@ void main() {
         for (var i = 0; i < 5; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
+        if (!requested) {
+          // The explainer comes first; nothing is requested until it closes.
+          expect(calls, isEmpty);
+          await tester.tap(find.text('Continue'));
+          for (var i = 0; i < 5; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        } else {
+          expect(find.text('Continue'), findsNothing);
+        }
         expect(calls.where((e) => e == 'preparePermissions'), hasLength(1));
         expect(
           calls.where((e) => e == 'requestNotifications'),

@@ -1,3 +1,4 @@
+import 'theme.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -269,6 +270,8 @@ Future<String?> _editCredential(
                   )
                 else
                   DropdownButtonFormField<String>(
+                    borderRadius: BorderRadius.circular(NovaRadius.panel),
+                    dropdownColor: Nova.inset,
                     key: const ValueKey('credential.provider'),
                     initialValue: selection,
                     isExpanded: true,

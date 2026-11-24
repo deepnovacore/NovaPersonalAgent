@@ -437,11 +437,11 @@ void main() {
     tester,
   ) async {
     await _open(tester, _Backend());
-    // The note states the same rule as the gate: saved once any model answered.
-    expect(find.textContaining('只要有模型回应过'), findsOneWidget);
-    expect(find.textContaining('只保存 Key'), findsOneWidget);
-    expect(find.textContaining('一个模型都没有回应'), findsOneWidget);
-    expect(find.textContaining('什么都不保存'), findsOneWidget);
+    // A short note: what the test does, that the current model stays, and
+    // the gate (nothing is saved when no model answers).
+    expect(find.textContaining('验证 Key'), findsOneWidget);
+    expect(find.textContaining('不会切换你正在用的模型'), findsOneWidget);
+    expect(find.textContaining('没有模型回应就不保存'), findsOneWidget);
     expect(find.textContaining('都成了才保存'), findsNothing);
   });
 

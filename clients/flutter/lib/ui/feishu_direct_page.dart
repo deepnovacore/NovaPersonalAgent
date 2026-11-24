@@ -734,6 +734,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
+                dropdownColor: Nova.inset,
                 initialValue: brand,
                 decoration: InputDecoration(labelText: t('应用品牌', 'App brand')),
                 items: const [

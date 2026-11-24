@@ -1,3 +1,4 @@
+import 'theme.dart';
 import 'package:flutter/material.dart';
 import '../agent/local_agent.dart';
 import '../personal/local_life.dart';
@@ -39,6 +40,8 @@ Future<Map<String, dynamic>?> requestLocalTask(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(NovaRadius.panel),
+                  dropdownColor: Nova.inset,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: '允许操作的范围'),
                   items: apps

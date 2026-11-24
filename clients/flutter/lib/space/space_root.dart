@@ -612,8 +612,23 @@ class _CreateSpaceState extends State<_CreateSpace> {
   final name = TextEditingController(), code = TextEditingController();
   SpaceMode mode = SpaceMode.standalone;
   bool scanning = false, busy = false;
-  String? error;
+  String? error, nameError;
+  String _standaloneDefault = '';
   SpaceInvitation? invitation;
+
+  @override
+  void initState() {
+    super.initState();
+    // A ready-to-use name, so creating a Space is one tap; still editable.
+    final taken = {for (final s in widget.catalog.spaces) s.name};
+    final base = t('我的 Space', 'My Space');
+    var candidate = base;
+    for (var i = 2; taken.contains(candidate); i++) {
+      candidate = '$base $i';
+    }
+    name.text = _standaloneDefault = candidate;
+  }
+
   @override
   void dispose() {
     name.dispose();
@@ -650,7 +665,10 @@ class _CreateSpaceState extends State<_CreateSpace> {
   }
 
   Future<bool> confirmConnection() async {
-    if (name.text.trim().isEmpty) name.text = t('我的电脑', 'My computer');
+    // The prefilled standalone name does not describe a paired computer.
+    if (name.text.trim().isEmpty || name.text == _standaloneDefault) {
+      name.text = t('我的电脑', 'My computer');
+    }
     return await showSpaceDialog<bool>(
           context: context,
           builder: (context) => StatefulBuilder(
@@ -709,12 +727,13 @@ class _CreateSpaceState extends State<_CreateSpace> {
   Future<void> create() async {
     if (busy) return;
     if (mode == SpaceMode.standalone && name.text.trim().isEmpty) {
-      setState(() => error = t('请为 Space 命名', 'Enter a Space name.'));
+      setState(() => nameError = t('请为 Space 命名', 'Enter a Space name.'));
       return;
     }
     setState(() {
       busy = true;
       error = null;
+      nameError = null;
     });
     try {
       if (mode == SpaceMode.standalone) {
@@ -766,52 +785,71 @@ class _CreateSpaceState extends State<_CreateSpace> {
   Widget build(BuildContext context) => NovaPage(
     title: t('创建 Space', 'Create a Space'),
     body: ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
       children: [
         Text(
           t(
             '新建 Space 不会带入旧 Space 的数据。要更换运行方式，请新建 Space。',
             'New Spaces start without data from existing Spaces. Create a new Space to change how it runs.',
           ),
+          style: NovaText.caption,
         ),
         const SizedBox(height: 16),
-        if (mode == SpaceMode.standalone) ...[
-          TextField(
-            controller: name,
-            decoration: InputDecoration(labelText: t('名称', 'Name')),
-          ),
-          const SizedBox(height: 24),
-        ],
+        Text(t('运行方式', 'How it runs'), style: NovaText.group),
+        const SizedBox(height: 6),
         RadioGroup<SpaceMode>(
           groupValue: mode,
           onChanged: (v) {
             if (v != null) setState(() => mode = v);
           },
-          child: Column(
-            children: [
-              RadioListTile(
-                value: SpaceMode.standalone,
-                title: Text(t('独立运行', 'Run on this device')),
-                subtitle: Text(
-                  t(
-                    '此设备运行聊天、资料处理与定时任务。',
-                    'Chats, data processing, and schedules run here.',
+          child: Material(
+            color: Nova.cell,
+            borderRadius: BorderRadius.circular(NovaRadius.panel),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                RadioListTile(
+                  value: SpaceMode.standalone,
+                  contentPadding: const EdgeInsets.only(left: 4, right: 16),
+                  title: Text(t('独立运行', 'Run on this device')),
+                  subtitle: Text(
+                    t(
+                      '此设备运行聊天、资料处理与定时任务。',
+                      'Chats, data processing, and schedules run here.',
+                    ),
                   ),
                 ),
-              ),
-              RadioListTile(
-                value: SpaceMode.client,
-                title: Text(t('连接 Host', 'Connect to a computer')),
-                subtitle: Text(
-                  t(
-                    '电脑处理聊天与后台任务；此设备展示缓存并发送操作。',
-                    'The computer handles chats and background tasks; this device shows cached data and sends actions.',
+                Divider(height: 1, indent: 52, color: Nova.separator),
+                RadioListTile(
+                  value: SpaceMode.client,
+                  contentPadding: const EdgeInsets.only(left: 4, right: 16),
+                  title: Text(t('连接 Host', 'Connect to a computer')),
+                  subtitle: Text(
+                    t(
+                      '电脑处理聊天与后台任务；此设备展示缓存并发送操作。',
+                      'The computer handles chats and background tasks; this device shows cached data and sends actions.',
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
+        if (mode == SpaceMode.standalone) ...[
+          const SizedBox(height: 24),
+          TextField(
+            controller: name,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) {
+              if (nameError != null) setState(() => nameError = null);
+            },
+            onSubmitted: (_) => create(),
+            decoration: InputDecoration(
+              labelText: t('名称', 'Name'),
+              errorText: nameError,
+            ),
+          ),
+        ],
         if (mode == SpaceMode.client) ...[
           const SizedBox(height: 16),
           Text(

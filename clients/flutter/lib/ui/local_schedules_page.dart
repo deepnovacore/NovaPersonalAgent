@@ -101,6 +101,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   decoration: const InputDecoration(labelText: '具体要做什么'),
                 ),
                 DropdownButton<String>(
+                  borderRadius: BorderRadius.circular(NovaRadius.panel),
+                  dropdownColor: Nova.inset,
                   value: kind,
                   items: const [
                     DropdownMenuItem(value: 'once', child: Text('一次')),

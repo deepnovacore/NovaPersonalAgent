@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import '../ui/theme.dart';
 import '../ui/pet_avatar.dart';
+import '../ui/pet_clip.dart';
 import '../ui/virtual_screen_pip.dart';
 import 'phone_voice_session.dart';
 import 'voice_companion.dart';
@@ -684,6 +685,9 @@ class _VoicePetVisualState extends State<VoicePetVisual>
     duration: const Duration(milliseconds: 1800),
   );
   bool _reduced = false;
+
+  /// True from the moment a call stops connecting until the star clip ends.
+  bool _greeting = false;
   bool get _moving =>
       !_reduced &&
       const [
@@ -729,13 +733,60 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
+    if (_reduced) _greeting = false;
     _sync();
   }
+
+  static const _live = ['listening', 'speaking', 'thinking'];
 
   @override
   void didUpdateWidget(covariant VoicePetVisual oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.status == 'connecting' && _live.contains(widget.status)) {
+      _greeting = !_reduced;
+      unawaited(HapticFeedback.lightImpact());
+    } else if (!_live.contains(widget.status)) {
+      // Hanging up, muting, failing or reconnecting ends the greeting.
+      _greeting = false;
+    }
     _sync();
+  }
+
+  /// The default pet acts out the call: an idle loop while connecting, then
+  /// the chest star lights once on connect. A custom photo stays still, and so
+  /// does everything under reduced motion.
+  Widget _pet(Widget still) {
+    if (_reduced || widget.petAvatar.hasCustom) return still;
+    final String asset;
+    if (widget.status == 'connecting') {
+      asset = PetClips.connecting;
+    } else if (_greeting) {
+      asset = PetClips.connected;
+    } else {
+      return still;
+    }
+    final decode = (130 * MediaQuery.devicePixelRatioOf(context)).ceil();
+    return ClipOval(
+      child: ColoredBox(
+        // The default portrait's own cream, so swapping to the clip is seamless.
+        color: const Color(0xFFFEFBF1),
+        child: SizedBox.square(
+          dimension: 148,
+          // One clip widget for both assets, so connecting hands over to the
+          // star without a gap; only the decoded frames are inset.
+          child: PetClip(
+            asset: asset,
+            loop: asset == PetClips.connecting,
+            decodeWidth: decode,
+            framePadding: const EdgeInsets.fromLTRB(9, 6, 9, 12),
+            placeholder: still,
+            onDone: () {
+              if (mounted) setState(() => _greeting = false);
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -748,48 +799,57 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   @override
   Widget build(BuildContext context) => Center(
     child: FittedBox(
-      child: AnimatedBuilder(
-        animation: Listenable.merge([_pulse, _rings]),
-        child: PetAvatar(
-          store: widget.petAvatar,
-          size: 148,
-          borderRadius: BorderRadius.circular(74),
-        ),
-        builder: (context, avatar) {
-          final level = widget.isUserSpeaking && widget.inputLevel.isFinite
-              ? widget.inputLevel.clamp(0.0, 1.0)
-              : 0.0;
-          final scale = _reduced ? 1.0 : 1 + _pulse.value * .012 + level * .025;
-          final pet = Transform.scale(
-            scale: scale,
-            child: DecoratedBox(
-              key: ValueKey('voice-pet-${widget.status}'),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: _color, width: 2),
-                boxShadow: [
-                  BoxShadow(
-                    color: _color.withValues(
-                      alpha: widget.status == 'muted' ? 0 : .20,
-                    ),
-                    blurRadius: 22 + (_reduced ? 0 : _pulse.value * 6),
-                  ),
-                ],
-              ),
-              child: Padding(padding: const EdgeInsets.all(3), child: avatar),
+      // The portrait or clip is built once per avatar change; the pulse only
+      // repaints the aura and rings around it.
+      child: ListenableBuilder(
+        listenable: widget.petAvatar,
+        builder: (context, _) => AnimatedBuilder(
+          animation: Listenable.merge([_pulse, _rings]),
+          builder: _aura,
+          child: _pet(
+            PetAvatar(
+              store: widget.petAvatar,
+              size: 148,
+              borderRadius: BorderRadius.circular(74),
             ),
-          );
-          return CustomPaint(
-            key: const ValueKey('voice-pet-rings'),
-            painter: widget.status == 'connecting'
-                ? _ClosingRings(_reduced ? null : _rings.value, Nova.voice)
-                : null,
-            child: Padding(padding: const EdgeInsets.all(28), child: pet),
-          );
-        },
+          ),
+        ),
       ),
     ),
   );
+
+  Widget _aura(BuildContext context, Widget? shown) {
+    final level = widget.isUserSpeaking && widget.inputLevel.isFinite
+        ? widget.inputLevel.clamp(0.0, 1.0)
+        : 0.0;
+    final scale = _reduced ? 1.0 : 1 + _pulse.value * .012 + level * .025;
+    final pet = Transform.scale(
+      scale: scale,
+      child: DecoratedBox(
+        key: const ValueKey('voice-pet-aura'),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: _color, width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: _color.withValues(
+                alpha: widget.status == 'muted' ? 0 : .20,
+              ),
+              blurRadius: 22 + (_reduced ? 0 : _pulse.value * 6),
+            ),
+          ],
+        ),
+        child: Padding(padding: const EdgeInsets.all(3), child: shown),
+      ),
+    );
+    return CustomPaint(
+      key: const ValueKey('voice-pet-rings'),
+      painter: widget.status == 'connecting'
+          ? _ClosingRings(_reduced ? null : _rings.value, Nova.voice)
+          : null,
+      child: Padding(padding: const EdgeInsets.all(28), child: pet),
+    );
+  }
 }
 
 /// Two thin rings that start wide and close onto the pet, one half a cycle

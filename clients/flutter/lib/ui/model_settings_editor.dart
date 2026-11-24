@@ -176,6 +176,8 @@ Future<void> showModelSettingsEditor(
           final modelPicker = fetched.isEmpty
               ? null
               : DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(NovaRadius.panel),
+                  dropdownColor: Nova.inset,
                   key: ValueKey(fetched.length),
                   initialValue: fetched.contains(model.text)
                       ? model.text
@@ -318,6 +320,8 @@ Future<void> showModelSettingsEditor(
                     ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<String>(
+                    borderRadius: BorderRadius.circular(NovaRadius.panel),
+                    dropdownColor: Nova.inset,
                     key: ValueKey(providerId),
                     initialValue:
                         providerId ??
@@ -395,6 +399,8 @@ Future<void> showModelSettingsEditor(
                     if (view.modelDiscovery) loadModelsButton,
                   ] else if (view.customEndpoint) ...[
                     DropdownButtonFormField<ModelProtocol>(
+                      borderRadius: BorderRadius.circular(NovaRadius.panel),
+                      dropdownColor: Nova.inset,
                       initialValue: protocol,
                       isExpanded: true,
                       decoration: InputDecoration(

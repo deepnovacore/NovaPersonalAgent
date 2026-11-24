@@ -45,6 +45,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'conversation_home.dart';
 import 'timeline_page.dart';
 import 'my_overview.dart';
+import 'permission_primer.dart';
 import 'local_tasks.dart';
 import '../agent_core/model_settings.dart';
 import 'dart:async';
@@ -339,7 +340,22 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     try {
       final preferences = await SharedPreferences.getInstance();
       if (!mounted) return;
-      if (preferences.getBool('notifications_requested_v1') != true) {
+      final firstLaunch =
+          preferences.getBool('notifications_requested_v1') != true;
+      if (firstLaunch &&
+          defaultTargetPlatform == TargetPlatform.iOS &&
+          preferences.getBool('permission_primer_v1') != true) {
+        // Read the saved language here: _restorePreferences may still be
+        // loading it.
+        await showPermissionPrimer(
+          context,
+          Preferences(preferences).language(language),
+        );
+        // Only an answered primer counts; quitting mid-way shows it again.
+        if (!mounted) return;
+        await preferences.setBool('permission_primer_v1', true);
+      }
+      if (firstLaunch) {
         await ScheduleWake.requestNotifications();
         await preferences.setBool('notifications_requested_v1', true);
       }
@@ -1835,22 +1851,39 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Nova home is the only tab with a branded title; every other tab is
   /// already named by the bottom bar, so it gets no duplicate page title.
-  PreferredSizeWidget _novaBar() => AppBar(
-    toolbarHeight: 64,
-    centerTitle: true,
-    leadingWidth: 64,
-    automaticallyImplyLeading: false,
-    title: PetAvatarTitle(
-      store: petAvatarStore,
-      language: language,
-      title: 'NovaCore',
-    ),
-    actions: [
-      _clearButton(),
-      if (widget.space == null) _settingsButton(),
-      const SizedBox(width: 10),
-    ],
-  );
+  ///
+  /// Inside a Space this bar also carries the Space line (name, where it runs,
+  /// the switch), so the chat has one header instead of two stacked bars.
+  PreferredSizeWidget _novaBar() {
+    final space = widget.space;
+    return AppBar(
+      toolbarHeight: 64,
+      centerTitle: space == null,
+      leadingWidth: 64,
+      titleSpacing: space == null ? null : 12,
+      automaticallyImplyLeading: false,
+      title: PetAvatarTitle(
+        store: petAvatarStore,
+        language: language,
+        title: 'NovaCore',
+        subtitle: space == null
+            ? null
+            : '${space.name} · ${_t('独立运行', 'On this device')}',
+      ),
+      actions: [
+        _clearButton(),
+        _settingsButton(),
+        if (space != null && widget.onSwitchSpace != null)
+          IconButton(
+            key: const ValueKey('space.switch'),
+            tooltip: _t('切换 Space', 'Switch Space'),
+            icon: const Icon(LucideIcons.arrowLeftRight, size: 21),
+            onPressed: widget.onSwitchSpace,
+          ),
+        const SizedBox(width: 6),
+      ],
+    );
+  }
 
   bool _mainClearBlocked(AgentCoreHost host) =>
       host.busy ||
@@ -1901,7 +1934,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             child: Text(_t('取消', 'Cancel')),
           ),
           TextButton(
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            style: TextButton.styleFrom(foregroundColor: Nova.red),
             onPressed: () => Navigator.pop(context, true),
             child: Text(_t('清空', 'Clear')),
           ),
@@ -2296,7 +2329,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ],
       ),
     );
-    if (widget.space == null || fullCall) return page;
+    // The Nova bar already shows the Space line; other bars sit under it.
+    if (widget.space == null || fullCall || (_tab == 0 && !callInHeader)) {
+      return page;
+    }
     return Column(
       children: [
         StandaloneSpaceBar(

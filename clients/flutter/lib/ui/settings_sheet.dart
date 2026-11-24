@@ -13,7 +13,7 @@ List<(String, String, IconData)> conversationSettingsRows(String language) => [
   ('devices', language == 'zh' ? '设备' : 'Devices', LucideIcons.monitor),
   (
     'pet_avatar',
-    language == 'zh' ? '宠物头像' : 'Pet avatar',
+    language == 'zh' ? '星核兽头像' : 'Star Beast avatar',
     LucideIcons.circleUserRound,
   ),
 ];

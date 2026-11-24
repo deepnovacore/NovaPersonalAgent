@@ -55,7 +55,7 @@ class MyOverview extends StatelessWidget {
       if (onExperienceCode != null)
         (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
       if (onPetAvatar != null)
-        (LucideIcons.smile, t('宠物头像', 'Pet avatar'), onPetAvatar!),
+        (LucideIcons.smile, t('星核兽头像', 'Star Beast avatar'), onPetAvatar!),
       if (onSettings != null)
         (LucideIcons.settings2, t('设置', 'Settings'), onSettings!),
     ];

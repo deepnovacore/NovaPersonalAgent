@@ -145,6 +145,8 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
           mainAxisSize: MainAxisSize.min,
           children: [
             DropdownButtonFormField<String>(
+              borderRadius: BorderRadius.circular(NovaRadius.panel),
+              dropdownColor: Nova.inset,
               initialValue: key,
               items: [
                 DropdownMenuItem(

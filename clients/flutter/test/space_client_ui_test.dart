@@ -452,7 +452,7 @@ void main() {
       await tester.tap(find.byTooltip('设置'));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsGroup), findsAtLeastNWidgets(2));
-      for (final title in ['模型服务', 'API 密钥', '设备', '宠物头像', '连接器', '助手设置']) {
+      for (final title in ['模型服务', 'API 密钥', '设备', '星核兽头像', '连接器', '助手设置']) {
         // 「我的」, behind the sheet, has its own avatar row.
         expect(
           find.descendant(
@@ -633,7 +633,7 @@ void main() {
     expect(find.byType(PetAvatarTitle), findsOneWidget);
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('宠物头像'));
+    await tester.tap(find.text('星核兽头像'));
     await tester.pumpAndSettle();
     expect(find.text('仅保存在本机'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);

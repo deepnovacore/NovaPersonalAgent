@@ -612,6 +612,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               ),
               const SizedBox(height: 18),
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
+                dropdownColor: Nova.inset,
                 initialValue: kind,
                 items: [
                   DropdownMenuItem(value: 'todo', child: Text(t('Todo'))),
@@ -636,6 +638,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 decoration: InputDecoration(labelText: t('Note')),
               ),
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
+                dropdownColor: Nova.inset,
                 initialValue: goal,
                 items: [
                   DropdownMenuItem(

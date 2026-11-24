@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/voice_settings_sheet.dart';
 
@@ -71,6 +72,9 @@ Future<void> _openSettings(
   });
   await tester.pumpWidget(
     MaterialApp(
+      theme: novaTheme(),
+      darkTheme: novaTheme(Brightness.dark),
+      builder: (_, child) => NovaBrightness(child: child!),
       home: Scaffold(
         body: Builder(
           builder: (context) => Center(
@@ -587,6 +591,29 @@ void main() {
       );
     },
   );
+
+  testWidgets('an open voice page follows a brightness change', (tester) async {
+    addTearDown(() => Nova.dark = false);
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    await _openSettings(tester);
+    ThemeData theme() => Theme.of(tester.element(find.byKey(_tabIntegrated)));
+    Color? sheet() => tester
+        .widget<Scaffold>(
+          find.ancestor(
+            of: find.byKey(_tabIntegrated),
+            matching: find.byType(Scaffold),
+          ),
+        )
+        .backgroundColor;
+    expect(theme().brightness, Brightness.light);
+    final light = sheet();
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pumpAndSettle();
+    expect(theme().brightness, Brightness.dark);
+    expect(sheet(), isNot(light));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('tabs and fields fit a narrow phone width', (tester) async {
     // The real phone dialog is about 310 logical pixels wide.
