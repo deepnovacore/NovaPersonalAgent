@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
   }),
   personal: Object.freeze({
     sharedIdeas:language=>ipcRenderer.invoke('nova:personal:shared-ideas',language),
+    artifactThumbnail: preview => ipcRenderer.invoke('nova:artifact:thumbnail', preview),
     openArticle: url => ipcRenderer.invoke('nova:personal:article', url),
     chooseBuildDirectory: () => ipcRenderer.invoke('nova:personal:build-directory'),
     defaultWorkspace: () => ipcRenderer.invoke('nova:personal:default-workspace'),

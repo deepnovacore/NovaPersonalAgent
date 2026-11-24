@@ -34,6 +34,7 @@ import {scopedAcpProcessFactory} from './process-owner.js'
 import {PosixCodexProcessOwnerFactory} from '../codex/process-owner.js'
 import {acpBackend, resolveAcpLaunch, type AcpLaunchInput} from './backends.js'
 import {prepareAcpMcp, type PreparedAcpMcp} from './mcp.js'
+import {workspaceFileRefs} from '../workspace-refs.js'
 
 /** Final-text accumulation bound; evidence admits at most this many original characters. */
 const MAX_TEXT_UNITS = 65_536
@@ -44,6 +45,8 @@ const observationPathSensitivity = new SensitivePathPolicy()
 interface ToolObservation {
   title: string; input: string; output: string; truncated: boolean; completed: boolean
   kind?: string; command?: string; rawCommand?: string; exitCode?: number; status?: DeepseekStatus; terminalId?: string; outputSeen?: boolean; background?: boolean
+  /** Raw paths of an `edit` tool; only their workspace-relative refs become public. */
+  locations?: string[]
 }
 /** Read from the original text: redaction can remove a footer and the display bound cuts it off. */
 interface DeepseekStatus {banner: boolean; unsafe: boolean; exit: number | undefined; stray: boolean}
@@ -350,6 +353,7 @@ export class AcpTransport implements CodexAppServerTransport {
         if (!tool.completed) {
           if (update.title != null) tool.title = field(update.title)
           if (update.kind != null) tool.kind = update.kind
+          if (update.locations != null) tool.locations = update.locations.slice(0, 128).map(location => location.path)
           const input = record(update.rawInput)
           if (typeof input?.command === 'string') { tool.command = field(input.command); tool.rawCommand = this.#safeText(input.command) }
           if (input?.run_in_background === true) tool.background = true
@@ -421,7 +425,8 @@ export class AcpTransport implements CodexAppServerTransport {
               ? {type:'commandExecution', command:tool.command, status:update.status, output:tool.output, exit_code:tool.exitCode}
               : {type:'acpToolCall', title:tool.title, kind:tool.kind, status:update.status, input:tool.input, output:tool.output})
             try { this.#observer?.onActivity?.({thread_id:params.sessionId, turn_id:this.#turnId, item_id:id,
-              stage:'completed', kind:'tool', text:text.slice(0,16000), refs:[],
+              stage:'completed', kind:'tool', text:text.slice(0,16000),
+              refs: update.status === 'completed' && tool.kind === 'edit' ? workspaceFileRefs(this.#cwd, tool.locations ?? [], path => this.#safeText(path)) : [],
               ...(tool.truncated || text.length > 16000 ? {text_truncated:true} : {})}) } catch { /* display callback is advisory */ }
           }
         }

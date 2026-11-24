@@ -57,6 +57,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
   assert.match(source, /bootstrap: \(\) => ipcRenderer\.invoke\('nova:bootstrap'\)/)
   const channels = [...source.matchAll(/['"](nova:[^'"]+)['"]/g)].map(match => match[1])
   assert.deepEqual([...new Set(channels)].sort(), [
+    'nova:artifact:thumbnail',
     'nova:backend-exit',
     'nova:backend-ready',
     'nova:backend-status',

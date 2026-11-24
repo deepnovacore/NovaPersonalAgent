@@ -32,6 +32,14 @@ Before starting new work, Nova can propose an execution place: a new Workspace, 
 
 In a Task's detail view, "Send to executor" sends your message to the executor working on it. "View task and results" opens the Task's detail view; asking about progress drops a prompt into the conversation draft referencing the Task by name, so you can just send it.
 
+## Artifacts
+
+The Artifacts segment on the Tasks page gathers finished files in one gallery: web pages, documents, spreadsheets, slides, images, audio and video. Search or filter it, open a card with the system's default app, show the file in its folder, or go back to the task that made it. The cards at the top ("Web page", "Document", "Spreadsheet", "Chart") only put a starting line in your draft; nothing is sent until you send it.
+
+On the computer it lists files Nova wrote itself in Build and files an executor reported on a Task. Source code and repository files such as README are left out, and so are files produced only by a shell command, because nothing records where they were written. The gallery is read-only: it stores nothing of its own, and a file you move or delete simply disappears from it. Page thumbnails are drawn offline, so a page that loads its styles or images from separate files or the network may look plainer there than when opened.
+
+On a phone running on its own, it lists finished files under `outputs/` and any web page in the workspace. A phone connected to a computer does not show the computer's artifacts.
+
 ## Limits
 
 Nova keeps roughly the last 200 finished Tasks in the Workbench; older ones are pruned automatically as new ones complete. Pruning only removes the Workbench record — it does not touch anything an executor already produced in your Workspace.
