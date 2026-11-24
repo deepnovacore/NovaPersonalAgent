@@ -42,7 +42,7 @@ import WebKit
           reply(FlutterError(code: "artifact_unavailable", message: nil, details: nil)); return
         }
         do {
-          let page = try await ArtifactPage(html: call.method == "snapshot" ? ArtifactPage.contained(html) : html)
+          let page = try await ArtifactPage(html: html)
           switch call.method {
           case "open":
             page.title = String((input["title"] as? String ?? "作品").prefix(200))
@@ -107,7 +107,8 @@ import WebKit
     configuration.websiteDataStore = .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     let rules = """
-    [{"trigger":{"url-filter":"^https?://.*"},"action":{"type":"block"}}]
+    [{"trigger":{"url-filter":"^https?://.*"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^wss?://.*"},"action":{"type":"block"}}]
     """
     let blocker: WKContentRuleList = try await withCheckedThrowingContinuation { continuation in
       WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "nova-local-artifacts-v1", encodedContentRuleList: rules) { rule, error in
@@ -134,10 +135,10 @@ import WebKit
     navigationItem.leftBarButtonItem = UIBarButtonItem(title: "关闭", style: .plain, target: self, action: #selector(close))
     navigationItem.rightBarButtonItems = [UIBarButtonItem(barButtonSystemItem: .action, target: self, action: #selector(share)),
       UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reload))]
-    web.loadHTMLString(html, baseURL: nil)
+    web.loadHTMLString(Self.contained(html), baseURL: nil)
   }
   @objc private func close() { dismiss(animated: true) }
-  @objc private func reload() { web.loadHTMLString(html, baseURL: nil) }
+  @objc private func reload() { web.loadHTMLString(Self.contained(html), baseURL: nil) }
   @objc private func share() {
     do {
       let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -160,12 +161,12 @@ import WebKit
       self?.finish(["loaded": false, "errors": ["preview_timeout"]])
     }
   }
-  /// Thumbnails run page scripts without the user opening anything, so unlike a tapped preview they
-  /// also carry the Android host's policy: no network of any kind, frames, workers or forms.
-  static let snapshotPolicy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+  /// The Android host's policy, for every page shown, inspected or pictured: no network of any kind,
+  /// frames, workers or forms. The content rules alone only match requests by URL scheme.
+  static let contentPolicy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
   static let snapshotSize = CGSize(width: 390, height: 430)
   static func contained(_ html: String) -> String {
-    "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(snapshotPolicy)\">" + html
+    "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(contentPolicy)\">" + html
   }
   func snapshot(completion: @escaping ([String: Any]) -> Void) {
     capturing = true; self.completion = completion
