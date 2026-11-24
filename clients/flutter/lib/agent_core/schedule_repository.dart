@@ -12,7 +12,26 @@ class ScheduleRepository extends ChangeNotifier {
     required this.deviceId,
     required this.clock,
     DateTime Function()? now,
+    this.purgeRun,
   }) : now = now ?? DateTime.now;
+
+  /// Runs kept per rule. Ten covers two working weeks of a daily rule while
+  /// bounding the per-run keychain entries (two each) at 64 rules to 1280 and
+  /// keeping typical run records far below the 2 MB snapshot limit.
+  static const runsKeptPerSchedule = 10;
+  static const permissions = {'read_only', 'confirm', 'auto'};
+
+  /// A run in one of these states no longer holds its rule's next slot.
+  static const _settled = {
+    'completed',
+    'cancelled',
+    'failed',
+    'outcome_unknown',
+    'deferred',
+  };
+
+  /// Removes one run's task and tool-journal storage outside this snapshot.
+  final Future<void> Function(String runId)? purgeRun;
   final LifePersistence persistence;
   final String deviceId;
   final ScheduleClock clock;
@@ -40,6 +59,71 @@ class ScheduleRepository extends ChangeNotifier {
           run['reason'] = 'process_interrupted';
         }
       }
+      for (final item in data['items'] as List) {
+        if (permissions.contains(item['permission'])) continue;
+        // Never widen: only workspace writes ever ran without asking.
+        final context = item['context'] as Map,
+            asked = context['life'] == true || context['web'] == true;
+        item['permission'] = context['workspace'] != true
+            ? 'read_only'
+            : asked
+            ? 'confirm'
+            : 'auto';
+        if (item['permission'] == 'confirm' || context['life'] == true) {
+          item['permission_migrated'] = true;
+        }
+      }
+      for (final item in data['items'] as List) {
+        _evict(data, item['id']);
+      }
+    });
+    await _drainPurges();
+  }
+
+  void _evict(Map<String, dynamic> data, Object? scheduleId) {
+    final runs = data['runs'] as List,
+        mine = runs.where((r) => r['schedule_id'] == scheduleId).toList();
+    var excess = mine.length - runsKeptPerSchedule;
+    for (final run in mine) {
+      if (excess <= 0) break;
+      if (!_settled.contains(run['status']) || run['status'] == 'deferred') {
+        continue;
+      }
+      _discard(data, run);
+      excess--;
+    }
+  }
+
+  void _discard(Map<String, dynamic> data, Map run) {
+    (data['runs'] as List).remove(run);
+    if (purgeRun != null) {
+      data['purge_pending'] = [
+        ...?(data['purge_pending'] as List?),
+        run['run_id'],
+      ];
+    }
+  }
+
+  /// The snapshot is durable before storage is deleted; a failed delete stays
+  /// queued and is retried on the next open or eviction.
+  Future<void> _drainPurges() async {
+    final pending = List<String>.from(_data['purge_pending'] as List? ?? []);
+    if (pending.isEmpty || purgeRun == null) return;
+    final done = <String>{};
+    for (final id in pending) {
+      try {
+        await purgeRun!(id);
+        done.add(id);
+      } catch (_) {
+        // Retried later.
+      }
+    }
+    if (done.isEmpty || _disposed) return;
+    await _write((data) async {
+      data['purge_pending'] = [
+        for (final id in data['purge_pending'] as List)
+          if (!done.contains(id)) id,
+      ];
     });
   }
 
@@ -59,37 +143,62 @@ class ScheduleRepository extends ChangeNotifier {
     return result;
   }
 
+  void _validate(Map<String, dynamic> input) {
+    if (input.keys.toSet().difference({
+      'title',
+      'goal',
+      'acceptance',
+      'rule',
+      'provider',
+      'context',
+      'permission',
+    }).isNotEmpty) {
+      throw StateError('invalid_schedule');
+    }
+    for (final field in ['title', 'goal', 'acceptance', 'provider']) {
+      if (input[field] is! String ||
+          (input[field] as String).trim().isEmpty ||
+          (input[field] as String).length > 8000) {
+        throw StateError('invalid_schedule');
+      }
+    }
+    if (input.containsKey('permission') &&
+        !permissions.contains(input['permission'])) {
+      throw StateError('invalid_schedule');
+    }
+    if (input['context'] is! Map ||
+        (input['context'] as Map).keys.toSet().difference({
+          'life',
+          'web',
+          'workspace',
+        }).isNotEmpty ||
+        input['context']['life'] is! bool ||
+        input['context']['web'] is! bool ||
+        ((input['context'] as Map).containsKey('workspace') &&
+            input['context']['workspace'] is! bool)) {
+      throw StateError('invalid_context');
+    }
+  }
+
+  Map<String, dynamic> _owned(
+    Map<String, dynamic> data,
+    String id,
+    int revision,
+  ) {
+    final item = (data['items'] as List)
+        .where((e) => e['id'] == id)
+        .firstOrNull;
+    if (item == null ||
+        item['owner_device_id'] != deviceId ||
+        item['revision'] != revision) {
+      throw StateError('stale_schedule');
+    }
+    return item as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>> create(Map<String, dynamic> input) =>
       _write((data) async {
-        if (input.keys.toSet().difference({
-          'title',
-          'goal',
-          'acceptance',
-          'rule',
-          'provider',
-          'context',
-        }).isNotEmpty) {
-          throw StateError('invalid_schedule');
-        }
-        for (final field in ['title', 'goal', 'acceptance', 'provider']) {
-          if (input[field] is! String ||
-              (input[field] as String).trim().isEmpty ||
-              (input[field] as String).length > 8000) {
-            throw StateError('invalid_schedule');
-          }
-        }
-        if (input['context'] is! Map ||
-            (input['context'] as Map).keys.toSet().difference({
-              'life',
-              'web',
-              'workspace',
-            }).isNotEmpty ||
-            input['context']['life'] is! bool ||
-            input['context']['web'] is! bool ||
-            ((input['context'] as Map).containsKey('workspace') &&
-                input['context']['workspace'] is! bool)) {
-          throw StateError('invalid_context');
-        }
+        _validate(input);
         final rule = Map<String, dynamic>.from(input['rule'] as Map),
             instant = now().toUtc();
         final next = await clock.next(rule, instant);
@@ -98,6 +207,8 @@ class ScheduleRepository extends ChangeNotifier {
           throw StateError('schedule_capacity');
         }
         final item = {
+          // Absent means the narrowest mode, never an implicit grant.
+          'permission': 'read_only',
           ...copyJson(input),
           'id': requestId(),
           'owner_device_id': deviceId,
@@ -111,26 +222,73 @@ class ScheduleRepository extends ChangeNotifier {
         (data['items'] as List).add(item);
         return copyJson(item);
       });
-  Future<void> setEnabled(String id, int revision, bool enabled) => _write((
-    data,
-  ) async {
-    final item = (data['items'] as List).firstWhere((e) => e['id'] == id);
-    if (item['owner_device_id'] != deviceId || item['revision'] != revision) {
-      throw StateError('stale_schedule');
+
+  /// Replaces the user-authored fields. Runs already claimed keep the
+  /// definition they were authorized with.
+  Future<Map<String, dynamic>> update(
+    String id,
+    int revision,
+    Map<String, dynamic> input,
+  ) => _write((data) async {
+    final item = _owned(data, id, revision);
+    _validate(input);
+    final rule = Map<String, dynamic>.from(input['rule'] as Map);
+    if (jsonEncode(rule) != jsonEncode(item['rule'])) {
+      final instant = now().toUtc(), next = await clock.next(rule, instant);
+      if (next == null) throw StateError('schedule_in_past');
+      item['cursor'] = instant.toIso8601String();
+      item['next_slot'] = next;
+    } else {
+      await clock.validate(rule);
     }
-    item['enabled'] = enabled;
-    item['revision'] = (item['revision'] as int) + 1;
-    if (enabled) {
-      final cursor = DateTime.parse(item['cursor']);
-      final after = now().isAfter(cursor) ? now() : cursor;
-      item['cursor'] = after.toUtc().toIso8601String();
-      item['next_slot'] = await clock.next(
-        Map<String, dynamic>.from(item['rule']),
-        after,
-      );
-    }
+    item
+      ..addAll({'permission': 'read_only', ...copyJson(input)})
+      ..remove('permission_migrated')
+      ..['revision'] = revision + 1;
+    return copyJson(item);
   });
-  Future<List<Map<String, dynamic>>> claimDue() => _write((data) async {
+
+  Future<void> delete(String id, int revision) async {
+    await _write((data) async {
+      final item = _owned(data, id, revision);
+      final mine = (data['runs'] as List)
+          .where((r) => r['schedule_id'] == id)
+          .toList();
+      if (mine.any(
+        (r) => ['bound', 'running', 'waiting_approval'].contains(r['status']),
+      )) {
+        throw StateError('schedule_running');
+      }
+      (data['items'] as List).remove(item);
+      for (final run in mine) {
+        _discard(data, run);
+      }
+    });
+    await _drainPurges();
+  }
+
+  Future<void> setEnabled(String id, int revision, bool enabled) =>
+      _write((data) async {
+        final item = _owned(data, id, revision);
+        item['enabled'] = enabled;
+        item['revision'] = (item['revision'] as int) + 1;
+        if (enabled) {
+          final cursor = DateTime.parse(item['cursor']);
+          final after = now().isAfter(cursor) ? now() : cursor;
+          item['cursor'] = after.toUtc().toIso8601String();
+          item['next_slot'] = await clock.next(
+            Map<String, dynamic>.from(item['rule']),
+            after,
+          );
+        }
+      });
+  Future<List<Map<String, dynamic>>> claimDue() async {
+    final claimed = await _claimDue();
+    await _drainPurges();
+    return claimed;
+  }
+
+  Future<List<Map<String, dynamic>>> _claimDue() => _write((data) async {
     final claimed = <Map<String, dynamic>>[], instant = now().toUtc();
     for (final item in data['items'] as List) {
       if (item['enabled'] != true || item['owner_device_id'] != deviceId) {
@@ -154,8 +312,7 @@ class ScheduleRepository extends ChangeNotifier {
       if ((data['runs'] as List).any((r) => r['run_id'] == id)) continue;
       if ((data['runs'] as List).any(
         (r) =>
-            r['schedule_id'] == item['id'] &&
-            !['completed', 'cancelled', 'failed'].contains(r['status']),
+            r['schedule_id'] == item['id'] && !_settled.contains(r['status']),
       )) {
         item['missed_count'] = (item['missed_count'] as int) + 1;
         continue;
@@ -170,7 +327,15 @@ class ScheduleRepository extends ChangeNotifier {
         'task_id': null,
         'claimed_at': instant.toIso8601String(),
       };
+      // A newer slot replaces a run still parked for foreground approval.
+      for (final old in data['runs'] as List) {
+        if (old['schedule_id'] == item['id'] && old['status'] == 'deferred') {
+          old['status'] = 'failed';
+          old['reason'] = 'superseded_by_next_slot';
+        }
+      }
       (data['runs'] as List).add(run);
+      _evict(data, item['id']);
       claimed.add(copyJson(run));
     }
     return claimed;
@@ -201,7 +366,13 @@ class ScheduleRepository extends ChangeNotifier {
     }
     const transitions = {
       'bound': {'running', 'failed'},
-      'running': {'waiting_approval', 'completed', 'failed', 'outcome_unknown'},
+      'running': {
+        'waiting_approval',
+        'completed',
+        'failed',
+        'outcome_unknown',
+        'deferred',
+      },
       'waiting_approval': {'running', 'outcome_unknown'},
     };
     if (!(transitions[run['status']] ?? {}).contains(status)) {
@@ -210,6 +381,22 @@ class ScheduleRepository extends ChangeNotifier {
     run['status'] = status;
     if (reason != null) run['reason'] = reason;
   });
+
+  /// A run parked for foreground approval either starts over or is closed.
+  /// Nothing beyond reads ran before it was parked, so a restart is safe.
+  Future<void> releaseDeferred(String id, {required bool resume}) =>
+      _write((data) async {
+        final run = (data['runs'] as List).firstWhere((e) => e['run_id'] == id);
+        if (run['status'] != 'deferred') throw StateError('stale_run');
+        if (resume) {
+          run['status'] = 'claimed';
+          run['task_id'] = null;
+          run.remove('reason');
+        } else {
+          run['status'] = 'failed';
+          run['reason'] = 'foreground_confirmation_expired';
+        }
+      });
   Future<void> cancel(String id, int revision) => _write((data) async {
     final run = (data['runs'] as List).firstWhere((e) => e['run_id'] == id);
     if (run['control_revision'] != revision ||

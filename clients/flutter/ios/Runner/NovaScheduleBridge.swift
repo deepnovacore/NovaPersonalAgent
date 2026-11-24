@@ -63,6 +63,7 @@ final class NovaScheduleBridge {
       let args = call.arguments as? [String: Any] ?? [:]
       do {
         switch call.method {
+        case "localTimezone": reply(TimeZone.current.identifier)
         case "localDay":
           guard let zone = args["timezone"] as? String, let instant = args["instant"] as? NSNumber else { throw Failure.invalid }
           reply(String(try NovaScheduleCalendar.format(zone).string(from: Date(timeIntervalSince1970: instant.doubleValue / 1000)).prefix(10)))
@@ -87,7 +88,7 @@ final class NovaScheduleBridge {
           UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in DispatchQueue.main.async { reply(nil) } }
         case "notifyWaiting":
           let content = UNMutableNotificationContent()
-          content.title = "Nova 定时任务需要确认"; content.body = "打开应用查看当前状态，未自动批准操作。"
+          content.title = "Nova 定时任务需要确认"; content.body = "回到前台继续：打开应用确认后才会执行，未自动批准操作。"
           UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "nova.schedule.waiting", content: content, trigger: nil))
           reply(nil)
         default: reply(FlutterMethodNotImplemented)

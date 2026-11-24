@@ -6,6 +6,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/agent_core/schedule_wake.dart';
+import 'package:nova_mobile/agent_core/tool_registry.dart';
+import 'package:nova_mobile/context/secure_persistence.dart';
 import 'package:nova_mobile/agent_core/schedule_repository.dart';
 import 'package:nova_mobile/agent_core/schedule_time.dart';
 import 'package:nova_mobile/agent_core/scheduled_agent_runner.dart';
@@ -25,6 +28,7 @@ class FixtureSettings extends ModelSettings {
 class ScheduleModel extends ModelClient {
   int calls = 0;
   bool write = false;
+  String? tool, arguments;
   List<String> advertised = [];
   @override
   Stream<Map<String, dynamic>> stream(
@@ -41,10 +45,12 @@ class ScheduleModel extends ModelClient {
             'index': 0,
             'id': 'call',
             'function': {
-              'name': write ? 'life_create' : 'life_list',
-              'arguments': write
-                  ? '{"kind":"todo","title":"Needs approval"}'
-                  : '{"kind":"todo"}',
+              'name': tool ?? (write ? 'life_create' : 'life_list'),
+              'arguments':
+                  arguments ??
+                  (write
+                      ? '{"kind":"todo","title":"Needs approval"}'
+                      : '{"kind":"todo"}'),
             },
           },
         ],
@@ -54,6 +60,19 @@ class ScheduleModel extends ModelClient {
     }
   }
 }
+
+class BrokenSettings extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => throw StateError('keychain');
+}
+
+class RecordingWake extends ScheduleWake {
+  int waiting = 0;
+  @override
+  Future<void> notifyWaiting() async => waiting++;
+}
+
+const _writeFile = '{"path":"note.txt","content":"written"}';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -89,6 +108,7 @@ void main() {
             'web': false,
             if (grantWorkspace) 'workspace': true,
           },
+          'permission': 'auto',
         });
         final model = ScheduleModel();
         final runner = ScheduledAgentRunner(
@@ -180,6 +200,7 @@ void main() {
         'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
         'provider': 'https://model.invalid|fixture',
         'context': {'life': true, 'web': false},
+        'permission': 'confirm',
       });
       final model = ScheduleModel()..write = true;
       final runner = ScheduledAgentRunner(
@@ -207,4 +228,267 @@ void main() {
       life.dispose();
     },
   );
+  group('permission modes', () {
+    late Directory root;
+    late LifeHost life;
+    late ScheduleRepository repo;
+    late DateTime now;
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('schedule-permission-');
+      now = DateTime.utc(2026, 10, 17, 8);
+      life = LifeHost(repository: LocalLife(MemoryLifePersistence()));
+      await life.open();
+      life.didChangeAppLifecycleState(AppLifecycleState.paused);
+      repo = ScheduleRepository(
+        MemoryLifePersistence(),
+        deviceId: 'phone',
+        clock: ScheduleClock(),
+        now: () => now,
+        purgeRun: purgeScheduleRunStorage,
+      );
+      await repo.open();
+    });
+    tearDown(() async {
+      life.dispose();
+      await root.delete(recursive: true);
+    });
+    Future<void> create(String? permission, {bool life = true}) => repo.create({
+      'title': 'Fixture',
+      'goal': 'Work',
+      'acceptance': 'Summary',
+      'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+      'provider': 'https://model.invalid|fixture',
+      'context': {'life': life, 'web': true, 'workspace': true},
+      'permission': ?permission,
+    });
+    ScheduledAgentRunner runner(
+      ScheduleModel model, {
+      bool headless = false,
+      ScheduleWake? wake,
+      ModelSettings? settings,
+    }) {
+      final value = ScheduledAgentRunner(
+        repo,
+        life,
+        settings ?? FixtureSettings(),
+        workspace: AgentWorkspace(root),
+        clientFactory: () => model,
+        headless: headless,
+        nativeWake: wake,
+      );
+      addTearDown(value.dispose);
+      return value;
+    }
+
+    Future<ApprovalOffer> approval(ScheduledAgentRunner runner) {
+      final waiting = Completer<ApprovalOffer>();
+      runner.addListener(() {
+        if (runner.pendingApproval != null && !waiting.isCompleted) {
+          waiting.complete(runner.pendingApproval);
+        }
+      });
+      return waiting.future;
+    }
+
+    File note() => File('${root.path}/note.txt');
+    const writes = [
+      'file_write',
+      'file_edit',
+      'shell_execute',
+      'life_create',
+      'life_update',
+    ];
+
+    test('read-only (the default) advertises no writing tool', () async {
+      await create(null);
+      final model = ScheduleModel();
+      now = DateTime.utc(2026, 10, 17, 9);
+      await runner(model).wake();
+      expect(model.advertised, containsAll(['file_read', 'life_list']));
+      for (final name in writes) {
+        expect(model.advertised, isNot(contains(name)), reason: name);
+      }
+      expect(repo.runs.single['status'], 'completed');
+    });
+    test('confirm asks before every non-read tool, then runs it', () async {
+      await create('confirm');
+      final model = ScheduleModel()
+        ..tool = 'file_write'
+        ..arguments = _writeFile;
+      final value = runner(model);
+      final asked = approval(value);
+      now = DateTime.utc(2026, 10, 17, 9);
+      final running = value.wake();
+      expect((await asked).tool, 'file.write');
+      expect(model.advertised, containsAll(writes));
+      expect(note().existsSync(), false);
+      value.approve(true);
+      await running;
+      expect(note().readAsStringSync(), 'written');
+      expect(repo.runs.single['status'], 'completed');
+    });
+    test('automatic execution never asks, for files or life writes', () async {
+      await create('auto');
+      final model = ScheduleModel()
+        ..tool = 'file_write'
+        ..arguments = _writeFile;
+      final value = runner(model, headless: true);
+      var asked = false;
+      value.addListener(() => asked |= value.pendingApproval != null);
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(asked, false);
+      expect(note().readAsStringSync(), 'written');
+      expect(repo.runs.single['status'], 'completed');
+      final lifeModel = ScheduleModel()..write = true;
+      now = DateTime.utc(2026, 10, 18, 9);
+      await runner(lifeModel, headless: true).wake();
+      expect(asked, false);
+      expect((life.snapshot()['todos'] as List).length, 1);
+    });
+    test(
+      'a headless wake defers instead of waiting, and the foreground resumes it',
+      () async {
+        await create('confirm');
+        final model = ScheduleModel()
+          ..tool = 'file_write'
+          ..arguments = _writeFile;
+        final wake = RecordingWake();
+        final background = runner(model, headless: true, wake: wake);
+        now = DateTime.utc(2026, 10, 17, 9);
+        await background.wake().timeout(const Duration(seconds: 20));
+        expect(wake.waiting, 1);
+        expect(note().existsSync(), false);
+        expect(repo.runs.single['status'], 'deferred');
+        expect(repo.runs.single['reason'], 'approval_requires_foreground');
+        // Another background wake leaves it parked and silent.
+        await background.wake();
+        expect(wake.waiting, 1);
+        final resumed = ScheduleModel()
+          ..tool = 'file_write'
+          ..arguments = _writeFile;
+        final front = runner(resumed);
+        final asked = approval(front);
+        now = DateTime.utc(2026, 10, 17, 9, 20);
+        final running = front.wake();
+        await Future.any([asked, running]);
+        expect(front.wakeError, isNull);
+        front.approve(true);
+        await running;
+        expect(note().readAsStringSync(), 'written');
+        expect(repo.runs.single['status'], 'completed');
+      },
+    );
+    test('a backgrounded app parks the run until it is resumed', () async {
+      await create('confirm');
+      final model = ScheduleModel()
+        ..tool = 'file_write'
+        ..arguments = _writeFile;
+      final wake = RecordingWake();
+      final value = runner(model, wake: wake);
+      value.didChangeAppLifecycleState(AppLifecycleState.paused);
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake().timeout(const Duration(seconds: 20));
+      expect(repo.runs.single['status'], 'deferred');
+      expect(wake.waiting, 1);
+      model.calls = 0;
+      final asked = approval(value);
+      value.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await asked;
+      value.approve(true);
+      await value.wake();
+      expect(note().readAsStringSync(), 'written');
+      expect(repo.runs.single['status'], 'completed');
+    });
+    test('a deferred run too old to resume is closed, not executed', () async {
+      await create('confirm');
+      final model = ScheduleModel()
+        ..tool = 'file_write'
+        ..arguments = _writeFile;
+      final background = runner(model, headless: true, wake: RecordingWake());
+      now = DateTime.utc(2026, 10, 17, 9);
+      await background.wake();
+      final late = ScheduleModel();
+      now = DateTime.utc(2026, 10, 17, 12);
+      await runner(late).wake();
+      expect(late.calls, 0);
+      expect(repo.runs.single['status'], 'failed');
+    });
+    test('an initialization error after binding fails the run', () async {
+      await create('auto');
+      final value = runner(ScheduleModel(), settings: BrokenSettings());
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(repo.runs.single['status'], 'failed');
+      expect(repo.runs.single['reason'], 'initialization_failed');
+      expect(value.wakeError, isNull);
+    });
+    test('deleting a rule removes each run\'s keychain entries', () async {
+      await create('auto');
+      final value = runner(ScheduleModel());
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      final id = repo.runs.single['run_id'] as String;
+      Future<List<String?>> stored() => Future.wait([
+        SecureContextPersistence('nova.schedule.task.$id').read(),
+        SecureContextPersistence('nova.schedule.tools.$id').read(),
+      ]);
+      expect(await stored(), everyElement(isNotNull));
+      final item = repo.items.single;
+      await value.deleteSchedule(item['id'], item['revision']);
+      expect(repo.items, isEmpty);
+      expect(await stored(), everyElement(isNull));
+    });
+  });
+  test('ordinary chat approval is unchanged without a caller policy', () async {
+    final root = await Directory.systemTemp.createTemp('chat-approval-');
+    addTearDown(() => root.delete(recursive: true));
+    ToolRegistry registry({
+      bool automatic = false,
+      bool Function(ToolDefinition, Map<String, dynamic>)? policy,
+    }) => ToolRegistry(
+      snapshot: () => {},
+      mutate: (_, {required operationId}) async => {},
+      hasConflict: () => false,
+      fetch: (_) async => {},
+      workspace: AgentWorkspace(root),
+      automaticExecution: automatic,
+      requireApproval: policy,
+    );
+    Map<String, bool> asks(ToolRegistry registry) => {
+      for (final tool in registry.definitions)
+        if ([
+          'file.read',
+          'file.write',
+          'file.edit',
+          'life.list',
+          'life.create',
+          'web.fetch',
+        ].contains(tool.name))
+          tool.name: registry.needsApproval(tool, {
+            'url': 'https://example.com/',
+          }),
+    };
+    const chat = {
+      'file.read': false,
+      'file.write': false,
+      'file.edit': false,
+      'life.list': false,
+      'life.create': true,
+      'web.fetch': true,
+    };
+    expect(asks(registry()), chat);
+    bool nonRead(ToolDefinition tool, Map<String, dynamic> _) =>
+        tool.risk != 'read';
+    expect(asks(registry(policy: nonRead)), {
+      ...chat,
+      'file.write': true,
+      'file.edit': true,
+    });
+    // Automatic execution stays the chat meaning: nothing asks.
+    expect(
+      asks(registry(automatic: true, policy: nonRead)).values,
+      everyElement(false),
+    );
+  });
 }

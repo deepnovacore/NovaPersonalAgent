@@ -50,6 +50,7 @@ object NovaScheduleBridge {
             try {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 when (call.method) {
+                    "localTimezone" -> result.success(TimeZone.getDefault().id)
                     "localDay" -> result.success(NovaScheduleCalendar.format(args["timezone"] as String).format(Date((args["instant"] as Number).toLong())).take(10))
                     "resolve" -> result.success(NovaScheduleCalendar.resolve(args["timezone"] as String, args["date"] as String, args["time"] as String))
                     "acquire" -> {
@@ -84,7 +85,7 @@ object NovaScheduleBridge {
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("nova-schedules", "Nova 定时任务", NotificationManager.IMPORTANCE_DEFAULT))
         val intent = PendingIntent.getActivity(app, JOB, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, "nova-schedules") else Notification.Builder(app)
-        manager.notify(JOB, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle("Nova 定时任务需要确认").setContentText("打开应用查看当前状态，未自动批准操作。").setContentIntent(intent).setAutoCancel(true).build())
+        manager.notify(JOB, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle("Nova 定时任务需要确认").setContentText("回到前台继续：打开应用确认后才会执行，未自动批准操作。").setContentIntent(intent).setAutoCancel(true).build())
     }
     private fun configure(app: Context, enabled: Boolean) {
         val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
