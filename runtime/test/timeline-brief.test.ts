@@ -601,8 +601,19 @@ test('batches left over by the call budget resume after the batch spacing, not a
   brief.update([input,...['a','b','c'].map(id=>({...input,id}))],'2026-10-17','UTC');await brief.refresh();assert.equal(calls,2)
   assert.equal(brief.snapshot().diagnostics?.pending_batches,1)
   t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});brief.startGeneration()
-  t.mock.timers.tick(5*60_000);assert.equal(calls,2,'not before the batch spacing')
-  t.mock.timers.tick(6*60_000);assert.equal(calls,3,'three uncovered messages would otherwise wait four hours')
+  t.mock.timers.tick(5*60_000);assert.equal(brief.snapshot().status==='working',false,'not before the batch spacing')
+  t.mock.timers.tick(6*60_000);assert.equal(brief.snapshot().status,'working','three uncovered messages would otherwise wait four hours')
+ }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+test('a first synthesis cut by the call budget also waits the batch spacing before it resumes',async(t)=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-pending-first-'));let calls=0
+ const pending={input_count:4,selected_inputs:4,screened_topics:2,composition_batches:2,pending_batches:1,failed_batches:[],stages:[],host_received:0,published:0,host_dropped:{}}
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve(++calls===1?{...reply,diagnostics:pending,completed_input_ids:[input.id]}:reply),()=>undefined)
+ try{
+  await brief.open();brief.update([input,...['a','b','c'].map(id=>({...input,id}))],'2026-10-17','UTC');await brief.refresh();assert.equal(calls,1)
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});brief.startGeneration()
+  t.mock.timers.tick(5*60_000);assert.equal(brief.snapshot().status==='working',false,'no immediate rerun while the first synthesis is incomplete')
+  t.mock.timers.tick(6*60_000);assert.equal(brief.snapshot().status,'working')
  }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 test('a batch of new messages triggers synthesis once the minimum spacing has passed',async(t)=>{

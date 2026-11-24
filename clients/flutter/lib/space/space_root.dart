@@ -2111,10 +2111,11 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     ),
     language: language,
     life: c.state.snapshot,
-    draft: {
-      'about':
-          (c.state.snapshot['profile_presentation'] as Map?)?['about'] ?? '',
-    },
+    // The whole presentation: `source` tells a generated profile from the
+    // typed introduction the Host still projects before one exists.
+    draft: Map<String, dynamic>.from(
+      c.state.snapshot['profile_presentation'] as Map? ?? const {},
+    ),
     onOpen: (page) {
       if (page == 5) {
         _openPersonalPage(t('个人资料', 'Profile'), () => _profileDetails(c.state));

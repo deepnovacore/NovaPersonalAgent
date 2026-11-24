@@ -4,9 +4,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../context/display_contract.dart' show profileEntryKey;
-
-final _legacySeparator = RegExp(r'[：:]');
+import '../context/display_contract.dart'
+    show legacyInterestParts, profileEntryKey;
 
 List<String>? _refs(Object? value) {
   if (value is! List) return null;
@@ -18,16 +17,12 @@ List<String>? _refs(Object? value) {
 /// structured contract items, legacy `{text}` maps and legacy
 /// "label：detail" strings; anything else is skipped.
 List<Map<String, dynamic>> profileInterestItems(Object? raw) {
+  // The same split as the runtime and the contract reader.
   Map<String, dynamic>? split(String text) {
-    text = text.trim();
+    text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (text.isEmpty) return null;
-    final at = _legacySeparator.firstMatch(text);
-    return at == null || at.start == 0
-        ? {'label': text, 'detail': ''}
-        : {
-            'label': text.substring(0, at.start).trim(),
-            'detail': text.substring(at.end).trim(),
-          };
+    final parts = legacyInterestParts(text);
+    return {'label': parts.label, 'detail': parts.detail};
   }
 
   Map<String, dynamic>? one(Object? item) {

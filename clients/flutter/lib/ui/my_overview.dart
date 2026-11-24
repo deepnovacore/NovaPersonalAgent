@@ -43,6 +43,7 @@ class MyOverview extends StatelessWidget {
     // profile page follows the same rule).
     final written = profile['about'] as String? ?? '';
     final generated =
+        draft['source'] != 'empty' &&
         [
           draft['about'],
           draft['work'],
@@ -53,6 +54,15 @@ class MyOverview extends StatelessWidget {
               ? value.isNotEmpty
               : value is List && value.isNotEmpty,
         );
+    // A profile without an introduction still says what it holds.
+    final topics = !generated
+        ? const <String>[]
+        : [
+            for (final key in const ['keywords', 'work'])
+              for (final item in draft[key] is List ? draft[key] as List : [])
+                if (item is Map)
+                  '${item['text'] ?? item['title'] ?? ''}'.trim(),
+          ].where((text) => text.isNotEmpty).take(6).toList();
     final about = generated ? draft['about'] as String? ?? '' : written;
     final confirmed = !generated && written.isNotEmpty;
     bool active(Map row) => row['status'] == 'active';
@@ -74,7 +84,13 @@ class MyOverview extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
         children: [
-          _knowledge(context, about, confirmed),
+          _knowledge(
+            context,
+            about.isEmpty && generatedProfile == null
+                ? topics.join(' · ')
+                : about,
+            confirmed,
+          ),
           const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {

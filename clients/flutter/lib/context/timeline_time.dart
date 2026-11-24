@@ -29,7 +29,7 @@ final _cnWeekRangePattern = RegExp(
 );
 // Mon–Fri / Monday to Friday: a span of days in English.
 final _enWeekRangePattern = RegExp(
-  r'\b(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\s*(?:-|–|—|~|to|through)\s*(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b',
+  r'\b(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\s*(?:-|－|–|—|~|to|through)\s*(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b',
   caseSensitive: false,
 );
 

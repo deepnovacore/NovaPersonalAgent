@@ -110,7 +110,8 @@
     {"name": "a weekday followed by a count of retries is a single day", "quote": "周一到三次重试", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-23"]},
     {"name": "a weekday followed by a count of people is a single day", "quote": "周一至五位评审", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-23"]},
     {"name": "a weekday followed by a count of persons is a single day", "quote": "周一到三个人值班", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-23"]},
-    {"name": "a full-width hyphen joins a weekday range", "quote": "周一－周五值班", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
+    {"name": "a full-width hyphen joins a weekday range", "quote": "周一－周五值班", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a full-width hyphen joins an English weekday range", "quote": "Mon－Fri on call", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
   ],
   "pending_description": "Known misreadings in both clients, recorded with the intended result. Tests skip this group; a fix moves a case into `strict_cases`.",
   "pending_cases": []

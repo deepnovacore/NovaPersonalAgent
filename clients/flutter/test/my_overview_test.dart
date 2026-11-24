@@ -122,4 +122,40 @@ void main() {
     expect(find.text('Typed long ago'), findsNothing);
     expect(find.text('Generated profile'), findsOneWidget);
   });
+
+  testWidgets(
+    'a paired phone tells a typed introduction from a generated one',
+    (tester) async {
+      Future<void> pump(Map<String, dynamic> draft) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MyOverview(
+              key: UniqueKey(),
+              life: const {
+                'profile': {'about': 'Old role', 'version': 1},
+              },
+              draft: draft,
+              language: 'en',
+              onOpen: (_) {},
+            ),
+          ),
+        ),
+      );
+      // Before a profile exists the Host projects the typed text itself.
+      await pump(const {'about': 'Old role', 'source': 'empty'});
+      expect(find.text('Old role'), findsOneWidget);
+      expect(find.text('Written by you'), findsOneWidget);
+      // A generated profile without an introduction replaces it all the same.
+      await pump(const {
+        'about': '',
+        'source': 'current',
+        'keywords': [
+          {'id': 'k1', 'text': 'Planning'},
+        ],
+      });
+      expect(find.text('Old role'), findsNothing);
+      expect(find.text('Planning'), findsOneWidget);
+      expect(find.text('Drafted by Nova'), findsOneWidget);
+    },
+  );
 }

@@ -530,7 +530,7 @@ final _notDoneEn = RegExp(
 );
 // Plans and conditions hold for the whole clause, however far before the
 // completion word they stand (如果下周五前全部完成).
-final _plannedCn = RegExp('如果|若|假如|一旦|计划|准备|打算|预计|争取|希望|能否|是否|即将');
+final _plannedCn = RegExp('如果|若|假如|一旦|计划(?![中内里的])|准备|打算|预计|争取|希望|能否|是否|即将');
 final _clauseEnd = RegExp(r'[，。,;；!！\n]|\.(?:\s|$)');
 final _asks = RegExp(r'[?？]|吗\s*$');
 final _latin = RegExp('[a-zA-Z]');

@@ -75,7 +75,7 @@ const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|d
 /** Words that turn a completion word into a negation, plan, expectation or condition when they precede it in the same clause. */
 const NOT_DONE_CN=/未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快/u
 /** Plans and conditions hold for the whole clause, however far before the completion word they stand (如果下周五前全部完成). */
-const PLANNED_CN=/如果|若|假如|一旦|计划|准备|打算|预计|争取|希望|能否|是否|即将/u
+const PLANNED_CN=/如果|若|假如|一旦|计划(?![中内里的])|准备|打算|预计|争取|希望|能否|是否|即将/u
 const NOT_DONE_EN=/\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b/iu
 /**
  * Whether a quote affirms that something finished: a completion word counts only in a clause that is not a question and where
@@ -318,16 +318,17 @@ export class TimelineBrief {
   */
  #scheduleDelay():number|undefined{
   const state=this.#state,now=Date.now()
-  if(state.perspective_revision!==1||!state.checkpoint.generation||!state.checkpoint.last_success_at)return 1000
   const covered=new Map(state.checkpoint.input_versions.map(input=>[input.id,input.version]))
   const live=this.#inputs.filter(input=>!input.history_only)
   const added=live.filter(input=>!covered.has(input.id)).length
+  const wait=(spacing:number)=>Math.max(1000,state.last_attempt+spacing-now)
+  // The call budget ended the last run early: its remaining batches continue at the batch spacing, however few messages they
+  // hold, and also during a first synthesis that has no successful checkpoint yet.
+  if(state.perspective_revision===1&&added>0&&state.diagnostics?.pending_batches&&!state.diagnostics.failed_batches.length)return wait(TIMELINE_BATCH_SPACING_MS)
+  if(state.perspective_revision!==1||!state.checkpoint.generation||!state.checkpoint.last_success_at)return 1000
   const editedStatic=live.some(input=>covered.has(input.id)&&covered.get(input.id)!==input.version&&!MESSAGE_KINDS.has(input.kind))
   const dayChanged=!!state.local_date&&state.local_date!==this.#date
-  const wait=(spacing:number)=>Math.max(1000,state.last_attempt+spacing-now)
   if(added>=TIMELINE_BATCH_INPUTS)return wait(TIMELINE_BATCH_SPACING_MS)
-  // The call budget ended the last run early: its remaining batches continue at the batch spacing, however few messages they hold.
-  if(added>0&&state.diagnostics?.pending_batches&&!state.diagnostics.failed_batches.length)return wait(TIMELINE_BATCH_SPACING_MS)
   // The inputs are exactly what was synthesized, yet the key moved: a new day, time zone or recipe.
   const sameInputs=live.every(input=>covered.get(input.id)===input.version)
   if(dayChanged||editedStatic||sameInputs)return wait(TIMELINE_DAY_SPACING_MS)

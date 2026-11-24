@@ -964,6 +964,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     // anything.
     final written = profile['about'] as String? ?? '';
     final generated =
+        draft['source'] != 'empty' &&
         [
           draft['about'],
           draft['work'],
