@@ -45,7 +45,7 @@ export function startupMessage(value) {
   if (['state_busy', 'state_lock_failed', 'personal_store_locked'].includes(value.code)) return t('Nova 已在另一个窗口运行。请关闭它后重试。')
   if (value.code === 'configuration_timeout') return t('配置阶段等待超时，后台尚未启动。请点击重试；若反复出现，请检查状态与工作区目录是否可访问。')
   if (value.code === 'settings_recovery_failed') return t('设置恢复未完成。请在设置中恢复上次可用配置。')
-  return t('后台启动失败，请打开设置检查配置后重试。')
+  return t('Nova 没能启动。到设置里检查模型密钥和工作区，再点「重启」。')
 }
 
 export function createStartupNotice({render, schedule = setTimeout, cancel = clearTimeout}) {

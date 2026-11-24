@@ -7,9 +7,9 @@
   --line-strong: rgba(24, 31, 41, .2);
   --ink: #20252c;
   --ink-dim: #626b76;
-  --accent: #c86712;
-  --accent-strong: #aa520c;
-  --accent-wash: rgba(200, 103, 18, .09);
+  --accent: var(--nova-accent);
+  --accent-strong: var(--nova-accent-ink);
+  --accent-wash: var(--nova-accent-wash);
   --warn: #b42318;
   --ok: #1e7a3a;
   --radius: 11px;
@@ -99,9 +99,9 @@ footer { display: flex; align-items: center; justify-content: space-between; gap
     --line-strong: rgba(235, 240, 248, .25);
     --ink: #eef1f5;
     --ink-dim: #b0b8c5;
-    --accent: #efa866;
-    --accent-strong: #ffc18b;
-    --accent-wash: rgba(239, 168, 102, .12);
+    --accent: var(--nova-accent);
+    --accent-strong: var(--nova-accent-ink);
+    --accent-wash: var(--nova-accent-wash);
     --warn: #ffb4ab;
     --ok: #8dd9a5;
   }

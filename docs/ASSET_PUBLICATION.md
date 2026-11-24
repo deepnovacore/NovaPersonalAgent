@@ -299,3 +299,12 @@ On 2026-11-23 the project owner approved two animations of the already approved 
 | --- | --- | --- |
 | `clients/flutter/assets/pets/anim/connecting.webp` | idle sequence, 61 frames | `e1d1179c4e261307c9b956c306e05bc4dc57ca43d3eb7b7551c15604b8c16211` |
 | `clients/flutter/assets/pets/anim/connected.webp` | chest-star sequence, 61 frames | `0c1a6bffb4a88e107196a6c546f9bea8ab7c25c6f32292217ec6f20080f131fb` |
+
+## Desktop startup Star Beast clips (2026-11-23)
+
+On 2026-11-23 the project owner asked for the default Star Beast call animation to play on the desktop startup screen: the idle sequence while the workbench starts, then the chest-star sequence as it opens. Both desktop files are byte-identical to the mobile call animation approved on 2026-11-23 (animated WebP, 360×360, 61 frames at 15 fps); no new derivative was made. Only the default avatar is animated, and reduced motion keeps the still portrait. Re-encoded, retimed or new clips need separate review.
+
+| File | Sequence | SHA-256 |
+| --- | --- | --- |
+| `clients/desktop/src/renderer/assets/pets/connecting.webp` | Idle sequence | `e1d1179c4e261307c9b956c306e05bc4dc57ca43d3eb7b7551c15604b8c16211` |
+| `clients/desktop/src/renderer/assets/pets/connected.webp` | Chest-star sequence | `0c1a6bffb4a88e107196a6c546f9bea8ab7c25c6f32292217ec6f20080f131fb` |

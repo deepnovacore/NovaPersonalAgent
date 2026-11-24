@@ -1252,7 +1252,9 @@ test('sidebar and icon-button glyphs come from the shared sprite, injected at bo
 
 test('sidebar navigation cycles vertically and passes other keys through', () => {
   const {categoryTabForKey} = settingsCategories
-  assert.equal(categoryTabForKey('general', 'ArrowDown'), 'diary')
+  assert.equal(categoryTabForKey('general', 'ArrowDown'), 'experience', '体验码 follows 通用 when the build offers it')
+  const visible = settingsCategories.SETTINGS_CATEGORIES.map(c => c.id).filter(id => id !== 'experience')
+  assert.equal(categoryTabForKey('general', 'ArrowDown', visible), 'diary', 'a hidden 体验码 is skipped')
   assert.equal(categoryTabForKey('general', 'ArrowUp'), 'knowledge', 'wraps backwards')
   assert.equal(categoryTabForKey('knowledge', 'ArrowDown'), 'general', 'wraps forwards')
   assert.equal(categoryTabForKey('secrets', 'Home'), 'general')
