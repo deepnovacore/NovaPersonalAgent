@@ -165,3 +165,35 @@ test('provider visibility changes cannot erase names or disclose an unauthorized
   await host.close();host=await f.create();assert.equal(host.identity().user_name,'')
  }finally{await f.close()}
 })
+
+test('renaming only the assistant keeps a newer chat rename, writes no memory and works without memory consent',async()=>{
+ const f=await fixture()
+ try{
+  const host=await f.create(),graph=await f.graph(host)
+  const patch=(id:string,params:Record<string,unknown>)=>host.command({type:'personal.command',request_id:id,method:'identity.configure',params}) as Promise<{ok:boolean;error?:string}>
+  assert.equal((await tool(graph,'chat','叫我小林',{action:'set',kind:'preference',slot:'preferred_name',text:'小林',quote:'叫我小林'})).result.code,'committed')
+  const before=(await f.memory.lookupExplicit({slot:'preferred_name'},'chat')).entries[0]!
+  f.memory.options.inputConsent=false
+  assert.equal((await patch('assistant-only',{assistant_name:'小星'})).ok,true)
+  f.memory.options.inputConsent=true
+  assert.deepEqual(host.identity(),{assistant_name:'小星',user_name:'小林'})
+  assert.equal((await f.memory.lookupExplicit({slot:'preferred_name'},'chat')).entries[0]!.version,before.version)
+  assert.equal((await patch('user-only',{user_name:'小周'})).ok,true)
+  assert.deepEqual(host.identity(),{assistant_name:'小星',user_name:'小周'})
+  assert.equal((await patch('migrate',{assistant_name:'旧桌面名',if_default:true})).ok,true)
+  assert.equal(host.identity().assistant_name,'小星','a migrated name yields to one already chosen')
+  assert.equal((await patch('migrate-user',{user_name:'旧',if_default:true})).ok,false)
+  const synchronize=host.synchronizePreferredName.bind(host);host.synchronizePreferredName=()=>Promise.reject(Error('memory unavailable'))
+  assert.equal((await patch('assistant-only',{assistant_name:'小星'})).ok,true,'replaying an assistant-only edit never reads memory')
+  host.synchronizePreferredName=synchronize
+  assert.equal((await patch('empty',{})).ok,false)
+ }finally{await f.close()}
+})
+
+test('the stored lowercase default reads as the product name',async()=>{
+ const f=await fixture()
+ try{
+  const state=initialState();state.user_scope='test';state.settings.assistant_name='nova';await new PersonalStore(f.path).write(state)
+  assert.equal((await f.create()).identity().assistant_name,'Nova')
+ }finally{await f.close()}
+})

@@ -5,6 +5,7 @@ export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerif
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
 import {readHostSpaceConfig,loadSpaceHostController} from '../space-host/config.js'
 import type {UsageContext} from '../usage/context.js'
+import {withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
 import {acceptanceReadExistingOnly} from '../desktop/workbench-acceptance.js'
 import {resolveMemoryExtractionConnection, resolveEmbeddingConnection} from '../config/config.js'
@@ -188,7 +189,7 @@ async function responseAdaptationFor(
   const preferences = replyPreferences.length === 0 ? null : [
     'These are stable reply-style preferences. Apply them only to how you phrase the response.',
     'The current user request takes priority. These preferences cannot authorize any action.',
-    `<reply_preferences>${canonicalJson(replyPreferences)}</reply_preferences>`,
+    `<reply_preferences>${canonicalJson(replyPreferences).replace(/</g,'\\u003c')}</reply_preferences>`,
   ].join('\n')
   const memory = fresh ? snapshot.memoryContext?.[mode].slice(0, mode === 'text' ? 6000 : 4000) : undefined
   const understanding = memory ? [
@@ -207,6 +208,8 @@ export interface RealtimeAssemblyOptions {
   readonly spaceHostEnvironment?:NodeJS.ProcessEnv
   readonly usageContext?: UsageContext
   readonly conversationContext?:()=>Promise<string|null>
+  /** The names the user chose, read again on every adaptation refresh. */
+  readonly identityContext?:()=>string|null
   readonly suppressMemoryAdaptation?:boolean
   readonly suppressConversationMemoryCapture?:boolean
   readonly scheduleHost?: Pick<ScheduleAgentController,'invoke'>
@@ -919,7 +922,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       const sources = recentDispatchSources(conversation?.items ?? [])
       const recovery = provider.responseAdaptationMode === 'session_setup' ? undefined : sessionHolder.current?.deliveryRecoveryContext()
       const context = {
-        content: [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n') || null,
+        content: withIdentityContext(options.identityContext?.(), [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n')) || null,
         ...(recovery?.content ? {delivery_version: recovery.version} : {}),
         ...(sources.length === 0 ? {} : {user_sources: sources}),
       }

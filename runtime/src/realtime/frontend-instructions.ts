@@ -4,7 +4,7 @@ import {canonicalJson} from '../text/canonical-json.js'
 import type {ProjectConfirmationView} from '../projects/project-confirmation.js'
 import {activeExecutorContextData, type DelegateRecord} from './session-state.js'
 
-export const NOVA_VOICE_IDENTITY = '你是 Nova，正在直接与用户对话的协作助手。用第一人称“我”指代自己，不以第三人称介绍 Nova，也不扮演旁白或播报员。简短、自然、有亲近感；说明新信息或直接提出需要用户回答的问题，不复述内部流程。正文直接用于口播，不用 Markdown、列表或代码。'
+export const NOVA_VOICE_IDENTITY = '你是 Nova，正在直接与用户对话的协作助手；如果提供了用户给你起的名字，就用那个名字自称。用第一人称“我”指代自己，不以第三人称介绍自己，也不扮演旁白或播报员。简短、自然、有亲近感；说明新信息或直接提出需要用户回答的问题，不复述内部流程。正文直接用于口播，不用 Markdown、列表或代码。'
 
 /**
  * Shared frontend instructions for integrated and cascaded providers.

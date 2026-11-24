@@ -211,6 +211,39 @@ void main() {
       {'assistant_name': 'Nova2'},
       {'user_name': 'Bea'},
     ]);
+    // Only the user's own name can be cleared; an empty assistant name saves nothing.
+    for (final key in ['host.assistant_name', 'host.user_name']) {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      expect(
+        tester.widget<TextField>(field).maxLength,
+        key == 'host.user_name' ? 64 : 40,
+      );
+      await tester.enterText(field, '😀' * (key == 'host.user_name' ? 33 : 21));
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '保存'))
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(field, '');
+      await tester.pump();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+    }
+    final cleared = state.pending
+        .where((op) => (op['input'] as Map)['method'] == 'identity.configure')
+        .map((op) => (op['input'] as Map)['params'])
+        .toList();
+    expect(cleared, [
+      ...identity,
+      {'user_name': ''},
+    ]);
   });
 
   testWidgets(

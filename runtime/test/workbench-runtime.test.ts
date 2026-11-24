@@ -1032,6 +1032,7 @@ test('finished Build remains locked after restart',{skip:!supported},async()=>{
 test('direct Build admits one concurrent request without a plan and retains project context',{skip:!supported},async()=>{
  const f=await fixture(async request=>{await new Promise<void>(resolve=>request.signal.addEventListener('abort',()=>resolve(),{once:true}));return {text:'stopped'}})
  try{
+  assert.equal((await f.raw('identity.configure',{assistant_name:'小星'})).ok,true)
   assert.equal((await f.raw('build.begin',{text:'work',project:join(f.root,'missing')})).ok,false)
   const release=await acquireTaskResources([projectResourceKey(f.root)],new AbortController().signal)
   try{assert.equal((await f.raw('build.begin',{text:'work',project:f.root})).error,'project_busy')}finally{release()}
@@ -1042,6 +1043,7 @@ test('direct Build admits one concurrent request without a plan and retains proj
   await until(()=>f.script.requests.length,count=>count>0)
   assert.equal(buildView(f.host,id).plan_id,undefined)
   assert.deepEqual(JSON.parse(f.script.requests[0]!.workspaceContext!),{project:f.root})
+  assert.match(f.script.requests[0]!.responseAdaptation!,/"assistant_name":"小星"/u)
   assert.equal((await f.raw('build.begin',{text:'duplicate',project:f.root})).error,'build_stop_required')
   assert.notEqual((await f.raw('conversations.voice',{id,enabled:true})).error,'build_stop_required')
   const other=await f.raw('conversations.select',{id:'chat:main'})

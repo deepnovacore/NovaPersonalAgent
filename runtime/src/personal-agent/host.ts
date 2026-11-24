@@ -83,6 +83,7 @@ import type { PersonalMemoryResource } from '../memory/personal-memory.js';
 import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
+import { DEFAULT_ASSISTANT_NAME } from '../composition/identity-context.js';
 import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
@@ -1989,13 +1990,17 @@ export class PersonalAgentHost {
         saveSettings:name=>this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.user_name=userNameSchema.parse(name);await this.#commit(next)}),
     });
     synchronizePreferredName():Promise<void>{return this.#preferredNameSync.synchronize()}
-    async #configureIdentity(requestId:string,payload:string,q:{assistant_name:string;user_name:string}):Promise<void>{
+    async #configureIdentity(requestId:string,payload:string,patch:{assistant_name?:string|undefined;user_name?:string|undefined;if_default?:true|undefined}):Promise<void>{
         const memory=this.options.memory();
+        const saveAssistantName=()=>patch.assistant_name===undefined?Promise.resolve():this.#serial(async()=>{if(patch.if_default&&this.identity().assistant_name!==DEFAULT_ASSISTANT_NAME)return;const next=structuredClone(this.#state);next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
+        // An omitted name is left alone: it may have changed elsewhere since the caller last read it.
+        if(patch.user_name===undefined)return saveAssistantName();
+        const q={user_name:patch.user_name};
         if(memory?.lookupExplicit||memory?.beginExplicitTurn||memory?.writeExplicit){
             if(!memory.lookupExplicit||!memory.beginExplicitTurn||!memory.writeExplicit)throw Error('memory_unsupported');
             await this.synchronizePreferredName();
             const pending=(this.#state.receipts[requestId]?.result as {identity_pending?:boolean}|undefined)?.identity_pending;
-            if(!pending&&q.user_name===(this.#state.settings.user_name??'')){await this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.assistant_name=q.assistant_name;await this.#commit(next)});return}
+            if(!pending&&q.user_name===(this.#state.settings.user_name??''))return saveAssistantName();
             const consumer=this.options.explicitMemoryConsumer?.();if(!consumer)throw Error('memory_consumer_unavailable');
             // The existing command receipt retains the exact UI turn until its
             // memory write and settings mirror finish, including across restart.
@@ -2020,10 +2025,11 @@ export class PersonalAgentHost {
                     return undefined;
                 }
             });
-            await this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.assistant_name=q.assistant_name;await this.#commit(next)});
-        }else await this.#serial(async()=>{const next=structuredClone(this.#state);Object.assign(next.settings,q);await this.#commit(next)});
+            await saveAssistantName();
+        }else await this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.user_name=q.user_name;if(patch.assistant_name!==undefined)next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
     }
-    identity(){return {assistant_name:this.#state.settings.assistant_name??'nova',user_name:this.#state.settings.user_name??''}}
+    /** The old default was stored as the lowercase product name. */
+    identity(){const name=this.#state.settings.assistant_name;return {assistant_name:name===undefined||name==='nova'?DEFAULT_ASSISTANT_NAME:name,user_name:this.#state.settings.user_name??''}}
     /** A read-only join of existing sources: the name, reply_style slot and contact settings are never copied into a second store. */
     #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s);return {available:this.options.memory()?.setSoul!==undefined&&this.#soul!==null,role:this.#soul?.role??'',version:this.#soul?.version??0,updated_at:this.#soul?.updated_at??null,assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
     async #timelineInputs(retainHistory=false):Promise<TimelineInput[]>{
@@ -2443,7 +2449,7 @@ export class PersonalAgentHost {
         const receiptId=scoped?hash({client:client??null,request:command.request_id}):command.request_id;
         const taskRead=command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='space.models.status'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
         const payload=scoped?hash(canonicalJson(command)):hash(command),prior=taskRead?undefined:this.#state.receipts[receiptId];
-        if(prior&&command.method==='identity.configure'&&prior.payload===payload&&!(prior.result as {identity_pending?:boolean})?.identity_pending){try{await this.synchronizePreferredName();return prior.result}catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof Error?error.message:'unavailable'}}}
+        if(prior&&command.method==='identity.configure'&&command.params.user_name!==undefined&&prior.payload===payload&&!(prior.result as {identity_pending?:boolean})?.identity_pending){try{await this.synchronizePreferredName();return prior.result}catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof Error?error.message:'unavailable'}}}
         if(prior&&!(command.method==='identity.configure'&&prior.payload===payload&&(prior.result as {identity_pending?:boolean})?.identity_pending))
         return prior.payload === payload ? prior.result : { type: 'personal.result', request_id: command.request_id, ok: false, error: scoped?'request_conflict':'request_id_conflict' }; let result: unknown,inputStatus:'failed'|'unknown'='failed'; try {
         let data: unknown;
@@ -2473,7 +2479,7 @@ export class PersonalAgentHost {
         if(localCommand){data=await this.#workbenchCommand(command.method,p)}
         else if(scheduleCommand){data=await executeScheduleCommand(this,command.method,p,receiptId,{user_scope:this.options.userScope,source:'ui',origin_ref:'ui:'+client+':'+command.request_id,source_refs:[]})}
         else if(command.method==='identity.configure'){
-            const q=z.object({assistant_name:identityNameSchema.min(1),user_name:userNameSchema}).strict().parse(p);
+            const q=z.object({assistant_name:identityNameSchema.min(1).optional(),user_name:userNameSchema.optional(),/* A migrated name yields to one chosen since: checked when written. */if_default:z.literal(true).optional()}).strict().refine(value=>value.if_default?value.assistant_name!==undefined&&value.user_name===undefined:value.assistant_name!==undefined||value.user_name!==undefined).parse(p);
             await this.#configureIdentity(command.request_id,payload,q);this.#notify();data=this.identity();
         }
         else if(command.method==='soul.set'){

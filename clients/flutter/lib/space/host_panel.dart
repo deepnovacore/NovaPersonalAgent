@@ -64,6 +64,8 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
     String initial, {
     bool secret = false,
     int lines = 1,
+    int? maxLength,
+    bool allowEmpty = false,
   }) async {
     final controller = TextEditingController(text: initial);
     final value = await showSpaceDialog<String>(
@@ -77,6 +79,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
           enableSuggestions: !secret,
           minLines: lines,
           maxLines: secret ? 1 : lines + 3,
+          maxLength: maxLength,
           autofocus: true,
         ),
         actions: [
@@ -84,14 +87,21 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
             onPressed: () => Navigator.pop(context),
             child: Text(t('取消', 'Cancel')),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: Text(t('保存', 'Save')),
+          // The field counts characters; the Host counts UTF-16 units, where an emoji is at least two.
+          ValueListenableBuilder(
+            valueListenable: controller,
+            builder: (context, value, _) => TextButton(
+              onPressed:
+                  maxLength != null && value.text.trim().length > maxLength
+                  ? null
+                  : () => Navigator.pop(context, controller.text.trim()),
+              child: Text(t('保存', 'Save')),
+            ),
           ),
         ],
       ),
     );
-    return value == null || value.isEmpty ? null : value;
+    return value == null || (value.isEmpty && !allowEmpty) ? null : value;
   }
 
   String _providerLabel(String name) =>
@@ -191,6 +201,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   final v = await _ask(
                     t('助手名称', 'Assistant name'),
                     '${identity['assistant_name'] ?? ''}',
+                    maxLength: 40,
                   );
                   if (v != null) {
                     await _patch('identity.configure', {'assistant_name': v});
@@ -205,6 +216,8 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   final v = await _ask(
                     t('你的称呼', 'What to call you'),
                     '${identity['user_name'] ?? ''}',
+                    maxLength: 64,
+                    allowEmpty: true,
                   );
                   if (v != null) {
                     await _patch('identity.configure', {'user_name': v});
