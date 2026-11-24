@@ -24,6 +24,8 @@ List<Map<String, dynamic>> records() => [
     },
 ];
 Map<String, dynamic> brief() => {
+  'kind': 'progress',
+  'category': '进展',
   'title': '接口验收完成',
   'status_label': '完成',
   'facts': [
@@ -233,8 +235,8 @@ void main() {
     // category; everything the writer produced is kept unchanged.
     expect(entries[0]['brief'], {
       ...brief(),
-      'kind': 'insight',
-      'category': '',
+      'kind': 'progress',
+      'category': '进展',
     });
   });
   for (final reason in ['internal_alias']) {

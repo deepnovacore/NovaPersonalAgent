@@ -18,13 +18,53 @@ void main() {
           as Map<String, dynamic>;
   final cases = (fixture['cases'] as List).cast<Map<String, dynamic>>();
 
+  // Known misreadings the clients now resolve: asserted under either the
+  // fixture's former `pending_cases` name or its `strict_cases` name.
+  final strict = [
+    for (final group in ['pending_cases', 'strict_cases'])
+      ...(fixture[group] as List? ?? const []).cast<Map<String, dynamic>>(),
+  ];
+
   test('the shared fixture is present', () {
     expect(cases.length, greaterThanOrEqualTo(30));
-    // Pending cases record known misreadings; they are not asserted here.
-    expect(fixture['pending_cases'], isA<List>());
+    expect(strict, isNotEmpty);
   });
 
-  for (final item in cases) {
+  for (final item in strict) {
+    final claim = item['claim'] as Map?;
+    if (claim == null) continue;
+    test('${item['name']}: ${item['quote']} claims ${claim['date']}', () {
+      final time = resolveTimelineTime(
+        {
+          'kind': claim['role'],
+          'dates': [
+            {
+              'role': claim['role'],
+              'date': claim['date'],
+              'ref': 'e1',
+              'quote': item['quote'],
+            },
+          ],
+        },
+        [
+          {
+            'evidence_id': 'e1',
+            'text': item['quote'],
+            'local_date': item['message_date'],
+          },
+        ],
+        localDate: item['message_date'] as String,
+      );
+      // The card stays on its report day; only the claim is gone.
+      expect(time, isNotNull);
+      expect(time!['due_on'], isNull);
+      expect(time['scheduled_on'], isNull);
+      expect(time['anchor_basis'], 'reported');
+      expect(time['anchor_date'], item['message_date']);
+    });
+  }
+
+  for (final item in [...cases, ...strict]) {
     test('${item['name']}: ${item['quote']} @ ${item['message_date']}', () {
       final reported = const {'im', 'mail'}.contains(item['source_kind'])
           ? item['message_date'] as String
@@ -36,6 +76,38 @@ void main() {
       );
     });
   }
+
+  group('a quote is read where it stands in the original', () {
+    Map<String, dynamic>? due(String text, String quote, String date) =>
+        resolveTimelineTime(
+          {
+            'kind': 'deadline',
+            'dates': [
+              {'role': 'deadline', 'date': date, 'ref': 'e1', 'quote': quote},
+            ],
+          },
+          [
+            {'evidence_id': 'e1', 'text': text, 'local_date': '2026-11-23'},
+          ],
+          localDate: '2026-11-23',
+        );
+    test('a part of 下下周一 is not 下周一', () {
+      expect(due('下下周一上线', '下周一上线', '2026-11-30')!['due_on'], isNull);
+      expect(due('下下周一上线', '下下周一上线', '2026-12-07')!['due_on'], '2026-12-07');
+    });
+    test('the end of a weekday range is not a single day', () {
+      expect(due('下周一至周五集中测试', '周五集中测试', '2026-11-27')!['due_on'], isNull);
+      expect(due('下周一至周五集中测试', '周五集中测试', '2026-12-04')!['due_on'], isNull);
+    });
+    test('a day number inside a name is not a date', () {
+      expect(due('坐13号线过去', '3号线', '2026-11-03')!['due_on'], isNull);
+      expect(due('工单第12号已关闭', '12号', '2026-11-12')!['due_on'], isNull);
+    });
+    test('a whole expression in context still grounds', () {
+      expect(due('方案下周一前提交', '下周一前提交', '2026-11-30')!['due_on'], '2026-11-30');
+      expect(due('请在25号前提交', '25号前提交', '2026-11-25')!['due_on'], '2026-11-25');
+    });
+  });
 
   test('a weekday quote grounds a deadline claim end to end', () {
     final time = resolveTimelineTime(

@@ -251,6 +251,9 @@ Map<String, dynamic> normalizeTimelineBrief(
   List<dynamic> evidenceIds,
   Map<String, dynamic> originals, {
   String path = 'brief',
+  // A newly written card states `kind` and a non-empty `category`; only a
+  // stored legacy card reads with the `insight` / empty defaults.
+  bool strict = false,
 }) {
   Never reject(
     String reason,
@@ -354,9 +357,18 @@ Map<String, dynamic> normalizeTimelineBrief(
     reject('next_steps_too_many', '.next_steps');
   }
   final kept = steps.take(1).toList();
-  final kind = value['kind'] ?? 'insight';
+  final kind = strict ? value['kind'] : value['kind'] ?? 'insight';
   if (!timelineCardKinds.contains(kind)) {
     reject('brief_kind', '.kind');
+  }
+  if (strict && value['category'] is! String) {
+    reject('brief_category', '.category');
+  }
+  final category = value.containsKey('category')
+      ? text(value['category'], 40, '.category', empty: true)
+      : '';
+  if (strict && category.replaceAll('[redacted]', '').trim().isEmpty) {
+    reject('brief_category', '.category');
   }
   final people = value['people'] ?? const [];
   if (people is! List || people.length > 8) {
@@ -377,9 +389,7 @@ Map<String, dynamic> normalizeTimelineBrief(
   }
   return {
     'kind': kind,
-    'category': value.containsKey('category')
-        ? text(value['category'], 40, '.category', empty: true)
-        : '',
+    'category': category,
     if (value.containsKey('temporal')) 'temporal': value['temporal'],
     'title': text(value['title'], 96, '.title'),
     'status_label': text(

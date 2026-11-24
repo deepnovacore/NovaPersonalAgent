@@ -340,9 +340,11 @@ void validateProfileEntries(
     }
     final refs = (item['evidence_ids'] as List).map((id) => originals[id]!);
     // Context from others may accompany a profile entry; at least one cited
-    // message must be the user's own.
-    if ((kind == 'profile' || kind == 'todo_candidate') &&
-        !refs.any((e) => e['relation'] == 'self')) {
+    // message must be the user's own. A todo is the user's own commitment:
+    // every message it cites is the user's.
+    if (kind == 'profile' && !refs.any((e) => e['relation'] == 'self') ||
+        kind == 'todo_candidate' &&
+            !refs.every((e) => e['relation'] == 'self')) {
       final invalid = (item['evidence_ids'] as List)
           .where((id) => originals[id]!['relation'] != 'self')
           .toList();
@@ -696,14 +698,13 @@ class ProfileRepository {
         return kind == 'timeline'
             ? !newTimelineKeys.contains(e['key']) &&
                   (!hasNewTimeline || mergeTimelineHistory)
+            // A section is replaced only by new content under the same key:
+            // a legacy single-text work or interests section stays until
+            // structured items for it are published, through empty,
+            // partial and Timeline-only publications alike.
             : kind == 'profile' &&
                   profileEntryCategories.contains(e['key']) &&
-                  !newProfileKeys.contains(e['key']) &&
-                  // Appended profiles replace the legacy single-text work and
-                  // interests sections; `about` stays until compaction.
-                  (profileState == null ||
-                      e['key'] == 'about' ||
-                      e['items'] is List);
+                  !newProfileKeys.contains(e['key']);
       }).toList();
       final publishedKeys = entries.map((e) => e['key'] as String).toSet();
       for (var index = 0; index < preserved.length; index++) {

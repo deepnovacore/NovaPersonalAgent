@@ -637,6 +637,49 @@ class TimelinePipeline {
     return result;
   }
 
+  /// Inferred inheritance (a card without `prior_id` taking the only prior
+  /// card it shares a message with) is decided for the whole round before
+  /// any batch is written, so cards of different writing batches never both
+  /// take, and overwrite, one prior card. A message several topics use is
+  /// shared background and links no card to a prior one; a prior card still
+  /// reachable from more than one writing batch is inherited by none of
+  /// them. Either way the old card stays as history and the new cards get
+  /// their own keys. Within a batch, several claimants already inherit
+  /// nothing (see [ProfileWriter.encodeEntries]).
+  void _arbitrateInheritance(TimelineWritingPlan plan) {
+    String identity(String ref) => evidenceIdentities[ref] ?? ref;
+    final topicCount = <String, int>{};
+    for (final topic in plan.batches.expand((batch) => batch)) {
+      for (final ref in topic.refs.toSet()) {
+        topicCount[identity(ref)] = (topicCount[identity(ref)] ?? 0) + 1;
+      }
+    }
+    final shared = {
+      for (final entry in topicCount.entries)
+        if (entry.value > 1) entry.key,
+    };
+    final batchesByKey = <String, Set<int>>{};
+    for (var batch = 0; batch < plan.batches.length; batch++) {
+      for (final ref in plan.batches[batch].expand((topic) => topic.refs)) {
+        final id = identity(ref);
+        if (shared.contains(id)) continue;
+        for (final key in _priorKeysByEvidence[id] ?? const <String>{}) {
+          batchesByKey.putIfAbsent(key, () => {}).add(batch);
+        }
+      }
+    }
+    final contested = {
+      for (final entry in batchesByKey.entries)
+        if (entry.value.length > 1) entry.key,
+    };
+    _priorKeysByEvidence.removeWhere((ref, _) => shared.contains(ref));
+    for (final keys in _priorKeysByEvidence.values) {
+      keys.removeAll(contested);
+    }
+    _priorKeysByEvidence.removeWhere((_, keys) => keys.isEmpty);
+    _metrics['timeline_contested_prior_cards'] = contested.length;
+  }
+
   static bool _exceedsCapacity(TimelineWritingPlan plan) =>
       plan.deferred.isNotEmpty || plan.truncated.isNotEmpty;
 
@@ -1008,6 +1051,7 @@ class TimelinePipeline {
       'timeline_total_batches': plan.batches.length,
       'timeline_pending_batches': plan.batches.length,
     });
+    _arbitrateInheritance(plan);
     final truncated = plan.truncated.toSet();
     final writtenRefs = <String>{};
     final entries = <String, Map<String, dynamic>>{};

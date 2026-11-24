@@ -15,7 +15,14 @@ final _absolutePattern = RegExp(
   r'(?<![\d.vV])(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})日?(?!\d|\.\d)',
 );
 final _cnRelativePattern = RegExp(r'大前天|大后天|前天|昨天|昨日|今天|今日|明天|明日|后天');
-final _cnWeekPattern = RegExp(r'(本|这个?|下个?|上个?)?(?:周|星期|礼拜)([一二三四五六日天])');
+const _weekPrefix = r'本|这个?|下下个?|下个?|上上个?|上个?';
+final _cnWeekPattern = RegExp('($_weekPrefix)?(?:周|星期|礼拜)([一二三四五六日天])');
+// 周一至周五 / 下周一到周五: a span of days, not one day. The end shares the
+// start's week qualifier, so neither end is read on its own.
+final _cnWeekRangePattern = RegExp(
+  '($_weekPrefix)?(?:周|星期|礼拜)([一二三四五六日天])\\s*(?:至|到|~|～|－|—|-)\\s*'
+  '(?:(?:$_weekPrefix)?(?:周|星期|礼拜))?([一二三四五六日天])',
+);
 final _enRelativePattern = RegExp(
   r'\b(yesterday|today|tomorrow)\b',
   caseSensitive: false,
@@ -24,7 +31,16 @@ final _enWeekPattern = RegExp(
   r'\b(?:(next|this|last)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b',
   caseSensitive: false,
 );
-final _dayOfMonthPattern = RegExp(r'(?<![\d月/\-.年])(\d{1,2})\s*[号日](?!\d)');
+// N号 / N日, but not an ordinal or a name: 第12号, B3号, 3号线, 5号楼.
+const _dayNameSuffix = r'线楼栋层室房车机床位门口窗台柜箱码';
+final _dayOfMonthPattern = RegExp(
+  '(?<![\\d月/\\-.年第A-Za-z])(\\d{1,2})\\s*[号日](?![\\d$_dayNameSuffix])',
+);
+// 3号至5号: a span of days.
+final _dayRangePattern = RegExp(
+  '(?<![\\d月/\\-.年第A-Za-z])(\\d{1,2})\\s*[号日]\\s*(?:至|到|~|～|－|—|-)\\s*'
+  '(\\d{1,2})\\s*[号日]?(?![\\d$_dayNameSuffix])',
+);
 
 /// Whether the quote holds any date expression. A quote without one cannot
 /// prove an occurrence on the message's own day: metadata grounds a report.
@@ -36,7 +52,6 @@ bool _hasDateExpression(String quote) => [
   _enWeekPattern,
   _dayOfMonthPattern,
 ].any((pattern) => pattern.hasMatch(quote));
-
 bool _validDate(Object? value) {
   if (value is! String || !_datePattern.hasMatch(value)) return false;
   final parsed = DateTime.tryParse('${value}T00:00:00Z');
@@ -83,41 +98,79 @@ const _englishWeekdays = {
 /// timezone); null for a source without a message day (files, memories).
 /// The rules are those of the shared dates fixture: weeks start on Monday;
 /// 本周X/这周X/this X stay in the message's week; 下周X/next X is the
-/// following week and 上周X/last X the previous one; a bare 周X/weekday is the
-/// message's week, and also the next week once that day has passed; N号/N日
-/// is day N of the message's month and of the months either side; a
+/// following week, 下下周X the one after, and 上周X/last X the previous one;
+/// a bare 周X/weekday is the message's week, and also the next week once that
+/// day has passed; N号/N日 is day N of the message's month and of the months
+/// either side, unless it is an ordinal or part of a name (第12号, 3号线); a
 /// year-less month-day is the message year, and also the previous or next
-/// year when that day lies within 183 days of the message day. `M.D` is never
+/// year when that day lies within 183 days of the message day. A range of
+/// weekdays or days (周一至周五, 3号到5号) names no single day. `M.D` is never
 /// a date, so version numbers such as v1.2 or 10.15.2 resolve nothing.
-Set<String> supportedTimelineDates(String quote, String? reported) {
-  final dates = <String>{};
-  void add(String? value) {
-    if (value != null) dates.add(value);
-  }
+Set<String> supportedTimelineDates(String quote, String? reported) => {
+  for (final span in _dateSpans(quote, reported)) ...span.dates,
+};
 
+/// The days [quote] supports where it stands in [text]: only expressions
+/// found in the whole original and lying entirely inside one occurrence of
+/// the quote count, so a fragment (下周一 cut from 下下周一, 周五 from
+/// 下周一至周五, 3号 from 13号线) supports nothing.
+Set<String> _quotedDates(String text, String quote, String? reported) {
+  final spans = _dateSpans(text, reported);
+  final dates = <String>{};
+  for (
+    var start = text.indexOf(quote);
+    start >= 0;
+    start = text.indexOf(quote, start + 1)
+  ) {
+    final end = start + quote.length;
+    for (final span in spans) {
+      if (span.start >= start && span.end <= end) dates.addAll(span.dates);
+    }
+  }
+  return dates;
+}
+
+List<({int start, int end, Set<String> dates})> _dateSpans(
+  String text,
+  String? reported,
+) {
+  final spans = <({int start, int end, Set<String> dates})>[];
   final base = reported != null && _validDate(reported)
       ? DateTime.parse('${reported}T00:00:00Z')
       : null;
-  for (final match in _absolutePattern.allMatches(quote)) {
+  // Ranges first: an expression overlapping one is not read on its own.
+  final ranges = [
+    for (final pattern in [_cnWeekRangePattern, _dayRangePattern])
+      for (final match in pattern.allMatches(text)) (match.start, match.end),
+  ];
+  void add(RegExpMatch match, Iterable<String?> values) {
+    if (ranges.any((r) => match.start < r.$2 && r.$1 < match.end)) return;
+    spans.add((
+      start: match.start,
+      end: match.end,
+      dates: values.whereType<String>().toSet(),
+    ));
+  }
+
+  for (final match in _absolutePattern.allMatches(text)) {
     final month = int.parse(match[2]!), day = int.parse(match[3]!);
     if (match[1] != null) {
-      add(_calendarDay(int.parse(match[1]!), month, day));
+      add(match, [_calendarDay(int.parse(match[1]!), month, day)]);
       continue;
     }
     if (base == null) continue;
-    add(_calendarDay(base.year, month, day));
-    for (final year in [base.year - 1, base.year + 1]) {
-      final other = _calendarDay(year, month, day);
-      if (other != null &&
-          DateTime.parse(
+    add(match, [
+      _calendarDay(base.year, month, day),
+      for (final year in [base.year - 1, base.year + 1])
+        if (_calendarDay(year, month, day) case final other?)
+          if (DateTime.parse(
                 '${other}T00:00:00Z',
               ).difference(base).inDays.abs() <=
-              _yearlessReachDays) {
-        add(other);
-      }
-    }
+              _yearlessReachDays)
+            other,
+    ]);
   }
-  if (base == null) return dates;
+  if (base == null) return spans;
   String shift(int days) => _day(base.add(Duration(days: days)));
   const offsets = {
     '大前天': -3,
@@ -131,57 +184,63 @@ Set<String> supportedTimelineDates(String quote, String? reported) {
     '后天': 2,
     '大后天': 3,
   };
-  for (final match in _cnRelativePattern.allMatches(quote)) {
-    add(shift(offsets[match[0]]!));
+  for (final match in _cnRelativePattern.allMatches(text)) {
+    add(match, [shift(offsets[match[0]]!)]);
   }
   const english = {'yesterday': -1, 'today': 0, 'tomorrow': 1};
-  for (final match in _enRelativePattern.allMatches(quote)) {
-    add(shift(english[match[1]!.toLowerCase()]!));
+  for (final match in _enRelativePattern.allMatches(text)) {
+    add(match, [shift(english[match[1]!.toLowerCase()]!)]);
   }
   // Offsets relative to the message day; Monday of its week is `monday`.
   final current = base.weekday - 1, monday = -current;
-  void weekday(int index, String scope) {
-    switch (scope) {
-      case 'last':
-        add(shift(monday - 7 + index));
-      case 'this':
-        add(shift(monday + index));
-      case 'next':
-        add(shift(monday + 7 + index));
-      default:
-        add(shift(monday + index));
-        if (index < current) add(shift(monday + 7 + index));
-    }
-  }
+  List<String> weekday(int index, int? weeks) => weeks != null
+      ? [shift(monday + 7 * weeks + index)]
+      : [shift(monday + index), if (index < current) shift(monday + 7 + index)];
 
-  for (final match in _cnWeekPattern.allMatches(quote)) {
+  for (final match in _cnWeekPattern.allMatches(text)) {
     final prefix = match[1] ?? '';
-    weekday(
-      _weekdays.indexOf(match[2] == '天' ? '日' : match[2]!),
-      prefix.startsWith('上')
-          ? 'last'
-          : prefix.startsWith('下')
-          ? 'next'
-          : prefix.isEmpty
-          ? 'bare'
-          : 'this',
+    add(
+      match,
+      weekday(
+        _weekdays.indexOf(match[2] == '天' ? '日' : match[2]!),
+        prefix.startsWith('上上')
+            ? -2
+            : prefix.startsWith('上')
+            ? -1
+            : prefix.startsWith('下下')
+            ? 2
+            : prefix.startsWith('下')
+            ? 1
+            : prefix.isEmpty
+            ? null
+            : 0,
+      ),
     );
   }
-  for (final match in _enWeekPattern.allMatches(quote)) {
-    weekday(
-      _englishWeekdays[match[2]!.toLowerCase()]!,
-      match[1]?.toLowerCase() ?? 'bare',
+  for (final match in _enWeekPattern.allMatches(text)) {
+    add(
+      match,
+      weekday(_englishWeekdays[match[2]!.toLowerCase()]!, switch (match[1]
+          ?.toLowerCase()) {
+        'last' => -1,
+        'this' => 0,
+        'next' => 1,
+        _ => null,
+      }),
     );
   }
-  for (final match in _dayOfMonthPattern.allMatches(quote)) {
+  for (final match in _dayOfMonthPattern.allMatches(text)) {
     final day = int.parse(match[1]!);
     if (day < 1 || day > 31) continue;
-    for (final offset in [-1, 0, 1]) {
-      final month = DateTime.utc(base.year, base.month + offset, 1);
-      add(_calendarDay(month.year, month.month, day));
-    }
+    add(match, [
+      for (final offset in [-1, 0, 1])
+        (() {
+          final month = DateTime.utc(base.year, base.month + offset, 1);
+          return _calendarDay(month.year, month.month, day);
+        })(),
+    ]);
   }
-  return dates;
+  return spans;
 }
 
 /// Legacy cards retain stable placement against their saved reference day.
@@ -258,7 +317,11 @@ Map<String, dynamic>? groundTimelineTemporal(
       continue;
     }
     if (kept.containsKey(role) ||
-        !supportedTimelineDates(quote, reported).contains(date) ||
+        !_quotedDates(
+          record['text'] as String,
+          quote,
+          reported,
+        ).contains(date) ||
         ((role == 'occurred' || role == 'started') &&
             date.compareTo(localDate) > 0)) {
       continue;

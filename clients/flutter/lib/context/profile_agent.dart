@@ -237,10 +237,21 @@ class ProfileAgent extends ChangeNotifier {
     final value = repository.value;
     final sameScope = value?['generation_scope'] == scope;
     final coverage = sameScope ? (value?['coverage'] as Map?) : null;
+    // An explicit compaction request, or items appended on an earlier local
+    // day, is owed work even with no new input.
+    final profileState = value?['profile_state'];
+    final compactionDue =
+        sameScope &&
+        ProfileWriter.compactionDue(
+          profileState is Map ? Map<String, dynamic>.from(profileState) : null,
+          _localDay(connector.sources.now()),
+          requested: _compactionRequested,
+        );
     final pendingOutput =
         (coverage?['timeline_pending_batches'] as int? ?? 0) > 0 ||
         (coverage?['profile_pending'] as int? ?? 0) > 0 ||
-        (coverage?['timeline_pending'] as int? ?? 0) > 0;
+        (coverage?['timeline_pending'] as int? ?? 0) > 0 ||
+        compactionDue;
     return ProfileGenerationSnapshot(
       pendingOutput: pendingOutput,
       outputBatches: coverage?['timeline_completed_batches'] as int? ?? 0,
@@ -258,6 +269,9 @@ class ProfileAgent extends ChangeNotifier {
       total: evidence.records.length,
     );
   }
+
+  static String _localDay(DateTime now) =>
+      now.toLocal().toIso8601String().substring(0, 10);
 
   String _generationScope(ModelConfiguration model, ProfileEvidence evidence) {
     return ProfileObservationCheckpoint.digest({
@@ -305,11 +319,12 @@ class ProfileAgent extends ChangeNotifier {
     // Removed manual corrections: cleared on open, never read.
     legacyCorrections: SecureContextPersistence('nova.profile.corrections.v1'),
   );
-  bool _compactionRequested = false;
+  int _compactionRequests = 0, _compactionServed = 0;
+  bool get _compactionRequested => _compactionRequests != _compactionServed;
 
   /// The next run compacts the profile even if it already did so today
   /// (an explicit user retry).
-  void requestCompaction() => _compactionRequested = true;
+  void requestCompaction() => _compactionRequests++;
   final _clients = <ModelClient>{};
   bool _cancelled = false;
   static bool _running = false;
@@ -763,6 +778,7 @@ class ProfileAgent extends ChangeNotifier {
           )
         : null;
     writer = ProfileWriter(
+      now: connector.sources.now,
       timelinePipeline: pipeline,
       onProfilePublish: (entries, coverage) =>
           publishProgress(entries, coverage, partial: writer.isPartial),
@@ -804,28 +820,46 @@ class ProfileAgent extends ChangeNotifier {
               await validate();
             },
     );
-    // The published profile in this run's local ids; items whose sources
-    // are gone lose those references.
+    // The published profile in this run's local ids. Derived text whose
+    // durable sources are not all still authorized, readable and unchanged
+    // (the repository's fingerprint check) is marked stale: the writer never
+    // sends it to a model or republishes it, and regenerates a stale about.
+    ({List<String> refs, bool stale}) priorRefs(Object? durable) {
+      final ids = durable is List ? durable : const [];
+      final local = evidence.localRefs(ids);
+      return (
+        refs: local,
+        stale:
+            ids.isEmpty ||
+            local.length != ids.length ||
+            !ids.every(availableRefs.contains),
+      );
+    }
+
     final priorProfile = <Map<String, dynamic>>[
       for (final entry in previousPublication?['entries'] as List? ?? [])
         if (entry is Map && entry['kind'] == 'profile')
-          {
-            ...Map<String, dynamic>.from(entry),
-            'evidence_ids': evidence.localRefs(
-              entry['evidence_ids'] as List? ?? const [],
-            ),
-            if (entry['items'] is List)
-              'items': [
-                for (final item in entry['items'] as List)
-                  if (item is Map)
-                    {
-                      ...Map<String, dynamic>.from(item),
-                      'refs': evidence.localRefs(
-                        item['refs'] as List? ?? const [],
-                      ),
-                    },
-              ],
-          },
+          (() {
+            final refs = priorRefs(entry['evidence_ids']);
+            return {
+              ...Map<String, dynamic>.from(entry),
+              'evidence_ids': refs.refs,
+              if (refs.stale) 'stale': true,
+              if (entry['items'] is List)
+                'items': [
+                  for (final item in entry['items'] as List)
+                    if (item is Map)
+                      (() {
+                        final itemRefs = priorRefs(item['refs']);
+                        return {
+                          ...Map<String, dynamic>.from(item),
+                          'refs': itemRefs.refs,
+                          if (itemRefs.stale) 'stale': true,
+                        };
+                      })(),
+                ],
+            };
+          })(),
     ];
     final priorProfileState = previousPublication?['profile_state'] is Map
         ? Map<String, dynamic>.from(
@@ -833,6 +867,7 @@ class ProfileAgent extends ChangeNotifier {
           )
         : null;
     final forceCompaction = _compactionRequested;
+    final compactionRequest = _compactionRequests;
     final cachedCounts = connector.sources.statusCounts;
     final skippedSources = connector.sources.skippedSummary;
     final excludedEvidence = {
@@ -863,7 +898,6 @@ class ProfileAgent extends ChangeNotifier {
         priorProfileState: priorProfileState,
         forceCompaction: forceCompaction,
       );
-      if (writer.profileState != null) _compactionRequested = false;
       await validate();
       checkRun();
       await repository.publish(
@@ -887,6 +921,12 @@ class ProfileAgent extends ChangeNotifier {
       await validate();
       if (repository.value == null) {
         throw const AgentFailure('profile_not_published');
+      }
+      // The explicit request is consumed only after the profile step ran with
+      // it and its outcome (a compaction, or a counted failure that then backs
+      // off) is persisted. A request made during this run stays.
+      if (forceCompaction && writer.profileState != null) {
+        _compactionServed = compactionRequest;
       }
       outcome = writer.isPartial ? 'partial' : 'completed';
       // Keep validated observations/stages for an interrupted or explicit rerun.

@@ -35,6 +35,8 @@ void main() {
             'timeline': [
               {
                 'brief': {
+                  'kind': 'progress',
+                  'category': '进展',
                   'title': '本人完成核验',
                   'facts': [
                     {'text': '本人完成核验', 'ref': 'e1', 'quote': '我验证完成'},
@@ -229,6 +231,8 @@ void main() {
         'evidence_ids': ['e0'],
         'time_ref': 'e0',
         'brief': {
+          'kind': 'progress',
+          'category': '进展',
           'title': '接口核验完成',
           'status_label': '完成',
           'facts': [
@@ -299,6 +303,8 @@ void main() {
                   'evidence_ids': ['e0'],
                   'time_ref': 'e0',
                   'brief': {
+                    'kind': 'progress',
+                    'category': '进展',
                     'title': '历史核验结果',
                     'status_label': '完成',
                     'facts': [

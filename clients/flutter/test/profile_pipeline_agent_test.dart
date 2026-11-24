@@ -211,6 +211,8 @@ class _Fixture {
                 'evidence_ids': [id],
                 'time_ref': id,
                 'brief': {
+                  'kind': 'progress',
+                  'category': '进展',
                   'title':
                       '${second ? (replacedSecond ? '丙事项已完成核验' : '乙事项已完成核验') : '甲事项已完成核验'}${retitle ? '（复核）' : ''}',
                   'status_label': '已核验',
@@ -534,6 +536,149 @@ void main() {
       next.requestCompaction();
       await next.run(savedObservationsOnly: true);
       expect(fixture.counts['profile_compact'], 3);
+    },
+  );
+
+  test(
+    'an explicit retry and a new local day reopen a completed profile through the coordinator',
+    () async {
+      final fixture = _Fixture()..failSecondCompose = false;
+      await fixture.open();
+      final agent = fixture.createAgent();
+      addTearDown(agent.dispose);
+      await agent.run();
+      expect((await agent.inspectGeneration())!.complete, true);
+      var time = DateTime.now();
+      var generations = 0;
+      final coordinator = ProfileGenerationCoordinator(
+        persistence: MemoryLifePersistence(),
+        autoSchedule: false,
+        now: () => time,
+        inspect: agent.inspectGeneration,
+        onExplicitRetry: agent.requestCompaction,
+        generate:
+            ({required savedObservationsOnly, required maxNewBatches}) async {
+              generations++;
+              await agent.run(
+                savedObservationsOnly: savedObservationsOnly,
+                maxNewBatches: maxNewBatches,
+              );
+            },
+        processedRecords: () =>
+            agent.lastCoverage['validated_observation_records'] ?? 0,
+        cancel: agent.cancel,
+        failureCode: profileRunErrorCode,
+      );
+      addTearDown(coordinator.dispose);
+      await coordinator.start();
+      await coordinator.poll();
+      expect(generations, 0);
+      expect(coordinator.phase, ProfileGenerationPhase.ready);
+      final compactions = fixture.counts['profile_compact']!;
+
+      // The user asks for a tidy-up on a finished profile.
+      await coordinator.retry();
+      expect((await agent.inspectGeneration())!.complete, false);
+      await coordinator.poll();
+      expect(generations, 1);
+      expect(fixture.counts['profile_compact'], compactions + 1);
+      expect(coordinator.phase, ProfileGenerationPhase.ready);
+      // The request was consumed once its outcome was saved.
+      time = time.add(const Duration(minutes: 1));
+      await coordinator.poll();
+      expect(generations, 1);
+
+      // Items appended on an earlier local day are compacted with no new input.
+      final disk = SecureContextPersistence('nova.profile.local.v1');
+      final stored = jsonDecode((await disk.read())!) as Map<String, dynamic>;
+      stored['profile_state'] = {
+        ...stored['profile_state'] as Map,
+        'compacted_on': '2000-01-01',
+        'appended_since_compaction': 1,
+      };
+      await disk.write(jsonEncode(stored));
+      await agent.repository.open();
+      expect((await agent.inspectGeneration())!.complete, false);
+      time = time.add(const Duration(minutes: 1));
+      await coordinator.poll();
+      expect(generations, 2);
+      expect(fixture.counts['profile_compact'], compactions + 2);
+      expect(coordinator.phase, ProfileGenerationPhase.ready);
+      expect(
+        agent.repository.value!['profile_state']['compacted_on'],
+        isNot('2000-01-01'),
+      );
+    },
+  );
+
+  test(
+    'profile text derived from an edited message never reaches a model again',
+    () async {
+      final fixture = _Fixture()..failSecondCompose = false;
+      await fixture.open();
+      final agent = fixture.createAgent();
+      addTearDown(agent.dispose);
+      await agent.run();
+      final before = agent.repository.value!['entries'] as List;
+      expect(before.where((e) => e['key'] == 'about'), hasLength(1));
+      // Every appended item cites the edited message.
+      await fixture.sources.ingestPage(
+        fixture.sources.fence('c'),
+        [
+          {
+            'message_id': 'm0',
+            'sender': {'id_type': 'open_id', 'id': 'self'},
+            'create_time': '${fixture.now.millisecondsSinceEpoch}',
+            'msg_type': 'text',
+            'body': {
+              'content': jsonEncode({'text': '本人改写了这条消息 ${'乙' * 13000}'}),
+            },
+          },
+        ],
+        nextPage: null,
+        windowEnd: fixture.now.add(const Duration(minutes: 1)),
+      );
+      final observationsBefore = fixture.bodies['observations']!.length;
+      await agent.run();
+      final observations = fixture.bodies['observations']!.skip(
+        observationsBefore,
+      );
+      expect(observations, isNotEmpty);
+      for (final input in observations) {
+        expect(input['existing'], isEmpty);
+      }
+      final compaction = fixture.bodies['profile_compact']!.last;
+      // The old about was derived from the edited message: it is regenerated.
+      expect(compaction['about'], '');
+    },
+  );
+
+  test(
+    'a compaction transport failure publishes appended items and Timeline, then backs off',
+    () async {
+      final fixture = _Fixture()
+        ..failSecondCompose = false
+        ..failCompaction = true;
+      await fixture.open();
+      final agent = fixture.createAgent();
+      addTearDown(agent.dispose);
+      await agent.run();
+      var published = agent.repository.value!;
+      final entries = published['entries'] as List;
+      expect(entries.where((e) => e['kind'] == 'timeline'), hasLength(2));
+      expect(entries.where((e) => e['key'] == 'work'), hasLength(1));
+      expect(published['profile_state']['compaction_failures'], 1);
+      expect((await agent.inspectGeneration())!.complete, false);
+      for (var run = 2; run <= 3; run++) {
+        await agent.run(savedObservationsOnly: true);
+        published = agent.repository.value!;
+        expect(published['profile_state']['compaction_failures'], run);
+      }
+      // Three failures today: the profile counts as done until tomorrow.
+      expect((await agent.inspectGeneration())!.complete, true);
+      final attempts = fixture.counts['profile_compact'];
+      await agent.run(savedObservationsOnly: true);
+      expect(fixture.counts['profile_compact'], attempts);
     },
   );
 
