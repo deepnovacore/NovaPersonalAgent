@@ -36,6 +36,8 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
         }
         return super.onTransact(code, data, reply, flags)
     }
+    private val callAudio by lazy { CallAudioService(allowedUid, appPackage, context) }
+    override fun callAudio(): IBinder = callAudio
     override fun identity() = intArrayOf(Process.myUid(), Process.myPid())
     @Synchronized
     override fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int): Int = try {
@@ -253,6 +255,7 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
 
     @Synchronized
     override fun releaseAll() = synchronized(launchLock) {
+        runCatching { callAudio.close() }
         movedOut.clear()
         synchronized(displays) { displays.values.toList().also { displays.clear(); flagsUsed.clear() } }
             .forEach { runCatching { it.release() } }

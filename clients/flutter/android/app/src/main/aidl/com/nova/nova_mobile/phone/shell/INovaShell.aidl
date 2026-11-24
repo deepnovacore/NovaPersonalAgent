@@ -84,4 +84,7 @@ interface INovaShell {
 
     /** releaseAll() and exit the helper process (unpair / uninstall path). */
     void destroy() = 14;
+
+    /** INovaCallAudio of this helper; same caller rule. */
+    IBinder callAudio() = 15;
 }
