@@ -147,7 +147,8 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
   let audioIdentityEpoch=-1;let audioIdentitySync:Promise<void>|undefined
   const processingLlm=processing?options.memory()?.sourceProcessingLlm?.():undefined
   if(processing&&!processingLlm)throw Error('processing_model_unavailable')
-  const settings=processingLlm?{...options.settings,cascade_llm_provider:processingLlm.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?'qwen' as const:'self-hosted' as const,dashscope_api_key:processingLlm.apiKey,cascade_llm_model:processingLlm.model,self_hosted_llm_base_url:processingLlm.baseUrl,self_hosted_llm_api_key:processingLlm.apiKey}:options.settings
+  // options.settings may itself be a frozen layer whose values are inherited: spreading drops them, and assigning hits its read-only fields.
+  const settings=processingLlm?Object.create(options.settings,Object.getOwnPropertyDescriptors({cascade_llm_provider:processingLlm.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?'qwen':'self-hosted',dashscope_api_key:processingLlm.apiKey,cascade_llm_model:processingLlm.model,self_hosted_llm_base_url:processingLlm.baseUrl,self_hosted_llm_api_key:processingLlm.apiKey} satisfies Partial<typeof options.settings>)) as typeof options.settings:options.settings
   const selectedProcessing=processing?requireSelectedCascadedLlmConfig(settings):undefined
   const memoryConsumerFingerprint=selectedProcessing?createHash('sha256').update(selectedProcessing.config.baseUrl+'|'+selectedProcessing.config.model).digest('hex'):configuredMemoryConsumer(settings,mode)
   const verifierConsumerFingerprint=configuredTaskVerifierConsumer(options.settings)??null

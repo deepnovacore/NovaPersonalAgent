@@ -68,6 +68,43 @@ for(const finishCall of [2,3,4,24])test(`source-change callback completes a real
  }finally{await host.close();db.close();await rm(dir,{recursive:true,force:true})}
 })
 
+// The desktop passes core.settings: a frozen layer over the loaded settings, so most values (and every credential) are inherited.
+for(const layered of [
+ {name:'support-model layer',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',provider:undefined,own:{support_model:'layered-support',watch_model:'layered-watch',compressor_model:'layered-compressor'}},
+ {name:'routed-model layer',baseUrl:'https://processing.invalid/v1',provider:'self-hosted',own:{cascade_llm_provider:'deepseek',cascade_llm_model:'routed-chat',support_model:'layered-support'}},
+])test(`source processing completes with settings inherited through a frozen ${layered.name}`,{timeout:20000},async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'source-layered-')),db=new DatabaseSync(join(dir,'ledger.sqlite'));initializeMemory(db)
+ const {baseUrl}=layered,model='processing-model',consumer=createHash('sha256').update(baseUrl+'|'+model).digest('hex'),prefix='personal:test:',source_id=prefix+'source'
+ const op=(request:ProcessingRequest)=>Promise.resolve(memoryOperation(db,'source_processing',{prefix,provider:consumer,...request}))
+ const memory={sourceProcessing:op,sourceProcessingConsumer:()=>consumer,sourceProcessingLlm:()=>({baseUrl,model,apiKey:'processing-key'})} as unknown as PersonalMemoryResource
+ const loaded=settingsSchema.parse({executors:[],camera_module_enabled:false,language:'en',cascade_llm_provider:'deepseek',deepseek_api_key:'chat-key'})
+ Object.defineProperty(loaded,'gemini_api_key',{enumerable:true,get(){throw Error('unselected credential read')}})
+ const settings=Object.create(loaded) as typeof loaded;Object.assign(settings,layered.own);Object.freeze(settings)
+ const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>memory,pool:new SuggestionPool(),evidence:()=>null})
+ const configs:unknown[]=[],received:typeof loaded[]=[],startupErrors:unknown[]=[];let responses=0
+ const create=conversationRuntimeFactory({host,memory:()=>memory,gateway:{complete:()=>Promise.reject(Error('unexpected_verifier_model'))} as unknown as ModelGateway,settings,blackboard:{path:join(dir,'blackboard.sqlite'),ownerId:'test'},searchTransport:{search:()=>Promise.reject(Error('unexpected_search'))},createTextProvider:options=>{received.push(options.settings);return buildCascadedTextProvider(options,{...cascadedProviderRegistries,llm:{...cascadedProviderRegistries.llm,qwen:input=>{configs.push(input.config);return {open:()=>({async *stream(){
+  const n=++responses,r='source:'+n;yield {kind:'response_started',response_id:r}
+  if(n===1)yield {kind:'tool_call',item_id:'read',call_id:'read',name:'source__process',arguments:{action:'read'}}
+  else if(n===2){const status=await op({action:'status'}) as {active_batch:ProcessingBatch};yield {kind:'tool_call',item_id:'finish',call_id:'finish',name:'source__process',arguments:{action:'finish',topics:[{title:'合成主题',summary:'合成摘要',refs:status.active_batch.items}]}}}
+  else yield {kind:'text_delta',text:'资料批次整理完成。'}
+  yield {kind:'response_completed',response_id:r}
+ },restoreHistory:()=>Promise.resolve(),abandonPendingResponse:()=>Promise.resolve(),close:()=>Promise.resolve()})}}}})}})
+ host.setConversationRuntime(async(...args)=>{try{return await create(...args)}catch(error){startupErrors.push(error);throw error}},()=>undefined)
+ try{
+  await host.open();const at=new Date().toISOString()
+  memoryOperation(db,'append_evidence',{id:prefix+'e:one',source_id,source_kind:'im',locator:'one',raw_text:'合成资料',hash:'v1',observed_at:at,recorded_at:at,trust:'untrusted_external',source_metadata:{sender_id:'self',recipient_id:'self',account_id:'test'}})
+  memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:consumer,embedding_provider:null,conversation_providers:[]}})
+  await host.sourceChanged({revision:1,phase:'ready'})
+  const end=Date.now()+8000;while(Date.now()<end&&!host.schedules.terminalRuns().length&&!startupErrors.length)await new Promise(r=>setTimeout(r,10))
+  assert.deepEqual(startupErrors,[],'the processing runtime must start')
+  assert.equal(host.tasks.list()[0]?.phase,'completed');assert.equal(responses,3)
+  assert.equal((await op({action:'status'}) as {completed_batches:number}).completed_batches,1)
+  assert.ok(configs.length);for(const config of configs)assert.deepEqual(config,{baseUrl,...(layered.provider?{provider:layered.provider}:{}),apiKey:'processing-key',model},'the run uses the processing model, not the chat selection')
+  assert.equal(received.length,1);assert.equal(received[0]!.language,'en');assert.equal(received[0]!.support_model,'layered-support');assert.equal(received[0]!.model_routes,loaded.model_routes)
+  assert.equal(settings.cascade_llm_provider,'deepseek','the shared settings stay untouched')
+ }finally{await host.close();db.close();await rm(dir,{recursive:true,force:true})}
+})
+
 import {profileSourceInput} from '../src/memory-substrate/profile-source-input.js'
 test('shared source mapping preserves addressed author and reply context with a hashed account id',()=>{
  const input=profileSourceInput({id:'e',hash:'v',raw_text:'帮我验证接口',observed_at:new Date().toISOString(),source_kind:'im',source_id:'s',source_metadata:{sender_id:'colleague',sender_name:'陈宁',recipient_id:'my-open-id',account_id:'local-account-hash',mention:'direct',mention_ids:['my-open-id'],recipient_ids:['my-open-id'],thread_id:'thread',message_id:'message',parent_id:'parent'}})
