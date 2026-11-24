@@ -274,8 +274,8 @@ void main() {
       expect((interests['items'] as List).single['label'], '接口设计');
       expect((interests['items'] as List).single['refs'], ['p1', 'e1']);
     });
-    test('prior items lose references that are no longer readable', () async {
-      final writer = _writer((stage, _, _) async => {});
+    test('prior items citing an unreadable message are dropped', () async {
+      final writer = _writer((stage, _, _) async => {'work': []});
       final entries = _decode(
         await writer.generate(
           [_record('e1')],
@@ -287,6 +287,11 @@ void main() {
                 {
                   'id': 'k_000000000001',
                   'text': '接口',
+                  'refs': ['e1'],
+                },
+                {
+                  'id': 'k_000000000003',
+                  'text': '部分来源已删除',
                   'refs': ['gone', 'e1'],
                 },
                 {
@@ -476,17 +481,15 @@ void main() {
             {
               'title': '接口与文档',
               'text': '整理接口并补充文档',
-              'from': [for (final item in work) item['id'], 'w_unknown'],
-            },
-            // Without a known source it is not accepted.
-            {
-              'title': '编造事项',
-              'text': '无据',
-              'from': ['w_unknown'],
+              'from': [for (final item in work) item['id']],
             },
           ],
           'keywords': [
-            for (final item in input['keywords'] as List)
+            // The model keeps the newest within the cap; more than the cap
+            // would fail the section.
+            for (final item in (input['keywords'] as List).take(
+              profileDisplayCaps['keywords']!,
+            ))
               {
                 'text': item['text'],
                 'from': [item['id']],

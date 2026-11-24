@@ -69,6 +69,44 @@ void main() {
       ),
     );
   });
+  test('a todo citing a message by someone else is rejected', () {
+    // The user replied; the task itself was someone else's request.
+    expect(
+      () => ProfileWriter.encodeEntries({
+        'timeline': timeline,
+        'todos': [
+          {
+            'text': '同事请本人完成实现',
+            'evidence_ids': ['e1', 'e2'],
+            'time_ref': 'e1',
+          },
+        ],
+      }, records),
+      throwsA(
+        isA<ProfileValidationFailure>()
+            .having((e) => e.message, 'code', 'profile_requires_self_evidence')
+            .having((e) => e.detail['path'], 'path', 'todos[0].evidence_ids')
+            .having((e) => e.detail['invalid_references'], 'refs', [
+              {'evidence_id': 'e2', 'relation': 'participant'},
+            ]),
+      ),
+    );
+    final accepted =
+        jsonDecode(
+              ProfileWriter.encodeEntries({
+                'timeline': timeline,
+                'todos': [
+                  {
+                    'text': '本人提出核对项目计划',
+                    'evidence_ids': ['e1'],
+                    'time_ref': 'e1',
+                  },
+                ],
+              }, records),
+            )
+            as List;
+    expect(accepted.where((e) => e['kind'] == 'todo_candidate'), hasLength(1));
+  });
   test(
     'todo and legacy entry errors identify exact unsupported references without changing rules',
     () {
