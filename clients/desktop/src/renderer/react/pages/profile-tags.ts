@@ -1,46 +1,54 @@
-const BUDGET=24
-const BREAK=/[，。、；：！？,.;:!?\n（）()—–]|\s[-–—]\s/
-const wide=(ch:string)=>/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/.test(ch)?2:1
-export const labelWeight=(text:string)=>[...text].reduce((sum,ch)=>sum+wide(ch),0)
+export type ProfileRef={entry_id:string;version?:unknown}
+export type ProfileKeyword={id:string;text:string;added_at?:string;refs:ProfileRef[]}
+export type ProfileInterest={id:string;label:string;detail:string;added_at?:string;refs:ProfileRef[]}
 
-function clip(text:string){
- if(labelWeight(text)<=BUDGET)return text
- const chars=[...text];let used=0,end=0
- while(end<chars.length&&used+wide(chars[end])<=BUDGET-1)used+=wide(chars[end++])
- let cut=chars.slice(0,end)
- if(/[\x21-\x7e]/.test(chars[end]??'')&&/[\x21-\x7e]/.test(chars[end-1]??'')){
-  const space=cut.lastIndexOf(' ');if(space>0)cut=cut.slice(0,space)
- }
- return cut.join('').trim()+'…'
+const clean=(value:unknown)=>typeof value==='string'?value.replace(/\s+/gu,' ').trim():''
+const refsOf=(item:any):ProfileRef[]=>Array.isArray(item?.refs)?item.refs.filter((ref:any)=>typeof ref?.entry_id==='string'):[]
+const addedAt=(item:any)=>typeof item?.added_at==='string'&&Number.isFinite(Date.parse(item.added_at))?{added_at:item.added_at as string}:{}
+
+/**
+ * Interests exactly as the writer produced them: `interest_items` (Space projection) when present, otherwise `interests`.
+ * Structured `{label, detail}` is used as is; a legacy one-line `{text}` or plain string becomes its own label, unclipped.
+ */
+export function profileInterests(portrait:any):ProfileInterest[]{
+ const raw=Array.isArray(portrait?.interest_items)?portrait.interest_items:Array.isArray(portrait?.interests)?portrait.interests:[]
+ const seen=new Set<string>()
+ return raw.flatMap((item:any,index:number)=>{
+  const label=clean(typeof item==='string'?item:item?.label)||clean(item?.text),key=label.toLowerCase()
+  if(!label||seen.has(key))return []
+  seen.add(key)
+  return [{id:clean(item?.id)||`interest-${index}`,label,detail:clean(item?.detail),...addedAt(item),refs:refsOf(item)}]
+ })
 }
 
-export function shortLabel(text:unknown):string{
- if(typeof text!=='string')return ''
- const clean=text.replace(/\s+/g,' ').trim()
- const hit=clean.search(BREAK)
- const head=(hit>0?clean.slice(0,hit):clean).trim()
- return clip(head||clean)
+/** The writer's keywords; one that also names an interest is shown once, as the interest. Nothing is derived when there are none. */
+export function profileKeywords(portrait:any,interests:readonly ProfileInterest[]):ProfileKeyword[]{
+ const seen=new Set(interests.map(item=>item.label.toLowerCase()))
+ return (Array.isArray(portrait?.keywords)?portrait.keywords:[]).flatMap((item:any,index:number)=>{
+  const text=clean(typeof item==='string'?item:item?.text),key=text.toLowerCase()
+  if(!text||seen.has(key))return []
+  seen.add(key)
+  return [{id:clean(item?.id)||`keyword-${index}`,text,...addedAt(item),refs:refsOf(item)}]
+ })
 }
 
-/** One display line for an interest in the legacy `{text}` or the structured `{label, detail}` shape. */
-export function interestText(item:any):string{
- if(typeof item?.text==='string'&&item.text.trim())return item.text
- const label=typeof item?.label==='string'?item.label.trim():'',detail=typeof item?.detail==='string'?item.detail.trim():''
- return label&&detail?`${label}：${detail}`:label
+/** Local to this device: when the profile entries were last looked at. Storage may be missing or throw; both read as "never". */
+export const PROFILE_LAST_VIEWED_KEY='nova.profile.lastViewedAt'
+export function readLastViewed():number|null{
+ try{const value=Number(globalThis.localStorage?.getItem(PROFILE_LAST_VIEWED_KEY));return Number.isFinite(value)&&value>0?value:null}catch{return null}
+}
+export function writeLastViewed(at:number){
+ try{globalThis.localStorage?.setItem(PROFILE_LAST_VIEWED_KEY,String(at))}catch{}
 }
 
-/** The writer's own keywords lead the row when present; otherwise labels are derived from interests and work titles. A keyword that also names an interest is shown once, in the top row. */
-export function profileTopics(modelKeywords:readonly any[]|undefined,interests:readonly any[],work:readonly any[],max=8):{keywords:string[];interests:any[]}{
- const seen=new Set<string>(),own:string[]=[]
- for(const item of modelKeywords??[]){const text=typeof item?.text==='string'?item.text.replace(/\s+/g,' ').trim():'';const key=text.toLowerCase();if(!text||seen.has(key))continue;seen.add(key);own.push(text)}
- if(!own.length)return {keywords:profileKeywords(interests,work,max),interests:[...interests]}
- const same=(item:any)=>{const text=typeof item?.text==='string'?item.text.trim().toLowerCase():'';return seen.has(text)||seen.has(shortLabel(item?.text).toLowerCase())}
- return {keywords:own.slice(0,max),interests:interests.filter(item=>!same(item))}
-}
-export function profileKeywords(interests:readonly any[],work:readonly any[],max=8):string[]{
- const seen=new Set<string>(),pool:{label:string,order:number}[]=[]
- const add=(label:string)=>{const key=label.toLowerCase();if(!label||label.endsWith('…')||seen.has(key))return;seen.add(key);pool.push({label,order:pool.length})}
- for(const item of interests)add(shortLabel(item?.text))
- for(const item of work)add(shortLabel(item?.title))
- return pool.sort((a,b)=>labelWeight(a.label)-labelWeight(b.label)||a.order-b.order).slice(0,max).sort((a,b)=>a.order-b.order).map(item=>item.label)
+/** An entry is new when it was added after the last visit; without a previous visit nothing is new. */
+export const isNewEntry=(item:{added_at?:string},lastViewed:number|null)=>lastViewed!==null&&!!item.added_at&&Date.parse(item.added_at)>lastViewed
+
+const WEEK=7*86400000
+/** Labels for "this week I noticed you started to care about …": new entries from the past seven days, newest first, at most `max`. */
+export function noticedLabels(interests:readonly ProfileInterest[],keywords:readonly ProfileKeyword[],lastViewed:number|null,now=Date.now(),max=2):string[]{
+ return [...interests.map(item=>({label:item.label,added_at:item.added_at})),...keywords.map(item=>({label:item.text,added_at:item.added_at}))]
+  .filter(item=>isNewEntry(item,lastViewed)&&now-Date.parse(item.added_at!)<=WEEK)
+  .sort((a,b)=>Date.parse(b.added_at!)-Date.parse(a.added_at!))
+  .slice(0,max).map(item=>item.label)
 }
