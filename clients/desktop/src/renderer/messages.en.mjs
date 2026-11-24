@@ -2365,7 +2365,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "关于「{0}」，我的回答是：{1}": "About \"{0}\", my answer is: {1}",
   // Fact tone dot, accessible name only
   "风险": "Risk",
-  "需注意": "Caution",
+  "需留意": "Needs attention",
   "正面": "Positive",
   // About me
   "新": "New",

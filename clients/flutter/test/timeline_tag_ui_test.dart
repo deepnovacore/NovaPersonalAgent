@@ -489,8 +489,8 @@ void main() {
   });
 
   for (final (language, labels) in [
-    ('zh', ['需留意', '进展良好']),
-    ('en', ['Needs attention', 'Going well']),
+    ('zh', ['需留意', '正面']),
+    ('en', ['Needs attention', 'Positive']),
   ]) {
     testWidgets('tone dots have a $language screen-reader name', (
       tester,

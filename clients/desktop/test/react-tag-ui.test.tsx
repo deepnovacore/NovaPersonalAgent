@@ -164,12 +164,12 @@ test('every non-neutral fact tone shows a dot with a localized accessible name, 
  const p=await mount('timeline',{life,timeline:{status:'ready',generation_id:'g1',cards:[brief({facts})]}})
  try{
   const marks=[...p.host.querySelectorAll('.timeline-fact')].map(node=>node.querySelector('.timeline-fact-tone')?.getAttribute('aria-label')??null)
-  assert.deepEqual(marks,['风险','需注意','正面',null])
+  assert.deepEqual(marks,['风险','需留意','正面',null])
  }finally{await p.close()}
  setLanguage('en')
  const q=await mount('timeline',{life,timeline:{status:'ready',generation_id:'g1',cards:[brief({facts})]}})
  try{
-  assert.deepEqual([...q.host.querySelectorAll('.timeline-fact-tone')].map(node=>node.getAttribute('aria-label')),['Risk','Caution','Positive'])
+  assert.deepEqual([...q.host.querySelectorAll('.timeline-fact-tone')].map(node=>node.getAttribute('aria-label')),['Risk','Needs attention','Positive'])
  }finally{await q.close();setLanguage('zh')}
  const css=await readFile(new URL('src/renderer/workbench.css',ROOT),'utf8')
  assert.ok(css.includes('.timeline-fact-tone'),'the dot hangs on the fact, not on its optional heading')

@@ -103,7 +103,8 @@
     {"name": "the weekday cut from a weekday-then-floor sentence still counts", "text": "周五到三楼开会", "quote": "周五", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-27"]},
     {"name": "a weekday range whose end drops the week word is still a range", "quote": "周一至五值班", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
     {"name": "an English weekday range is not a single-day anchor", "quote": "Mon–Fri on call", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
-    {"name": "an English weekday cut from a range supports nothing", "text": "Mon–Fri on call", "quote": "Fri", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
+    {"name": "an English weekday cut from a range supports nothing", "text": "Mon–Fri on call", "quote": "Fri", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "words that merely start like weekdays are not a weekday range", "quote": "monitor to sunset, then ship Friday", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-27"]}
   ],
   "pending_description": "Known misreadings in both clients, recorded with the intended result. Tests skip this group; a fix moves a case into `strict_cases`.",
   "pending_cases": []

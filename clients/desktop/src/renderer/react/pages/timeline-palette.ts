@@ -24,7 +24,7 @@ export const TIMELINE_KIND_ICONS={attention:TriangleAlert,deadline:Clock,progres
 /** The heading over `why_now`, by kind. */
 export const TIMELINE_KIND_REASONS={attention:'影响',deadline:'时间窗口',progress:'进展',insight:'判断'} satisfies Record<TimelineKind,string>
 /** Accessible names for the fact tone dot (Chinese source strings, translated through `t`); neutral has no dot and no name. */
-export const TIMELINE_TONE_NAMES={risk:'风险',warning:'需注意',positive:'正面'} satisfies Record<Exclude<TimelineTone,'neutral'>,string>
+export const TIMELINE_TONE_NAMES={risk:'风险',warning:'需留意',positive:'正面'} satisfies Record<Exclude<TimelineTone,'neutral'>,string>
 /**
  * A card question as it may be shown. The text must be a non-empty string; options are the non-empty string labels, at most three,
  * offered only when at least two remain and the card takes answers (not historical, sources available).

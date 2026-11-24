@@ -14,7 +14,12 @@ Map<String, dynamic> parseTimelineCardContract(Object? value) {
   final facts = _list(card['facts'], 'facts', min: 1, max: 3);
   final steps = _list(card['next_steps'], 'next_steps', max: 3);
   if (!timelineCardKinds.contains(card['kind'])) _fail('kind');
+  for (final key in ['historical', 'sources_available']) {
+    if (card.containsKey(key) && card[key] is! bool) _fail(key);
+  }
   return {
+    for (final key in ['historical', 'sources_available'])
+      if (card.containsKey(key)) key: card[key],
     'kind': card['kind'],
     'category': _text(card['category'], 'category', max: 40, empty: true),
     'status_label': _text(

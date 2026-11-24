@@ -75,5 +75,5 @@ const timelineReasonLabels = <String, (String, String)>{
 const timelineToneLabels = <String, (String, String)>{
   'risk': ('风险', 'Risk'),
   'warning': ('需留意', 'Needs attention'),
-  'positive': ('进展良好', 'Going well'),
+  'positive': ('正面', 'Positive'),
 };
