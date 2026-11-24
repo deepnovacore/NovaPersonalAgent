@@ -2,6 +2,7 @@ import {selfHostedEndpoint} from '../../config/self-hosted.js'
 import {committedConversationPairsSchema,type CommittedConversationPair} from '../history.js'
 import {translateSystemPrompt, type PromptLanguage} from '../prompt-language.js'
 import {cascadedNarrationInstructions} from './llm.js'
+import {selfHostedToolArguments, selfHostedToolParameters} from './self-hosted-tool-schema.js'
 import {chatCompletionsOutputTokensField, modelOutputTokens, originalImageUrl, toolObservations, trimToolImages, isToolObservation, imageFreeMessage} from './llm.js'
 import {beginModelUsage,mergeModelUsage} from '../../usage/model-call.js'
 import type {UsageReporter} from '../usage.js'
@@ -38,6 +39,8 @@ export interface ChatCompletionsLlmFactoryOptions extends LlmTransportOptions {
   readonly provider: 'qwen' | 'deepseek' | 'openai' | 'gemini' | 'self-hosted' | 'openai-compatible'
   readonly baseUrl: string; readonly apiKey: string; readonly model: string; readonly instructions: string
   readonly fetchImpl?: typeof globalThis.fetch; readonly idFactory?: () => string; readonly clock?: Clock
+  /** The desktop's llama-server: its tool schemas and calls are adapted to llama.cpp grammars. */
+  readonly localEngine?: boolean
   readonly onUsage?: UsageReporter
   readonly closeTimeoutMs?: number
 }
@@ -58,7 +61,7 @@ function id(value: unknown): value is string { return typeof value === 'string' 
 function copy(value: JsonValue): JsonValue { return structuredClone(value) }
 function endpoint(baseUrl: string): string { try { const url = new URL(baseUrl); url.pathname = `${url.pathname.replace(/\/+$/u, '')}/chat/completions`; return url.toString() } catch { throw fail('configuration') } }
 function message(input: CascadedLlmInput): Message { return input.kind === 'tool_result' ? {role: 'tool', content: JSON.stringify(copy(input.output)), tool_call_id: input.call_id} : {role: input.kind === 'user_text' || input.kind === 'host_activation' || input.kind === 'host_task' ? 'user' : 'system', content: input.kind === 'user_text' ? (input.image ? [{type: 'text', text: input.text}, {type: 'image_url', image_url: {url: originalImageUrl(input.image)}}] : input.text) : input.kind === 'host_activation' ? JSON.stringify({text_to_say: input.content}) : input.kind === 'host_task' ? JSON.stringify({host_scheduled_task:input.content,authority:'host_schedule_run_not_a_user_message'}) : input.content} }
-function schema(tool: CascadedLlmTool): JsonObject { return {type: 'function', function: {name: tool.name, ...(tool.description === undefined ? {} : {description: tool.description}), parameters: copy(tool.parameters)}} }
+function schema(tool: CascadedLlmTool, local: PromptLanguage | null): JsonObject { return {type: 'function', function: {name: tool.name, ...(tool.description === undefined ? {} : {description: tool.description}), parameters: local ? selfHostedToolParameters(copy(tool.parameters), local) : copy(tool.parameters)}} }
 function size(units: readonly (readonly Message[])[]): {items: number; codepoints: number} { const all = units.flat(); return {items: all.length, codepoints: all.reduce((sum, item) => sum + codePointLengthLikePython(JSON.stringify(withoutImage(item))), 0)} }
 
 class Session implements CascadedLlmSession {
@@ -82,6 +85,7 @@ class Session implements CascadedLlmSession {
     trimToolImages([...this.#history.flat(),...(this.#unresolved??[])])
   }
   readonly #provider: 'qwen' | 'deepseek' | 'openai' | 'gemini' | 'self-hosted' | 'openai-compatible'
+  readonly #localEngine: boolean
   readonly #onUsage: UsageReporter | undefined
   readonly #endpoint: string; readonly #apiKey: string; readonly #model: string; readonly #instructions: string; readonly #fetch: typeof fetch
   readonly #idleTimeoutMs: number; readonly #closeTimeoutMs: number; readonly #active = new Set<Active>()
@@ -93,6 +97,7 @@ class Session implements CascadedLlmSession {
   #history: Message[][] = []; #unresolved: Message[] | null = null; #closed = false; #closePromise: Promise<void> | null = null
   constructor(options: ChatCompletionsLlmFactoryOptions,history?:readonly CommittedConversationPair[]) {
     this.#provider = options.provider
+    this.#localEngine = options.localEngine === true
     try{this.#streamLimits=llmStreamLimits(options);this.#toolCallLimit=llmToolCallLimit(options)}catch{throw fail('configuration')}
     this.#onUsage = options.onUsage
     if ((!options.apiKey && options.provider !== 'self-hosted') || !options.model || !options.instructions) throw fail('configuration')
@@ -130,7 +135,7 @@ class Session implements CascadedLlmSession {
       if (this.#provider === 'deepseek') value.thinking = {type: reasoning === 'enabled' ? 'enabled' : 'disabled'}
       else if (this.#provider === 'qwen') value.enable_thinking = reasoning === 'enabled'
       else if (this.#provider === 'openai') value.reasoning_effort = reasoning === 'enabled' ? 'low' : 'none'
-      if (input.tools.length > 0) { value.tools = input.tools.map(schema); if (this.#provider !== 'gemini') value.parallel_tool_calls = this.#toolCallLimit>1 }
+      if (input.tools.length > 0) { value.tools = input.tools.map(tool => schema(tool, this.#localEngine ? input.language ?? 'zh-CN' : null)); if (this.#provider !== 'gemini') value.parallel_tool_calls = this.#toolCallLimit>1 }
       // Never leave the output ceiling to the provider default: the ceiling is what makes a
       // truncated reply detectable and resumable instead of silently short.
       value[chatCompletionsOutputTokensField(this.#provider)] = modelOutputTokens(this.#provider)
@@ -213,7 +218,7 @@ class Session implements CascadedLlmSession {
               this.#unresolved = null; terminal = true
               yield {kind: 'response_completed', response_id: responseId}; return
             } else if (choice.finish_reason === 'tool_calls') {
-              if ((sawText && input.tools.length === 0) || fragments.size === 0) throw fail('protocol'); const callsOut = this.#calls(fragments)
+              if ((sawText && input.tools.length === 0) || fragments.size === 0) throw fail('protocol'); const callsOut = this.#calls(fragments, input.tools)
               // Text-mode callers keep the narration that preceded the tool decision; voice still
               // withholds it so the opening sentence never reaches TTS before the round resolves.
               if (text !== '' && input.previewText === true) yield {kind: 'text_delta', text}
@@ -288,7 +293,7 @@ class Session implements CascadedLlmSession {
     }
     fragments.set(index, found)
   }
-  #calls(fragments: ReadonlyMap<number, Fragment>): Call[] {
+  #calls(fragments: ReadonlyMap<number, Fragment>, tools: readonly CascadedLlmTool[] = []): Call[] {
     const ids=new Set<string>()
     return [...fragments.entries()].sort(([a],[b])=>a-b).map(([index,part],position)=>{
       if(index!==position)throw protocol('tool_index')
@@ -296,7 +301,9 @@ class Session implements CascadedLlmSession {
       ids.add(part.id)
       let args:unknown;try{args=JSON.parse(part.arguments)}catch{throw protocol('tool_arguments_json')}
       if(!jsonObject(args))throw protocol('tool_arguments_object')
-      return {id:part.id,type:'function',...(part.extra_content?{extra_content:part.extra_content}:{}),function:{name:part.name,arguments:JSON.stringify(copy(args))}}
+      // The local engine generates calls from flattened schemas; keep only the chosen operation's fields.
+      if(this.#localEngine)args=selfHostedToolArguments(tools.find(tool=>tool.name===part.name)?.parameters,args)
+      return {id:part.id,type:'function',...(part.extra_content?{extra_content:part.extra_content}:{}),function:{name:part.name,arguments:JSON.stringify(copy(args as JsonValue))}}
     })
   }
   #checkResults(inputs: readonly CascadedLlmInput[], unresolved: readonly Message[]): void {

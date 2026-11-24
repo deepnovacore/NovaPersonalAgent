@@ -187,7 +187,7 @@ export interface RealtimeServiceOptions {
   readonly spaceMobile?:SpaceMobilePort
   readonly scheduleHost?: Pick<ScheduleAgentController,'invoke'>
   readonly scopedTool?: (event:ToolCallReady)=>Promise<ToolAcceptance>
-  readonly toolGate?: (name:string)=>boolean
+  readonly toolGate?: (name:string,args?:Readonly<Record<string,unknown>>)=>boolean
   readonly onTool?: (event:{name:string;state:'running'|'ok'|'error';summary:string})=>void
   readonly validateScopedContext?:()=>Promise<boolean>
   readonly onProviderEvent?: (event: RealtimeProviderEvent) => void

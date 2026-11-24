@@ -221,7 +221,7 @@ export interface RealtimeAssemblyOptions {
   readonly taskConversationGeneration?: number
   readonly taskConversationId?: string
   readonly sharedPersonal?: {host:PersonalAgentHost;memory:PersonalMemoryResource|undefined}
-  readonly toolGate?: (name:string)=>boolean
+  readonly toolGate?: (name:string,args?:Readonly<Record<string,unknown>>)=>boolean
   readonly onTool?: (event:{name:string;state:'running'|'ok'|'error';summary:string})=>void
 
   readonly onUsage?: UsageReporter
@@ -361,7 +361,7 @@ export class RealtimeAssembly {
   readonly taskConversationGeneration?: number
   readonly taskConversationId?: string
   readonly sharedPersonal?: {host:PersonalAgentHost;memory:PersonalMemoryResource|undefined}
-  readonly toolGate?: (name:string)=>boolean
+  readonly toolGate?: (name:string,args?:Readonly<Record<string,unknown>>)=>boolean
   readonly onTool?: (event:{name:string;state:'running'|'ok'|'error';summary:string})=>void
     readonly onPersonalMemoryOpened: (resource: PersonalMemoryResource | undefined) => void
     readonly personalMemory?: PersonalMemoryResource
@@ -1546,6 +1546,7 @@ export function composeRealtime(
     ...(options.providerToolView === undefined
       ? {}
       : {providerToolView: options.providerToolView}),
+    ...(options.toolGate === undefined ? {} : {toolGate: options.toolGate}),
     ...(options.onAudioFrame === undefined ? {} : {onAudioFrame: options.onAudioFrame}),
     ...(options.onAudioClear === undefined ? {} : {onAudioClear: options.onAudioClear}),
     ...(options.onAudioAlert === undefined ? {} : {onAudioAlert: options.onAudioAlert}),
