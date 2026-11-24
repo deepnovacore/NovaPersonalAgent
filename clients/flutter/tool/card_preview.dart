@@ -16,7 +16,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/profile_tags.dart';
+import 'package:nova_mobile/ui/strings.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/ui/timeline_briefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -73,6 +75,82 @@ Map<String, dynamic> _entry(Map card, int index) => {
     ],
     opening: _json('$_contract/feed-with-opening.json')['opening'],
     profile: _json('$_contract/profile-full.json'),
+  );
+}
+
+/// The profile sections as the workbench page lays them out (its `_profile`
+/// is private to a store-bound page): about, recent work, then the tags.
+Widget _profilePage(Map profile, String language) {
+  String t(String text) => tr(language, text);
+  final raw = profile['about'];
+  final about = '${raw is Map ? raw['text'] ?? '' : raw ?? ''}'.trim();
+  final work = [
+    for (final item in profile['work'] is List ? profile['work'] as List : [])
+      if (item is Map) item,
+  ];
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      NovaSection(
+        header: t('About me'),
+        footer: t(
+          about.isNotEmpty || work.isNotEmpty
+              ? 'Drafted by Nova from your recent work.'
+              : 'Nova will draft one after reading your sources.',
+        ),
+        margin: const EdgeInsets.only(bottom: 10),
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+            child: Text(
+              about.isEmpty ? t('Tell Nova about yourself') : about,
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.5,
+                color: about.isEmpty ? Nova.tertiary : Nova.text,
+              ),
+            ),
+          ),
+        ],
+      ),
+      if (work.isNotEmpty)
+        NovaSection(
+          header: t('Recently working on'),
+          margin: const EdgeInsets.only(bottom: 10),
+          children: [
+            for (final item in work)
+              NovaTile(
+                title: '${item['title'] ?? ''}',
+                titleLines: 1,
+                subtitle: Text('${item['text'] ?? ''}'),
+              ),
+          ],
+        ),
+      NovaSection(
+        margin: EdgeInsets.zero,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ProfileTags(
+                key: UniqueKey(),
+                scope: 'preview',
+                keywords: profileKeywordItems(profile['keywords']),
+                interests: profileInterestItems(
+                  profile['interest_items'] is List &&
+                          (profile['interest_items'] as List).isNotEmpty
+                      ? profile['interest_items']
+                      : profile['interests'],
+                ),
+                language: language,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ],
   );
 }
 
@@ -140,7 +218,7 @@ void main() {
             child: RepaintBoundary(
               key: boundary,
               child: ColoredBox(
-                color: novaTheme().scaffoldBackgroundColor,
+                color: Nova.ink,
                 child: Padding(padding: const EdgeInsets.all(16), child: child),
               ),
             ),
@@ -209,13 +287,7 @@ void main() {
         }
         await shoot(
           tester,
-          ProfileTags(
-            key: UniqueKey(),
-            scope: 'preview',
-            keywords: profileKeywordItems(data.profile['keywords']),
-            interests: profileInterestItems(data.profile['interests']),
-            language: language,
-          ),
+          _profilePage(data.profile, language),
           page: 'profile',
           language: language,
           width: width,
