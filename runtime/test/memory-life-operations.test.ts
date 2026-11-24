@@ -157,7 +157,7 @@ test('host may register a previously missing legacy backup path without replacin
 test('empty cutover creates no Profile or migration evidence, and the hand-written Profile can no longer be written',()=>{
  const {db,run}=setup(),processingGrant={revision:1,scope_revision:0,extraction_provider:'consented-model',embedding_provider:null}
  try{
-  let loaded=run('life_load',{namespace,legacy:empty(),processingGrant})
+  const loaded=run('life_load',{namespace,legacy:empty(),processingGrant})
   assert.deepEqual(memoryOperation(db,'list',{}),[])
   assert.equal(db.prepare('SELECT COUNT(*) n FROM memory_evidence').get()!.n,0)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM source_grants').get()!.n,0)

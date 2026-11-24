@@ -15,7 +15,7 @@ test('profile presentation uses the current portrait and keeps the legacy profil
  const original={about:'',version:0},snapshot=project(original,{draft:portrait('Current portrait'),last_success:{draft:portrait('Old portrait')}});
  assert.equal(snapshot.profile,original);
  assert.deepEqual(snapshot.profile_presentation,{about:'Current portrait',work:[{id:profileEntryIds('w',['Current work'])[0]!,title:'Current work',text:'Work summary'}],interests:['Interest'],interest_items:[{id:profileEntryIds('i',['Interest'])[0]!,label:'Interest',detail:''}],keywords:[],source:'current'});
- assert.ok(profileContract.safeParse(contractView(snapshot.profile_presentation!)).success);
+ assert.ok(profileContract.safeParse(contractView(snapshot.profile_presentation)).success);
  assert.equal(JSON.stringify(snapshot).includes('private-'),false);
  assert.equal(JSON.stringify(snapshot).includes('refs'),false);
 });

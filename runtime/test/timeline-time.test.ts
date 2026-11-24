@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {resolve as resolvePath} from 'node:path'
 import {resolveTimelineTime,resolveTimelineTimeDetailed,effectiveTimelineAnchor,quoteDates,quoteDatesInText,messageDate,hasDateExpression,modelTemporalSchema,temporalSchema} from '../src/personal-agent/timeline-time.js'
-type FixtureCase={name:string;text?:string;quote:string;observed_at:string;timezone:string;source_kind:string;message_date:string|null;dates:string[];claim?:{role:'occurred'|'started'|'deadline'|'scheduled';date:string}}
+interface FixtureCase {name:string;text?:string;quote:string;observed_at:string;timezone:string;source_kind:string;message_date:string|null;dates:string[];claim?:{role:'occurred'|'started'|'deadline'|'scheduled';date:string}}
 const context={local_date:'2026-10-17',timezone:'Asia/Shanghai'}
 const source={id:'m',kind:'im',observed_at:'2026-10-12T18:00:00Z',text:'10月12日完成验收。10月10日开始，10月20日交付。'}
 const resolve=(temporal:Parameters<typeof resolveTimelineTime>[0],sources=[source])=>resolveTimelineTime(temporal,sources,context)

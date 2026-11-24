@@ -83,7 +83,7 @@ function dateSpans(text:string,input:Pick<TimeInput,'kind'|'observed_at'>,timezo
   for(const match of text.matchAll(EN_RELATIVE))push(match,[shift(reported,EN_OFFSET[match[1]!.toLowerCase()]!)])
   // Days inside a range are not single days, so ranges are blanked out (keeping positions) before weekdays and days are read.
   const days=text.replace(WEEK_RANGE,match=>' '.repeat(match.length)).replace(DAY_RANGE,match=>' '.repeat(match.length))
-  for(const match of days.matchAll(CN_WEEK)){const prefix=match[1]??'',scope=prefix.startsWith('下下')?'after_next':prefix.startsWith('上上')?'before_last':prefix[0]==='下'?'next':prefix[0]==='上'?'last':prefix?'this':'bare';push(match,weekday(reported,'一二三四五六日'.indexOf(match[2]==='天'?'日':match[2]!),scope))}
+  for(const match of days.matchAll(CN_WEEK)){const prefix=match[1]??'',scope=prefix.startsWith('下下')?'after_next':prefix.startsWith('上上')?'before_last':prefix.startsWith('下')?'next':prefix.startsWith('上')?'last':prefix?'this':'bare';push(match,weekday(reported,'一二三四五六日'.indexOf(match[2]==='天'?'日':match[2]!),scope))}
   for(const match of days.matchAll(EN_WEEK)){const word=match[1]?.toLowerCase(),scope=word==='next'?'next':word==='last'?'last':word==='this'?'this':'bare';push(match,weekday(reported,EN_DAY[match[2]!.toLowerCase()]!,scope))}
   for(const match of days.matchAll(DAY_OF_MONTH)){
    const day=Number(match[1]);if(day<1||day>31)continue

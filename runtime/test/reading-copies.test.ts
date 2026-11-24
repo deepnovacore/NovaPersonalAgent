@@ -25,7 +25,7 @@ test('writer coalesces updates, retries failures and never follows symlinks',asy
   assert.equal(await readFile(outside,'utf8'),'keep');assert.ok(errors.length>0)
   assert.match(await readFile(join(dir,'profile.md'),'utf8'),/飞书讨论/)
   await rm(join(dir,'todos.md'));writer.schedule();await writer.flush();assert.match(await readFile(join(dir,'todos.md'),'utf8'),/暂无/)
-  value.profile.last_success!.draft!.about={text:'old change',refs:[]};writer.schedule();value.profile.last_success!.draft!.about={text:'最新介绍',refs:[]};writer.schedule();await writer.flush()
+  value.profile.last_success!.draft.about={text:'old change',refs:[]};writer.schedule();value.profile.last_success!.draft.about={text:'最新介绍',refs:[]};writer.schedule();await writer.flush()
   const profile=join(dir,'profile.md');assert.match(await readFile(profile,'utf8'),/最新介绍/);const mtime=(await stat(profile)).mtimeMs
   writer.schedule();await writer.flush();assert.equal((await stat(profile)).mtimeMs,mtime)
   value=fixture();value.profile.last_success=null;value.profile.draft=null;value.profile.status='failed';writer.schedule();await writer.flush();assert.match(await readFile(profile,'utf8'),/最新介绍/)
