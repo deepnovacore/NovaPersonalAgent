@@ -1133,6 +1133,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         : WorkbenchPage(
                             store: store,
                             page: page,
+                            profileScope: 'host.${widget.space?.id ?? ''}',
                             language: language,
                             showHeading: false,
                             localProfile: _experience && page == 5

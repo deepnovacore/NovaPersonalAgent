@@ -101,6 +101,12 @@ class ProfileWriter {
   /// after [generate] wrote the profile.
   Map<String, dynamic>? profileState;
 
+  /// Profile sections the prior profile held that this run judged empty:
+  /// every prior item lost its evidence or was compacted away. The
+  /// repository removes them instead of keeping them as "not produced this
+  /// round". Empty when the profile was not written.
+  Set<String> invalidatedProfileSections = {};
+
   /// Carry the current Profile through Timeline replay without inflating coverage.
   String withVerifiedProfile(String timelineEntries) => jsonEncode([
     ...jsonDecode(timelineEntries) as List,
@@ -279,6 +285,7 @@ class ProfileWriter {
     _verifiedProfileEntries = null;
     profileFailureCode = null;
     profileState = null;
+    invalidatedProfileSections = {};
     incompleteBatches = 0;
     deferredBatches = 0;
     sourceRecordCount = records.length;
@@ -501,6 +508,7 @@ class ProfileWriter {
     List<String> aboutRefs,
     bool aboutStale,
     Set<String> staleIds,
+    Set<String> sections,
   })
   _verifiedPrior(
     List<Map<String, dynamic>> priorProfile,
@@ -516,6 +524,7 @@ class ProfileWriter {
         section: <Map<String, dynamic>>[],
     };
     final staleIds = <String>{};
+    final sections = <String>{};
     var about = '', aboutStale = false;
     var aboutRefs = <String>[];
     for (final entry in priorProfile) {
@@ -523,6 +532,7 @@ class ProfileWriter {
       if (key == 'about' && entry['text'] is String) {
         final text = (entry['text'] as String).trim();
         if (text.isEmpty) continue;
+        sections.add('about');
         if (entry['stale'] != true && grounded(entry['evidence_ids'])) {
           about = text;
           aboutRefs = (entry['evidence_ids'] as List).cast<String>().toList();
@@ -533,6 +543,7 @@ class ProfileWriter {
       if (!profileItemSections.containsKey(key) || entry['items'] is! List) {
         continue;
       }
+      sections.add(key as String);
       for (final raw in (entry['items'] as List).whereType<Map>()) {
         final item = Map<String, dynamic>.from(raw)..remove('stale');
         if (raw['stale'] == true ||
@@ -551,6 +562,7 @@ class ProfileWriter {
       aboutRefs: aboutRefs,
       aboutStale: aboutStale,
       staleIds: staleIds,
+      sections: sections,
     );
   }
 
@@ -586,6 +598,7 @@ class ProfileWriter {
       List<String> aboutRefs,
       bool aboutStale,
       Set<String> staleIds,
+      Set<String> sections,
     })
     prior,
     Map<String, dynamic>? priorState, {
@@ -759,6 +772,9 @@ class ProfileWriter {
         entries.insert(0, entry);
       }
     }
+    invalidatedProfileSections = prior.sections.difference({
+      for (final entry in entries) entry['key'],
+    });
     if (entries.isEmpty) return null;
     validateProfileEntries(entries, originals);
     _profileOriginalIds.addAll(

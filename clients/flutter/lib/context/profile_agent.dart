@@ -752,6 +752,7 @@ class ProfileAgent extends ChangeNotifier {
         timelineInputBasis: timelineInputBasis,
         timelineBasisCorrections: correctionDigest,
         profileState: writer.profileState,
+        invalidatedProfileSections: writer.invalidatedProfileSections,
       );
       await validate();
       _report('已保存核对完成的内容，正在继续整理…');
@@ -912,6 +913,7 @@ class ProfileAgent extends ChangeNotifier {
         mergeTimelineHistory: useTimelinePipeline,
         timelineBasisCorrections: correctionDigest,
         profileState: writer.profileState,
+        invalidatedProfileSections: writer.invalidatedProfileSections,
         timelineInputBasis: pipeline == null
             ? null
             : timelineBasis(

@@ -70,3 +70,10 @@ const timelineReasonLabels = <String, (String, String)>{
   'progress': ('进展', 'Progress'),
   'insight': ('判断', 'Assessment'),
 };
+
+/// Screen-reader names for the tone dots; `neutral` has no dot.
+const timelineToneLabels = <String, (String, String)>{
+  'risk': ('风险', 'Risk'),
+  'warning': ('需留意', 'Needs attention'),
+  'positive': ('进展良好', 'Going well'),
+};

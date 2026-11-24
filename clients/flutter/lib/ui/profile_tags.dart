@@ -8,6 +8,12 @@ import '../context/display_contract.dart' show profileEntryKey;
 
 final _legacySeparator = RegExp(r'[：:]');
 
+List<String>? _refs(Object? value) {
+  if (value is! List) return null;
+  final refs = value.whereType<String>().toList();
+  return refs.isEmpty ? null : refs;
+}
+
 /// Interests in display shape `{label, detail, id?, added_at?}`. Accepts the
 /// structured contract items, legacy `{text}` maps and legacy
 /// "label：detail" strings; anything else is skipped.
@@ -39,6 +45,7 @@ List<Map<String, dynamic>> profileInterestItems(Object? raw) {
           ? (item['detail'] as String).trim()
           : '',
       if (item['added_at'] is String) 'added_at': item['added_at'],
+      'refs': ?_refs(item['refs']),
     };
   }
 
@@ -57,6 +64,7 @@ List<Map<String, dynamic>> profileKeywordItems(Object? raw) => [
         if (item['id'] is String) 'id': item['id'],
         'text': (item['text'] as String).trim(),
         if (item['added_at'] is String) 'added_at': item['added_at'],
+        'refs': ?_refs(item['refs']),
       },
 ];
 
@@ -71,10 +79,21 @@ class ProfileTags extends StatefulWidget {
     required this.interests,
     this.language = 'zh',
     this.now,
+    this.onKeywordSources,
+    this.onInterestSources,
+    this.onInterestSourcesFor,
   });
 
-  /// Separates the visit time of different profiles (Host, local).
+  /// Separates the visit time of different profiles: one per Space and
+  /// profile identity, never shared between them.
   final String scope;
+
+  /// Opens the source messages of a whole group; null hides the entry
+  /// (paired phones cannot open Host originals).
+  final VoidCallback? onKeywordSources, onInterestSources;
+
+  /// Opens the source messages of one interest, shown when it is expanded.
+  final void Function(Map<String, dynamic> item)? onInterestSourcesFor;
   final List<Map<String, dynamic>> keywords, interests;
   final String language;
 
@@ -125,8 +144,7 @@ class _ProfileTagsState extends State<ProfileTags> {
       final now = (widget.now ?? DateTime.now()).millisecondsSinceEpoch;
       final latest = [
         now,
-        for (final item in [...widget.keywords, ...widget.interests])
-          ?_at(item),
+        for (final item in [..._keywords, ...widget.interests]) ?_at(item),
       ].reduce((a, b) => a > b ? a : b);
       await storage.setInt(_key, latest);
       if (mounted && previous != null) setState(() => _seen = previous);
@@ -186,22 +204,47 @@ class _ProfileTagsState extends State<ProfileTags> {
             ],
           ),
           for (final (index, item) in widget.interests.indexed)
-            if (_open.contains('${item['id'] ?? 'i$index'}') &&
-                '${item['detail']}'.isNotEmpty)
+            if (_open.contains('${item['id'] ?? 'i$index'}'))
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '${item['detail']}',
-                  key: ValueKey(
-                    'profile-interest-detail-${item['id'] ?? 'i$index'}',
-                  ),
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.55,
-                    color: scheme.onSurfaceVariant,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if ('${item['detail']}'.isNotEmpty)
+                      Text(
+                        '${item['detail']}',
+                        key: ValueKey(
+                          'profile-interest-detail-${item['id'] ?? 'i$index'}',
+                        ),
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.55,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    if (widget.onInterestSourcesFor != null &&
+                        item['refs'] is List)
+                      _sources(
+                        context,
+                        ValueKey(
+                          'profile-interest-sources-${item['id'] ?? 'i$index'}',
+                        ),
+                        t(
+                          '查看「${item['label']}」的来源 ›',
+                          'Sources for ${item['label']} ›',
+                        ),
+                        () => widget.onInterestSourcesFor!(item),
+                      ),
+                  ],
                 ),
               ),
+          if (widget.onInterestSources != null)
+            _sources(
+              context,
+              const ValueKey('profile-interests-sources'),
+              t('查看关注的来源 ›', 'Sources for interests ›'),
+              widget.onInterestSources!,
+            ),
           const SizedBox(height: 16),
         ],
         if (_keywords.isNotEmpty) ...[
@@ -230,10 +273,37 @@ class _ProfileTagsState extends State<ProfileTags> {
                 ),
             ],
           ),
+          if (widget.onKeywordSources != null)
+            _sources(
+              context,
+              const ValueKey('profile-keywords-sources'),
+              t('查看关键词的来源 ›', 'Sources for keywords ›'),
+              widget.onKeywordSources!,
+            ),
         ],
       ],
     );
   }
+
+  Widget _sources(
+    BuildContext context,
+    Key key,
+    String label,
+    VoidCallback onTap,
+  ) => Align(
+    alignment: Alignment.centerLeft,
+    child: TextButton(
+      key: key,
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.padded,
+        textStyle: const TextStyle(fontSize: 12),
+      ),
+      onPressed: onTap,
+      child: Text(label),
+    ),
+  );
 
   Widget _heading(BuildContext context, String text) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
@@ -250,7 +320,10 @@ class _ProfileTagsState extends State<ProfileTags> {
   Widget _interest(BuildContext context, Map item, String id) {
     final scheme = Theme.of(context).colorScheme;
     final open = _open.contains(id);
-    final detail = '${item['detail']}'.isNotEmpty;
+    // Expands for a detail, or for its own sources.
+    final detail =
+        '${item['detail']}'.isNotEmpty ||
+        widget.onInterestSourcesFor != null && item['refs'] is List;
     return Material(
       key: ValueKey('profile-interest-$id'),
       color: open

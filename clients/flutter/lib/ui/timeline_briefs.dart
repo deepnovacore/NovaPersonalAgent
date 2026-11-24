@@ -76,7 +76,7 @@ class TimelineBriefs extends StatefulWidget
     this.language = 'zh',
     this.availableEvidenceIds = const [],
     this.opening,
-    this.historical = false,
+    this.historicalKeys = const [],
     this.onOpenSources,
     this.onAction,
   });
@@ -87,8 +87,9 @@ class TimelineBriefs extends StatefulWidget
   /// One line said above the cards (Host `timeline_opening`, local `opening`).
   final Object? opening;
 
-  /// Saved results that may predate later changes: questions get no answers.
-  final bool historical;
+  /// Keys of cards carried over from an earlier run (local results): their
+  /// questions get no answers. Host cards carry `historical` themselves.
+  final List historicalKeys;
   final void Function(Map entry)? onOpenSources;
 
   /// Called with the text to put in the chat composer; it is never sent automatically.
@@ -442,7 +443,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     final answerable =
         asks &&
         onAction != null &&
-        !widget.historical &&
+        !widget.historicalKeys.contains(entry['key']) &&
         entry['historical'] != true &&
         entry['sources_available'] != false &&
         (onOpenSources == null || _sourceAvailable(entry));
@@ -574,16 +575,22 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (timelineToneColor(context, fact['tone']) case final dot?)
-                    Container(
-                      key: ValueKey(
-                        'timeline-tone-$key-$index-${fact['tone']}',
+                    Semantics(
+                      label: t(
+                        timelineToneLabels[fact['tone']]!.$1,
+                        timelineToneLabels[fact['tone']]!.$2,
                       ),
-                      margin: const EdgeInsets.only(top: 7, right: 8),
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: dot,
-                        shape: BoxShape.circle,
+                      child: Container(
+                        key: ValueKey(
+                          'timeline-tone-$key-$index-${fact['tone']}',
+                        ),
+                        margin: const EdgeInsets.only(top: 7, right: 8),
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: dot,
+                          shape: BoxShape.circle,
+                        ),
                       ),
                     ),
                   Expanded(
@@ -756,7 +763,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                     key: ValueKey(
                       'timeline-action-${entry['key']}-${_text(action['label'])}',
                     ),
-                    onPressed: () => onAction!(_actionDraft(action, title)),
+                    onPressed: () => onAction!(_actionDraft(action, title, t)),
                     child: Text(_text(action['label'])),
                   ),
               ],
@@ -920,6 +927,14 @@ class TimelineSourceEntry extends StatelessWidget {
 }
 
 /// The text a quick action puts in the composer. It only asks to discuss or draft; the user sends it.
-String _actionDraft(Map action, String title) => action['kind'] == 'draft'
-    ? '请根据「$title」帮我写一份草稿，并标明事实缺口。'
-    : '一起看看这件事：$title';
+/// [t] picks the interface language, as the question drafts do.
+String _actionDraft(
+  Map action,
+  String title,
+  String Function(String zh, String en) t,
+) => action['kind'] == 'draft'
+    ? t(
+        '请根据「$title」帮我写一份草稿，并标明事实缺口。',
+        'Please draft something based on "$title" and mark any gaps in the facts.',
+      )
+    : t('一起看看这件事：$title', 'Let us look at this together: $title');

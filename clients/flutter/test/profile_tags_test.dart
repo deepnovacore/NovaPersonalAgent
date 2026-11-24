@@ -349,8 +349,133 @@ void main() {
       find.byKey(const ValueKey('profile-interest-i_sample01')),
       findsOneWidget,
     );
+    // Each tag group keeps a way to its source messages.
+    expect(
+      find.byKey(const ValueKey('profile-keywords-sources')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('profile-interests-sources')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('profile-keywords-sources')));
+    await tester.pumpAndSettle();
+    expect(find.text('Source messages'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    // An expanded interest offers its own sources, even without a detail.
+    await tester.tap(find.text('Planning'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('profile-interest-sources-i_sample02')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Source messages'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
     host.dispose();
     publication.dispose();
+  });
+
+  test('display items keep their references', () {
+    expect(
+      profileKeywordItems([
+        {
+          'text': 'B2B',
+          'refs': ['e1'],
+        },
+      ]),
+      [
+        {
+          'text': 'B2B',
+          'refs': ['e1'],
+        },
+      ],
+    );
+    expect(
+      profileInterestItems([
+        {
+          'label': 'Design',
+          'detail': '',
+          'refs': ['e2', 3],
+        },
+      ]),
+      [
+        {
+          'label': 'Design',
+          'detail': '',
+          'refs': ['e2'],
+        },
+      ],
+    );
+  });
+
+  testWidgets('visit times are kept per profile scope', (tester) async {
+    final profile = _profile('profile-full');
+    Future<void> visit(String scope, DateTime now) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProfileTags(
+              key: UniqueKey(),
+              scope: scope,
+              keywords: profileKeywordItems(profile['keywords']),
+              interests: profileInterestItems(profile['interests']),
+              language: 'en',
+              now: now,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    SharedPreferences.setMockInitialValues({
+      'profile_seen_at.host.space-a': DateTime.utc(2026).millisecondsSinceEpoch,
+    });
+    await visit('host.space-a', DateTime.utc(2026, 3, 12));
+    expect(find.text('New'), findsWidgets);
+    // Another Space's profile does not borrow that visit: a first visit.
+    await visit('host.space-b', DateTime.utc(2026, 3, 12));
+    expect(find.text('New'), findsNothing);
+  });
+
+  testWidgets('the paired Profile keys its visit time by Space', (
+    tester,
+  ) async {
+    final store = PersonalStore(send: (_) => false);
+    addTearDown(store.dispose);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'life': {
+        'profile': {'about': '', 'version': 0},
+      },
+      'profile_preparation': {
+        'draft': {
+          'keywords': [
+            {'id': 'k1', 'text': 'Reports'},
+          ],
+        },
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkbenchPage(
+            store: store,
+            page: 5,
+            language: 'en',
+            profileScope: 'host.space-1',
+            onSettings: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final storage = await SharedPreferences.getInstance();
+    expect(storage.getInt('profile_seen_at.host.space-1'), isNotNull);
+    await tester.pumpWidget(const SizedBox());
   });
 }

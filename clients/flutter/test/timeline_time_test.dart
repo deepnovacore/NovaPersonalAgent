@@ -323,4 +323,35 @@ void main() {
       isFalse,
     );
   });
+
+  group('weekday ranges', () {
+    // 2026-10-30 is a Friday.
+    test('周五到三楼 is a Friday meeting on the third floor, not a range', () {
+      const text = '周五到三楼开会';
+      expect(supportedTimelineDates(text, today), {'2026-10-30'});
+      expect(supportedTimelineDates('周五', today, text: text), {'2026-10-30'});
+    });
+    test('a range ending in a bare weekday still names no single day', () {
+      expect(supportedTimelineDates('周一到五值班', today), isEmpty);
+      expect(supportedTimelineDates('周一至周五值班', today), isEmpty);
+    });
+    test('English weekday ranges name no single day', () {
+      for (final text in [
+        'Mon–Fri standup',
+        'Mon-Fri standup',
+        'Monday to Friday standup',
+        'mon through fri standup',
+      ]) {
+        expect(supportedTimelineDates(text, today), isEmpty, reason: text);
+      }
+      expect(
+        supportedTimelineDates('Fri', today, text: 'Mon–Fri standup'),
+        isEmpty,
+      );
+      expect(supportedTimelineDates('Fri to discuss', today), {'2026-10-30'});
+      expect(supportedTimelineDates('monitor to sunset on Fri', today), {
+        '2026-10-30',
+      });
+    });
+  });
 }

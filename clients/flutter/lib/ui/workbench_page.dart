@@ -65,8 +65,13 @@ class WorkbenchPage extends StatefulWidget {
     this.showHeading = true,
     this.language = 'en',
     this.localProfile,
+    this.profileScope = 'host',
   });
   final PersonalStore store;
+
+  /// Keys the Profile's "last visit" time; one per Space so profiles never
+  /// borrow each other's visits.
+  final String profileScope;
   final Widget Function(bool excludeAbout)? localProfile;
 
   /// 0 reminders, 1 feeds, 2 todos, 3 ideas, 4 goals, 5 profile.
@@ -1023,7 +1028,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: ProfileTags(
-                  scope: 'host',
+                  scope: widget.profileScope,
                   keywords: keywords,
                   interests: interests,
                   language: widget.language,

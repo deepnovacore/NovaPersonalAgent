@@ -491,6 +491,17 @@ class ProfileRepository {
     result['entries'] = (result['entries'] as List)
         .where(_trustedTimeline)
         .toList();
+    // Per card: carried over from an earlier run, or citing an original that
+    // is no longer verifiable. Other cards of the same result stay current.
+    final preservedKeys = {...current['preserved_keys'] as List? ?? const []};
+    final availableSet = available.toSet();
+    result['historical_keys'] = [
+      for (final entry in result['entries'] as List)
+        if (entry['kind'] == 'timeline' &&
+            (preservedKeys.contains(entry['key']) ||
+                !(entry['evidence_ids'] as List).every(availableSet.contains)))
+          entry['key'],
+    ];
     return result;
   }
 
@@ -645,6 +656,7 @@ class ProfileRepository {
     Map<String, String>? timelineInputBasis,
     String? timelineBasisCorrections,
     Map<String, dynamic>? profileState,
+    Set<String> invalidatedProfileSections = const {},
   }) {
     final result = _tail.then((_) async {
       final previous = _value;
@@ -702,9 +714,12 @@ class ProfileRepository {
             // a legacy single-text work or interests section stays until
             // structured items for it are published, through empty,
             // partial and Timeline-only publications alike.
+            // A section the writer judged invalid this round is removed,
+            // not kept as "not produced this round".
             : kind == 'profile' &&
                   profileEntryCategories.contains(e['key']) &&
-                  !newProfileKeys.contains(e['key']);
+                  !newProfileKeys.contains(e['key']) &&
+                  !invalidatedProfileSections.contains(e['key']);
       }).toList();
       final publishedKeys = entries.map((e) => e['key'] as String).toSet();
       for (var index = 0; index < preserved.length; index++) {
@@ -789,6 +804,11 @@ class ProfileRepository {
             : consentRevision,
         'entries': publishedEntries,
         'preserved_history': preserved.length,
+        // Timeline cards carried over from an earlier run, by final key.
+        'preserved_keys': [
+          for (final entry in preserved)
+            if ((entry as Map)['kind'] == 'timeline') entry['key'],
+        ],
         'incomplete_batches': incompleteBatches,
         'partial': partial,
         'generation_scope': ?generationScope,

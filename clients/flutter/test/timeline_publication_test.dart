@@ -234,6 +234,8 @@ void main() {
       expect(repo.value!['evidence_fingerprints'][oldRef], oldFingerprint);
       expect(repo.value!['available_evidence_ids'], unorderedEquals(newRefs));
       expect(repo.value!['historical'], true);
+      // Only the preserved card is historical; the new card stays current.
+      expect(repo.value!['historical_keys'], [history['key']]);
 
       await publish(newRefs.reversed.toList(), '第二天结果经复核');
       final replayed = repo.value!['entries'] as List;

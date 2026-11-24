@@ -18,11 +18,24 @@ final _cnRelativePattern = RegExp(r'大前天|大后天|前天|昨天|昨日|今
 const _weekPrefix = r'本|这个?|下下个?|下个?|上上个?|上个?';
 final _cnWeekPattern = RegExp('($_weekPrefix)?(?:周|星期|礼拜)([一二三四五六日天])');
 // 周一至周五 / 下周一到周五: a span of days, not one day. The end shares the
-// start's week qualifier, so neither end is read on its own.
+// start's week qualifier, so neither end is read on its own. An end without
+// 周/星期 must come later in the week and not begin a name or a number:
+// 周五到三楼开会 is a Friday meeting, not Friday to Wednesday.
 final _cnWeekRangePattern = RegExp(
   '($_weekPrefix)?(?:周|星期|礼拜)([一二三四五六日天])\\s*(?:至|到|~|～|－|—|-)\\s*'
-  '(?:(?:$_weekPrefix)?(?:周|星期|礼拜))?([一二三四五六日天])',
+  '((?:$_weekPrefix)?(?:周|星期|礼拜))?([一二三四五六日天])'
+  '(?![楼层号室点时分栋区座线门口十百千万个])',
 );
+// Mon–Fri / Monday to Friday: a span of days in English.
+final _enWeekRangePattern = RegExp(
+  r'\b(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\s*(?:-|–|—|~|to|through)\s*(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b',
+  caseSensitive: false,
+);
+
+int _cnWeekdayIndex(String day) => _weekdays.indexOf(day == '天' ? '日' : day);
+
+bool _isCnWeekRange(RegExpMatch match) =>
+    match[3] != null || _cnWeekdayIndex(match[4]!) > _cnWeekdayIndex(match[2]!);
 final _enRelativePattern = RegExp(
   r'\b(yesterday|today|tomorrow)\b',
   caseSensitive: false,
@@ -145,7 +158,9 @@ List<({int start, int end, Set<String> dates})> _dateSpans(
       : null;
   // Ranges first: an expression overlapping one is not read on its own.
   final ranges = [
-    for (final pattern in [_cnWeekRangePattern, _dayRangePattern])
+    for (final match in _cnWeekRangePattern.allMatches(text))
+      if (_isCnWeekRange(match)) (match.start, match.end),
+    for (final pattern in [_enWeekRangePattern, _dayRangePattern])
       for (final match in pattern.allMatches(text)) (match.start, match.end),
   ];
   void add(RegExpMatch match, Iterable<String?> values) {

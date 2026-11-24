@@ -316,6 +316,48 @@ void main() {
         },
       ]);
     });
+    test(
+      'a section whose prior items all lost their evidence is reported invalidated',
+      () async {
+        final writer = _writer((stage, _, _) async => {'work': []});
+        final entries = _decode(
+          await writer.generate(
+            [_record('e1')],
+            priorProfile: [
+              {
+                'key': 'work',
+                'kind': 'profile',
+                'items': [
+                  {
+                    'id': 'w_000000000001',
+                    'title': '旧采购',
+                    'text': '本人负责采购',
+                    'refs': ['gone'],
+                  },
+                ],
+              },
+              {
+                'key': 'keywords',
+                'kind': 'profile',
+                'items': [
+                  {
+                    'id': 'k_000000000001',
+                    'text': '接口',
+                    'refs': ['e1'],
+                  },
+                ],
+              },
+            ],
+            priorProfileState: {
+              'compacted_on': '2026-10-20',
+              'appended_since_compaction': 0,
+            },
+          ),
+        );
+        expect(_section(entries, 'work'), isNull);
+        expect(writer.invalidatedProfileSections, {'work'});
+      },
+    );
     test('a malformed batch is retried, then counted incomplete', () async {
       var calls = 0;
       final writer = _writer((stage, _, input) async {

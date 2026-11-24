@@ -52,4 +52,11 @@ void main() {
     expect(timelineKind('other'), 'insight');
     expect(timelineKind('deadline'), 'deadline');
   });
+
+  test('every coloured tone has a screen-reader name', () {
+    expect(timelineToneLabels.keys.toSet(), {
+      for (final MapEntry(:key, :value) in timelineTonePalette.entries)
+        if (value.light != null) key,
+    });
+  });
 }
