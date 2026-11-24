@@ -116,6 +116,8 @@ void main() {
         await tester.tap(find.text('配置自己的模型'));
         expect(redeemed, 1);
         expect(picked, 1);
+        key.currentState!.prefill('');
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('实时语音'));
         expect(voiced, 1);
         await tester.pumpWidget(const SizedBox.shrink());

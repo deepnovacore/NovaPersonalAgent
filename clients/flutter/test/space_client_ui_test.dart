@@ -23,6 +23,11 @@ import 'remote_model_settings_backend_test.dart' show fixture;
 
 /// Dictation the test drives by hand: it records, transcribes and emits text
 /// only when told, so a late transcript can be delivered at any moment.
+class _LongMeter extends DictationMeter {
+  @override
+  Duration get captured => const Duration(seconds: 2);
+}
+
 class ScriptedDictation extends PhoneDictation {
   ScriptedDictation(ValueChanged<String> onText)
     : super(
@@ -32,6 +37,9 @@ class ScriptedDictation extends PhoneDictation {
         audioOwner: AudioOwner(),
         readConfiguration: () async => null,
       );
+  final _meter = _LongMeter();
+  @override
+  DictationMeter get meter => _meter;
   @override
   Future<void> begin(String language) async {
     recording = true;
@@ -830,32 +838,37 @@ void main() {
         return false;
       },
     );
+    final toggle = find.byKey(const ValueKey('space.dictation.toggle'));
     final mic = find.byKey(const ValueKey('space.dictation.mic'));
-    expect(mic, findsOneWidget);
+    final status = find.byKey(const ValueKey('space.dictation.status'));
     expect(
       find.descendant(
-        of: find.ancestor(of: mic, matching: find.byType(Row)).first,
+        of: find.ancestor(of: toggle, matching: find.byType(Row)).first,
         matching: find.byType(TextField),
       ),
       findsOneWidget,
     );
+    expect(mic, findsNothing);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
     await tester.tap(mic);
-    await tester.pump();
-    expect(find.text('按住麦克风说话，松开后转成文字'), findsOneWidget);
-    final gesture = await tester.startGesture(tester.getCenter(mic));
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.pump();
-    await tester.pump();
-    // Holding the microphone starts a dictation run in the composer.
+    await tester.pump(const Duration(milliseconds: 400));
     expect(
-      find.byKey(const ValueKey('space.dictation.status')),
+      find.descendant(of: status, matching: find.text('按住说话，松开转文字')),
       findsOneWidget,
     );
-    expect(find.text('松开后转为文字'), findsOneWidget);
+    final gesture = await tester.startGesture(tester.getCenter(mic));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    await tester.pump();
+    // Holding the pad starts a dictation run in the composer.
+    expect(find.text('松开转文字 · 上滑取消'), findsOneWidget);
     await gesture.up();
     await tester.pump();
     // Releasing before capture began cancels it: no audio, no microphone prompt.
-    expect(find.byKey(const ValueKey('space.dictation.status')), findsNothing);
+    expect(find.text('松开转文字 · 上滑取消'), findsNothing);
+    expect(find.text('说话时间太短'), findsOneWidget);
     expect(audio.startCount, 0);
     expect(asked, 0);
   });
@@ -864,7 +877,7 @@ void main() {
     tester,
   ) async {
     await pumpClient(tester, seededState());
-    expect(find.byKey(const ValueKey('space.dictation.mic')), findsNothing);
+    expect(find.byKey(const ValueKey('space.dictation.toggle')), findsNothing);
   });
 
   Future<ScriptedDictation> pumpDictation(
@@ -881,10 +894,13 @@ void main() {
   }
 
   Future<TestGesture> holdMic(WidgetTester tester) async {
-    final gesture = await tester.startGesture(
-      tester.getCenter(find.byKey(const ValueKey('space.dictation.mic'))),
-    );
-    await tester.pump(const Duration(milliseconds: 600));
+    final mic = find.byKey(const ValueKey('space.dictation.mic'));
+    if (mic.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('space.dictation.toggle')));
+      await tester.pump();
+    }
+    final gesture = await tester.startGesture(tester.getCenter(mic));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();
     return gesture;
   }
