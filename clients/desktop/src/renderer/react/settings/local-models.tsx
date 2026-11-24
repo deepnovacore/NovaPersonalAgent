@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Download, Pause, RefreshCw, Trash2 } from 'lucide-react';
 import { t } from '../../locale.mjs';
 
 const GIB = 1024 ** 3;
@@ -39,9 +40,9 @@ function ModelCard({ model, selected, onSelect, onCommand, busy, supported }: an
         </label>
         <div className="local-model-actions">
             <span className="badge" data-fit={model.fit}>{t(supported ? FIT[model.fit] ?? model.fit : '不支持此设备')}</span>
-            {status.state === 'downloading' && <><progress max={100} value={percent} aria-label={t('{0} 下载进度', model.name)}/><span className="local-model-percent">{percent}%</span><button type="button" onClick={() => onCommand('cancel', model.id)}>{t('暂停')}</button></>}
-            {(status.state === 'absent' || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={unsupported || busy} onClick={() => onCommand('download', model.id)}>{t(status.state === 'absent' ? '下载' : '继续下载')}{status.state === 'paused' ? ` (${percent}%)` : ''}</button>}
-            {(installed || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={busy} onClick={() => onCommand('remove', model.id)}>{t('删除')}</button>}
+            {status.state === 'downloading' && <><progress max={100} value={percent} aria-label={t('{0} 下载进度', model.name)}/><span className="local-model-percent">{percent}%</span><button type="button" onClick={() => onCommand('cancel', model.id)}><Pause size={14} aria-hidden="true"/>{t('暂停')}</button></>}
+            {(status.state === 'absent' || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={unsupported || busy} onClick={() => onCommand('download', model.id)}><Download size={14} aria-hidden="true"/>{t(status.state === 'absent' ? '下载' : '继续下载')}{status.state === 'paused' ? ` (${percent}%)` : ''}</button>}
+            {(installed || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={busy} onClick={() => onCommand('remove', model.id)}><Trash2 size={14} aria-hidden="true"/>{t('删除')}</button>}
         </div>
         {status.state === 'error' && <p className="warning local-model-error" role="status">{t(ERRORS[status.error] ?? '下载失败，可继续重试')}</p>}
     </div>;
@@ -98,7 +99,9 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
         {local && <p className="hint">{t('本机内存 {0} GB', local.device.ramGB)}{!local.device.supported ? ' · ' + t('本地模型仅支持 Apple 芯片的 Mac') : ''} · {t('已下载 {0}', gb(local.usage.installedBytes))}{local.usage.freeBytes !== null ? ' · ' + t('剩余磁盘 {0}', gb(local.usage.freeBytes)) : ''}</p>}
         {local?.device.supported && !local.device.engineAvailable && <p className="warning" role="alert">{t('本地推理引擎缺失，请重新安装应用')}</p>}
         {service === 'local' && !selectedInstalled && <p className="warning" role="status">{t('请先下载并选择一个语言模型，否则本地模式无法回复。')}</p>}
-        {service === 'local' && local?.engine?.error && <p className="warning" role="status">{t(ERRORS[local.engine.error] ?? '本地模型启动失败')}</p>}
+        {/* Recovery is progress, not a failure; only a stopped engine reads as a warning. */}
+        {service === 'local' && local?.engine?.error === 'engine_restarting' && <p className="hint local-model-notice" role="status"><RefreshCw size={14} aria-hidden="true"/><span>{t(ERRORS.engine_restarting)}</span></p>}
+        {service === 'local' && local?.engine?.error && local.engine.error !== 'engine_restarting' && <p className="warning" role="status">{t(ERRORS[local.engine.error] ?? '本地模型启动失败')}</p>}
         <h3>{t('语言模型')}</h3>
         <p className="hint">{t('模型从 ModelScope 下载，失败时改用 Hugging Face；使用前会校验文件完整性。')}</p>
         {!local ? <p className="hint">{t('正在读取本地模型…')}</p> : llms.map((model: any) => <ModelCard key={model.id} model={model} selected={selection.llm === model.id} onSelect={choose} onCommand={command} busy={busy} supported={local.device.supported}/>)}
