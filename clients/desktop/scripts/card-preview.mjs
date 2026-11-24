@@ -7,13 +7,18 @@ import {homedir} from 'node:os'
 import {dirname,join,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import esbuild from 'esbuild'
+import {canonical,inside,repo} from '../../../runtime/scripts/live/timeline-profile-common.mjs'
 
 const here=dirname(fileURLToPath(import.meta.url))
 const args=process.argv.slice(2),flag=name=>{const at=args.indexOf('--'+name);return at<0?undefined:args[at+1]}
 const port=Number(flag('port')??process.env.PORT??4173),data=flag('data')
 // Namespaced by worktree and port so concurrent previews never share mutable output.
 const out=process.env.NOVA_PREVIEW_OUT??join(homedir(),'.cache','nova-build','card-preview',createHash('sha256').update(here).digest('hex').slice(0,12)+'-'+port)
-await rm(out,{recursive:true,force:true});await mkdir(out,{recursive:true})
+// The output holds a copy of the private data file: neither may sit in the repository, and only the default namespaced
+// directory is ever emptied (a directory named by NOVA_PREVIEW_OUT is the caller's and is left as it is).
+if(inside(canonical(out),repo)||data&&inside(canonical(data),repo)){console.error('ERROR the preview output and --data file must be outside the repository');process.exit(2)}
+if(!process.env.NOVA_PREVIEW_OUT)await rm(out,{recursive:true,force:true})
+await mkdir(out,{recursive:true})
 await writeFile(join(out,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Card preview</title><link rel="stylesheet" href="entry.css"><style>html,body{overflow:auto!important;height:auto!important}</style></head><body><div id="root"></div><script type="module" src="entry.js"></script></body></html>')
 if(data)await copyFile(resolve(data),join(out,'data.json'))
 const context=await esbuild.context({entryPoints:[join(here,'card-preview','entry.tsx')],bundle:true,format:'esm',outdir:out,jsx:'automatic',sourcemap:'inline',loader:{'.png':'dataurl','.svg':'dataurl','.webp':'dataurl','.woff2':'dataurl'},define:{'process.env.NODE_ENV':'"development"',PREVIEW_DEFAULT_DATA:JSON.stringify(data?'file':'sample')},logLevel:'info'})

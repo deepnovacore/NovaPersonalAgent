@@ -35,7 +35,7 @@ const CN_WEEK=/(本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期
  * A weekday range (周一至周五, 下周一到周三, 周一至五, Mon-Fri, Mon–Fri) names a span, not a day: neither end is a single-day anchor.
  * An end without 周/星期/礼拜 must still read as a weekday: 一–六 not followed by a counter or place (三楼, 五点), 日 not starting a word (日本).
  */
-const WEEK_RANGE=/(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)[一二三四五六日天]|\b(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b)\s*(?:至|到|~|～|-|–|—|through|to)\s*(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)[一二三四五六日天]|[一二三四五六](?![楼层号点个次月年日天位名届期十百千万栋座室间组班批轮周时分\d])|日(?![本期子常程记报历元语文志])|\b(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b)/giu
+const WEEK_RANGE=/(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)[一二三四五六日天]|\b(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b)\s*(?:至|到|~|～|-|－|–|—|through|to)\s*(?:(?:本|这个?|下下个?|下个?|上上个?|上个?)?(?:周|星期|礼拜)[一二三四五六日天]|[一二三四五六](?![楼层号点个次月年日天位名届期十百千万栋座室间组班批轮周时分区线门口人步处版\d])|日(?![本期子常程记报历元语文志])|\b(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b)/giu
 const EN_RELATIVE=/\b(yesterday|today|tomorrow)\b/giu
 const EN_OFFSET:Record<string,number>={yesterday:-1,today:0,tomorrow:1}
 const EN_WEEK=/\b(?:(next|this|last)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/giu
@@ -45,7 +45,7 @@ const YEARLESS_REACH_DAYS=183
 /** N号/N日 as a day of month; not an ordinal (第12号), not a code (A3号) and not a name such as a line, building, room or seat (3号线, 5号楼, 2号室). */
 const DAY_OF_MONTH=/(?<![\d月/\-.年第A-Za-z])(\d{1,2})\s*[号日](?![\d线楼门房室位床车道口窗台厅馆院座机柜包箱])/gu
 /** A day-of-month range (1号至5号, 3日到8日) names a span, not a day: neither end is a single-day anchor. */
-const DAY_RANGE=/(?<![\d月/\-.年第A-Za-z])\d{1,2}\s*[号日]\s*(?:至|到|~|～|-|–|—)\s*\d{1,2}\s*[号日]/gu
+const DAY_RANGE=/(?<![\d月/\-.年第A-Za-z])\d{1,2}\s*[号日]\s*(?:至|到|~|～|-|－|–|—)\s*\d{1,2}\s*[号日]/gu
 /** Days a weekday can mean: this, next or last week; a bare weekday also means next week once this week's day has passed. */
 function weekday(reported:string,index:number,scope:'this'|'next'|'after_next'|'last'|'before_last'|'bare'):string[]{
  const start=monday(reported),current=shift(start,index)

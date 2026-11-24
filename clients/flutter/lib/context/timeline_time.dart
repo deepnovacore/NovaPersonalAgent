@@ -24,7 +24,8 @@ final _cnWeekPattern = RegExp('($_weekPrefix)?(?:周|星期|礼拜)([一二三�
 final _cnWeekRangePattern = RegExp(
   '($_weekPrefix)?(?:周|星期|礼拜)([一二三四五六日天])\\s*(?:至|到|~|～|－|–|—|-)\\s*'
   '((?:$_weekPrefix)?(?:周|星期|礼拜))?([一二三四五六日天])'
-  '(?![楼层号室点时分栋区座线门口十百千万个])',
+  // The same list as the runtime's WEEK_RANGE: 周一到三次重试 names one day.
+  '(?![楼层号点个次月年日天位名届期十百千万栋座室间组班批轮周时分区线门口人步处版\\d])',
 );
 // Mon–Fri / Monday to Friday: a span of days in English.
 final _enWeekRangePattern = RegExp(

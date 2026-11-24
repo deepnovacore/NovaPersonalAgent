@@ -516,7 +516,7 @@ Map<String, dynamic> normalizeTimelineBrief(
 }
 
 final _completion = RegExp(
-  r'已?完成|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b',
+  r'已?完成(?![率度])|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b',
   caseSensitive: false,
   unicode: true,
 );
@@ -528,6 +528,9 @@ final _notDoneEn = RegExp(
   r"\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b",
   caseSensitive: false,
 );
+// Plans and conditions hold for the whole clause, however far before the
+// completion word they stand (如果下周五前全部完成).
+final _plannedCn = RegExp('如果|若|假如|一旦|计划|准备|打算|预计|争取|希望|能否|是否|即将');
 final _clauseEnd = RegExp(r'[，。,;；!！\n]|\.(?:\s|$)');
 final _asks = RegExp(r'[?？]|吗\s*$');
 final _latin = RegExp('[a-zA-Z]');
@@ -543,7 +546,11 @@ bool affirmsCompletion(String quote) => quote.split(_clauseEnd).any((clause) {
     final head = _latin.hasMatch(match[0]!) || before.length < 6
         ? before
         : before.substring(before.length - 6);
-    if (!_notDoneCn.hasMatch(head) && !_notDoneEn.hasMatch(head)) return true;
+    if (!_notDoneCn.hasMatch(head) &&
+        !_notDoneEn.hasMatch(head) &&
+        !_plannedCn.hasMatch(before)) {
+      return true;
+    }
   }
   return false;
 });

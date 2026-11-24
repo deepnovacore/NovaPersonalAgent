@@ -2,8 +2,9 @@ import type {TestContext} from 'node:test'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath,readFile,writeFile} from 'node:fs/promises'
+import {readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join,resolve as resolvePath} from 'node:path'
 import {createHash} from 'node:crypto'
 import {affirmsCompletion,TimelineBrief,type TimelineInput} from '../src/personal-agent/timeline-brief.js'
 const input:TimelineInput={id:'message',version:'v1',kind:'im',text:'Synthetic node is still down',observed_at:'2026-10-17T01:00:00Z',relation:'participant'}
@@ -590,6 +591,20 @@ test('scheduled synthesis ignores permission drift and waits hours for a trickle
   assert.equal(brief.snapshot().status==='working',false)
  })
 })
+test('batches left over by the call budget resume after the batch spacing, not after hours',async(t)=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-pending-'));let calls=0
+ const pending={input_count:4,selected_inputs:4,screened_topics:2,composition_batches:2,pending_batches:1,failed_batches:[],stages:[],host_received:0,published:0,host_dropped:{}}
+ // The second run covers only the original message: three new ones wait in a batch the budget did not reach.
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve(++calls===2?{...reply,diagnostics:pending,completed_input_ids:[input.id]}:reply),()=>undefined)
+ try{
+  await brief.open();brief.update([input],'2026-10-17','UTC');await brief.refresh()
+  brief.update([input,...['a','b','c'].map(id=>({...input,id}))],'2026-10-17','UTC');await brief.refresh();assert.equal(calls,2)
+  assert.equal(brief.snapshot().diagnostics?.pending_batches,1)
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});brief.startGeneration()
+  t.mock.timers.tick(5*60_000);assert.equal(calls,2,'not before the batch spacing')
+  t.mock.timers.tick(6*60_000);assert.equal(calls,3,'three uncovered messages would otherwise wait four hours')
+ }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
+})
 test('a batch of new messages triggers synthesis once the minimum spacing has passed',async(t)=>{
  await batchFixture(t,(brief,more)=>{
   t.mock.timers.tick(60_000);brief.update([input,...more(25)],'2026-10-17','UTC')
@@ -637,8 +652,10 @@ test('companion fields: a malformed question is dropped alone, a closing needs h
 })
 
 test('only an affirmative statement supports completion: negations, plans, conditions and questions do not',()=>{
- for(const quote of ['发布已完成','验收已经结束了','会议已结束','The migration is done','Release shipped on Friday','主要功能已完成'])assert.equal(affirmsCompletion(quote),true,quote)
- for(const quote of ['验收尚未完成，周五再试','还没完成','计划周五完成','如果明天上线就通知大家','预计下周交付','完成了吗','not yet resolved','The issue is not resolved','will be done tomorrow','We plan to ship next week','if it is released today','Is it finished?','The review is incomplete.','We plan to have the final review completed Friday.'])assert.equal(affirmsCompletion(quote),false,quote)
+ const sentences=JSON.parse(readFileSync(resolvePath(import.meta.dirname,import.meta.dirname.includes('/dist/')?'../../..':'../..','tests/fixtures/personal-agent/v1/contract/completion.json'),'utf8')) as {affirms:string[];does_not_affirm:string[]}
+ assert.ok(sentences.affirms.length>=6&&sentences.does_not_affirm.length>=18)
+ for(const quote of sentences.affirms)assert.equal(affirmsCompletion(quote),true,quote)
+ for(const quote of sentences.does_not_affirm)assert.equal(affirmsCompletion(quote),false,quote)
 })
 
 test('a closing claiming completion needs a cited quote that says so; a passed deadline only supports saying the date passed',async()=>{

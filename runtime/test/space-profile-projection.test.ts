@@ -112,13 +112,14 @@ test('an out-of-contract opening is left out of the snapshot',()=>{
 })
 test('profile presentation adds keywords, structured interests, stable ids and only known added_at times',()=>{
  const refs=[{entry_id:'private-source',version:1}]
- const draft={about:{text:'About',refs},work:[{title:'Report',text:'Drafting',refs,added_at:'2026-03-02T08:00:00Z'}],interests:[{text:'Planning：weekly plans',label:'Planning',detail:'weekly plans',refs,added_at:'not a time'},{text:'Legacy one-liner',refs}],keywords:[{text:'Reports',refs,added_at:'2026-03-09T12:00:00+08:00'},{text:'B2B',refs,id:'k_stored'},{text:'x',refs}]}
+ const draft={about:{text:'About',refs},work:[{title:'Report',text:'Drafting',refs,added_at:'2026-03-02T08:00:00Z'}],interests:[{text:'Planning：weekly plans',label:'Planning',detail:'weekly plans',refs,added_at:'not a time'},{text:'Legacy one-liner',refs}],keywords:[{text:'Reports',refs,id:'   ',added_at:'2026-03-09T12:00:00+08:00'},{text:'B2B',refs,id:' k_stored '},{text:'x',refs}]}
  const first=project({about:'',version:0},{draft}).profile_presentation!,second=project({about:'',version:0},{draft}).profile_presentation!
  assert.deepEqual(first,second,'ids are deterministic')
  assert.deepEqual(first.work[0],{id:profileEntryIds('w',['Report'])[0]!,title:'Report',text:'Drafting',added_at:'2026-03-02T08:00:00Z'})
  assert.deepEqual(first.interest_items,[{id:profileEntryIds('i',['Planning','Legacy one-liner'])[0]!,label:'Planning',detail:'weekly plans'},{id:profileEntryIds('i',['Planning','Legacy one-liner'])[1]!,label:'Legacy one-liner',detail:''}])
  assert.deepEqual(first.interests,['Planning：weekly plans','Legacy one-liner'],'the stored one-line text is kept as is')
  assert.deepEqual(first.keywords.map(item=>[item.id,item.text,item.added_at]),[[profileEntryIds('k',['Reports','B2B'])[0]!,'Reports','2026-03-09T12:00:00+08:00'],['k_stored','B2B',undefined]])
+ // A whitespace-only stored id falls back to the derived one; a padded one is trimmed.
  assert.equal('added_at' in first.keywords[1]!,false,'an unknown time is omitted, never replaced with now')
  const result=profileContract.safeParse(contractView(first));assert.ok(result.success,result.error?.message)
  assert.equal(JSON.stringify(first).includes('private-'),false)

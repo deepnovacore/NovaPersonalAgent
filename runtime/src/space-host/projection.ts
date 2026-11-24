@@ -24,7 +24,8 @@ function cardObservedAt(row:Record<string,unknown>,time:Record<string,unknown>,b
  const dateOnly=(value:unknown)=>typeof value==='string'&&calendarDate.safeParse(value).success?value+'T00:00:00Z':undefined
  return offsetTime(row.observed_at)??latestSourceObservedAt(row.sources)??offsetTime(brief.updated_at)??offsetTime(brief.checkpoint?.last_success_at)??dateOnly(time.as_of)??dateOnly(time.anchor_date)
 }
-const storedId=(item:unknown)=>{const id=item&&typeof item==='object'?(item as Record<string,unknown>).id:undefined;return typeof id==='string'&&id.length>0&&id.length<=128?id:undefined}
+/** A stored id as the display contract accepts it: trimmed, never blank, at most 128 characters. */
+const storedId=(item:unknown)=>{const raw=item&&typeof item==='object'?(item as Record<string,unknown>).id:undefined,id=typeof raw==='string'?raw.trim():'';return id&&id.length<=128?id:undefined}
 /** Optional companion fields pass through only when they already satisfy the display contract. */
 function companion(row:Record<string,unknown>):{question?:TimelineCardContract['question'];closing?:string}{
  const question=timelineQuestionSchema.safeParse(row.question),closing=timelineClosingSchema.safeParse(row.closing)

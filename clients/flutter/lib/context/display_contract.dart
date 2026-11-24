@@ -193,6 +193,29 @@ Map<String, dynamic> parseProfileContract(Object? value) {
 }
 
 final _legacySeparator = RegExp(r'[：:]');
+final _legacyClauseEnd = RegExp('[，,；;。]');
+
+/// A legacy one-line interest as label and detail, the same way as the
+/// runtime's `legacyInterestParts`: "label：detail" when the label fits;
+/// otherwise a short line is the label alone, and a long one keeps its first
+/// clause as the label and the whole line as the detail.
+({String label, String detail}) legacyInterestParts(String text) {
+  String cut(String value, int max) =>
+      (value.length > max ? value.substring(0, max) : value).trim();
+  final colon = text.indexOf(_legacySeparator);
+  if (colon > 0) {
+    final label = text.substring(0, colon).trim();
+    if (label.isNotEmpty && label.length <= 24) {
+      return (label: label, detail: cut(text.substring(colon + 1).trim(), 120));
+    }
+  }
+  if (text.length <= 24) return (label: text, detail: '');
+  final clause = text.split(_legacyClauseEnd).first.trim();
+  return (
+    label: clause.isNotEmpty && clause.length <= 24 ? clause : cut(text, 24),
+    detail: cut(text, 120),
+  );
+}
 
 /// Older hosts sent interests as strings ("label：detail"); structured maps
 /// from earlier builds of this field still parse strictly.
@@ -208,17 +231,9 @@ List<Map<String, dynamic>> _legacyInterests(
       continue;
     }
     if (item is! String) _fail('interests');
-    final text = item.trim();
+    final text = item.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (text.isEmpty) continue;
-    final split = _legacySeparator.firstMatch(text);
-    var label = split == null ? text : text.substring(0, split.start).trim();
-    var detail = split == null ? '' : text.substring(split.end).trim();
-    if (label.isEmpty || label.length > 24) {
-      detail = text;
-      label = text.substring(0, text.length < 24 ? text.length : 24).trim();
-    }
-    if (detail.length > 120) detail = detail.substring(0, 120);
-    strings.add((label: label, detail: detail));
+    strings.add(legacyInterestParts(text));
     result.add(null);
   }
   final ids = profileEntryIds('i', [for (final s in strings) s.label]);

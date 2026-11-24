@@ -66,7 +66,7 @@ export interface GroundedTimelineCard<C extends TimelineReplyCard> {card:C;time:
 export type TimelineGroundingFailure='reference_limit'|'unknown_reference'|'invalid_time_or_background'
 export const timelineCardRefs=(card:Pick<TimelineReplyCard,'refs'|'facts'|'temporal'>)=>[...new Set([...card.refs,...card.facts.map(fact=>fact.ref),...card.temporal.dates.map(date=>date.ref)])]
 /** A closing line is a claim that the matter is over, so it stays only when host-verified time shows it ended or its date passed. */
-const COMPLETION=/已?完成|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b/iu
+const COMPLETION=/已?完成(?![率度])|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b/iu
 const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|due date)[^，。,.]{0,8}(?:已过|过了|已经过|已到)|已过期|逾期|过期|(?:deadline|due date)\s+(?:has\s+)?passed|overdue/iu
 /**
  * A closing line says a matter is over. Completion wording needs a cited quote that itself says so; a deadline or appointment
@@ -74,6 +74,8 @@ const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|d
  */
 /** Words that turn a completion word into a negation, plan, expectation or condition when they precede it in the same clause. */
 const NOT_DONE_CN=/未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快/u
+/** Plans and conditions hold for the whole clause, however far before the completion word they stand (如果下周五前全部完成). */
+const PLANNED_CN=/如果|若|假如|一旦|计划|准备|打算|预计|争取|希望|能否|是否|即将/u
 const NOT_DONE_EN=/\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b/iu
 /**
  * Whether a quote affirms that something finished: a completion word counts only in a clause that is not a question and where
@@ -85,7 +87,7 @@ export function affirmsCompletion(quote:string):boolean{
   for(const match of clause.matchAll(new RegExp(COMPLETION.source,'giu'))){
    const before=clause.slice(0,match.index)
    const head=/[a-z]/iu.test(match[0])?before:before.slice(-6)
-   if(!NOT_DONE_CN.test(head)&&!NOT_DONE_EN.test(head))return true
+   if(!NOT_DONE_CN.test(head)&&!NOT_DONE_EN.test(head)&&!PLANNED_CN.test(before))return true
   }
   return false
  })
@@ -324,6 +326,8 @@ export class TimelineBrief {
   const dayChanged=!!state.local_date&&state.local_date!==this.#date
   const wait=(spacing:number)=>Math.max(1000,state.last_attempt+spacing-now)
   if(added>=TIMELINE_BATCH_INPUTS)return wait(TIMELINE_BATCH_SPACING_MS)
+  // The call budget ended the last run early: its remaining batches continue at the batch spacing, however few messages they hold.
+  if(added>0&&state.diagnostics?.pending_batches&&!state.diagnostics.failed_batches.length)return wait(TIMELINE_BATCH_SPACING_MS)
   // The inputs are exactly what was synthesized, yet the key moved: a new day, time zone or recipe.
   const sameInputs=live.every(input=>covered.get(input.id)===input.version)
   if(dayChanged||editedStatic||sameInputs)return wait(TIMELINE_DAY_SPACING_MS)

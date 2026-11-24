@@ -262,35 +262,26 @@ void main() {
     }
   });
 
-  // The same sentences as the runtime's affirmsCompletion test.
+  // The sentences the runtime's affirmsCompletion test reads too.
   test('a closing needs a quote that says the matter ended', () {
-    for (final quote in [
-      '发布已完成',
-      '验收已经结束了',
-      '会议已结束',
-      'The migration is done',
-      'Release shipped on Friday',
-      '主要功能已完成',
-    ]) {
-      expect(affirmsCompletion(quote), isTrue, reason: quote);
+    final sentences = _read(File('${_root.path}/completion.json')) as Map;
+    expect(sentences['affirms'], hasLength(greaterThanOrEqualTo(6)));
+    expect(sentences['does_not_affirm'], hasLength(greaterThanOrEqualTo(18)));
+    for (final quote in sentences['affirms'] as List) {
+      expect(affirmsCompletion(quote as String), isTrue, reason: quote);
     }
-    for (final quote in [
-      '验收尚未完成，周五再试',
-      '还没完成',
-      '计划周五完成',
-      '如果明天上线就通知大家',
-      '预计下周交付',
-      '完成了吗',
-      'not yet resolved',
-      'The issue is not resolved',
-      'will be done tomorrow',
-      'We plan to ship next week',
-      'if it is released today',
-      'Is it finished?',
-      'The review is incomplete.',
-      'We plan to have the final review completed Friday.',
-    ]) {
-      expect(affirmsCompletion(quote), isFalse, reason: quote);
+    for (final quote in sentences['does_not_affirm'] as List) {
+      expect(affirmsCompletion(quote as String), isFalse, reason: quote);
     }
+  });
+
+  test('a long legacy interest keeps its first clause as the label', () {
+    final long = legacyInterestParts('一个相当长的关注点描述，后面还有更多细节说明它为什么重要以及持续了多久');
+    expect(long.label, '一个相当长的关注点描述');
+    expect(long.detail, startsWith('一个相当长'));
+    expect(legacyInterestParts('Planning：weekly plans'), (
+      label: 'Planning',
+      detail: 'weekly plans',
+    ));
   });
 }
