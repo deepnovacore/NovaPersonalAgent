@@ -206,6 +206,35 @@ void main() {
     expect(find.byKey(_ttsProviderKey), findsNothing);
   });
 
+  testWidgets('switching away and back keeps a custom Volcengine setup', (
+    tester,
+  ) async {
+    const custom = 'wss://volc.example/tts';
+    await _openSettings(
+      tester,
+      initial: const VoiceConfiguration().copyWith(
+        pipeline: VoicePipeline.cascaded,
+        ttsProvider: SpeechProvider.volcengine,
+        tts: const VoiceServiceConfiguration(
+          endpoint: custom,
+          voice: 'my_voice',
+          resourceId: 'my-resource',
+        ),
+      ),
+    );
+    await _selectDropdown(tester, _ttsProviderKey, 'Gemini');
+    await _selectDropdown(tester, _ttsProviderKey, '火山语音');
+    final advanced = find.byKey(const ValueKey('TTS.advanced'));
+    await tester.ensureVisible(advanced);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
+    final endpoint = tester.widget<TextField>(
+      find.byKey(const ValueKey('TTS.endpoint')),
+    );
+    expect(endpoint.controller!.text, custom);
+    expect(find.text('my_voice'), findsOneWidget);
+  });
+
   testWidgets('Qwen catalog drives per-model default voices', (tester) async {
     await _openSettings(tester);
     await _openDropdown(tester, _modelKey);

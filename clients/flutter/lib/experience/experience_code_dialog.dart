@@ -128,10 +128,7 @@ Future<bool> showExperienceCodeDialog(
                           if (pending || saving)
                             const LinearProgressIndicator(),
                           if (error != null)
-                            Text(
-                              error!,
-                              style: const TextStyle(color: Nova.red),
-                            ),
+                            Text(error!, style: TextStyle(color: Nova.red)),
                         ],
                       ),
                       actions: [

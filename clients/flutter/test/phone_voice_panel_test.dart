@@ -111,7 +111,7 @@ Widget panelHost(
   home: RepaintBoundary(
     key: const ValueKey('call-preview'),
     child: Scaffold(
-      backgroundColor: Nova.ink,
+      backgroundColor: Nova.page,
       body: MediaQuery(
         data: MediaQueryData(
           size: size,
@@ -178,12 +178,12 @@ void main() {
       );
       expect(avatar.customPath, custom.path);
       for (final entry in {
-        'connecting': const Color(0xffb8a7ff),
-        'thinking': const Color(0xffb8a7ff),
-        'listening': const Color(0xff86e5ff),
-        'speaking': const Color(0xffffb46b),
-        'error': const Color(0xffff7b83),
-        'muted': const Color(0xffcdd0da),
+        'connecting': Nova.voice,
+        'thinking': Nova.voice,
+        'listening': Nova.voice,
+        'speaking': Nova.accent,
+        'error': Nova.red,
+        'muted': Nova.tertiary,
       }.entries) {
         session.phase = entry.key;
         session.notifyListeners();

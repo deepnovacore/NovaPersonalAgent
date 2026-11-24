@@ -56,10 +56,9 @@ void main() {
       await tester.tap(find.text('Feeds'));
       expect(opened, 1);
       expect(find.text('Briefs and recommendations'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text('Latest thought')).dy,
-        lessThan(tester.getTopLeft(find.text('Older thought')).dy),
-      );
+      // Each collection previews only its newest entry beside the count.
+      expect(find.text('Older thought'), findsNothing);
+      expect(find.text('2'), findsOneWidget);
     },
   );
   testWidgets('cleared profile stays cleared and compact large text fits', (

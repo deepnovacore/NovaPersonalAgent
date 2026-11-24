@@ -50,6 +50,7 @@ import '../agent_core/model_settings.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_audio/channel_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
@@ -75,8 +76,6 @@ import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
-
-const ink = Nova.ink, mint = Nova.mint;
 
 /// The real reason a saved profile/timeline cannot be shown right now.
 ///
@@ -149,9 +148,16 @@ class NovaApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: novaTheme(),
-    builder: (context, child) => SharedIdeasScope(
-      notifier: _sharedIdeas,
-      child: DecoratedBox(decoration: novaBackground, child: child),
+    darkTheme: novaTheme(Brightness.dark),
+    builder: (context, child) => NovaBrightness(
+      child: SharedIdeasScope(
+        notifier: _sharedIdeas,
+        // A Builder so the background re-reads the palette when it flips.
+        child: Builder(
+          builder: (_) =>
+              DecoratedBox(decoration: novaBackground, child: child),
+        ),
+      ),
     ),
     home:
         (audio != null ||
@@ -881,7 +887,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               )
             : '${_t('关联待办：', 'Linked to-do: ')}${todo['title']} · ${todo['status']}'
                   '${todo['version'] != source['version'] ? _t(' · 待办已更新，请核对已有草稿', ' · Updated; review your draft') : ''}',
-        style: const TextStyle(fontSize: 12, color: Nova.secondary),
+        style: TextStyle(fontSize: 12, color: Nova.secondary),
       ),
     );
   }
@@ -923,6 +929,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final connector = feishu;
     final hint = _profileHint();
     return MyOverview(
+      avatar: PetAvatar(
+        store: petAvatarStore,
+        size: 44,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      onExperienceCode: _canUseExperience
+          ? () => unawaited(_openExperienceCode())
+          : null,
+      onPetAvatar: () => unawaited(
+        showPetAvatarSettings(context, petAvatarStore, language: language),
+      ),
+      onSettings: widget.space == null ? _settings : null,
       life: lifeHost.store?.snapshot?.object('life') ?? {},
       draft:
           (lifeHost.store?.snapshot?.object('profile_preparation')['draft']
@@ -1295,45 +1313,42 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       builder: (context) => ListView(
         padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
         children: [
-          _settingGroup(
-            context,
-            _t('对话', 'Conversation'),
-            [
-              if (_canUseExperience)
+          if (_canUseExperience)
+            _settingGroup(
+              context,
+              _t('体验与额度', 'Trial access'),
+              [
                 (
                   'experience_code',
                   _t('体验码', 'Experience code'),
-                  CupertinoIcons.ticket,
+                  LucideIcons.ticket,
                 ),
-              if (_canUseExperience)
-                (
-                  'chat_model',
-                  _t('对话模型', 'Conversation model'),
-                  CupertinoIcons.sparkles,
-                ),
-              (
-                'credentials',
-                _t('配置密钥', 'Configure keys'),
-                CupertinoIcons.lock,
-              ),
-              ...conversationSettingsRows(language),
-            ],
-            subtitles: {
-              if (_canUseExperience)
+              ],
+              subtitles: {
                 'experience_code': _t(
-                  '同一台设备上的 Space 共用',
-                  'Shared by Spaces on this device',
+                  '没有自己的模型密钥时使用；兑换后本机所有 Space 共用',
+                  'Use it until you add your own model key; shared by every Space on this device',
                 ),
-            },
-          ),
+              },
+            ),
+          _settingGroup(context, _t('对话', 'Conversation'), [
+            if (_canUseExperience)
+              (
+                'chat_model',
+                _t('对话模型', 'Conversation model'),
+                LucideIcons.botMessageSquare,
+              ),
+            ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+            ...conversationSettingsRows(language),
+          ]),
           _settingGroup(context, _t('更多', 'More'), [
-            ('connectors', _t('连接器', 'Connectors'), CupertinoIcons.link),
+            ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
             (
               'message_display',
               _t('消息显示', 'Message display'),
-              CupertinoIcons.text_bubble,
+              LucideIcons.messageSquareText,
             ),
-            ('language', _t('语言', 'Language'), CupertinoIcons.globe),
+            ('language', _t('语言', 'Language'), LucideIcons.globe),
             ...phoneControlSettingsRows(
               language,
               available: phoneChannel != null,
@@ -1341,14 +1356,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             (
               'local_schedules',
               _t('手机定时任务', 'Phone schedules'),
-              CupertinoIcons.calendar,
+              LucideIcons.calendar,
             ),
-            ('tasks', _t('执行记录', 'Activity'), CupertinoIcons.clock),
-            (
-              'sync',
-              _t('本机事项', 'Local data'),
-              CupertinoIcons.arrow_2_circlepath,
-            ),
+            ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
+            ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
           ]),
         ],
       ),
@@ -1494,18 +1505,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                       (
                         'chat_model',
                         _t('对话模型', 'Conversation model'),
-                        CupertinoIcons.chat_bubble,
+                        LucideIcons.messageCircle,
                       ),
                       (
                         'support_model',
                         _t('信息整理', 'Information processing'),
-                        CupertinoIcons.sparkles,
+                        LucideIcons.sparkles,
                       ),
-                      (
-                        'voice',
-                        _t('语音服务', 'Voice services'),
-                        CupertinoIcons.mic,
-                      ),
+                      ('voice', _t('语音服务', 'Voice services'), LucideIcons.mic),
                     ],
                     subtitles: {
                       'support_model': support == null
@@ -1581,7 +1588,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _messageDisplaySettings() async {
     final selected = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: Nova.sheet,
       useSafeArea: true,
       isScrollControlled: true,
       builder: (context) => SingleChildScrollView(
@@ -1593,12 +1599,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               context,
               _t('消息显示', 'Message display'),
               [
-                (
-                  'full',
-                  _t('完整过程', 'Full process'),
-                  CupertinoIcons.list_bullet,
-                ),
-                ('concise', _t('简洁', 'Concise'), CupertinoIcons.text_bubble),
+                ('full', _t('完整过程', 'Full process'), LucideIcons.listChecks),
+                ('concise', _t('简洁', 'Concise'), LucideIcons.messageSquareText),
               ],
               subtitles: {
                 'full': _t(
@@ -1639,7 +1641,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _languageSettings() async {
     final selected = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: Nova.sheet,
       builder: (context) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1653,11 +1654,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     surface: Nova.sheetCell,
                     title: entry.$2,
                     trailing: language == entry.$1
-                        ? const Icon(
-                            CupertinoIcons.checkmark,
-                            size: 18,
-                            color: Nova.mint,
-                          )
+                        ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
                         : null,
                     onTap: () => Navigator.pop(context, entry.$1),
                   ),
@@ -1878,7 +1875,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           tooltip: blocked
               ? _t('任务进行中，结束后再清空', 'A task is running. Clear after it ends.')
               : _t('清空对话', 'Clear conversation'),
-          icon: const Icon(CupertinoIcons.trash, size: 21),
+          icon: const Icon(LucideIcons.trash2, size: 21),
           onPressed: blocked || empty ? null : () => unawaited(_clearMain()),
         );
       },
@@ -1937,7 +1934,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     automaticallyImplyLeading: false,
     leading: IconButton(
       tooltip: _t('所有任务', 'All tasks'),
-      icon: const Icon(CupertinoIcons.chevron_left, size: 23),
+      icon: const Icon(LucideIcons.chevronLeft, size: 23),
       onPressed: () {
         FocusManager.instance.primaryFocus?.unfocus();
         setState(() {
@@ -1975,7 +1972,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             if (back)
               IconButton(
                 tooltip: _t('所有任务', 'All tasks'),
-                icon: const Icon(CupertinoIcons.chevron_left, size: 23),
+                icon: const Icon(LucideIcons.chevronLeft, size: 23),
                 onPressed: () {
                   FocusManager.instance.primaryFocus?.unfocus();
                   setState(() => _taskOpen = false);
@@ -1991,7 +1988,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Widget _settingsButton() => IconButton(
     key: const ValueKey('global.settings'),
     tooltip: _t('设置', 'Settings'),
-    icon: const Icon(CupertinoIcons.gear_alt, size: 23),
+    icon: const Icon(LucideIcons.settings2, size: 23),
     onPressed: _settings,
   );
   PreferredSizeWidget _pageBar() => AppBar(
@@ -2055,7 +2052,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             child: TickerMode(
               enabled: !fullCall,
               child: Scaffold(
-                backgroundColor: Nova.ink,
+                backgroundColor: Nova.page,
                 appBar: appBar,
                 bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
                     ? null
@@ -2067,26 +2064,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         },
                         items: [
                           (
-                            CupertinoIcons.chat_bubble,
-                            CupertinoIcons.chat_bubble_fill,
+                            LucideIcons.messageCircle,
+                            LucideIcons.messageCircle,
                             'Nova',
                             0,
                           ),
                           (
-                            CupertinoIcons.square_stack,
-                            CupertinoIcons.square_stack_fill,
+                            LucideIcons.layers,
+                            LucideIcons.layers,
                             _t('任务', 'Tasks'),
                             0,
                           ),
                           (
-                            CupertinoIcons.clock,
-                            CupertinoIcons.clock_fill,
+                            LucideIcons.clock,
+                            LucideIcons.clock,
                             _t('时间线', 'Timeline'),
                             0,
                           ),
                           (
-                            CupertinoIcons.person,
-                            CupertinoIcons.person_fill,
+                            LucideIcons.userRound,
+                            LucideIcons.userRound,
                             _t('我的', 'Me'),
                             0,
                           ),
@@ -2321,7 +2318,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 }
 
-/// iOS tab bar: hairline top border, filled mint icon when selected.
+/// iOS tab bar: hairline top border, filled accent icon when selected.
 class BottomAppBarTabs extends StatelessWidget {
   const BottomAppBarTabs({
     super.key,
@@ -2336,8 +2333,8 @@ class BottomAppBarTabs extends StatelessWidget {
   // iOS tab bar labels keep a fixed size; Dynamic Type applies to content.
   Widget build(BuildContext context) => MediaQuery.withNoTextScaling(
     child: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: Nova.ink,
+      decoration: BoxDecoration(
+        color: Nova.page,
         border: Border(top: BorderSide(color: Nova.separator, width: .5)),
       ),
       child: SafeArea(
@@ -2364,7 +2361,7 @@ class BottomAppBarTabs extends StatelessWidget {
                             child: Icon(
                               i == index ? item.$2 : item.$1,
                               size: 25,
-                              color: i == index ? Nova.mint : Nova.tertiary,
+                              color: i == index ? Nova.accent : Nova.tertiary,
                             ),
                           ),
                           const SizedBox(height: 3),
@@ -2373,7 +2370,7 @@ class BottomAppBarTabs extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w500,
-                              color: i == index ? Nova.mint : Nova.tertiary,
+                              color: i == index ? Nova.accent : Nova.tertiary,
                             ),
                           ),
                         ],

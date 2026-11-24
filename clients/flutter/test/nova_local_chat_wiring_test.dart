@@ -51,7 +51,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    expect(find.text('Profile'), findsOneWidget);
+    expect(find.text('What Nova knows about you'), findsOneWidget);
     await tester.tap(find.text('Nova').last);
     await tester.pumpAndSettle();
     expect(

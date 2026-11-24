@@ -3,9 +3,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -107,7 +107,11 @@ class PetAvatarStore extends ChangeNotifier {
     writePreference,
   );
 
-  PetAvatarStore._(this._supportDirectory, this._pickImage, this._writePreference);
+  PetAvatarStore._(
+    this._supportDirectory,
+    this._pickImage,
+    this._writePreference,
+  );
 
   final Future<Directory> Function() _supportDirectory;
   final Future<Uint8List?> Function()? _pickImage;
@@ -386,7 +390,7 @@ class PetAvatar extends StatelessWidget {
       color: Nova.cell,
       child: Center(
         child: Icon(
-          CupertinoIcons.person_fill,
+          LucideIcons.userRound,
           size: size * .55,
           color: Nova.tertiary,
         ),
@@ -458,7 +462,6 @@ Future<void> showPetAvatarSettings(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  backgroundColor: Nova.sheet,
   builder: (context) =>
       _PetAvatarSettingsSheet(store: store, language: language),
 );
@@ -516,7 +519,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(
                   t('仅保存在本机', 'Saved on this device only'),
-                  style: const TextStyle(fontSize: 12, color: Nova.secondary),
+                  style: TextStyle(fontSize: 12, color: Nova.secondary),
                 ),
                 if (error != null)
                   Padding(
@@ -524,7 +527,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                     child: Text(
                       _errorText(error, t),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 13, color: Nova.red),
+                      style: TextStyle(fontSize: 13, color: Nova.red),
                     ),
                   ),
                 const SizedBox(height: 20),
@@ -532,7 +535,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                   width: double.infinity,
                   child: FilledButton.icon(
                     onPressed: store.busy ? null : store.pickCustomImage,
-                    icon: const Icon(CupertinoIcons.photo, size: 18),
+                    icon: const Icon(LucideIcons.image, size: 18),
                     label: Text(t('从相册选择', 'Choose image')),
                   ),
                 ),
@@ -543,10 +546,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                     onPressed: store.busy || !store.hasCustom
                         ? null
                         : store.resetToDefault,
-                    icon: const Icon(
-                      CupertinoIcons.arrow_counterclockwise,
-                      size: 18,
-                    ),
+                    icon: const Icon(LucideIcons.rotateCcw, size: 18),
                     label: Text(t('恢复默认', 'Restore default')),
                   ),
                 ),

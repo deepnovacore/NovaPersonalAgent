@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/model_presets.dart';
 import '../agent_core/model_settings.dart';
@@ -141,7 +142,7 @@ Future<String?> _showSpeechCredentials(
                     contentPadding: EdgeInsets.zero,
                     title: Text(entry.label),
                     subtitle: Text(t('已配置 · 点此修改', 'Configured · Tap to edit')),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: const Icon(LucideIcons.chevronRight),
                     onTap: () async {
                       try {
                         final id = await _editCredential(
@@ -167,7 +168,7 @@ Future<String?> _showSpeechCredentials(
                     },
                   ),
                 TextButton.icon(
-                  icon: const Icon(Icons.add),
+                  icon: const Icon(LucideIcons.plus),
                   label: Text(t('添加服务', 'Add provider')),
                   onPressed: () async {
                     try {

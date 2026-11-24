@@ -19,6 +19,7 @@ import '../voice/voice_settings_sheet.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../ui/app.dart' show BottomAppBarTabs;
 import '../ui/components.dart';
@@ -327,27 +328,27 @@ class _SpaceChooserState extends State<_SpaceChooser>
   (IconData, Color, String) connection(SpaceRecord space) =>
       switch (statuses[space.id] ?? SpaceConnectionStatus.checking) {
         SpaceConnectionStatus.online => (
-          CupertinoIcons.checkmark_circle_fill,
-          Nova.mint,
+          LucideIcons.circleCheck,
+          Nova.accent,
           t('电脑在线', 'Computer online'),
         ),
         SpaceConnectionStatus.offline => (
-          CupertinoIcons.desktopcomputer,
+          LucideIcons.monitor,
           Nova.secondary,
           t('电脑离线', 'Computer offline'),
         ),
         SpaceConnectionStatus.unreachable => (
-          CupertinoIcons.wifi_exclamationmark,
+          LucideIcons.wifiOff,
           Nova.amber,
           t('暂时无法连接', 'Could not connect'),
         ),
         SpaceConnectionStatus.awaitingApproval => (
-          CupertinoIcons.lock,
+          LucideIcons.lock,
           Nova.amber,
           t('等待电脑批准', 'Waiting for computer approval'),
         ),
         SpaceConnectionStatus.checking => (
-          CupertinoIcons.desktopcomputer,
+          LucideIcons.monitor,
           Nova.secondary,
           t('正在检查连接', 'Checking connection'),
         ),
@@ -377,8 +378,8 @@ class _SpaceChooserState extends State<_SpaceChooser>
                     selected: keep.id == binding.id,
                     trailing: Icon(
                       keep.id == binding.id
-                          ? CupertinoIcons.checkmark_circle_fill
-                          : CupertinoIcons.circle,
+                          ? LucideIcons.circleCheck
+                          : LucideIcons.circle,
                     ),
                     title: Text(binding.name),
                     subtitle: Text(
@@ -499,17 +500,13 @@ class _SpaceChooserState extends State<_SpaceChooser>
               '每个 Space 独立保存数据和模型配置。可以在本机运行，也可以连接电脑。',
               'Each Space keeps its own data and model settings. Run it on this device or connect to a computer.',
             ),
-            style: const TextStyle(
-              color: Nova.secondary,
-              fontSize: 14,
-              height: 1.4,
-            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.4),
           ),
         ),
         if (widget.experienceUnavailable)
           ListTile(
             enabled: false,
-            leading: Icon(Icons.auto_awesome_outlined),
+            leading: Icon(LucideIcons.sparkles),
             title: Text(t('体验 Space 暂不可用', 'Experience Spaces unavailable')),
             subtitle: Text(
               t(
@@ -520,7 +517,7 @@ class _SpaceChooserState extends State<_SpaceChooser>
           )
         else if (ExperiencePersona.choices.isNotEmpty)
           ListTile(
-            leading: const Icon(Icons.auto_awesome_outlined),
+            leading: const Icon(LucideIcons.sparkles),
             title: Text(t('体验 Space', 'Experience Spaces')),
             subtitle: Text(t('选择示例人物', 'Choose a sample persona')),
             onTap: () => Navigator.of(context).push(
@@ -550,14 +547,14 @@ class _SpaceChooserState extends State<_SpaceChooser>
                   leading: NovaIconTile(
                     space.mode == SpaceMode.client
                         ? connection(space).$1
-                        : CupertinoIcons.device_phone_portrait,
+                        : LucideIcons.smartphone,
                     color: space.mode == SpaceMode.client
                         ? connection(space).$2
-                        : Nova.mint,
+                        : Nova.accent,
                   ),
                   trailing: PopupMenuButton<_SpaceAction>(
                     tooltip: t('管理 Space', 'Manage Space'),
-                    icon: const Icon(CupertinoIcons.ellipsis_circle),
+                    icon: const Icon(LucideIcons.ellipsis),
                     onSelected: (action) => switch (action) {
                       _SpaceAction.cleanBindings => manageBindings(
                         context,
@@ -593,7 +590,7 @@ class _SpaceChooserState extends State<_SpaceChooser>
               );
               await refresh();
             },
-            icon: const Icon(CupertinoIcons.add, size: 20),
+            icon: const Icon(LucideIcons.plus, size: 20),
             label: Text(t('新建 Space', 'New Space')),
           ),
         ),
@@ -826,7 +823,7 @@ class _CreateSpaceState extends State<_CreateSpace> {
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () => setState(() => scanning = !scanning),
-            icon: const Icon(Icons.qr_code_scanner),
+            icon: const Icon(LucideIcons.scanQrCode),
             label: Text(t('扫描 Host 邀请码', 'Scan host pairing code')),
           ),
           if (scanning)
@@ -970,7 +967,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   Widget _switchSpaceButton() => IconButton(
     tooltip: t('切换 Space', 'Switch Space'),
     onPressed: widget.onSwitchSpace,
-    icon: const Icon(CupertinoIcons.arrow_swap, size: 23),
+    icon: const Icon(LucideIcons.arrowLeftRight, size: 23),
   );
   @override
   void initState() {
@@ -1175,7 +1172,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                       children: [
                         Text(
                           '${t('需要你的确认', 'Approval needed')} · ${_approvalKind(approval['kind'] as String?)}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Nova.amber,
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
@@ -1184,7 +1181,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                         const SizedBox(height: 6),
                         Text(
                           approval['summary'] as String? ?? '',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Nova.text,
                             fontSize: 15,
                             height: 1.4,
@@ -1203,7 +1200,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                                       'Host 不在线，暂时无法确认。',
                                       'Host offline; cannot decide now.',
                                     ),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: Nova.secondary,
                                 fontSize: 12,
                               ),
@@ -1396,11 +1393,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: const TextStyle(
-          color: Nova.secondary,
-          fontSize: 15,
-          height: 1.5,
-        ),
+        style: TextStyle(color: Nova.secondary, fontSize: 15, height: 1.5),
       ),
     ),
   );
@@ -1422,11 +1415,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           ? null
           : IconButton(
               tooltip: t('忽略', 'Dismiss'),
-              icon: const Icon(
-                CupertinoIcons.xmark,
-                size: 18,
-                color: Nova.tertiary,
-              ),
+              icon: Icon(LucideIcons.x, size: 18, color: Nova.tertiary),
               onPressed: () async {
                 await controller!.state.enqueue('card.dismiss', {
                   'id': card['id'],
@@ -1458,8 +1447,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   trailing: PopupMenuButton<String>(
-                    icon: const Icon(
-                      CupertinoIcons.ellipsis,
+                    icon: Icon(
+                      LucideIcons.ellipsis,
                       size: 20,
                       color: Nova.secondary,
                     ),
@@ -1537,7 +1526,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                             '已连接，正在同步电脑资料…',
                             'Connected; syncing from the computer…',
                           ),
-                    style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                    style: TextStyle(color: Nova.secondary, fontSize: 13),
                   ),
                 ),
               ],
@@ -1549,7 +1538,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                   '请在电脑核对此手机指纹',
                   'Check this phone’s fingerprint on the computer',
                 ),
-                style: const TextStyle(color: Nova.secondary, fontSize: 12),
+                style: TextStyle(color: Nova.secondary, fontSize: 12),
               ),
               Row(
                 children: [
@@ -1561,7 +1550,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                   ),
                   IconButton(
                     tooltip: t('复制手机指纹', 'Copy phone fingerprint'),
-                    icon: const Icon(CupertinoIcons.doc_on_clipboard, size: 18),
+                    icon: const Icon(LucideIcons.clipboardCopy, size: 18),
                     onPressed: () => Clipboard.setData(
                       ClipboardData(text: controller!.fingerprint),
                     ),
@@ -1666,7 +1655,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 t('执行动态', 'Execution activity'),
                 () => _executionActivity(state),
               ),
-              icon: const Icon(CupertinoIcons.bell, size: 17),
+              icon: const Icon(LucideIcons.bell, size: 17),
               label: Text(t('执行动态', 'Execution activity')),
             ),
           ),
@@ -1766,7 +1755,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                           Expanded(
                             child: Text(
                               t('Host 正在回复…', 'Host is replying…'),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: Nova.secondary,
                                 fontSize: 13,
                               ),
@@ -1774,8 +1763,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                           ),
                           IconButton(
                             tooltip: t('停止回复', 'Stop reply'),
-                            icon: const Icon(
-                              CupertinoIcons.stop_circle,
+                            icon: Icon(
+                              LucideIcons.circleStop,
                               size: 22,
                               color: Nova.secondary,
                             ),
@@ -1797,7 +1786,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                       if ((preview['text'] as String? ?? '').isNotEmpty)
                         Text(
                           preview['text'] as String,
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Nova.text,
                             fontSize: 16,
                             height: 1.6,
@@ -1871,7 +1860,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                         : dictation!.transcribing
                         ? t('正在识别…', 'Transcribing…')
                         : t('松开后转为文字', 'Release to transcribe'),
-                    style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                    style: TextStyle(color: Nova.secondary, fontSize: 13),
                   ),
                 ),
                 if (dictation!.notice == 'dictation_settings_required')
@@ -1911,7 +1900,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 '按住麦克风说话，松开后转成文字',
                 'Hold the microphone, then release to transcribe',
               ),
-              style: const TextStyle(color: Nova.secondary, fontSize: 13),
+              style: TextStyle(color: Nova.secondary, fontSize: 13),
             ),
           ),
         SafeArea(
@@ -1920,18 +1909,18 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Nova.cell,
+                color: Nova.inset,
                 borderRadius: BorderRadius.circular(26),
               ),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 5, 6, 5),
+                padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
                 child: Row(
                   children: [
                     Expanded(
                       child: TextField(
                         controller: chat,
                         enabled: !sending && dictation?.busy != true,
-                        style: const TextStyle(fontSize: 16, color: Nova.text),
+                        style: TextStyle(fontSize: 16, color: Nova.text),
                         decoration: InputDecoration(
                           filled: false,
                           border: InputBorder.none,
@@ -1949,7 +1938,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                                   'Host 离线，聊天不可用',
                                   'Host offline; chat unavailable',
                                 ),
-                          hintStyle: const TextStyle(color: Nova.tertiary),
+                          hintStyle: TextStyle(color: Nova.tertiary),
                         ),
                         onSubmitted: (_) => send(),
                       ),
@@ -1964,7 +1953,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                                 dictation?.busy != true
                             ? _startCall
                             : null,
-                        icon: const Icon(CupertinoIcons.phone, size: 22),
+                        icon: const Icon(LucideIcons.phone, size: 22),
                       ),
                     if (dictation != null)
                       Tooltip(
@@ -1984,7 +1973,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                               width: 42,
                               height: 48,
                               child: Icon(
-                                CupertinoIcons.mic_fill,
+                                LucideIcons.mic,
                                 size: 22,
                                 color: dictation!.recording
                                     ? Nova.red
@@ -1997,11 +1986,11 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     IconButton.filled(
                       tooltip: t('发送', 'Send'),
                       onPressed: canSend ? send : null,
-                      icon: const Icon(CupertinoIcons.arrow_up, size: 20),
+                      icon: const Icon(LucideIcons.arrowUp, size: 20),
                       style: IconButton.styleFrom(
                         fixedSize: const Size(40, 40),
-                        backgroundColor: Nova.mint,
-                        foregroundColor: Nova.ink,
+                        backgroundColor: Nova.accent,
+                        foregroundColor: Nova.onAccent,
                         disabledBackgroundColor: Nova.separator,
                         disabledForegroundColor: Nova.tertiary,
                       ),
@@ -2072,6 +2061,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   }
 
   Widget _me(SpaceClientController c) => MyOverview(
+    avatar: PetAvatar(
+      store: petAvatar,
+      size: 44,
+      borderRadius: BorderRadius.circular(22),
+    ),
+    onPetAvatar: () => unawaited(
+      showPetAvatarSettings(context, petAvatar, language: language),
+    ),
     language: language,
     life: c.state.snapshot,
     draft: {
@@ -2101,17 +2098,17 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             title: t('对话', 'Conversation'),
             rows: [
               ...conversationSettingsRows(language),
-              ('api_keys', t('API 密钥', 'API keys'), CupertinoIcons.lock),
+              ('api_keys', t('API 密钥', 'API keys'), LucideIcons.lock),
             ],
           ),
           SettingsGroup(
             title: t('更多', 'More'),
             rows: [
-              ('connectors', t('连接器', 'Connectors'), CupertinoIcons.link),
+              ('connectors', t('连接器', 'Connectors'), LucideIcons.link),
               (
                 'assistant',
                 t('助手设置', 'Assistant settings'),
-                CupertinoIcons.person,
+                LucideIcons.userRound,
               ),
             ],
           ),
@@ -2249,7 +2246,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           title: t('模型选择', 'Model selection'),
           rows: [
             for (final lane in labels.keys)
-              (lane, labels[lane]!, CupertinoIcons.sparkles),
+              (lane, labels[lane]!, LucideIcons.sparkles),
           ],
           subtitles: {
             for (final lane in labels.keys)
@@ -2280,7 +2277,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     '模型选择将加密发送到电脑。请在设置中的 API 密钥管理服务密钥。',
                     'Model choices are sent encrypted to the computer. Manage service keys under API keys in Settings.',
                   ),
-            style: const TextStyle(color: Nova.secondary, fontSize: 13),
+            style: TextStyle(color: Nova.secondary, fontSize: 13),
           ),
         ),
         _pending(c.state),
@@ -2312,11 +2309,11 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     ? t('Host 在线', 'Host online')
                     : t('Host 不在线', 'Host offline'),
               ),
-              leading: const NovaIconTile(CupertinoIcons.desktopcomputer),
+              leading: const NovaIconTile(LucideIcons.monitor),
             ),
             NovaTile(
               title: t('切换或新建 Space', 'Switch or create a Space'),
-              leading: const NovaIconTile(CupertinoIcons.arrow_swap),
+              leading: const NovaIconTile(LucideIcons.arrowLeftRight),
               trailing: const CupertinoListTileChevron(),
               onTap: () {
                 Navigator.of(context).pop();
@@ -2342,7 +2339,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               subtitle: SelectionArea(
                 child: Text(
                   c.fingerprint,
-                  style: const TextStyle(fontSize: 12, color: Nova.secondary),
+                  style: TextStyle(fontSize: 12, color: Nova.secondary),
                 ),
               ),
             ),
@@ -2369,7 +2366,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           children: [
             NovaTile(
               title: t('手机工具', 'Phone tools'),
-              leading: const NovaIconTile(CupertinoIcons.info),
+              leading: const NovaIconTile(LucideIcons.info),
               trailing: const CupertinoListTileChevron(),
               onTap: _about,
             ),
@@ -2409,7 +2406,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         leading: tab == 1 && taskOpen
             ? IconButton(
                 tooltip: t('返回任务', 'Back to tasks'),
-                icon: const Icon(CupertinoIcons.back),
+                icon: const Icon(LucideIcons.chevronLeft),
                 onPressed: () {
                   _leaveDictation();
                   setState(() => taskOpen = false);
@@ -2420,7 +2417,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             : IconButton(
                 tooltip: t('刷新', 'Refresh'),
                 onPressed: () => c.sync(),
-                icon: const Icon(CupertinoIcons.arrow_clockwise, size: 23),
+                icon: const Icon(LucideIcons.rotateCw, size: 23),
               ),
         automaticallyImplyLeading: false,
         centerTitle: true,
@@ -2446,7 +2443,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         actions: [
           IconButton(
             tooltip: t('设置', 'Settings'),
-            icon: const Icon(CupertinoIcons.gear_alt, size: 23),
+            icon: const Icon(LucideIcons.settings2, size: 23),
             onPressed: () => _settings(c),
           ),
           _switchSpaceButton(),
@@ -2485,26 +2482,16 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               },
               items: [
                 (
-                  CupertinoIcons.chat_bubble,
-                  CupertinoIcons.chat_bubble_fill,
+                  LucideIcons.messageCircle,
+                  LucideIcons.messageCircle,
                   'Nova',
                   0,
                 ),
+                (LucideIcons.layers, LucideIcons.layers, t('任务', 'Tasks'), 0),
+                (LucideIcons.clock, LucideIcons.clock, t('时间线', 'Timeline'), 0),
                 (
-                  CupertinoIcons.square_stack,
-                  CupertinoIcons.square_stack_fill,
-                  t('任务', 'Tasks'),
-                  0,
-                ),
-                (
-                  CupertinoIcons.clock,
-                  CupertinoIcons.clock_fill,
-                  t('时间线', 'Timeline'),
-                  0,
-                ),
-                (
-                  CupertinoIcons.person,
-                  CupertinoIcons.person_fill,
+                  LucideIcons.userRound,
+                  LucideIcons.userRound,
                   t('我的', 'Me'),
                   0,
                 ),
@@ -2567,9 +2554,9 @@ class StandaloneSpaceBar extends StatelessWidget {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   @override
   Widget build(BuildContext context) => Material(
-    color: Nova.ink,
+    color: Nova.page,
     child: DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: Nova.separator, width: .5)),
       ),
       child: SafeArea(
@@ -2578,11 +2565,7 @@ class StandaloneSpaceBar extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
           child: Row(
             children: [
-              const Icon(
-                CupertinoIcons.device_phone_portrait,
-                size: 18,
-                color: Nova.secondary,
-              ),
+              Icon(LucideIcons.smartphone, size: 18, color: Nova.secondary),
               const SizedBox(width: 8),
               Expanded(
                 child: Text.rich(
@@ -2590,14 +2573,14 @@ class StandaloneSpaceBar extends StatelessWidget {
                     children: [
                       TextSpan(
                         text: space.name,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Nova.text,
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                           letterSpacing: 0,
                         ),
                       ),
-                      const TextSpan(
+                      TextSpan(
                         text: '  ·  ',
                         style: TextStyle(
                           color: Nova.tertiary,
@@ -2607,7 +2590,7 @@ class StandaloneSpaceBar extends StatelessWidget {
                       ),
                       TextSpan(
                         text: t('独立运行', 'On this device'),
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Nova.secondary,
                           fontSize: 12,
                           letterSpacing: 0,
@@ -2624,7 +2607,7 @@ class StandaloneSpaceBar extends StatelessWidget {
                   key: const ValueKey('global.settings'),
                   tooltip: settingsLabel ?? t('设置', 'Settings'),
                   onPressed: onSettings,
-                  icon: const Icon(CupertinoIcons.gear_alt, size: 23),
+                  icon: const Icon(LucideIcons.settings2, size: 23),
                 ),
               const SizedBox(width: 8),
               TextButton.icon(
@@ -2645,7 +2628,7 @@ class StandaloneSpaceBar extends StatelessWidget {
                     letterSpacing: 0,
                   ),
                 ),
-                icon: const Icon(CupertinoIcons.arrow_swap, size: 17),
+                icon: const Icon(LucideIcons.arrowLeftRight, size: 17),
                 label: const Text('Space'),
               ),
             ],

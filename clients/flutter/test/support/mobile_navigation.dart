@@ -36,7 +36,11 @@ Future<void> openLibrary(WidgetTester tester, String page) async {
   await tester.pump(const Duration(milliseconds: 500));
   final entry = find.descendant(
     of: find.byType(MyOverview),
-    matching: find.text(page == 'Todos' ? 'To-dos' : page),
+    matching: find.text(switch (page) {
+      'Todos' => 'To-dos',
+      'Profile' => 'What Nova knows about you',
+      _ => page,
+    }),
   );
   await tester.ensureVisible(entry);
   // The compact profile card can push a library row below the fold; advance the

@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/model_client.dart';
 import '../agent_core/model_presets.dart';
 import '../ui/local_dialog.dart';
 import '../ui/provider_credentials_sheet.dart';
 import 'voice_settings.dart';
+import '../ui/theme.dart';
 
 Future<bool?> showVoiceSettings(
   BuildContext context,
@@ -86,6 +88,7 @@ class _ServiceFields {
 class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   late VoiceConfiguration _draft;
   late final _ServiceFields _asr, _tts, _llm;
+  final _byProvider = <(bool, SpeechProvider), VoiceServiceConfiguration>{};
   ModelPreset? _forebrainPreset;
   bool _endpointRewritten = false;
   bool _saving = false;
@@ -186,7 +189,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   Widget _pipelineTab(VoicePipeline value, String label) {
     final selected = _draft.pipeline == value;
-    final scheme = Theme.of(context).colorScheme;
     return Expanded(
       child: Semantics(
         button: true,
@@ -198,12 +200,13 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           onTap: _saving ? null : () => _selectPipeline(value),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            constraints: const BoxConstraints(minHeight: 56),
+            constraints: const BoxConstraints(minHeight: 40),
             alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            // The chosen pipeline is a page-coloured thumb on the inset track.
             decoration: BoxDecoration(
-              color: selected ? scheme.secondaryContainer : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
+              color: selected ? Nova.page : Colors.transparent,
+              borderRadius: BorderRadius.circular(NovaRadius.control),
             ),
             child: Text(
               label,
@@ -211,9 +214,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: selected
-                    ? scheme.onSecondaryContainer
-                    : scheme.onSurfaceVariant,
+                color: selected ? Nova.text : Nova.secondary,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
@@ -226,13 +227,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// Two-tab pipeline selector. The selected tab is the pipeline and only that
   /// pipeline's fields are shown below it.
   Widget _pipelineTabs() {
-    final scheme = Theme.of(context).colorScheme;
     return Container(
       key: const ValueKey('pipeline.tabs'),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
+        color: Nova.inset,
+        borderRadius: BorderRadius.circular(NovaRadius.panel - 1),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -245,11 +245,38 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     );
   }
 
+  Widget _voicePreset(
+    String title,
+    _ServiceFields fields,
+    List<(String, String, String)> presets,
+  ) {
+    const custom = '';
+    final current = presets.any((p) => p.$1 == fields.voice.text)
+        ? fields.voice.text
+        : custom;
+    return DropdownButtonFormField<String>(
+      key: ValueKey('$title.voicePreset'),
+      initialValue: current,
+      decoration: InputDecoration(labelText: t('音色', 'Voice')),
+      items: [
+        for (final (id, zh, en) in presets)
+          DropdownMenuItem(value: id, child: Text(t(zh, en))),
+        DropdownMenuItem(value: custom, child: Text(t('自定义…', 'Custom…'))),
+      ],
+      onChanged: _saving
+          ? null
+          : (value) => setState(
+              () => fields.voice.text = value == custom ? '' : value!,
+            ),
+    );
+  }
+
   Widget _credentialControl(
     String slot,
     String endpoint, {
     String? credentialId,
     bool optional = false,
+    String? note,
     required ValueChanged<String> onConfigured,
   }) => FutureBuilder(
     future: endpoint.trim().isEmpty
@@ -266,12 +293,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           child: Row(
             children: [
               Icon(
-                snapshot.hasData
-                    ? Icons.check_circle_outline
-                    : Icons.info_outline,
+                snapshot.hasData ? LucideIcons.circleCheck : LucideIcons.info,
                 size: 16,
                 color: snapshot.hasData
-                    ? Colors.green
+                    ? Nova.ok
                     : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               const SizedBox(width: 6),
@@ -291,7 +316,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                       : t('密钥未配置', 'Key not configured'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: snapshot.hasData
-                        ? Colors.green
+                        ? Nova.ok
                         : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -299,6 +324,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             ],
           ),
         ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 22),
+            child: Text(note, style: Theme.of(context).textTheme.bodySmall),
+          ),
         TextButton(
           key: ValueKey('$slot.credentials'),
           onPressed: _saving || endpoint.trim().isEmpty
@@ -351,28 +381,56 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     bool optionalVoice = false,
     bool geminiBase = false,
     bool resourceId = false,
+    bool advanced = false,
+    List<(String, String, String)> voicePresets = const [],
+    String? keyNote,
   }) {
+    final endpointField = !endpoint
+        ? null
+        : TextField(
+            controller: fields.endpoint,
+            enabled: !_saving,
+            key: ValueKey('$title.endpoint'),
+            onChanged: (_) => setState(() {}),
+            autocorrect: false,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: websocket
+                  ? t('WSS 服务地址', 'WSS endpoint')
+                  : t('HTTPS 服务地址', 'HTTPS endpoint'),
+              helperText: geminiBase
+                  ? t(
+                      'Gemini API 基础地址，例如 https://generativelanguage.googleapis.com/v1beta',
+                      'Gemini API base URL, e.g. https://generativelanguage.googleapis.com/v1beta',
+                    )
+                  : null,
+            ),
+          );
+    final resourceField = !resourceId
+        ? null
+        : TextField(
+            controller: fields.resourceId,
+            enabled: !_saving,
+            key: ValueKey('$title.resourceId'),
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            decoration: InputDecoration(
+              labelText: 'Resource ID',
+              helperText: advanced
+                  ? t(
+                      '留空时沿用已保存的值，没有则用默认值',
+                      'Leave blank to keep the saved value, or use the default',
+                    )
+                  : t(
+                      '留空仅保留已保存的资源 ID',
+                      'Leave blank to keep the saved resource ID',
+                    ),
+            ),
+          );
     final items = <Widget>[
-      if (endpoint)
-        TextField(
-          controller: fields.endpoint,
-          enabled: !_saving,
-          key: ValueKey('$title.endpoint'),
-          onChanged: (_) => setState(() {}),
-          autocorrect: false,
-          keyboardType: TextInputType.url,
-          decoration: InputDecoration(
-            labelText: websocket
-                ? t('WSS 服务地址', 'WSS endpoint')
-                : t('HTTPS 服务地址', 'HTTPS endpoint'),
-            helperText: geminiBase
-                ? t(
-                    'Gemini API 基础地址，例如 https://generativelanguage.googleapis.com/v1beta',
-                    'Gemini API base URL, e.g. https://generativelanguage.googleapis.com/v1beta',
-                  )
-                : null,
-          ),
-        ),
+      if (endpointField != null && !advanced) endpointField,
       if (model)
         TextField(
           controller: fields.model,
@@ -381,24 +439,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           autocorrect: false,
           decoration: InputDecoration(labelText: t('模型 ID', 'Model ID')),
         ),
-      if (resourceId)
-        TextField(
-          controller: fields.resourceId,
-          enabled: !_saving,
-          key: ValueKey('$title.resourceId'),
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          decoration: InputDecoration(
-            labelText: 'Resource ID',
-            helperText: t(
-              '留空仅保留已保存的资源 ID',
-              'Leave blank to keep the saved resource ID',
-            ),
-          ),
-        ),
-      if (voice)
+      if (resourceField != null && !advanced) resourceField,
+      if (voice && voicePresets.isNotEmpty)
+        _voicePreset(title, fields, voicePresets),
+      if (voice &&
+          (voicePresets.isEmpty ||
+              !voicePresets.any((p) => p.$1 == fields.voice.text)))
         TextField(
           controller: fields.voice,
           enabled: !_saving,
@@ -415,8 +461,32 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         fields.endpoint.text,
         credentialId: fields.credentialId,
         optional: optionalKey,
+        note: keyNote,
         onConfigured: (id) => fields.credentialId = id,
       ),
+      if (advanced && (endpointField != null || resourceField != null))
+        Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            key: ValueKey('$title.advanced'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 4),
+            title: Text(
+              t('高级：服务地址与 Resource ID', 'Advanced: address and Resource ID'),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            subtitle: Text(
+              t('一般不用改，已填好官方默认值', 'Official defaults are already filled in'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            children: [
+              ?endpointField,
+              if (endpointField != null && resourceField != null)
+                const SizedBox(height: 12),
+              ?resourceField,
+            ],
+          ),
+        ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -503,11 +573,17 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           : (value) {
               if (value == null || value == selected) return;
               setState(() {
-                final defaults = VoiceConfiguration.speechDefaults(
-                  value,
-                  asr: asr,
+                final fields = asr ? _asr : _tts;
+                // Switching away and back within one edit restores what that
+                // provider had, so stock defaults never replace custom values.
+                _byProvider[(asr, selected)] = fields.value;
+                final earlier = _byProvider[(asr, value)];
+                fields.replace(
+                  earlier ?? VoiceConfiguration.speechDefaults(value, asr: asr),
                 );
-                (asr ? _asr : _tts).replace(defaults);
+                if (earlier != null) {
+                  fields.resourceId.text = earlier.resourceId;
+                }
                 _draft = asr
                     ? _draft.copyWith(asrProvider: value)
                     : _draft.copyWith(ttsProvider: value);
@@ -527,6 +603,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           _draft.asrProvider == SpeechProvider.selfHosted ||
           _draft.asrProvider == SpeechProvider.volcengine,
       resourceId: _draft.asrProvider == SpeechProvider.volcengine,
+      advanced: _draft.asrProvider == SpeechProvider.volcengine,
+      keyNote: _draft.asrProvider == SpeechProvider.volcengine
+          ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
+          : null,
       model:
           _draft.asrProvider != SpeechProvider.selfHosted &&
           _draft.asrProvider != SpeechProvider.volcengine,
@@ -801,6 +881,13 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       _tts,
       websocket: _draft.ttsProvider == SpeechProvider.volcengine,
       resourceId: _draft.ttsProvider == SpeechProvider.volcengine,
+      advanced: _draft.ttsProvider == SpeechProvider.volcengine,
+      voicePresets: _draft.ttsProvider == SpeechProvider.volcengine
+          ? VoiceConfiguration.volcengineVoices
+          : const [],
+      keyNote: _draft.ttsProvider == SpeechProvider.volcengine
+          ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
+          : null,
       model:
           _draft.ttsProvider != SpeechProvider.selfHosted &&
           _draft.ttsProvider != SpeechProvider.volcengine,

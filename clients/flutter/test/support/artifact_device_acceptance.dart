@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 const _channel = MethodChannel('nova/artifacts/v1');
 const _exerciseTimeout = bool.fromEnvironment('ARTIFACT_ACCEPTANCE_TIMEOUT');
@@ -347,7 +348,9 @@ class _AcceptanceAppState extends State<_AcceptanceApp> {
             for (final row in _rows)
               ListTile(
                 leading: Icon(
-                  row['passed'] == true ? Icons.check_circle : Icons.error,
+                  row['passed'] == true
+                      ? LucideIcons.circleCheck
+                      : LucideIcons.circleAlert,
                   color: row['passed'] == true ? Colors.green : Colors.red,
                 ),
                 title: Text(row['name'] as String),

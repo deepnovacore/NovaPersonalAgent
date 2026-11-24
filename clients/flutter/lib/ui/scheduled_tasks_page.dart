@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'theme.dart';
 import '../personal/personal_store.dart';
 import '../protocol/request_id.dart';
 import 'schedule_editor.dart';
@@ -197,7 +198,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
         busy || (requiresConnection && !widget.store.connected) || !enabled
         ? null
         : () => _run(action),
-    icon: Icon(icon ?? CupertinoIcons.chevron_right, size: 18),
+    icon: Icon(icon ?? LucideIcons.chevronRight, size: 18),
     label: Text(t(text)),
   );
   Widget _card(Widget child, {Color? accent}) {
@@ -244,7 +245,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
         const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: widget.store.connected ? () => _editor() : null,
-          icon: const Icon(CupertinoIcons.add),
+          icon: const Icon(LucideIcons.plus),
           label: Text(t('Create schedule')),
         ),
         const SizedBox(height: 22),
@@ -252,7 +253,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
           _card(
             Column(
               children: [
-                Icon(CupertinoIcons.clock, size: 34, color: colors.primary),
+                Icon(LucideIcons.clock, size: 34, color: colors.primary),
                 const SizedBox(height: 12),
                 Text(
                   t('Choose a suggested task, or create your own schedule.'),
@@ -268,7 +269,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 Row(
                   children: [
                     Icon(
-                      CupertinoIcons.clock,
+                      LucideIcons.clock,
                       color: item['enabled'] == true
                           ? colors.primary
                           : colors.onSurfaceVariant,
@@ -315,10 +316,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  index == 0
-                      ? CupertinoIcons.list_bullet
-                      : CupertinoIcons.rectangle_split_3x1,
-                  color: index == 0 ? colors.primary : const Color(0xffad99dd),
+                  index == 0 ? LucideIcons.listChecks : LucideIcons.columns3,
+                  color: index == 0 ? colors.primary : Nova.voice,
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -349,11 +348,11 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 _button(
                   'Set up task',
                   () => _editor(Map<String, dynamic>.from(preset['input'])),
-                  icon: CupertinoIcons.add,
+                  icon: LucideIcons.plus,
                 ),
               ],
             ),
-            accent: index == 0 ? colors.primary : const Color(0xffad99dd),
+            accent: index == 0 ? colors.primary : Nova.voice,
           ),
         Text(
           t('Runs while your computer is on. Your phone can be closed.'),
@@ -410,7 +409,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               });
               if (widget.store.connected) await _presets();
             },
-            icon: CupertinoIcons.chevron_back,
+            icon: LucideIcons.chevronLeft,
             requiresConnection: false,
           ),
         ),
@@ -443,7 +442,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 'id': selected,
               });
               await _editor(Map<String, dynamic>.from(fresh));
-            }, icon: CupertinoIcons.pencil),
+            }, icon: LucideIcons.pencil),
             _button(
               current['enabled'] == true ? 'Pause schedule' : 'Resume schedule',
               () async {
@@ -454,8 +453,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 await _load(selected!);
               },
               icon: current['enabled'] == true
-                  ? CupertinoIcons.pause_fill
-                  : CupertinoIcons.play_fill,
+                  ? LucideIcons.pause
+                  : LucideIcons.play,
             ),
             _button(
               'Run now',
@@ -467,7 +466,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 await _history();
               },
               enabled: run == null,
-              icon: CupertinoIcons.play_circle,
+              icon: LucideIcons.circlePlay,
             ),
             if (run?['task_id'] != null)
               _button('View active task', () async {
@@ -480,7 +479,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                   'control_revision': task['control_revision'],
                   'goal_revision': task['goal_revision'],
                 });
-              }, icon: CupertinoIcons.stop_circle),
+              }, icon: LucideIcons.circleStop),
           ],
         ),
         ExpansionTile(
@@ -504,7 +503,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               onPressed: busy || !widget.store.connected
                   ? null
                   : () => _run(_history),
-              icon: const Icon(CupertinoIcons.arrow_clockwise),
+              icon: const Icon(LucideIcons.rotateCw),
             ),
           ],
         ),
@@ -573,7 +572,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 'expected_revision': current['revision'],
               });
               if (mounted) setState(() => selected = null);
-            }, icon: CupertinoIcons.trash),
+            }, icon: LucideIcons.trash2),
           ],
         ),
       ],

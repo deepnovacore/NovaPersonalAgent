@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'components.dart';
 import 'theme.dart';
@@ -46,7 +47,7 @@ class ConnectorsPage extends StatelessWidget {
                 '飞书连接仅读取你授权的数据，用于近况、时间线和个人资料。',
                 'The Feishu connector only reads authorized data for updates, timeline and personal info.',
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 color: Nova.secondary,
                 fontSize: 13,
                 height: 1.45,
@@ -57,7 +58,7 @@ class ConnectorsPage extends StatelessWidget {
             header: t('聊天与资料', 'CHAT & DOCUMENTS'),
             children: [
               NovaTile(
-                leading: const NovaIconTile(CupertinoIcons.chat_bubble_2),
+                leading: const NovaIconTile(LucideIcons.messagesSquare),
                 title: t('飞书', 'Feishu'),
                 subtitle: Text(feishuStatus.subtitle),
                 trailing: Row(
@@ -76,7 +77,7 @@ class ConnectorsPage extends StatelessWidget {
             header: t('手机系统', 'SYSTEM'),
             children: [
               NovaTile(
-                leading: const NovaIconTile(CupertinoIcons.calendar),
+                leading: const NovaIconTile(LucideIcons.calendar),
                 title: systemTitle ?? t('日历与提醒事项', 'Calendar & reminders'),
                 subtitle: Text(
                   systemSubtitle ??
@@ -99,7 +100,7 @@ class ConnectorsPage extends StatelessWidget {
                 '你可以随时在相应服务或系统设置中关闭授权。更多连接器会逐步开放。',
                 'You can revoke access in the service or system settings at any time. More connectors are coming.',
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 color: Nova.tertiary,
                 fontSize: 12.5,
                 height: 1.45,

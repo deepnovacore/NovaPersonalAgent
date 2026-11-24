@@ -104,6 +104,50 @@ void main() {
     },
   );
 
+  test(
+    'a saved key with no conversation model is proposed with its first model',
+    () async {
+      final settings = ModelSettings(native: _Native());
+      const endpoint = 'https://api.openai.com/v1';
+      final saved = await settings.credentials.save(
+        endpoint: endpoint,
+        key: 'only-key',
+      );
+      final conversation = await LocalModelSettingsBackend(settings).load();
+      expect(conversation.providerId, saved.id);
+      expect(conversation.endpoint, endpoint);
+      expect(conversation.model, 'gpt-4.1-mini');
+      // Nothing is written until the user confirms.
+      expect(await settings.readConversationDraft(), isNull);
+      // Information processing keeps following the conversation model.
+      final support = await LocalModelSettingsBackend(
+        settings,
+        support: true,
+      ).load();
+      expect(support.following, isTrue);
+      expect(support.providerId, isNull);
+    },
+  );
+
+  test(
+    'the first saved key wins over the default address and Ark gets no model',
+    () async {
+      final settings = ModelSettings(native: _Native());
+      final ark = await settings.credentials.save(
+        endpoint: 'https://ark.cn-beijing.volces.com/api/v3',
+        key: 'ark-key',
+      );
+      await settings.credentials.save(
+        endpoint: 'https://openrouter.ai/api/v1',
+        key: 'or-key',
+      );
+      final view = await LocalModelSettingsBackend(settings).load();
+      expect(view.providerId, ark.id);
+      // Ark needs the user's own model or ep- endpoint id.
+      expect(view.model, isEmpty);
+    },
+  );
+
   test('local view exposes selection and credential presence only', () async {
     final native = _Native();
     final settings = ModelSettings(native: native);
@@ -113,7 +157,8 @@ void main() {
     expect(initial.providers, isEmpty);
     expect(initial.allowKeyEntry, isFalse);
     expect(initial.customEndpoint, isFalse);
-    expect(initial.model, 'openai/gpt-4.1-mini');
+    // No key yet, so no provider's model is suggested.
+    expect(initial.model, isEmpty);
     expect(
       await backend.hasCredential(initial.providerId, initial.endpoint),
       false,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../ui/components.dart';
 import '../ui/theme.dart';
 import 'client_state.dart';
@@ -244,13 +245,13 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
           _processingSummary(),
           NovaTile(
             title: t('发送采集输入', 'Send input'),
-            leading: const NovaIconTile(CupertinoIcons.doc_text),
+            leading: const NovaIconTile(LucideIcons.fileText),
             trailing: const CupertinoListTileChevron(),
             onTap: collect,
           ),
           NovaTile(
             title: t('纠正个人资料', 'Correct profile'),
-            leading: const NovaIconTile(CupertinoIcons.person_crop_circle),
+            leading: const NovaIconTile(LucideIcons.circleUserRound),
             trailing: const CupertinoListTileChevron(),
             onTap: correction,
           ),
@@ -269,8 +270,8 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
                 trailing: source['status'] == 'deleted'
                     ? null
                     : PopupMenuButton<String>(
-                        icon: const Icon(
-                          CupertinoIcons.ellipsis,
+                        icon: Icon(
+                          LucideIcons.ellipsis,
                           size: 20,
                           color: Nova.secondary,
                         ),

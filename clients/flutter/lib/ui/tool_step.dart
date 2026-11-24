@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'tool_timeline.dart';
 import 'reason_copy.dart';
 
@@ -235,7 +236,7 @@ class ToolStepGroup extends StatelessWidget {
         shape: const Border(),
         collapsedShape: const Border(),
         leading: Icon(
-          step.completed ? Icons.check_circle_outline : Icons.info_outline,
+          step.completed ? LucideIcons.circleCheck : LucideIcons.info,
           size: 15,
         ),
         title: Text(

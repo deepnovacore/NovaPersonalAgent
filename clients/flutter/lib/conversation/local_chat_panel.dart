@@ -5,7 +5,6 @@ import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/cupertino.dart';
 import '../ui/theme.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
@@ -30,6 +29,7 @@ import '../settings/model_settings_backend.dart';
 import '../agent_core/tool_registry.dart';
 import 'dart:convert';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -718,16 +718,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
             ),
-            leading: const Icon(CupertinoIcons.doc_richtext, color: Nova.mint),
+            leading: Icon(LucideIcons.fileText, color: Nova.accent),
             title: Text(
               title ?? t('打开页面', 'Open page'),
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             subtitle: Text(t('已保存 · 点此打开', 'Saved · Tap to open')),
-            trailing: const Icon(
-              CupertinoIcons.arrow_up_right_square,
-              size: 20,
-            ),
+            trailing: const Icon(LucideIcons.squareArrowOutUpRight, size: 20),
             onTap: () => _openArtifact(openTarget),
           ),
         ),
@@ -866,7 +863,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 32, height: 32),
       iconSize: 17,
-      color: selected ? Nova.mint : Nova.tertiary,
+      color: selected ? Nova.accent : Nova.tertiary,
       icon: Icon(icon),
       onPressed: pressed,
     ),
@@ -988,24 +985,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 if (actions != null) ...[
                   if (actions.regenerate)
                     _action(
-                      CupertinoIcons.arrow_clockwise,
+                      LucideIcons.rotateCw,
                       t('重新生成', 'Regenerate'),
                       _canRegenerate
                           ? () => unawaited(_regenerate(message))
                           : null,
                     ),
                   _action(
-                    feedback == 'like'
-                        ? CupertinoIcons.hand_thumbsup_fill
-                        : CupertinoIcons.hand_thumbsup,
+                    LucideIcons.thumbsUp,
                     t('赞', 'Like'),
                     () => unawaited(_feedback(actions.feedback, 'like')),
                     selected: feedback == 'like',
                   ),
                   _action(
-                    feedback == 'dislike'
-                        ? CupertinoIcons.hand_thumbsdown_fill
-                        : CupertinoIcons.hand_thumbsdown,
+                    LucideIcons.thumbsDown,
                     t('踩', 'Dislike'),
                     () => unawaited(_feedback(actions.feedback, 'dislike')),
                     selected: feedback == 'dislike',
@@ -1025,10 +1018,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     iconSize: 17,
                     color: Nova.tertiary,
                     icon: Icon(
-                      copied
-                          ? CupertinoIcons.checkmark_alt
-                          : CupertinoIcons.doc_on_doc,
-                      color: copied ? Nova.mint : Nova.tertiary,
+                      copied ? LucideIcons.check : LucideIcons.copy,
+                      color: copied ? Nova.accent : Nova.tertiary,
                     ),
                     onPressed: () => unawaited(_copyMessage(copyKey, copyText)),
                   ),
@@ -1066,8 +1057,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             : EdgeInsets.zero,
         decoration: user
             ? BoxDecoration(
-                color: Nova.cell,
-                borderRadius: BorderRadius.circular(22),
+                color: Nova.wash,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(NovaRadius.bubble),
+                  topRight: Radius.circular(NovaRadius.bubble),
+                  bottomLeft: Radius.circular(NovaRadius.bubble),
+                  bottomRight: Radius.circular(6),
+                ),
               )
             : null,
         child: Column(
@@ -1106,7 +1102,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
                   t('转写未确认', 'Transcript unconfirmed'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 12),
+                  style: TextStyle(color: Nova.secondary, fontSize: 12),
                 ),
               ),
             if (message['interrupted'] == true)
@@ -1116,7 +1112,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   message['error'] is String
                       ? _error(message['error'] as String)
                       : t('回复已中断', 'Response interrupted'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 12),
+                  style: TextStyle(color: Nova.secondary, fontSize: 12),
                 ),
               ),
           ],
@@ -1257,10 +1253,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     'delegate.open:${message['delegate_id']}:${message['delegate_status']}',
                   ),
                   onPressed: () => widget.onOpenTask!(child),
-                  icon: const Icon(
-                    CupertinoIcons.arrow_up_right_square,
-                    size: 17,
-                  ),
+                  icon: const Icon(LucideIcons.squareArrowOutUpRight, size: 17),
                   label: Text(t('查看任务', 'View task')),
                 ),
               ],
@@ -1378,7 +1371,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                               padding: const EdgeInsets.all(30),
                               child: Text(
                                 t('从这里开始。', 'Start here.'),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 22,
                                   color: Nova.tertiary,
                                   fontWeight: FontWeight.w400,
@@ -1474,7 +1467,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                   child: SingleChildScrollView(
                                                     child: SelectableText(
                                                       liveReasoning,
-                                                      style: const TextStyle(
+                                                      style: TextStyle(
                                                         color: Nova.secondary,
                                                         fontSize: 13,
                                                         height: 1.5,
@@ -1486,7 +1479,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                             if (host.activeTool != null)
                                               Text(
                                                 host.activeTool!,
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   color: Nova.secondary,
                                                   fontSize: 12,
                                                 ),
@@ -1521,7 +1514,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                         '正在接收回复…',
                                                         'Receiving the reply…',
                                                       ),
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   color: Nova.secondary,
                                                   fontSize: 13,
                                                 ),
@@ -1555,7 +1548,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 ? host.errorDetail!
                                 : host.error!,
                           ),
-                          style: const TextStyle(color: Nova.red, fontSize: 13),
+                          style: TextStyle(color: Nova.red, fontSize: 13),
                         ),
                         if (_experienceCodeError(host.error!) &&
                             widget.onExperienceCode != null)
@@ -1611,7 +1604,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 : dictation!.transcribing
                                 ? t('正在识别…', 'Transcribing…')
                                 : t('松开后转为文字', 'Release to transcribe'),
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Nova.secondary,
                               fontSize: 13,
                             ),
@@ -1663,10 +1656,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                         '按住麦克风说话，松开后转成文字',
                         'Hold the microphone, then release to transcribe',
                       ),
-                      style: const TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 13,
-                      ),
+                      style: TextStyle(color: Nova.secondary, fontSize: 13),
                     ),
                   ),
                 if (attachments.isNotEmpty)
@@ -1677,7 +1667,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       children: [
                         for (final file in attachments)
                           InputChip(
-                            avatar: const Icon(Icons.attach_file, size: 16),
+                            avatar: const Icon(LucideIcons.paperclip, size: 16),
                             label: Text(
                               pathBaseName(file['path'] as String) ?? 'File',
                             ),
@@ -1706,7 +1696,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
                     child: Container(
                       decoration: BoxDecoration(
-                        color: Nova.cell,
+                        color: Nova.inset,
                         borderRadius: BorderRadius.circular(26),
                       ),
                       padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
@@ -1737,8 +1727,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                             ),
                                           ),
                                         ),
-                                    icon: const Icon(
-                                      Icons.attach_file,
+                                    icon: Icon(
+                                      LucideIcons.paperclip,
                                       size: 22,
                                       color: Nova.tertiary,
                                     ),
@@ -1755,7 +1745,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                         ? null
                                         : _pickAttachment,
                                     icon: const Icon(
-                                      Icons.attach_file,
+                                      LucideIcons.paperclip,
                                       size: 22,
                                     ),
                                   ),
@@ -1815,7 +1805,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                     width: 42,
                                     height: 48,
                                     child: Icon(
-                                      CupertinoIcons.mic_fill,
+                                      LucideIcons.mic,
                                       size: 22,
                                       color: dictation!.recording
                                           ? Nova.red
@@ -1835,10 +1825,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 await dictation?.cancel();
                                 if (mounted) widget.onVoice?.call();
                               },
-                              icon: const Icon(
-                                CupertinoIcons.waveform,
+                              icon: Icon(
+                                LucideIcons.audioLines,
                                 size: 22,
-                                color: Nova.secondary,
+                                color: Nova.voice,
                               ),
                             ),
                           ValueListenableBuilder<TextEditingValue>(
@@ -1859,8 +1849,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                     ? t('停止任务', 'Stop task')
                                     : t('发送', 'Send'),
                                 style: IconButton.styleFrom(
-                                  backgroundColor: Nova.mint,
-                                  foregroundColor: Colors.white,
+                                  backgroundColor: Nova.accent,
+                                  foregroundColor: Nova.onAccent,
                                   disabledBackgroundColor: Nova.separator,
                                   disabledForegroundColor: Nova.tertiary,
                                 ),
@@ -1875,8 +1865,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                     : _send,
                                 icon: Icon(
                                   runningHere || stopTask
-                                      ? CupertinoIcons.stop_fill
-                                      : CupertinoIcons.arrow_up,
+                                      ? LucideIcons.square
+                                      : LucideIcons.arrowUp,
                                   size: 22,
                                 ),
                               );

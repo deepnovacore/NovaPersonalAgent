@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/personal_store.dart';
 import 'components.dart';
 import 'theme.dart';
@@ -279,7 +279,7 @@ class TimelinePage extends StatelessWidget {
     List<Map<String, dynamic>> groups,
   ) => [
     if (groups.isEmpty)
-      EmptyNote(t('还没有安排', 'No plans yet'), icon: CupertinoIcons.clock)
+      EmptyNote(t('还没有安排', 'No plans yet'), icon: LucideIcons.clock)
     else
       for (final group in groups) ...[
         _groupHeading(context, group),
@@ -506,7 +506,7 @@ class TimelinePage extends StatelessWidget {
         contentPadding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
         minVerticalPadding: 8,
         leading: Icon(
-          done ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.circle,
+          done ? LucideIcons.circleCheck : LucideIcons.circle,
           color: done
               ? Theme.of(context).colorScheme.primary
               : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -528,7 +528,7 @@ class TimelinePage extends StatelessWidget {
                 tooltip: t('处理此事', 'Work on this'),
                 onPressed: () => onStartTask!(row),
                 icon: Icon(
-                  CupertinoIcons.arrow_up_right_square,
+                  LucideIcons.squareArrowOutUpRight,
                   color: Theme.of(context).colorScheme.primary,
                 ),
               )

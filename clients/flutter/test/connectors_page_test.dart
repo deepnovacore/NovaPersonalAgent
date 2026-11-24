@@ -24,7 +24,7 @@ const _enStatus = (
 );
 
 Color _toneColor(NovaTone tone) => switch (tone) {
-  NovaTone.active || NovaTone.success => Nova.mint,
+  NovaTone.active || NovaTone.success => Nova.accent,
   NovaTone.warning => Nova.amber,
   NovaTone.danger => Nova.red,
   NovaTone.neutral => Nova.secondary,

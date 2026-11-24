@@ -4,6 +4,7 @@ import 'scheduled_tasks_page.dart';
 import 'news_interests.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../personal/personal_store.dart';
 import '../personal/commands.dart';
@@ -354,13 +355,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               done: progress?['done'] as num? ?? 0,
               total: progress?['total'] as num? ?? 0,
             )
-          : const Icon(CupertinoIcons.lightbulb, size: 22, color: Nova.amber),
+          : Icon(LucideIcons.lightbulb, size: 22, color: Nova.amber),
       subtitle: hasMeta
           ? MetaLine(meta, urgent: {if (due?.urgent == true) due!.text})
           : null,
       trailing: kind == 'todo'
           ? null
-          : const Icon(CupertinoIcons.ellipsis, size: 18, color: Nova.tertiary),
+          : Icon(LucideIcons.ellipsis, size: 18, color: Nova.tertiary),
       onTap: store.available
           ? () => kind == 'todo' ? _editTodo(item) : _rowActions(item)
           : null,
@@ -379,13 +380,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       },
       background: _swipe(
         Alignment.centerLeft,
-        Nova.mint,
-        kind == 'todo' ? CupertinoIcons.checkmark : CupertinoIcons.archivebox,
+        Nova.accent,
+        kind == 'todo' ? LucideIcons.check : LucideIcons.archive,
       ),
       secondaryBackground: _swipe(
         Alignment.centerRight,
-        kind == 'todo' ? Nova.amber : const Color(0xff5b6670),
-        kind == 'todo' ? CupertinoIcons.calendar : CupertinoIcons.archivebox,
+        kind == 'todo' ? Nova.amber : Nova.secondary,
+        kind == 'todo' ? LucideIcons.calendar : LucideIcons.archive,
       ),
       child: nested
           ? Padding(padding: const EdgeInsets.only(left: 38), child: tile)
@@ -399,7 +400,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       alignment: alignment,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 22),
-        child: Icon(icon, color: Nova.ink),
+        child: Icon(icon, color: Nova.onAccent),
       ),
     ),
   );
@@ -446,9 +447,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             minimumSize: const Size(28, 22),
             onPressed: () => setState(() => _completedOpen = !_completedOpen),
             child: Icon(
-              _completedOpen
-                  ? CupertinoIcons.chevron_up
-                  : CupertinoIcons.chevron_down,
+              _completedOpen ? LucideIcons.chevronUp : LucideIcons.chevronDown,
               size: 15,
               color: Nova.secondary,
             ),
@@ -497,9 +496,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           t(cards.isEmpty && !hasRecap ? emptyText : emptyHint),
           icon: cards.isEmpty && !hasRecap
               ? const {
-                  'todos': CupertinoIcons.check_mark_circled,
-                  'ideas': CupertinoIcons.lightbulb,
-                  'goals': CupertinoIcons.flag,
+                  'todos': LucideIcons.circleCheck,
+                  'ideas': LucideIcons.lightbulb,
+                  'goals': LucideIcons.flag,
                 }[tab]
               : null,
         ),
@@ -513,7 +512,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 child: Text(
                   recap['text'] as String,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Nova.text,
                     fontSize: 15,
                     height: 1.45,
@@ -533,7 +532,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           padding: const EdgeInsets.fromLTRB(32, 8, 32, 6),
           child: Row(
             children: [
-              const Icon(CupertinoIcons.sparkles, size: 14, color: Nova.mint),
+              Icon(LucideIcons.sparkles, size: 14, color: Nova.accent),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -544,7 +543,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         ? 'Directions to set'
                         : 'Nova\'s ideas',
                   ),
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Nova.secondary,
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
@@ -584,7 +583,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             const SizedBox(height: 6),
             Text(
               body,
-              style: const TextStyle(
+              style: TextStyle(
                 color: Nova.secondary,
                 fontSize: 14,
                 height: 1.45,
@@ -602,7 +601,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             const SizedBox(height: 8),
             Text(
               t('Based on {0} sources').replaceFirst('{0}', '$sources'),
-              style: const TextStyle(color: Nova.tertiary, fontSize: 12),
+              style: TextStyle(color: Nova.tertiary, fontSize: 12),
             ),
           ],
           const SizedBox(height: 4),
@@ -722,7 +721,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               const SizedBox(height: 6),
               Text(
                 row['why_now'] as String,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Nova.secondary,
                   fontSize: 14,
                   height: 1.45,
@@ -739,7 +738,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 ),
                 child: Text(
                   '${t('Based on {0} sources').replaceFirst('{0}', '${evidence.length}')} ${_evidenceOpen.contains(id) ? '▴' : '▾'}',
-                  style: const TextStyle(color: Nova.tertiary, fontSize: 12),
+                  style: TextStyle(color: Nova.tertiary, fontSize: 12),
                 ),
               ),
               if (_evidenceOpen.contains(id))
@@ -748,10 +747,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
                       '$ref',
-                      style: const TextStyle(
-                        color: Nova.tertiary,
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: Nova.tertiary, fontSize: 12),
                     ),
                   ),
             ],
@@ -809,10 +805,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     titleLines: 2,
     leading: Icon(
       task['phase'] == 'waiting'
-          ? CupertinoIcons.pause_circle
-          : CupertinoIcons.play_circle,
+          ? LucideIcons.circlePause
+          : LucideIcons.circlePlay,
       size: 24,
-      color: task['phase'] == 'waiting' ? Nova.amber : Nova.mint,
+      color: task['phase'] == 'waiting' ? Nova.amber : Nova.accent,
     ),
     subtitle: MetaLine([
       _label('phase', task['phase']),
@@ -856,9 +852,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       tooltip: t(article['saved'] == true ? 'Unsave article' : 'Save article'),
       icon: Icon(
         article['saved'] == true
-            ? CupertinoIcons.bookmark_fill
-            : CupertinoIcons.bookmark,
-        color: article['saved'] == true ? Nova.mint : Nova.secondary,
+            ? LucideIcons.bookmarkCheck
+            : LucideIcons.bookmark,
+        color: article['saved'] == true ? Nova.accent : Nova.secondary,
       ),
       onPressed: !store.available
           ? null
@@ -909,7 +905,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               ),
               const SizedBox(height: 18),
               DefaultTextStyle.merge(
-                style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
                 child: MetaLine([
                   article['source_name'] as String? ??
                       article['source_id'] as String?,
@@ -942,7 +938,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                   ),
                   onPressed: () =>
                       launchUrl(url, mode: LaunchMode.externalApplication),
-                  icon: const Icon(CupertinoIcons.arrow_up_right_square),
+                  icon: const Icon(LucideIcons.squareArrowOutUpRight),
                   label: Text(t('Open original')),
                 ),
               ],
@@ -1018,7 +1014,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             t(about.isEmpty ? 'Write' : 'Edit'),
             style: TextStyle(
               fontSize: 15,
-              color: store.available ? Nova.mint : Nova.tertiary,
+              color: store.available ? Nova.accent : Nova.tertiary,
             ),
           ),
         ),
@@ -1151,22 +1147,18 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     );
   }
 
-  Widget _notice(String text, {IconData icon = CupertinoIcons.wifi_slash}) =>
-      Padding(
-        padding: const EdgeInsets.fromLTRB(32, 0, 32, 12),
-        child: Row(
-          children: [
-            Icon(icon, size: 14, color: Nova.amber),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                text,
-                style: const TextStyle(color: Nova.amber, fontSize: 13),
-              ),
-            ),
-          ],
+  Widget _notice(String text, {IconData icon = LucideIcons.wifiOff}) => Padding(
+    padding: const EdgeInsets.fromLTRB(32, 0, 32, 12),
+    child: Row(
+      children: [
+        Icon(icon, size: 14, color: Nova.amber),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(text, style: TextStyle(color: Nova.amber, fontSize: 13)),
         ),
-      );
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1211,9 +1203,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 tooltip: 'New $_kind',
                 onPressed: store.available ? _create : null,
                 backgroundColor: store.available
-                    ? Nova.mint
-                    : Nova.mint.withValues(alpha: .25),
-                child: const Icon(CupertinoIcons.add, size: 26),
+                    ? Nova.accent
+                    : Nova.accent.withValues(alpha: .25),
+                child: const Icon(LucideIcons.plus, size: 26),
               )
             : null,
         body: NotificationListener<ScrollNotification>(
@@ -1222,7 +1214,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             return false;
           },
           child: RefreshIndicator(
-            color: Nova.mint,
+            color: Nova.accent,
             backgroundColor: Nova.cell,
             onRefresh: () async {
               if (widget.page == 1) {
@@ -1262,10 +1254,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     t('Offline · cached data. Reconnect to make changes.'),
                   ),
                 if (store.error != null)
-                  _notice(
-                    store.error!,
-                    icon: CupertinoIcons.exclamationmark_circle,
-                  ),
+                  _notice(store.error!, icon: LucideIcons.circleAlert),
                 if (widget.page == 0 &&
                     snapshot?.object('capabilities')['schedules'] == true) ...[
                   Padding(
@@ -1323,10 +1312,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       children: tasks.map(_task).toList(),
                     ),
                   if (feeds.isEmpty)
-                    EmptyNote(
-                      t('No active reminders'),
-                      icon: CupertinoIcons.bell,
-                    ),
+                    EmptyNote(t('No active reminders'), icon: LucideIcons.bell),
                   ...feeds.map(_feed),
                 ],
                 if (widget.page == 1) ...[
@@ -1356,7 +1342,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                   ? 'For you'
                                   : 'Public news, newest first',
                             ),
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Nova.secondary,
                               fontSize: 13,
                             ),
@@ -1371,7 +1357,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         else
                           IconButton(
                             tooltip: t('Refresh'),
-                            icon: const Icon(CupertinoIcons.refresh),
+                            icon: const Icon(LucideIcons.refreshCw),
                             onPressed: !store.available
                                 ? null
                                 : () => _runNews(
@@ -1385,10 +1371,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     ExpansionTile(
                       title: Text(
                         t('News sources'),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Nova.secondary,
-                        ),
+                        style: TextStyle(fontSize: 13, color: Nova.secondary),
                       ),
                       tilePadding: const EdgeInsets.symmetric(horizontal: 20),
                       dense: true,
@@ -1411,8 +1394,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                   : '${t('Last updated')} ${relativeTime(source['last_success'] as String?, widget.language)}',
                             ),
                             trailing: source['error'] != null
-                                ? const Icon(
-                                    CupertinoIcons.exclamationmark_circle,
+                                ? Icon(
+                                    LucideIcons.circleAlert,
                                     color: Nova.amber,
                                     size: 18,
                                   )
@@ -1430,7 +1413,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                               ? 'Could not save news. Please try again.'
                               : 'Some sources are unavailable. Saved news is still available.',
                         ),
-                        style: const TextStyle(color: Nova.amber, fontSize: 13),
+                        style: TextStyle(color: Nova.amber, fontSize: 13),
                       ),
                     ),
                   Padding(
@@ -1466,7 +1449,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                             ? 'Loading public news…'
                             : 'No articles yet. Pull down to retry.',
                       ),
-                      icon: CupertinoIcons.news,
+                      icon: LucideIcons.newspaper,
                     )
                   else
                     NovaSection(children: articles.map(_article).toList()),

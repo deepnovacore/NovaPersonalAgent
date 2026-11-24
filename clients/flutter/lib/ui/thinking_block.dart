@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show SelectableText, Tooltip;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 
 /// Last non-empty line of a thinking stream; used for one-line summaries.
@@ -76,15 +77,11 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        CupertinoIcons.sparkles,
-                        size: 16,
-                        color: Nova.mint,
-                      ),
+                      Icon(LucideIcons.sparkles, size: 16, color: Nova.accent),
                       const SizedBox(width: 8),
                       Text(
                         title,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Nova.secondary,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
@@ -97,7 +94,7 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                             summary,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Nova.tertiary,
                               fontSize: 12,
                             ),
@@ -108,17 +105,14 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                         const SizedBox(width: 12),
                         Text(
                           _duration(widget.elapsed!),
-                          style: const TextStyle(
-                            color: Nova.tertiary,
-                            fontSize: 12,
-                          ),
+                          style: TextStyle(color: Nova.tertiary, fontSize: 12),
                         ),
                       ],
                       const SizedBox(width: 8),
                       Icon(
                         expanded
-                            ? CupertinoIcons.chevron_up
-                            : CupertinoIcons.chevron_down,
+                            ? LucideIcons.chevronUp
+                            : LucideIcons.chevronDown,
                         size: 12,
                         color: Nova.tertiary,
                       ),
@@ -135,7 +129,7 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                   child: SingleChildScrollView(
                     child: SelectableText(
                       text,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Nova.secondary,
                         fontSize: 13,
                         height: 1.5,

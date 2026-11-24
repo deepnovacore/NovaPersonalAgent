@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -87,8 +88,8 @@ class AssistantText extends StatelessWidget {
             onPressed: () => onArtifactLink!(uri.toString()),
             icon: Icon(
               RegExp(r'\.html?$', caseSensitive: false).hasMatch(uri.path)
-                  ? Icons.open_in_new
-                  : Icons.insert_drive_file_outlined,
+                  ? LucideIcons.externalLink
+                  : LucideIcons.file,
               size: 18,
             ),
             label: Text(uri.pathSegments.last),

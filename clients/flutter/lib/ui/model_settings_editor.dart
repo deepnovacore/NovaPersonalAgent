@@ -314,10 +314,7 @@ Future<void> showModelSettingsEditor(
                   if (onChatGpt != null)
                     Text(
                       t('或使用 API', 'Or use an API'),
-                      style: const TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 13,
-                      ),
+                      style: TextStyle(color: Nova.secondary, fontSize: 13),
                     ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<String>(
@@ -380,10 +377,7 @@ Future<void> showModelSettingsEditor(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: Text(
                           note,
-                          style: const TextStyle(
-                            color: Nova.secondary,
-                            fontSize: 13,
-                          ),
+                          style: TextStyle(color: Nova.secondary, fontSize: 13),
                         ),
                       ),
                     if (view.allowKeyEntry) keyField,
@@ -474,10 +468,7 @@ Future<void> showModelSettingsEditor(
                   if (error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
-                      child: Text(
-                        error!,
-                        style: const TextStyle(color: Nova.red),
-                      ),
+                      child: Text(error!, style: TextStyle(color: Nova.red)),
                     ),
                 ],
               ),

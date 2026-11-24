@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 import 'tool_step.dart';
 
@@ -383,16 +384,14 @@ class _ToolTimelineState extends State<ToolTimeline> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      incomplete
-                          ? Icons.info_outline
-                          : Icons.check_circle_outline,
+                      incomplete ? LucideIcons.info : LucideIcons.circleCheck,
                       size: 15,
                     ),
                     const SizedBox(width: 8),
                     Flexible(child: Text(summary, style: bodySmall)),
                     const SizedBox(width: 4),
                     Icon(
-                      open ? Icons.expand_less : Icons.expand_more,
+                      open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
                       size: 16,
                       color: Nova.tertiary,
                     ),
@@ -448,7 +447,7 @@ class StepRail extends StatelessWidget {
             semanticsLabel: earlierStepsLabel(language, hiddenCount),
             child: Text(
               earlierStepsLabel(language, hiddenCount),
-              style: const TextStyle(color: Nova.mint, fontSize: 13),
+              style: TextStyle(color: Nova.accent, fontSize: 13),
             ),
           ),
         for (var i = 0; i < shown.length; i++)
@@ -543,14 +542,14 @@ class _StepTileState extends State<_StepTile> {
               ].join(' · '),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Nova.tertiary),
+              style: TextStyle(fontSize: 12, color: Nova.tertiary),
             ),
           if (detail != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 detail,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   height: 1.4,
                   color: Nova.tertiary,
@@ -597,9 +596,9 @@ class _FrameButton extends StatelessWidget {
           widthFactor: 1,
           child: Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
-              color: Nova.mint,
+              color: Nova.accent,
               decoration: TextDecoration.underline,
             ),
           ),
@@ -631,7 +630,7 @@ class _FramePreview extends StatelessWidget {
         if (data == null || data.isEmpty) {
           return Text(
             language == 'zh' ? '画面已不可用' : 'Screen no longer available',
-            style: const TextStyle(fontSize: 12, color: Nova.tertiary),
+            style: TextStyle(fontSize: 12, color: Nova.tertiary),
           );
         }
         return ConstrainedBox(
@@ -748,7 +747,7 @@ class StepRailPainter extends CustomPainter {
   final bool first, last;
 
   static Color dotColor(ToolStepState state) => switch (state) {
-    ToolStepState.run => Nova.mint,
+    ToolStepState.run => Nova.accent,
     ToolStepState.wait => Nova.amber,
     ToolStepState.ok => Nova.secondary,
     ToolStepState.dim => Nova.tertiary.withValues(alpha: .5),
@@ -765,7 +764,7 @@ class StepRailPainter extends CustomPainter {
     final color = dotColor(state);
     if (state == ToolStepState.run || state == ToolStepState.wait) {
       // Cover the line first so the translucent halo stays clean.
-      canvas.drawCircle(center, 7, Paint()..color = Nova.ink);
+      canvas.drawCircle(center, 7, Paint()..color = Nova.page);
       canvas.drawCircle(
         center,
         7,
