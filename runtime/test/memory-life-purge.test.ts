@@ -26,7 +26,15 @@ test('a purged legacy Profile and its migrated statement stay absent across Life
   await resource.open();await host.open()
   const first=(await rows()).find(row=>row.kind==='profile')!
   assert.equal((await host.command({type:'personal.command',method:'life.mutate',params:{op:'profile',expected_version:1,about:'SECOND PRIVATE PROFILE'},request_id:'edit-profile'}) as {ok:boolean}).ok,false,'the legacy profile is read-only')
+  const statements=()=>{const db=new DatabaseSync(path,{readOnly:true});try{return (db.prepare("SELECT count(*) n FROM memory_evidence WHERE source_id LIKE '%profile-statement'").get() as {n:number}).n}finally{db.close()}}
+  assert.equal(statements(),1,'the legacy introduction was migrated into one statement')
+  // A stale revision or an id that does not exist is rejected before anything, the migrated statement included, is removed.
+  for(const [id,expected_version] of [[first.entry_id,first.revision+1],[first.entry_id.replace(/[^:]+$/,'missing'),first.revision]] as const){
+   const result=await host.command({type:'personal.command',method:'memory.purge',params:{id,expected_version},request_id:'bad-purge-'+expected_version+id.length}) as {ok:boolean}
+   assert.equal(result.ok,false);assert.equal(statements(),1,'a rejected purge deletes nothing')
+  }
   await command('memory.purge',{id:first.entry_id,expected_version:first.revision},'first-purge')
+  assert.equal(statements(),0,'the purge removed the migrated statement in the same transaction')
   assert.deepEqual(host.life.snapshot().profile,{about:'',version:0})
   await host.close();await resource.close();client=new MemoryLedgerClient(path);resource=makeResource();await resource.open();host=make();await host.open()
   for(const kind of ['todo','idea','goal']){

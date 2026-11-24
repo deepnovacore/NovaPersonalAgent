@@ -25,3 +25,23 @@ test('a legacy hand-written introduction becomes one user-statement input, idemp
   }finally{db.close()}
  }finally{await memory.close().catch(()=>{/* already closed */});await rm(root,{recursive:true,force:true})}
 })
+
+test('an interrupted migration resumes its grant under current consent, and a later revocation is never overwritten',async()=>{
+ const root=await mkdtemp(join(await realpath(tmpdir()),'profile-statement-resume-')),path=join(root,'memory.sqlite')
+ const make=(inputConsent:boolean)=>new SubstrateMemoryResource({client:new MemoryLedgerClient(path),userId:'fixture',model:'fixture',inputConsent,personalMemoryEnabled:false,gateway:{async *stream(){/* unused */},complete(){return Promise.reject(Error('must not call model'))}}})
+ const grant=()=>{const db=new DatabaseSync(path,{readOnly:true});try{return db.prepare("SELECT payload_json FROM source_grants WHERE source_id LIKE '%profile-statement'").get() as {payload_json:string}|undefined}finally{db.close()}}
+ let memory=make(false)
+ try{
+  // The evidence lands but no grant is written: the same state as a crash between the two steps.
+  await memory.open({deferBackground:true});assert.equal(await memory.migrateProfileStatement('I keep sample notes.',2),true);await memory.close()
+  assert.equal(grant(),undefined)
+  memory=make(true);await memory.open({deferBackground:true})
+  assert.equal(await memory.migrateProfileStatement('I keep sample notes.',2),true,'the missing grant is completed')
+  await memory.close();assert.ok(grant(),'resumed under the consent in effect now')
+  memory=make(true);await memory.open({deferBackground:true})
+  await memory.setProcessingConsent('profile-statement',memory.processingGrant(false,2))
+  assert.equal(await memory.migrateProfileStatement('I keep sample notes.',2),false,'a revocation is respected')
+  await memory.close()
+  assert.equal((JSON.parse(grant()!.payload_json) as {extraction_provider:string|null}).extraction_provider,null)
+ }finally{await memory.close().catch(()=>{/* already closed */});await rm(root,{recursive:true,force:true})}
+})

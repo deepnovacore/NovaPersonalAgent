@@ -18,7 +18,8 @@ import type {TaskRecord} from './tasks.js'
 import type {TaskDecision} from './task-loop.js'
 import type {ProfileInput,ProfileDraft,ProfileObservation,ProfileCandidates} from './profile-warmup.js'
 import type {ProfileHistoryItem} from '../memory-substrate/source-processing.js'
-import {visibleProfile} from './profile-entries.js'
+import {appendProfileEntries,visibleProfile} from './profile-entries.js'
+import {PROFILE_STATEMENT_LOCATOR} from '../memory-substrate/profile-statement.js'
 
 const batchResult=z.object({batch:z.custom<ProcessingBatch>(),valid:z.boolean(),observed:z.boolean().optional(),published:z.boolean().optional()})
 const originalSchema=z.object({items:z.array(processingRefSchema.and(z.object({source_key:z.string(),text:z.string(),version:z.string(),source_kind:z.string(),observed_at:z.string(),locator:z.string(),source_metadata:z.record(z.string(),z.unknown()).nullable()})))})
@@ -121,7 +122,7 @@ export class SourceProcessingAgent{
    if(active.task_id){const task=this.host.tasks.get(active.task_id);if(!['completed','cancelled'].includes(task.phase)||task.pending_delivery||this.host.tasks.hasUnresolvedExecution(task.id))return}
    if(status.reconciliation_required||active.task_id)await this.operation({action:'retire',batch_id:active.id,task_id:active.task_id,run_id:active.run_id,reason:active.task_id?'task_terminal':'no_task_dispatched'})
   }
-  const batch=await this.operation({action:'claim'}) as ProcessingBatch|null
+  const batch=await this.operation({action:'claim',local_day:new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})}) as ProcessingBatch|null
   if(batch)await this.host.schedules.claimSourceProcessing(schedule.id,batch.id,batch.provider)
  }
  async bind(run:ScheduleRun,task:TaskRecord){if(run.processing&&!['completed','cancelled'].includes(task.phase)){const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null;recipe:string};if(status.recipe!==run.processing.recipe){await this.host.tasks.recoveryWait(task.id,'processing_recipe_changed');return}if(status.active_batch?.task_id===task.id)return;await this.operation({action:'bind',batch_id:run.processing.batch_id,task_id:task.id,run_id:run.run_id})}}
@@ -162,7 +163,7 @@ export class SourceProcessingAgent{
    const processingRefs=batch?.items??args.refs
    const original=originalSchema.parse(await this.operation({action:'evidence',refs:processingRefs,...owner}))
    const previous=await this.operation({action:'profile',batch_id:owner.batch_id}) as {revision:number;draft:ProfileDraft|null}
-   const inputs=(items:z.infer<typeof originalSchema>['items']):ProfileInput[]=>items.map(item=>item.source_kind==='conversation'||item.source_kind==='user_correction'?{id:item.evidence_id,version:item.version,content:item.text,origin:item.source_kind==='user_correction'?'stated':'inferred',observed_at:item.observed_at,source:{project:'Conversation',document:item.locator}}:item.source_kind==='file'?{id:item.evidence_id,version:item.version,content:item.text,origin:'inferred',source:{project:'资料',document:item.locator}}:profileSourceInput({id:item.evidence_id,hash:item.version,raw_text:item.text,observed_at:item.observed_at,source_kind:item.source_kind as 'im'|'mail',source_id:item.locator,source_metadata:item.source_metadata as EvidenceRecord['source_metadata']},4000))
+   const inputs=(items:z.infer<typeof originalSchema>['items']):ProfileInput[]=>items.map(item=>item.source_kind==='conversation'||item.source_kind==='user_correction'?{id:item.evidence_id,version:item.version,content:item.text,origin:item.source_kind==='user_correction'||item.locator.startsWith(PROFILE_STATEMENT_LOCATOR)?'stated':'inferred',observed_at:item.observed_at,source:{project:'Conversation',document:item.locator}}:item.source_kind==='file'?{id:item.evidence_id,version:item.version,content:item.text,origin:'inferred',source:{project:'资料',document:item.locator}}:profileSourceInput({id:item.evidence_id,hash:item.version,raw_text:item.text,observed_at:item.observed_at,source_kind:item.source_kind as 'im'|'mail',source_id:item.locator,source_metadata:item.source_metadata as EvidenceRecord['source_metadata']},4000))
    const entries=inputs(original.items)
    const signal=AbortSignal.any([this.host.scheduledAuthority.signal(grant),AbortSignal.timeout(600000)]),authorize=async()=>{this.host.scheduledAuthority.assert(grant,grant.fence);if(!await this.validate(grant))throw Error('processing_context_unavailable')}
    const projects=await this.projects(processingRefs),projectStamp=canonicalJson(projects),todoContext=await memory?.sourceProcessingTodoContext?.()
@@ -191,20 +192,27 @@ export class SourceProcessingAgent{
     compaction=context.compaction??null
     if(compaction){
      const grouped=new Map<string,ProfileInput>();for(const entry of inputs(context.items)){const existing=grouped.get(entry.id);grouped.set(entry.id,existing?{...existing,content:existing.content+'\n\n'+entry.content}:entry)}
-     profileEntries=[...grouped.values()];profileRefs=[...new Map([...processingRefs,...context.refs].map(ref=>[canonicalJson(ref),ref])).values()];profileContextKey=context.key;deferProfile=!context.ready;unchangedProfile=context.unchanged
+     // A daily, oversized or manual compaction must rewrite even when the observation selection is unchanged.
+     profileEntries=[...grouped.values()];profileRefs=[...new Map([...processingRefs,...context.refs].map(ref=>[canonicalJson(ref),ref])).values()];profileContextKey=context.key;deferProfile=!context.ready;unchangedProfile=context.unchanged&&!['daily','oversize','manual'].includes(compaction)
      // Rehydrate current original slices; cached observations are never used as factual text.
      observations=context.observations.map(item=>({...item,refs:item.refs.map(ref=>({entry_id:ref.evidence_id,version:context.items.find(original=>original.evidence_id===ref.evidence_id)!.version}))}))
     }
    }
+   // A deferred compaction still keeps this batch's candidates: they are appended now and compacted later.
+   if(compaction&&deferProfile&&!batch?.profile_only){compaction=null;profileContextKey=undefined;deferProfile=false;profileRefs=processingRefs}
    const append=!!memory?.sourceProcessingObserve&&!compaction
    const empty:ProfileDraft={about:null,work:[],interests:[]}
+   const candidateDraft:ProfileDraft={...empty,work:candidates?.work??[],interests:candidates?.interests??[],...(candidates?.keywords.length?{keywords:candidates.keywords}:{})}
    let draft:ProfileDraft
-   if(append)draft={...empty,work:candidates?.work??[],interests:candidates?.interests??[],...(candidates?.keywords.length?{keywords:candidates.keywords}:{})}
-   else if(deferProfile||unchangedProfile)draft=previous.draft??empty
+   if(append)draft=candidateDraft
+   else if(deferProfile||unchangedProfile&&!candidates)draft=previous.draft??empty
    else{
-    // One compaction over the stored profile; an empty result never replaces an existing profile (the host keeps it).
-    const {stats:compacted,...result}=await generate(profileEntries,signal,authorizeWithProjects,modelCall,observations,previous.draft)
-    draft=result as ProfileDraft;stats={...stats,...compacted}
+    // This batch's candidates join the stored entries first, so the compaction sees them; an empty result keeps that merged
+    // profile (the host never replaces an existing profile with nothing).
+    const base=candidates?appendProfileEntries(previous.draft??empty,candidateDraft,new Date().toISOString()).draft:previous.draft
+    const {stats:compacted,...result}=await generate(profileEntries,signal,authorizeWithProjects,modelCall,observations,base)
+    const generated=result as ProfileDraft
+    draft=!generated.about&&!generated.work.length&&!generated.interests.length&&!generated.keywords?.length&&base?base:generated;stats={...stats,...compacted}
    }
 
    await authorizeWithProjects()

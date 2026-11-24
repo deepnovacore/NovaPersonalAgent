@@ -1,5 +1,5 @@
 import {GatewayProactivity} from '../src/model/proactivity.js'
-import {GatewayPersonalWriter} from '../src/model/personal-writer.js'
+import {GatewayPersonalWriter,TIMELINE_BATCH_CALLS_MAX,TIMELINE_REFRESH_CALL_BUDGET} from '../src/model/personal-writer.js'
 import {GatewayTaskVerifier} from '../src/model/task-verifier.js'
 import {NewsService} from '../src/news/service.js'
 import assert from 'node:assert/strict'
@@ -592,6 +592,34 @@ test('the compose prompt asks for the optional question, closing and opening, ne
  assert.match(system,/question 仅当/);assert.match(system,/closing 仅当/);assert.match(system,/顶层 opening/);assert.match(system,/不扮演角色/)
 })
 
+test('each batch receives only the published cards citing its inputs, as keys, and prose never repeats an identifier the request sent',async()=>{
+ const prompts:string[]=[]
+ const card={temporal:{kind:'event',dates:[]},category:'Release g0',title:'Release prior-card-1 update (g0)',why_now:'g0 slipped',facts:[{text:'Release slipped in g0',quote:'Release slipped',ref:'e0'}],uncertainty:'',actions:[],refs:['e0'],closing:'g0 已完成'}
+ const gateway={complete:(request:CompleteRequest)=>{prompts.push(request.prompt);return Promise.resolve({text:JSON.stringify({opening:'先看 g0 的发布',cards:[card]})})}} as unknown as ModelGateway
+ const prior=[{id:'prior-card-1',title:'Release',category:'Release',why_now:'Slipping',anchor_date:'2026-10-16',evidence_ids:['m']},{id:'prior-card-2',title:'Elsewhere',category:'Other',why_now:'Unrelated',anchor_date:'2026-10-16',evidence_ids:['not-in-this-batch']}]
+ const result=await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline([{id:'m',version:'v1',kind:'im',text:'Release slipped again',observed_at:'2026-10-16T01:00:00Z'}],{local_date:'2026-10-17',timezone:'Asia/Shanghai',prior_cards:prior,new_input_ids:['m']},new AbortController().signal)
+ const sent=(JSON.parse(prompts[0]!) as {context:{prior_cards:{id:string;evidence_ids:string[]}[];new_input_ids:string[]}}).context
+ assert.deepEqual(sent.prior_cards.map(item=>[item.id,item.evidence_ids]),[['prior-card-1',['e0']]],'only the related card, with batch keys');assert.deepEqual(sent.new_input_ids,['e0'])
+ const {prior_id:_identity,...prose}=result.cards[0]! as {prior_id?:string};const text=JSON.stringify(prose)+result.opening
+ assert.doesNotMatch(text,/\bg0\b|prior-card-1/);assert.match(result.cards[0]!.title,/Release/)
+})
+
+test('one timeline refresh stops composing at its call budget and leaves the remaining batches pending for the next one',async()=>{
+ let compose=0
+ const gateway={complete:(request:CompleteRequest)=>{
+  const body=JSON.parse(request.prompt) as {inputs:{key:string}[];topics:{id:string}[]}
+  if(request.usage?.operation==='select')return Promise.resolve({text:JSON.stringify({topics:body.inputs.map(input=>({title:'Topic '+input.key,refs:[input.key]}))})})
+  if(request.usage?.operation==='reconcile')return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})})
+  if(request.usage?.operation==='compose')compose++
+  return Promise.resolve({text:'{"cards":[]}'})
+ }} as unknown as ModelGateway
+ const pool=Array.from({length:120},(_,i)=>({id:'m'+i,version:'v1',kind:'im',text:('Separate matter '+i+' ').padEnd(3000,'x'),observed_at:'2026-10-16T01:00:00Z'}))
+ const result=await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline(pool,{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
+ assert.ok(compose>0&&compose<=TIMELINE_REFRESH_CALL_BUDGET/TIMELINE_BATCH_CALLS_MAX,'composition stops within the budget: '+compose)
+ assert.ok((result.diagnostics?.pending_batches??0)>0,'the rest stays pending')
+ assert.ok((result.completed_input_ids?.length??0)<pool.length,'pending inputs are not reported as covered')
+})
+
 test('timeline can retain nine original references for a multi-day synthesis within conversation limits',async()=>{
  const card={temporal:{kind:'synthesis',dates:[]},category:'Design',title:'Design decisions converged across discussions',why_now:'Several dated messages support the same decision',facts:[{text:'Ask first',quote:'Ask first',ref:'e0'}],uncertainty:'',actions:[],refs:Array.from({length:9},(_,i)=>'e'+i)}
  const gateway=new ScriptedGateway([],JSON.stringify({cards:[card]})),writer=new GatewayPersonalWriter({gateway,model:'same'})
@@ -737,7 +765,7 @@ test('timeline review retains the user request even when the draft cites only th
 
 test('timeline incremental synthesis carries prior card ids only in composition and preserves revisions',async()=>{
  const requests:{system:string;prompt:string}[]=[]
- const prior={id:'card-1',title:'Previous node check',category:'Storage',why_now:'Earlier view',anchor_date:'2026-10-10'}
+ const prior={id:'card-1',title:'Previous node check',category:'Storage',why_now:'Earlier view',anchor_date:'2026-10-10',evidence_ids:['alert']}
  const card={temporal:{kind:'event',dates:[]},category:'Storage',title:'Node recovered',why_now:'A recovery was reported',facts:[{text:'The node recovered',quote:'node recovered',ref:'e0'}],uncertainty:'',actions:[],refs:['e0'],prior_id:'card-1'}
  const gateway={complete:(request:{system:string;prompt:string})=>{requests.push(request);return Promise.resolve({text:JSON.stringify({cards:[card]})})}} as unknown as ModelGateway
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline([{id:'alert',version:'1',kind:'im',text:'The node recovered',observed_at:'2026-10-17T00:00:00Z'}],{local_date:'2026-10-17',timezone:'UTC',prior_cards:[prior],new_input_ids:['alert']},new AbortController().signal)
@@ -745,8 +773,9 @@ test('timeline incremental synthesis carries prior card ids only in composition 
  for(const request of requests){
   assert.match(request.system,/本次是增量整理/)
   const body=JSON.parse(request.prompt) as {context:{prior_cards?:{id:string}[];new_input_ids?:string[]}}
-  assert.deepEqual(body.context.prior_cards,[prior])
-  assert.deepEqual(body.context.new_input_ids,['alert'])
+  // Each batch sees only the prior cards citing its inputs, with evidence and new ids written as this request's input keys.
+  assert.deepEqual(body.context.prior_cards,[{...prior,evidence_ids:['e0']}])
+  assert.deepEqual(body.context.new_input_ids,['e0'])
  }
  assert.equal(result.cards[0]?.prior_id,'card-1','the composition keeps the prior card id for the host to resolve')
 })

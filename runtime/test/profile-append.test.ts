@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {GatewayPersonalWriter,keywordShape} from '../src/model/personal-writer.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
-import {appendProfileEntries,assignProfileIds,profileCompactionDue,visibleProfile,PROFILE_LIMITS} from '../src/personal-agent/profile-entries.js'
+import {appendProfileEntries,assignProfileIds,mergeCompacted,normalizedEntryText,profileCompactionDue,visibleProfile,PROFILE_ENTRY_REFS,PROFILE_LIMITS} from '../src/personal-agent/profile-entries.js'
 import {profileInterestSchema,type ProfileDraft,type ProfileInput} from '../src/personal-agent/profile-warmup.js'
 
 test('a stored interest text is kept as is: ASCII colon, long unpunctuated text, and parsing twice never rewrite it',()=>{
@@ -50,14 +50,14 @@ test('compaction merges stored entries: the earliest id and added_at, the union 
  const many=Array.from({length:PROFILE_LIMITS.interests+3},(_,i)=>({label:'Topic '+i,detail:'',refs:['e0']}))
  const gateway=gatewayOf(()=>({about:{text:'You build Orchard; it may grow into a garden planner.',refs:[]},work:[{title:'Orchard',text:'Builds Orchard.',refs:['e0'],from:['w_late','w_early','unknown']},{title:'Invented',text:'Nothing cites it.',refs:['zz'],from:[]}],interests:many,keywords:[{text:'3D渲染',refs:['e0'],from:[]},{text:'B2B',refs:['e0'],from:[]}]}))
  const writer=new GatewayPersonalWriter({gateway,model:'fixture'})
- const {draft:compacted,stats}=await writer.compactProfile([input('c','I build Orchard and render 3D scenes for B2B clients.','2026-10-12T09:00:00+08:00')],signal,[],previous)
+ const started=Date.now()-1000;const {draft:compacted,stats}=await writer.compactProfile([input('c','I build Orchard and render 3D scenes for B2B clients.','2026-10-12T09:00:00+08:00')],signal,[],previous)
  const draft=compacted as ProfileDraft
  assert.equal(draft.work.length,1,'a stale entry is retired and an unsupported new one dropped')
  const work=draft.work[0]!
  assert.equal(work.id,'w_early','the merged entry keeps the earliest id');assert.equal(work.added_at,'2026-10-01T09:00:00+08:00')
  assert.deepEqual(work.refs.map(ref=>ref.entry_id).sort(),['a','b','c'],'references are the union')
  assert.equal(draft.interests.length,PROFILE_LIMITS.interests,'each kind converges to its cap')
- assert.equal(draft.interests[0]!.added_at,'2026-10-12T09:00:00+08:00','a new entry is dated from its own references')
+ assert.ok(Date.parse(draft.interests[0]!.added_at!)>=started,'a new entry is dated by the compaction that first adds it, not by its sources')
  assert.deepEqual(draft.keywords?.map(item=>item.text),['3D渲染','B2B'])
  assert.ok(draft.about&&draft.about.refs.length>0,'about cites the entries it summarizes when the model gave none')
  assert.deepEqual(stats,{entries_before:3,entries_after:1+PROFILE_LIMITS.interests+2})
@@ -77,19 +77,19 @@ test('keyword shape accepts digits inside a word and rejects dates, versions, co
 
 const ref=(id:string)=>[{entry_id:id,version:1}]
 const at=(day:number)=>`2026-10-${String(day).padStart(2,'0')}T09:00:00+08:00`
-test('append never rewrites stored entries, deduplicates by name and body, and dates new entries from their refs',()=>{
+test('append never rewrites stored entries, deduplicates by name or by body with a shared source, and dates new entries by the append',()=>{
  const previous=assignProfileIds(<ProfileDraft>{about:null,work:[{title:'Orchard',text:'Builds Orchard.',refs:ref('a'),added_at:at(1)}],interests:[{label:'Speech',detail:'Reads papers.',text:'Speech：Reads papers.',refs:ref('a'),added_at:at(1)}]})
- const {draft,stats}=appendProfileEntries(previous,{work:[{title:' orchard ',text:'Different body.',refs:ref('b')},{title:'Planner',text:'builds orchard',refs:ref('b')},{title:'Garden',text:'Plans a garden.',refs:ref('b')}],interests:[{label:'Codecs',detail:'',text:'Codecs',refs:ref('b')}],keywords:[{text:'Web3',refs:ref('b')}]},()=>at(9))
+ const {draft,stats}=appendProfileEntries(previous,{work:[{title:' orchard ',text:'Different body.',refs:ref('b')},{title:'Planner',text:'builds orchard',refs:ref('a')},{title:'Release',text:'builds orchard',refs:ref('b')},{title:'Garden',text:'Plans a garden.',refs:ref('b')}],interests:[{label:'Codecs',detail:'',text:'Codecs',refs:ref('b')}],keywords:[{text:'Web3',refs:ref('b')}]},at(9))
  assert.deepEqual(draft.work[0],previous.work[0],'the stored entry is untouched')
- assert.deepEqual(draft.work.map(item=>item.title),['Orchard','Garden'])
- assert.equal(draft.work[1]!.added_at,at(9));assert.match(draft.work[1]!.id!,/^w_[0-9a-f]{12}$/)
+ assert.deepEqual(draft.work.map(item=>item.title),['Orchard','Release','Garden'],'a body match from another source and title is a different entry')
+ assert.equal(draft.work[2]!.added_at,at(9));assert.match(draft.work[2]!.id!,/^w_[0-9a-f]{12}$/)
  assert.deepEqual(draft.keywords?.map(item=>item.text),['Web3'])
- assert.deepEqual(stats,{candidates:5,dedup_dropped:2,appended:3,overflow:0})
+ assert.deepEqual(stats,{candidates:6,dedup_dropped:2,appended:4,overflow:0})
 })
 
 test('append stops at four times the cap and counts the overflow',()=>{
  const full=assignProfileIds(<ProfileDraft>{about:null,work:Array.from({length:PROFILE_LIMITS.work*4},(_,i)=>({title:'W'+i,text:'t'+i,refs:ref('a')})),interests:[]})
- const {stats}=appendProfileEntries(full as ProfileDraft,{work:[{title:'New',text:'new',refs:ref('b')}],interests:[]},()=>undefined)
+ const {stats}=appendProfileEntries(full as ProfileDraft,{work:[{title:'New',text:'new',refs:ref('b')}],interests:[]},undefined)
  assert.deepEqual(stats,{candidates:1,dedup_dropped:0,appended:0,overflow:1})
 })
 
@@ -121,8 +121,38 @@ test('compaction triggers: first, rebuild, manual, oversize, and at most once pe
  assert.equal(profileCompactionDue({...base,draft:null}),'first')
  assert.equal(profileCompactionDue({...base,generation_current:false}),'rebuild')
  assert.equal(profileCompactionDue({...base,manual:true}),'manual')
- assert.equal(profileCompactionDue({...base,draft:{...draft,work:Array.from({length:PROFILE_LIMITS.work*2+1},(_,i)=>({title:'W'+i,text:'t',refs:ref('a')}))}}),'oversize')
+ assert.equal(profileCompactionDue({...base,appended_since:1,draft:{...draft,work:Array.from({length:PROFILE_LIMITS.work*2+1},(_,i)=>({title:'W'+i,text:'t',refs:ref('a')}))}}),'oversize')
+ assert.equal(profileCompactionDue({...base,compacted_day:'2026-11-23',draft:{...draft,work:Array.from({length:PROFILE_LIMITS.work*2+1},(_,i)=>({title:'W'+i,text:'t',refs:ref('a')}))}}),null,'a compaction that could not shrink is not retried until something is appended')
  assert.equal(profileCompactionDue({...base,appended_since:2}),'daily')
  assert.equal(profileCompactionDue({...base,appended_since:2,compacted_day:'2026-11-23'}),null,'already compacted today')
  assert.equal(profileCompactionDue(base),null,'nothing appended since the last compaction')
+})
+
+test('dedup keeps symbols that carry meaning inside a word: C, C++ and C#, .NET and NET stay distinct',()=>{
+ // The loose body key keeps meaningful symbols too.
+ for(const [a,b] of [['C','C++'],['C','C#'],['C++','C#'],['.NET','NET'],['Node.js','Nodejs']] as const)assert.notEqual(normalizedEntryText(a),normalizedEntryText(b),a+' vs '+b)
+ for(const [a,b] of [['Ｃ＋＋','c++'],['产品设计！','产品设计'],['  Web3 ','web3'],['维护发布流程。','维护发布流程']] as const)assert.equal(normalizedEntryText(a),normalizedEntryText(b),a+' vs '+b)
+ // Names dedup by the full id key (case and width fold, every symbol stays), the same rule as the mobile client.
+ const {draft}=appendProfileEntries(<ProfileDraft>{about:null,work:[],interests:[{id:'i_p',label:'产品设计',detail:'',text:'产品设计',refs:ref('a')}],keywords:[{id:'k_c',text:'C',refs:ref('a')}]},{work:[],interests:[{label:'产品设计！',detail:'',text:'产品设计！',refs:ref('b')}],keywords:[{text:'C++',refs:ref('b')},{text:'C#',refs:ref('b')},{text:'.NET',refs:ref('b')},{text:'c++',refs:ref('b')},{text:'Ｃ＋＋',refs:ref('b')},{text:'c',refs:ref('b')}]},at(9))
+ assert.deepEqual(draft.keywords?.map(item=>item.text),['C','C++','C#','.NET'])
+ assert.deepEqual(draft.interests.map(item=>item.label),['产品设计','产品设计！'])
+})
+
+test('a merge whose complete references cannot be kept leaves the stored entries as they are',()=>{
+ const many=(prefix:string)=>Array.from({length:PROFILE_ENTRY_REFS/2+1},(_,i)=>({entry_id:prefix+i,version:1}))
+ const previous=[{id:'w_a',title:'A',text:'a',refs:many('a'),added_at:at(1)},{id:'w_b',title:'B',text:'b',refs:many('b'),added_at:at(2)}]
+ const merged=mergeCompacted('work',previous,[{title:'AB',text:'ab',refs:[],from:['w_a','w_b']}],at(9))
+ assert.deepEqual(merged.map(item=>item.id),['w_a','w_b'],'the union would exceed the bound, so nothing is merged')
+ const fits=mergeCompacted('work',previous.map(item=>({...item,refs:item.refs.slice(0,3)})),[{title:'AB',text:'ab',refs:[],from:['w_a','w_b']}],at(9))
+ assert.equal(fits.length,1);assert.equal(fits[0]!.refs.length,6,'every reference is kept');assert.equal(fits[0]!.added_at,at(1))
+})
+
+test('a compaction that leaves a section out keeps it; only an explicit [] retires it',async()=>{
+ const previous:ProfileDraft={about:{text:'Old about',refs:[{entry_id:'a',version:1}]},work:[{id:'w_keep',added_at:at(1),title:'Orchard',text:'Builds it.',refs:[{entry_id:'a',version:1}]}],interests:[{id:'i_keep',added_at:at(1),label:'Speech',detail:'',text:'Speech',refs:[{entry_id:'a',version:1}]}],keywords:[]}
+ const onlyAbout=new GatewayPersonalWriter({gateway:gatewayOf(()=>({about:{text:'You build Orchard.',refs:['e0']}})),model:'fixture'})
+ const kept=(await onlyAbout.compactProfile([input('c','I build Orchard.')],signal,[],previous)).draft as ProfileDraft
+ assert.equal(kept.about?.text,'You build Orchard.');assert.deepEqual(kept.work.map(item=>item.id),['w_keep']);assert.deepEqual(kept.interests.map(item=>item.id),['i_keep'])
+ const retired=new GatewayPersonalWriter({gateway:gatewayOf(()=>({work:[],interests:[],keywords:[]})),model:'fixture'})
+ const cleared=(await retired.compactProfile([input('c','I build Orchard.')],signal,[],previous)).draft as ProfileDraft
+ assert.equal(cleared.about?.text,'Old about','a missing about is kept');assert.deepEqual(cleared.work,[]);assert.deepEqual(cleared.interests,[])
 })

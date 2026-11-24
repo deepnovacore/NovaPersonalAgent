@@ -2,7 +2,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {resolve as resolvePath} from 'node:path'
-import {resolveTimelineTime,resolveTimelineTimeDetailed,effectiveTimelineAnchor,quoteDates,messageDate,hasDateExpression} from '../src/personal-agent/timeline-time.js'
+import {resolveTimelineTime,resolveTimelineTimeDetailed,effectiveTimelineAnchor,quoteDates,quoteDatesInText,messageDate,hasDateExpression,modelTemporalSchema,temporalSchema} from '../src/personal-agent/timeline-time.js'
+type FixtureCase={name:string;text?:string;quote:string;observed_at:string;timezone:string;source_kind:string;message_date:string|null;dates:string[];claim?:{role:'occurred'|'started'|'deadline'|'scheduled';date:string}}
 const context={local_date:'2026-10-17',timezone:'Asia/Shanghai'}
 const source={id:'m',kind:'im',observed_at:'2026-10-12T18:00:00Z',text:'10月12日完成验收。10月10日开始，10月20日交付。'}
 const resolve=(temporal:Parameters<typeof resolveTimelineTime>[0],sources=[source])=>resolveTimelineTime(temporal,sources,context)
@@ -43,16 +44,37 @@ test('an unsupported, contradictory, impossible or future date claim is dropped 
 })
 
 test('shared date fixture: every quote supports exactly the documented dates',()=>{
- const fixture=JSON.parse(readFileSync(resolvePath(import.meta.dirname,import.meta.dirname.includes('/dist/')?'../../..':'../..','tests/fixtures/personal-agent/v1/contract/dates.json'),'utf8')) as {cases:{name:string;quote:string;observed_at:string;timezone:string;source_kind:string;message_date:string|null;dates:string[]}[]}
+ const fixture=JSON.parse(readFileSync(resolvePath(import.meta.dirname,import.meta.dirname.includes('/dist/')?'../../..':'../..','tests/fixtures/personal-agent/v1/contract/dates.json'),'utf8')) as {cases:FixtureCase[];strict_cases:FixtureCase[];pending_cases:unknown[]}
  assert.ok(fixture.cases.length>=30)
- for(const item of fixture.cases){
-  const input={id:'q',kind:item.source_kind,observed_at:item.observed_at,text:item.quote}
+ assert.ok(fixture.strict_cases.length>=13);assert.deepEqual(fixture.pending_cases,[],'every known misreading is fixed')
+ for(const item of [...fixture.cases,...fixture.strict_cases]){
+  const input={id:'q',kind:item.source_kind,observed_at:item.observed_at,text:item.text??item.quote}
   assert.equal(messageDate(input,item.timezone),item.message_date,item.name)
-  assert.deepEqual(quoteDates(item.quote,input,item.timezone),item.dates,item.name)
+  // The quote is checked at its place in the whole cited text; a quote that is the whole text reads the same either way.
+  assert.deepEqual(quoteDatesInText(input.text,item.quote,input,item.timezone),item.dates,item.name)
+  if(!item.text)assert.deepEqual(quoteDates(item.quote,input,item.timezone),item.dates,item.name)
   // The occurred-date exemption recognizes exactly the quotes that carry a date expression for a message.
-  if(item.message_date&&item.dates.length)assert.equal(hasDateExpression(item.quote),true,item.name)
+  if(item.message_date&&item.dates.length&&!item.text)assert.equal(hasDateExpression(item.quote),true,item.name)
+  if(item.claim){
+   // The model may write a day that does not exist: parsing keeps the card, the host drops only that claim and counts it.
+   const temporal={kind:item.claim.role==='deadline'?'deadline' as const:'event' as const,dates:[{...item.claim,ref:'q',quote:item.quote}]}
+   assert.equal(modelTemporalSchema.safeParse(temporal).success,true,item.name);assert.equal(temporalSchema.safeParse(temporal).success,false,'stored time stays strict')
+   const resolved=resolveTimelineTimeDetailed(temporal,[input],{local_date:item.message_date!,timezone:item.timezone})!
+   assert.equal(resolved.dropped,1,item.name);assert.deepEqual(resolved.temporal.dates,[]);assert.equal(resolved.time.kind,'ongoing');assert.equal(resolved.time.anchor_basis,'reported')
+  }
  }
  assert.equal(hasDateExpression('明确交互以提问为入口'),false);assert.equal(hasDateExpression('v1.2 已发布'),false)
+})
+
+test('a claim quoting a fragment of a longer date expression is dropped at its place in the source',()=>{
+ const ctx={local_date:'2026-11-23',timezone:'Asia/Shanghai'}
+ const msg={id:'m',kind:'im',observed_at:'2026-11-23T02:00:00Z',text:'下下周一上线，下周一至周五集中测试，坐13号线过去'}
+ for(const [quote,date] of [['下周一','2026-11-30'],['周五','2026-11-27'],['周五','2026-12-04'],['3号','2026-12-03']] as const){
+  const resolved=resolveTimelineTimeDetailed({kind:'scheduled',dates:[{role:'scheduled',date,ref:'m',quote}]},[msg],ctx)!
+  assert.equal(resolved.dropped,1,quote+' '+date);assert.equal(resolved.time.scheduled_on,null)
+ }
+ const kept=resolveTimelineTimeDetailed({kind:'scheduled',dates:[{role:'scheduled',date:'2026-12-07',ref:'m',quote:'下下周一上线'}]},[msg],ctx)!
+ assert.equal(kept.dropped,0);assert.equal(kept.time.scheduled_on,'2026-12-07')
 })
 
 test('weekday, N-hao and English claims resolve through the card, and the plain message-day occurrence exemption knows them',()=>{

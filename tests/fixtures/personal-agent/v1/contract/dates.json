@@ -2,6 +2,7 @@
   "description": "Which calendar dates a quoted span can support. A timeline date claim {date, quote} is accepted only when `date` is in the set computed from the quote; otherwise only that claim is dropped and the card keeps its reported anchor. Shared by the runtime (timeline-time.ts) and the Dart client.",
   "input": {
     "quote": "The exact cited span. Only expressions inside it count.",
+    "text": "Optional: the whole cited source text the quote was cut from. Absent means the quote is the whole text.",
     "observed_at": "When the source message was recorded (ISO 8601 instant).",
     "timezone": "IANA zone used to turn observed_at into the message's local day.",
     "source_kind": "im | mail use observed_at as the message day; any other kind (file, memory, calendar) has no message day, so relative words and year-less dates support nothing.",
@@ -19,9 +20,13 @@
     "本周X / 这周X / 这个周X / this <weekday>: the message's week only.",
     "下周X / 下个周X / 下星期X / 下礼拜X / next <weekday>: the following week.",
     "上周X / 上个周X / 上星期X / 上礼拜X / last <weekday>: the previous week.",
+    "下下周X / 下下个周X: two weeks after the message week; 上上周X / 上上个周X: two weeks before it.",
+    "A weekday range (<weekday> 至|到|~|～|-|–|—|to|through <weekday>, either end with or without a week prefix, e.g. 周一至周五, 下周一到周五, Mon-Fri) is a span, not a day: no weekday inside it supports any date.",
     "Bare 周X / 星期X / 礼拜X / <weekday> (also 每周X): the message's week, plus the following week when that day is already before the message day.",
     "English weekday words: monday|mon, tuesday|tues|tue, wednesday|wed, thursday|thurs|thur|thu, friday|fri, saturday|sat, sunday|sun.",
-    "N号 / N日 without a month (N = 1..31, not preceded by a digit, 月, '/', '-', '.' or 年): day N of the message's month and of the previous and next months, where that day exists."
+    "N号 / N日 without a month (N = 1..31, not preceded by a digit, 月, '/', '-', '.', 年, 第 or an ASCII letter, and not followed by a digit or one of 线楼门房室位床车道口窗台厅馆院座机柜包箱, so ordinals such as 第12号, codes such as A3号 and names such as 3号线 or 2号室 are not days): day N of the message's month and of the previous and next months, where that day exists.",
+    "A day-of-month range (N号|N日 至|到|~|～|-|–|— N号|N日, e.g. 1号到5号, 3日至8日, with the same left-hand exclusions as N号) is a span, not a day: neither end supports any date.",
+    "Position: expressions are found on the whole cited text (`text`, the quote itself when absent), ranges first. A quote supports only the expressions lying entirely within one occurrence of it, so a fragment of a longer expression (下周一 cut from 下下周一, 周五 cut from 下周一至周五, 3号 cut from 13号线) supports nothing."
   ],
   "cases": [
     {"name": "next-week weekday", "quote": "下周三前提交", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-12-02"]},
@@ -79,13 +84,22 @@
     {"name": "documents have no message year for year-less dates", "quote": "11月2日发布", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "file", "message_date": null, "dates": []},
     {"name": "no date expression", "quote": "明确交互以提问为入口", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
   ],
-  "pending_description": "Known misreadings in both clients, recorded with the intended result. Tests skip this group; a fix moves a case into `cases`. Cases with `claim` are about the date claim, not the quote: the card must stay and only that claim be dropped.",
-  "pending_cases": [
+  "strict_description": "Former misreadings, now fixed and asserted by both clients: the quote supports exactly `dates`. Cases with `claim` are about a date claim, not the quote: a claim naming a day that does not exist is dropped alone and counted, and the card stays with an ongoing/reported anchor; the reply is not rejected.",
+  "strict_cases": [
     {"name": "xia-xia-zhou is two weeks ahead, not next week", "quote": "下下周一上线", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-12-07"]},
     {"name": "a weekday range is not a single-day anchor", "quote": "周一至周五值班", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
     {"name": "a next-week weekday range is not a single-day anchor, and its bare end is not this week", "quote": "下周一至周五集中测试", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
     {"name": "a ticket ordinal is not a day of month", "quote": "工单第12号已关闭", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
     {"name": "a metro line name is not a day of month", "quote": "坐3号线过去", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
-    {"name": "a nonexistent claimed date drops only that claim", "quote": "月底前交付", "observed_at": "2026-02-20T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-02-20", "dates": [], "claim": {"role": "deadline", "date": "2026-02-30"}, "expect": "card kept with an ongoing/reported anchor; the claim is dropped and counted, the reply is not rejected"}
-  ]
+    {"name": "a nonexistent claimed date drops only that claim", "quote": "月底前交付", "observed_at": "2026-02-20T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-02-20", "dates": [], "claim": {"role": "deadline", "date": "2026-02-30"}, "expect": "card kept with an ongoing/reported anchor; the claim is dropped and counted, the reply is not rejected"},
+    {"name": "next week cut from xia-xia-zhou supports nothing", "text": "下下周一上线", "quote": "下周一", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a weekday cut from a weekday range supports nothing", "text": "下周一至周五集中测试", "quote": "周五", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a day cut from a metro line name supports nothing", "text": "坐13号线过去", "quote": "3号", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a whole expression inside a longer text still counts", "text": "前天聊过，下周一上线", "quote": "下周一上线", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": ["2026-11-30"]},
+    {"name": "a day-of-month range is not a single-day anchor", "quote": "1号到5号放假", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a letter-prefixed number is a code, not a day of month", "quote": "A3号已关闭", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []},
+    {"name": "a room name is not a day of month", "quote": "2号室开会", "observed_at": "2026-11-23T02:00:00Z", "timezone": "Asia/Shanghai", "source_kind": "im", "message_date": "2026-11-23", "dates": []}
+  ],
+  "pending_description": "Known misreadings in both clients, recorded with the intended result. Tests skip this group; a fix moves a case into `strict_cases`.",
+  "pending_cases": []
 }

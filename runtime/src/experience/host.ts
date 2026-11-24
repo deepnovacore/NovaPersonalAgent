@@ -3,7 +3,7 @@ import {readFile,writeFile,rename} from 'node:fs/promises'
 import {z} from 'zod'
 import {PersonalAgentHost} from '../personal-agent/host.js'
 import {resolvedTimeSchema} from '../personal-agent/timeline-time.js'
-import {timelineReplySchema} from '../personal-agent/timeline-brief.js'
+import {groundTimelineFactQuotes,timelineReplySchema} from '../personal-agent/timeline-brief.js'
 import {SuggestionPool} from '../core/suggestions.js'
 import type {JsonValue} from '../core/events.js'
 
@@ -32,10 +32,14 @@ export async function createExperienceHost(options:ExperienceHostOptions){
  const abort=new AbortController()
  const validateRefs=(value:z.infer<typeof snapshotSchema>)=>{
   for(const row of [...value.profile,...value.timeline])if(row.refs.some(id=>!byId.has(id)))throw Error('experience_reference_invalid')
-  for(const row of value.timeline)for(const claim of [...row.facts??[],...row.people??[],...row.temporal?.dates??[]])if(!row.refs.includes(claim.ref)||claim.quote===undefined||!byId.get(claim.ref)?.text.includes(claim.quote))throw Error('experience_reference_invalid')
-  return value
+  // Ref membership, people quotes and date claims are strict; a fact quote follows the shared timeline rule (removed, fact kept).
+  for(const row of value.timeline){
+   for(const fact of row.facts??[])if(!row.refs.includes(fact.ref))throw Error('experience_reference_invalid')
+   for(const claim of [...row.people??[],...row.temporal?.dates??[]])if(!row.refs.includes(claim.ref)||!byId.get(claim.ref)?.text.includes(claim.quote))throw Error('experience_reference_invalid')
+  }
+  return {...value,timeline:value.timeline.map(row=>row.facts?{...row,facts:groundTimelineFactQuotes(row.facts,ref=>byId.get(ref)?.text).facts}:row)}
  }
- validateRefs(original)
+ projection=validateRefs(original)
  let saved:string|undefined
  try{saved=await readFile(projectionPath,'utf8')}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
  if(saved!==undefined){
