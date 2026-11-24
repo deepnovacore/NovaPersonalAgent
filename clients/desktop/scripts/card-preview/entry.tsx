@@ -12,9 +12,11 @@ import {setLanguage} from '../../src/renderer/locale.mjs'
 import {WorkspacePage} from '../../src/renderer/react/pages.tsx'
 import {DesktopTheme} from '../../src/renderer/react/theme.tsx'
 
+/** 'file' when the server was started with --data, else 'sample'. */
+declare const PREVIEW_DEFAULT_DATA:string
 const params=new URLSearchParams(location.search)
 const get=(key:string,fallback:string)=>params.get(key)??fallback
-const page=get('page','timeline'),en=get('lang','zh')==='en',theme=get('theme','system'),source=get('data','sample'),width=Number(get('width','760'))
+const page=get('page','timeline'),en=get('lang','zh')==='en',theme=get('theme','system'),source=get('data',PREVIEW_DEFAULT_DATA),width=Number(get('width','760'))
 setLanguage(en?'en':'zh-CN')
 // The app follows the system colour scheme; the preview pins it so both can be checked side by side.
 if(theme!=='system'){const original=window.matchMedia.bind(window);window.matchMedia=(query:string)=>/prefers-color-scheme:\s*dark/.test(query)?{...original(query),matches:theme==='dark',media:query,addEventListener(){},removeEventListener(){}} as any:original(query)}

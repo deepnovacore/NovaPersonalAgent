@@ -16,7 +16,7 @@ const out=process.env.NOVA_PREVIEW_OUT??join(homedir(),'.cache','nova-build','ca
 await rm(out,{recursive:true,force:true});await mkdir(out,{recursive:true})
 await writeFile(join(out,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Card preview</title><link rel="stylesheet" href="entry.css"><style>html,body{overflow:auto!important;height:auto!important}</style></head><body><div id="root"></div><script type="module" src="entry.js"></script></body></html>')
 if(data)await copyFile(resolve(data),join(out,'data.json'))
-const context=await esbuild.context({entryPoints:[join(here,'card-preview','entry.tsx')],bundle:true,format:'esm',outdir:out,jsx:'automatic',sourcemap:'inline',loader:{'.png':'dataurl','.svg':'dataurl','.webp':'dataurl','.woff2':'dataurl'},define:{'process.env.NODE_ENV':'"development"'},logLevel:'info'})
+const context=await esbuild.context({entryPoints:[join(here,'card-preview','entry.tsx')],bundle:true,format:'esm',define:{PREVIEW_DEFAULT_DATA:JSON.stringify(data?'file':'sample')},outdir:out,jsx:'automatic',sourcemap:'inline',loader:{'.png':'dataurl','.svg':'dataurl','.webp':'dataurl','.woff2':'dataurl'},define:{'process.env.NODE_ENV':'"development"'},logLevel:'info'})
 await context.watch()
 await context.serve({servedir:out,host:'127.0.0.1',port})
 console.log('Card preview: http://127.0.0.1:'+port+'/'+(data?'?data=file':''))
