@@ -109,7 +109,7 @@ void main() {
       expectReadable(tester, 'Sample profile');
       expectReadable(tester, 'Profile');
       expectReadable(tester, 'Written by you');
-      expectReadable(tester, 'View and edit');
+      expectReadable(tester, 'View full profile');
       expect(tester.takeException(), isNull);
     });
     testWidgets('Timeline cards and nested step contrast in $brightness', (

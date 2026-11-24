@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'timeline_page.dart';
 import 'timeline_briefs.dart';
+import 'profile_tags.dart';
 import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
 import '../connectors/feishu/host.dart';
@@ -11,11 +12,11 @@ import '../context/profile_repository.dart';
 import '../context/secure_persistence.dart';
 import '../context/source_store.dart' show sourceAccessExpiry;
 import '../context/local_publication.dart';
-import '../context/timeline_time.dart';
+import '../context/profile_entries.dart';
 
 /// Local projection; only individually confirmed candidates enter the Life path.
 class LocalProfileResults extends StatelessWidget
-    implements TimelineBriefSummary {
+    implements TimelineBriefSummary, TimelineOpeningSource {
   const LocalProfileResults({
     super.key,
     required this.host,
@@ -30,7 +31,11 @@ class LocalProfileResults extends StatelessWidget
     this.onOpenConnectors,
     this.emptyHint,
     this.adoptTodo,
+    this.onAction,
   });
+
+  /// The existing discuss path: puts a draft in the composer, never sends.
+  final void Function(String draft)? onAction;
   final ProfileGenerationCoordinator? generation;
   final FeishuHost host;
   final LocalPublicationContext publication;
@@ -72,14 +77,22 @@ class LocalProfileResults extends StatelessWidget
     return entries.whereType<Map>().where((entry) {
       if ((entry['kind'] ?? 'profile') != 'timeline') return false;
       if (entry['brief'] is! Map) return false;
-      final at = DateTime.tryParse(
-        '${effectiveTimelineAnchor(entry['time'] as Map?)['anchor_date'] ?? entry['observed_at'] ?? ''}',
-      )?.toLocal();
+      final at = timelineEntryDay(entry);
       return at != null &&
           at.year == day.year &&
           at.month == day.month &&
           at.day == day.day;
     }).length;
+  }
+
+  /// The saved timeline's opening line, when the local writer produced one.
+  @override
+  String? timelineOpening() {
+    if (!host.restored || kind != 'timeline') return null;
+    final opening = repository?.value?['opening'];
+    return opening is String && opening.trim().isNotEmpty
+        ? opening.trim()
+        : null;
   }
 
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>, String)?
@@ -298,7 +311,9 @@ class LocalProfileResults extends StatelessWidget
             ),
           for (final section in ['timeline', 'profile', 'todo_candidate'])
             if (entries.any((e) => (e['kind'] ?? 'profile') == section)) ...[
-              if (section == 'timeline')
+              if (section == 'timeline') ...[
+                // Inside the Timeline page the page names this section.
+                if (kind == 'all') ListTile(title: Text(t('近况', 'Updates'))),
                 TimelineBriefs(
                   entries: entries.where((e) => e['kind'] == section).toList(),
                   language: language,
@@ -306,8 +321,10 @@ class LocalProfileResults extends StatelessWidget
                       value['available_evidence_ids'] as List? ?? [],
                   onOpenSources: (entry) =>
                       _showSources(context, profile, entry),
-                )
-              else ...[
+                  onAction: onAction,
+                  historical: value['historical'] == true,
+                ),
+              ] else ...[
                 ListTile(
                   title: Text(
                     section == 'timeline'
@@ -319,7 +336,11 @@ class LocalProfileResults extends StatelessWidget
                 ),
                 for (final entry
                     in entries
-                        .where((e) => (e['kind'] ?? 'profile') == section)
+                        .where(
+                          (e) =>
+                              (e['kind'] ?? 'profile') == section &&
+                              !(section == 'profile' && _tagged(e)),
+                        )
                         .toList()
                       ..sort(
                         (a, b) => '${a['observed_at'] ?? ''}'.compareTo(
@@ -327,6 +348,7 @@ class LocalProfileResults extends StatelessWidget
                         ),
                       ))
                   _entry(context, profile, entry, section, value),
+                if (section == 'profile') _tags(entries),
               ],
             ],
           _coverage(context, value),
@@ -473,11 +495,6 @@ class LocalProfileResults extends StatelessWidget
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          t('近况', 'Updates'),
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
         if (loading) ...[
           const LinearProgressIndicator(minHeight: 2),
           const SizedBox(height: 12),
@@ -533,6 +550,36 @@ class LocalProfileResults extends StatelessWidget
       ],
     ),
   );
+
+  /// Keyword and interest sections with structured items render as chips.
+  static bool _tagged(Map entry) =>
+      (entry['key'] == 'keywords' || entry['key'] == 'interests') &&
+      entry['items'] is List;
+
+  Widget _tags(List<Map> entries) {
+    List<Map<String, dynamic>> items(String key) {
+      final entry = entries.where((e) => e['key'] == key && _tagged(e));
+      if (entry.isEmpty) return const [];
+      final raw = (entry.first['items'] as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+      return newestProfileItems(raw).take(profileDisplayCaps[key]!).toList();
+    }
+
+    final keywords = profileKeywordItems(items('keywords'));
+    final interests = profileInterestItems(items('interests'));
+    if (keywords.isEmpty && interests.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: ProfileTags(
+        scope: 'local',
+        keywords: keywords,
+        interests: interests,
+        language: language,
+      ),
+    );
+  }
 
   Widget _entry(
     BuildContext context,

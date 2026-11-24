@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'shared_idea_suggestions.dart';
 import 'scheduled_tasks_page.dart';
-import '../context/display_contract.dart' show profileInterestTexts;
+import 'profile_tags.dart';
 import 'news_interests.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -962,7 +962,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final suggested = version > 0 ? '' : draft['about'] as String? ?? '';
     final work = version > 0 ? const [] : _rows(draft['work']);
     final about = confirmed.isNotEmpty ? confirmed : suggested;
-    final interests = profileInterestTexts(draft);
+    // Structured items first; older hosts send "label：detail" strings.
+    final interests = profileInterestItems(
+      draft['interest_items'] is List &&
+              (draft['interest_items'] as List).isNotEmpty
+          ? draft['interest_items']
+          : draft['interests'],
+    );
+    final keywords = profileKeywordItems(draft['keywords']);
     final memory = snapshot?.object('memory') ?? {};
     final overview = memory['overview'] as Map?;
     final entries = _rows(
@@ -1008,15 +1015,19 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               ),
           ],
         ),
-      if (interests.isNotEmpty)
+      if (interests.isNotEmpty || keywords.isNotEmpty)
         NovaSection(
-          header: widget.language == 'zh' ? '关注' : 'Interests',
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(interests.join(' · ')),
+                child: ProfileTags(
+                  scope: 'host',
+                  keywords: keywords,
+                  interests: interests,
+                  language: widget.language,
+                ),
               ),
             ),
           ],
