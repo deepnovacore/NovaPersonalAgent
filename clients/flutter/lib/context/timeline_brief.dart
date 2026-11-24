@@ -387,7 +387,7 @@ Map<String, dynamic> normalizeTimelineBrief(
           (question['options'] as List).length > 3)) {
     reject('question_schema', '.question');
   }
-  return {
+  final card = <String, dynamic>{
     'kind': kind,
     'category': category,
     if (value.containsKey('temporal')) 'temporal': value['temporal'],
@@ -505,7 +505,48 @@ Map<String, dynamic> normalizeTimelineBrief(
     if (value.containsKey('closing'))
       'closing': text(value['closing'], 60, '.closing'),
   };
+  // A closing line says the matter ended; it stays only when a verified
+  // quote of this card says so (the Host applies the same rule).
+  if (!(card['facts'] as List).any(
+    (fact) => fact['quote'] is String && affirmsCompletion(fact['quote']),
+  )) {
+    card.remove('closing');
+  }
+  return card;
 }
+
+final _completion = RegExp(
+  r'已?完成|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b',
+  caseSensitive: false,
+  unicode: true,
+);
+final _notDoneCn = RegExp(
+  '未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快',
+  unicode: true,
+);
+final _notDoneEn = RegExp(
+  r"\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b",
+  caseSensitive: false,
+);
+final _clauseEnd = RegExp(r'[，。,;；!！\n]|\.(?:\s|$)');
+final _asks = RegExp(r'[?？]|吗\s*$');
+final _latin = RegExp('[a-zA-Z]');
+
+/// Whether [quote] affirms that something finished: a completion word counts
+/// only in a clause that is not a question and where no negation, plan or
+/// condition precedes it. Mirrors `affirmsCompletion` in the runtime's
+/// timeline-brief.ts.
+bool affirmsCompletion(String quote) => quote.split(_clauseEnd).any((clause) {
+  if (_asks.hasMatch(clause)) return false;
+  for (final match in _completion.allMatches(clause)) {
+    final before = clause.substring(0, match.start);
+    final head = _latin.hasMatch(match[0]!) || before.length < 6
+        ? before
+        : before.substring(before.length - 6);
+    if (!_notDoneCn.hasMatch(head) && !_notDoneEn.hasMatch(head)) return true;
+  }
+  return false;
+});
 
 /// Revision written on new timeline cards: 3 adds `kind`/`category` and the
 /// lenient quote and date grounding. Revision 2 cards stay readable and

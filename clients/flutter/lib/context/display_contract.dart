@@ -368,6 +368,7 @@ Map<String, dynamic> _time(Object? value) {
     final parsed = DateTime.tryParse('${day}T00:00:00Z');
     return parsed != null && parsed.toIso8601String().substring(0, 10) == day;
   }
+
   if (!const {
         'event',
         'ongoing',

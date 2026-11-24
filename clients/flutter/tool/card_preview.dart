@@ -164,6 +164,24 @@ void main() {
     if (out.isEmpty) {
       fail('Set NOVA_PREVIEW_OUT to a directory outside the repository.');
     }
+    // Private content never lands in the working tree, symlinks included:
+    // the nearest existing ancestor of the output is resolved before creating it.
+    final repo = Directory('../..').resolveSymbolicLinksSync();
+    bool inRepo(FileSystemEntity entity) {
+      var at = entity.absolute, rest = '';
+      while (!at.existsSync()) {
+        rest = '/${at.uri.pathSegments.lastWhere((s) => s.isNotEmpty)}$rest';
+        at = at.parent;
+      }
+      return '${at.resolveSymbolicLinksSync()}$rest/'.startsWith('$repo/');
+    }
+
+    final source = Platform.environment['NOVA_PREVIEW_DATA'] ?? '';
+    if (inRepo(Directory(out)) || source.isNotEmpty && inRepo(File(source))) {
+      fail(
+        'NOVA_PREVIEW_OUT and NOVA_PREVIEW_DATA must be outside the repository.',
+      );
+    }
     Directory(out).createSync(recursive: true);
     // ignore: invalid_use_of_visible_for_testing_member
     SharedPreferences.setMockInitialValues({});

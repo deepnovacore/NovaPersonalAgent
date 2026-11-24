@@ -436,17 +436,24 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
       for (final option in _maps(question?['options']))
         if (_text(option['label']).isNotEmpty) _text(option['label']),
     ];
-    final asks =
-        questionText.isNotEmpty && options.length >= 2 && options.length <= 3;
+    // Same degradation as the desktop card: the question text shows whenever
+    // it exists; at most three options, offered only when two or more remain.
+    final asks = questionText.isNotEmpty;
+    final offered = options.length >= 2
+        ? options.take(3).toList()
+        : const <String>[];
     // Historical cards and cards whose sources are gone keep the question
     // but offer no answers.
-    final answerable =
-        asks &&
+    // The Host projection carries both flags inside `brief`.
+    final actionable =
         onAction != null &&
         !widget.historicalKeys.contains(entry['key']) &&
         entry['historical'] != true &&
+        brief['historical'] != true &&
         entry['sources_available'] != false &&
+        brief['sources_available'] != false &&
         (onOpenSources == null || _sourceAvailable(entry));
+    final answerable = asks && actionable && offered.isNotEmpty;
     final clock = entry['observed_at'] is String
         ? _clockLabel(entry['observed_at'] as String)
         : '';
@@ -731,7 +738,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final option in options)
+                        for (final option in offered)
                           OutlinedButton(
                             key: ValueKey('timeline-option-$key-$option'),
                             style: OutlinedButton.styleFrom(
@@ -752,7 +759,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
               ),
             ),
           ],
-          if (onAction != null && actions.isNotEmpty) ...[
+          if (actionable && actions.isNotEmpty) ...[
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,

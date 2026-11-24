@@ -638,7 +638,7 @@ test('companion fields: a malformed question is dropped alone, a closing needs h
 
 test('only an affirmative statement supports completion: negations, plans, conditions and questions do not',()=>{
  for(const quote of ['发布已完成','验收已经结束了','会议已结束','The migration is done','Release shipped on Friday','主要功能已完成'])assert.equal(affirmsCompletion(quote),true,quote)
- for(const quote of ['验收尚未完成，周五再试','还没完成','计划周五完成','如果明天上线就通知大家','预计下周交付','完成了吗','not yet resolved','The issue is not resolved','will be done tomorrow','We plan to ship next week','if it is released today','Is it finished?'])assert.equal(affirmsCompletion(quote),false,quote)
+ for(const quote of ['验收尚未完成，周五再试','还没完成','计划周五完成','如果明天上线就通知大家','预计下周交付','完成了吗','not yet resolved','The issue is not resolved','will be done tomorrow','We plan to ship next week','if it is released today','Is it finished?','The review is incomplete.','We plan to have the final review completed Friday.'])assert.equal(affirmsCompletion(quote),false,quote)
 })
 
 test('a closing claiming completion needs a cited quote that says so; a passed deadline only supports saying the date passed',async()=>{
@@ -711,13 +711,13 @@ test('a hidden matter rewritten by a manual refresh under a new title keeps its 
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('a new matter sharing only background with a hidden card is not hidden with it',async()=>{
+for(const count of [3,1])test(`a new matter sharing only background with a hidden card is not hidden with it (${count} own source${count>1?'s':''})`,async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-hidden-background-'))
  const source=(id:string,text:string)=>({...input,id,text})
- const minutes=source('minutes','Meeting notes: purchase and office move'),buy=source('buy','Purchase order sent'),moves=['m1','m2','m3'].map(id=>source(id,'Office move step '+id)),moveFacts=moves.slice(0,2)
+ const minutes=source('minutes','Meeting notes: purchase and office move'),buy=source('buy','Purchase order sent'),moves=['m1','m2','m3'].slice(0,count).map(id=>source(id,'Office move step '+id)),moveFacts=moves.slice(0,2)
  const fact=(item:TimelineInput)=>({text:item.text,quote:item.text,ref:item.id})
  const purchase={...reply.cards[0]!,title:'Purchase',facts:[fact(minutes),fact(buy)],refs:['minutes','buy']}
- const move={...reply.cards[0]!,title:'Office move',facts:[fact(minutes),...moveFacts.map(fact)],refs:['minutes','m1','m2','m3']}
+ const move={...reply.cards[0]!,title:'Office move',facts:[fact(minutes),...moveFacts.map(fact)],refs:['minutes',...moves.map(item=>item.id)]}
  let cards:unknown[]=[purchase]
  const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve({cards} as never),()=>undefined)
  try{

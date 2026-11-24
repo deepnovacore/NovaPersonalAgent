@@ -177,6 +177,11 @@ void main() {
     );
     expect(find.text('Alex will'), findsNothing);
     expect(
+      find.byType(OutlinedButton),
+      findsNothing,
+      reason: 'a read-only card offers neither answers nor quick actions',
+    );
+    expect(
       find.text('Who should own the final edit of the draft?'),
       findsOneWidget,
     );
@@ -189,7 +194,7 @@ void main() {
       tester,
       TimelineBriefs(
         entries: [
-          {...hostEntry(_card('card-pc-full')), 'sources_available': false},
+          hostEntry({..._card('card-pc-full'), 'sources_available': false}),
         ],
         language: 'en',
         onAction: (_) {},
@@ -200,7 +205,7 @@ void main() {
       tester,
       TimelineBriefs(
         entries: [
-          {...hostEntry(_card('card-pc-full')), 'historical': true},
+          hostEntry({..._card('card-pc-full'), 'historical': true}),
         ],
         language: 'en',
         onAction: (_) {},
@@ -378,7 +383,9 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(find.text('Step without detail'), findsOneWidget);
-    expect(find.text('Pick one?'), findsNothing, reason: 'needs two options');
+    // Same as the desktop card: the question text stays, without options.
+    expect(find.text('Pick one?'), findsOneWidget);
+    expect(find.byType(OutlinedButton), findsNothing);
   });
 
   testWidgets('a refresh keeps the expanded count', (tester) async {

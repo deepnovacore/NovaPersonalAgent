@@ -493,12 +493,18 @@ class ProfileRepository {
         .toList();
     // Per card: carried over from an earlier run, or citing an original that
     // is no longer verifiable. Other cards of the same result stay current.
+    // A snapshot from before `preserved_keys` only counts its carried-over
+    // cards; which ones is unknown, so all of its cards read as historical.
+    final legacyPreserved =
+        current['preserved_keys'] is! List &&
+        (current['preserved_history'] as int? ?? 0) > 0;
     final preservedKeys = {...current['preserved_keys'] as List? ?? const []};
     final availableSet = available.toSet();
     result['historical_keys'] = [
       for (final entry in result['entries'] as List)
         if (entry['kind'] == 'timeline' &&
-            (preservedKeys.contains(entry['key']) ||
+            (legacyPreserved ||
+                preservedKeys.contains(entry['key']) ||
                 !(entry['evidence_ids'] as List).every(availableSet.contains)))
           entry['key'],
     ];

@@ -22,7 +22,7 @@ final _cnWeekPattern = RegExp('($_weekPrefix)?(?:周|星期|礼拜)([一二三�
 // 周/星期 must come later in the week and not begin a name or a number:
 // 周五到三楼开会 is a Friday meeting, not Friday to Wednesday.
 final _cnWeekRangePattern = RegExp(
-  '($_weekPrefix)?(?:周|星期|礼拜)([一二三四五六日天])\\s*(?:至|到|~|～|－|—|-)\\s*'
+  '($_weekPrefix)?(?:周|星期|礼拜)([一二三四五六日天])\\s*(?:至|到|~|～|－|–|—|-)\\s*'
   '((?:$_weekPrefix)?(?:周|星期|礼拜))?([一二三四五六日天])'
   '(?![楼层号室点时分栋区座线门口十百千万个])',
 );
@@ -34,8 +34,14 @@ final _enWeekRangePattern = RegExp(
 
 int _cnWeekdayIndex(String day) => _weekdays.indexOf(day == '天' ? '日' : day);
 
+// A bare 日 that begins a word (日本, 日程, 日报) is not Sunday.
+final _sundayWord = RegExp('^[本期子常程记报历元语文志]');
+
 bool _isCnWeekRange(RegExpMatch match) =>
-    match[3] != null || _cnWeekdayIndex(match[4]!) > _cnWeekdayIndex(match[2]!);
+    match[3] != null ||
+    (_cnWeekdayIndex(match[4]!) > _cnWeekdayIndex(match[2]!) &&
+        !(match[4] == '日' &&
+            _sundayWord.hasMatch(match.input.substring(match.end))));
 final _enRelativePattern = RegExp(
   r'\b(yesterday|today|tomorrow)\b',
   caseSensitive: false,
@@ -51,7 +57,7 @@ final _dayOfMonthPattern = RegExp(
 );
 // 3号至5号: a span of days.
 final _dayRangePattern = RegExp(
-  '(?<![\\d月/\\-.年第A-Za-z])(\\d{1,2})\\s*[号日]\\s*(?:至|到|~|～|－|—|-)\\s*'
+  '(?<![\\d月/\\-.年第A-Za-z])(\\d{1,2})\\s*[号日]\\s*(?:至|到|~|～|－|–|—|-)\\s*'
   '(\\d{1,2})\\s*[号日]?(?![\\d$_dayNameSuffix])',
 );
 

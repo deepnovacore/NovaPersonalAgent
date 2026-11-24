@@ -66,7 +66,7 @@ export interface GroundedTimelineCard<C extends TimelineReplyCard> {card:C;time:
 export type TimelineGroundingFailure='reference_limit'|'unknown_reference'|'invalid_time_or_background'
 export const timelineCardRefs=(card:Pick<TimelineReplyCard,'refs'|'facts'|'temporal'>)=>[...new Set([...card.refs,...card.facts.map(fact=>fact.ref),...card.temporal.dates.map(date=>date.ref)])]
 /** A closing line is a claim that the matter is over, so it stays only when host-verified time shows it ended or its date passed. */
-const COMPLETION=/已?完成|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up/iu
+const COMPLETION=/已?完成|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b/iu
 const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|due date)[^，。,.]{0,8}(?:已过|过了|已经过|已到)|已过期|逾期|过期|(?:deadline|due date)\s+(?:has\s+)?passed|overdue/iu
 /**
  * A closing line says a matter is over. Completion wording needs a cited quote that itself says so; a deadline or appointment
@@ -84,7 +84,7 @@ export function affirmsCompletion(quote:string):boolean{
   if(/[?？]|吗\s*$/u.test(clause))return false
   for(const match of clause.matchAll(new RegExp(COMPLETION.source,'giu'))){
    const before=clause.slice(0,match.index)
-   const head=/[a-z]/iu.test(match[0])?before.split(/\s+/u).slice(-4).join(' '):before.slice(-6)
+   const head=/[a-z]/iu.test(match[0])?before:before.slice(-6)
    if(!NOT_DONE_CN.test(head)&&!NOT_DONE_EN.test(head))return true
   }
   return false
@@ -369,8 +369,8 @@ export class TimelineBrief {
     // A revision has to be grounded in at least one new original: unchanged sources alone cannot
     // justify rewriting a published conclusion, so the previous card is kept instead.
     if(stable&&!refs.some(id=>newInputs.includes(id)))return drop('unsupported_revision')
-    // A rewrite of a hidden matter (most of its refs are a hidden card's evidence) takes that hidden id, so it stays hidden.
-    const hidden=stable?undefined:hiddenCards.find(prior=>2*refs.filter(id=>prior.evidence_ids.includes(id)).length>=refs.length)
+    // A rewrite of a hidden matter (more than half of its refs are a hidden card's evidence) takes that hidden id, so it stays hidden.
+    const hidden=stable?undefined:hiddenCards.find(prior=>2*refs.filter(id=>prior.evidence_ids.includes(id)).length>refs.length)
     const id=stable??hidden?.id??hash([card.title,refs.sort()]);if(seen.has(id))return drop('duplicate');seen.add(id)
     const sources=refs.flatMap(id=>{const source=byId.get(id)!.source;return source?[{...source,summary:card.facts.filter(fact=>fact.ref===id&&fact.quote).map(fact=>fact.quote).join('\n').slice(0,700)||source.summary}]:[]})
     const observedAt=timelineObservedAt(refs.map(id=>byId.get(id)!))

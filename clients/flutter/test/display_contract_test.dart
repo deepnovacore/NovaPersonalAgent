@@ -136,6 +136,11 @@ void main() {
         ['e1'],
         originals,
       );
+      expect(
+        brief.containsKey('closing'),
+        isFalse,
+        reason: 'no quote says the matter ended',
+      );
       expect(brief['kind'], 'attention');
       expect(brief['people'], [
         {'name': 'Alex'},
@@ -147,7 +152,6 @@ void main() {
         'ref': 'e1',
       });
       expect(brief['question']['options'], hasLength(2));
-      expect(brief['closing'], 'Review finished.');
     });
 
     test('out-of-contract values are rejected', () {
@@ -255,6 +259,38 @@ void main() {
         item['ids'],
         reason: item['name'] as String,
       );
+    }
+  });
+
+  // The same sentences as the runtime's affirmsCompletion test.
+  test('a closing needs a quote that says the matter ended', () {
+    for (final quote in [
+      '发布已完成',
+      '验收已经结束了',
+      '会议已结束',
+      'The migration is done',
+      'Release shipped on Friday',
+      '主要功能已完成',
+    ]) {
+      expect(affirmsCompletion(quote), isTrue, reason: quote);
+    }
+    for (final quote in [
+      '验收尚未完成，周五再试',
+      '还没完成',
+      '计划周五完成',
+      '如果明天上线就通知大家',
+      '预计下周交付',
+      '完成了吗',
+      'not yet resolved',
+      'The issue is not resolved',
+      'will be done tomorrow',
+      'We plan to ship next week',
+      'if it is released today',
+      'Is it finished?',
+      'The review is incomplete.',
+      'We plan to have the final review completed Friday.',
+    ]) {
+      expect(affirmsCompletion(quote), isFalse, reason: quote);
     }
   });
 }
