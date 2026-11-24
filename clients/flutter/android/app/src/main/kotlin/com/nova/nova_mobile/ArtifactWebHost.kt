@@ -7,6 +7,8 @@ import android.content.Intent
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -41,6 +43,7 @@ import android.widget.TextView
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 import org.json.JSONObject
 
@@ -50,6 +53,9 @@ internal class ArtifactWebHost(private val activity: Activity, messenger: Binary
     private var foreground = false
     private var disposed = false
     private var probe: ArtifactPage? = null
+    private var shot: ArtifactPage? = null
+    private var retiring: ArtifactPage? = null
+    private val afterShot = ArrayDeque<() -> Unit>()
     private var preview: Dialog? = null
 
     init {
@@ -93,7 +99,7 @@ internal class ArtifactWebHost(private val activity: Activity, messenger: Binary
                 } catch (_: Exception) { reply.error("document_share_failed", null, null) }
                 return@setMethodCallHandler
             }
-            if (call.method != "open" && call.method != "inspect") {
+            if (call.method != "open" && call.method != "inspect" && call.method != "snapshot") {
                 reply.error("unsupported_artifact_command", null, null)
                 return@setMethodCallHandler
             }
@@ -103,15 +109,25 @@ internal class ArtifactWebHost(private val activity: Activity, messenger: Binary
                 reply.error("artifact_unavailable", null, null)
                 return@setMethodCallHandler
             }
-            if (call.method == "inspect") {
-                val script = input?.get("script") as? String
-                if (probe != null || !ArtifactWebContract.validScript(script)) {
-                    reply.error("artifact_test_busy_or_invalid", null, null)
-                    return@setMethodCallHandler
+            fun usable() = !disposed && foreground && !activity.isFinishing && !activity.isDestroyed
+            when (call.method) {
+                "snapshot" -> snapshot(html!!, reply)
+                "inspect" -> {
+                    val script = input?.get("script") as? String
+                    if (probe != null || !ArtifactWebContract.validScript(script)) {
+                        reply.error("artifact_test_busy_or_invalid", null, null)
+                        return@setMethodCallHandler
+                    }
+                    afterShot {
+                        if (!usable()) reply.error("artifact_unavailable", null, null)
+                        else if (probe != null) reply.error("artifact_test_busy_or_invalid", null, null)
+                        else inspect(html!!, script!!, reply)
+                    }
                 }
-                inspect(html!!, script!!, reply)
-            } else {
-                open(html!!, (input?.get("title") as? String ?: "作品").take(200), reply)
+                else -> afterShot {
+                    if (!usable()) reply.error("artifact_unavailable", null, null)
+                    else open(html!!, (input["title"] as? String ?: "作品").take(200), reply)
+                }
             }
         }
     }
@@ -121,6 +137,7 @@ internal class ArtifactWebHost(private val activity: Activity, messenger: Binary
     fun pause() {
         foreground = false
         probe?.finish(ArtifactWebContract.failure("preview_process_stopped"))
+        shot?.finish(ArtifactWebContract.failure("artifact_snapshot_preempted"))
         preview?.dismiss()
         preview = null
     }
@@ -132,20 +149,68 @@ internal class ArtifactWebHost(private val activity: Activity, messenger: Binary
         channel.setMethodCallHandler(null)
     }
 
+    /** Runs [next] once no thumbnail owns the WebView renderer; one in progress is dropped. */
+    private fun afterShot(next: () -> Unit) {
+        if (shot == null && retiring == null) return next()
+        afterShot.addLast(next)
+        shot?.finish(ArtifactWebContract.failure("artifact_snapshot_preempted"))
+    }
+
+    private fun snapshot(html: String, reply: MethodChannel.Result) {
+        if (probe != null || shot != null || retiring != null || preview != null) {
+            reply.error("artifact_snapshot_busy", null, null)
+            return
+        }
+        var page: ArtifactPage? = null
+        try {
+            val created = ArtifactPage(activity, html)
+            page = created
+            shot = created
+            // A software canvas cannot read GPU-backed layers such as <canvas>.
+            created.web.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            val density = activity.resources.displayMetrics.density
+            attachHidden(created, (ArtifactWebContract.snapshotWidth * density).toInt(), (ArtifactWebContract.snapshotHeight * density).toInt())
+            created.snapshot { value ->
+                if (shot === created) shot = null
+                val image = value["image"] as? ByteArray
+                if (image != null) {
+                    created.destroy()
+                    reply.success(image)
+                } else {
+                    reply.error((value["errors"] as? List<*>)?.firstOrNull() as? String ?: "artifact_snapshot_failed", null, null)
+                    // All WebViews share one renderer, so a page that is still
+                    // busy would also stall the next inspection or preview.
+                    retiring = created
+                    created.terminate {
+                        retiring = null
+                        while (shot == null && afterShot.isNotEmpty()) afterShot.removeFirst()()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            if (shot === page) shot = null
+            page?.destroy()
+            reply.error("artifact_snapshot_failed", null, null)
+        }
+    }
+
+    // Attach behind Flutter to give DOM layout a real viewport without
+    // exposing an invisible input/accessibility surface to the user.
+    private fun attachHidden(page: ArtifactPage, width: Int, height: Int) {
+        page.web.alpha = 0f
+        page.web.isEnabled = false
+        page.web.isFocusable = false
+        page.web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        activity.findViewById<ViewGroup>(android.R.id.content).addView(page.web, 0, ViewGroup.LayoutParams(width, height))
+    }
+
     private fun inspect(html: String, script: String, reply: MethodChannel.Result) {
         var page: ArtifactPage? = null
         try {
             val created = ArtifactPage(activity, html)
             page = created
             probe = created
-            val parent = activity.findViewById<ViewGroup>(android.R.id.content)
-            // Attach behind Flutter to give DOM layout a real viewport without
-            // exposing an invisible input/accessibility surface to the user.
-            created.web.alpha = 0f
-            created.web.isEnabled = false
-            created.web.isFocusable = false
-            created.web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            parent.addView(created.web, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            attachHidden(created, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             created.inspect(script) { value ->
                 if (probe === created) probe = null
                 created.destroy()
@@ -264,6 +329,8 @@ private class ArtifactPage(activity: Activity, private val html: String) {
     private var destroyed = false
     private var evaluating = false
     private var script: String? = null
+    private var capturing = false
+    private var gone: (() -> Unit)? = null
     private var completion: ((Map<String, Any?>) -> Unit)? = null
     private val timeout = Runnable { finish(ArtifactWebContract.failure("preview_timeout")) }
     private val evaluate = Runnable {
@@ -286,6 +353,37 @@ private class ArtifactPage(activity: Activity, private val html: String) {
                 finish(ArtifactWebContract.failure("javascript_evaluation_failed", loaded = true))
             }
         }
+    }
+
+    private val capture = Runnable {
+        if (!destroyed && completion != null) {
+            web.evaluateJavascript("document.readyState==='complete' && window.__novaArtifactToken===${JSONObject.quote(readyToken)}") { ready ->
+                if (!destroyed && completion != null) {
+                    if (ready != "true") finish(ArtifactWebContract.failure("artifact_document_not_ready"))
+                    // The DOM state at this point is guaranteed to be drawable.
+                    else web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) {
+                            if (!destroyed && completion != null) finish(draw())
+                        }
+                    })
+                }
+            }
+        }
+    }
+
+    private fun draw(): Map<String, Any?> = try {
+        val bitmap = Bitmap.createBitmap(ArtifactWebContract.snapshotPixels, ArtifactWebContract.snapshotPixelHeight(), Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            canvas.scale(bitmap.width / web.width.toFloat(), bitmap.height / web.height.toFloat())
+            web.draw(canvas)
+            val output = ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output))
+            mapOf("loaded" to true, "image" to output.toByteArray())
+        } finally { bitmap.recycle() }
+    } catch (_: Throwable) {
+        ArtifactWebContract.failure("artifact_snapshot_failed", loaded = true)
     }
 
     init {
@@ -329,14 +427,18 @@ private class ArtifactPage(activity: Activity, private val html: String) {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (!destroyed && !evaluating && completion != null && url == documentUrl) {
                     evaluating = true
-                    handler.postDelayed(evaluate, ArtifactWebContract.settleMillis)
+                    if (capturing) handler.postDelayed(capture, ArtifactWebContract.snapshotSettleMillis)
+                    else handler.postDelayed(evaluate, ArtifactWebContract.settleMillis)
                 }
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame == true) finish(ArtifactWebContract.failure("preview_navigation_failed"))
             }
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                if (completion != null) finish(ArtifactWebContract.failure("preview_process_stopped")) else destroy()
+                val exited = gone
+                if (exited != null) exited()
+                else if (completion != null) finish(ArtifactWebContract.failure("preview_process_stopped"))
+                else destroy()
                 return true
             }
         }
@@ -357,11 +459,37 @@ private class ArtifactPage(activity: Activity, private val html: String) {
         load()
     }
 
+    fun snapshot(callback: (Map<String, Any?>) -> Unit) {
+        capturing = true
+        completion = callback
+        handler.postDelayed(timeout, ArtifactWebContract.snapshotTimeoutMillis)
+        load()
+    }
+
+    /** Ends the renderer process along with this page; [then] runs once it is gone. */
+    fun terminate(then: () -> Unit) {
+        var done = false
+        val end = {
+            if (!done) {
+                done = true
+                gone = null
+                handler.removeCallbacksAndMessages(null)
+                destroy()
+                then()
+            }
+        }
+        gone = end
+        val stopping = Build.VERSION.SDK_INT >= 29 && !destroyed &&
+            runCatching { web.webViewRenderProcess?.terminate() == true }.getOrDefault(false)
+        if (stopping) handler.postDelayed(end, ArtifactWebContract.rendererExitMillis) else end()
+    }
+
     fun finish(value: Map<String, Any?>) {
         val callback = completion ?: return
         completion = null
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(evaluate)
+        handler.removeCallbacks(capture)
         runCatching { web.stopLoading() }
         callback(value)
     }
@@ -373,6 +501,7 @@ private class ArtifactPage(activity: Activity, private val html: String) {
         script = null
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(evaluate)
+        handler.removeCallbacks(capture)
         (web.parent as? ViewGroup)?.removeView(web)
         runCatching { web.stopLoading() }
         runCatching { web.onPause() }

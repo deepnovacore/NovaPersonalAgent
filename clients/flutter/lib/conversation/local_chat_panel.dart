@@ -19,6 +19,7 @@ import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
+import '../ui/open_artifact.dart';
 import 'package:flutter/material.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
@@ -245,6 +246,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     } else {
       drafts[conversationId] = next;
     }
+  }
+
+  /// Unsent text or attachments the user would lose sight of if this
+  /// conversation were reused. [prefilled] text was never theirs.
+  bool hasDraft(String conversationId, {String? prefilled}) {
+    final text = conversationId == widget.conversationId
+        ? input.text
+        : drafts[conversationId] ?? '';
+    return (text.trim().isNotEmpty && text != prefilled) ||
+        (attachmentDrafts[conversationId]?.isNotEmpty ?? false);
   }
 
   void prefillIfEmpty(String text) {
@@ -664,21 +675,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     ),
   };
 
-  Future<void> _openArtifact(String pathOrId) async {
-    try {
-      await widget.host.tools!.registry.workspace!.openFile(pathOrId);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t('暂时无法打开作品，请重试', 'Could not open this artifact. Try again.'),
-            ),
-          ),
-        );
-      }
-    }
-  }
+  Future<void> _openArtifact(String pathOrId) => openArtifact(
+    context,
+    widget.host.tools?.registry.workspace,
+    pathOrId,
+    widget.language,
+  );
 
   /// A tool result as a timeline step, plus the card that opens the page or
   /// artifact it saved (shown after the run, never inside it).

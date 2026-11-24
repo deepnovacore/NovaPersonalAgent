@@ -2,11 +2,15 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/agent_core_host.dart';
+import '../agent_core/agent_workspace.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../conversation/local_conversation_store.dart';
+import 'artifacts_page.dart';
 import 'components.dart';
 import 'local_schedules_page.dart';
 import 'theme.dart';
+
+enum _HomeSegment { all, schedules, artifacts }
 
 /// Conversation metadata is derived from saved messages; opening the home page
 /// never creates an empty conversation or changes the user's stored content.
@@ -22,10 +26,14 @@ class ConversationHome extends StatefulWidget {
     this.language = 'zh',
     this.activeConversationId,
     this.schedules,
+    this.workspace,
+    this.onCreateArtifact,
   }) : assert(host != null || (conversations != null && changes != null));
   final AgentCoreHost? host;
   final List<Map<String, dynamic>> Function()? conversations;
   final Listenable? changes;
+
+  /// Whether the phone-only segments (schedules and artifacts) are offered.
   final bool showSchedules;
   final ValueChanged<String> onOpen;
   final VoidCallback? onNew;
@@ -35,13 +43,19 @@ class ConversationHome extends StatefulWidget {
   /// The app-owned phone scheduler, shared with Settings → Phone schedules.
   /// It stays null until the agent core (and its scheduler) has opened.
   final ScheduledAgentRunner? schedules;
+
+  /// The phone agent's files; null until its tools have opened.
+  final AgentWorkspace? workspace;
+
+  /// Starts a task with a draft the user still has to send.
+  final ValueChanged<String>? onCreateArtifact;
   @override
   State<ConversationHome> createState() => _ConversationHomeState();
 }
 
 class _ConversationHomeState extends State<ConversationHome> {
   bool searching = false;
-  bool schedules = false;
+  _HomeSegment segment = _HomeSegment.all;
   String query = '';
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -95,9 +109,9 @@ class _ConversationHomeState extends State<ConversationHome> {
         : formatSessionDuration(span, widget.language);
   }
 
-  void _selectSegment(bool value) {
+  void _selectSegment(_HomeSegment value) {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => schedules = value);
+    setState(() => segment = value);
   }
 
   @override
@@ -137,25 +151,32 @@ class _ConversationHomeState extends State<ConversationHome> {
           if (widget.showSchedules)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
-              child: CupertinoSlidingSegmentedControl<bool>(
-                groupValue: schedules,
+              child: CupertinoSlidingSegmentedControl<_HomeSegment>(
+                groupValue: segment,
                 backgroundColor: Nova.cell,
-                thumbColor: Nova.sheetCell,
+                // Dark sheetCell equals cell, which would hide the selection.
+                thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
                 children: {
-                  false: Text(
-                    t('全部', 'All'),
-                    style: TextStyle(color: Nova.text, fontSize: 13),
-                  ),
-                  true: Text(
-                    t('定时', 'Scheduled'),
-                    style: TextStyle(color: Nova.text, fontSize: 13),
-                  ),
+                  for (final (value, label) in [
+                    (_HomeSegment.all, t('全部', 'All')),
+                    (_HomeSegment.schedules, t('定时', 'Scheduled')),
+                    (_HomeSegment.artifacts, t('作品', 'Artifacts')),
+                  ])
+                    value: Text(
+                      label,
+                      style: TextStyle(color: Nova.text, fontSize: 13),
+                    ),
                 },
-                onValueChanged: (value) => _selectSegment(value ?? false),
+                onValueChanged: (value) =>
+                    _selectSegment(value ?? _HomeSegment.all),
               ),
             ),
           Expanded(
-            child: schedules ? _schedulesBody() : _tasksBody(rows, visible),
+            child: switch (segment) {
+              _HomeSegment.all => _tasksBody(rows, visible),
+              _HomeSegment.schedules => _schedulesBody(),
+              _HomeSegment.artifacts => _artifactsBody(),
+            },
           ),
         ],
       );
@@ -165,22 +186,9 @@ class _ConversationHomeState extends State<ConversationHome> {
   Widget _schedulesBody() {
     final runner = widget.schedules;
     if (runner == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(36),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(LucideIcons.clock, size: 30, color: Nova.tertiary),
-              const SizedBox(height: 10),
-              Text(
-                t('定时任务尚未就绪', 'Schedules are not ready yet'),
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 15, color: Nova.secondary),
-              ),
-            ],
-          ),
-        ),
+      return _notReady(
+        LucideIcons.clock,
+        t('定时任务尚未就绪', 'Schedules are not ready yet'),
       );
     }
     return SafeArea(
@@ -188,6 +196,41 @@ class _ConversationHomeState extends State<ConversationHome> {
       child: LocalSchedulesPage(runner: runner, embedded: true),
     );
   }
+
+  Widget _artifactsBody() {
+    final workspace = widget.workspace;
+    if (workspace == null) {
+      return _notReady(
+        LucideIcons.layoutGrid,
+        t('作品尚未就绪', 'Artifacts are not ready yet'),
+      );
+    }
+    return ArtifactsPage(
+      workspace: workspace,
+      host: widget.host,
+      language: widget.language,
+      onOpenTask: widget.onOpen,
+      onCreate: widget.onCreateArtifact,
+    );
+  }
+
+  Widget _notReady(IconData icon, String text) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(36),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 30, color: Nova.tertiary),
+          const SizedBox(height: 10),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15, color: Nova.secondary),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _tasksBody(
     List<Map<String, dynamic>> rows,
