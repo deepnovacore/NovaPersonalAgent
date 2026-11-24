@@ -34,6 +34,7 @@
     "verify:release": "node scripts/verify-release.mjs",
     "build:renderer": "node scripts/build-renderer.mjs",
     "typecheck:renderer": "tsc -p tsconfig.renderer.json",
+    "preview:cards": "node scripts/card-preview.mjs",
     "test:react": "node scripts/test-react.mjs"
   },
   "dependencies": {

@@ -2214,7 +2214,6 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "始于 {0}": "Since {0}",
   "尚不确定：": "Uncertain: ",
   "当前状态待更新": "Current status needs an update",
-  "整理于 {0}": "Organized on {0}",
   "共 {0} 条（已展示 {1}）": "{0} in total ({1} shown)",
   "消息记录 {0}": "Messages from {0}",
   "本次更新未完成，已保留上次结果": "This update did not finish; the previous result is kept",
