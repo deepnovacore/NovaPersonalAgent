@@ -208,7 +208,8 @@ async function run() {
     // This mode writes. A ledger file that is a symlink or has another hard link could be the live ledger reached through the copy.
     for (const file of [ledger, ledger + '-wal', ledger + '-shm']) { if (!existsSync(file)) continue; const info = lstatSync(file); if (!info.isFile() || info.nlink !== 1) fail('--only pipeline needs a ledger that is a regular, unlinked file inside the copy') }
     const [{SourceProcessingAgent}, {ScheduleService}] = await Promise.all(['personal-agent/source-processing-agent', 'personal-agent/scheduled-tasks'].map(load))
-    const schedules = new ScheduleService(join(work, 'pipeline-schedules.json')); await schedules.open()
+    // A fresh run ledger each time: an earlier attempt's failure backoff must not block this one.
+    const schedules = new ScheduleService(join(work, `pipeline-schedules-${Date.now()}.json`)); await schedules.open()
     const host = {options: {memory: () => memory, userScope: 'live-pipeline'}, schedules, sourceProcessingForegroundBusy: () => false, sourceProjectRoots: () => [],
       sourceProcessingNow: () => Date.now(), snapshot: () => ({settings: {timezone}}), understandingProductsChanged: () => {}, scheduledTaskTick: async () => {},
       news: {clearSeededInterests: async () => {}}, life: {snapshot: () => ({todos: [], goals: [], ideas: []})}}
