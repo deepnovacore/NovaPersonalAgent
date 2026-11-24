@@ -88,6 +88,12 @@ acp.agent()
    await notify({sessionUpdate:'tool_call',toolCallId:'check-1',title:'Check game',kind:'execute',status:'pending',rawInput:{command:'node check.js'}});
    await notify({sessionUpdate:'tool_call_update',toolCallId:'check-1',status:'completed',content:[{type:'content',content:{type:'text',text:'PASS 12 checks; private-secret'}}]});
    await notify({sessionUpdate:'tool_call_update',toolCallId:'check-1',status:'completed'});
+   await notify({sessionUpdate:'tool_call',toolCallId:'edit-1',title:'Write page',kind:'edit',status:'pending',locations:[{path:${JSON.stringify(join(cwd,'site/index.html'))}},{path:'/etc/hosts'}]});
+   await notify({sessionUpdate:'tool_call_update',toolCallId:'edit-1',status:'completed'});
+   await notify({sessionUpdate:'tool_call',toolCallId:'edit-2',title:'Write page',kind:'edit',status:'pending',locations:[{path:${JSON.stringify(join(cwd,'failed.html'))}}]});
+   await notify({sessionUpdate:'tool_call_update',toolCallId:'edit-2',status:'failed'});
+   await notify({sessionUpdate:'tool_call',toolCallId:'read-1',title:'Read page',kind:'read',status:'pending',locations:[{path:${JSON.stringify(join(cwd,'read.html'))}}]});
+   await notify({sessionUpdate:'tool_call_update',toolCallId:'read-1',status:'completed'});
    await notify({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'private reasoning'}});
    await notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Verified game.'}});
    return {stopReason:'end_turn'};
@@ -136,7 +142,9 @@ test('ACP delivers completed tool evidence to the Task observer and keeps the fi
     const result = await transport.run({workOrder:'verify game'},{onActivity:event=>events.push(event)},deadline())
     assert.equal(result.code,'completed')
     const completed=events.filter(event=>event.kind==='tool'&&event.stage==='completed')
-    assert.equal(completed.length,1)
+    assert.equal(completed.length,4)
+    // Only a successful edit names its workspace files; nothing outside the workspace is published.
+    assert.deepEqual(completed.map(event=>event.refs),[[],['workspace-file:site/index.html'],[],[]])
     assert.match(completed[0]!.text,/PASS 12 checks/)
     assert.match(completed[0]!.text,/node check.js/)
     assert.equal(completed[0]!.thread_id,'new-session')

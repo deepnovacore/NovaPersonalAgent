@@ -7,6 +7,7 @@ import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
 import {isEndpointSecret} from '../renderer/compatible-providers.mjs'
 import {installWelcomeIpc} from './welcome-ipc.mjs'
 import {createVisor} from './visor.mjs'
+import {artifactThumbnail} from './artifact-thumbnail.mjs'
 import {createComputerOverlay} from './computer-overlay.mjs'
 import {parseVoicePreset, exportVoicePreset, MAX_PRESET_BYTES} from '../renderer/voice-preset.mjs'
 import {deleteVoiceprint, registerVoiceprint, voiceprintHealth} from './voiceprint.mjs'
@@ -1815,6 +1816,10 @@ async function startSelectedCamera(camera, smokeChannel) {
   ipcMain.handle('nova:personal:article', async (event, value) => {
     if (event.sender !== mainWindow.webContents) throw new Error('article request rejected')
     await shell.openExternal(newsArticleUrl(value))
+  })
+  ipcMain.handle('nova:artifact:thumbnail', async (event, preview) => {
+    if (event.sender !== mainWindow.webContents) throw new Error('thumbnail request rejected')
+    return artifactThumbnail(preview)
   })
   ipcMain.handle('nova:personal:directory', async event => {
     if (event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) throw new Error('directory request rejected')

@@ -71,7 +71,7 @@ export async function createExperienceHost(options:ExperienceHostOptions){
    profile_preparation:{status:refreshing?'working':'ready',sources:records.map(row=>({id:row.id,label:row.source_id+' · '+row.text,available:true})),draft:{about:null,work:projection.profile.map(row=>({title:row.title,text:row.text??row.summary??'',refs:refs(row.refs)})),interests:[]}},
    timeline:{status:refreshing?'working':'ready',available:true,input_count:records.length,generation_id:String(generation),cards:projection.timeline.map((row,index)=>({...row,id:'experience:'+index,version:timelineVersion(row),kind:row.kind??'insight',category:row.category??'',why_now:row.why_now??row.summary??row.text??'',facts:row.facts??[],time:row.time??{as_of:asOf,kind:'event',last_reported_on:row.refs.map(id=>byId.get(id)!.observed_at.slice(0,10)).sort().at(-1)??asOf},sources:row.refs.map(source),actions:row.actions??[{kind:'discuss',label:'讨论这件事'},{kind:'draft',label:'起草内容'}]}))},
    memory:{entries:memories.map((value,index)=>({...value,id:value.key??String(index),content:value.text,origin:'observed',editable:false,source_refs:value.source?[{type:'file',ref:value.source}]:[],status:'active',version:1}))},
-   capabilities:{...state.capabilities,schedules:false,memory:{...state.capabilities.memory,list:true}},
+   capabilities:{...state.capabilities,schedules:false,artifacts:false,memory:{...state.capabilities.memory,list:true}},
    sources:records.map(row=>({id:row.id,label:row.source_id,kind:row.kind,status:'ready',available:true}))}
  }
  const publish=()=>{if(!closed)options.emit(snapshot())}

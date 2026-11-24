@@ -13,6 +13,9 @@ import {ReadingCopies} from './reading-copies.js'
 import {createPreferredNameSync} from './preferred-name-sync.js'
 import {WorkbenchStore,type WorkbenchPlan} from './workbench-store.js'
 import {realpath} from 'node:fs/promises'
+import {join} from 'node:path'
+import {ArtifactIndex,withinProject,type ArtifactCandidate} from './artifacts.js'
+import {workspaceFilePath} from '../executors/workspace-refs.js'
 import {canonicalProject,projectResourceKey} from './local-tools.js'
 import {taskResourcesBusy,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
 import {localShellTreeState,type LocalShellProcess} from './local-shell.js'
@@ -268,6 +271,9 @@ export class PersonalAgentHost {
     })}
     async #workbenchCommand(method:string,p:Record<string,unknown>):Promise<unknown>{
         this.#refreshLocalProcessFences();
+        if(method==='artifacts.list'){z.object({}).strict().parse(p);return {items:await this.artifacts.list()}}
+        if(method==='artifacts.preview'){const q=z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).strict().parse(p);return this.artifacts.preview(q.id)}
+        if(method==='artifacts.open'){const q=z.object({id:z.string().regex(/^[a-f0-9]{64}$/),reveal:z.boolean().optional()}).strict().parse(p);await this.artifacts.open(q.id,q.reveal);return {opened:true}}
         if(method==='workspaces.list'){z.object({}).strict().parse(p);if(!this.#codingTargets?.workspaces)throw Error('workspaces_unavailable');return this.#codingTargets.workspaces.list()}
         if(method==='workspaces.create'){const q=z.object({name:z.string().trim().min(1).max(80).regex(/^[\p{L}\p{N} _().-]+$/u).refine(name=>name!=='.'&&name!=='..')}).strict().parse(p);if(!this.#codingTargets?.workspaces)throw Error('workspaces_unavailable');return this.#codingTargets.workspaces.create(q.name)}
         if(method==='plans.get'){const q=z.object({plan_id:z.string(),version:z.number().int().positive(),offset:z.number().int().nonnegative().default(0)}).strict().parse(p),plan=await this.workbench.plan(q.plan_id,q.version);return {...plan,content:plan.content.slice(q.offset,q.offset+6000),next_offset:q.offset+6000<plan.content.length?q.offset+6000:null}}
@@ -752,6 +758,39 @@ export class PersonalAgentHost {
     taskCapabilities(taskId:string){try{const port=this.taskRuntime(taskId);return {detail:port.detail??'summary-only',input:port.detail!=='summary-only'&&!this.#recovering&&!this.#recoveryBlocked.has(taskId),todo_retry:this.tasks.get(taskId).todo_sync==='pending',todo_conflict:this.tasks.get(taskId).todo_sync==='conflict',...this.#todoView(taskId),reconcile:this.tasks.needsReconcile(taskId)}}catch{return {detail:'summary-only' as const,input:false,todo_retry:this.tasks.get(taskId).todo_sync==='pending',todo_conflict:this.tasks.get(taskId).todo_sync==='conflict',...this.#todoView(taskId),reconcile:this.tasks.needsReconcile(taskId)}}}
     continueTask(grant:TaskDispatchContext,instruction:string,sessionId?:string):Promise<unknown>{this.tasks.validateContinuation(grant);const task=this.tasks.get(grant.fence.task_id),inputs=this.tasks.acceptedUserInputs(task.id).map(({request_id,text})=>({request_id,text}));return this.taskRuntime(task.id).dispatch(grant,inputs.length?JSON.stringify({purpose:'continue_authorized_task',goal:task.goal,acceptance:task.acceptance,accepted_user_inputs:inputs,instruction}):instruction,sessionId)}
 
+    readonly artifacts=new ArtifactIndex(()=>this.#artifactCandidates());
+    /** Build journals can be large; one is re-read only after its log moved. */
+    readonly #writtenPaths=new Map<string,{revision:number|undefined;paths:string[]}>();
+    async #artifactCandidates():Promise<ArtifactCandidate[]>{
+        const conversations=this.#state.conversations.items,rows:{at:string;entries:ArtifactCandidate[]}[]=[];
+        for(const item of conversations){
+            if(item.kind!=='build'||!item.build)continue;
+            const key=item.id+':'+item.generation,revision=item.build.log_revision;let cached=this.#writtenPaths.get(key);
+            if(!cached||revision===undefined||cached.revision!==revision){
+                try{cached={revision,paths:await this.workbench.writtenPaths(item.id,item.generation)}}catch{continue}
+                this.#writtenPaths.set(key,cached);
+            }
+            const project=item.build.project,source={kind:'build' as const,conversation_id:item.id,title:item.title??''};
+            rows.push({at:item.updated_at??item.created_at,entries:cached.paths.map(path=>({path,root:withinProject(project,path)?project:null,source}))});
+        }
+        for(const key of this.#writtenPaths.keys())if(!conversations.some(item=>item.id+':'+item.generation===key))this.#writtenPaths.delete(key);
+        const directoryFor=this.#codingTargets?.sessionDirectory?.bind(this.#codingTargets),directories=new Map<string,Promise<string|null>>();
+        const directory=(session:string)=>{let found=directories.get(session);if(!found){found=directoryFor!(session).catch(()=>null);directories.set(session,found)}return found};
+        if(directoryFor)for(const task of this.tasks.list()){
+            const files=task.artifact_refs.flatMap(ref=>workspaceFilePath(ref)??[]);
+            if(!files.length||task.trigger&&this.schedules.findRun(task.trigger.run_id)?.processing)continue;
+            const conversation=conversations.find(item=>item.id===task.conversation_id),source={kind:'task' as const,conversation_id:task.conversation_id,task_id:task.id,title:announcedGoal(task.goal)};
+            // A later task may take over the session, but `works` keeps the one this task ran in.
+            const sessions=[...new Set([...(task.works??[]).flatMap(work=>work.session_id??[]),...task.session_ids])],roots=new Set(await Promise.all(sessions.map(directory)));
+            let entries:ArtifactCandidate[]=[];
+            const [only]=[...roots];
+            if(roots.size===1&&only){const root=only;entries=files.map(file=>({path:join(root,file),root,source:{...source,ref:'workspace-file:'+file}}))}
+            // Several workspaces, or one that is gone: only an event says which one a file belongs to.
+            else if(roots.size>1)for(const event of this.tasks.allEvents(task.id)){const root=event.session_id?await directory(event.session_id):null;if(root)for(const ref of event.refs){const file=workspaceFilePath(ref);if(file)entries.push({path:join(root,file),root,source:{...source,ref}})}}
+            rows.push({at:conversation?.updated_at??conversation?.created_at??'',entries});
+        }
+        return rows.sort((a,b)=>b.at.localeCompare(a.at)).flatMap(row=>row.entries);
+    }
     #codingTargets:CodingTargetPort|undefined;
     #workbenchExecutors:string[]=[];
     setWorkbenchExecutors(names:readonly string[]):void{this.#workbenchExecutors=[...new Set(names)]}
@@ -2052,7 +2091,7 @@ export class PersonalAgentHost {
         for(const todo of life.todos)if(todo.context_source)todo.sources=this.workbenchContext.sourcesForRefs(todo.context_source.refs);
         return {...life,goals:life.goals.map(goal=>{const row=this.goalProgress(goal.id);return row?{...goal,derived_progress:{summary:row.summary,next_step:row.next_step,last_progress_at:row.last_progress_at,stale:row.stale}}:goal})};
     }
-    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().filter(item=>!item.processing).map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count}}),active_runs:this.schedules.activeRuns().filter(run=>!run.processing).map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger||!this.schedules.findRun(task.trigger.run_id)?.processing).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { schedules:this.#conversationPool!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().filter(item=>!item.processing).map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count}}),active_runs:this.schedules.activeRuns().filter(run=>!run.processing).map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger||!this.schedules.findRun(task.trigger.run_id)?.processing).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
     #understandingSource(){
         const selected=this.#state.conversations.items.find(c=>c.id===this.#state.conversations.selected_id);
         // This synchronous observer never consumes app-derived reports; async model paths use productConversation.
@@ -2382,7 +2421,7 @@ export class PersonalAgentHost {
     #taskInputRuns=new Set<Promise<unknown>>();
     #readRuns=new Set<Promise<unknown>>();
     /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. */
-    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
+    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
     command(raw: unknown, context?:PersonalCommandContext): Promise<unknown> { const parsed = personalCommandSchema.parse(raw);
         if(PersonalAgentHost.#bypassRead(parsed)){if(!this.#opened||this.#readRuns.size>=8)return Promise.resolve({ type: 'personal.result', request_id: parsed.request_id, ok: false, error: 'unavailable' });const run=this.#executeCommand(parsed,context);this.#readRuns.add(run);void run.finally(()=>this.#readRuns.delete(run)).catch(()=>{ /* caller receives rejection */ });return run}
         if (!this.#opened || this.#pendingCommands >= 8)
@@ -2390,7 +2429,7 @@ export class PersonalAgentHost {
     async #executeCommand(raw: unknown,context?:PersonalCommandContext): Promise<unknown> { const command = personalCommandSchema.parse(raw);
         if(context?.client_id!=='desktop:local'&&typeof command.params.id==='string'&&this.#state.conversations.items.some(item=>item.id===command.params.id&&item.kind==='build'))return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_workbench_required'};
         if(command.method.startsWith('space.')&&context?.client_id!=='desktop:local')return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_desktop_required'};
-        const localCommand=command.method.startsWith('workspaces.')||command.method.startsWith('build.')||command.method.startsWith('plans.')||command.method==='conversations.mode'||command.method==='settings.local_tool_approval';
+        const localCommand=command.method.startsWith('workspaces.')||command.method.startsWith('build.')||command.method.startsWith('plans.')||command.method.startsWith('artifacts.')||command.method==='conversations.mode'||command.method==='settings.local_tool_approval';
         // Stop must stay reachable from the computer-use overlay in orb/background; every other local
         // command still requires a visible workbench so approvals have a place to land.
         const presentationFree=command.method==='build.stop';
@@ -2402,7 +2441,7 @@ export class PersonalAgentHost {
         const client=context?.client_id;
         if((scheduleCommand||taskCommand||command.method==='conversations.approve')&&!client)return {type:'personal.result',request_id:command.request_id,ok:false,error:'unauthenticated'};
         const receiptId=scoped?hash({client:client??null,request:command.request_id}):command.request_id;
-        const taskRead=command.method==='space.models.status'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
+        const taskRead=command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='space.models.status'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
         const payload=scoped?hash(canonicalJson(command)):hash(command),prior=taskRead?undefined:this.#state.receipts[receiptId];
         if(prior&&command.method==='identity.configure'&&prior.payload===payload&&!(prior.result as {identity_pending?:boolean})?.identity_pending){try{await this.synchronizePreferredName();return prior.result}catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof Error?error.message:'unavailable'}}}
         if(prior&&!(command.method==='identity.configure'&&prior.payload===payload&&(prior.result as {identity_pending?:boolean})?.identity_pending))

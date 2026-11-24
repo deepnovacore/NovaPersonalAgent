@@ -1417,7 +1417,7 @@ export class DesktopRealtime {
           if (this.#activeGeneration === generation) {
             this.bridge.onPersonalFrame(result)
             // Inspector reads must not publish state and trigger another inspector read.
-            if (options.personalSnapshot && !['tasks.get', 'tasks.list'].includes(control.method)) this.bridge.onPersonalFrame(options.personalSnapshot())
+            if (options.personalSnapshot && !['tasks.get', 'tasks.list', 'artifacts.list', 'artifacts.preview'].includes(control.method)) this.bridge.onPersonalFrame(options.personalSnapshot())
           }
           return
         }
