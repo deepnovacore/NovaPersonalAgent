@@ -1,5 +1,4 @@
 import type {MemoryToolCapabilities} from './memory/tool-capabilities.js'
-import {SOURCE_PROCESSING_INSTRUCTIONS} from './core/source-processing-instructions.js'
 import {cascadedProviderRegistries,type CascadedProviderRegistries} from './composition/cascaded-realtime-assembly.js'
 import {requireSelectedCascadedLlmConfig} from './config/cascaded-realtime-config.js'
 import {capabilitiesFromSettings,type Settings} from './config/config.js'
@@ -29,13 +28,12 @@ export function buildCascadedTextProvider(options:{
   readonly executorApproval?:boolean
   readonly schedules?:boolean
   readonly schedulesInChat?:boolean
-  readonly sourceProcessingTask?:boolean
   readonly scheduledTask?:boolean
   readonly chatToolPolicy?:boolean
 }&Pick<CascadedRealtimeAdapterOptions,'prerecall'|'prerecallPolicy'|'prerecallMeta'|'captureFrame'|'telemetry'>,registry:CascadedProviderRegistries=cascadedProviderRegistries):RealtimeProvider {
   const selected=requireSelectedCascadedLlmConfig(options.settings)
   const capabilities=capabilitiesFromSettings(options.settings)
-  const input={config:selected.config,clock:options.clock,ids:{next:options.idFactory},instructions:options.sourceProcessingTask?SOURCE_PROCESSING_INSTRUCTIONS:options.scheduledTask?scheduledTaskInstructions(options.settings.language):frontendInstructions({
+  const input={config:selected.config,clock:options.clock,ids:{next:options.idFactory},instructions:options.scheduledTask?scheduledTaskInstructions(options.settings.language):frontendInstructions({
     ...(options.memoryTools ? {memoryTools:options.memoryTools} : {}),schedules:options.schedules===true,schedulesInChat:options.schedulesInChat===true,search:capabilities.modules.search.enabled,camera:options.captureFrame!==undefined,coding:capabilities.modules.coding.enabled,gui:options.settings.executors.some(name=>['browser','computer','mobile'].includes(name)),knowledge:capabilities.modules.knowledge.enabled,chatToolPolicy:options.chatToolPolicy===true,
   },options.executorApproval===true),...(options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,selected.config.baseUrl)!})}
   const factory=configuredTextLlm({...options,instructions:input.instructions},registry)

@@ -3,12 +3,12 @@ import test from 'node:test'
 import type {CompiledTools} from '../src/core/tool-schema.js'
 import {runPolicy,restrictedToolView} from '../src/personal-agent/run-policy.js'
 
-const base={mode:'text' as const,chatMode:false,scheduleMode:false,workbenchVoice:false,execution:false,processing:false}
+const base={mode:'text' as const,chatMode:false,scheduleMode:false,workbenchVoice:false,execution:false}
 test('each run kind carries its own tools, instructions and usage feature',()=>{
  const chat=runPolicy({...base,chatMode:true,scheduleMode:true})
  assert.equal(chat.kind,'chat');assert.equal(chat.unattended,false);assert.equal(chat.usageFeature,'conversation')
- assert.deepEqual(chat.assembly,{taskHost:true,includeSchedules:true,scheduledContext:false,sourceProcessingContext:false})
- assert.deepEqual(chat.instructions,{schedules:true,schedulesInChat:false,scheduledTask:false,sourceProcessingTask:false,chatToolPolicy:true})
+ assert.deepEqual(chat.assembly,{taskHost:true,includeSchedules:true,scheduledContext:false})
+ assert.deepEqual(chat.instructions,{schedules:true,schedulesInChat:false,scheduledTask:false,chatToolPolicy:true})
  // Integrated voice Chat keeps the Chat tool policy but cannot schedule.
  const voice=runPolicy({...base,mode:'voice',chatMode:true})
  assert.equal(voice.kind,'chat');assert.equal(voice.usageFeature,'voice');assert.equal(voice.assembly.includeSchedules,false);assert.equal(voice.instructions.schedulesInChat,true)
@@ -17,11 +17,8 @@ test('each run kind carries its own tools, instructions and usage feature',()=>{
  assert.equal(runPolicy({...base,mode:'voice',workbenchVoice:true}).kind,'workbench_voice')
  const scheduled=runPolicy({...base,execution:true})
  assert.equal(scheduled.kind,'scheduled');assert.equal(scheduled.unattended,true);assert.equal(scheduled.usageFeature,'scheduled')
- assert.deepEqual(scheduled.assembly,{taskHost:false,includeSchedules:false,scheduledContext:true,sourceProcessingContext:false})
- assert.deepEqual(scheduled.instructions,{schedules:false,schedulesInChat:false,scheduledTask:true,sourceProcessingTask:false,chatToolPolicy:false})
- const processing=runPolicy({...base,execution:true,processing:true})
- assert.equal(processing.kind,'source_processing');assert.equal(processing.usageFeature,'source_processing')
- assert.equal(processing.assembly.sourceProcessingContext,true);assert.equal(processing.instructions.sourceProcessingTask,true)
+ assert.deepEqual(scheduled.assembly,{taskHost:false,includeSchedules:false,scheduledContext:true})
+ assert.deepEqual(scheduled.instructions,{schedules:false,schedulesInChat:false,scheduledTask:true,chatToolPolicy:false})
 })
 
 test('restricted tool views show only what the run kind may call',()=>{
@@ -33,6 +30,5 @@ test('restricted tool views show only what the run kind may call',()=>{
  assert.deepEqual(view('scheduled',{...none,knowledge:true}),['app__context','memory__recall','memory__evidence'])
  assert.deepEqual(view('scheduled',{...none,search:true}),['app__context','search__search'])
  assert.deepEqual(view('scheduled',undefined),[])
- assert.deepEqual(view('source_processing',none),['source__process'])
  assert.deepEqual(view('workbench_voice'),[])
 })

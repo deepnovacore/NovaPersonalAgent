@@ -11,7 +11,7 @@ import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
 import type {ProcessingBatch,ProcessingRequest} from '../src/memory-substrate/source-processing.js'
 import type {ProfileDraft,ProfileInput} from '../src/personal-agent/profile-warmup.js'
 
-// Real publish path: host -> source-processing agent -> ledger operations. Only the two model calls are fixtures.
+// Real publish path: host -> source-processing pipeline -> ledger operations. Only the two model calls are fixtures.
 test('appends keep the compaction metadata; a compaction runs once per configured-time-zone day and once per manual refresh',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'profile-sequence-')),db=new DatabaseSync(':memory:');initializeMemory(db)
  const prefix='personal:test:',provider='provider',op=(request:ProcessingRequest)=>Promise.resolve(memoryOperation(db,'source_processing',{prefix,provider,...request}))
@@ -27,12 +27,8 @@ test('appends keep the compaction metadata; a compaction runs once per configure
  const add=()=>{const at=new Date().toISOString(),id=prefix+'doc'+ ++n;memoryOperation(db,'append_evidence',{id,source_id:prefix+'s'+n,source_kind:'file',locator:'notes-'+n+'.md',raw_text:'Sample notes '+n+'.',hash:'v'+n,observed_at:at,recorded_at:at,trust:'untrusted_external'});memoryOperation(db,'source_grant',{source_id:prefix+'s'+n,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null,conversation_providers:[]}})}
  const claim=async()=>await op({action:'claim',local_day:today()}) as ProcessingBatch|null
  const run=async(batch:ProcessingBatch)=>{
-  const schedule=await host.schedules.ensureSourceProcessing('test'),scheduled=await host.schedules.claimSourceProcessing(schedule.id,batch.id,batch.provider),task=await host.tasks.delegate('scheduled:'+scheduled.run_id,scheduled.input)
-  await host.schedules.bindTask(scheduled.run_id,task.id);await op({action:'bind',batch_id:batch.id,task_id:task.id,run_id:scheduled.run_id})
-  const grant=host.scheduledAuthority.issue(host.schedules.getRun(scheduled.run_id),task,new AbortController().signal,provider)
-  // Tool call ids are unique per call, as a real model run issues them.
-  await host.sourceProcessingAgent.call(grant,'read-'+batch.id,{action:'read'});await host.sourceProcessingAgent.call(grant,'compose-'+batch.id,{action:'compose',refs:batch.items});await host.sourceProcessingAgent.call(grant,'finish-'+batch.id,{action:'finish',topics:[]})
-  await host.schedules.markFinished(scheduled.run_id,{outcome:'completed',text:'done',evidence_refs:[],published:true})
+  const finished=await host.sourceProcessingAgent.runBatch(batch)
+  assert.equal(finished.terminal_summary?.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
  }
  try{
   await host.open();await host.command({type:'personal.command',request_id:'timezone',method:'discovery.configure',params:{timezone:timeZone}})

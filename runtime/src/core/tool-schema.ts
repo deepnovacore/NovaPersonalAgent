@@ -1,6 +1,5 @@
 import {FULL_MEMORY_TOOLS, type MemoryToolCapabilities} from '../memory/tool-capabilities.js'
 import {SPACE_MOBILE_TOOL_SPEC} from '../space-host/mobile-tools.js'
-import {SOURCE_PROCESSING_TOOL_SPEC} from './source-processing-tools.js'
 import {explicitMemoryArguments,explicitMemoryLookup} from '../memory/explicit-memory.js'
 /**
  * Compile executor manifests into provider-safe function schemas.
@@ -65,7 +64,7 @@ export function compileToolSchema(
   options: {readonly memory?: MemoryToolCapabilities; readonly includeSpaceMobile?:boolean;
   /** @deprecated Use memory capabilities. */
   readonly includeExplicitMemory?:boolean;
-  readonly includeSchedules?:boolean; readonly includeSourceProcessing?: boolean
+  readonly includeSchedules?:boolean
   readonly includeAppContext?:boolean; readonly includeTasks?: boolean;
   /** @deprecated Use memory capabilities. */
   readonly includeMemoryRecall?: boolean; readonly agentDescriptors?: readonly AgentDescriptor[]} = {},
@@ -142,7 +141,6 @@ export function compileToolSchema(
   }
 
   if(options.includeSpaceMobile){schemas.push(compileHostTool(SPACE_MOBILE_TOOL_SPEC));bindings.set('mobile__action',toolBindingSchema.parse({kind:'host',logical_name:'mobile.action'}))}
-  if(options.includeSourceProcessing){schemas.push(compileHostTool(SOURCE_PROCESSING_TOOL_SPEC));bindings.set('source__process',toolBindingSchema.parse({kind:'query',logical_name:'source.process'}))}
   if(options.includeAppContext){schemas.push(compileHostTool(APP_CONTEXT_TOOL_SPEC));bindings.set('app__context',toolBindingSchema.parse({kind:'query',logical_name:'app.context'}))}
   const seen = new Set<string>()
   const hidden = new Set<string>()

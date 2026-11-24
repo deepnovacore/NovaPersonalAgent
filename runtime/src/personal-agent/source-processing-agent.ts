@@ -1,21 +1,17 @@
 import {lifeEvidenceMatches} from './life.js'
 import {withUsageContext} from '../usage/context.js'
-import {inspectProject,inspectProjectDiff} from './project-history.js'
-import {basename,relative} from 'node:path'
+import {inspectProject} from './project-history.js'
+import {basename} from 'node:path'
 import {emptyUnderstanding,understandingSourceTags,type UnderstandingSnapshot,type UnderstandingProducts,type ProductGenerationContext} from './understanding-products.js'
 import type {WorkbenchContext} from './workbench-context.js'
 import {canonicalJson} from '../text/canonical-json.js'
-import {sourceAgentArguments} from '../core/source-processing-tools.js'
 import {profileSourceInput} from '../memory-substrate/profile-source-input.js'
 import type {EvidenceRecord} from '../memory-substrate/store.js'
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
 import {processingRefSchema,type ProcessingBatch,type ProcessingRequest,type ProcessingObservation} from '../memory-substrate/source-processing.js'
 import type {PersonalAgentHost} from './host.js'
-import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import type {ScheduleRun} from './scheduled-tasks.js'
-import type {TaskRecord} from './tasks.js'
-import type {TaskDecision} from './task-loop.js'
 import type {ProfileInput,ProfileDraft,ProfileObservation,ProfileCandidates} from './profile-warmup.js'
 import type {ProfileHistoryItem} from '../memory-substrate/source-processing.js'
 import {appendProfileEntries,visibleProfile} from './profile-entries.js'
@@ -24,7 +20,7 @@ import {PROFILE_STATEMENT_LOCATOR} from '../memory-substrate/profile-statement.j
 const batchResult=z.object({batch:z.custom<ProcessingBatch>(),valid:z.boolean(),observed:z.boolean().optional(),published:z.boolean().optional()})
 const originalSchema=z.object({items:z.array(processingRefSchema.and(z.object({source_key:z.string(),text:z.string(),version:z.string(),source_kind:z.string(),observed_at:z.string(),locator:z.string(),source_metadata:z.record(z.string(),z.unknown()).nullable()})))})
 
-/** Uses the existing ScheduleRun/Task ledgers and scheduler wake; owns no timer. */
+/** Runs each claimed source batch through fixed steps in this process. Uses the ScheduleRun ledger for budget, backoff and history, and the scheduler wake; owns no timer. */
 export class SourceProcessingAgent{
  constructor(readonly host:PersonalAgentHost){}
  #products=emptyUnderstanding();#history:ProfileHistoryItem[]=[];#refreshPending=false;#revision=0;#error=false;#lastGitCheck=0;#gitOffset=0
@@ -97,91 +93,138 @@ export class SourceProcessingAgent{
   }
   this.#gitOffset+=8
  }
+ /**
+  * The one batch being admitted or processed. Admission (retire, claim) and execution share this owner, for the tick
+  * and for a direct runBatch alike, so shutdown can wait for whichever stage is in flight and two callers never work
+  * the same batch.
+  */
+ #running:Promise<void>|undefined;#abort=new AbortController();#stopped=false
+ /** Called when the host opens: a closed agent admits nothing until then. */
+ open(){if(this.#stopped){this.#abort=new AbortController();this.#stopped=false}}
+ /** Stops admission, aborts the batch in flight and waits for it. The abort stays in force until the next open. */
+ async close(){this.#stopped=true;this.#abort.abort();try{await this.#running}catch{/* the run is settled on the next start */}}
+ /** Resolves when the batch being admitted or processed, if any, has finished. */
+ idle(){return this.#running??Promise.resolve()}
+ #launch(work:()=>Promise<void>):Promise<void>{
+  const running=work().finally(()=>{if(this.#running===running)this.#running=undefined})
+  this.#running=running;return running
+ }
  async tick(){
   const memory=this.host.options.memory();if(!memory?.sourceProcessing||!memory.sourceProcessingConsumer)return
   if(!this.host.sourceProcessingForegroundBusy())await this.refreshProjectState()
   await this.reload()
-  const schedule=await this.host.schedules.ensureSourceProcessing(this.host.options.userScope)
-  for(const run of this.host.schedules.activeRuns().filter(run=>run.processing)){
-   if(!run.task_id)continue
-   const task=this.host.tasks.get(run.task_id)
-   // A lost built-in reply can be cancelled: its only effects are fenced, idempotent derived writes.
-   // Live deliveries and any unknown external execution still require normal recovery.
-   const lostReply=task.waiting_reason==='task_delivery_uncertain'&&!!task.pending_delivery&&this.host.tasks.needsReconcile(task.id)&&!task.work_ids.length&&!this.host.tasks.pendingEffect(task.id)&&!this.host.tasks.inputReceipts(task.id).some(receipt=>receipt.status==='unknown')
-   if(task.phase==='waiting'&&(lostReply||!task.pending_delivery&&!this.host.tasks.hasUnresolvedExecution(task.id)&&!this.host.tasks.pendingEffect(task.id))){
-    const fence={task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision}
-    await this.host.cancelTask('processing-failed:'+run.run_id,fence,{kind:'nova'})
-   }
-  }
-  if(this.host.schedules.activeRuns().some(run=>run.processing)||this.host.sourceProcessingForegroundBusy()||Date.parse(schedule.processing!.next_attempt)>this.host.sourceProcessingNow())return
-  const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null;reconciliation_required:boolean}
-  const active=status.active_batch
-  if(active){
-   const run=active.run_id?this.host.schedules.getRun(active.run_id):this.host.schedules.activeRuns().find(run=>run.processing?.batch_id===active.id)
-   if(run&&run.stage!=='terminal')return
-   if(active.task_id){const task=this.host.tasks.get(active.task_id);if(!['completed','cancelled'].includes(task.phase)||task.pending_delivery||this.host.tasks.hasUnresolvedExecution(task.id))return}
-   if(status.reconciliation_required||active.task_id)await this.operation({action:'retire',batch_id:active.id,task_id:active.task_id,run_id:active.run_id,reason:active.task_id?'task_terminal':'no_task_dispatched'})
-  }
-  const batch=await this.operation({action:'claim',local_day:new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})}) as ProcessingBatch|null
-  if(batch)await this.host.schedules.claimSourceProcessing(schedule.id,batch.id,batch.provider)
+  const rule=await this.host.schedules.ensureSourceProcessing(this.host.options.userScope)
+  if(this.#running||this.#stopped)return
+  let processed=false
+  const admission=this.#launch(async()=>{
+   // No pipeline is behind a run that is still active here: an earlier process stopped mid-batch, or an older version
+   // left it bound to a task. Derived writes are fenced and idempotent, so the run is settled from the ledger.
+   for(const run of this.host.schedules.activeRuns().filter(run=>run.processing))await this.#recover(run)
+   if(this.#stopped||this.host.sourceProcessingForegroundBusy()||Date.parse(this.host.schedules.get(rule.id).processing!.next_attempt)>this.host.sourceProcessingNow())return
+   const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null;reconciliation_required:boolean}
+   const active=status.active_batch
+   if(active&&(status.reconciliation_required||active.task_id))await this.operation({action:'retire',batch_id:active.id,task_id:active.task_id,run_id:active.run_id,reason:active.task_id?'task_terminal':'no_task_dispatched'})
+   const batch=await this.operation({action:'claim',local_day:new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})}) as ProcessingBatch|null
+   if(!batch||this.#stopped)return
+   processed=true;await this.#process(await this.host.schedules.claimSourceProcessing(rule.id,batch.id,batch.provider))
+  })
+  // Detached: a tick never waits for a batch. A rejected admission is retried by the next tick.
+  void admission.then(()=>{if(processed&&!this.#stopped)void this.host.scheduledTaskTick().catch(()=>{/* the next tick retries */})},error=>{this.#failure=error instanceof Error?error.message:'processing_admission_failed'})
  }
- async bind(run:ScheduleRun,task:TaskRecord){if(run.processing&&!['completed','cancelled'].includes(task.phase)){const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null;recipe:string};if(status.recipe!==run.processing.recipe){await this.host.tasks.recoveryWait(task.id,'processing_recipe_changed');return}if(status.active_batch?.task_id===task.id)return;await this.operation({action:'bind',batch_id:run.processing.batch_id,task_id:task.id,run_id:run.run_id})}}
- async valid(run:ScheduleRun,consumer?:string|null){
-  if(!run.processing)return false
-  if(consumer!==undefined&&(!consumer||consumer!==this.host.options.memory()?.sourceProcessingConsumer?.()))return false
+ /** Processes one claimed batch to its end and returns its finished run. Failure is an outcome, never a rejection. */
+ async runBatch(batch:ProcessingBatch):Promise<ScheduleRun>{
+  if(this.#running||this.#stopped)throw Error('processing_busy')
+  let run:ScheduleRun|undefined
+  await this.#launch(async()=>{
+   const rule=await this.host.schedules.ensureSourceProcessing(this.host.options.userScope)
+   run=await this.host.schedules.claimSourceProcessing(rule.id,batch.id,batch.provider);await this.#process(run)
+  })
+  return this.host.schedules.getRun(run!.run_id)
+ }
+ /** The batch still belongs to this run, under the current recipe and source authorization. */
+ async valid(run:ScheduleRun){
+  if(!run.processing||run.stage==='terminal')return false
   try{const result=batchResult.parse(await this.operation({action:'batch',batch_id:run.processing.batch_id}));return result.valid&&result.batch.provider===run.processing.recipe&&result.batch.run_id===run.run_id&&result.batch.task_id===run.task_id&&['bound','completed'].includes(result.batch.status)}catch{return false}
  }
- // Foreground activity gates admission, but does not revoke an already authorized batch.
- async validate(grant:ScheduledRunGrant){return this.valid(this.host.schedules.getRun(grant.run_id),grant.consumer)}
- async call(grant:ScheduledRunGrant,callId:string,value:unknown){
-  this.host.scheduledAuthority.assert(grant,grant.fence)
-  if(!await this.validate(grant))throw Error('processing_context_unavailable')
-  const args=sourceAgentArguments.parse(value),key=args.action+':'+createHash('sha256').update(callId).digest('hex')
-  if(args.action==='compose'&&this.host.schedules.getRun(grant.run_id).processing?.calls.some(key=>key.startsWith('compose:')))throw Error('profile_attempt_already_recorded')
-  let run:ScheduleRun
-  try{run=await this.host.schedules.reserveSourceProcessingCall(grant.run_id,key)}catch(error){if(error instanceof Error&&error.message==='processing_budget_exhausted')await this.host.schedules.exhaustSourceProcessing(grant.run_id);throw error}
-  const owner={batch_id:run.processing!.batch_id,task_id:grant.task_id,run_id:grant.run_id}
-  if(args.action==='projects'||args.action==='project_diff'){
-   await this.operation({action:'evidence',refs:args.refs,...owner})
-   const projects=await this.projects(args.refs)
-   this.host.scheduledAuthority.assert(grant,grant.fence);if(!await this.validate(grant))throw Error('processing_context_unavailable')
-   if(args.action==='projects')return {projects}
-   const project=projects.find(p=>p.id===args.project_id);if(!project)throw Error('project_not_authorized')
-   const roots=this.host.sourceProjectRoots(project.evidence_ids)
-   const root=roots[0]?.root;if(!root)throw Error('project_not_authorized')
-   const result=await inspectProjectDiff(root,args.commit,roots.filter(r=>r.root===root).map(r=>relative(root,r.file)))
-   this.host.scheduledAuthority.assert(grant,grant.fence);if(!await this.validate(grant))throw Error('processing_context_unavailable');return result
-  }
-  if(args.action==='read')return this.operation({action:'read',batch_id:owner.batch_id})
-  if(args.action==='topics')return this.operation({...args,limit:8,batch_id:owner.batch_id})
-  if(args.action==='profile')return this.operation({action:'profile',batch_id:owner.batch_id})
-  if(args.action==='evidence')return this.operation({...args,...owner})
-  if(args.action==='compose'){
-   return withUsageContext({feature:'profile',runId:grant.run_id,taskId:grant.fence.task_id,trigger:'scheduled'},async()=>{
+ /**
+  * Settles a run that has no pipeline behind it. A batch the ledger already committed is a success whose receipt was
+  * lost; anything else failed. A task an older version bound to the run is ended with it.
+  */
+ async #recover(run:ScheduleRun){
+  let committed=false
+  try{const state=batchResult.parse(await this.operation({action:'batch',batch_id:run.processing!.batch_id}));committed=state.batch.status==='completed'&&state.batch.run_id===run.run_id}catch{/* an unknown batch never committed */}
+  if(run.task_id&&!run.task_id.startsWith('pipeline:'))try{
+   const task=this.host.tasks.get(run.task_id)
+   if(task.phase!=='completed'&&task.phase!=='cancelled')await this.host.cancelTask('processing-retired:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
+   // The built-in reply had no effect outside these fenced writes, so an undelivered one is simply dropped.
+   const pending=this.host.tasks.get(run.task_id).pending_delivery;if(pending)await this.host.tasks.finishDelivery(run.task_id,pending)
+  }catch{/* a retired task record needs no settling */}
+  await this.#end(run,committed?'completed':'failed')
+ }
+ /** Fixed steps: bind the batch, publish what it yields, commit it. The ledger's owner ids fence every write. */
+ async #process(claimed:ScheduleRun){
+  const owner={batch_id:claimed.processing!.batch_id,task_id:'pipeline:'+claimed.run_id,run_id:claimed.run_id}
+  // The model authorization and the lifetime this batch started under must still hold when it commits.
+  const memory=this.host.options.memory(),consumer=memory?.sourceProcessingConsumer?.(),signal=this.#abort.signal
+  let outcome:'completed'|'failed'='failed';this.#failure=null
+  try{
+   signal.throwIfAborted()
+   const run=await this.host.schedules.bindTask(claimed.run_id,owner.task_id)
+   const status=await this.operation({action:'status'}) as {recipe:string}
+   if(status.recipe!==run.processing!.recipe)throw Error('processing_recipe_changed')
+   await this.operation({action:'bind',...owner})
+   await this.operation({action:'read',batch_id:owner.batch_id})
+   // Without a profile writer the batch is only accounted for; with one, nothing commits before a durable publication.
+   if(memory?.sourceProcessingProfile)await this.compose(run,owner)
+   const state=batchResult.parse(await this.operation({action:'batch',batch_id:owner.batch_id}))
+   signal.throwIfAborted()
+   if(!state.valid||!consumer||consumer!==this.host.options.memory()?.sourceProcessingConsumer?.())throw Error('processing_context_unavailable')
+   if(memory?.sourceProcessingProfile&&!state.published)throw Error('processing_incomplete')
+   const result=await this.operation({action:'commit',...owner,topics:[]}) as {applied:boolean}
+   if(!result.applied)throw Error('processing_context_unavailable')
+   outcome='completed'
+  }catch(error){this.#failure=error instanceof Error?error.message:'processing_failed'}
+  try{await this.#end(this.host.schedules.getRun(claimed.run_id),outcome)}catch{/* the next tick settles a run left active */}
+  try{await this.reload()}catch{/* presentation reloads on the next tick */}
+ }
+ /** Last pipeline failure code, for diagnostics only. */
+ #failure:string|null=null
+ get lastFailure(){return this.#failure}
+ async #end(run:ScheduleRun,outcome:'completed'|'failed'){
+  if(!run.processing)return
+  if(!run.terminal_summary)await this.host.schedules.markFinished(run.run_id,{outcome,text:outcome==='completed'?'Source batch processed':'Source batch deferred',evidence_refs:[],published:true})
+  const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null}
+  if(status.active_batch?.id===run.processing.batch_id){const batch=status.active_batch;await this.operation({action:'retire',batch_id:batch.id,task_id:batch.task_id,run_id:batch.run_id,reason:batch.task_id?'task_terminal':'no_task_dispatched'})}
+ }
+ /** Publishes what the batch yields: products, appended profile entries and, when one is due, a compaction. */
+ compose(run:ScheduleRun,owner:{batch_id:string;task_id:string;run_id:string}){
+  return withUsageContext({feature:'profile',runId:run.run_id,trigger:'scheduled'},async()=>{
    const memory=this.host.options.memory(),generate=memory?.sourceProcessingProfile?.bind(memory);if(!generate)throw Error('profile_generation_unavailable')
-   const batch=memory?.sourceProcessingObserve?batchResult.parse(await this.operation({action:'batch',batch_id:owner.batch_id})).batch:undefined
-   const processingRefs=batch?.items??args.refs
+   const batch=batchResult.parse(await this.operation({action:'batch',batch_id:owner.batch_id})).batch
+   const processingRefs=batch.items
    const original=originalSchema.parse(await this.operation({action:'evidence',refs:processingRefs,...owner}))
    const previous=await this.operation({action:'profile',batch_id:owner.batch_id}) as {revision:number;draft:ProfileDraft|null}
    const inputs=(items:z.infer<typeof originalSchema>['items']):ProfileInput[]=>items.map(item=>item.source_kind==='conversation'||item.source_kind==='user_correction'?{id:item.evidence_id,version:item.version,content:item.text,origin:item.source_kind==='user_correction'||item.locator.startsWith(PROFILE_STATEMENT_LOCATOR)?'stated':'inferred',observed_at:item.observed_at,source:{project:'Conversation',document:item.locator}}:item.source_kind==='file'?{id:item.evidence_id,version:item.version,content:item.text,origin:'inferred',source:{project:'资料',document:item.locator}}:profileSourceInput({id:item.evidence_id,hash:item.version,raw_text:item.text,observed_at:item.observed_at,source_kind:item.source_kind as 'im'|'mail',source_id:item.locator,source_metadata:item.source_metadata as EvidenceRecord['source_metadata']},4000))
    const entries=inputs(original.items)
-   const signal=AbortSignal.any([this.host.scheduledAuthority.signal(grant),AbortSignal.timeout(600000)]),authorize=async()=>{this.host.scheduledAuthority.assert(grant,grant.fence);if(!await this.validate(grant))throw Error('processing_context_unavailable')}
+   // The model authorization this batch was claimed under must still be the current one at every step.
+   const consumer=memory?.sourceProcessingConsumer?.()
+   const signal=AbortSignal.any([this.#abort.signal,AbortSignal.timeout(600000)]),authorize=async()=>{signal.throwIfAborted();if(!consumer||consumer!==this.host.options.memory()?.sourceProcessingConsumer?.()||!await this.valid(this.host.schedules.getRun(run.run_id)))throw Error('processing_context_unavailable')}
    const projects=await this.projects(processingRefs),projectStamp=canonicalJson(projects),todoContext=await memory?.sourceProcessingTodoContext?.()
    const authorizeWithProjects=async()=>{await authorize();await todoContext?.authorize();if(canonicalJson(await this.projects(processingRefs))!==projectStamp)throw Error('project_context_changed')}
    for(const entry of entries){const project=projects.find(p=>p.evidence_ids.includes(entry.id));if(project&&entry.source){entry.source.project=project.name;entry.source.document=basename(entry.source.document)}}
    await this.reload()
-   const modelCall=async(maxTokens:number)=>{await this.host.schedules.reserveSourceProcessingModelCall(grant.run_id,maxTokens)}
+   const modelCall=async(maxTokens:number)=>{await this.host.schedules.reserveSourceProcessingModelCall(run.run_id,maxTokens)}
    original.items.forEach((item,index)=>{entries[index]!.identity_key=item.source_key})
    const identities=(await this.operation({action:'identities',...owner,refs:processingRefs}) as {items:ProductGenerationContext['identities']}).items
    const previousProducts=await this.operation({action:'products',include_dismissed:true}) as UnderstandingSnapshot
-   const products=!batch?.profile_only&&memory?.sourceProcessingProducts?await memory.sourceProcessingProducts(entries,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:this.host.snapshot().settings.timezone??'UTC',todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall):undefined
+   const products=!batch.profile_only&&memory?.sourceProcessingProducts?await memory.sourceProcessingProducts(entries,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:this.host.snapshot().settings.timezone??'UTC',todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall):undefined
    let profileEntries=entries,observations:ProfileObservation[]|undefined,profileContextKey:string|undefined,profileRefs=processingRefs,deferProfile=false,unchangedProfile=false
    // Append between compactions: the observe call proposes new entries and the host appends them. A compaction runs on the
    // first generation, a rebuild, a manual refresh, an oversized kind, or once per new local day after appends.
    let candidates:ProfileCandidates|undefined,compaction:string|null=null,stats:Record<string,number>={}
    const localDay=new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})
    if(memory?.sourceProcessingObserve){
-    if(!batch?.profile_only){
+    if(!batch.profile_only){
     const observed=await memory.sourceProcessingObserve(entries,signal,authorizeWithProjects,modelCall,previous.draft)
     const indexed:ProcessingObservation[]=observed.observations.map(item=>({...item,refs:[...new Map(item.refs.flatMap(ref=>processingRefs.filter(original=>original.evidence_id===ref.entry_id)).map(ref=>[canonicalJson(ref),ref])).values()]}))
     candidates=observed.candidates;stats={...observed.stats}
@@ -199,7 +242,7 @@ export class SourceProcessingAgent{
     }
    }
    // A deferred compaction still keeps this batch's candidates: they are appended now and compacted later.
-   if(compaction&&deferProfile&&!batch?.profile_only){compaction=null;profileContextKey=undefined;deferProfile=false;profileRefs=processingRefs}
+   if(compaction&&deferProfile&&!batch.profile_only){compaction=null;profileContextKey=undefined;deferProfile=false;profileRefs=processingRefs}
    const append=!!memory?.sourceProcessingObserve&&!compaction
    const empty:ProfileDraft={about:null,work:[],interests:[]}
    const candidateDraft:ProfileDraft={...empty,work:candidates?.work??[],interests:candidates?.interests??[],...(candidates?.keywords.length?{keywords:candidates.keywords}:{})}
@@ -216,41 +259,7 @@ export class SourceProcessingAgent{
    }
 
    await authorizeWithProjects()
-   this.host.scheduledAuthority.assert(grant,grant.fence)
-   if(!await this.validate(grant))throw Error('processing_context_unavailable')
    const result=await this.operation({action:'publish',...owner,expected_revision:previous.revision,draft,refs:profileRefs,product_refs:processingRefs,local_day:localDay,...(append?{profile_mode:'append' as const}:{}),...(Object.keys(stats).length?{profile_stats:stats}:{}),...(profileContextKey?{profile_context_key:profileContextKey,...(deferProfile?{defer_profile:true}:{})}:{}),...(products?{products}:{})});await this.reload();this.host.understandingProductsChanged();return result
-   })
-  }
-  const current=batchResult.parse(await this.operation({action:'batch',batch_id:owner.batch_id}))
-  if(this.host.options.memory()?.sourceProcessingObserve&&!current.published)throw Error('Call compose for the current batch before finish; a successful durable publication is required')
-  const available=new Set(current.batch.items.map(ref=>canonicalJson(ref)))
-  if(args.topics.some(topic=>topic.refs.some(ref=>!available.has(canonicalJson(ref)))))throw Error('finish topic refs must exactly match current batch read refs; historical refs are for compose only')
-  const result=await this.operation({action:'commit',...owner,topics:args.topics}) as {applied:boolean}
-  if(!result.applied)throw Error('processing_context_unavailable')
-  // The task verifier needs a durable receipt, never a copy of private originals.
-  await this.host.tasks.recordContextEvidence(grant.fence,callId,JSON.stringify({consumer:grant.consumer,processing_batch:owner.batch_id,applied:true}),[])
-  return result
- }
- async decision(task:TaskRecord):Promise<TaskDecision>{
-  const run=this.host.schedules.getRun(task.trigger!.run_id)
-  const data=batchResult.parse(await this.operation({action:'batch',batch_id:run.processing!.batch_id}))
-  if(!data.valid)return {kind:'wait',reason:'processing_context_unavailable',evidence_refs:[]}
-  if(this.host.options.memory()?.sourceProcessingObserve&&!data.published&&run.processing!.calls.some(call=>call.startsWith('compose:')))return {kind:'wait',reason:'processing_incomplete',evidence_refs:[]}
-  const refs=this.host.tasks.evidence(task.id).filter(row=>row.kind==='context'&&row.content.includes(run.processing!.batch_id)).map(row=>row.ref)
-  if(data.batch.status==='completed'&&refs.length)return {kind:'complete',evidence_refs:refs,criteria:task.acceptance.map((_,index)=>({index,evidence_refs:refs}))}
-  if(task.corrections<2)return {kind:'correct',instruction:'The batch is not finished. This built-in task already authorizes the available source__process maintenance calls; do not ask permission. Continue choosing relevant original evidence, compose once if useful, then call finish with topics citing only exact current-batch refs returned by read. Historical refs are for compose only; prior topics are already preserved. Do not answer with a plan.',evidence_refs:this.host.tasks.evidence(task.id).filter(row=>row.kind==='delivery').map(row=>row.ref)}
-  // Bounded corrections only; later attempts use durable failure backoff.
-  return {kind:'wait',reason:'processing_incomplete',evidence_refs:[]}
- }
- async finished(run:ScheduleRun){
-  if(!run.processing||!run.task_id)return
-  const task=this.host.tasks.get(run.task_id)
-  if(!['completed','cancelled'].includes(task.phase)||task.pending_delivery||this.host.tasks.hasUnresolvedExecution(task.id))throw Error('scheduled_result_not_ready')
-  if(!run.terminal_summary){
-   const valid=task.phase==='completed'&&await this.valid(run)
-   await this.host.schedules.markFinished(run.run_id,{outcome:valid?'completed':'failed',text:task.phase==='completed'?'Source batch processed':'Source batch deferred',evidence_refs:[],published:true})
-  }else await this.host.schedules.markPublished(run.run_id)
-  const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null}
-  if(status.active_batch?.id===run.processing.batch_id){const batch=status.active_batch;await this.operation({action:'retire',batch_id:batch.id,task_id:batch.task_id,run_id:batch.run_id,reason:batch.task_id?'task_terminal':'no_task_dispatched'})}
+  })
  }
 }

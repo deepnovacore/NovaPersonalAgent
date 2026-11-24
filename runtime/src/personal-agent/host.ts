@@ -472,15 +472,8 @@ export class PersonalAgentHost {
     }
     async publishScheduledResult(runId:string):Promise<void>{
         let run=this.schedules.getRun(runId)
-        if(run.processing){
-            if(!run.terminal_summary){
-                const task=run.task_id?this.tasks.get(run.task_id):null
-                if(!task||!['completed','cancelled'].includes(task.phase)||task.pending_delivery||this.tasks.hasUnresolvedExecution(task.id))throw Error('scheduled_result_not_ready')
-                // Release this run's runtime before making the shared schedule claimable again.
-                await this.#conversationPool?.clear(task.conversation_id)
-            }
-            await this.sourceProcessingAgent.finished(run);return
-        }
+        // A source-processing run is finished and published by its own pipeline.
+        if(run.processing)return
         if(run.terminal_summary?.published)return
         // The main-message/feed commit is the delivery receipt even if its ledger acknowledgement was interrupted.
         if(run.terminal_summary&&this.#state.feed.some(item=>item.id==='scheduled-result:'+runId)){await this.schedules.markPublished(runId);return}
@@ -553,7 +546,8 @@ export class PersonalAgentHost {
     }
     async scheduledResultAuthorized(runId:string,consumer?:string|null):Promise<boolean>{
         const run=this.schedules.findRun(runId),summary=run?.terminal_summary
-        return !!run?.task_id&&!!summary&&summary.outcome==='completed'&&summary.published&&await this.#scheduledProductDependencies(runId,summary.evidence_refs,consumer)&&await this.appContext.validateRefs(summary.evidence_refs,consumer===undefined?summary.consumer??null:consumer,run.task_id)
+        // A source-processing run is host machinery: it never has a result a user can open, adopt or discuss.
+        return !!run?.task_id&&!run.processing&&!!summary&&summary.outcome==='completed'&&summary.published&&await this.#scheduledProductDependencies(runId,summary.evidence_refs,consumer)&&await this.appContext.validateRefs(summary.evidence_refs,consumer===undefined?summary.consumer??null:consumer,run.task_id)
     }
     async scheduledConversationContext(conversationId:string,generation:number,consumer:string|null):Promise<string|null>{
         const conversation=this.#state.conversations.items.find(item=>item.id===conversationId&&item.generation===generation)
@@ -602,15 +596,16 @@ export class PersonalAgentHost {
     #scheduledTimer:NodeJS.Timeout|undefined;
     #scheduledTail:Promise<unknown>=Promise.resolve();
     scheduledRunGrant(runId:string,lifetime:AbortSignal,consumer:string|null=null):ScheduledRunGrant{
-        const run=this.schedules.getRun(runId);if(!run.task_id)throw Error('run_task_unbound');
+        const run=this.schedules.getRun(runId);if(run.processing)throw Error('builtin_schedule');if(!run.task_id)throw Error('run_task_unbound');
         return this.scheduledAuthority.issue(run,this.tasks.get(run.task_id),lifetime,consumer);
     }
     async #reconcileScheduledRuns():Promise<void>{
         for(const run of this.schedules.activeRuns())try{
+            // Source processing runs in its own pipeline: no task, no conversation.
+            if(run.processing)continue
             let task=this.tasks.findByRun(run.run_id)
             task??=await this.tasks.delegate('scheduled:'+run.run_id,{...run.input,execution_route:'nova'})
             if(run.task_id!==task.id)await this.schedules.bindTask(run.run_id,task.id)
-            await this.sourceProcessingAgent.bind(run,task)
         }catch(error){
             // One run must not stop the other runs or host startup. A run whose task record has retired can never finish.
             if(error instanceof Error&&error.message==='task_retired')await this.schedules.markFinished(run.run_id,{outcome:'failed',text:SCHEDULED_RETIRED_TEXT,evidence_refs:[],published:true}).catch(()=>{/* retried on the next tick */})
@@ -618,7 +613,7 @@ export class PersonalAgentHost {
         await this.#syncScheduleConversations();
     }
     async #syncScheduleConversations():Promise<void>{
-        const active=this.schedules.activeRuns(),required=new Map(this.schedules.list().map(item=>[item.id,item.title]));
+        const active=this.schedules.activeRuns().filter(run=>!run.processing),required=new Map(this.schedules.list().filter(item=>!item.processing).map(item=>[item.id,item.title]));
         for(const run of active)required.set(run.schedule_id,run.definition.title);
         const existing=this.#state.conversations.items.filter(item=>item.kind==='schedule');
         if(existing.length===required.size&&existing.every(item=>required.has(item.id.slice(9))))return;
@@ -643,32 +638,32 @@ export class PersonalAgentHost {
             if(!this.#opened||!this.#sourceReady||this.#recovering)return
             await this.sourceProcessingAgent.tick();await this.schedules.claimDue();await this.#reconcileScheduledRuns()
             for(const run of this.schedules.activeRuns())try{
+                if(run.processing)continue
                 const task=run.task_id?this.tasks.get(run.task_id):null
                 // Host waits (recovery, model outage, uncertain delivery) carry a code and may still resolve within the catch-up
                 // window. A verifier wait is prose, or the correction limit: nobody can answer it in an unattended run.
                 const reason=task?.waiting_reason??'_',withheld=reason==='context_authorization_changed'
-                if(task&&!run.processing&&task.phase==='waiting'&&(withheld||reason==='correction_limit'||!/^[a-z0-9_]+$/.test(reason)||this.#now().getTime()-Date.parse(run.claimed_at)>SCHEDULE_CATCHUP_MS)){
+                if(task?.phase==='waiting'&&(withheld||reason==='correction_limit'||!/^[a-z0-9_]+$/.test(reason)||this.#now().getTime()-Date.parse(run.claimed_at)>SCHEDULE_CATCHUP_MS)){
                     // The outcome is durable first; publishing it stops the task, so an interruption in between is retried.
                     await this.schedules.markFinished(run.run_id,{outcome:'failed',text:withheld?SCHEDULED_WITHHELD_TEXT:SCHEDULED_UNRESOLVED_TEXT,evidence_refs:[],published:false});continue
                 }
                 if(task&&(task.phase==='completed'||task.phase==='cancelled')&&!task.pending_delivery&&!this.tasks.hasUnresolvedExecution(task.id)){
                     if(task.phase==='completed'){try{await this.publishScheduledResult(run.run_id)}catch{/* this run retries without blocking unrelated work or startup */}try{await this.#conversationPool?.clear(task.conversation_id)}catch{/* completed execution must not block another run */}continue}
-                    if(run.processing){await this.#conversationPool?.clear(task.conversation_id);await this.sourceProcessingAgent.finished(run);continue}
                     const text=this.tasks.evidence(task.id).filter(item=>item.kind==='delivery').at(-1)?.content??task.waiting_reason??''
                     await this.#conversationPool?.clear(task.conversation_id)
                     await this.schedules.markFinished(run.run_id,{outcome:task.phase,text:text.slice(0,16000),evidence_refs:task.evidence_refs.slice(0,128),published:false})
                 }
             }catch{/* this run retries on the next tick without blocking the others */}
             for(const run of this.schedules.terminalRuns())if(!run.terminal_summary?.published)try{await this.publishScheduledResult(run.run_id)}catch{/* retry this delivery on the next tick */}
-            let prepared=this.schedules.activeRuns().filter(run=>{if(run.stage!=='prepared'||!run.task_id)return false;const task=this.tasks.get(run.task_id);return !['completed','cancelled'].includes(task.phase)||this.tasks.hasUnresolvedExecution(task.id)}).length
+            let prepared=this.schedules.activeRuns().filter(run=>{if(run.processing||run.stage!=='prepared'||!run.task_id)return false;const task=this.tasks.get(run.task_id);return !['completed','cancelled'].includes(task.phase)||this.tasks.hasUnresolvedExecution(task.id)}).length
             for(const run of this.schedules.activeRuns()){
-                if(run.stage==='prepared'||!run.task_id)continue
+                if(run.processing||run.stage==='prepared'||!run.task_id)continue
                 if(this.#now().getTime()-Date.parse(run.slot?.scheduled_at??run.claimed_at)>SCHEDULE_CATCHUP_MS){
                     const task=this.tasks.get(run.task_id)
                     await this.tasks.cancel('schedule-missed:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
-                    await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:!!run.processing});continue
+                    await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:false});continue
                 }
-                if(prepared>=2||run.processing&&this.sourceProcessingForegroundBusy())continue
+                if(prepared>=2)continue
                 try{await this.prepareScheduledRun(run.run_id);prepared++;void this.wakeTask(run.task_id)}catch(error){this.#recoveryBlocked.add(run.task_id);await this.tasks.recoveryWait(run.task_id,error instanceof Error&&error.message.startsWith('task_')?error.message:'task_runtime_unavailable')}
             }
             await this.#syncScheduleConversations()
@@ -1465,6 +1460,7 @@ export class PersonalAgentHost {
             await this.recoverTasks();
             await this.news.open();
             await this.profileWarmup.open({deferGeneration:true});
+            this.sourceProcessingAgent.open();
             await this.sourceProcessingAgent.reload();
             // Interests guessed from a draft that is now gone leave the news store with it; ones the user confirmed stay.
             // The pending mark is on disk, so a failed cleanup (a full disk, say) is tried again on the next start instead of being forgotten.
@@ -1531,6 +1527,8 @@ export class PersonalAgentHost {
         this.#sourceReady = false;
         this.#memoryReady = false;
         clearInterval(this.#scheduledTimer);
+        // Stop the batch in flight before its stores close; the next start fails the run it leaves into backoff.
+        await this.sourceProcessingAgent.close();
         this.#discoveryWindow.cancel();
         this.#timelineInvalidated();
         await this.timeline.close();

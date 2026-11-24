@@ -84,24 +84,11 @@ export class ScheduleService{
    const run=this.#run(item,null,'scheduled',runId);run.processing={batch_id:batchId,recipe,attempts:[],exhausted:false,calls:[]};next.runs.push(run);return structuredClone(run)
   })
  }
- exhaustSourceProcessing(runId:string){return this.#changeRun(runId,run=>{if(run.processing)run.processing.exhausted=true})}
  reserveSourceProcessingModelCall(runId:string,maxTokens:number){return this.#changeRun(runId,run=>{
   if(!run.processing||run.stage==='terminal')throw Error('builtin_schedule')
   const count=run.processing.model_calls??0,budget=run.processing.reserved_output_tokens??0
   if(count>=8||budget+maxTokens>64000)throw Error('processing_model_budget_exhausted')
   run.processing.model_calls=count+1;run.processing.reserved_output_tokens=budget+maxTokens
- })}
- reserveSourceProcessingAttempt(runId:string,attemptId:string){return this.#changeRun(runId,run=>{
-  if(!run.processing||run.stage==='terminal')throw Error('builtin_schedule')
-  if(run.processing.attempts.includes(id.parse(attemptId)))return
-  if(run.processing.exhausted||run.processing.attempts.length>=24)throw Error('processing_budget_exhausted')
-  run.processing.attempts.push(attemptId)
- })}
- reserveSourceProcessingCall(runId:string,callId:string){return this.#changeRun(runId,run=>{
-  if(!run.processing||run.stage==='terminal')throw Error('builtin_schedule')
-  if(run.processing.calls.includes(id.parse(callId)))return
-  if(run.processing.calls.length>=24)throw Error('processing_budget_exhausted')
-  run.processing.calls.push(callId)
  })}
  async create(requestId:string,value:ScheduleInput,source:ScheduleCreateAuthority):Promise<Schedule>{
   const input=scheduleInputSchema.parse(value),authority=authoritySchema.parse(source)
