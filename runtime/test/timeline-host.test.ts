@@ -138,3 +138,37 @@ test('a changed account scope clears the incremental timeline cache',async()=>{
   assert.deepEqual(cleared.topics,[]);assert.deepEqual(cleared.screened,[])
  }finally{await rm(dir,{recursive:true,force:true})}
 })
+
+test('a model call that waited is always checked against current source access before it is sent; one that did not, only after a source event',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-host-dispatch-'))
+ let allowed=true,reads=0,sent=0,refused:unknown
+ const input={id:'personal:queued',version:'1',kind:'im',text:'Release passed',observed_at:new Date().toISOString()}
+ const memory={productSurfaces:true,timelineEvidence:()=>{reads++;return Promise.resolve(allowed?[input]:[])}} as unknown as PersonalMemoryResource
+ const reply={cards:[{category:'Release',title:'Release passed',why_now:'A result was recorded',facts:[{text:input.text,quote:input.text,ref:input.id}],uncertainty:'',actions:[],refs:[input.id]}]}
+ const host=new PersonalAgentHost({path:join(dir,'state.json'),userScope:'local',memory:()=>memory,pool:new SuggestionPool(),evidence:()=>null,generateTimeline:async(_inputs,_context,_signal,_progress,run)=>{
+  // What the writer does around each call it sends.
+  const call=async(waited=false)=>{await run!.beforeModelCall!(waited);sent++}
+  const before=reads;await call();await call();assert.equal(reads,before,'nothing changed: no source is read again')
+  // A source event while the next call waits its turn, with access unchanged: one recheck, and the call goes out.
+  host.connectionChanged();await Promise.all([call(),call()]);assert.equal(reads,before+1);assert.equal(sent,4)
+  // A call that waited its turn is checked even though no event arrived.
+  await call(true);assert.equal(reads,before+2);assert.equal(sent,5)
+  // Access withdrawn without any event (a paused folder, an expired retention) while the next call waits: it is never sent.
+  allowed=false
+  try{await call(true)}catch(error){refused=error}
+  return reply
+ }})
+ try{
+  await host.open({deferBackground:true});await host.refreshTimeline();await host.timeline.refresh()
+  assert.match(String(refused),/processing_consent_required/);assert.equal(sent,5)
+  assert.equal(host.snapshot().timeline.cards.length,0,'nothing from the refused run is published')
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('the timeline writer sends no model call that its pre-send check refuses',async()=>{
+ const gateway=cacheGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
+ const pool:TimelineInput[]=[{id:'one',version:'1',kind:'im',text:'Release passed',observed_at:new Date().toISOString()}]
+ let asked=0
+ await assert.rejects(writer.generateTimeline(pool,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal,undefined,{scope:'local',force:false,beforeModelCall:()=>{asked++;return Promise.reject(Error('processing_consent_required'))}}))
+ assert.ok(asked>0);assert.equal(gateway.completions,0)
+})

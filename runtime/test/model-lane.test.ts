@@ -47,3 +47,10 @@ test('a call that throws before returning its promise gives its place back, and 
  const background=lane.run('background',()=>{order.push('bg');return Promise.resolve()}),foreground=lane.run('foreground',async()=>{order.push('fg');await fg.promise})
  assert.deepEqual(order,['bg','fg']);fg.resolve();await Promise.all([background,foreground])
 })
+test('a background task is told whether it had to wait for its turn',async()=>{
+ const lane=new ModelLane(),fg=deferred(),seen:boolean[]=[]
+ await lane.run('background',waited=>{seen.push(waited);return Promise.resolve()})
+ const foreground=lane.run('foreground',()=>fg.promise),held=lane.run('background',waited=>{seen.push(waited);return Promise.resolve()})
+ fg.resolve();await foreground;await held
+ assert.deepEqual(seen,[false,true])
+})

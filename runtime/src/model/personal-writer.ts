@@ -138,7 +138,7 @@ export class GatewayPersonalWriter {
     // for the next refresh (they stay pending, so the checkpoint keeps their inputs uncovered and the brief retries them).
     // The count lives in this call: both workers and the repair path of this refresh share it, and an overlapping refresh on the same writer has its own.
     // Its calls are background work: up to TIMELINE_LANE_WIDTH at once, none started while a call the user is waiting on is in flight.
-    const spend={calls:0},counted:ModelGateway={stream:request=>this.#gateway.stream(request),complete:request=>{spend.calls++;return this.#lane.run('background',()=>{run?.onModelCall?.();return this.#gateway.complete(request)},request.signal,TIMELINE_LANE_WIDTH)}}
+    const spend={calls:0},counted:ModelGateway={stream:request=>this.#gateway.stream(request),complete:request=>{spend.calls++;return this.#lane.run('background',async waited=>{await run?.beforeModelCall?.(waited);run?.onModelCall?.();return this.#gateway.complete(request)},request.signal,TIMELINE_LANE_WIDTH)}}
     try{
     // Prior-card ids and the new-input list guide an incremental synthesis; screening still sees only the ordinary context.
     const {prior_cards:priorCards,new_input_ids:newInputIds,...context}=rawContext
