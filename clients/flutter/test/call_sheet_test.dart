@@ -159,28 +159,7 @@ void main() {
     await open(tester);
   }
 
-  testWidgets('in-call switch changes the monitor mode at once', (tester) async {
-    await live(tester);
-    expect(find.text('旁听'), findsOneWidget);
-    await tester.tap(find.text('对方'));
-    await tester.pump();
-    await tester.runAsync(settle);
-    expect(calls.monitorMode, CallMonitorMode.farEnd);
-    expect(platform.calls('setMonitor'), ['setMonitor:far_end']);
-    await tester.pump();
-    final button = tester.widget<SegmentedButton<CallMonitorMode>>(
-      find.byType(SegmentedButton<CallMonitorMode>),
-    );
-    expect(button.selected, {CallMonitorMode.farEnd});
-    await tester.runAsync(() async {
-      await calls.session!.hangup();
-      platform.push('ended', {'reason': 'local_hangup'});
-      await settle();
-    });
-    await tester.pumpAndSettle(const Duration(seconds: 9));
-  });
-
-  testWidgets('the switch is disabled once local listening is unavailable', (
+  testWidgets('the hint shows once local listening is unavailable', (
     tester,
   ) async {
     await live(tester);
@@ -189,10 +168,7 @@ void main() {
       await settle();
     });
     await tester.pump();
-    final button = tester.widget<SegmentedButton<CallMonitorMode>>(
-      find.byType(SegmentedButton<CallMonitorMode>),
-    );
-    expect(button.onSelectionChanged, isNull);
+    expect(find.byType(SegmentedButton<CallMonitorMode>), findsNothing);
     expect(find.textContaining('听不到 Nova'), findsOneWidget);
     await tester.runAsync(() async {
       await calls.session!.hangup();

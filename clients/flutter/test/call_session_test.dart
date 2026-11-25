@@ -273,7 +273,7 @@ void main() {
     expect((await done).status, CallStatus.busy);
   });
 
-  test('start passes the monitor mode and setMonitor forwards the wire mode', () async {
+  test('start passes the monitor mode', () async {
     final s = CallSession(
       platform: platform,
       provider: provider,
@@ -282,15 +282,17 @@ void main() {
     );
     final done = await talking(s);
     expect(platform.startModes, [CallMonitorMode.agent]);
-    await s.setMonitor(CallMonitorMode.farEnd);
-    expect(s.monitorMode, CallMonitorMode.farEnd);
-    expect(platform.calls('setMonitor'), ['setMonitor:far_end']);
     await s.hangup();
     platform.push('ended', {'reason': 'local_hangup'});
     await done;
-    await s.setMonitor(CallMonitorMode.off);
-    expect(s.monitorMode, CallMonitorMode.off);
-    expect(platform.calls('setMonitor'), hasLength(1));
+  });
+
+  test('parse maps retired and unknown values to the far end', () {
+    for (final w in ['both', 'off', 'x', null]) {
+      expect(CallMonitorMode.parse(w), CallMonitorMode.farEnd);
+    }
+    expect(CallMonitorMode.parse('agent'), CallMonitorMode.agent);
+    expect(CallMonitorMode.parse('far_end'), CallMonitorMode.farEnd);
   });
 
   test('monitor_off marks local listening unavailable', () async {

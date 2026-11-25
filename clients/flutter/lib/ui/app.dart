@@ -1353,6 +1353,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _settings() async {
+    await callController?.ensureMonitorLoaded();
+    if (!mounted) return;
     final choice = await showSettingsSheet(
       context,
       language: language,
@@ -1387,26 +1389,43 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
             ...conversationSettingsRows(language),
           ]),
-          _settingGroup(context, _t('更多', 'More'), [
-            ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
-            (
-              'message_display',
-              _t('消息显示', 'Message display'),
-              LucideIcons.messageSquareText,
-            ),
-            ('language', _t('语言', 'Language'), LucideIcons.globe),
-            ...phoneControlSettingsRows(
-              language,
-              available: phoneChannel != null,
-            ),
-            (
-              'local_schedules',
-              _t('手机定时任务', 'Phone schedules'),
-              LucideIcons.calendar,
-            ),
-            ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
-            ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-          ]),
+          _settingGroup(
+            context,
+            _t('更多', 'More'),
+            [
+              ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
+              (
+                'message_display',
+                _t('消息显示', 'Message display'),
+                LucideIcons.messageSquareText,
+              ),
+              ('language', _t('语言', 'Language'), LucideIcons.globe),
+              if (callController != null)
+                (
+                  'call_monitor',
+                  _t('通话旁听', 'Call listening'),
+                  LucideIcons.headphones,
+                ),
+              ...phoneControlSettingsRows(
+                language,
+                available: phoneChannel != null,
+              ),
+              (
+                'local_schedules',
+                _t('手机定时任务', 'Phone schedules'),
+                LucideIcons.calendar,
+              ),
+              ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
+              ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
+            ],
+            subtitles: {
+              if (callController != null)
+                'call_monitor':
+                    callController!.monitorMode == CallMonitorMode.agent
+                    ? _t('听 Nova', 'Hear Nova')
+                    : _t('听对方', 'Hear the other party'),
+            },
+          ),
         ],
       ),
     );
@@ -1456,6 +1475,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         await _messageDisplaySettings();
       case 'language':
         await _languageSettings();
+      case 'call_monitor':
+        await _callMonitorSettings();
       case 'tasks':
         if (!mounted) return;
         await Navigator.of(context).push<void>(
@@ -1695,6 +1716,46 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         );
       }
     }
+  }
+
+  Future<void> _callMonitorSettings() async {
+    final calls = callController;
+    if (calls == null) return;
+    final selected = await showModalBottomSheet<CallMonitorMode>(
+      context: context,
+      useSafeArea: true,
+      builder: (context) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 16),
+            _settingGroup(
+              context,
+              _t(
+                '通话时这台手机只能播放一边的声音。',
+                'During a call this phone can play only one side.',
+              ),
+              [
+                (
+                  CallMonitorMode.farEnd.wire,
+                  _t('听对方', 'Hear the other party'),
+                  LucideIcons.phone,
+                ),
+                (
+                  CallMonitorMode.agent.wire,
+                  _t('听 Nova', 'Hear Nova'),
+                  LucideIcons.bot,
+                ),
+              ],
+              selected: calls.monitorMode.wire,
+              onSelected: (wire) =>
+                  Navigator.pop(context, CallMonitorMode.parse(wire)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected != null) await calls.setMonitor(selected);
   }
 
   Future<void> _languageSettings() async {

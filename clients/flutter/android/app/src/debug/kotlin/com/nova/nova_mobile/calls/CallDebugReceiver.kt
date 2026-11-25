@@ -21,6 +21,10 @@ class CallDebugReceiver : BroadcastReceiver() {
                     REVOKE -> "revoke=" + CallAccess.revoke(shell)
                     STATUS -> "supported=${CallAccess.supported(app)} helper=${shell != null} granted=${CallAccess.granted(app)} " +
                         "phase=${CallLine.phase.value} probe=" + CallAccess.audio(shell)?.probe()?.let { "${it.getBoolean("direct")}/${it.getBoolean("redirect")} ${it.getString("reason")}" }
+                    BACKEND -> {
+                        CallAudioLink.preferredBackend = intent.getIntExtra("backend", 0).coerceIn(0, 2)
+                        "backend=${CallAudioLink.preferredBackend} (until the app restarts)"
+                    }
                     CHECK -> "check=" + CallSelfCheck.run(app, intent.getIntExtra("seconds", 20), intent.getIntExtra("backend", 0))
                     else -> "unknown action"
                 }
@@ -35,6 +39,7 @@ class CallDebugReceiver : BroadcastReceiver() {
         const val PREPARE = "com.nova.calls.debug.PREPARE"
         const val REVOKE = "com.nova.calls.debug.REVOKE"
         const val STATUS = "com.nova.calls.debug.STATUS"
+        const val BACKEND = "com.nova.calls.debug.BACKEND"
         const val CHECK = "com.nova.calls.debug.CHECK"
     }
 }

@@ -461,48 +461,6 @@ class _LiveFaceState extends State<_LiveFace> {
             child: _Captions(captions: s.captions, controller: _scroll, t: t),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Row(
-              children: [
-                Text(t('旁听', 'Listen in')),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SegmentedButton<CallMonitorMode>(
-                    showSelectedIcon: false,
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
-                      padding: WidgetStatePropertyAll(
-                        EdgeInsets.symmetric(horizontal: 4),
-                      ),
-                    ),
-                    segments: [
-                      ButtonSegment(
-                        value: CallMonitorMode.both,
-                        label: Text(t('两边', 'Both')),
-                      ),
-                      ButtonSegment(
-                        value: CallMonitorMode.farEnd,
-                        label: Text(t('对方', 'Them')),
-                      ),
-                      const ButtonSegment(
-                        value: CallMonitorMode.agent,
-                        label: Text('Nova'),
-                      ),
-                      ButtonSegment(
-                        value: CallMonitorMode.off,
-                        label: Text(t('关', 'Off')),
-                      ),
-                    ],
-                    selected: {s.monitorMode},
-                    onSelectionChanged: live && s.monitorOn
-                        ? (v) => widget.calls.setMonitor(v.first)
-                        : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: Row(
               children: [

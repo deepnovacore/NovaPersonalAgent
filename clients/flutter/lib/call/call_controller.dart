@@ -57,7 +57,7 @@ class CallController extends ChangeNotifier {
   /// The owner's saved listening choice, kept across calls.
   final Future<CallMonitorMode?> Function()? loadMonitor;
   final Future<void> Function(CallMonitorMode mode)? saveMonitor;
-  CallMonitorMode monitorMode = CallMonitorMode.both;
+  CallMonitorMode monitorMode = CallMonitorMode.farEnd;
   bool _monitorLoaded = false;
 
   CallProposal? proposal;
@@ -85,13 +85,10 @@ class CallController extends ChangeNotifier {
     } catch (_) {
       return {'status': 'refused', 'reason': 'calls_unavailable'};
     }
-    if (!readiness.supported) return {'status': 'refused', 'reason': 'unsupported'};
-    if (!_monitorLoaded) {
-      _monitorLoaded = true;
-      try {
-        monitorMode = await loadMonitor?.call() ?? monitorMode;
-      } catch (_) {}
+    if (!readiness.supported) {
+      return {'status': 'refused', 'reason': 'unsupported'};
     }
+    await ensureMonitorLoaded();
     final pending = proposal = CallProposal(task, readiness, await _voice());
     outcome = null;
     notifyListeners();
@@ -104,12 +101,25 @@ class CallController extends ChangeNotifier {
     if (confirmed == null) {
       proposal = null;
       notifyListeners();
-      return const CallOutcome(CallStatus.declined, reason: 'owner_declined').toToolResult();
+      return const CallOutcome(
+        CallStatus.declined,
+        reason: 'owner_declined',
+      ).toToolResult();
     }
     final result = await _run(confirmed);
     return result.toToolResult();
   }
 
+  /// Reads the saved choice once; later changes go through [setMonitor].
+  Future<void> ensureMonitorLoaded() async {
+    if (_monitorLoaded) return;
+    _monitorLoaded = true;
+    try {
+      monitorMode = await loadMonitor?.call() ?? monitorMode;
+    } catch (_) {}
+  }
+
+  /// Saved for the next call; a call already in progress keeps its mode.
   Future<void> setMonitor(CallMonitorMode mode) async {
     monitorMode = mode;
     _monitorLoaded = true;
@@ -117,7 +127,6 @@ class CallController extends ChangeNotifier {
     try {
       await saveMonitor?.call(mode);
     } catch (_) {}
-    await session?.setMonitor(mode);
   }
 
   Future<void> refreshReadiness() async {
@@ -186,7 +195,10 @@ class CallController extends ChangeNotifier {
       final number = await platform.validate(task.number);
       final provider = await createProvider();
       if (provider == null) {
-        result = const CallOutcome(CallStatus.failed, reason: 'voice_not_configured');
+        result = const CallOutcome(
+          CallStatus.failed,
+          reason: 'voice_not_configured',
+        );
       } else {
         await beforeCall?.call();
         final live = session = CallSession(
@@ -203,7 +215,10 @@ class CallController extends ChangeNotifier {
     } on PlatformException catch (e) {
       result = CallOutcome(CallStatus.failed, reason: e.code);
     } catch (_) {
-      result = const CallOutcome(CallStatus.failed, reason: 'calls_unavailable');
+      result = const CallOutcome(
+        CallStatus.failed,
+        reason: 'calls_unavailable',
+      );
     }
     // Codes and durations only: never the number or what was said.
     debugPrint(

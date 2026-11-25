@@ -112,7 +112,12 @@ void main() {
       final text = callAgentInstructions(
         const CallTask(number: '1', goal: 'ask hours', language: 'en'),
       );
-      expect(text, contains('Nothing about my owner beyond the goal'));
+      expect(
+        text,
+        contains("Nothing about the person I'm assisting beyond the goal"),
+      );
+      expect(text, isNot(contains('owner')));
+      expect(text, contains('on behalf of the person I\'m helping'));
       expect(text, isNot(contains('You may share only this')));
       expect(text, contains('English'));
     });

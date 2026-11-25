@@ -13,6 +13,7 @@
                 <action android:name="com.nova.calls.debug.REVOKE" />
                 <action android:name="com.nova.calls.debug.STATUS" />
                 <action android:name="com.nova.calls.debug.CHECK" />
+                <action android:name="com.nova.calls.debug.BACKEND" />
             </intent-filter>
         </receiver>
     </application>

@@ -30,8 +30,11 @@ class CallAudioLink private constructor(
         /** The helper drops the session when this process dies. */
         private val owner = Binder()
 
+        /** Which backend calls ask for; AUTO tries direct, then redirect. */
+        @Volatile var preferredBackend = INovaCallAudio.BACKEND_AUTO
+
         /** Blocking. Waits briefly for the call's audio to come up after Telecom reports it active. */
-        fun open(service: INovaCallAudio, backend: Int = INovaCallAudio.BACKEND_AUTO, sleep: (Long) -> Unit = Thread::sleep): CallAudioLink {
+        fun open(service: INovaCallAudio, backend: Int = preferredBackend, sleep: (Long) -> Unit = Thread::sleep): CallAudioLink {
             repeat(OPEN_ATTEMPTS) { attempt ->
                 val result = service.open(backend, owner)
                 if (result.getBoolean("ok")) {

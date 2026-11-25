@@ -72,9 +72,6 @@ class FakeCallPlatform implements CallPlatform {
   }
 
   @override
-  Future<void> setMonitor(String callId, CallMonitorMode mode) async =>
-      log.add('setMonitor:${mode.wire}');
-  @override
   Future<void> write(String callId, Uint8List pcm24k) async {
     log.add('write');
     writes.add(pcm24k);

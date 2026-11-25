@@ -14,24 +14,19 @@ class CallReadiness {
   bool get ready => supported && helper && granted && phonePermission;
 }
 
-/// What the phone owner hears of the call; switchable while it runs.
+/// Which side of the call this phone plays to its owner; fixed per call.
 enum CallMonitorMode {
-  both,
   farEnd,
-  agent,
-  off;
+  agent;
 
   String get wire => switch (this) {
-    both => 'both',
     farEnd => 'far_end',
     agent => 'agent',
-    off => 'off',
   };
 
-  static CallMonitorMode parse(String? wire) => values.firstWhere(
-    (m) => m.wire == wire,
-    orElse: () => both,
-  );
+  /// Unknown and retired values (`both`, `off`) fall back to the far end.
+  static CallMonitorMode parse(String? wire) =>
+      values.firstWhere((m) => m.wire == wire, orElse: () => farEnd);
 }
 
 /// Native side of a carrier call; see CallBridge.kt for the contract.
@@ -45,8 +40,11 @@ abstract interface class CallPlatform {
 
   /// The dialable form, or throws [PlatformException] with the refusal code.
   Future<String> validate(String number);
-  Future<String> start(String number, {required int maxSeconds, required CallMonitorMode monitor});
-  Future<void> setMonitor(String callId, CallMonitorMode mode);
+  Future<String> start(
+    String number, {
+    required int maxSeconds,
+    required CallMonitorMode monitor,
+  });
   Future<void> write(String callId, Uint8List pcm24k);
   Future<void> interrupt(String callId);
   Future<void> dtmf(String callId, String digits);
@@ -62,8 +60,12 @@ class ChannelCallPlatform implements CallPlatform {
       .receiveBroadcastStream()
       .map((e) => Map<String, Object?>.from(e as Map));
 
-  Future<Map<String, Object?>> _call(String method, [Map<String, Object?>? a]) async =>
-      Map<String, Object?>.from(await _methods.invokeMethod<Map>(method, a) ?? {});
+  Future<Map<String, Object?>> _call(
+    String method, [
+    Map<String, Object?>? a,
+  ]) async => Map<String, Object?>.from(
+    await _methods.invokeMethod<Map>(method, a) ?? {},
+  );
 
   @override
   Stream<Map<String, Object?>> get events => _stream;
@@ -80,7 +82,8 @@ class ChannelCallPlatform implements CallPlatform {
   }
 
   @override
-  Future<String?> prepare() async => (await _call('prepare'))['error'] as String?;
+  Future<String?> prepare() async =>
+      (await _call('prepare'))['error'] as String?;
   @override
   Future<bool> requestPhonePermission() async =>
       (await _call('requestPhonePermission'))['granted'] == true;
@@ -93,17 +96,26 @@ class ChannelCallPlatform implements CallPlatform {
   }
 
   @override
-  Future<String> start(String number, {required int maxSeconds, required CallMonitorMode monitor}) async =>
-      (await _call('start', {'number': number, 'maxSeconds': maxSeconds, 'monitor': monitor.wire}))['callId'] as String;
+  Future<String> start(
+    String number, {
+    required int maxSeconds,
+    required CallMonitorMode monitor,
+  }) async =>
+      (await _call('start', {
+            'number': number,
+            'maxSeconds': maxSeconds,
+            'monitor': monitor.wire,
+          }))['callId']
+          as String;
   @override
-  Future<void> setMonitor(String callId, CallMonitorMode mode) =>
-      _call('setMonitor', {'callId': callId, 'mode': mode.wire});
+  Future<void> write(String callId, Uint8List pcm24k) =>
+      _call('write', {'callId': callId, 'pcm': pcm24k});
   @override
-  Future<void> write(String callId, Uint8List pcm24k) => _call('write', {'callId': callId, 'pcm': pcm24k});
+  Future<void> interrupt(String callId) =>
+      _call('interrupt', {'callId': callId});
   @override
-  Future<void> interrupt(String callId) => _call('interrupt', {'callId': callId});
-  @override
-  Future<void> dtmf(String callId, String digits) => _call('dtmf', {'callId': callId, 'digits': digits});
+  Future<void> dtmf(String callId, String digits) =>
+      _call('dtmf', {'callId': callId, 'digits': digits});
   @override
   Future<void> hangup(String callId) => _call('hangup', {'callId': callId});
   @override

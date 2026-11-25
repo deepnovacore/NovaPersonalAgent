@@ -17,7 +17,7 @@ class CallSession extends ChangeNotifier {
     required this.provider,
     required this.task,
     this.maxSeconds = 600,
-    this.monitorMode = CallMonitorMode.both,
+    this.monitorMode = CallMonitorMode.farEnd,
     this.silenceLimit = const Duration(seconds: 30),
   });
   final CallPlatform platform;
@@ -26,12 +26,14 @@ class CallSession extends ChangeNotifier {
   final int maxSeconds;
   final Duration silenceLimit;
 
+  /// Fixed for the call; changing the choice applies from the next one.
+  final CallMonitorMode monitorMode;
+
   static const _epoch = 1;
   static const closingLead = Duration(seconds: 15);
 
   CallStage stage = CallStage.connecting;
   final captions = <CallCaption>[];
-  CallMonitorMode monitorMode;
 
   /// Whether this phone can play the call to its owner at all.
   bool monitorOn = true;
@@ -78,7 +80,9 @@ class CallSession extends ChangeNotifier {
     } on PlatformException catch (e) {
       _finish(CallOutcome(CallStatus.failed, reason: e.code));
     } catch (_) {
-      _finish(const CallOutcome(CallStatus.failed, reason: 'voice_unavailable'));
+      _finish(
+        const CallOutcome(CallStatus.failed, reason: 'voice_unavailable'),
+      );
     }
     return _done.future;
   }
@@ -91,15 +95,6 @@ class CallSession extends ChangeNotifier {
     if (id == null || stage == CallStage.ended) return;
     _localReason = 'takeover';
     await _quietly(() => platform.takeover(id));
-  }
-
-  /// Takes effect on the live call at once.
-  Future<void> setMonitor(CallMonitorMode mode) async {
-    monitorMode = mode;
-    notifyListeners();
-    final id = _callId;
-    if (id == null || stage == CallStage.ended) return;
-    await _quietly(() => platform.setMonitor(id, mode));
   }
 
   void _stage(CallStage next) {
@@ -149,7 +144,9 @@ class CallSession extends ChangeNotifier {
     if (_queuedCapture > 32000) return;
     _queuedCapture += pcm.length;
     _capture = _capture
-        .then((_) => provider.sendAudio(pcm).timeout(const Duration(seconds: 1)))
+        .then(
+          (_) => provider.sendAudio(pcm).timeout(const Duration(seconds: 1)),
+        )
         .catchError((Object _) {})
         .whenComplete(() => _queuedCapture -= pcm.length);
   }
@@ -230,7 +227,8 @@ class CallSession extends ChangeNotifier {
       await _end('agent_hangup');
     } else if (e.name == 'send_dtmf') {
       final digits = args['digits'];
-      final ok = digits is String && RegExp(r'^[0-9*#]{1,32}$').hasMatch(digits);
+      final ok =
+          digits is String && RegExp(r'^[0-9*#]{1,32}$').hasMatch(digits);
       if (ok) await _quietly(() => platform.dtmf(id, digits));
       final call = e.callId;
       if (call == null) return;
@@ -288,7 +286,9 @@ class CallSession extends ChangeNotifier {
     connectedMs: connectedMs,
     result: _result,
     achieved: _achieved,
-    transcript: List.unmodifiable(captions.where((c) => c.text.trim().isNotEmpty)),
+    transcript: List.unmodifiable(
+      captions.where((c) => c.text.trim().isNotEmpty),
+    ),
   );
 
   void _finish(CallOutcome outcome) {
