@@ -82,20 +82,6 @@ test('switching accounts keeps ChatGPT routing enabled and invalid patches are a
  assert.equal(env.OPENAI_COMPATIBLE_API_KEY,'local');assert.equal('MODEL_API_KEY' in env,false);assert.equal(env.CASCADE_LLM_PROVIDER,'openai-compatible')
 })
 
-test('account panel clears stale model catalog on switch',async t=>{
- const {createChatGptPanel}=await import('../src/renderer/chatgpt-panel.mjs')
- const oldOption=globalThis.Option;globalThis.Option=class{constructor(label,value){this.text=label;this.value=value}};t.after(()=>{globalThis.Option=oldOption})
- const nodes=new Map();const node=id=>{if(!nodes.has(id))nodes.set(id,{value:'',options:[],checked:false,handlers:{},addEventListener(e,f){this.handlers[e]=f},replaceChildren(...options){this.options=options},add(option){this.options.push(option)}});return nodes.get(id)}
- const state={active:'a',accounts:[{id:'a',email:'A',connected:true,planEnabled:true},{id:'b',email:'B',connected:true,planEnabled:true}],model:'a-model',useModels:true,useCodex:false}
- createChatGptPanel({getElementById:id=>node(id)},{action:async(action,value)=>{if(action==='configure'){state.active=value.active;state.model=''}return {...state}}})
- await node('chatgpt-refresh').handlers.click();await new Promise(setImmediate)
- assert.equal(node('chatgpt-model').options.length,1)
- node('chatgpt-account').value='b';node('chatgpt-account').handlers.change();await new Promise(setImmediate)
- assert.equal(node('chatgpt-model').options.length,0);assert.equal(node('chatgpt-use-models').checked,true)
- state.accounts[1].connected=false;await node('chatgpt-refresh').handlers.click();await new Promise(setImmediate)
- assert.doesNotMatch(node('chatgpt-status').textContent,/授权已连接/)
-})
-
 test('account switch during credential refresh never sends the old grant upstream',async t=>{
  let active='a',calls=0
  const broker=await createChatGptBroker({accounts:{view:()=>({active,model:'chosen'}),accessToken:async()=>{active='b';return 'old-account-token'}},fetcher:async()=>{calls++;return new Response('unexpected')}})

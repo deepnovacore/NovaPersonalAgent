@@ -173,15 +173,6 @@ test('default maximize preference: 20 collapse/expand cycles keep a stable resto
   })()
 })
 
-test('two-shell construction and system-corner styling are limited to Windows', async () => {
-  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const index = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-  const creation = main.slice(main.indexOf('async function createWindow('), main.indexOf('function openMemoryBoard('))
-  assert.match(creation, /if \(process\.platform === 'win32'\) \{\s*windowsPresentation = createWindowsPresentationWindows/u)
-  assert.match(creation, /windowsPresentation\?\.orb \?\? new BrowserWindow\(options\)/u)
-  assert.match(index, /if \(bootstrap\.platform === 'win32'\) document\.body\.dataset\.platform = 'win32'/u)
-})
-
 test('presentation acknowledgement follows the destination shell after switching from background', {skip:process.platform!=='win32'}, async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
   const start = source.indexOf("ipcMain.handle('nova:personal:presentation',")

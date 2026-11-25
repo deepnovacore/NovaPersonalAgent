@@ -76,10 +76,9 @@ flowchart TD
 | [`visor-data.mjs`](../clients/desktop/src/main/visor-data.mjs) | 配置归一化、CPU 差分、内存和卷信息、macOS 电池解析；不连接模型服务 |
 | [`app-protocol.mjs`](../clients/desktop/src/main/app-protocol.mjs) | 在已有 `nova://orb/` 资源图中增加两个 HTML 入口，静态依赖仍受原白名单约束 |
 | [`visor.cjs`](../clients/desktop/src/preload/visor.cjs) | HUD 专用最小桥接：读取快照、订阅状态、提交配置、显示原球。原 preload 增加设置及球状态所需的方法 |
-| [`index.mjs`](../clients/desktop/src/renderer/index.mjs) | 原球体渲染时报告既有状态；主进程初始化后请求一次刷新，避免初始状态丢失。不改变麦克风、音频或后端连接流程 |
-| [`visor-renderer.mjs`](../clients/desktop/src/renderer/visor-renderer.mjs) / [`visor.css`](../clients/desktop/src/renderer/visor.css) | SVG 屏幕框架、数字仪表、CSS 分段装配动画与 Canvas 状态核心。专注 / 展示核心绘制分别限为 15 / 30 fps |
-| [`visor-controls.mjs`](../clients/desktop/src/renderer/visor-controls.mjs) | 独立控制条调用受限桥接；装饰窗口不需要切换鼠标穿透状态 |
-| [`settings-categories.mjs`](../clients/desktop/src/renderer/settings-categories.mjs) / [`visor-settings.mjs`](../clients/desktop/src/renderer/visor-settings.mjs) | 通用后新增主题分类，归入 HUD 设置和原有 `orb-skin-section`；HUD 偏好与原语音设置事务分开 |
+| [`windows/visor.tsx`](../clients/desktop/src/renderer/react/windows/visor.tsx) / [`visor.css`](../clients/desktop/src/renderer/visor.css) | SVG 屏幕框架、数字仪表、CSS 分段装配动画与 Canvas 状态核心。专注 / 展示核心绘制分别限为 15 / 30 fps |
+| [`entries/visor-controls.tsx`](../clients/desktop/src/renderer/react/entries/visor-controls.tsx) | 独立控制条调用受限桥接；装饰窗口不需要切换鼠标穿透状态 |
+| [`settings-categories.mjs`](../clients/desktop/src/renderer/settings-categories.mjs) / [`settings/panels.tsx`](../clients/desktop/src/renderer/react/settings/panels.tsx) | 通用后新增主题分类，归入 HUD 设置和原有 `orb-skin-section`；HUD 偏好与原语音设置事务分开 |
 
 ### 数据与操作边界
 

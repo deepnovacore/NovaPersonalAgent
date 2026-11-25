@@ -95,7 +95,7 @@ jobs:
       - run: node push-gateway/test/native-crypto-checks.mjs --output-root "${{ runner.temp }}" --run-id "space-${{ github.run_id }}-${{ github.run_attempt }}"
       # Build-tool tests: the Space stack builder and the VoiceMem SDK preparer (which needs POSIX symlinks).
       - run: node --test scripts/build-space-stack.test.mjs
-      - run: node --test runtime/scripts/prepare-voicemem-sdk.test.mjs
+      - run: node --test runtime/scripts/prepare-voicemem-sdk.test.mjs runtime/scripts/clean-dist.test.mjs
         if: runner.os != 'Windows'
       - name: Verify Space tests with a symlinked temporary directory
         if: runner.os != 'Windows'

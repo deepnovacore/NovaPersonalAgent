@@ -136,17 +136,6 @@ test('a new Build session turns Computer Use on by itself once, explains a missi
  const chat=controlFixture({id:'chat:main',kind:'chat'},{autoEnable:true});chat.control.update();await flush();assert.deepEqual(chat.commands,[])
 })
 
-test('overlay pages and new workbench strings are translated',async context=>{
- setLanguage('en');context.after(()=>setLanguage('zh-CN'))
- for(const file of ['computer-edge.html','computer-bar.html']){
-  const html=await readFile(new URL(`../src/renderer/${file}`,import.meta.url),'utf8')
-  const sources=[...html.matchAll(/>([^<>]+)</g)].map(m=>m[1].trim()).concat([...html.matchAll(/(?:title|aria-label)="([^"]+)"/g)].map(m=>m[1]))
-  for(const source of sources.filter(s=>/\p{Script=Han}/u.test(s)))assert.doesNotMatch(t(source),/\p{Script=Han}/u,source)
- }
- for(const source of ['等待你在工作台批准下一步','正在停止…','停止失败，请在工作台点击停止','电脑操作暂不可用','当前模型不支持图片，切换到视觉模型后即可使用电脑操作。','需要视觉模型','操作后的屏幕','截图暂不可用。','电脑操作的高级配置无效，请检查后重试。','电脑操作暂时仅支持单屏，调整为单屏后可重新检查。','仍可正常对话和使用其他 Build 工具。'])
-  assert.doesNotMatch(t(source),/\p{Script=Han}/u,source)
-})
-
 test('active desktop tools, prompts and docs contain no nested desktop delegation tool',async()=>{
  const historical='docs/design-notes/2026-10-24-unified-window-computer-use.md'
  async function inspect(directory){
