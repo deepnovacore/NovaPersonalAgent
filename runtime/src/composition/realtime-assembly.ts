@@ -247,6 +247,8 @@ export interface RealtimeAssemblyOptions {
   readonly onProjectView?: (view: ProjectConfirmationView) => void
   readonly telemetry?: RealtimeTelemetry
   readonly onDiagnostic?: (line: string) => void
+  /** Deadline for a cold personal-memory open before start fails; tests shorten it. */
+  readonly personalMemoryOpenTimeoutMs?: number
   readonly controlledPreemptiveAlertReconnect?: boolean
   readonly preemptiveAlertHistoryRecovery?: PreemptiveAlertHistoryRecovery
   readonly preemptiveAlertHistoryPairs?: number
@@ -314,6 +316,7 @@ export class RealtimeAssembly {
   readonly #unbindSuggestionSelected: (() => void) | undefined
   readonly #onPersonalMemoryOpened: (resource: PersonalMemoryResource | undefined) => void
   readonly #createPersonalMemory: (() => PersonalMemoryResource) | undefined
+  readonly #personalMemoryOpenTimeoutMs: number
   #knowledgeBinding:Promise<void>|undefined
   #bindKnowledge:(()=>Promise<void>)|undefined
   #personalMemory: PersonalMemoryResource | undefined
@@ -368,6 +371,7 @@ export class RealtimeAssembly {
     readonly spaceHostConfigPath?:string
     readonly spaceHostEnvironment?:NodeJS.ProcessEnv
     readonly createPersonalMemory?: () => PersonalMemoryResource
+    readonly personalMemoryOpenTimeoutMs?: number
     readonly memoryConsumerFingerprint?:string
     readonly personalMemoryTurnTracker: PersonalMemoryTurnTracker
   }) {
@@ -431,6 +435,7 @@ export class RealtimeAssembly {
     if (!this.#sharedPersonal && this.#personalMemory instanceof SubstrateMemoryResource) {this.#personalMemory.setOnChange(() => { void this.personalAgent.sourceChanged().catch(() => { /* projection failure is retried on refresh */ }) });this.#personalMemory.setOnSourceChange(change=>this.personalAgent.sourceChanged(change))}
     this.#onPersonalMemoryOpened = input.onPersonalMemoryOpened
     this.#createPersonalMemory = input.createPersonalMemory
+    this.#personalMemoryOpenTimeoutMs = input.personalMemoryOpenTimeoutMs ?? 30_000
     this.#personalMemoryTurnTracker = input.personalMemoryTurnTracker
     this.#unsubscribeProjectView = lifecycleProjectAdapter === undefined
       ? undefined
@@ -804,7 +809,7 @@ export class RealtimeAssembly {
       const opened = await this.#settleWithinGrace(
         this.#personalMemory.open({deferBackground:true}),
         'personal_memory_open_abandoned',
-        30_000,
+        this.#personalMemoryOpenTimeoutMs,
       )
       if (opened.kind === 'rejected') throw opened.error
       if (opened.kind === 'abandoned') throw new AssemblyError('personal memory open was abandoned')
@@ -1266,6 +1271,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
     }),
     personalMemoryTurnTracker,
     ...(options.memoryConsumerFingerprint?{memoryConsumerFingerprint:options.memoryConsumerFingerprint}:{}),
+    ...(options.personalMemoryOpenTimeoutMs===undefined?{}:{personalMemoryOpenTimeoutMs:options.personalMemoryOpenTimeoutMs}),
     ...(options.sharedPersonal === undefined ? {} : {sharedPersonal:options.sharedPersonal}),
     ...(projectAdapter === undefined ? {} : {projectAdapter}),
     ...(options.onProjectView === undefined ? {} : {onProjectView: options.onProjectView}),
