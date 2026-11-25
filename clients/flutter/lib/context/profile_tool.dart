@@ -46,13 +46,6 @@ Future<Map<String, dynamic>> readProfileForModel({
   if (!permitted()) return unavailable('processing_consent_required');
   final value = repository.value;
   if (value == null) return unavailable('no_confirmed_profile');
-  // A correction is granted to the model the user named when saving it.
-  final corrections =
-      repository.corrections
-          ?.values(repository.correctionScope, provider: provider)
-          .keys
-          .toSet() ??
-      const <String>{};
   // Retained history of removed or expired sources stays on this phone; a
   // derived entry is model-visible only while all its evidence is authorized.
   final available = Set<String>.from(
@@ -67,9 +60,7 @@ Future<Map<String, dynamic>> readProfileForModel({
   final rows = [
     for (final entry in (value['entries'] as List).whereType<Map>())
       if ((entry['kind'] ?? 'profile') == section &&
-          (entry['explicit'] == true
-              ? corrections.contains(entry['key'])
-              : _authorized(entry, available)))
+          _authorized(entry, available))
         _project(entry),
   ];
   return {..._page(rows, args), 'historical': value['historical'] == true};
@@ -191,7 +182,6 @@ Map<String, dynamic> _project(Map entry) {
         for (final fact in (brief['facts'] as List).whereType<Map>())
           if (fact['text'] is String) _clip(fact['text']),
       ],
-    if (entry['explicit'] == true) 'user_corrected': true,
   };
 }
 

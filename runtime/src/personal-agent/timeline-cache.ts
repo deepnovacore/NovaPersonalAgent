@@ -3,7 +3,8 @@ import {BoundedJsonStore} from '../storage/bounded-json.js'
 
 const HOUR=60*60*1000
 /** Positive and negative screening indexes age out with the timeline's own two-week window. */
-const INDEX_TTL=72*HOUR
+/** The topic index lives as long as the briefing window it serves (two weeks), so a quiet topic is not re-screened every three days. */
+const INDEX_TTL=14*24*HOUR
 /** Cached stage replies only describe one model/system/prompt triple; a day is long enough to absorb repeated runs. */
 const STAGE_TTL=24*HOUR
 const MAX_TOPICS=256

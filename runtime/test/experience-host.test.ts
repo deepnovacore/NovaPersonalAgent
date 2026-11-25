@@ -48,7 +48,7 @@ function sampleOptions(path:string,version='a'.repeat(64),id='sample:1'){
 test('structured Timeline details survive refresh and restart and reject ungrounded nested references',async()=>{
  const root=await mkdtemp(join(await realpath(tmpdir()),'experience-details-'))
  const base=sampleOptions(join(root,'personal.json'))
- const details={kind:'attention',category:'Delivery',why_now:'Review is pending',status_label:'Blocked',facts:[{label:'Dependency',tone:'warning',text:'Review is pending',quote:'Current source a',ref:'sample:1'}],people:[],next_steps:[{title:'Ask for review',detail:'Confirm the pending review before delivery'}],uncertainty:'No later confirmation',temporal:{kind:'unknown',dates:[]},actions:[{kind:'draft',label:'Draft review request'}]}
+ const details={kind:'attention',category:'Delivery',why_now:'Review is pending',status_label:'Blocked',facts:[{label:'Dependency',tone:'warning',text:'Review is pending',quote:'Current source a',ref:'sample:1'}],people:[],next_steps:[{title:'Ask for review',detail:'Confirm the pending review before delivery'}],uncertainty:'No later confirmation',temporal:{kind:'unknown',dates:[]},actions:[{kind:'draft',label:'Draft review request'}],question:{text:'Is the review still blocking delivery?',options:[{label:'Still blocking'},{label:'Resolved'}]},closing:'Review wrapped up'}
  let timeline=[{...base.snapshot.timeline[0]!,...details}]
  const options={...base,refresh:()=>Promise.resolve({profile:[],timeline})}
  let host=await createExperienceHost(options)
@@ -58,13 +58,20 @@ test('structured Timeline details survive refresh and restart and reject ungroun
   const card=host.snapshot().timeline.cards[0]!
   assert.equal(card.kind,'attention');assert.equal(card.status_label,'Blocked');assert.equal(card.category,'Delivery')
   assert.equal(card.facts?.[0]?.text,'Review is pending');assert.equal(card.next_steps?.[0]?.title,'Ask for review')
-  assert.equal(card.uncertainty,'No later confirmation');assert.equal(card.actions[0]?.label,'Draft review request')
+  assert.equal(card.uncertainty,'No later confirmation');assert.equal(card.actions[0]?.label,'Draft review request');assert.equal((card as {question?:{text:string}}).question?.text,'Is the review still blocking delivery?','persona projections keep a valid question');assert.equal((card as {closing?:string}).closing,'Review wrapped up')
   await host.close();host=await createExperienceHost(options)
   assert.deepEqual(host.snapshot().timeline.cards[0],card)
   timeline=[{...timeline[0]!,facts:[{...details.facts[0]!,ref:'missing'}]}]
   await assert.rejects(refresh(),/experience_reference_invalid/)
   assert.deepEqual(host.snapshot().timeline.cards[0],card)
-  timeline=[{...timeline[0]!,facts:[{...details.facts[0]!,quote:'Invented quote'}]}]
+  // A fact quote follows the main timeline rule: a mismatched quote is removed and the fact stays; a fact without one is valid.
+  timeline=[{...timeline[0]!,facts:[{...details.facts[0]!,quote:'Invented quote'},{label:'',tone:'neutral',text:'No quote here',ref:'sample:1'} as typeof details.facts[0]]}]
+  await refresh()
+  assert.deepEqual(host.snapshot().timeline.cards[0]!.facts?.map(fact=>[fact.text,fact.quote]),[['Review is pending',undefined],['No quote here',undefined]])
+  // People quotes and date claims stay strict.
+  timeline=[{...timeline[0]!,people:[{name:'Sample',quote:'Invented quote',ref:'sample:1'}]} as typeof timeline[0]]
+  await assert.rejects(refresh(),/experience_reference_invalid/)
+  timeline=[{...details,...base.snapshot.timeline[0]!,temporal:{kind:'deadline',dates:[{role:'deadline',date:'2026-10-10',ref:'sample:1',quote:'Invented quote'}]}} as typeof timeline[0]]
   await assert.rejects(refresh(),/experience_reference_invalid/)
  }finally{await host.close();await rm(root,{recursive:true,force:true})}
 })

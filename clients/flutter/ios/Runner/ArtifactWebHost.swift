@@ -6,6 +6,7 @@ import WebKit
 @MainActor final class ArtifactWebHost {
   private let channel: FlutterMethodChannel
   private var probe: ArtifactPage?
+  private var shot: ArtifactPage?
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "nova/artifacts/v1", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, reply in
@@ -53,12 +54,30 @@ import WebKit
             guard self.probe == nil, let script = input["script"] as? String, script.count <= 8000 else {
               reply(FlutterError(code: "artifact_test_busy_or_invalid", message: nil, details: nil)); return
             }
+            // Thumbnails only use idle time; the Agent's check never waits for one.
+            self.shot?.cancelSnapshot()
             self.probe = page
             parent.addChild(page); page.view.frame = parent.view.bounds
             parent.view.insertSubview(page.view, at: 0); page.didMove(toParent: parent)
             page.inspect(script: script) { [weak self, weak page] result in
               page?.willMove(toParent: nil); page?.view.removeFromSuperview(); page?.removeFromParent()
               self?.probe = nil; reply(result)
+            }
+          case "snapshot":
+            guard self.probe == nil, self.shot == nil, parent.presentingViewController == nil, let window = parent.view.window else {
+              reply(FlutterError(code: "artifact_snapshot_busy", message: nil, details: nil)); return
+            }
+            self.shot = page
+            // Behind the root view in its window: subviews of a FlutterView draw above Flutter's own content.
+            // Below the safe area, so the page's own inset is zero and the capture keeps its ratio.
+            page.view.frame = CGRect(origin: CGPoint(x: 0, y: window.safeAreaInsets.top), size: ArtifactPage.snapshotSize)
+            page.view.isUserInteractionEnabled = false; page.view.accessibilityElementsHidden = true
+            window.insertSubview(page.view, at: 0)
+            page.snapshot { [weak self, weak page] result in
+              page?.view.removeFromSuperview()
+              self?.shot = nil
+              if let image = result["image"] as? Data { reply(FlutterStandardTypedData(bytes: image)) }
+              else { reply(FlutterError(code: (result["errors"] as? [String])?.first ?? "artifact_snapshot_failed", message: nil, details: nil)) }
             }
           default: reply(FlutterError(code: "unsupported_artifact_command", message: nil, details: nil))
           }
@@ -79,6 +98,7 @@ import WebKit
   private let html: String
   private var loaded = false
   private var script: String?
+  private var capturing = false
   private var completion: (([String: Any]) -> Void)?
   private var shareFile: URL?
   init(html: String) async throws {
@@ -87,7 +107,8 @@ import WebKit
     configuration.websiteDataStore = .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     let rules = """
-    [{"trigger":{"url-filter":"^https?://.*"},"action":{"type":"block"}}]
+    [{"trigger":{"url-filter":"^https?://.*"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^wss?://.*"},"action":{"type":"block"}}]
     """
     let blocker: WKContentRuleList = try await withCheckedThrowingContinuation { continuation in
       WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "nova-local-artifacts-v1", encodedContentRuleList: rules) { rule, error in
@@ -114,10 +135,10 @@ import WebKit
     navigationItem.leftBarButtonItem = UIBarButtonItem(title: "关闭", style: .plain, target: self, action: #selector(close))
     navigationItem.rightBarButtonItems = [UIBarButtonItem(barButtonSystemItem: .action, target: self, action: #selector(share)),
       UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reload))]
-    web.loadHTMLString(html, baseURL: nil)
+    web.loadHTMLString(Self.contained(html), baseURL: nil)
   }
   @objc private func close() { dismiss(animated: true) }
-  @objc private func reload() { web.loadHTMLString(html, baseURL: nil) }
+  @objc private func reload() { web.loadHTMLString(Self.contained(html), baseURL: nil) }
   @objc private func share() {
     do {
       let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -138,6 +159,33 @@ import WebKit
     if loaded { evaluate() }
     DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
       self?.finish(["loaded": false, "errors": ["preview_timeout"]])
+    }
+  }
+  /// The Android host's policy, for every page shown, inspected or pictured: no network of any kind,
+  /// frames, workers or forms. The content rules alone only match requests by URL scheme.
+  static let contentPolicy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+  static let snapshotSize = CGSize(width: 390, height: 430)
+  static func contained(_ html: String) -> String {
+    "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(contentPolicy)\">" + html
+  }
+  func snapshot(completion: @escaping ([String: Any]) -> Void) {
+    capturing = true; self.completion = completion
+    if loaded { capture() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+      self?.finish(["loaded": false, "errors": ["artifact_snapshot_timeout"]])
+    }
+  }
+  func cancelSnapshot() { finish(["loaded": false, "errors": ["artifact_snapshot_preempted"]]) }
+  private func capture() {
+    // Longer than an inspection: first paint, fonts and entry animations should be in the picture.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      guard let self, self.completion != nil else { return }
+      let configuration = WKSnapshotConfiguration()
+      configuration.snapshotWidth = 200
+      self.web.takeSnapshot(with: configuration) { [weak self] image, _ in
+        if let data = image?.jpegData(compressionQuality: 0.82) { self?.finish(["loaded": true, "image": data]) }
+        else { self?.finish(["loaded": true, "errors": ["artifact_snapshot_failed"]]) }
+      }
     }
   }
   private func finish(_ value: [String: Any]) {
@@ -170,7 +218,7 @@ import WebKit
       }
     }
   }
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true; evaluate() }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true; capturing ? capture() : evaluate() }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(["loaded": false, "errors": ["preview_navigation_failed"]]) }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(["loaded": false, "errors": ["preview_navigation_failed"]]) }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(["loaded": false, "errors": ["preview_process_stopped"]]) }

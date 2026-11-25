@@ -4,6 +4,7 @@ import {normalizeSkinSettings} from '../renderer/orb-skins.mjs'
 import {SELF_HOSTED_STAGES, validSelfHostedUrl, endpointOrigin} from '../renderer/voice-preset.mjs'
 import {validUploadUrl} from './voiceprint.mjs'
 import {CONTROL_CHARACTERS, RUNTIME_DEFAULTS} from './settings-defaults.mjs'
+import {DEFAULT_LOCAL_MODELS, normalizeLocalModels, normalizeModelService} from './local-models/settings.mjs'
 import {preferredLanguage} from '../renderer/locale.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -75,6 +76,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   ...Object.fromEntries(Object.values(NATIVE_VOICE_PROVIDERS).map(profile=>[profile.endpoint,profile.defaultUrl])),
   version: SETTINGS_VERSION,
   modelRoutes: EMPTY_MODEL_ROUTES,
+  modelService: 'cloud',
+  localModels: DEFAULT_LOCAL_MODELS,
   language: 'zh-CN',
   startupView: 'workbench',
   lastPresentation: 'workbench',
@@ -279,6 +282,8 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
   return {
     version: SETTINGS_VERSION,
     modelRoutes: normalizeModelRoutes(source.modelRoutes, fallback.modelRoutes),
+    modelService: normalizeModelService(source.modelService, fallback.modelService),
+    localModels: normalizeLocalModels(source.localModels, fallback.localModels),
     ...normalizeSkinSettings(source, fallback),
     language: pick(source.language, fallback.language, DEFAULT_SETTINGS.language, value => ['zh-CN', 'en'].includes(value) ? value : null),
     startupView: pick(source.startupView, fallback.startupView, DEFAULT_SETTINGS.startupView, value => ['orb', 'workbench', 'last'].includes(value) ? value : null),
@@ -381,6 +386,8 @@ export function publicSettings(settings) {
   return {
     version: normalized.version,
     modelRoutes: {...normalized.modelRoutes},
+    modelService: normalized.modelService,
+    localModels: {...normalized.localModels, stages: {...normalized.localModels.stages}},
     language: normalized.language,
     startupView: normalized.startupView,
     palette: normalized.palette,

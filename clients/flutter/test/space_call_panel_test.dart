@@ -94,7 +94,11 @@ void main() {
       await pumpCall(tester, state);
       await snapshot(tester, state, binding: 'host|2|relay');
       expect(find.byKey(_start), findsNothing);
-      expect(find.byKey(const ValueKey('space.dictation.mic')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('space.dictation.toggle')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('发送'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
     },
   );

@@ -3,24 +3,51 @@ import {z} from 'zod'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
 import {versionSchema} from './contracts.js'
 import type {MemoryEntry} from '../memory/entry.js'
-const refs=z.array(z.object({entry_id:z.string().min(1).max(256),version:versionSchema}).strict()).min(1).max(8)
+import {interestDisplayText,legacyInterestParts,profileAddedAt,PROFILE_INTEREST_DETAIL_MAX,PROFILE_INTEREST_LABEL_MAX} from './display-contract.js'
+import {PROFILE_ENTRY_REFS,PROFILE_LIMITS,PROFILE_STORE_FACTOR,assignProfileIds,visibleProfile} from './profile-entries.js'
+const ref=z.object({entry_id:z.string().min(1).max(256),version:versionSchema}).strict()
+/** A compaction may merge entries, so an entry keeps the union of their references up to this bound. */
+const refs=z.array(ref).min(1).max(PROFILE_ENTRY_REFS)
+/** Persistent identity and first appearance; assigned when the entry is first stored and never recomputed. */
+const entryMeta={id:z.string().trim().min(1).max(128).optional(),added_at:profileAddedAt.optional()}
+/**
+ * A stored/model interest in either shape. A legacy `{text}` derives label/detail; a structured `{label, detail}` derives text.
+ * A `text` that is already stored is kept as is, so reading the draft twice never rewrites it.
+ */
+export const profileInterestSchema=z.object({...entryMeta,text:z.string().trim().min(1).max(160).optional(),label:z.string().trim().min(1).max(PROFILE_INTEREST_LABEL_MAX).optional(),detail:z.string().trim().max(PROFILE_INTEREST_DETAIL_MAX).optional(),refs}).strict()
+ .refine(item=>item.label!==undefined||item.text!==undefined&&item.text.length<=100,{message:'interest_label_or_text_required'})
+ .transform(({id,added_at,text,label,detail,refs}):{id?:string;added_at?:string;text:string;label:string;detail:string;refs:typeof refs}=>{
+  const parts=label!==undefined?{label,detail:detail??''}:legacyInterestParts(text!)
+  return {...(id!==undefined?{id}:{}),...(added_at!==undefined?{added_at}:{}),text:text??interestDisplayText(parts),...parts,refs}
+ })
+/** Stored drafts hold up to four times the display caps between compactions; the visible profile is always within the caps. */
 export const profileDraftSchema=z.object({
- about:z.object({text:z.string().trim().min(1).max(2600),refs:z.array(refs.element).min(1).max(64)}).strict().nullable(),
- work:z.array(z.object({title:z.string().trim().min(1).max(80),text:z.string().trim().min(1).max(500),refs}).strict()).max(6).default([]),
- interests:z.array(z.object({text:z.string().trim().min(1).max(100),refs}).strict()).max(8),
+ about:z.object({text:z.string().trim().min(1).max(2600),refs:z.array(ref).min(1).max(64)}).strict().nullable(),
+ work:z.array(z.object({...entryMeta,title:z.string().trim().min(1).max(80),text:z.string().trim().min(1).max(500),refs}).strict()).max(PROFILE_LIMITS.work*PROFILE_STORE_FACTOR).default([]),
+ /** Reads the structured `{label, detail}` shape and the legacy one-line `{text}` shape; always yields all three so `text` readers keep working. */
+ interests:z.array(profileInterestSchema).max(PROFILE_LIMITS.interests*PROFILE_STORE_FACTOR),
  /** Short topic labels from the writer. Optional so profiles stored before keywords existed still parse. */
- keywords:z.array(z.object({text:z.string().trim().min(2).max(24),refs}).strict()).max(6).optional(),
+ keywords:z.array(z.object({...entryMeta,text:z.string().trim().min(2).max(24),refs}).strict()).max(PROFILE_LIMITS.keywords*PROFILE_STORE_FACTOR).optional(),
 }).strict()
 export type ProfileDraft=z.infer<typeof profileDraftSchema>
 export type ProfileInput=Pick<MemoryEntry,'id'|'version'|'content'|'origin'> & {identity_key?:string;observed_at?:string;source?:{project:string;document:string;kind?:'im'|'mail';relation?:'self'|'addressed'|'participant';sender_id?:string;sender_name?:string;thread_id?:string;message_id?:string;parent_id?:string;root_id?:string;upper_message_id?:string;recipient_ids?:string[];mention_ids?:string[]}}
 export interface ProfileObservation {kind:'people'|'work'|'style';text:string;refs:{entry_id:string;version:ProfileInput['version']}[]}
-/** The previously published profile as read-only continuity: tone and vocabulary only, never evidence and never citable. */
-export interface ProfileContinuity {generated_at:string|null;about:string|null;work:{title:string;text:string}[];interests:string[]}
-export type ProfileGenerator=(entries:readonly ProfileInput[],signal:AbortSignal,observations?:readonly ProfileObservation[],continuity?:ProfileContinuity)=>Promise<z.input<typeof profileDraftSchema>>
+type CandidateRef=z.infer<typeof ref>
+/** New profile entries one batch proposes; the host appends those that are really new. */
+export interface ProfileCandidates {work:{title:string;text:string;refs:CandidateRef[]}[];interests:{label:string;detail:string;text:string;refs:CandidateRef[]}[];keywords:{text:string;refs:CandidateRef[]}[]}
+/** One observe call: observations for the next compaction, new entry candidates, and how many candidates the writer already dropped as duplicates. */
+export interface ProfileObservationResult {observations:ProfileObservation[];candidates:ProfileCandidates;stats:{candidates:number;dedup_dropped:number}}
+export interface ProfileCompactionStats {entries_before:number;entries_after:number}
+/**
+ * One profile compaction: merge duplicate entries, retire stale ones, converge to the display caps and rewrite `about`.
+ * `previous` is the stored profile the compaction rewrites (its entries carry ids and `added_at`); it is never a source of new facts.
+ * An empty result means "nothing to say"; callers never let it overwrite an existing profile.
+ */
+export type ProfileGenerator=(entries:readonly ProfileInput[],signal:AbortSignal,observations?:readonly ProfileObservation[],previous?:ProfileDraft|null)=>Promise<z.input<typeof profileDraftSchema>>
 export interface ProfileOutcome {outcome:'ok'|'timeout'|'aborted'|'schema'|'evidence'|'consent'|'provider'|'persist';latency_ms:number;items:number}
 export interface ProfileWarmupOptions {participants?:boolean;report?:(outcome:ProfileOutcome)=>void;timeoutMs?:number;backoffMs?:readonly number[];minIntervalMs?:number}
 /** Raise this whenever the way a profile is generated changes: drafts written by an older pipeline are then replaced whole instead of being mixed into the new one. */
-export const PROFILE_GENERATION_VERSION='understanding-v10'
+export const PROFILE_GENERATION_VERSION='understanding-v11'
 const diskSchema=z.object({key:z.string(),generation_version:z.string().default(''),participants:z.boolean().default(false),news_cleanup_pending:z.boolean().default(false),draft:profileDraftSchema.nullable(),started_at:z.number().nonnegative().default(0),generated_at:z.number().nonnegative().default(0),last_attempt_at:z.string().nullable().default(null),stage:z.number().int().min(0).max(3).default(0),automatic_day:z.string().regex(/^$|^legacy$|^\d{4}-\d{2}-\d{2}$/).default('legacy')})
 const localDay=(at:number)=>{const date=new Date(at);return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
 const nextDay=(at:number)=>{const date=new Date(at);date.setHours(24,0,0,0);return date.getTime()}
@@ -85,7 +112,8 @@ export class ProfileWarmup{
   // Refresh status is independent of the usable draft; failures keep grounded content visible.
   const queued=!this.#run&&!this.#openError&&!(this.#failures&&this.#failedKey===this.#key)&&(this.#timer!==undefined||this.#deferGeneration&&!!this.#key&&this.#cache.key!==this.#key)
   const status=this.#run?'working' as const:this.#openError||this.#failures&&this.#failedKey===this.#key?'failed' as const:draft?'ready' as const:queued?'queued' as const:'idle' as const
-  return {status,automatic_available:this.#cache.automatic_day<localDay(Date.now()),last_attempt_at:this.#cache.last_attempt_at,draft:draft?structuredClone(draft):null,sources:this.#entries.map(e=>({id:e.id,version:e.version,label:e.source?e.source.document?`${e.source.project}/${e.source.document}`:e.source.project:'你提供的信息'}))}}
+  // Between compactions the stored draft may hold more than the caps; the view is the newest entries of each kind.
+  return {status,automatic_available:this.#cache.automatic_day<localDay(Date.now()),last_attempt_at:this.#cache.last_attempt_at,draft:draft?structuredClone(visibleProfile(assignProfileIds(draft))):null,sources:this.#entries.map(e=>({id:e.id,version:e.version,label:e.source?e.source.document?`${e.source.project}/${e.source.document}`:e.source.project:'你提供的信息'}))}}
  /** Set on disk together with the purge of a draft written with other people's messages, and kept until the caller confirms that what was derived from the draft is gone too. */
  newsCleanupPending():boolean{return this.#cache.news_cleanup_pending}
  async confirmNewsCleanup(){if(!this.#cache.news_cleanup_pending)return;this.#cache={...this.#cache,news_cleanup_pending:false};await this.#persist(this.#cache)}
@@ -157,23 +185,20 @@ export class ProfileWarmup{
    try{
     if(automatic&&!await this.claimAutomaticUpdate())return
     signal.throwIfAborted()
-    const result=await Promise.race([this.generate!(entries,signal),new Promise<never>((_,reject)=>{cancel=()=>reject(Error('warmup_aborted'));signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel()})])
+    // One compaction call: the stored draft is what it rewrites, never a source of new facts.
+    const previousDraft=this.#cache.draft&&this.#cache.generation_version===PROFILE_GENERATION_VERSION?this.#cache.draft:null
+    const result=await Promise.race([this.generate!(entries,signal,undefined,previousDraft),new Promise<never>((_,reject)=>{cancel=()=>reject(Error('warmup_aborted'));signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel()})])
     signal.throwIfAborted()
     // Facts citing anything outside this call's inputs are invented; drop them and keep the grounded rest.
     // Evidence withdrawn while the call ran stays withdrawn even if the same id (a re-digested project) is eligible again.
-    const draft=this.#prune(profileDraftSchema.parse(result),entries.filter(entry=>!this.#withdrawnDuringRun.has(entry.id)))
+    // Facts must cite this call's inputs, or (for merged entries) inputs that are still eligible.
+    const citable=[...entries,...this.#eligible].filter(entry=>!this.#withdrawnDuringRun.has(entry.id))
+    const draft=this.#prune(profileDraftSchema.parse(result),citable)
+    // An empty compaction never overwrites the existing profile.
     if(!draft)throw Error('invalid_profile_evidence')
     outcome.items=factCount(draft)
-    const current=this.#prune(draft,this.#eligible)
-    // A reply that leaves about out keeps the previous one only while every entry it cites is unchanged; a re-read source may now say something else.
-    const previousAbout=this.#cache.draft?.about,kept=!whole&&previousAbout?.refs.every(ref=>!this.#withdrawnDuringRun.has(ref.entry_id)&&this.#eligible.some(e=>e.id===ref.entry_id&&e.version===ref.version&&!e.source?.kind))?previousAbout:null
-    if(current&&!current.about&&kept)current.about=kept
-    if(current&&this.#cache.draft&&!whole){
-     const unchanged=(fact:{refs:Ref[]})=>fact.refs.every(ref=>!this.#withdrawnDuringRun.has(ref.entry_id)&&this.#eligible.some(e=>e.id===ref.entry_id&&e.version===ref.version&&!e.source?.kind))
-     // A newly verified message draft may retire an old plan even when its original message still exists.
-     current.work=[...current.work,...this.#cache.draft.work.filter(fact=>unchanged(fact)&&!current.work.some(item=>item.title===fact.title))].slice(0,6)
-     current.interests=[...current.interests,...this.#cache.draft.interests.filter(fact=>unchanged(fact)&&!current.interests.some(item=>item.text===fact.text))].slice(0,8)
-    }
+    const pruned=this.#prune(draft,this.#eligible),current=pruned&&assignProfileIds(pruned)
+    void whole
     if(!this.#opened)return
     if(!current){this.#failures=0;this.#failedKey='';return}
     // Installed before the write so a withdrawal arriving mid-write prunes this draft and queues its own write after it.

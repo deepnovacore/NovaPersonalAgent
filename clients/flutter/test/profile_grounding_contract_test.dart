@@ -11,7 +11,7 @@ final recentIso = DateTime.now()
 
 void main() {
   test(
-    'sparse evidence stays brief and only reviewed claims are published',
+    'sparse evidence stays brief; profile items come from observations',
     () async {
       final records = [
         for (final (id, text) in [
@@ -27,30 +27,13 @@ void main() {
             'chat': 'c1',
           },
       ];
-      final observations = [
-        for (final record in records)
-          <String, dynamic>{
-            'text': '【事】${record['text']}',
-            'relevance': 'ongoing_work',
-            'refs': [record['evidence_id']],
-          },
-      ];
       final stages = <String>[];
-      Map<String, dynamic> profile(String text) => {
-        'timeline': [],
-        'profile': {
-          'about': {
-            'text': text,
-            'evidence_ids': ['role'],
-          },
-          'work': null,
-          'interests': null,
-        },
-      };
       Map<String, dynamic> timeline(String text) => {
         'timeline': [
           {
             'brief': {
+              'kind': 'progress',
+              'category': '进展',
               'title': '目录检索开发完成',
               'status_label': '开发完成',
               'facts': [
@@ -77,7 +60,23 @@ void main() {
         Map<String, dynamic> input,
       ) async {
         stages.add(stage);
-        if (stage == 'observations') return {'facts': observations};
+        if (stage == 'observations') {
+          return {
+            'work': [
+              {
+                'title': '图书馆系统功能',
+                'text': '完成目录检索开发，归还登记测试通过',
+                'refs': ['catalog', 'return'],
+              },
+            ],
+            'keywords': [
+              {
+                'text': '图书管理员',
+                'refs': ['role'],
+              },
+            ],
+          };
+        }
         if (stage.startsWith('timeline_')) {
           expect(
             (input['messages'] as List).map((r) => r['evidence_id']).toList(),
@@ -91,18 +90,20 @@ void main() {
           expect(jsonEncode(input['draft']), contains('目录检索已经上线并测试通过'));
           return timeline(records[1]['text'] as String);
         }
-        expect(input['messages'], records);
-        expect(instructions, isNot(contains('about写3到6')));
-        if (stage == 'draft') return profile('善于管理团队的图书管理员。');
-        if (stage == 'review') {
-          expect(jsonEncode(input['draft']), contains('善于管理团队'));
-          return {
-            'review_notes': ['职位不能推出管理能力，仅保留本人说明的职位。'],
-          };
-        }
-        expect(stage, 'edit');
-        expect(input['review_notes'], ['职位不能推出管理能力，仅保留本人说明的职位。']);
-        return profile('本人是图书管理员。');
+        // Compaction sees appended items only, never the original messages.
+        expect(stage, 'profile_compact');
+        expect(input.containsKey('messages'), isFalse);
+        return {
+          'about': '本人是图书管理员，近期完成图书馆系统功能。',
+          for (final section in ['work', 'keywords'])
+            section: [
+              for (final item in input[section] as List)
+                {
+                  ...Map<String, dynamic>.from(item as Map)..remove('id'),
+                  'from': [item['id']],
+                },
+            ],
+        };
       }
 
       final writer = ProfileWriter(
@@ -116,19 +117,20 @@ void main() {
       final output = await writer.generate(records);
       final entries = (jsonDecode(output) as List).cast<Map>();
       expect(
-        entries.singleWhere((e) => e['kind'] == 'profile')['text'],
-        '本人是图书管理员。',
+        entries.singleWhere((e) => e['key'] == 'about')['text'],
+        '本人是图书管理员，近期完成图书馆系统功能。',
+      );
+      expect(
+        entries.singleWhere((e) => e['key'] == 'keywords')['evidence_ids'],
+        ['role'],
       );
       final card = entries.singleWhere((e) => e['kind'] == 'timeline');
       expect(card['brief']['facts'][0]['text'], records[1]['text']);
       expect(card['brief']['facts'][1]['text'], records[2]['text']);
       expect(output, isNot(contains('已经上线')));
-      expect(output, isNot(contains('善于管理团队')));
       expect(stages, [
         'observations',
-        'draft',
-        'review',
-        'edit',
+        'profile_compact',
         'timeline_compose',
         'timeline_review',
       ]);

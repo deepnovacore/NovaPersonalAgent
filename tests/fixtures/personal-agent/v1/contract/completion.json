@@ -1,0 +1,34 @@
+{
+  "description": "Whether a quoted sentence affirms that something finished. Read by the runtime (affirmsCompletion in timeline-brief.ts) and the mobile client (timeline_brief.dart); both must agree on every sentence.",
+  "affirms": [
+    "发布已完成",
+    "验收已经结束了",
+    "会议已结束",
+    "主要功能已完成",
+    "原定计划中的全部验收项目均已完成",
+    "The migration is done",
+    "Release shipped on Friday"
+  ],
+  "does_not_affirm": [
+    "验收尚未完成，周五再试",
+    "还没完成",
+    "计划周五完成",
+    "如果明天上线就通知大家",
+    "如果下周五前全部完成",
+    "计划在本月底之前全部上线",
+    "计划中午十二点之前完成验收",
+    "计划内部评审通过以后再完成发布",
+    "预计下周交付",
+    "完成了吗",
+    "完成率还很低",
+    "完成度不足",
+    "not yet resolved",
+    "The issue is not resolved",
+    "will be done tomorrow",
+    "We plan to ship next week",
+    "if it is released today",
+    "Is it finished?",
+    "The review is incomplete.",
+    "We plan to have the final review completed Friday."
+  ]
+}

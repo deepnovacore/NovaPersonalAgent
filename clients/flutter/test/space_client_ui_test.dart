@@ -23,6 +23,11 @@ import 'remote_model_settings_backend_test.dart' show fixture;
 
 /// Dictation the test drives by hand: it records, transcribes and emits text
 /// only when told, so a late transcript can be delivered at any moment.
+class _LongMeter extends DictationMeter {
+  @override
+  Duration get captured => const Duration(seconds: 2);
+}
+
 class ScriptedDictation extends PhoneDictation {
   ScriptedDictation(ValueChanged<String> onText)
     : super(
@@ -32,6 +37,9 @@ class ScriptedDictation extends PhoneDictation {
         audioOwner: AudioOwner(),
         readConfiguration: () async => null,
       );
+  final _meter = _LongMeter();
+  @override
+  DictationMeter get meter => _meter;
   @override
   Future<void> begin(String language) async {
     recording = true;
@@ -125,11 +133,11 @@ void main() {
         });
       }
       await tester.scrollUntilVisible(
-        find.text('继续查看进展').hitTestable(),
+        find.textContaining('继续查看进展').hitTestable(),
         500,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('继续查看进展'));
+      await tester.tap(find.textContaining('继续查看进展'));
       await tester.pumpAndSettle();
       expect(find.text('真实进展1'), findsOneWidget);
       await tester.tap(find.text('任务'));
@@ -179,11 +187,60 @@ void main() {
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
       expect(find.text('电脑整理的介绍'), findsOneWidget);
-      await tester.tap(find.text('查看与编辑'));
+      await tester.tap(find.text('查看完整资料'));
       await tester.pumpAndSettle();
       expect(find.text('项目进展'), findsOneWidget);
       expect(find.text('天文摄影'), findsOneWidget);
       expect(state.snapshot['profile'], {'about': '', 'version': 0});
+    },
+  );
+  testWidgets(
+    'structured Host interests and new contract fields are read without breaking older views',
+    (tester) async {
+      final state = seededState();
+      await state.apply({
+        'v': 1,
+        'type': 'snapshot',
+        'snapshot': {
+          ...state.snapshot,
+          'schema_version': 1,
+          'revision': 2,
+          'profile': {'about': '', 'version': 0},
+          'timeline_opening': '这周整体平稳。',
+          'profile_presentation': {
+            'about': '电脑整理的介绍',
+            'source': 'current',
+            'work': [
+              {'id': 'w_1', 'title': '当前项目', 'text': '项目进展'},
+            ],
+            'interests': [
+              {'id': 'i_1', 'label': '天文摄影', 'detail': ''},
+              {
+                'id': 'i_2',
+                'label': '读书',
+                'detail': '每周记笔记',
+                'added_at': '2026-03-02T08:00:00Z',
+              },
+            ],
+            'keywords': [
+              {'id': 'k_1', 'text': '摄影'},
+            ],
+          },
+        },
+      });
+      await pumpClient(tester, state);
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看完整资料'));
+      await tester.pumpAndSettle();
+      expect(find.text('项目进展'), findsOneWidget);
+      expect(find.text('天文摄影'), findsOneWidget);
+      expect(find.text('读书'), findsOneWidget);
+      expect(find.text('摄影'), findsOneWidget);
+      await tester.tap(find.text('读书'));
+      await tester.pumpAndSettle();
+      expect(find.text('每周记笔记'), findsOneWidget);
+      expect(state.snapshot['timeline_opening'], '这周整体平稳。');
     },
   );
   testWidgets(
@@ -524,10 +581,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
       expect(find.text('Host 连接'), findsNothing);
-      await tester.tap(find.text('查看与编辑'));
+      await tester.tap(find.text('查看完整资料'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
-      expect(find.text('编辑'), findsOneWidget);
+      // The generated profile has no manual edit entry.
+      expect(find.text('编辑'), findsNothing);
       expect(find.byType(WorkbenchPage), findsOneWidget);
       state.snapshot['profile'] = {'about': 'Host 更新后的介绍', 'version': 3};
       state.notifyListeners();
@@ -780,32 +838,37 @@ void main() {
         return false;
       },
     );
+    final toggle = find.byKey(const ValueKey('space.dictation.toggle'));
     final mic = find.byKey(const ValueKey('space.dictation.mic'));
-    expect(mic, findsOneWidget);
+    final status = find.byKey(const ValueKey('space.dictation.status'));
     expect(
       find.descendant(
-        of: find.ancestor(of: mic, matching: find.byType(Row)).first,
+        of: find.ancestor(of: toggle, matching: find.byType(Row)).first,
         matching: find.byType(TextField),
       ),
       findsOneWidget,
     );
+    expect(mic, findsNothing);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
     await tester.tap(mic);
-    await tester.pump();
-    expect(find.text('按住麦克风说话，松开后转成文字'), findsOneWidget);
-    final gesture = await tester.startGesture(tester.getCenter(mic));
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.pump();
-    await tester.pump();
-    // Holding the microphone starts a dictation run in the composer.
+    await tester.pump(const Duration(milliseconds: 400));
     expect(
-      find.byKey(const ValueKey('space.dictation.status')),
+      find.descendant(of: status, matching: find.text('按住说话，松开转文字')),
       findsOneWidget,
     );
-    expect(find.text('松开后转为文字'), findsOneWidget);
+    final gesture = await tester.startGesture(tester.getCenter(mic));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    await tester.pump();
+    // Holding the pad starts a dictation run in the composer.
+    expect(find.text('松开转文字 · 上滑取消'), findsOneWidget);
     await gesture.up();
     await tester.pump();
     // Releasing before capture began cancels it: no audio, no microphone prompt.
-    expect(find.byKey(const ValueKey('space.dictation.status')), findsNothing);
+    expect(find.text('松开转文字 · 上滑取消'), findsNothing);
+    expect(find.text('说话时间太短'), findsOneWidget);
     expect(audio.startCount, 0);
     expect(asked, 0);
   });
@@ -814,7 +877,7 @@ void main() {
     tester,
   ) async {
     await pumpClient(tester, seededState());
-    expect(find.byKey(const ValueKey('space.dictation.mic')), findsNothing);
+    expect(find.byKey(const ValueKey('space.dictation.toggle')), findsNothing);
   });
 
   Future<ScriptedDictation> pumpDictation(
@@ -831,10 +894,13 @@ void main() {
   }
 
   Future<TestGesture> holdMic(WidgetTester tester) async {
-    final gesture = await tester.startGesture(
-      tester.getCenter(find.byKey(const ValueKey('space.dictation.mic'))),
-    );
-    await tester.pump(const Duration(milliseconds: 600));
+    final mic = find.byKey(const ValueKey('space.dictation.mic'));
+    if (mic.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('space.dictation.toggle')));
+      await tester.pump();
+    }
+    final gesture = await tester.startGesture(tester.getCenter(mic));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();
     return gesture;
   }

@@ -39,7 +39,6 @@ export const lifeInputSchema=z.discriminatedUnion('op',[
  z.object({op:z.literal('convert'),id:z.string(),target:z.enum(['todo','goal']),expected_version:z.number().int().nonnegative()}).strict(),
  z.object({op:z.literal('undo_create'),id:z.string(),kind:z.enum(['todo','goal']).optional(),expected_version:z.literal(1)}).strict(),
  z.object({op:z.literal('delete'),kind:z.literal('goal'),id:z.string(),expected_version:z.number().int().nonnegative()}).strict(),
- z.object({op:z.literal('profile'),about:z.string().max(5000),expected_version:z.number().int().nonnegative()}).strict(),
 ])
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
 /** Shared source ID alone is insufficient: separate claims can occur in one message. */
@@ -74,7 +73,6 @@ export function applyLifeMutation(state:LifeState,raw:unknown,requestId:string,n
    // Links point child-to-parent only, so deleting a goal detaches its todos and ideas instead of leaving a dangling goal_id.
    for(const row of [...next.todos,...next.ideas])if(row.goal_id===p.id){row.goal_id=null;row.version++;row.updated_at=now}
    next.goals=next.goals.filter(r=>r.id!==p.id);result={id:p.id,version:old.version}}
-  else if(p.op==='profile'){if(next.profile.version!==p.expected_version)throw Error('version_conflict');next.profile={about:p.about,version:p.expected_version+1};result={id:'profile',version:next.profile.version}}
   else if(p.op==='from_workbench'){
    if(!p.source.refs.every(ref=>p.evidence.some(input=>input.id===ref.entry_id&&input.version===ref.version&&input.text.includes(ref.quote))))throw Error('workbench_invalid_evidence')
    if(p.automatic&&(!p.proof||!p.evidence||p.proof.kind!==p.kind||p.proof.title!==p.title||p.proof.summary!==p.note||p.proof.due!==p.due||JSON.stringify(p.proof.refs)!==JSON.stringify(p.source.refs)||!automaticWorkbenchMatter({...p.proof,id:p.source.candidate_id,group:''},p.evidence)))throw Error('workbench_capture_not_explicit')

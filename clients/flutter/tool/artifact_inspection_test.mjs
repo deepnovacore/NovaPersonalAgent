@@ -64,3 +64,34 @@ for (const [platform, template] of [['Android', android], ['iOS', ios]]) {
     assert.equal(inspect('throw Error("check");', Array(20).fill('page')).value.errors.length, 20);
   });
 }
+
+// Both hosts must carry the same no-network policy for every page they load,
+// and let the Agent's inspection go before thumbnails.
+const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const swift = source('../ios/Runner/ArtifactWebHost.swift');
+const kotlin = source('../android/app/src/main/kotlin/com/nova/nova_mobile/ArtifactWebHost.kt');
+const contract = source('../android/app/src/main/kotlin/com/nova/nova_mobile/ArtifactWebContract.kt');
+
+test('sandbox policy and snapshot viewport match across platforms', () => {
+  assert.equal(
+    swift.match(/static let contentPolicy = "([^"]+)"/)[1],
+    contract.match(/const val contentPolicy = "([^"]+)"/)[1],
+  );
+  const [, width, height] = swift.match(/snapshotSize = CGSize\(width: (\d+), height: (\d+)\)/);
+  assert.equal(width, contract.match(/snapshotWidth = (\d+)/)[1]);
+  assert.equal(height, contract.match(/snapshotHeight = (\d+)/)[1]);
+  // Open, reload, inspect and snapshot all load the contained document; only
+  // exporting shares the page as Nova wrote it.
+  const loads = swift.match(/loadHTMLString\([^,]+,/g);
+  assert.equal(loads.length, 2);
+  for (const load of loads) assert.equal(load, 'loadHTMLString(Self.contained(html),');
+  assert.match(swift, /try html\.write\(to: file/);
+  assert.match(swift, /"url-filter":"\^wss\?:/);
+});
+
+test('an inspection preempts a snapshot, and a snapshot yields while one runs', () => {
+  assert.match(swift, /self\.shot\?\.cancelSnapshot\(\)\s+self\.probe = page/);
+  assert.match(swift, /guard self\.probe == nil, self\.shot == nil/);
+  assert.match(kotlin, /if \(probe != null \|\| shot != null \|\| retiring != null \|\| preview != null\) \{\s+reply\.error\("artifact_snapshot_busy"/);
+  for (const host of [swift, kotlin]) assert.match(host, /artifact_snapshot_preempted/);
+});

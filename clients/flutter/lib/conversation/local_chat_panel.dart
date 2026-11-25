@@ -13,11 +13,13 @@ import '../ui/tool_step.dart';
 import '../ui/reason_copy.dart';
 import '../ui/tool_timeline.dart';
 import '../agent/phone_run.dart';
+import 'dictation_composer.dart';
 import 'phone_dictation.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
+import '../ui/open_artifact.dart';
 import 'package:flutter/material.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
@@ -158,7 +160,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.host.experienceModel != null && hasCustomModel == false;
   PhoneDictation? dictation;
   String _dictationBase = '';
-  bool _showDictationHint = false;
+  final _inputFocus = FocusNode();
+  late final _mode = DictationMode(input)..addListener(_dictationChanged);
   late final VoiceSettings _voiceSettings =
       widget.voiceSettings ?? VoiceSettings();
   bool atBottom = true;
@@ -178,6 +181,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         requestMicrophone: widget.requestMicrophone!,
         readConfiguration: _voiceSettings.readForDictation,
         onText: (text) {
+          _mode.transcribed();
           input.text = _dictationBase.isEmpty ? text : '$_dictationBase\n$text';
         },
       )..addListener(_dictationChanged);
@@ -198,9 +202,36 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   void _beginDictation() {
     if (widget.voiceBusy || !widget.active || widget.host.busy) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _showDictationHint = false);
     _dictationBase = input.text;
     unawaited(dictation?.begin(widget.language));
+  }
+
+  Future<void> _startLiveVoice() async {
+    await dictation?.cancel();
+    if (mounted) widget.onVoice?.call();
+  }
+
+  Future<void> _dictationSettings() async {
+    try {
+      await showVoiceSettings(
+        context,
+        _voiceSettings,
+        dictationOnly: true,
+        language: widget.language,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            t(
+              '无法读取语音设置，请稍后重试',
+              'Unable to read speech settings. Try again later.',
+            ),
+          ),
+        ),
+      );
+    }
   }
 
   void appendDraft(String text, {required String conversationId}) {
@@ -215,6 +246,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     } else {
       drafts[conversationId] = next;
     }
+  }
+
+  /// Unsent text or attachments the user would lose sight of if this
+  /// conversation were reused. [prefilled] text was never theirs.
+  bool hasDraft(String conversationId, {String? prefilled}) {
+    final text = conversationId == widget.conversationId
+        ? input.text
+        : drafts[conversationId] ?? '';
+    return (text.trim().isNotEmpty && text != prefilled) ||
+        (attachmentDrafts[conversationId]?.isNotEmpty ?? false);
   }
 
   void prefillIfEmpty(String text) {
@@ -272,6 +313,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     if (oldWidget.conversationId != widget.conversationId) {
       unawaited(dictation?.cancel());
+      _mode.reset();
       drafts[oldWidget.conversationId] = input.text;
       input.text = drafts[widget.conversationId] ?? '';
       atBottom = true;
@@ -290,6 +332,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.host.store.removeListener(_changed);
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
+    _mode.dispose();
+    _inputFocus.dispose();
     input.dispose();
     scroll.dispose();
     super.dispose();
@@ -437,6 +481,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     atBottom = true;
     final before = (host.store.conversation(origin)['messages'] as List).length;
     input.clear();
+    _mode.sent();
     try {
       final sendTask = widget.onTaskText;
       if (sendTask == null) {
@@ -630,21 +675,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     ),
   };
 
-  Future<void> _openArtifact(String pathOrId) async {
-    try {
-      await widget.host.tools!.registry.workspace!.openFile(pathOrId);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t('暂时无法打开作品，请重试', 'Could not open this artifact. Try again.'),
-            ),
-          ),
-        );
-      }
-    }
-  }
+  Future<void> _openArtifact(String pathOrId) => openArtifact(
+    context,
+    widget.host.tools?.registry.workspace,
+    pathOrId,
+    widget.language,
+  );
 
   /// A tool result as a timeline step, plus the card that opens the page or
   /// artifact it saved (shown after the run, never inside it).
@@ -1142,6 +1178,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final host = widget.host;
       final runningHere =
           host.busy && host.activeConversationId == widget.conversationId;
+      // Nothing to dictate into while a call owns the composer.
+      final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
       _actions = _turnActions(messages, runningHere);
@@ -1574,96 +1612,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       ],
                     ),
                   ),
-                if (dictation?.busy == true ||
-                    dictation?.notice.isNotEmpty == true)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            dictation!.partial.isNotEmpty
-                                ? dictation!.partial
-                                : dictation!.notice.isNotEmpty
-                                ? switch (dictation!.notice) {
-                                    'microphone_denied' => t(
-                                      '请在系统设置中允许麦克风访问',
-                                      'Allow microphone access in Settings',
-                                    ),
-                                    'dictation_settings_required' => t(
-                                      '请先配置语音识别服务',
-                                      'Configure a speech recognition service first',
-                                    ),
-                                    'dictation_empty' => t(
-                                      '没有识别到内容，草稿已保留',
-                                      'No speech recognized. Draft preserved.',
-                                    ),
-                                    _ => t(
-                                      '暂时无法识别语音，草稿已保留',
-                                      'Speech recognition unavailable. Draft preserved.',
-                                    ),
-                                  }
-                                : dictation!.transcribing
-                                ? t('正在识别…', 'Transcribing…')
-                                : t('松开后转为文字', 'Release to transcribe'),
-                            style: TextStyle(
-                              color: Nova.secondary,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        if (dictation!.notice == 'dictation_settings_required')
-                          TextButton(
-                            onPressed: () async {
-                              try {
-                                await showVoiceSettings(
-                                  context,
-                                  _voiceSettings,
-                                  dictationOnly: true,
-                                  language: widget.language,
-                                );
-                              } catch (_) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        t(
-                                          '无法读取语音设置，请稍后重试',
-                                          'Unable to read speech settings. Try again later.',
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
-                            child: Text(t('设置', 'Settings')),
-                          ),
-                        if (dictation!.busy)
-                          TextButton(
-                            onPressed: dictation!.cancel,
-                            child: Text(t('取消', 'Cancel')),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (_showDictationHint && dictation?.busy != true)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      t(
-                        '按住麦克风说话，松开后转成文字',
-                        'Hold the microphone, then release to transcribe',
-                      ),
-                      style: TextStyle(color: Nova.secondary, fontSize: 13),
-                    ),
-                  ),
                 if (attachments.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -1695,6 +1643,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                           )
                         : const SizedBox.shrink(),
                   ),
+                if (voiceInput)
+                  DictationStatus(
+                    dictation: dictation!,
+                    mode: _mode,
+                    language: widget.language,
+                    onSettings: () => unawaited(_dictationSettings()),
+                  ),
                 SafeArea(
                   top: false,
                   child: Padding(
@@ -1704,178 +1659,206 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                         color: Nova.inset,
                         borderRadius: BorderRadius.circular(26),
                       ),
-                      padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
+                      padding: EdgeInsets.fromLTRB(
+                        voiceInput ? 6 : 18,
+                        6,
+                        6,
+                        6,
+                      ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if ((!_experienceDefault || host.experiencePersona) &&
-                              host.tools?.registry.workspace != null)
-                            widget.onVoiceText != null
-                                // Text typed during a call goes to the call,
-                                // which carries no files: say so on tap.
-                                ? IconButton(
-                                    key: const ValueKey('attach-in-call'),
-                                    tooltip: t(
-                                      '通话中暂不支持附件',
-                                      'Attachments are unavailable during a call',
+                          if (voiceInput)
+                            DictationToggle(
+                              dictation: dictation!,
+                              mode: _mode,
+                              language: widget.language,
+                              focus: _inputFocus,
+                              enabled: !widget.voiceBusy,
+                            ),
+                          Expanded(
+                            child: voiceInput && _mode.pad
+                                ? DictationPad(
+                                    dictation: dictation!,
+                                    mode: _mode,
+                                    language: widget.language,
+                                    enabled:
+                                        widget.active &&
+                                        !widget.voiceBusy &&
+                                        !host.busy,
+                                    hasDraft: input.text.isNotEmpty,
+                                    onBegin: _beginDictation,
+                                  )
+                                : ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxHeight: compact
+                                          ? (constraints.maxHeight * .45)
+                                                .clamp(36, 90)
+                                                .toDouble()
+                                          : 150,
                                     ),
-                                    onPressed: () =>
-                                        ScaffoldMessenger.maybeOf(
-                                          context,
-                                        )?.showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              t(
-                                                '通话中暂不支持附件，挂断后可上传。',
-                                                'Attachments are unavailable during a call. Hang up to attach files.',
-                                              ),
+                                    child: TextField(
+                                      controller: input,
+                                      focusNode: _inputFocus,
+                                      enabled: dictation?.busy != true,
+                                      onTapOutside: (_) => FocusManager
+                                          .instance
+                                          .primaryFocus
+                                          ?.unfocus(),
+                                      minLines: 1,
+                                      maxLines: 5,
+                                      textCapitalization:
+                                          TextCapitalization.sentences,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        height: 1.4,
+                                      ),
+                                      decoration: InputDecoration(
+                                        hintMaxLines: 1,
+                                        hintText: t(
+                                          '发消息给 Nova',
+                                          'Message Nova',
+                                        ),
+                                        filled: false,
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              vertical: 13,
                                             ),
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          DictationCollapse(
+                            collapsed: _mode.holding,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if ((!_experienceDefault ||
+                                        host.experiencePersona) &&
+                                    host.tools?.registry.workspace != null)
+                                  widget.onVoiceText != null
+                                      // Text typed during a call goes to the call,
+                                      // which carries no files: say so on tap.
+                                      ? IconButton(
+                                          key: const ValueKey('attach-in-call'),
+                                          tooltip: t(
+                                            '通话中暂不支持附件',
+                                            'Attachments are unavailable during a call',
+                                          ),
+                                          onPressed: () =>
+                                              ScaffoldMessenger.maybeOf(
+                                                context,
+                                              )?.showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    t(
+                                                      '通话中暂不支持附件，挂断后可上传。',
+                                                      'Attachments are unavailable during a call. Hang up to attach files.',
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          icon: Icon(
+                                            LucideIcons.paperclip,
+                                            size: 22,
+                                            color: Nova.tertiary,
+                                          ),
+                                        )
+                                      : IconButton(
+                                          tooltip: t(
+                                            '添加文件（最多 25 MiB）',
+                                            'Attach file (up to 25 MiB)',
+                                          ),
+                                          onPressed:
+                                              pickingAttachment ||
+                                                  host.busy ||
+                                                  attachments.length >= 4
+                                              ? null
+                                              : _pickAttachment,
+                                          icon: const Icon(
+                                            LucideIcons.paperclip,
+                                            size: 22,
                                           ),
                                         ),
-                                    icon: Icon(
-                                      LucideIcons.paperclip,
-                                      size: 22,
-                                      color: Nova.tertiary,
-                                    ),
-                                  )
-                                : IconButton(
-                                    tooltip: t(
-                                      '添加文件（最多 25 MiB）',
-                                      'Attach file (up to 25 MiB)',
-                                    ),
-                                    onPressed:
-                                        pickingAttachment ||
-                                            host.busy ||
-                                            attachments.length >= 4
-                                        ? null
-                                        : _pickAttachment,
-                                    icon: const Icon(
-                                      LucideIcons.paperclip,
-                                      size: 22,
-                                    ),
-                                  ),
-                          Expanded(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight: compact
-                                    ? (constraints.maxHeight * .45)
-                                          .clamp(36, 90)
-                                          .toDouble()
-                                    : 150,
-                              ),
-                              child: TextField(
-                                controller: input,
-                                enabled: dictation?.busy != true,
-                                onTapOutside: (_) => FocusManager
-                                    .instance
-                                    .primaryFocus
-                                    ?.unfocus(),
-                                minLines: 1,
-                                maxLines: 5,
-                                textCapitalization:
-                                    TextCapitalization.sentences,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  height: 1.4,
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: input,
+                                  builder: (context, value, _) {
+                                    final empty =
+                                        value.text.trim().isEmpty &&
+                                        attachments.isEmpty;
+                                    // A running delegated task shares this key: it
+                                    // stops the task while there is nothing to send.
+                                    final stopTask =
+                                        !runningHere &&
+                                        widget.externalTaskBusy &&
+                                        widget.onCancelExternalTask != null &&
+                                        empty;
+                                    final stop = runningHere || stopTask;
+                                    // In a call the call bar already holds the voice
+                                    // controls; keep the row to attach and send.
+                                    final live =
+                                        widget.onVoice != null &&
+                                        widget.onVoiceText == null;
+                                    // With nothing to send the key starts live voice.
+                                    final liveKey = live && !stop && empty;
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (live && stop)
+                                          IconButton(
+                                            tooltip: t('实时语音', 'Live voice'),
+                                            onPressed: _startLiveVoice,
+                                            icon: Icon(
+                                              LucideIcons.audioLines,
+                                              size: 22,
+                                              color: Nova.voice,
+                                            ),
+                                          ),
+                                        IconButton.filled(
+                                          tooltip: runningHere
+                                              ? t('停止', 'Stop')
+                                              : stopTask
+                                              ? t('停止任务', 'Stop task')
+                                              : liveKey
+                                              ? t('实时语音', 'Live voice')
+                                              : t('发送', 'Send'),
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: liveKey
+                                                ? Nova.voice
+                                                : Nova.accent,
+                                            foregroundColor: Nova.onAccent,
+                                            disabledBackgroundColor:
+                                                Nova.separator,
+                                            disabledForegroundColor:
+                                                Nova.tertiary,
+                                          ),
+                                          onPressed: stopTask
+                                              ? widget.onCancelExternalTask
+                                              : liveKey
+                                              ? _startLiveVoice
+                                              : dictation?.busy == true ||
+                                                    pickingAttachment ||
+                                                    (!runningHere && empty)
+                                              ? null
+                                              : _send,
+                                          icon: Icon(
+                                            stop
+                                                ? LucideIcons.square
+                                                : liveKey
+                                                ? LucideIcons.audioLines
+                                                : LucideIcons.arrowUp,
+                                            size: 22,
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
                                 ),
-                                decoration: InputDecoration(
-                                  hintText: t('发消息给 Nova', 'Message Nova'),
-                                  filled: false,
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    vertical: 13,
-                                  ),
-                                ),
-                              ),
+                              ],
                             ),
-                          ),
-                          if (dictation != null && widget.onVoiceText == null)
-                            Tooltip(
-                              message: t('按住说话', 'Hold to speak'),
-                              triggerMode: TooltipTriggerMode.manual,
-                              child: GestureDetector(
-                                onTap: () =>
-                                    setState(() => _showDictationHint = true),
-                                onLongPressStart: widget.voiceBusy
-                                    ? null
-                                    : (_) => _beginDictation(),
-                                onLongPressEnd: (_) => dictation!.finish(),
-                                onLongPressCancel: () => dictation!.cancel(),
-                                child: Semantics(
-                                  button: true,
-                                  label: t('按住说话', 'Hold to speak'),
-                                  child: SizedBox(
-                                    width: 42,
-                                    height: 48,
-                                    child: Icon(
-                                      LucideIcons.mic,
-                                      size: 22,
-                                      color: dictation!.recording
-                                          ? Nova.red
-                                          : Nova.secondary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          // In a call the call bar already holds the voice
-                          // controls; keep the row to attach and send.
-                          if (widget.onVoice != null &&
-                              widget.onVoiceText == null)
-                            IconButton(
-                              tooltip: t('实时语音', 'Live voice'),
-                              onPressed: () async {
-                                await dictation?.cancel();
-                                if (mounted) widget.onVoice?.call();
-                              },
-                              icon: Icon(
-                                LucideIcons.audioLines,
-                                size: 22,
-                                color: Nova.voice,
-                              ),
-                            ),
-                          ValueListenableBuilder<TextEditingValue>(
-                            valueListenable: input,
-                            builder: (context, value, _) {
-                              // A running delegated task shares this key: it
-                              // stops the task while there is nothing to send.
-                              final stopTask =
-                                  !runningHere &&
-                                  widget.externalTaskBusy &&
-                                  widget.onCancelExternalTask != null &&
-                                  value.text.trim().isEmpty &&
-                                  attachments.isEmpty;
-                              return IconButton.filled(
-                                tooltip: runningHere
-                                    ? t('停止', 'Stop')
-                                    : stopTask
-                                    ? t('停止任务', 'Stop task')
-                                    : t('发送', 'Send'),
-                                style: IconButton.styleFrom(
-                                  backgroundColor: Nova.accent,
-                                  foregroundColor: Nova.onAccent,
-                                  disabledBackgroundColor: Nova.separator,
-                                  disabledForegroundColor: Nova.tertiary,
-                                ),
-                                onPressed: stopTask
-                                    ? widget.onCancelExternalTask
-                                    : dictation?.busy == true ||
-                                          pickingAttachment ||
-                                          (!runningHere &&
-                                              value.text.trim().isEmpty &&
-                                              attachments.isEmpty)
-                                    ? null
-                                    : _send,
-                                icon: Icon(
-                                  runningHere || stopTask
-                                      ? LucideIcons.square
-                                      : LucideIcons.arrowUp,
-                                  size: 22,
-                                ),
-                              );
-                            },
                           ),
                         ],
                       ),

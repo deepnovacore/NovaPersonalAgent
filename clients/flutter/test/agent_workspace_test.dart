@@ -311,4 +311,164 @@ void main() {
       expect(seen, '<html>B</html>');
     },
   );
+
+  group('artifacts', () {
+    Future<File> put(String path, [String content = 'x']) async {
+      final file = File('${root.path}/$path');
+      await file.parent.create(recursive: true);
+      return file.writeAsString(content);
+    }
+
+    Future<List<String>> paths() async =>
+        [for (final item in await workspace.listArtifacts()) item.path]..sort();
+
+    test(
+      'lists outputs of known types and HTML anywhere, nothing else',
+      () async {
+        for (final path in [
+          'outputs/report.pdf',
+          'outputs/deep/data.XLSX',
+          'outputs/claude-guide.html',
+          'outputs/agents.pptx',
+          'game/index.html',
+          'top.htm',
+          // Not finished work:
+          'game/notes.md',
+          'game/photo.png',
+          'outputs/script.py',
+          'outputs/noextension',
+          'outputs/README.md',
+          'outputs/CHANGELOG.txt',
+          'outputs/LICENSE.txt',
+          'outputs/AGENTS.md',
+          'outputs/claude.local.md',
+          'outputs/.hidden.html',
+          '.nova/log.html',
+          'game/.cache/page.html',
+          'game/node_modules/lib/demo.html',
+          'inbox/request/saved.html',
+          'inbox/request/saved.pdf',
+        ]) {
+          await put(path);
+        }
+        expect(await paths(), [
+          '/workspace/game/index.html',
+          '/workspace/outputs/agents.pptx',
+          '/workspace/outputs/claude-guide.html',
+          '/workspace/outputs/deep/data.XLSX',
+          '/workspace/outputs/report.pdf',
+          '/workspace/top.htm',
+        ]);
+      },
+    );
+
+    test('reports type, size, title and the modification time', () async {
+      final page = await put('outputs/tide clock/index.html', 'hello');
+      final sheet = await put('outputs/预算.csv', 'a,b\n');
+      final newer = DateTime.utc(2026, 3, 2, 10, 20, 30);
+      final older = DateTime.utc(2021, 7, 8, 9, 10, 11);
+      await page.setLastModified(older);
+      await sheet.setLastModified(newer);
+      final [first, second] = await workspace.listArtifacts();
+      expect(first.title, '预算');
+      expect(first.type, ArtifactType.sheet);
+      expect(first.bytes, 4);
+      expect(first.modified.toUtc(), newer);
+      expect(second.title, 'tide clock');
+      expect(second.type, ArtifactType.web);
+      expect(second.modified.toUtc(), older);
+      expect(second.modified, await page.lastModified());
+      // A root page has no project directory to be named after.
+      await put('index.html');
+      expect(
+        (await workspace.listArtifacts())
+            .singleWhere((item) => item.path == '/workspace/index.html')
+            .title,
+        'index',
+      );
+    });
+
+    test('never follows symbolic links', () async {
+      final outside = await Directory.systemTemp.createTemp(
+        'artifact-outside-',
+      );
+      addTearDown(() => outside.delete(recursive: true));
+      await File('${outside.path}/secret.html').writeAsString('private');
+      await put('outputs/real.html');
+      await Link('${root.path}/linked').create(outside.path);
+      await Link('${root.path}/outputs/linked').create(outside.path);
+      await Link(
+        '${root.path}/outputs/secret.html',
+      ).create('${outside.path}/secret.html');
+      expect(await paths(), ['/workspace/outputs/real.html']);
+      final real = Directory('${root.path}-real');
+      await root.rename(real.path);
+      await Link(root.path).create(real.path);
+      addTearDown(() => real.delete(recursive: true));
+      await expectLater(workspace.listArtifacts(), throwsA(anything));
+    });
+
+    test('bounds depth, entries and results, newest first', () async {
+      await put('1/2/3/4/5/6/edge.html');
+      await put('1/2/3/4/5/6/7/beyond.html');
+      expect(await paths(), ['/workspace/1/2/3/4/5/6/edge.html']);
+      final epoch = DateTime.utc(2025);
+      for (var i = 0; i < 205; i++) {
+        final file = await put('outputs/$i.html');
+        await file.setLastModified(epoch.add(Duration(minutes: i)));
+      }
+      final items = await workspace.listArtifacts();
+      expect(items, hasLength(200));
+      // The nested page was written just now.
+      expect(items[0].name, 'edge.html');
+      expect(items[1].name, '204.html');
+      expect(items.last.name, '6.html');
+    });
+
+    test('a huge project cannot crowd out the outputs directory', () async {
+      for (var i = 0; i < 5200; i++) {
+        File('${root.path}/a$i').createSync();
+      }
+      expect(await workspace.listArtifacts(), isEmpty);
+      for (var i = 0; i < 5200; i++) {
+        File('${root.path}/a$i').deleteSync();
+      }
+      final project = Directory('${root.path}/aaa')..createSync();
+      for (var i = 0; i < 5200; i++) {
+        File('${project.path}/$i.txt').createSync();
+      }
+      await put('outputs/kept.pdf');
+      expect(await paths(), ['/workspace/outputs/kept.pdf']);
+    });
+
+    test('files that cannot be opened are not listed', () async {
+      await put('big.html', 'x' * (AgentWorkspace.htmlBytes + 1));
+      await put('fits.html', 'x' * AgentWorkspace.htmlBytes);
+      final large = await File(
+        '${root.path}/outputs/film.mp4',
+      ).create(recursive: true);
+      final handle = await large.open(mode: FileMode.write);
+      await handle.truncate(AgentWorkspace.documentBytes + 1);
+      await handle.close();
+      expect(await paths(), ['/workspace/fits.html']);
+    });
+
+    test('a browser check is visible to thumbnail rendering', () async {
+      final release = Completer<Map<String, dynamic>>();
+      final checked = AgentWorkspace(root, inspect: (_, _) => release.future);
+      await checked.write('page.html', '<p>x</p>');
+      await checked.write('check.js', 'return {};');
+      await checked.inspectionsIdle;
+      final running = checked.inspectFiles('page.html', 'check.js');
+      var idle = false;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      unawaited(checked.inspectionsIdle.then((_) => idle = true));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(idle, false);
+      release.complete({'loaded': true, 'errors': []});
+      await running;
+      await Future<void>.delayed(Duration.zero);
+      expect(idle, true);
+    });
+  });
 }

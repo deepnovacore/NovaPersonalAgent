@@ -69,16 +69,13 @@ test('life forms start collapsed behind an add button and reopen for edits',asyn
  assert.ok(!flatten(none.panel).some(n=>n.textContent==='请 Nova 协助'||n.textContent==='Stale todo'),'todo rows never render in a life list')
 })
 
-test('profile starts with a readable preview and editing is optional',async t=>{
+test("the legacy profile view is a read-only preview without an editor",async t=>{
  const h=harness(t),args={...h,state:{profile:{version:2,about:'I build audio tools'}},news:{enabled:true,explore:false,profile_version:3,interests:[{id:'ai',text:'AI',weight:1}]}}
  renderProfile(h.panel,args)
  const flatten=node=>[node,...node.children.flatMap(flatten)]
  assert.equal(flatten(h.panel).filter(n=>n.tag==='textarea').length,0)
  assert.ok(flatten(h.panel).some(n=>n.textContent==='I build audio tools'))
- await h.buttons.find(b=>b.textContent==='编辑概览').action()
- h.panel.children=[];h.buttons.length=0;renderProfile(h.panel,args)
- assert.equal(flatten(h.panel).filter(n=>n.tag==='textarea').length,1)
- assert.equal(h.calls.length,0)
+ assert.equal(h.buttons.some(b=>b.textContent==="编辑概览"||b.textContent==="自己写一段"),false)
 })
 
 test('generated interests are previews until explicitly enabled',async t=>{
@@ -94,14 +91,11 @@ test('a failed save preserves the exact draft across newer generated suggestions
  args.warmup.draft.interests=[{text:'Other topic'}];h.buttons.length=0;renderProfile(h.panel,args)
  await h.buttons.find(b=>b.textContent==='完成调整').action();assert.deepEqual(h.local.interestEdit.interests,['My topic']);assert.ok(h.local.interestError)
 })
-test('a user-cleared profile and interests are not repopulated by generated defaults',async t=>{
+test('a legacy hand-written field never hides the generated portrait, and cleared interests stay cleared',async t=>{
  const h=harness(t);renderProfile(h.panel,{...h,state:{profile:{version:3,about:''}},news:{enabled:false,explore:true,profile_version:2,interests:[]},warmup:{status:'ready',draft:{about:{text:'Old suggestion',refs:[{entry_id:'s',version:'v'}]},work:[{title:'Old project',text:'Old work',refs:[{entry_id:'s',version:'v'}]}],interests:[{text:'Voice'}]},sources:[{id:'s',version:'v',label:'project/readme.md'}]}})
  const flatten=node=>[node,...node.children.flatMap(flatten)]
- assert.equal(flatten(h.panel).some(n=>n.textContent==='Old suggestion'||n.textContent==='Old project'),false)
- assert.equal(flatten(h.panel).some(n=>n.className==='profile-work-item'),false)
- assert.ok(flatten(h.panel).some(n=>n.textContent==='你已清空个人介绍，可以随时重新写一段。'))
- await h.buttons.find(b=>b.textContent==='自己写一段').action()
- assert.equal(h.local.profile.about,'')
+ assert.ok(flatten(h.panel).some(n=>n.textContent==='Old suggestion'))
+ assert.ok(flatten(h.panel).some(n=>n.className==='profile-work-item'))
  assert.equal(h.buttons.find(b=>b.textContent==='开启资讯').disabled,true)
 })
 test('generated work is readable and its sources stay hidden until asked for',t=>{

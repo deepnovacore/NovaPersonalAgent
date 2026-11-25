@@ -125,12 +125,17 @@ export function timelineCompositionBatches(topics:readonly TimelineTopic[]):Time
 }
 
 /** Reconcile the small topic index globally before any independent prose batches are written. */
-export async function reconcileTimelineTopics(gateway:ModelGateway,model:string,topics:readonly TimelineTopic[],context:TimelineContext,signal:AbortSignal,stage?:TimelineStagePort):Promise<TimelineTopic[]>{
+/**
+ * Groups topics that are the same matter across screening batches. A non-compliant reply is asked for once more; when that also
+ * fails, or the index is beyond the budget, every topic stays independent (`onDegraded` is told) instead of failing the briefing.
+ */
+export async function reconcileTimelineTopics(gateway:ModelGateway,model:string,topics:readonly TimelineTopic[],context:TimelineContext,signal:AbortSignal,stage?:TimelineStagePort,onDegraded?:()=>void):Promise<TimelineTopic[]>{
  if(topics.length<2)return [...topics]
+ const independent=()=>{onDegraded?.();return [...topics]}
  const groupIds=new Map<string,number>()
  const index=topics.map((topic,i)=>{const times=topic.inputs.map(input=>input.observed_at).sort();return {id:'t'+i,title:topic.title.slice(0,400),groups:[...new Set(topic.inputs.map(input=>{const key=input.group??input.kind;if(!groupIds.has(key))groupIds.set(key,groupIds.size);return groupIds.get(key)}))],from:times[0],to:times.at(-1),excerpts:[topic.inputs[0],topic.inputs.at(-1)].filter(input=>input!==undefined).map(input=>input.text.slice(0,240))}})
- // shortcut: large topic indexes fail closed until incremental global reconciliation is available.
- if(index.length>512||JSON.stringify(index).length>80000)throw Error('timeline_index_budget_exceeded')
+ // A topic index beyond the budget is not sent at all: each topic is composed on its own.
+ if(index.length>512||JSON.stringify(index).length>80000)return independent()
  const schema=z.object({groups:z.array(z.object({members:z.array(z.string()).min(1).max(512)}).strict()).max(512)}).strict()
  const jsonSchema=z.toJSONSchema(schema) as unknown as Readonly<Record<string,JsonValue>>
  const request:CompleteRequest={usage:{feature:'timeline',operation:'reconcile'},model,signal,reasoning:'disabled',maxTokens:6000,
@@ -147,14 +152,20 @@ export async function reconcileTimelineTopics(gateway:ModelGateway,model:string,
   return merged
  }
  const key=stage?timelineStageKey('reconcile',request):undefined
+ let response_text=''
  if(stage&&key){
   const entry=stage.get(key),text=entry?.kind==='reconcile'?(entry.payload as {text?:unknown}|null|undefined)?.text:undefined
   if(typeof text==='string'){try{const merged=mergeGroups(text);stage.hit();return merged}catch{/* a stale or schema-changed reply is recomputed below */}}
   stage.delete(key);stage.miss()
  }
- const response=await gateway.complete(request)
- signal.throwIfAborted()
- const merged=mergeGroups(response.text)
- if(key)stage!.put(key,'reconcile',{text:response.text})
- return merged
+ for(let attempt=0;attempt<2;attempt++){
+  const response=await gateway.complete(attempt?{...request,usage:{feature:'timeline',operation:'reconcile.retry'},prompt:JSON.stringify({original:request.prompt,previous:response_text.slice(0,24000),repair:'上一份输出不符合要求：每个主题 id 必须且只能出现一次，不得新增或遗漏 id。只返回符合 output_schema 的 JSON。'})}:request)
+  signal.throwIfAborted()
+  try{
+   const merged=mergeGroups(response.text)
+   if(key)stage!.put(key,'reconcile',{text:response.text})
+   return merged
+  }catch(error){if(!(error instanceof SyntaxError)&&!(error instanceof z.ZodError)&&!(error instanceof Error&&error.message.endsWith('timeline_reconciliation')))throw error;response_text=response.text}
+ }
+ return independent()
 }

@@ -309,6 +309,7 @@ export class TaskService {
     }
     catch { /* notification failure cannot change executor outcome */ }
   }
+  allEvents(taskId: string): TaskEvent[] { return structuredClone(this.#state.events.filter(event => event.task_id === taskId)) as TaskEvent[] }
   events(taskId: string, after: number): {
     items: TaskEvent[]
     next: number

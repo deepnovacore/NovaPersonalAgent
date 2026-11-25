@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../../locale.mjs';
 
 const SECRETS: Record<string, string> = {
@@ -16,8 +16,17 @@ const LANES = [
     { id: 'watch', label: '视觉监控', capability: 'vision', providers: ['qwen', 'deepseek', 'stepfun', 'ark', 'openai-compatible'], follow: false },
     { id: 'embedding', label: '知识与记忆嵌入', capability: 'embedding', providers: ['dashscope'], follow: false },
 ];
-export function ModelRoutesPanel({ view, stage, api, onSaved, hidden }: any) {
+/**
+ * A lane needs a new choice when its effective provider has no key (the
+ * 「（当前不可用）」 state). An empty lane keeps its meaning: follow the
+ * conversation model, or the runtime default.
+ */
+export function needsProviderChoice(provider: string, available: string[]) {
+    return Boolean(provider) && available.length > 0 && !available.includes(provider);
+}
+export function ModelRoutesPanel({ view, stage, api, onSaved, hidden, active = !hidden, pendingSecrets, clearedSecrets, drafts }: any) {
     const [custom, setCustom] = useState<Record<string, boolean>>({});
+    const [autoPicked, setAutoPicked] = useState<Record<string, string>>({}), autoTried = useRef(new Set<string>());
     const [draft, setDraft] = useState<any>(null), [busy, setBusy] = useState(false), [note, setNote] = useState('');
     const host = view.hostModelRoutes, readonly = Boolean(host?.locked), space = Boolean(host);
     const routes = {...view.modelRoutes, ...draft?.routes};
@@ -30,7 +39,7 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, hidden }: any) {
         try {
             const result = await api.set({settingsPatch: {modelRoutes: draft.routes, hostModelRoutesVersion: draft.version}});
             onSaved?.(result);
-            if (result?.saved === true) { setDraft(null); setNote(t('已保存，待重启')); }
+            if (result?.saved === true) { setDraft(null); setAutoPicked({}); setNote(t('已保存，待重启')); }
             else setNote(result?.problems?.[0] ?? t('模型选择未保存，请检查配置后重试。'));
         } catch { setNote(t('模型选择未保存，请检查配置后重试。')); }
         finally { setBusy(false); }
@@ -38,24 +47,54 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, hidden }: any) {
     async function reloadHost() {
         if (busy) return;
         setBusy(true);
-        try { const result = await api.get(); onSaved?.(result); setDraft(null); setCustom({}); setNote(''); }
+        try { const result = await api.get(); onSaved?.(result); setDraft(null); setCustom({}); setAutoPicked({}); setNote(''); }
         catch { setNote(t('模型选择暂时无法读取，请稍后重试。')); }
         finally { setBusy(false); }
     }
     const catalog = view.modelCatalog, secrets = view.secretsPresent ?? {};
-    if (!catalog?.providers?.length) return <div id="model-routes" hidden={hidden}><p className="hint">{t('模型目录暂时不可用，请重启后台后重试。')}</p></div>;
-    return <div id="model-routes" hidden={hidden}>{space && <p className="hint">{t(host.source === 'environment' ? '模型选择由启动配置管理，当前只读。' : host.source === 'unavailable' ? '模型选择暂时无法读取，请稍后重试。' : '电脑与手机共用这些模型选择；在此单独保存，重启后台后生效。')}</p>}{LANES.map(lane => {
+    // A key typed under API 密钥 counts and a key being cleared does not: both are saved together
+    // with the routes. A Space saves its routes on its own, so only stored keys count there.
+    const hasKey = (keyName: string) => {
+        const id = SECRETS[keyName];
+        if (!space && clearedSecrets?.has?.(id)) return false;
+        return Boolean(secrets[id] || (!space && pendingSecrets?.has?.(id)));
+    };
+    const lanes = LANES.map(lane => {
         const route = routes?.[lane.id];
         const provider = route?.provider ?? (!space && lane.id === 'conversationText' ? view.cascadedLlmProvider : '') ?? '';
         const model = route?.model ?? (!space && lane.id === 'conversationText' ? view.cascadedLlmModels?.[provider] : '') ?? '';
-        const providers = catalog.providers.filter((p: any) => lane.providers.includes(p.id) && p.capabilities.includes(lane.capability) && (p.id === 'self-hosted' || secrets[SECRETS[p.keyName]]));
-        const choices = (id: string) => catalog.models.filter((m: any) => m.provider === id && m.capabilities.includes(lane.capability));
+        const providers = (catalog?.providers ?? []).filter((p: any) => lane.providers.includes(p.id) && p.capabilities.includes(lane.capability) && (p.id === 'self-hosted' || hasKey(p.keyName)));
+        const choices = (id: string) => (catalog?.models ?? []).filter((m: any) => m.provider === id && m.capabilities.includes(lane.capability));
+        return { lane, provider, model, providers, choices };
+    });
+    const stageRoute = (laneId: string, provider: string, model: string) => {
+        const route = provider ? {provider, model} : null;
+        if (space) setDraft((previous: any) => ({version: previous?.version ?? host.version, routes: {...previous?.routes, [laneId]: route}}));
+        else stage({modelRoutes: {[laneId]: route}, ...(laneId === 'conversationText' && provider ? {cascadedLlmProvider: provider, cascadedLlmModels: {[provider]: model}} : {})});
+    };
+    // Once per lane and key set: replace an unusable choice with the first provider that has a key.
+    const signature = lanes.map(({ lane, provider, providers }) => `${lane.id}:${provider}:${providers.map((p: any) => p.id).join(',')}`).join('|');
+    useEffect(() => {
+        // Only while the user is looking at this page, so an unrelated save never carries an unseen switch.
+        if (readonly || busy || hidden || !active) return;
+        const picked: Record<string, string> = {};
+        for (const { lane, provider, providers, choices } of lanes) {
+            const ids = providers.map((p: any) => p.id), key = `${lane.id}:${provider}:${ids.join(',')}`;
+            const next = providers.find((p: any) => hasKey(p.keyName));
+            if (!next || !needsProviderChoice(provider, ids) || autoTried.current.has(key)) continue;
+            autoTried.current.add(key);
+            stageRoute(lane.id, next.id, choices(next.id)[0]?.id ?? '');
+            picked[lane.id] = next.label;
+        }
+        if (Object.keys(picked).length) setAutoPicked(previous => ({ ...previous, ...picked }));
+    }, [signature, readonly, busy, hidden, active]);
+    // A note lasts as long as its staged route: until that route is saved or discarded, whatever else is
+    // still pending. A Space stages routes in its own draft and clears its notes with it.
+    const noted = (laneId: string) => autoPicked[laneId] && (space || drafts?.modelRoutes?.[laneId]);
+    if (!catalog?.providers?.length) return <div id="model-routes" hidden={hidden}><p className="hint">{t('模型目录暂时不可用，请重启后台后重试。')}</p></div>;
+    return <div id="model-routes" hidden={hidden}>{space && <p className="hint">{t(host.source === 'environment' ? '模型选择由启动配置管理，当前只读。' : host.source === 'unavailable' ? '模型选择暂时无法读取，请稍后重试。' : '电脑与手机共用这些模型选择；在此单独保存，重启后台后生效。')}</p>}{lanes.map(({ lane, provider, model, providers, choices }) => {
         const models = choices(provider), isCustom = custom[lane.id] === true || !models.some((m: any) => m.id === model);
-        const save = (provider: string, model: string) => {
-            const route = provider ? {provider, model} : null;
-            if (space) setDraft((previous: any) => ({version: previous?.version ?? host.version, routes: {...previous?.routes, [lane.id]: route}}));
-            else stage({modelRoutes: {[lane.id]: route}, ...(lane.id === 'conversationText' && provider ? {cascadedLlmProvider: provider, cascadedLlmModels: {[provider]: model}} : {})});
-        };
+        const save = (provider: string, model: string) => { setAutoPicked(previous => { if (!(lane.id in previous)) return previous; const next = { ...previous }; delete next[lane.id]; return next; }); stageRoute(lane.id, provider, model); };
         return <div key={lane.id} className="model-route-row" data-lane={lane.id}><div className="model-route-copy"><strong>{t(lane.label)}</strong><small>{t(lane.follow ? '默认跟随对话模型' : '用于该能力的全部调用')}</small></div><div className="model-route-controls">
             <select data-lane-provider={lane.id} aria-label={t('{0}服务商', t(lane.label))} value={provider} disabled={readonly || busy} onChange={e => { const next = e.target.value; setCustom(c => ({ ...c, [lane.id]: false })); save(next, choices(next)[0]?.id ?? ''); }}>
                 <option value="">{t(lane.follow ? '跟随对话模型' : '使用默认模型')}</option>
@@ -66,6 +105,7 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, hidden }: any) {
                 {models.map((m: any) => <option key={m.id} value={m.id}>{m.label}</option>)}<option value="__custom__">{t('自定义模型 ID…')}</option>
             </select>
             <input type="text" maxLength={256} data-lane-custom-model={lane.id} aria-label={t('{0}自定义模型 ID', t(lane.label))} placeholder={t('输入模型 ID')} hidden={!provider || !isCustom} disabled={readonly || busy || !provider || !isCustom} required value={model} onChange={e => { const value = e.target.value; e.target.setCustomValidity(value.trim() && !/[\u0000-\u001f\u007f]/u.test(value) ? '' : t('输入模型 ID')); save(provider, value.trim()); }}/>
+            {noted(lane.id) && <small className="model-route-autopick" role="status">{t('已按已配置的密钥选择 {0}，保存后生效', autoPicked[lane.id])}</small>}
         </div></div>;
     })}{space && <><button type="button" disabled={readonly || busy || !draft} onClick={saveHost}>{t('保存模型选择')}</button><button type="button" disabled={busy} onClick={reloadHost}>{t('重新读取模型选择')}</button><p role="status">{note || (host.version !== host.applied_version ? t('已保存，待重启') : '')}</p></>}<p className="hint">{t('编程执行器与 ChatGPT 账号分别在「编程」「API 密钥」中配置。')}</p></div>;
 }

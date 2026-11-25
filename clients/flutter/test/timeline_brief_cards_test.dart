@@ -174,7 +174,8 @@ void main() {
           find.text(
             language == 'zh' ? '最近记录 10月27日' : 'Last recorded 2026-10-27',
           ),
-          findsOneWidget,
+          findsNothing,
+          reason: 'at most two time labels: the deadline and its countdown',
         );
         final now = DateTime.now();
         final days = DateTime.utc(

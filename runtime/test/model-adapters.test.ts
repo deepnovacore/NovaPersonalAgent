@@ -1,7 +1,6 @@
 import {GatewayProactivity} from '../src/model/proactivity.js'
-import {GatewayPersonalWriter} from '../src/model/personal-writer.js'
+import {GatewayPersonalWriter,TIMELINE_BATCH_CALLS_MAX,TIMELINE_REFRESH_CALL_BUDGET} from '../src/model/personal-writer.js'
 import {GatewayTaskVerifier} from '../src/model/task-verifier.js'
-import {ProfileWarmup} from '../src/personal-agent/profile-warmup.js'
 import {NewsService} from '../src/news/service.js'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -507,243 +506,55 @@ test('compressor fits whole selected records and preserves trust, time, refs and
   assert.equal(summary.slice(summary.indexOf('\n')+1),compressorPrompt(items.slice(1)))
 })
 
-interface ProfileProse {about:{paragraphs:{text:string;refs:string[]}[]}|null;work:{title:string;text:string;refs:string[]}[];interests:{text:string;refs:string[]}[]}
-const profileProse=(text:string,refs:string[]):ProfileProse=>({about:{paragraphs:[{text,refs}]},work:[],interests:[]})
-function profileFixtureGateway(compose:(request:CompleteRequest)=>unknown,edit?:(request:CompleteRequest)=>ProfileProse):ModelGateway{
- return {complete:(request:CompleteRequest)=>Promise.resolve({text:JSON.stringify(request.system.includes('独立审查整份画像草稿')?{review_notes:[]}:request.system.includes('统一修订整份画像')?{profile:edit?edit(request):(JSON.parse(request.prompt) as {profile:ProfileProse}).profile,review_notes:['private editorial note']}:compose(request))})} as unknown as ModelGateway
-}
+/** The profile is written by one compaction call; these cover its transport, screening and reference restoration. */
+const compactReply=(text:string,refs:string[])=>({about:{text,refs},work:[],interests:[],keywords:[]})
+const compactGateway=(reply:(request:CompleteRequest)=>unknown,requests:CompleteRequest[]=[]):ModelGateway=>({complete:(request:CompleteRequest)=>{requests.push(request);return Promise.resolve({text:JSON.stringify(reply(request))})}}) as unknown as ModelGateway
 
-test('Profile restores exact original references and keeps review notes out of natural prose',async()=>{
- const original={id:'source:'+('a'.repeat(64)),version:'b'.repeat(64),content:'我在设计语音助手',origin:'stated' as const};let prompt=''
- const gateway=profileFixtureGateway(request=>{prompt=request.prompt;return profileProse('你在设计语音助手。',['e0'])})
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([original],new AbortController().signal)
- assert.deepEqual(result.about?.refs,[{entry_id:original.id,version:original.version}]);assert.equal(result.about?.text,'你在设计语音助手。');assert(!prompt.includes(original.id));assert(!prompt.includes(original.version))
+test('Profile compaction restores exact original references and never sends internal ids',async()=>{
+ const original={id:'source:'+('a'.repeat(64)),version:'b'.repeat(64),content:'我在设计语音助手',origin:'stated' as const};const requests:CompleteRequest[]=[]
+ const result=await new GatewayPersonalWriter({gateway:compactGateway(()=>compactReply('你在设计语音助手。',['e0']),requests),model:'m'}).generateProfile([original],new AbortController().signal)
+ assert.equal(requests.length,1,'one compaction call');assert.equal(requests[0]!.usage?.operation,'compact')
+ assert.deepEqual(result.about?.refs,[{entry_id:original.id,version:original.version}]);assert.equal(result.about?.text,'你在设计语音助手。')
+ assert(!requests[0]!.prompt.includes(original.id));assert(!requests[0]!.prompt.includes(original.version))
 })
 
-test('a profile review that comes back empty under reasoning is retried without reasoning and starts with room for an answer',async()=>{
- // Providers without a thinking budget (DeepSeek) count reasoning against max_tokens, so an exhausted allowance
- // returns an empty answer. Repeating the same request fails the same way, so the retry must change the cause.
- const reviews:CompleteRequest[]=[];const inner=profileFixtureGateway(()=>profileProse('你在设计语音助手。',['e0']))
- const gateway={complete:(request:CompleteRequest)=>{
-  if(!request.system.includes('独立审查整份画像草稿'))return inner.complete(request)
-  reviews.push(request)
-  return Promise.resolve({text:reviews.length===1&&request.reasoning==='enabled'?'':JSON.stringify({review_notes:[]})})
- }} as unknown as ModelGateway
- const original={id:'source:'+('a'.repeat(64)),version:'b'.repeat(64),content:'我在设计语音助手',origin:'stated' as const}
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([original],new AbortController().signal)
- assert.equal(result.about?.text,'你在设计语音助手。')
- assert.equal(reviews.length,2);assert.equal(reviews[0]!.reasoning,'enabled');assert.equal(reviews[1]!.reasoning,'disabled')
- assert.ok((reviews[0]!.maxTokens??0)>=8192,'the first review leaves room for an answer after its reasoning')
-})
-
-test('a profile reply cut off anywhere is retried without reasoning, not treated as a malformed answer',async()=>{
- // JSON.parse wording depends on V8 and on where the token cap stopped the text, so the cut is detected from the
- // answer's shape rather than a message prefix: mid-string, after a comma, and mid-array are all the same cause.
- for(const cut of ['{"review_notes":["尚未完成','{"review_notes":["已核对标题",','{"review_notes":[']){
-  const reviews:CompleteRequest[]=[];const inner=profileFixtureGateway(()=>profileProse('你在设计语音助手。',['e0']))
-  const gateway={complete:(request:CompleteRequest)=>{
-   if(!request.system.includes('独立审查整份画像草稿'))return inner.complete(request)
-   reviews.push(request)
-   return Promise.resolve({text:reviews.length===1&&request.reasoning==='enabled'?cut:JSON.stringify({review_notes:[]})})
-  }} as unknown as ModelGateway
-  const original={id:'source:'+('a'.repeat(64)),version:'b'.repeat(64),content:'我在设计语音助手',origin:'stated' as const}
+test('a compaction reply cut off or stopped at the token cap is retried once, and a second failure is not accepted',async()=>{
+ const original={id:'plan',version:1,content:'我在设计语音助手',origin:'stated' as const}
+ for(const first of [{text:'{"about":{"text":"尚未完成'},{text:'{"about":null,"work":['},{text:JSON.stringify({about:'被截断',work:[]}),finish_reason:'length'}]){
+  const requests:CompleteRequest[]=[]
+  const gateway={complete:(request:CompleteRequest)=>{requests.push(request);return Promise.resolve(requests.length===1?first:{text:JSON.stringify(compactReply('你在设计语音助手。',['e0']))})}} as unknown as ModelGateway
   const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([original],new AbortController().signal)
-  assert.equal(result.about?.text,'你在设计语音助手。',cut)
-  assert.equal(reviews.length,2,cut);assert.equal(reviews[1]!.reasoning,'disabled',cut)
+  assert.equal(result.about?.text,'你在设计语音助手。',first.text);assert.equal(requests.length,2);assert.equal(requests[1]!.usage?.operation,'compact.retry')
  }
+ const broken={complete:()=>Promise.resolve({text:'{"about":'})} as unknown as ModelGateway
+ await assert.rejects(new GatewayPersonalWriter({gateway:broken,model:'m'}).generateProfile([original],new AbortController().signal))
 })
 
-test('a profile reply stopped at the token cap is retried without reasoning even when the surviving text still parses',async()=>{
- // A length stop is authoritative even when the fragment happens to be valid JSON of the wrong shape.
- const reviews:CompleteRequest[]=[];const inner=profileFixtureGateway(()=>profileProse('你在设计语音助手。',['e0']))
- const gateway={complete:(request:CompleteRequest)=>{
-  if(!request.system.includes('独立审查整份画像草稿'))return inner.complete(request)
-  reviews.push(request)
-  return Promise.resolve(reviews.length===1
-   ?{text:JSON.stringify({review_notes:'被截断的一半'}),finish_reason:'length'}
-   :{text:JSON.stringify({review_notes:[]}),finish_reason:'stop'})
- }} as unknown as ModelGateway
- const original={id:'source:'+('a'.repeat(64)),version:'b'.repeat(64),content:'我在设计语音助手',origin:'stated' as const}
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([original],new AbortController().signal)
- assert.equal(result.about?.text,'你在设计语音助手。')
- assert.equal(reviews.length,2);assert.equal(reviews[1]!.reasoning,'disabled')
+test('Profile compaction carries time, author and relation while screening explicit credentials',async()=>{
+ const requests:CompleteRequest[]=[]
+ await new GatewayPersonalWriter({gateway:compactGateway(()=>compactReply('你考虑请同事协助部署。',['e0']),requests),model:'m'}).generateProfile([{id:'msg',version:1,origin:'inferred',content:'@Alex请协助部署。 password=test-only-secret',observed_at:'2026-10-10T00:00:00Z',source:{kind:'im',project:'IM',document:'消息',sender_id:'self',sender_name:'Self',relation:'self',thread_id:'thread',message_id:'message',parent_id:'outside',mention_ids:['alex']}}],new AbortController().signal)
+ assert.equal(requests.length,1);assert(!requests[0]!.prompt.includes('test-only-secret'));assert(requests[0]!.prompt.includes('2026-10-10T00:00:00Z'))
+ const input=JSON.parse(requests[0]!.prompt) as {entries:{sender:string;relation:string}[]};assert.equal(input.entries[0]!.sender,'self');assert.equal(input.entries[0]!.relation,'self')
 })
 
-test('Profile carries time, author, recipients and reply links while screening explicit credentials',async()=>{
- const requests:CompleteRequest[]=[];const gateway=profileFixtureGateway(request=>{requests.push(request);return profileProse('你考虑请同事协助部署。',['e0'])},request=>{requests.push(request);return (JSON.parse(request.prompt) as {profile:ProfileProse}).profile})
- await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([{id:'msg',version:1,origin:'inferred',content:'@Alex请协助部署。 password=test-only-secret',observed_at:'2026-10-10T00:00:00Z',source:{kind:'im',project:'IM',document:'消息',sender_id:'self',sender_name:'Self',relation:'self',thread_id:'thread',message_id:'message',parent_id:'outside',mention_ids:['alex']}}],new AbortController().signal)
- assert.equal(requests.length,2);for(const request of requests){assert(!request.prompt.includes('test-only-secret'));assert(request.prompt.includes('2026-10-10T00:00:00Z'));assert(request.prompt.includes('outside_authorized_sample'));assert.equal(request.reasoning,'enabled')}
- const input=JSON.parse(requests[0]!.prompt) as {entries:{sender:string;relation:string;targets:string[]}[]};assert.equal(input.entries[0]!.sender,'self');assert.equal(input.entries[0]!.relation,'self');assert.equal(input.entries[0]!.targets.length,1)
-})
-
-test('a summary reply that overruns its limit or cites another batch is trimmed instead of failing the profile',async()=>{
- const entries=Array.from({length:30},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:'我设计语音助手 '+i})),composed:string[][]=[]
- const gateway=profileFixtureGateway(request=>{
-  const input=JSON.parse(request.prompt) as {messages?:{id:string}[];entries?:{id:string}[]}
-  if(input.messages)return {facts:[...Array.from({length:30},(_,i)=>({text:'index '+i,refs:[input.messages![i%input.messages!.length]!.id]})),{text:'cites a message outside the batch',refs:['e99999']},{text:'x'.repeat(400),refs:input.messages.slice(0,12).map(message=>message.id)},{text:'no support',refs:[]},{text:'',refs:[input.messages[0]!.id]}]}
-  composed.push((input.entries??[]).map(entry=>entry.id));return profileProse('你在设计语音助手。',['e0'])
- })
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile(entries,new AbortController().signal)
- assert.ok(result.about);assert.ok(composed[0]!.length>0&&composed[0]!.length<=24,'only the first 24 valid facts support evidence')
-})
-
-test('rule-based selection gives every kind of observation a share across the whole history',async()=>{
- const entries=Array.from({length:900},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:'我设计语音助手 '+i+' '+'内容'.repeat(600)}));const kinds:string[]=[]
- const gateway=profileFixtureGateway(request=>{
-  const input=JSON.parse(request.prompt) as {messages?:{id:string}[];entries?:{id:string;text:string}[]}
-  if(input.messages)return {facts:input.messages.map((message,i)=>({text:['【人】','【风】','【事】'][i%3]+'索引',refs:[message.id]}))}
-  const picked=input.entries!;assert.ok(picked.length<=120);kinds.push(...picked.map(entry=>entry.text));return profileProse('你在设计语音助手。',['e0'])
- })
- await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile(entries,new AbortController().signal)
- const numbers=kinds.map(text=>Number(/语音助手 (\d+)/u.exec(text)![1]))
- assert.ok(kinds.length>60&&kinds.length<=120);assert.ok(Math.min(...numbers)<150&&Math.max(...numbers)>750,'the sample spans the whole history')
-})
-
-test('a composition that overruns its reference and item counts keeps only items it can cite in full',async()=>{
- const entries=Array.from({length:14},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:'我设计语音助手 '+i})),all=entries.map((_,i)=>'e'+i),few=['e0','e1','e2']
- const overrun={about:{paragraphs:[...Array.from({length:8},(_,i)=>({text:'你在设计语音助手 '+i+'。',refs:few})),{text:'没有引用的段落。',refs:[]}]},work:[...Array.from({length:9},(_,i)=>({title:'主题'+i,text:'你在做主题 '+i+'。',refs:i%2?all:few})),{title:'没有引用',text:'不能保留。',refs:[]}],interests:Array.from({length:14},(_,i)=>({text:'兴趣'+i,refs:i%2?all:few}))}
- const gateway=profileFixtureGateway(()=>overrun,()=>overrun)
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile(entries,new AbortController().signal)
- assert.ok(result.about);assert.equal(result.about.text.split('\n\n').length,6)
- const work=result.work??[];assert.equal(work.length,5,'items citing more than 8 messages are dropped whole, never trimmed');assert.ok(work.every(item=>item.refs.length===3))
- assert.equal(result.interests.length,7);assert.ok(result.interests.every(item=>item.refs.length===3))
-})
-
-test('internal message keys and sender aliases never reach the profile prose',async()=>{
+test('internal message keys and sender aliases never reach the compacted profile prose',async()=>{
  // Synthetic collaborators and RFC 5737 documentation addresses only.
  const entries=Array.from({length:3},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:'我设计语音助手 '+i}))
- const leaky=(text:string)=>({about:{paragraphs:[{text,refs:['e0']}]},work:[{title:'部署 e5',text:'你和示例甲（p00000001）协作（e14、e40、e91）。',refs:['e1']}],interests:[{text:'示例设计参考图（e50, e51），区间（e12–e15）、（e3–e5，e9）、本地服务（如192.0.2.10:8080、198.51.100.20）',refs:['e2']}]})
- const gateway=profileFixtureGateway(()=>leaky('你与示例乙（p00000002）和示例丙 p00000001 协作，界面渲染限制（e110）要先验证，参考 Qwen3 与 e2e 测试和 Pi5。'))
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile(entries,new AbortController().signal)
- const all=[result.about!.text,...(result.work??[]).flatMap(item=>[item.title,item.text]),...result.interests.map(item=>item.text)].join('\n')
+ const reply={about:{text:'你与示例乙（p00000002）和示例丙 p00000001 协作，界面渲染限制（e110）要先验证，参考 Qwen3 与 e2e 测试和 Pi5。',refs:['e0']},work:[{title:'部署 e5',text:'你和示例甲（p00000001）协作（e14、e40、e91）。',refs:['e1']}],interests:[{label:'示例设计',detail:'参考图（e50, e51），本地服务（如192.0.2.10:8080）',refs:['e2']}],keywords:[]}
+ const result=await new GatewayPersonalWriter({gateway:compactGateway(()=>reply),model:'m'}).generateProfile(entries,new AbortController().signal)
+ const all=[result.about!.text,...(result.work??[]).flatMap(item=>[item.title,item.text]),...result.interests.flatMap(item=>[item.label??'',item.detail??''])].join('\n')
  assert.doesNotMatch(all,/\be\d+\b|\bp[0-9a-f]{8}\b|（[\s,，、–—-]*）|\(\s*\)|\d+\.\d+\.\d+\.\d+/u)
  assert.match(all,/示例乙/u);assert.match(all,/示例丙/u);assert.match(all,/Qwen3/u);assert.match(all,/e2e/u);assert.match(all,/Pi5/u)
 })
 
-test('a profile item is never kept with fewer citations than its prose needs, so withdrawing any source retires it',async()=>{
- const dir=await mkdtemp(join(await realpath(tmpdir()),'profile-withdraw-'))
- const entries=Array.from({length:9},(_,i)=>({id:'source-'+i,version:1,origin:'inferred' as const,content:i===8?'项目九只有这份资料支持':'我在做项目'+i,source:{project:'synthetic',document:'doc-'+i}}))
- const draft={about:null,work:[{title:'项目组合',text:'你在做项目零到项目八，也在做项目九。',refs:entries.map((_,i)=>'e'+i)}],interests:[]}
- const gateway=profileFixtureGateway(()=>draft,()=>draft)
- const writer=new GatewayPersonalWriter({gateway,model:'m'}),service=new ProfileWarmup(join(dir,'draft.json'),(input,signal)=>writer.generateProfile(input,signal),()=>{/* observer fixture */})
- try{
-  await service.open();service.update(entries);await service.refresh()
-  const kept=service.snapshot().draft?.work??[]
-  assert.equal(kept.length,0,'a nine-citation item exceeds the eight-citation limit and must not survive with eight citations')
- }finally{await service.close();await rm(dir,{recursive:true,force:true})}
-})
-
-test('a profile interest at the generation limit is accepted by the news module',async()=>{
- const entries=[{id:'one',version:1,origin:'stated' as const,content:'我关注AI系统设计'}]
- const within='关'.repeat(100)
- const reply={about:null,work:[],interests:[{text:within,refs:['e0']}]}
- const result=await new GatewayPersonalWriter({gateway:profileFixtureGateway(()=>reply,()=>({about:null,work:[],interests:[{text:within,refs:['e0']}]})),model:'m'}).generateProfile(entries,new AbortController().signal)
- assert.equal(result.interests.length,1);assert.ok(result.interests.every(item=>item.text.length<=100),'the profile stays inside the news module limit')
+test('a compacted interest label always seeds the news module, even when its detail is long',async()=>{
+ const reply={about:null,work:[],interests:[{label:'AI系统设计',detail:'关'.repeat(118),refs:['e0']}],keywords:[]}
+ const result=await new GatewayPersonalWriter({gateway:compactGateway(()=>reply),model:'m'}).generateProfile([{id:'one',version:1,origin:'stated',content:'我关注AI系统设计'}],new AbortController().signal)
+ assert.equal(result.interests.length,1);assert.equal(result.interests[0]!.label,'AI系统设计')
  const dir=await mkdtemp(join(await realpath(tmpdir()),'profile-news-')),news=new NewsService({path:join(dir,'news.json'),changed:()=>{/* observer fixture */},firstRefreshMs:null})
- try{await news.open?.();assert.equal(await news.seedInterests(result.interests.map(item=>item.text)),true,'every generated interest can seed the news module')}finally{await news.close?.();await rm(dir,{recursive:true,force:true})}
+ try{await news.open?.();assert.equal(await news.seedInterests(result.interests.map(item=>item.label!)),true,'the news module is seeded from labels')}finally{await news.close?.();await rm(dir,{recursive:true,force:true})}
 })
 
-test('selection spends its budget across the whole history even when each observation cites several messages',async()=>{
- const entries=Array.from({length:900},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:'我设计语音助手 '+i+' '+'内容'.repeat(5)}));const seen:number[]=[]
- const gateway=profileFixtureGateway(request=>{
-  const input=JSON.parse(request.prompt) as {messages?:{id:string;text:string}[];entries?:{id:string;text:string}[]}
-  if(input.messages){const m=input.messages;return {facts:Array.from({length:Math.floor(m.length/3)},(_,i)=>({text:['【人】','【风】','【事】'][i%3]+'索引',refs:[m[i*3]!.id,m[i*3+1]!.id,m[i*3+2]!.id]}))}}
-  seen.push(...input.entries!.map(entry=>Number(/语音助手 (\d+)/u.exec(entry.text)![1])));return profileProse('你在设计语音助手。',['e0'])
- })
- await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile(entries,new AbortController().signal)
- assert.ok(seen.length>=60&&seen.length<=120);const sorted=[...seen].sort((a,b)=>a-b)
- assert.ok(sorted[0]!<150&&sorted[sorted.length-1]!>750,'the sample reaches both ends of the history')
- const thirds=[0,1,2].map(third=>seen.filter(n=>n>=third*300&&n<(third+1)*300).length);assert.ok(thirds.every(count=>count>=seen.length*0.2),'no third of the history is starved: '+thirds.join('/'))
-})
-
-test('a durable summary store lets a repeated profile run skip batches that already succeeded',async()=>{
- const stored=new Map<string,{text:string;refs:string[]}[]>();let summaries=0
- const store={get:(key:string)=>Promise.resolve(stored.get(key)),set:(key:string,value:{text:string;refs:string[]}[])=>{stored.set(key,value);return Promise.resolve()}}
- const gateway=profileFixtureGateway(request=>{const input=JSON.parse(request.prompt) as {messages?:{id:string}[]};if(input.messages){summaries++;return {facts:[{text:'index only',refs:[input.messages[0]!.id]}]}}return profileProse('你在设计语音助手。',['e0'])})
- const entries=Array.from({length:30},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:'我设计语音助手 '+i}))
- await new GatewayPersonalWriter({gateway,model:'m',profileSummaryStore:store}).generateProfile(entries,new AbortController().signal)
- const first=summaries;assert.ok(first>=1);assert.equal(stored.size,first)
- await new GatewayPersonalWriter({gateway,model:'m',profileSummaryStore:store}).generateProfile(entries,new AbortController().signal)
- assert.equal(summaries,first)
-})
-
-test('large Profile inputs cache unchanged selection summaries without treating their text as facts',async()=>{
- let summaries=0,finals=0
- const gateway=profileFixtureGateway(request=>{const input=JSON.parse(request.prompt) as {messages?:{id:string}[]};if(input.messages){summaries++;return {facts:[{text:'UNSUPPORTED_SUMMARY_INTERPRETATION',refs:[input.messages[0]!.id]}]}}finals++;assert(!request.prompt.includes('UNSUPPORTED_SUMMARY_INTERPRETATION'));return profileProse('你在设计语音助手。',['e0'])},request=>{finals++;assert(!request.prompt.includes('UNSUPPORTED_SUMMARY_INTERPRETATION'));return (JSON.parse(request.prompt) as {profile:ProfileProse}).profile})
- const entries=Array.from({length:30},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:'我设计语音助手 '+i})),writer=new GatewayPersonalWriter({gateway,model:'m'})
- await writer.generateProfile(entries,new AbortController().signal);await writer.generateProfile(entries,new AbortController().signal);assert.equal(summaries,1);assert.equal(finals,4)
- entries[0]!.version=2;await writer.generateProfile(entries,new AbortController().signal);assert.equal(summaries,2)
-})
-
-test('whole Profile editing sees both sections and all cited originals to keep plan states consistent',async()=>{
- let edits=0
- const draft:ProfileProse={about:{paragraphs:[{text:'你已部署云服务器。',refs:['e0']}]},work:[{title:'云资源',text:'你计划采购云服务器。',refs:['e1']}],interests:[]}
- const gateway=profileFixtureGateway(()=>draft,request=>{edits++;const input=JSON.parse(request.prompt) as {profile:ProfileProse;entries:{id:string}[]};assert.equal(input.profile.work.length,1);assert.deepEqual(input.entries.map(x=>x.id),['e0','e1']);return {about:{paragraphs:[{text:'你在准备团队的云资源，已开通账号，接下来计划采购服务器。',refs:['e0','e1']}]},work:[{title:'云资源',text:'你已开通账号，并计划采购服务器。',refs:['e0','e1']}],interests:[]}})
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([{id:'account',version:1,origin:'stated',content:'我已开通账号'},{id:'plan',version:2,origin:'stated',content:'我计划下月采购服务器'}],new AbortController().signal)
- assert.equal(edits,1);assert(result.about?.text.includes('计划'));assert.deepEqual(result.work?.[0]!.refs,[{entry_id:'account',version:1},{entry_id:'plan',version:2}])
-})
-
-test('Profile composition and final editing cannot introduce unsupplied references',async()=>{
- const entries=[{id:'own',version:1,origin:'stated' as const,content:'我做语音助手'},{id:'other',version:1,origin:'stated' as const,content:'另一条消息'}]
- await assert.rejects(new GatewayPersonalWriter({gateway:profileFixtureGateway(()=>profileProse('语音',['e9'])),model:'m'}).generateProfile(entries,new AbortController().signal),/invalid_profile_evidence/)
- await assert.rejects(new GatewayPersonalWriter({gateway:profileFixtureGateway(()=>profileProse('语音',['e0']),()=>profileProse('另一个领域',['e9'])),model:'m'}).generateProfile(entries,new AbortController().signal),/invalid_profile_evidence/)
-})
-
-test('whole Profile editing receives only the sources selected by batches and their authors',async()=>{
- const gateway=profileFixtureGateway(request=>{const input=JSON.parse(request.prompt) as {messages?:{id:string}[]};if(input.messages)return {facts:[{text:'selected topic',refs:['e0']}]};assert(!request.prompt.includes('UNSELECTED_PERSON'));return profileProse('你关注语音助手。',['e0'])},request=>{assert(!request.prompt.includes('UNSELECTED_PERSON'));assert(!request.prompt.includes('UNSELECTED_CONTENT'));return (JSON.parse(request.prompt) as {profile:ProfileProse}).profile})
- const entries=Array.from({length:30},(_,i)=>({id:'message-'+i,version:1,origin:'stated' as const,content:i===0?'我关注语音助手':'UNSELECTED_CONTENT',source:{kind:'im' as const,project:'IM',document:'消息',relation:'self' as const,sender_id:i===0?'self':'other',sender_name:i===0?'User':'UNSELECTED_PERSON'}}))
- await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile(entries,new AbortController().signal)
-})
-
-test('copied message bodies with different media IDs are supplied with the original author, not as self',async()=>{
- const body='@Self I built the simulator for our team. '.repeat(5),source={kind:'im' as const,project:'IM',document:'消息'}
- const gateway=profileFixtureGateway(request=>{const input=JSON.parse(request.prompt) as {entries:{relation:string}[]};assert.equal(input.entries.length,1);assert.equal(input.entries[0]!.relation,'addressed');return {about:null,work:[],interests:[]}})
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([{id:'copy',version:1,origin:'inferred',content:'![Image](new)'+body,observed_at:'2026-10-10T01:00:00Z',source:{...source,relation:'self'}},{id:'original',version:1,origin:'inferred',content:'![Image](old)'+body,observed_at:'2026-10-10T00:00:00Z',source:{...source,relation:'addressed',sender_id:'other'}}],new AbortController().signal)
- assert.equal(result.about,null)
-})
-
-test('a later copy does not disqualify the original own statement',async()=>{
- const body='I build a voice assistant for our team. '.repeat(5),source={kind:'im' as const,project:'IM',document:'消息'}
- const result=await new GatewayPersonalWriter({gateway:profileFixtureGateway(()=>profileProse('你做语音助手',['e0'])),model:'m'}).generateProfile([{id:'own',version:1,origin:'stated',content:body,observed_at:'2026-10-10T00:00:00Z',source:{...source,relation:'self'}},{id:'copy',version:1,origin:'inferred',content:body,observed_at:'2026-10-10T01:00:00Z',source:{...source,relation:'addressed',sender_id:'other'}}],new AbortController().signal)
- assert.equal(result.about?.refs[0]?.entry_id,'own')
-})
-
-test('natural topic paragraphs preserve multi-message provenance without automatic dates',async()=>{
- const refs=Array.from({length:10},(_,i)=>'e'+i),draft:ProfileProse={about:{paragraphs:[{text:'你关心团队的工具和资源。',refs:refs.slice(0,5)},{text:'你也在打磨语音助手。',refs:refs.slice(5)}]},work:[{title:'语音助手',text:'你在打磨交互体验。',refs:['e9']}],interests:[]}
- const result=await new GatewayPersonalWriter({gateway:profileFixtureGateway(()=>draft),model:'m'}).generateProfile(refs.map((_,i)=>({id:'message-'+i,version:i+1,origin:'stated' as const,content:'我在做工具与语音 '+i,observed_at:'2026-10-10T00:00:00Z'})),new AbortController().signal)
- assert.equal(result.about?.refs.length,10);assert(result.about?.text.includes('\n\n'));assert.equal(result.work?.[0]?.title,'语音助手');assert.equal(result.work?.[0]?.text,'你在打磨交互体验。');assert.deepEqual(result.about?.refs[9],{entry_id:'message-9',version:10})
-})
-
-test('an invalid short interest retries only the whole editing call and does not repeat composition',async()=>{
- let compositions=0,edits=0
- const gateway=profileFixtureGateway(()=>{compositions++;return {about:null,work:[],interests:[{text:'AI系统设计',refs:['e0']}] }},request=>{edits++;const schema=request.jsonSchema as {properties:{profile:{properties:{interests:{items:{properties:{text:{maxLength:number}}}}}}}};assert.equal(schema.properties.profile.properties.interests.items.properties.text.maxLength,100);return {about:null,work:[],interests:[{text:edits===1?'x'.repeat(101):'AI系统设计',refs:['e0']}]}})
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile([{id:'design',version:1,origin:'stated',content:'我关注AI系统设计'}],new AbortController().signal)
- assert.equal(result.interests[0]?.text,'AI系统设计');assert.equal(edits,2);assert.equal(compositions,1)
-})
-
-test('large Profile selection bounds originals by rule and rekeys them without losing versions',async()=>{
- const entries=Array.from({length:150},(_,i)=>({id:'message-'+i,version:i+1,origin:'stated' as const,content:'original content '+i}))
- let selections=0,composed=0
- const gateway=profileFixtureGateway(request=>{
-  const input=JSON.parse(request.prompt) as {messages?:{id:string}[];entries?:{id:string;text:string}[]}
-  if(input.messages)return {facts:input.messages.map((entry,i)=>({text:(['【事】','【人】','【风】'][i%3])+'索引',refs:[entry.id]}))}
-  if(request.system.includes('只选择画像'))selections++
-  composed++;const ids=input.entries!.map(entry=>entry.id)
-  assert.ok(ids.length>0&&ids.length<=120);assert.deepEqual(ids,ids.map((_,i)=>'e'+i))
-  const last=input.entries![ids.length-1]!;return profileProse('你在打磨自己的项目。',[last.id])
- })
- const result=await new GatewayPersonalWriter({gateway,model:'m'}).generateProfile(entries,new AbortController().signal)
- assert.equal(selections,0,'selection no longer costs a model call');assert.equal(composed,1)
- const ref=result.about!.refs[0]!;assert.match(ref.entry_id,/^message-\d+$/);assert.equal(ref.version,Number(ref.entry_id.slice(8))+1)
-})
-
-test('a configured independent Profile editor receives originals and does not replace composition or other writers',async()=>{
- let compositions=0,edits=0
- const gateway=profileFixtureGateway(()=>{compositions++;return profileProse('你已部署服务器。',['e0'])})
- const editor={complete:(request:CompleteRequest)=>{edits++;assert.equal(request.model,'editor');assert(request.prompt.includes('我计划采购服务器'));if(request.system.includes('独立审查整份画像草稿'))return Promise.resolve({text:JSON.stringify({review_notes:['采购只是计划，部署完成没有原文支持。']})});assert.deepEqual((JSON.parse(request.prompt) as {review_notes:string[]}).review_notes,['采购只是计划，部署完成没有原文支持。']);return Promise.resolve({text:JSON.stringify({profile:profileProse('你正在准备云资源，计划采购服务器。',['e0']),review_notes:['plan corrected']})})}}
- const result=await new GatewayPersonalWriter({gateway,model:'composer',profileReviewer:{gateway:editor,model:'editor'}}).generateProfile([{id:'plan',version:1,origin:'stated',content:'我计划采购服务器'}],new AbortController().signal)
- assert.equal(compositions,1);assert.equal(edits,2);assert.equal(result.about?.text,'你正在准备云资源，计划采购服务器。');assert.deepEqual(result.about?.refs,[{entry_id:'plan',version:1}])
-})
 
 test('timeline writer accepts ordinary signals and restores only supplied short evidence keys',async()=>{
  const card={temporal:{kind:'deadline',dates:[{role:'deadline',date:'2026-10-20',ref:'e0',quote:'2026-10-20'}]},category:'Approval',title:'Check the pending approval',why_now:'Its current status needs checking',facts:[{text:'A request is pending',quote:'request is pending',ref:'e0'}],uncertainty:'No deadline supplied',actions:[{label:'Draft a question',kind:'draft'}],refs:['e0']}
@@ -753,13 +564,79 @@ test('timeline writer accepts ordinary signals and restores only supplied short 
  assert.equal(result.cards.length,1);assert.deepEqual(result.cards[0]!.refs,['ordinary-message']);assert.equal(result.cards[0]!.facts[0]!.ref,'ordinary-message');assert.equal(result.cards[0]!.temporal?.dates[0]?.ref,'ordinary-message')
 })
 
-test('timeline repairs unsupported event dates once instead of silently losing grounded cards',async()=>{
+test('an unverifiable date claim is dropped alone without a repair call, and the card falls back to its reported anchor',async()=>{
  let calls=0
  const card={category:'Design',title:'Clarification design advanced',why_now:'A concrete design choice was recorded',facts:[{text:'Ask a question first',quote:'Ask first',ref:'e0'}],uncertainty:'',actions:[],refs:['e0']}
- const gateway={complete:()=>{try{return Promise.resolve(({text:JSON.stringify({cards:[{...card,temporal:calls++===0?{kind:'event',dates:[{role:'occurred',date:'2026-10-17',quote:'Ask first',ref:'e0'}]}:{kind:'synthesis',dates:[]}}]})}))}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
+ const gateway={complete:()=>{calls++;return Promise.resolve({text:JSON.stringify({cards:[{...card,temporal:{kind:'event',dates:[{role:'occurred',date:'2026-10-17',quote:'Ask first',ref:'e0'}]}}]})})}} as unknown as ModelGateway
  const writer=new GatewayPersonalWriter({gateway,model:'same'})
  const result=await writer.generateTimeline([{id:'m',version:'v1',kind:'im',text:'Ask first',observed_at:'2026-10-13T01:00:00Z'}],{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
- assert.equal(calls,3);assert.equal(result.cards.length,1);assert.deepEqual(result.cards[0]!.temporal?.dates,[])
+ assert.equal(calls,2,'compose and review only');assert.equal(result.cards.length,1);assert.deepEqual(result.cards[0]!.temporal?.dates,[])
+ assert.equal(result.diagnostics?.date_claims_dropped,1)
+})
+
+test('a fact quote the composer misquoted loses only the quote without a repair call',async()=>{
+ const operations:string[]=[]
+ const card={temporal:{kind:'event',dates:[]},category:'Design',title:'Clarification design advanced',why_now:'A concrete design choice was recorded',facts:[{text:'Ask a question first',quote:'Ask a question before acting',ref:'e0'}],uncertainty:'',actions:[],refs:['e0']}
+ const gateway={complete:(request:CompleteRequest)=>{operations.push(request.usage?.operation??"");return Promise.resolve({text:JSON.stringify({opening:'今天先看澄清设计',cards:[card]})})}} as unknown as ModelGateway
+ const writer=new GatewayPersonalWriter({gateway,model:'same'})
+ const result=await writer.generateTimeline([{id:'m',version:'v1',kind:'im',text:'Ask first',observed_at:'2026-10-13T01:00:00Z'}],{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
+ assert.deepEqual(operations,['compose','review'])
+ assert.equal(result.cards.length,1);assert.equal(result.cards[0]!.facts[0]!.text,'Ask a question first');assert.equal(result.cards[0]!.facts[0]!.quote,undefined)
+ assert.equal(result.diagnostics?.quotes_dropped,1);assert.equal(result.opening,'今天先看澄清设计')
+})
+
+test('the compose prompt asks for the optional question, closing and opening, neutral and without a persona',async()=>{
+ let system=''
+ const gateway={complete:(request:CompleteRequest)=>{if(request.usage?.operation==='compose')system=request.system;return Promise.resolve({text:JSON.stringify({cards:[]})})}} as unknown as ModelGateway
+ await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline([{id:'m',version:'v1',kind:'im',text:'Ask first',observed_at:'2026-10-13T01:00:00Z'}],{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
+ assert.match(system,/就填写 question/);assert.match(system,/closing 在本卡引用的原文明确写了/);assert.match(system,/顶层 opening/);assert.match(system,/不扮演角色/)
+})
+
+test('each batch receives only the published cards citing its inputs, as keys, and prose never repeats an identifier the request sent',async()=>{
+ const prompts:string[]=[]
+ const card={temporal:{kind:'event',dates:[]},category:'Release g0',title:'Release prior-card-1 update (g0)',why_now:'g0 slipped',facts:[{text:'Release slipped in g0',quote:'Release slipped',ref:'e0'}],uncertainty:'',actions:[],refs:['e0'],closing:'g0 已完成'}
+ const gateway={complete:(request:CompleteRequest)=>{prompts.push(request.prompt);return Promise.resolve({text:JSON.stringify({opening:'先看 g0 的发布',cards:[card]})})}} as unknown as ModelGateway
+ const prior=[{id:'prior-card-1',title:'Release',category:'Release',why_now:'Slipping',anchor_date:'2026-10-16',evidence_ids:['m']},{id:'prior-card-2',title:'Elsewhere',category:'Other',why_now:'Unrelated',anchor_date:'2026-10-16',evidence_ids:['not-in-this-batch']}]
+ const result=await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline([{id:'m',version:'v1',kind:'im',text:'Release slipped again',observed_at:'2026-10-16T01:00:00Z'}],{local_date:'2026-10-17',timezone:'Asia/Shanghai',prior_cards:prior,new_input_ids:['m']},new AbortController().signal)
+ const sent=(JSON.parse(prompts[0]!) as {context:{prior_cards:{id:string;evidence_ids:string[]}[];new_input_ids:string[]}}).context
+ assert.deepEqual(sent.prior_cards.map(item=>[item.id,item.evidence_ids]),[['prior-card-1',['e0']]],'only the related card, with batch keys');assert.deepEqual(sent.new_input_ids,['e0'])
+ const {prior_id:_identity,...prose}=result.cards[0]! as {prior_id?:string};const text=JSON.stringify([prose,result.opening])
+ assert.doesNotMatch(text,/\bg0\b|prior-card-1/);assert.match(result.cards[0]!.title,/Release/)
+})
+
+test('one timeline refresh stops composing at its call budget and leaves the remaining batches pending for the next one',async()=>{
+ let compose=0,composition=0
+ const gateway={complete:(request:CompleteRequest)=>{
+  const body=JSON.parse(request.prompt) as {inputs:{key:string}[];topics:{id:string}[]}
+  if(request.usage?.operation==='select')return Promise.resolve({text:JSON.stringify({topics:body.inputs.map(input=>({title:'Topic '+input.key,refs:[input.key]}))})})
+  if(request.usage?.operation==='reconcile')return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})})
+  composition++;if(request.usage?.operation==='compose')compose++
+  return Promise.resolve({text:'{"cards":[]}'})
+ }} as unknown as ModelGateway
+ const pool=Array.from({length:400},(_,i)=>({id:'m'+i,version:'v1',kind:'im',text:('Separate matter '+i+' ').padEnd(3000,'x'),observed_at:'2026-10-16T01:00:00Z'}))
+ const result=await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline(pool,{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
+ assert.ok(compose>=TIMELINE_REFRESH_CALL_BUDGET/TIMELINE_BATCH_CALLS_MAX&&composition<=TIMELINE_REFRESH_CALL_BUDGET,'composition stops within the budget: '+composition)
+ assert.ok((result.diagnostics?.pending_batches??0)>0,'the rest stays pending')
+ assert.ok((result.completed_input_ids?.length??0)<pool.length,'pending inputs are not reported as covered')
+})
+
+test('two overlapping refreshes on one writer each spend their own call budget',async()=>{
+ const compose={A:0,B:0,C:0}
+ const gateway={complete:async(request:CompleteRequest)=>{
+  const body=JSON.parse(request.prompt) as {inputs:{key:string}[];topics:{id:string}[]}
+  if(request.usage?.operation==='select')return {text:JSON.stringify({topics:body.inputs.map(input=>({title:'Topic '+input.key,refs:[input.key]}))})}
+  if(request.usage?.operation==='reconcile')return {text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})}
+  // Yield so the two refreshes interleave their composition calls.
+  await new Promise(resolve=>setImmediate(resolve))
+  if(request.usage?.operation==='compose')compose[request.prompt.includes('Pool A matter')?'A':request.prompt.includes('Pool B matter')?'B':'C']++
+  return {text:'{"cards":[]}'}
+ }} as unknown as ModelGateway
+ const pool=(name:string)=>Array.from({length:400},(_,i)=>({id:name+i,version:'v1',kind:'im',text:('Pool '+name+' matter '+i+' ').padEnd(3000,'x'),observed_at:'2026-10-16T01:00:00Z'}))
+ const writer=new GatewayPersonalWriter({gateway,model:'same'}),context={local_date:'2026-10-17',timezone:'Asia/Shanghai'}
+ // A refresh alone sets the reference spend.
+ await writer.generateTimeline(pool('C'),context,new AbortController().signal)
+ await Promise.all([writer.generateTimeline(pool('A'),context,new AbortController().signal),writer.generateTimeline(pool('B'),context,new AbortController().signal)])
+ for(const name of ['A','B'] as const)assert.equal(compose[name],compose.C,name+' composed as many batches as a refresh alone: the other refresh did not eat its budget')
 })
 
 test('timeline can retain nine original references for a multi-day synthesis within conversation limits',async()=>{
@@ -907,7 +784,7 @@ test('timeline review retains the user request even when the draft cites only th
 
 test('timeline incremental synthesis carries prior card ids only in composition and preserves revisions',async()=>{
  const requests:{system:string;prompt:string}[]=[]
- const prior={id:'card-1',title:'Previous node check',category:'Storage',why_now:'Earlier view',anchor_date:'2026-10-10'}
+ const prior={id:'card-1',title:'Previous node check',category:'Storage',why_now:'Earlier view',anchor_date:'2026-10-10',evidence_ids:['alert']}
  const card={temporal:{kind:'event',dates:[]},category:'Storage',title:'Node recovered',why_now:'A recovery was reported',facts:[{text:'The node recovered',quote:'node recovered',ref:'e0'}],uncertainty:'',actions:[],refs:['e0'],prior_id:'card-1'}
  const gateway={complete:(request:{system:string;prompt:string})=>{requests.push(request);return Promise.resolve({text:JSON.stringify({cards:[card]})})}} as unknown as ModelGateway
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline([{id:'alert',version:'1',kind:'im',text:'The node recovered',observed_at:'2026-10-17T00:00:00Z'}],{local_date:'2026-10-17',timezone:'UTC',prior_cards:[prior],new_input_ids:['alert']},new AbortController().signal)
@@ -915,8 +792,9 @@ test('timeline incremental synthesis carries prior card ids only in composition 
  for(const request of requests){
   assert.match(request.system,/本次是增量整理/)
   const body=JSON.parse(request.prompt) as {context:{prior_cards?:{id:string}[];new_input_ids?:string[]}}
-  assert.deepEqual(body.context.prior_cards,[prior])
-  assert.deepEqual(body.context.new_input_ids,['alert'])
+  // Each batch sees only the prior cards citing its inputs, with evidence and new ids written as this request's input keys.
+  assert.deepEqual(body.context.prior_cards,[{...prior,evidence_ids:['e0']}])
+  assert.deepEqual(body.context.new_input_ids,['e0'])
  }
  assert.equal(result.cards[0]?.prior_id,'card-1','the composition keeps the prior card id for the host to resolve')
 })

@@ -138,7 +138,7 @@ void main() {
         find.byKey(const ValueKey('timeline-morning-brief-label')),
         findsNothing,
       );
-      expect(find.text('晨间简报'), findsNothing);
+      expect(find.text('近期简报'), findsNothing);
       expect(
         tester.getTopLeft(header).dy,
         lessThan(tester.getTopLeft(find.text('我的安排')).dy),
@@ -245,7 +245,7 @@ void main() {
         );
         expect(label, findsOneWidget);
         expect(
-          find.text(language == 'zh' ? '晨间简报' : 'Morning brief'),
+          find.text(language == 'zh' ? '近期简报' : 'Recent briefing'),
           findsOneWidget,
         );
         expect(find.text('FAKE BRIEF BODY'), findsOneWidget);

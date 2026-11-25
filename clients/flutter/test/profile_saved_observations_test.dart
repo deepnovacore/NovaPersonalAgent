@@ -12,20 +12,16 @@ List<Map<String, dynamic>> records() => List.generate(
     'text': '原文${'甲' * 13000}',
   },
 );
-Map<String, dynamic> result() => {
-  'timeline': [
-    {
-      'text': '提出项目计划。',
-      'evidence_ids': ['e2'],
-      'time_ref': 'e2',
-    },
-  ],
-  'profile': {},
-  'todos': [],
+
+Map<String, dynamic> keyword(String text, String ref) => {
+  'section': 'keywords',
+  'text': text,
+  'refs': [ref],
 };
+
 void main() {
   test(
-    'bounded observation budget starts with globally newest messages in chronological context',
+    'bounded observation budget starts with the newest chat batch',
     () async {
       final input = <Map<String, dynamic>>[
         {
@@ -60,27 +56,19 @@ void main() {
               ),
             );
             return {
-              'facts': [
+              'keywords': [
                 {
-                  'text': '【风】持续核对依据',
-                  'relevance': 'ongoing_work',
+                  'text': '核对依据',
                   'refs': ['newest'],
                 },
               ],
             };
           }
-          if (stage == 'review') return {'review_notes': []};
-          return {
-            'profile': {
-              'about': {
-                'text': '持续核对依据',
-                'evidence_ids': ['newest'],
-              },
-            },
-          };
+          return {};
         },
       );
       await writer.generate(input, maxNewBatches: 1);
+      // One chat's messages stay together, in time order.
       expect(observed, ['recent', 'newest']);
       expect(writer.validatedObservationRecordCount, 2);
       expect(writer.observedRecordCount, 2);
@@ -88,7 +76,7 @@ void main() {
     },
   );
   test(
-    'bounded rounds process only two misses and still include later cached batches',
+    'bounded rounds process only two misses and still include cached batches',
     () async {
       final input = List.generate(
         7,
@@ -98,62 +86,45 @@ void main() {
           'created_at': '2026-10-17T00:0$i:00Z',
         },
       );
-      var observations = 0;
+      final observed = <String>[];
       final loaded = <String>[];
       final writer = fixtureProfileWriter(
         loadValidatedBatch: (batch) async {
           final id = batch.single['evidence_id'] as String;
           loaded.add(id);
           if (id == 'e0') return <Map<String, dynamic>>[];
-          return id == 'e6'
-              ? [
-                  {
-                    'text': '【事】已有项目计划',
-                    'relevance': 'ongoing_work',
-                    'refs': ['e6'],
-                  },
-                ]
-              : null;
+          return id == 'e6' ? [keyword('项目计划', 'e6')] : null;
         },
         saveValidatedBatch: (batch, facts) async {},
         complete: (stage, _, material) async {
           if (stage == 'observations') {
-            observations++;
             final id = (material['allowed_evidence_ids'] as List).first;
+            observed.add(id as String);
             return {
-              'facts': [
+              'keywords': [
                 {
-                  'text': '【事】补充计划',
-                  'relevance': 'ongoing_work',
+                  'text': '补充计划$id',
                   'refs': [id],
                 },
               ],
             };
           }
-          expect(
-            (material['messages'] as List).any((m) => m['evidence_id'] == 'e6'),
-            true,
-          );
-          return stage == 'review'
-              ? {'review_notes': []}
-              : {
-                  'timeline': [
-                    {
-                      'text': '已有项目计划',
-                      'evidence_ids': ['e6'],
-                      'time_ref': 'e6',
-                    },
-                  ],
-                  'profile': {},
-                  'todos': [],
-                };
+          return {};
         },
       );
-      await writer.generate(input, maxNewBatches: 2);
-      expect(observations, 2);
+      final output = jsonDecode(await writer.generate(input, maxNewBatches: 2));
+      // Newest misses first; the cached newest batch still contributes.
+      expect(observed, ['e5', 'e4']);
       expect(loaded, hasLength(7));
       expect(writer.validatedObservationRecordCount, 4);
       expect(writer.coverage['deferred_batches'], 3);
+      final keywords = (output as List).singleWhere(
+        (e) => e['key'] == 'keywords',
+      );
+      expect(
+        (keywords['items'] as List).map((i) => i['text']).toSet(),
+        {'项目计划', '补充计划e5', '补充计划e4'},
+      );
     },
   );
 
@@ -167,32 +138,21 @@ void main() {
           final id = messages.single['evidence_id'] as String;
           looked.add(id);
           if (id == 'e0') return <Map<String, dynamic>>[];
-          if (id == 'e2') {
-            return [
-              {
-                'text': '【事】提出项目计划',
-                'relevance': 'ongoing_work',
-                'refs': ['e2'],
-              },
-            ];
-          }
+          if (id == 'e2') return [keyword('项目计划', 'e2')];
           return null;
         },
         complete: (stage, instructions, input) async {
           stages.add(stage);
-          expect(stage, isNot('observations'));
-          expect((input['messages'] as List).single, records()[2]);
-          expect(input['coverage']['eligible_records'], 3);
-          expect(input['coverage']['validated_observation_records'], 2);
-          expect(instructions, contains('部分资料'));
-          return stage == 'review' ? {'review_notes': []} : result();
+          return {};
         },
       );
       final output = jsonDecode(
         await writer.generate(records(), savedObservationsOnly: true),
       );
       expect(looked, containsAll(['e0', 'e1', 'e2']));
-      expect(stages, ['draft', 'review', 'edit']);
+      // Only the first-generation compaction asks the model.
+      expect(stages, ['profile_compact']);
+      expect(output.single['key'], 'keywords');
       expect(output.single['evidence_ids'], ['e2']);
       expect(writer.coverage['deferred_batches'], 1);
       expect(writer.coverage['unobserved_records'], 1);
@@ -221,44 +181,4 @@ void main() {
       );
     },
   );
-  test('partial evidence cannot publish current todo claims', () async {
-    final stages = <String>[];
-    final writer = fixtureProfileWriter(
-      loadValidatedBatch: (messages) async =>
-          messages.single['evidence_id'] == 'e2'
-          ? [
-              {
-                'text': '【事】提出项目计划',
-                'relevance': 'ongoing_work',
-                'refs': ['e2'],
-              },
-            ]
-          : null,
-      complete: (stage, _, input) async {
-        stages.add(stage);
-        if (stage == 'review') return {'review_notes': []};
-        return {
-          ...result(),
-          'todos': [
-            {
-              'text': '当前应完成项目',
-              'evidence_ids': ['e2'],
-              'time_ref': 'e2',
-            },
-          ],
-        };
-      },
-    );
-    await expectLater(
-      writer.generate(records(), savedObservationsOnly: true),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'code',
-          'partial_profile_todo_unsupported',
-        ),
-      ),
-    );
-    expect(stages, ['draft', 'review', 'edit', 'repair', 'repair']);
-  });
 }

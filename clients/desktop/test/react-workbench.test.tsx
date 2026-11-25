@@ -236,3 +236,18 @@ test('changing App language switches the opening to its own pool',async()=>{
   assert.deepEqual(requests,['zh','en'])
  }finally{setLanguage('zh-CN')}
 })
+test('Tasks offers artifacts as a segment only where the host can list them, and a starter never sends',async()=>{
+ const {view,sent}=await mount(),state=personalState(3),tabs=()=>[...document.querySelectorAll('.schedule-tabs [role=tab]')].map(tab=>tab.textContent)
+ await act(async()=>fireEvent.click(document.querySelector('[role="tab"][data-page="tasks"]')!))
+ await act(async()=>view.receive({...state,capabilities:{...state.capabilities,schedules:true,artifacts:true}}))
+ assert.deepEqual(tabs(),['任务','定时任务','作品'])
+ await act(async()=>fireEvent.click([...document.querySelectorAll('.schedule-tabs [role=tab]')].at(-1)!))
+ await waitFor(()=>assert.ok(sent.some(frame=>frame.method==='artifacts.list')))
+ await act(async()=>fireEvent.click(document.querySelector('.artifact-starters button')!))
+ await waitFor(()=>assert.equal(document.querySelector<HTMLTextAreaElement>('[aria-label="消息草稿"]')!.value,'做一个网页：'))
+ assert.equal(sent.some(frame=>frame.type==='user.text'||frame.method==='conversations.submit'),false)
+ await act(async()=>view.receive({...personalState(4),capabilities:{...state.capabilities,schedules:true}}))
+ assert.deepEqual(tabs(),['任务','定时任务']);assert.equal(document.querySelector('.artifacts-page'),null)
+ await act(async()=>view.receive({...personalState(5),capabilities:{...state.capabilities,schedules:false}}))
+ assert.deepEqual(tabs(),[])
+})

@@ -1,10 +1,16 @@
-const { chmod, readdir, rename, writeFile } = require('node:fs/promises')
+const { chmod, lstat, readdir, rename, rm, writeFile } = require('node:fs/promises')
 const { resolve } = require('node:path')
 
 const ARCHITECTURES = Object.freeze({ 1: 'x64', 3: 'arm64', x64: 'x64', arm64: 'arm64' })
 
 module.exports = async function afterPack(context) {
-  const {platform, resourcesRoot} = await packagedResourceContext(context)
+  const {platform, resourcesRoot, targetId} = await packagedResourceContext(context)
+  // The bundled llama-server is arm64 only; a cross-built Intel app must not carry it.
+  if (targetId === 'darwin-x64') {
+    const native = resolve(resourcesRoot, 'native')
+    if ((await lstat(native).catch(() => null))?.isSymbolicLink()) throw new Error('native resource build rejected')
+    await rm(resolve(native, 'llama.cpp'), { recursive: true, force: true })
+  }
   const [
     { replacePackagedAsar },
     { runPackagedImportSmoke },

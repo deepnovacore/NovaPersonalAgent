@@ -13,9 +13,16 @@ class TimelinePipelineTopic {
 }
 
 class TimelineWritingPlan {
-  TimelineWritingPlan(this.batches, this.deferred);
+  TimelineWritingPlan(this.batches, this.deferred, [this.truncated = const []]);
   final List<List<TimelinePipelineTopic>> batches;
+
+  /// Topics with no writable part at all: a single original already exceeds
+  /// the writing budget. They are counted, never retried and never block.
   final List<TimelinePipelineTopic> deferred;
+
+  /// Oversized topics cut to their latest originals within the budget. They
+  /// are written with history_complete=false.
+  final List<TimelinePipelineTopic> truncated;
 }
 
 class TimelinePipelineResult {
@@ -79,26 +86,56 @@ TimelineWritingPlan timelineWritingPlan(
   int maxRecords = 120,
   int maxCharacters = 48000,
 }) {
-  final originals = {
-    for (final record in records) record['evidence_id']: record,
+  final byId = {for (final record in records) record['evidence_id']: record};
+  final positions = {
+    for (var i = 0; i < records.length; i++) records[i]['evidence_id']: i,
   };
   final batches = <List<TimelinePipelineTopic>>[];
   final deferred = <TimelinePipelineTopic>[];
+  final truncated = <TimelinePipelineTopic>[];
   var batch = <TimelinePipelineTopic>[];
-  bool fits(List<TimelinePipelineTopic> group) {
-    final ids = group.expand((topic) => topic.refs).toSet();
-    if (!ids.every(originals.containsKey)) {
+  bool fitsIds(Iterable<String> refs) {
+    final ids = refs.toSet();
+    if (!ids.every(byId.containsKey)) {
       throw StateError('ungrounded_projection');
     }
     return ids.length <= maxRecords &&
-        jsonEncode([for (final id in ids) originals[id]]).length <=
-            maxCharacters;
+        jsonEncode([for (final id in ids) byId[id]]).length <= maxCharacters;
   }
 
-  for (final topic in topics) {
+  bool fits(List<TimelinePipelineTopic> group) =>
+      fitsIds(group.expand((topic) => topic.refs));
+
+  // Keep the newest originals of an oversized topic that fit the budget.
+  TimelinePipelineTopic? latest(TimelinePipelineTopic topic) {
+    String at(String id) => '${byId[id]?['created_at'] ?? ''}';
+    final newest = topic.refs.toSet().toList()
+      ..sort((a, b) {
+        final time = at(b).compareTo(at(a));
+        return time != 0 ? time : positions[b]!.compareTo(positions[a]!);
+      });
+    final kept = <String>[];
+    for (final id in newest) {
+      if (!fitsIds([...kept, id])) break;
+      kept.add(id);
+    }
+    if (kept.isEmpty) return null;
+    final keptSet = kept.toSet();
+    return TimelinePipelineTopic(topic.title, topic.indices, [
+      for (final id in topic.refs)
+        if (keptSet.contains(id)) id,
+    ]);
+  }
+
+  for (var topic in topics) {
     if (!fits([topic])) {
-      deferred.add(topic);
-      continue;
+      final part = latest(topic);
+      if (part == null) {
+        deferred.add(topic);
+        continue;
+      }
+      truncated.add(part);
+      topic = part;
     }
     if (batch.isNotEmpty && (batch.length >= 4 || !fits([...batch, topic]))) {
       batches.add(batch);
@@ -107,7 +144,7 @@ TimelineWritingPlan timelineWritingPlan(
     batch.add(topic);
   }
   if (batch.isNotEmpty) batches.add(batch);
-  return TimelineWritingPlan(batches, deferred);
+  return TimelineWritingPlan(batches, deferred, truncated);
 }
 
 const _selectInstructions = '''$timelinePerspectiveRules
@@ -183,7 +220,8 @@ class TimelinePipeline {
       Set.unmodifiable(_completedEvidenceIds.difference(_pendingEvidenceIds));
   Set<String> get inputEvidenceIds => Set.unmodifiable(_inputEvidenceIds);
   Set<String> _priorIds = {};
-  final _priorKeysByEvidence = <String, String?>{};
+  // Durable evidence identity -> prior card keys citing it.
+  final _priorKeysByEvidence = <String, Set<String>>{};
   Set<String> get readEvidenceIds => Set.unmodifiable(_readEvidenceIds);
   Map<String, int> get coverage => Map.unmodifiable(_metrics);
 
@@ -528,12 +566,14 @@ class TimelinePipeline {
       );
     }
     if (!allowDeferred &&
-        timelineWritingPlan(
-          topics,
-          records,
-          maxRecords: maxWritingRecords,
-          maxCharacters: maxWritingCharacters,
-        ).deferred.isNotEmpty) {
+        _exceedsCapacity(
+          timelineWritingPlan(
+            topics,
+            records,
+            maxRecords: maxWritingRecords,
+            maxCharacters: maxWritingCharacters,
+          ),
+        )) {
       _invalid('topic_exceeds_writing_capacity', 'topics');
     }
     return topics;
@@ -584,16 +624,64 @@ class TimelinePipeline {
       if (!seen.contains(entry.key)) result.add(entry.value);
     }
     if (!allowDeferred &&
-        timelineWritingPlan(
-          result,
-          records,
-          maxRecords: maxWritingRecords,
-          maxCharacters: maxWritingCharacters,
-        ).deferred.isNotEmpty) {
+        _exceedsCapacity(
+          timelineWritingPlan(
+            result,
+            records,
+            maxRecords: maxWritingRecords,
+            maxCharacters: maxWritingCharacters,
+          ),
+        )) {
       _invalid('group_exceeds_writing_capacity', 'groups');
     }
     return result;
   }
+
+  /// Inferred inheritance (a card without `prior_id` taking the only prior
+  /// card it shares a message with) is decided for the whole round before
+  /// any batch is written, so cards of different writing batches never both
+  /// take, and overwrite, one prior card. A message several topics use is
+  /// shared background and links no card to a prior one; a prior card still
+  /// reachable from more than one writing batch is inherited by none of
+  /// them. Either way the old card stays as history and the new cards get
+  /// their own keys. Within a batch, several claimants already inherit
+  /// nothing (see [ProfileWriter.encodeEntries]).
+  void _arbitrateInheritance(TimelineWritingPlan plan) {
+    String identity(String ref) => evidenceIdentities[ref] ?? ref;
+    final topicCount = <String, int>{};
+    for (final topic in plan.batches.expand((batch) => batch)) {
+      for (final ref in topic.refs.toSet()) {
+        topicCount[identity(ref)] = (topicCount[identity(ref)] ?? 0) + 1;
+      }
+    }
+    final shared = {
+      for (final entry in topicCount.entries)
+        if (entry.value > 1) entry.key,
+    };
+    final batchesByKey = <String, Set<int>>{};
+    for (var batch = 0; batch < plan.batches.length; batch++) {
+      for (final ref in plan.batches[batch].expand((topic) => topic.refs)) {
+        final id = identity(ref);
+        if (shared.contains(id)) continue;
+        for (final key in _priorKeysByEvidence[id] ?? const <String>{}) {
+          batchesByKey.putIfAbsent(key, () => {}).add(batch);
+        }
+      }
+    }
+    final contested = {
+      for (final entry in batchesByKey.entries)
+        if (entry.value.length > 1) entry.key,
+    };
+    _priorKeysByEvidence.removeWhere((ref, _) => shared.contains(ref));
+    for (final keys in _priorKeysByEvidence.values) {
+      keys.removeAll(contested);
+    }
+    _priorKeysByEvidence.removeWhere((_, keys) => keys.isEmpty);
+    _metrics['timeline_contested_prior_cards'] = contested.length;
+  }
+
+  static bool _exceedsCapacity(TimelineWritingPlan plan) =>
+      plan.deferred.isNotEmpty || plan.truncated.isNotEmpty;
 
   Map<String, dynamic>? _salvageWriting(
     Map<String, dynamic> response,
@@ -688,13 +776,10 @@ class TimelinePipeline {
     List<Map<String, dynamic>> observations,
     List<Map<String, dynamic>> records, {
     bool historyComplete = true,
-    String corrections = '',
     DateTime? now,
     List<Map<String, dynamic>> priorCards = const [],
     List<String>? newInputIds,
   }) async {
-    // Desktop timeline-selection uses parts.length == 1; mobile defers oversized topics whole.
-    historyComplete = true;
     _metrics.clear();
     _firstValidationFailure = null;
     _lastValidationFailure = null;
@@ -720,13 +805,11 @@ class TimelinePipeline {
               for (final ref in card['evidence_ids'] as List? ?? [])
                 evidenceIdentities[ref] ?? ref as String,
             ];
-      if (refs.isEmpty) continue;
-      refs.sort();
-      _priorKeysByEvidence.update(
-        jsonEncode(refs),
-        (_) => null,
-        ifAbsent: () => card['key'] as String,
-      );
+      for (final ref in refs) {
+        _priorKeysByEvidence
+            .putIfAbsent(ref, () => <String>{})
+            .add(card['key'] as String);
+      }
     }
     _metrics.addAll({
       'timeline_cached_stages': 0,
@@ -959,14 +1042,17 @@ class TimelinePipeline {
         (n, topic) => topic.refs.length > n ? topic.refs.length : n,
       ),
       'timeline_included_topics': topics.length - plan.deferred.length,
+      // Oversized topics are written from their latest originals; a topic
+      // whose single original exceeds the budget is skipped, never pending,
+      // so neither can hold automatic refreshes in a terminal state.
       'timeline_skipped_topics': plan.deferred.length,
-      'timeline_deferred_batches': plan.deferred.length,
-      'timeline_total_batches': plan.batches.length + plan.deferred.length,
-      'timeline_pending_batches': plan.batches.length + plan.deferred.length,
+      'timeline_truncated_topics': plan.truncated.length,
+      'timeline_deferred_batches': 0,
+      'timeline_total_batches': plan.batches.length,
+      'timeline_pending_batches': plan.batches.length,
     });
-    if (topics.isNotEmpty && plan.batches.isEmpty) {
-      throw StateError('profile_timeline_deferred');
-    }
+    _arbitrateInheritance(plan);
+    final truncated = plan.truncated.toSet();
     final writtenRefs = <String>{};
     final entries = <String, Map<String, dynamic>>{};
     final originals = {
@@ -977,9 +1063,9 @@ class TimelinePipeline {
       coverage: coverage,
       deferredTopics: plan.deferred.length,
       completedBatches: _metrics['timeline_completed_batches']!,
-      totalBatches: plan.batches.length + plan.deferred.length,
+      totalBatches: plan.batches.length,
     );
-    final unfinishedRefs = plan.deferred.expand((topic) => topic.refs).toSet();
+    final unfinishedRefs = <String>{};
     TimelinePipelineValidationFailure? firstBatchFailure;
     for (var batch = 0; batch < plan.batches.length; batch++) {
       final batchTopics = plan.batches[batch];
@@ -992,8 +1078,9 @@ class TimelinePipeline {
           for (final topic in batchTopics)
             {'title': topic.title, 'evidence_ids': topic.refs},
         ],
-        'history_complete': historyComplete,
-        'explicit_corrections': corrections,
+        // A truncated topic was read only from its latest originals.
+        'history_complete':
+            historyComplete && !batchTopics.any(truncated.contains),
       };
       var incomplete = false;
       Map<String, dynamic>? salvage(Map<String, dynamic> response) {
@@ -1060,7 +1147,6 @@ class TimelinePipeline {
           plan.batches.length -
           batch -
           1 +
-          plan.deferred.length +
           _metrics['timeline_incomplete_batches']!;
       await authorize();
       if (entries.isNotEmpty) await onPublish?.call(snapshot());

@@ -299,10 +299,12 @@
         <h2>模型</h2>
         <div class="model-subnav" role="tablist" aria-label="模型设置">
           <button type="button" id="model-tab-routes" data-model-pane="routes" role="tab" aria-selected="true">模型路由</button>
+          <button type="button" id="model-tab-local" data-model-pane="local" role="tab" aria-selected="false" tabindex="-1">本地模型</button>
           <button type="button" id="model-tab-pipeline" data-model-pane="pipeline" role="tab" aria-selected="false" tabindex="-1">语音管线</button>
         </div>
-        <p class="hint">选择每类能力实际使用的模型；下拉框只列出已配置密钥的服务商。保存后点击重启生效。</p>
+        <p id="models-hint" class="hint">选择每类能力实际使用的模型；下拉框只列出已配置密钥的服务商。保存后点击重启生效。</p>
         <div id="model-routes" data-model-pane="routes"></div>
+        <div id="local-models" data-model-pane="local"></div>
       </section>
       <section id="pipeline" class="setting-section" data-model-pane="pipeline" hidden>
         <h2>语音管线</h2>

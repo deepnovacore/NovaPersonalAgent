@@ -4,19 +4,19 @@ import 'package:flutter/material.dart';
 
 import 'timeline_page.dart';
 import 'timeline_briefs.dart';
+import 'profile_tags.dart';
 import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
 import '../connectors/feishu/host.dart';
-import '../context/profile_corrections.dart';
 import '../context/profile_repository.dart';
 import '../context/secure_persistence.dart';
 import '../context/source_store.dart' show sourceAccessExpiry;
 import '../context/local_publication.dart';
-import '../context/timeline_time.dart';
+import '../context/profile_entries.dart';
 
 /// Local projection; only individually confirmed candidates enter the Life path.
 class LocalProfileResults extends StatelessWidget
-    implements TimelineBriefSummary {
+    implements TimelineBriefSummary, TimelineOpeningSource {
   const LocalProfileResults({
     super.key,
     required this.host,
@@ -31,7 +31,11 @@ class LocalProfileResults extends StatelessWidget
     this.onOpenConnectors,
     this.emptyHint,
     this.adoptTodo,
+    this.onAction,
   });
+
+  /// The existing discuss path: puts a draft in the composer, never sends.
+  final void Function(String draft)? onAction;
   final ProfileGenerationCoordinator? generation;
   final FeishuHost host;
   final LocalPublicationContext publication;
@@ -73,14 +77,22 @@ class LocalProfileResults extends StatelessWidget
     return entries.whereType<Map>().where((entry) {
       if ((entry['kind'] ?? 'profile') != 'timeline') return false;
       if (entry['brief'] is! Map) return false;
-      final at = DateTime.tryParse(
-        '${effectiveTimelineAnchor(entry['time'] as Map?)['anchor_date'] ?? entry['observed_at'] ?? ''}',
-      )?.toLocal();
+      final at = timelineEntryDay(entry);
       return at != null &&
           at.year == day.year &&
           at.month == day.month &&
           at.day == day.day;
     }).length;
+  }
+
+  /// The saved timeline's opening line, when the local writer produced one.
+  @override
+  String? timelineOpening() {
+    if (!host.restored || kind != 'timeline') return null;
+    final opening = repository?.value?['opening'];
+    return opening is String && opening.trim().isNotEmpty
+        ? opening.trim()
+        : null;
   }
 
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>, String)?
@@ -132,7 +144,7 @@ class LocalProfileResults extends StatelessWidget
                 onPressed: onOpenConnectors,
                 child: Text(t('打开连接器', 'Open connectors')),
               ),
-            for (final key in ProfileCorrections.categories.keys)
+            for (final key in const ['about', 'work', 'interests'])
               for (final row in rows.where((e) => e['key'] == key).take(1))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
@@ -141,7 +153,7 @@ class LocalProfileResults extends StatelessWidget
                     children: [
                       Text(
                         language == 'zh'
-                            ? ProfileCorrections.categories[key]!
+                            ? profileSectionLabels[key]!
                             : {
                                 'about': 'About you',
                                 'work': 'Work',
@@ -166,8 +178,8 @@ class LocalProfileResults extends StatelessWidget
             if (rows.isNotEmpty)
               Text(
                 t(
-                  'Nova 整理 · 来源与修正见完整资料',
-                  'Organized by Nova · Sources and corrections in Profile',
+                  'Nova 整理 · 来源见完整资料',
+                  'Organized by Nova · Sources in Profile',
                 ),
                 style: TextStyle(
                   fontSize: 11,
@@ -299,7 +311,9 @@ class LocalProfileResults extends StatelessWidget
             ),
           for (final section in ['timeline', 'profile', 'todo_candidate'])
             if (entries.any((e) => (e['kind'] ?? 'profile') == section)) ...[
-              if (section == 'timeline')
+              if (section == 'timeline') ...[
+                // Inside the Timeline page the page names this section.
+                if (kind == 'all') ListTile(title: Text(t('近况', 'Updates'))),
                 TimelineBriefs(
                   entries: entries.where((e) => e['kind'] == section).toList(),
                   language: language,
@@ -307,8 +321,12 @@ class LocalProfileResults extends StatelessWidget
                       value['available_evidence_ids'] as List? ?? [],
                   onOpenSources: (entry) =>
                       _showSources(context, profile, entry),
-                )
-              else ...[
+                  onAction: onAction,
+                  historicalKeys: value['historical_keys'] is List
+                      ? value['historical_keys'] as List
+                      : const [],
+                ),
+              ] else ...[
                 ListTile(
                   title: Text(
                     section == 'timeline'
@@ -320,7 +338,11 @@ class LocalProfileResults extends StatelessWidget
                 ),
                 for (final entry
                     in entries
-                        .where((e) => (e['kind'] ?? 'profile') == section)
+                        .where(
+                          (e) =>
+                              (e['kind'] ?? 'profile') == section &&
+                              !(section == 'profile' && _tagged(e)),
+                        )
                         .toList()
                       ..sort(
                         (a, b) => '${a['observed_at'] ?? ''}'.compareTo(
@@ -328,6 +350,7 @@ class LocalProfileResults extends StatelessWidget
                         ),
                       ))
                   _entry(context, profile, entry, section, value),
+                if (section == 'profile') _tags(context, profile, entries),
               ],
             ],
           _coverage(context, value),
@@ -474,11 +497,6 @@ class LocalProfileResults extends StatelessWidget
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          t('近况', 'Updates'),
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
         if (loading) ...[
           const LinearProgressIndicator(minHeight: 2),
           const SizedBox(height: 12),
@@ -535,6 +553,65 @@ class LocalProfileResults extends StatelessWidget
     ),
   );
 
+  String _spaceId() {
+    try {
+      return publication.spaceId;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Keyword and interest sections with structured items render as chips.
+  static bool _tagged(Map entry) =>
+      (entry['key'] == 'keywords' || entry['key'] == 'interests') &&
+      entry['items'] is List;
+
+  Widget _tags(
+    BuildContext context,
+    ProfileRepository profile,
+    List<Map> entries,
+  ) {
+    Map? section(String key) =>
+        entries.where((e) => e['key'] == key && _tagged(e)).firstOrNull;
+    List<Map<String, dynamic>> items(String key) {
+      final entry = section(key) == null ? const [] : [section(key)!];
+      if (entry.isEmpty) return const [];
+      final raw = (entry.first['items'] as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+      return newestProfileItems(raw).take(profileDisplayCaps[key]!).toList();
+    }
+
+    final keywords = profileKeywordItems(items('keywords'));
+    final interests = profileInterestItems(items('interests'));
+    if (keywords.isEmpty && interests.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: ProfileTags(
+        // One visit time per Space and source identity.
+        scope: 'local.${_spaceId()}.${host.sources.identity ?? ''}',
+        keywords: keywords,
+        interests: interests,
+        language: language,
+        onKeywordSources: section('keywords') == null
+            ? null
+            : () => _showSources(context, profile, section('keywords')!),
+        onInterestSources: section('interests') == null
+            ? null
+            : () => _showSources(context, profile, section('interests')!),
+        // The section's own key and text keep the dialog's freshness check;
+        // the references narrow it to this interest.
+        onInterestSourcesFor: section('interests') == null
+            ? null
+            : (item) => _showSources(context, profile, {
+                ...section('interests')!,
+                'evidence_ids': item['refs'],
+              }),
+      ),
+    );
+  }
+
   Widget _entry(
     BuildContext context,
     ProfileRepository profile,
@@ -550,8 +627,7 @@ class LocalProfileResults extends StatelessWidget
       children: [
         if (section == 'profile') ...[
           Text(
-            ProfileCorrections.categories[entry['key']] ??
-                t('个人信息', 'About you'),
+            profileSectionLabels[entry['key']] ?? t('个人信息', 'About you'),
             style: Theme.of(context).textTheme.labelLarge,
           ),
           const SizedBox(height: 8),
@@ -600,12 +676,10 @@ class LocalProfileResults extends StatelessWidget
             ),
           )
         : Text(
-            entry['explicit'] == true
-                ? t('你填写的信息', 'Added by you')
-                : t(
-                    '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '你的' : ''}消息',
-                    'From ${(entry['evidence_ids'] as List).length} messages',
-                  ),
+            t(
+              '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '相关' : ''}消息',
+              'From ${(entry['evidence_ids'] as List).length} messages',
+            ),
           ),
     trailing: section == 'todo_candidate' && adoptTodo != null
         ? TextButton(
@@ -670,9 +744,7 @@ class LocalProfileResults extends StatelessWidget
             child: Text(t('加入待办', 'Add to to-dos')),
           )
         : null,
-    onTap: entry['explicit'] == true
-        ? null
-        : () => _showSources(context, profile, entry),
+    onTap: () => _showSources(context, profile, entry),
   );
 
   Future<void> _showSources(
@@ -786,7 +858,6 @@ class _ProfileScopeState extends State<_ProfileScope> {
         SecureContextPersistence('nova.profile.local.v1'),
         widget.publication,
         widget.host.sources,
-        corrections: ProfileCorrections(),
       );
   Timer? expiry;
   bool loaded = false;

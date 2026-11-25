@@ -60,4 +60,11 @@ class ArtifactWebContractTest {
         assertTrue(script.contains("JSON.stringify"))
         assertTrue(script.contains("slice(0,500)"))
     }
+
+    @Test fun snapshotKeepsTheGalleryRatioAndEndsBeforeAnInspectionWould() {
+        val ratio = ArtifactWebContract.snapshotWidth / ArtifactWebContract.snapshotHeight.toDouble()
+        assertEquals(ratio, ArtifactWebContract.snapshotPixels / ArtifactWebContract.snapshotPixelHeight().toDouble(), 0.01)
+        assertTrue(ArtifactWebContract.snapshotSettleMillis < ArtifactWebContract.snapshotTimeoutMillis)
+        assertTrue(ArtifactWebContract.snapshotTimeoutMillis < ArtifactWebContract.timeoutMillis)
+    }
 }

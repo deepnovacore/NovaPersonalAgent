@@ -176,6 +176,12 @@ export class WorkbenchStore {
   }
   return {items,total:state.calls.length,next_offset:index<state.calls.length?index:null,generation}
  }
+ /** Files completed `file_write`/`file_edit` calls reported, newest last. Reads the raw journal: no images are restored. */
+ async writtenPaths(id:string,generation:number):Promise<string[]>{
+  const raw=await this.#readCheckpoint(id,generation);if(raw===null)return []
+  const state=z.object({calls:z.array(callSchema)}).parse(raw) as Pick<WorkbenchCheckpoint,'calls'>
+  return [...new Set(state.calls.flatMap(call=>{const result=call.result;return call.state==='completed'&&(call.name==='file_write'||call.name==='file_edit')&&result!==null&&typeof result==='object'&&!Array.isArray(result)&&result.status==='completed'&&typeof result.path==='string'?[result.path]:[]}))]
+ }
  /** Chronological display timeline: thoughts and tool calls merged, never model input. */
  async steps(id:string,generation:number,offset=0):Promise<WorkbenchStepPage>{
   const raw=await this.#readCheckpoint(id,generation)

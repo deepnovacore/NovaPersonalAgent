@@ -90,9 +90,18 @@ void main() {
       });
       final fixture = await openChat(tester);
       await tester.runAsync(pumpEventQueue);
+      // Live voice shares the send key, so it needs an empty composer.
+      await tester.enterText(find.byType(TextField), '');
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Live voice'));
       await tester.pumpAndSettle();
+      tester
+              .state<LocalChatPanelState>(
+                find.byType(LocalChatPanel, skipOffstage: false),
+              )
+              .input
+              .text =
+          'Keep this unsent draft';
       final call = tester
           .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
           .session;

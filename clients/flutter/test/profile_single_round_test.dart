@@ -74,7 +74,7 @@ void main() {
     'profile_no_saved_observations',
     'model_timeout',
     'profile_budget_exhausted',
-    'profile_timeline_deferred',
+    'profile_timeline_partial',
   ]) {
     test(
       'single round failure $code cannot fall through into another paid round',
@@ -115,7 +115,7 @@ void main() {
         expect(durable['stage'], 'saved');
         // The removed hard cap no longer produces a terminal code; only
         // failures that still block paid reruns keep one.
-        if (code == 'profile_timeline_deferred') {
+        if (code == 'profile_timeline_partial') {
           expect(durable['terminal_code'], code);
         }
         time = time.add(const Duration(days: 1));
@@ -129,7 +129,7 @@ void main() {
         await next.poll();
         expect(calls, 1);
         expect(next.phase, ProfileGenerationPhase.paused);
-        if (code == 'profile_timeline_deferred') {
+        if (code == 'profile_timeline_partial') {
           expect(jsonDecode(disk.value!)['terminal_code'], code);
         }
         next.dispose();

@@ -51,7 +51,21 @@ test('a rejected direct Build preserves draft and attached references',async()=>
  const h=await mount();try{h.c.state().execution='build';h.c.state().workspace={project:'/work/demo'};h.c.draft='Keep on error';h.c.command=async(m:any,p:any)=>{h.calls.push([m,p]);if(m==='build.begin')throw Error('disconnected');return[]};await h.render();await h.click(h.byLabel('发送消息'));assert.equal(h.c.draft,'Keep on error');assert.equal(h.c.state().execution,'build');assert.equal(h.byLabel('消息草稿').disabled,false)}finally{await h.close()}
 })
 test('Shift Tab cycles once while IME and modified Shift Tab preserve mode',async()=>{
- const h=await mount();try{h.c.command=async(m:any,p:any)=>{h.calls.push([m,p]);if(m==='conversations.mode')h.c.selectedConversation.mode=p.mode;return{}};await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,isComposing:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,ctrlKey:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true});assert.deepEqual(h.calls,[['conversations.mode',{id:'chat:main',mode:'plan'}]]);assert.equal(h.byLabel('对话模式：Plan').textContent,'Plan');await h.key(h.byLabel('对话模式：Plan'),{key:'Tab',shiftKey:true});assert.equal(h.c.state().execution,'build');assert.equal(h.calls.filter(([m]:any)=>m==='conversations.mode').length,2)}finally{await h.close()}
+ const h=await mount();try{h.c.command=async(m:any,p:any)=>{h.calls.push([m,p]);if(m==='conversations.mode')h.c.selectedConversation.mode=p.mode;return{}};await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,isComposing:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,ctrlKey:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true});assert.deepEqual(h.calls,[['conversations.mode',{id:'chat:main',mode:'plan'}]]);const pressed=document.querySelector('[role=group][aria-label="对话模式"] [aria-pressed="true"]') as HTMLElement;assert.equal(pressed.textContent,'计划');assert.deepEqual([...document.querySelectorAll('.composer-mode-option')].map(b=>(b as HTMLElement).tabIndex),[-1,0,-1,-1],'only the selected mode is a tab stop');pressed.focus();await h.key(pressed,{key:'Tab',shiftKey:true});assert.equal(h.c.state().execution,'build');assert.equal(document.activeElement?.textContent,'执行','focus follows the selected mode');assert.equal(h.calls.filter(([m]:any)=>m==='conversations.mode').length,2)}finally{await h.close()}
+})
+test('a failed last request explains why under its bubble and resends it without touching the draft',async()=>{
+ const opened:any[]=[];const h=await mount({},{api:{orbMenu:{openSettings:(category:string)=>opened.push(category)}}});try{
+  h.c.draft='half-written';h.c.submitText=async(...args:any[])=>{h.calls.push(['submitText',...args])}
+  const refs=[{kind:'timeline',id:'card',version:'v1'}]
+  h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'old question',generation_status:'completed',created_at:'2026-11-23T08:00:00Z'},{id:'u2',conversation_id:'chat:main',role:'user',text:'try again',references:refs,generation_status:'failed',failure_reason:'authentication',created_at:'2026-11-23T08:01:00Z'}]
+  await h.render()
+  const status=document.querySelector('[data-message-id="u2"] .message-status') as HTMLElement
+  assert.ok(status,'the failure sits under the failed bubble');assert.match(status.textContent??'',/没有收到回复：模型密钥无效/)
+  assert.equal(document.querySelectorAll('.message-status').length,1,'only the failed request carries a status row')
+  const buttons=[...status.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['检查密钥','重新发送'])
+  await h.click(buttons[0]);assert.deepEqual(opened,['secrets'])
+  await h.click(buttons[1]);assert.deepEqual(h.calls.filter(([m]:any)=>m==='submitText'),[['submitText','try again','chat:main',refs]]);assert.equal(h.c.draft,'half-written')
+ }finally{await h.close()}
 })
 test('live captions render cumulative full text then retract without a state frame',async()=>{
  const h=await mount();try{const receive=(text:string,final=false)=>act(async()=>h.ref.current.receive({type:'caption',role:'assistant',text:text.slice(-6),full_text:text,conversation_id:'chat:main',turn_id:'turn',final}));await receive('Long opening stays');assert.ok(document.querySelector('[role=log]')!.textContent!.includes('Long opening stays'));await receive('Long opening stays and grows');assert.equal(document.querySelectorAll('[role=log] .message').length,1);await receive('',true);assert.equal(document.querySelectorAll('[role=log] .message').length,0)}finally{await h.close()}
@@ -414,4 +428,24 @@ test('voice stage surfaces the conversation notice while voice is active',async(
   assert.equal(notice.getAttribute('role'),'alert')
   assert.equal(notice.textContent,'语音连接中断，正在重连…')
  } finally { await h.close() }
+})
+
+test('the pending reply names the assistant and the draft refits when the window resizes',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'hi',generation_status:'pending',created_at:'2026-11-23T08:00:00Z'}]
+  await h.render();assert.equal(document.querySelector('.message-status')?.textContent,'Nova 正在回复…')
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'小星'},defaultAvatar:'data:image/png;base64,'}));assert.equal(document.querySelector('.message-status')?.textContent,'小星 正在回复…')
+  const node=h.byLabel('消息草稿') as HTMLTextAreaElement;Object.defineProperty(node,'scrollHeight',{value:200,configurable:true})
+  await act(async()=>{window.dispatchEvent(new Event('resize'))});assert.equal(node.style.height,'200px')
+ }finally{await h.close()}
+})
+test('hiding the pet pauses its idle clip without rebuilding the player',async()=>{
+ const h=await mount();try{
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'Nova'},defaultAvatar:'data:image/png;base64,'}))
+  const video=document.querySelector('.chat-companion video') as HTMLVideoElement,listen=video.addEventListener.bind(video),events:string[]=[]
+  video.addEventListener=((type:string,...rest:[any])=>{events.push(type);listen(type,...rest)}) as any
+  video.pause=()=>{events.push('pause')};video.play=()=>{events.push('play');return Promise.resolve()}
+  await act(async()=>h.ref.current.setOpen(false));await act(async()=>h.ref.current.setOpen(true))
+  assert.deepEqual(events,['pause','play'],'no listener is added again: the playback control is kept')
+ }finally{await h.close()}
 })

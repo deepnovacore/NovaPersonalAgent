@@ -12,6 +12,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:nova_audio/channel_audio.dart';
 import 'package:nova_audio/nova_audio.dart';
+import '../conversation/dictation_composer.dart';
 import '../conversation/phone_dictation.dart';
 import '../voice/audio_owner.dart';
 import '../voice/voice_settings.dart';
@@ -995,7 +996,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     unawaited(dictation?.cancel());
   }
 
-  bool _showDictationHint = false;
+  /// Another composer comes into view; it starts as text.
+  void _leaveComposer() {
+    _leaveDictation();
+    _mode.reset();
+  }
+
+  late final _mode = DictationMode(chat)..addListener(_changed);
+  final _chatFocus = FocusNode();
   final _voiceSettings = VoiceSettings();
 
   /// Approval decisions sent from this screen, by op id, until the Host answers.
@@ -1035,6 +1043,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   void _dictationText(String text) {
     if (_dictationTarget == null || _dictationTarget != _composerTarget) return;
+    _mode.transcribed();
     chat.text = _dictationBase.isEmpty ? text : '$_dictationBase\n$text';
   }
 
@@ -1062,11 +1071,25 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     unawaited(call.start('chat:main'));
   }
 
+  Future<void> _dictationSettings() async {
+    try {
+      await showVoiceSettings(
+        context,
+        _voiceSettings,
+        dictationOnly: true,
+        language: language,
+      );
+    } catch (_) {
+      message(
+        t('无法读取语音设置，请稍后重试', 'Unable to read speech settings. Try again later.'),
+      );
+    }
+  }
+
   void _beginDictation() {
     final d = dictation;
     if (d == null || d.busy || sending || voiceCall?.busy == true) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _showDictationHint = false);
     _dictationBase = chat.text;
     _dictationTarget = _composerTarget;
     unawaited(d.begin(language));
@@ -1281,6 +1304,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     voiceCall?.dispose();
     dictation?.removeListener(_changed);
     dictation?.dispose();
+    _mode.dispose();
+    _chatFocus.dispose();
     chat.dispose();
     personal?.dispose();
     petAvatar.dispose();
@@ -1402,7 +1427,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             ? taskConversation ?? 'chat:main'
             : 'chat:main',
       );
-      if (idea == null) chat.clear();
+      if (idea == null) {
+        chat.clear();
+        _mode.sent();
+      }
     } catch (error) {
       message(
         error is StateError && error.message == 'chat_message_too_large'
@@ -1620,6 +1648,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         child: WorkbenchPage(
           store: personal!.store,
           page: page,
+          profileScope: 'host.${widget.space.id}',
           showHeading: false,
           language: language,
           onSettings: () => _settings(controller!),
@@ -1641,6 +1670,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       sourceTimeline: TimelineBriefs(
         language: language,
         entries: entries,
+        opening: state.snapshot['timeline_opening'],
         availableEvidenceIds:
             state.snapshot['timeline_available_evidence_ids'] as List? ?? [],
         onAction: (draft) => setState(() {
@@ -1730,7 +1760,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 ),
               );
             } else {
-              _leaveDictation();
+              _leaveComposer();
               setState(() {
                 taskConversation = id;
                 taskOpen = true;
@@ -1861,85 +1891,13 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             onRetry: _startCall,
             onDismiss: () => setState(() => _callPanel = false),
           ),
-        if (dictation != null &&
-            (dictation!.busy || dictation!.notice.isNotEmpty))
-          Padding(
+        if (dictation != null)
+          DictationStatus(
             key: const ValueKey('space.dictation.status'),
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    dictation!.partial.isNotEmpty
-                        ? dictation!.partial
-                        : dictation!.notice.isNotEmpty
-                        ? switch (dictation!.notice) {
-                            'microphone_denied' => t(
-                              '请在系统设置中允许麦克风访问',
-                              'Allow microphone access in Settings',
-                            ),
-                            'dictation_settings_required' => t(
-                              '请先配置语音识别服务',
-                              'Configure a speech recognition service first',
-                            ),
-                            'dictation_empty' => t(
-                              '没有识别到内容，草稿已保留',
-                              'No speech recognized. Draft preserved.',
-                            ),
-                            'audio_in_use' => t(
-                              '麦克风正被其他功能使用',
-                              'The microphone is in use by another feature',
-                            ),
-                            _ => t(
-                              '暂时无法识别语音，草稿已保留',
-                              'Speech recognition unavailable. Draft preserved.',
-                            ),
-                          }
-                        : dictation!.transcribing
-                        ? t('正在识别…', 'Transcribing…')
-                        : t('松开后转为文字', 'Release to transcribe'),
-                    style: TextStyle(color: Nova.secondary, fontSize: 13),
-                  ),
-                ),
-                if (dictation!.notice == 'dictation_settings_required')
-                  TextButton(
-                    onPressed: () async {
-                      try {
-                        await showVoiceSettings(
-                          context,
-                          _voiceSettings,
-                          dictationOnly: true,
-                          language: language,
-                        );
-                      } catch (_) {
-                        message(
-                          t(
-                            '无法读取语音设置，请稍后重试',
-                            'Unable to read speech settings. Try again later.',
-                          ),
-                        );
-                      }
-                    },
-                    child: Text(t('设置', 'Settings')),
-                  ),
-                if (dictation!.busy)
-                  TextButton(
-                    onPressed: dictation!.cancel,
-                    child: Text(t('取消', 'Cancel')),
-                  ),
-              ],
-            ),
-          ),
-        if (_showDictationHint && dictation?.busy != true)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
-            child: Text(
-              t(
-                '按住麦克风说话，松开后转成文字',
-                'Hold the microphone, then release to transcribe',
-              ),
-              style: TextStyle(color: Nova.secondary, fontSize: 13),
-            ),
+            dictation: dictation!,
+            mode: _mode,
+            language: language,
+            onSettings: () => unawaited(_dictationSettings()),
           ),
         SafeArea(
           top: false,
@@ -1951,86 +1909,102 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 borderRadius: BorderRadius.circular(26),
               ),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
+                padding: EdgeInsets.fromLTRB(
+                  dictation != null ? 6 : 18,
+                  6,
+                  6,
+                  6,
+                ),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: chat,
-                        enabled: !sending && dictation?.busy != true,
-                        style: TextStyle(fontSize: 16, color: Nova.text),
-                        decoration: InputDecoration(
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          disabledBorder: InputBorder.none,
-                          hintText: state.hostOnline
-                              ? t('发送给 Host', 'Message Host')
-                              : state.waitingForApproval
-                              ? t(
-                                  '等待电脑确认绑定',
-                                  'Waiting for the computer to confirm pairing',
-                                )
-                              : t(
-                                  'Host 离线，聊天不可用',
-                                  'Host offline; chat unavailable',
-                                ),
-                          hintStyle: TextStyle(color: Nova.tertiary),
-                        ),
-                        onSubmitted: (_) => send(),
-                      ),
-                    ),
-                    if (tab == 0 && _voiceAvailable(state))
-                      IconButton(
-                        key: const ValueKey('space.call.start'),
-                        tooltip: t('语音通话', 'Voice call'),
-                        onPressed:
-                            state.hostOnline &&
-                                voiceCall?.busy != true &&
-                                dictation?.busy != true
-                            ? _startCall
-                            : null,
-                        icon: const Icon(LucideIcons.phone, size: 22),
-                      ),
                     if (dictation != null)
-                      Tooltip(
-                        message: t('按住说话', 'Hold to speak'),
-                        triggerMode: TooltipTriggerMode.manual,
-                        child: GestureDetector(
-                          key: const ValueKey('space.dictation.mic'),
-                          onTap: () =>
-                              setState(() => _showDictationHint = true),
-                          onLongPressStart: (_) => _beginDictation(),
-                          onLongPressEnd: (_) => dictation!.finish(),
-                          onLongPressCancel: () => dictation!.cancel(),
-                          child: Semantics(
-                            button: true,
-                            label: t('按住说话', 'Hold to speak'),
-                            child: SizedBox(
-                              width: 42,
-                              height: 48,
-                              child: Icon(
-                                LucideIcons.mic,
-                                size: 22,
-                                color: dictation!.recording
-                                    ? Nova.red
-                                    : Nova.secondary,
-                              ),
-                            ),
-                          ),
-                        ),
+                      DictationToggle(
+                        key: const ValueKey('space.dictation.toggle'),
+                        dictation: dictation!,
+                        mode: _mode,
+                        language: language,
+                        focus: _chatFocus,
+                        enabled: !sending,
                       ),
-                    IconButton.filled(
-                      tooltip: t('发送', 'Send'),
-                      onPressed: canSend ? send : null,
-                      icon: const Icon(LucideIcons.arrowUp, size: 20),
-                      style: IconButton.styleFrom(
-                        fixedSize: const Size(40, 40),
-                        backgroundColor: Nova.accent,
-                        foregroundColor: Nova.onAccent,
-                        disabledBackgroundColor: Nova.separator,
-                        disabledForegroundColor: Nova.tertiary,
+                    Expanded(
+                      child: dictation != null && _mode.pad
+                          ? DictationPad(
+                              key: const ValueKey('space.dictation.mic'),
+                              dictation: dictation!,
+                              mode: _mode,
+                              language: language,
+                              enabled: !sending && voiceCall?.busy != true,
+                              hasDraft: chat.text.isNotEmpty,
+                              onBegin: _beginDictation,
+                            )
+                          : TextField(
+                              controller: chat,
+                              focusNode: _chatFocus,
+                              enabled: !sending && dictation?.busy != true,
+                              style: TextStyle(fontSize: 16, color: Nova.text),
+                              decoration: InputDecoration(
+                                filled: false,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                hintText: state.hostOnline
+                                    ? t('发送给 Host', 'Message Host')
+                                    : state.waitingForApproval
+                                    ? t(
+                                        '等待电脑确认绑定',
+                                        'Waiting for the computer to confirm pairing',
+                                      )
+                                    : t(
+                                        'Host 离线，聊天不可用',
+                                        'Host offline; chat unavailable',
+                                      ),
+                                hintStyle: TextStyle(color: Nova.tertiary),
+                              ),
+                              onSubmitted: (_) => send(),
+                            ),
+                    ),
+                    DictationCollapse(
+                      collapsed: _mode.holding,
+                      child: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: chat,
+                        builder: (context, value, _) {
+                          // With nothing to send the key starts a call.
+                          final callKey =
+                              tab == 0 &&
+                              _voiceAvailable(state) &&
+                              value.text.trim().isEmpty;
+                          return IconButton.filled(
+                            key: callKey
+                                ? const ValueKey('space.call.start')
+                                : null,
+                            tooltip: callKey
+                                ? t('语音通话', 'Voice call')
+                                : t('发送', 'Send'),
+                            onPressed: callKey
+                                ? state.hostOnline &&
+                                          voiceCall?.busy != true &&
+                                          dictation?.busy != true
+                                      ? _startCall
+                                      : null
+                                : canSend
+                                ? send
+                                : null,
+                            icon: Icon(
+                              callKey ? LucideIcons.phone : LucideIcons.arrowUp,
+                              size: callKey ? 20 : 22,
+                            ),
+                            style: IconButton.styleFrom(
+                              backgroundColor: callKey
+                                  ? Nova.voice
+                                  : Nova.accent,
+                              foregroundColor: Nova.onAccent,
+                              disabledBackgroundColor: Nova.separator,
+                              disabledForegroundColor: Nova.tertiary,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -2109,10 +2083,11 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     ),
     language: language,
     life: c.state.snapshot,
-    draft: {
-      'about':
-          (c.state.snapshot['profile_presentation'] as Map?)?['about'] ?? '',
-    },
+    // The whole presentation: `source` tells a generated profile from the
+    // typed introduction the Host still projects before one exists.
+    draft: Map<String, dynamic>.from(
+      c.state.snapshot['profile_presentation'] as Map? ?? const {},
+    ),
     onOpen: (page) {
       if (page == 5) {
         _openPersonalPage(t('个人资料', 'Profile'), () => _profileDetails(c.state));
@@ -2446,7 +2421,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 tooltip: t('返回任务', 'Back to tasks'),
                 icon: const Icon(LucideIcons.chevronLeft),
                 onPressed: () {
-                  _leaveDictation();
+                  _leaveComposer();
                   setState(() => taskOpen = false);
                 },
               )
@@ -2515,7 +2490,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               index: tab,
               onTap: (v) {
                 FocusManager.instance.primaryFocus?.unfocus();
-                if (v != tab) _leaveDictation();
+                if (v != tab) _leaveComposer();
                 setState(() => tab = v);
               },
               items: [

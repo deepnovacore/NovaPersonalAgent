@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'shared_idea_suggestions.dart';
 import 'scheduled_tasks_page.dart';
+import 'profile_tags.dart';
 import 'news_interests.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -65,8 +66,13 @@ class WorkbenchPage extends StatefulWidget {
     this.showHeading = true,
     this.language = 'en',
     this.localProfile,
+    this.profileScope = 'host',
   });
   final PersonalStore store;
+
+  /// Keys the Profile's "last visit" time; one per Space so profiles never
+  /// borrow each other's visits.
+  final String profileScope;
   final Widget Function(bool excludeAbout)? localProfile;
 
   /// 0 reminders, 1 feeds, 2 todos, 3 ideas, 4 goals, 5 profile.
@@ -950,73 +956,51 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   List<Widget> _profile(Map<String, dynamic> life) {
     final snapshot = store.snapshot;
     final profile = life['profile'] as Map? ?? {};
-    final confirmed = profile['about'] as String? ?? '';
-    final version = profile['version'] as int? ?? 0;
     final draft =
         snapshot?.object('profile_preparation')['draft'] as Map? ?? {};
-    final suggested = version > 0 ? '' : draft['about'] as String? ?? '';
-    final work = version > 0 ? const [] : _rows(draft['work']);
-    final about = confirmed.isNotEmpty ? confirmed : suggested;
-    final interests = (draft['interests'] as List? ?? [])
-        .whereType<String>()
-        .toList();
+    // The profile is written only by source processing. An introduction the
+    // user once typed is shown until a generated profile exists (the desktop
+    // profile page follows the same rule); `profile.version` no longer hides
+    // anything.
+    final written = profile['about'] as String? ?? '';
+    final generated =
+        draft['source'] != 'empty' &&
+        [
+          draft['about'],
+          draft['work'],
+          draft['interest_items'],
+          draft['interests'],
+          draft['keywords'],
+        ].any(
+          (value) => value is String
+              ? value.isNotEmpty
+              : value is List && value.isNotEmpty,
+        );
+    final legacy = !generated && written.isNotEmpty;
+    final work = _rows(draft['work']);
+    final about = generated ? draft['about'] as String? ?? '' : written;
+    // Structured items first; older hosts send "label：detail" strings.
+    final interests = profileInterestItems(
+      draft['interest_items'] is List &&
+              (draft['interest_items'] as List).isNotEmpty
+          ? draft['interest_items']
+          : draft['interests'],
+    );
+    final keywords = profileKeywordItems(draft['keywords']);
     final memory = snapshot?.object('memory') ?? {};
     final overview = memory['overview'] as Map?;
     final entries = _rows(
       memory['entries'],
     ).where((e) => '${e['content'] ?? ''}'.trim().isNotEmpty).toList();
-    Future<void> editAbout() async {
-      final text = await _edit(
-        'About you',
-        confirmed.isNotEmpty
-            ? confirmed
-            : [
-                suggested,
-                for (final item in work) '${item['title']}：${item['text']}',
-              ].where((s) => s.isNotEmpty).join('\n\n'),
-        limit: 5000,
-      );
-      if (text == null) return;
-      await _run(
-        () => store.mutate({
-          'op': 'profile',
-          'about': text,
-          'expected_version': version,
-        }),
-      );
-    }
-
     return [
       NovaSection(
         header: t('About me'),
-        footer:
-            widget.localProfile != null &&
-                version == 0 &&
-                confirmed.isEmpty &&
-                suggested.isEmpty
-            ? t(
-                'Add your introduction here. Information from connected sources appears below.',
-              )
-            : t(
-                confirmed.isNotEmpty
-                    ? 'Written by you'
-                    : version > 0
-                    ? 'You cleared your introduction. Write a new one any time.'
-                    : suggested.isNotEmpty || work.isNotEmpty
-                    ? 'Drafted by Nova from your recent work. Edit any time.'
-                    : 'Nova will draft one after reading your sources, or write your own.',
-              ),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(0, 22),
-          onPressed: store.available ? editAbout : null,
-          child: Text(
-            t(about.isEmpty ? 'Write' : 'Edit'),
-            style: TextStyle(
-              fontSize: 15,
-              color: store.available ? Nova.accent : Nova.tertiary,
-            ),
-          ),
+        footer: t(
+          legacy
+              ? 'Written by you'
+              : about.isNotEmpty || work.isNotEmpty
+              ? 'Drafted by Nova from your recent work.'
+              : 'Nova will draft one after reading your sources.',
         ),
         children: [
           Container(
@@ -1036,7 +1020,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       if (widget.localProfile != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: widget.localProfile!(version > 0 || confirmed.isNotEmpty),
+          child: widget.localProfile!(legacy),
         ),
       if (work.isNotEmpty)
         NovaSection(
@@ -1050,15 +1034,19 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               ),
           ],
         ),
-      if (interests.isNotEmpty)
+      if (interests.isNotEmpty || keywords.isNotEmpty)
         NovaSection(
-          header: widget.language == 'zh' ? '关注' : 'Interests',
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(interests.join(' · ')),
+                child: ProfileTags(
+                  scope: widget.profileScope,
+                  keywords: keywords,
+                  interests: interests,
+                  language: widget.language,
+                ),
               ),
             ),
           ],

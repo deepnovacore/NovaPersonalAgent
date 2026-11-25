@@ -133,9 +133,8 @@ void main() {
     },
   );
   test(
-    'writer repairs the indicated display field without changing originals',
+    'writer drops an item with a display defect without changing originals',
     () async {
-      var repairs = 0;
       final record = <String, dynamic>{
         'evidence_id': 'e1',
         'chat': 'c1',
@@ -145,48 +144,34 @@ void main() {
         'text': originals['e1']['text'],
       };
       final before = jsonEncode(record);
+      final stages = <String>[];
       final writer = ProfileWriter(
         complete: (stage, instructions, input) async {
+          stages.add(stage);
           if (stage == 'observations') {
             return {
-              'facts': [
-                {
-                  'text': '【事】本人协调验收',
-                  'relevance': 'ongoing_work',
-                  'refs': ['e1'],
-                },
+              'work': [
+                for (final (title, text) in [
+                  ('协作验收', '与p11协调验收'),
+                  ('本地服务', '维护localhost上的服务'),
+                  ('接口验收', '协调接口验收与本地服务验证'),
+                ])
+                  {
+                    'title': title,
+                    'text': text,
+                    'refs': ['e1'],
+                  },
               ],
             };
           }
-          if (stage == 'timeline_select') return {'topics': []};
-          if (stage == 'review') return {'review_notes': []};
-          if (stage == 'repair') {
-            repairs++;
-            expect(input['validation_error'], 'ungrounded_projection');
-            expect(input['validation_detail'], {
-              'path': 'profile.work.text',
-              'reason': repairs == 1 ? 'internal_alias' : 'local_address',
-            });
-            expect(instructions, contains('服务功能'));
-          }
-          return {
-            'timeline': [],
-            'profile': {
-              'work': {
-                'text': repairs == 0
-                    ? '与p11协调验收'
-                    : repairs == 1
-                    ? '维护localhost上的服务'
-                    : '协调接口验收与本地服务验证。',
-                'evidence_ids': ['e1'],
-              },
-            },
-          };
+          return {};
         },
       );
       final result = jsonDecode(await writer.generate([record])) as List;
-      expect(repairs, 2);
-      expect(result.single['text'], '协调接口验收与本地服务验证。');
+      // No repair round: the defective items are simply not appended.
+      expect(stages, ['observations', 'profile_compact']);
+      expect(result.single['key'], 'work');
+      expect(result.single['text'], '接口验收：协调接口验收与本地服务验证');
       expect(jsonEncode(record), before);
     },
   );

@@ -64,7 +64,8 @@ test('worker Life transitions are transactional, idempotent, CAS fenced and reco
   const todo=mutate({op:'create',kind:'todo',title:'第一课',goal_id:goal.id},'todo')
   const before=loaded.revision
   mutate({op:'update',kind:'todo',id:todo.id,expected_version:1,status:'done'},'done')
-  assert.throws(()=>mutate({op:'profile',expected_version:0,about:'过期更新'},'stale',before),/version_conflict/)
+  assert.throws(()=>mutate({op:'create',kind:'idea',title:'过期更新'},'stale',before),/version_conflict/)
+  assert.throws(()=>mutate({op:'profile',expected_version:0,about:'手写介绍'},'profile'),'the hand-written profile is read-only')
   assert.throws(()=>mutate({op:'undo_create',id:todo.id,expected_version:1},'undo-edited'),/version_conflict/)
   assert.throws(()=>mutate({op:'create',kind:'todo',title:'坏链接',goal_id:'missing'},'bad'),/goal_not_found/)
   assert.deepEqual(mutate({op:'update',kind:'todo',id:todo.id,expected_version:1,status:'done'},'done',before),{id:todo.id,version:2},'receipt retries succeed despite stale aggregate CAS')
@@ -79,9 +80,9 @@ test('worker Life transitions are transactional, idempotent, CAS fenced and reco
 test('accepted Understanding candidates retain source, span and decision in their evidence event',()=>{
  const {db,run}=setup()
  try{
-  const loaded=run('life_load',{namespace,legacy:empty()}),row=understandingFixture().find(r=>r.candidate.kind==='profile')!
-  run('life_mutate',{namespace,expectedRevision:loaded.revision,requestId:'candidate:'+row.candidate.id,input:{op:'profile',expected_version:0,about:row.candidate.text},provenance:{type:'accepted_candidate',row}})
-  const entry=(memoryOperation(db,'list',{}) as EntryRevision[]).find(r=>r.kind==='profile')!
+  const loaded=run('life_load',{namespace,legacy:empty()}),row=understandingFixture().find(r=>r.candidate.kind==='idea')!
+  run('life_mutate',{namespace,expectedRevision:loaded.revision,requestId:'candidate:'+row.candidate.id,input:{op:'create',kind:'idea',title:row.candidate.text.slice(0,200)},provenance:{type:'accepted_candidate',row}})
+  const entry=(memoryOperation(db,'list',{}) as EntryRevision[]).find(r=>r.kind==='idea')!
   const evidence=memoryOperation(db,'evidence',{id:entry.evidence_refs[0]}) as EvidenceRecord
   assert.equal(evidence.source_kind,'user_correction')
   assert.equal(evidence.extracted.event,'accepted_candidate')
@@ -96,11 +97,11 @@ test('out-of-band domain edits invalidate aggregate CAS and load refreshes the v
  const {db,run}=setup()
  try{
   const first=run('life_load',{namespace,legacy:empty()})
-  const added=run('life_mutate',{namespace,expectedRevision:first.revision,requestId:'profile',input:{op:'profile',expected_version:0,about:'旧内容'}})
-  const profile=(memoryOperation(db,'list',{}) as EntryRevision[]).find(r=>r.kind==='profile')!
-  memoryOperation(db,'merge',{entry_id:profile.entry_id,expected_revision:profile.revision,kind:profile.kind,origin:'stated',written_by:'user_correction',evidence_refs:profile.evidence_refs,content:{...profile.content,text:'手改'},recorded_at:new Date().toISOString()})
-  assert.throws(()=>run('life_mutate',{namespace,expectedRevision:added.revision,requestId:'stale',input:{op:'profile',expected_version:1,about:'不得覆盖'}}),/version_conflict/)
-  const loaded=run('life_load',{namespace,legacy:empty()});assert.equal(loaded.state.profile.about,'手改');assert.equal(loaded.state.profile.version,2);assert.equal(loaded.revision,added.revision+1)
+  const added=run('life_mutate',{namespace,expectedRevision:first.revision,requestId:'todo',input:{op:'create',kind:'todo',title:'旧内容'}})
+  const todo=(memoryOperation(db,'list',{}) as EntryRevision[]).find(r=>r.kind==='todo')!
+  memoryOperation(db,'merge',{entry_id:todo.entry_id,expected_revision:todo.revision,kind:todo.kind,origin:'stated',written_by:'user_correction',evidence_refs:todo.evidence_refs,content:{...todo.content,text:'手改'},recorded_at:new Date().toISOString()})
+  assert.throws(()=>run('life_mutate',{namespace,expectedRevision:added.revision,requestId:'stale',input:{op:'update',kind:'todo',id:added.result.id,expected_version:1,title:'不得覆盖'}}),/version_conflict/)
+  const loaded=run('life_load',{namespace,legacy:empty()});assert.equal(loaded.state.todos[0]!.title,'手改');assert.equal(loaded.state.todos[0]!.version,2);assert.equal(loaded.revision,added.revision+1)
  }finally{db.close()}
 })
 
@@ -129,8 +130,8 @@ test('Life evidence processing requires an explicit host provider grant, includi
   const first=run('life_load',{namespace,legacy:{...empty(),profile:{about:'legacy profile',version:1}}})
   let profile=(memoryOperation(db,'list',{}) as EntryRevision[]).find(r=>r.kind==='profile')!
   assert.equal(memoryOperation(db,'processing_stamp',{ids:profile.evidence_refs,purpose:'extraction',provider:'consented-model'}),null)
-  run('life_mutate',{namespace,expectedRevision:first.revision,requestId:'consented',input:{op:'profile',expected_version:1,about:'可整理内容'},processingGrant})
-  profile=(memoryOperation(db,'list',{}) as EntryRevision[]).find(r=>r.kind==='profile')!
+  run('life_mutate',{namespace,expectedRevision:first.revision,requestId:'consented',input:{op:'create',kind:'idea',title:'可整理内容'},processingGrant})
+  profile=(memoryOperation(db,'list',{}) as EntryRevision[]).find(r=>r.kind==='idea')!
   assert.equal(typeof memoryOperation(db,'processing_stamp',{ids:profile.evidence_refs,purpose:'extraction',provider:'consented-model'}),'string')
   assert.equal(memoryOperation(db,'processing_stamp',{ids:profile.evidence_refs,purpose:'extraction',provider:'other-model'}),null)
   const grantedNamespace='personal:granted:life:'
@@ -153,19 +154,17 @@ test('host may register a previously missing legacy backup path without replacin
 })
 
 
-test('empty cutover creates no Profile or migration evidence and explicit blank Profile remains durable',()=>{
+test('empty cutover creates no Profile or migration evidence, and the hand-written Profile can no longer be written',()=>{
  const {db,run}=setup(),processingGrant={revision:1,scope_revision:0,extraction_provider:'consented-model',embedding_provider:null}
  try{
-  let loaded=run('life_load',{namespace,legacy:empty(),processingGrant})
+  const loaded=run('life_load',{namespace,legacy:empty(),processingGrant})
   assert.deepEqual(memoryOperation(db,'list',{}),[])
   assert.equal(db.prepare('SELECT COUNT(*) n FROM memory_evidence').get()!.n,0)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM source_grants').get()!.n,0)
   assert.notEqual(run('life_load',{namespace}),null)
-  loaded=run('life_mutate',{namespace,expectedRevision:loaded.revision,requestId:'blank-profile',input:{op:'profile',expected_version:0,about:''}})
-  assert.deepEqual(loaded.state.profile,{about:'',version:1})
-  const profile=(memoryOperation(db,'list',{}) as EntryRevision[])[0]!
-  assert.equal(profile.kind,'profile');assert.equal(profile.content.legacy,false)
-  assert.deepEqual(run('life_load',{namespace}).state.profile,{about:'',version:1})
+  assert.throws(()=>run('life_mutate',{namespace,expectedRevision:loaded.revision,requestId:'blank-profile',input:{op:'profile',expected_version:0,about:''}}))
+  assert.deepEqual(memoryOperation(db,'list',{}),[])
+  assert.deepEqual(run('life_load',{namespace}).state.profile,{about:'',version:0})
  }finally{db.close()}
 })
 
@@ -176,11 +175,11 @@ test('failed Life revision insert rolls back evidence, processing grant and rece
   const snapshot=()=>['memory_evidence','source_grants','memory_revisions','memory_life_meta'].map(table=>db.prepare('SELECT * FROM '+table).all())
   const before=snapshot();let injected=false
   const faulty={exec:db.exec.bind(db),close:db.close.bind(db),prepare:(sql:string)=>{if(sql==='INSERT INTO memory_revisions VALUES(?,?,?)'){assert.equal(db.prepare('SELECT COUNT(*) n FROM memory_evidence').get()!.n,1,'evidence is already in the transaction');assert.equal(db.prepare('SELECT COUNT(*) n FROM source_grants').get()!.n,1,'grant is already in the transaction');injected=true;throw Error('synthetic revision failure')}return db.prepare(sql)}}
-  const request={namespace,expectedRevision:loaded.revision,requestId:'atomic-profile',input:{op:'profile',expected_version:0,about:'retry me'},processingGrant}
+  const request={namespace,expectedRevision:loaded.revision,requestId:'atomic-idea',input:{op:'create',kind:'idea',title:'retry me'},processingGrant}
   assert.throws(()=>memoryOperation(faulty,'life_mutate',request),/synthetic revision failure/)
   assert.equal(injected,true);assert.deepEqual(snapshot(),before)
   run('life_mutate',request);run('life_mutate',request)
-  assert.equal((memoryOperation(db,'list',{}) as EntryRevision[]).filter(row=>row.kind==='profile').length,1)
+  assert.equal((memoryOperation(db,'list',{}) as EntryRevision[]).filter(row=>row.kind==='idea').length,1)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM memory_evidence').get()!.n,1)
  }finally{db.close()}
 })

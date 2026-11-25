@@ -2,23 +2,25 @@
 
 :root {
   color-scheme: light;
-  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  --plate: #fff;
-  --surface: #f6f7f9;
-  --surface-raised: #eef1f4;
-  --surface-active: #fff;
-  --line: rgba(24, 31, 41, .1);
-  --line-strong: rgba(24, 31, 41, .2);
-  --ink: #20252c;
-  --ink-dim: #626b76;
-  --ink-faint: #858e99;
-  --accent: #c86712;
-  --accent-strong: #aa520c;
-  --accent-wash: rgba(200, 103, 18, .09);
-  --warn: #b42318;
-  --warn-wash: rgba(180, 35, 24, .07);
-  --ok: #1e7a3a;
-  --ok-wash: rgba(30, 122, 58, .08);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* Palette comes from the shared Nova tokens in react/theme.css (light and dark). */
+  --plate: var(--nova-surface);
+  --surface: var(--nova-canvas);
+  --surface-raised: var(--nova-inset);
+  --surface-active: var(--nova-surface);
+  --line: var(--nova-line);
+  --line-strong: var(--nova-line-strong);
+  --ink: var(--nova-ink);
+  --ink-dim: var(--nova-ink-dim);
+  --ink-faint: var(--nova-ink-faint);
+  --accent: var(--nova-accent);
+  --accent-strong: var(--nova-accent-ink);
+  --accent-wash: var(--nova-accent-wash);
+  --accent-ink: var(--nova-on-accent);
+  --warn: var(--nova-danger);
+  --warn-wash: var(--nova-danger-wash);
+  --ok: var(--nova-ok);
+  --ok-wash: var(--nova-ok-wash);
   --label-col: 106px;
 }
 
@@ -625,7 +627,9 @@ button:disabled { cursor: default; opacity: .45; }
 
 .secret > .key-link {
   flex: none;
+  min-width: 64px;
   margin-left: auto;
+  text-align: right;
   color: var(--ink-dim);
   font-size: 11px;
   line-height: 1.4;
@@ -633,6 +637,8 @@ button:disabled { cursor: default; opacity: .45; }
 }
 
 .secret > .key-link:hover { color: var(--accent-strong); text-decoration: underline; }
+/* Rows without a "获取密钥" link keep the same input width as the rows that have one. */
+.secret:not(:has(> .key-link))::after { content: ""; flex: 0 0 64px; }
 
 .badge {
   padding: 2px 8px;
@@ -1060,9 +1066,9 @@ input:is([type="date"], [type="time"]) { min-height: var(--control-height-lg); p
 #connections-section fieldset .personal-consent { margin: 4px 0; padding: 6px; }
 @media (forced-colors: active) { input[type="checkbox"] { accent-color: auto; } }
 @media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; --plate: #191c20; --surface: #22262c; --surface-raised: #2b3038; --surface-active: #292e35; --line: rgba(235, 240, 248, .12); --line-strong: rgba(235, 240, 248, .25); --ink: #eef1f5; --ink-dim: #b0b8c5; --ink-faint: #8b95a5; --accent: #efa866; --accent-strong: #ffc18b; --accent-wash: rgba(239, 168, 102, .12); --accent-ink: #191c20; --ok: #8dd9a5; --ok-wash: rgba(141, 217, 165, .12); }
+  :root { color-scheme: dark; }
   input::placeholder { color: var(--ink-faint); }
-  #settings-save { color: #191c20; }
+  #settings-save { color: var(--nova-on-accent); }
 }
 
 #connections-section .personal-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
@@ -1104,7 +1110,7 @@ button[aria-busy="true"]::before { content: ""; display: inline-block; width: 12
  * Page sits on --page; every section is a rounded card on --plate. Nav icons
  * are CSS masks so the contract-pinned nav markup stays text-only. */
 :root {
-  --page: #f6f6f7;
+  --page: var(--nova-canvas);
   --radius: var(--radius-xl);
   --radius-sm: var(--radius-lg);
   --nav-active: var(--accent-wash);
@@ -1182,12 +1188,15 @@ header h1 { font-size: 20px; font-weight: 650; letter-spacing: 0; }
 .model-subnav { display:flex; gap:6px; margin:14px 0; padding:4px; border:1px solid var(--line); border-radius:999px; background:var(--surface-inset); }
 .model-subnav button { flex:1; border:0; border-radius:999px; padding:7px 12px; background:transparent; color:var(--ink-dim); font:600 12px/1.4 var(--sans,inherit); cursor:pointer; }
 .model-subnav button[aria-selected="true"] { background:var(--surface-raised); color:var(--ink); box-shadow:var(--shadow-1); }
-.model-route-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px 14px; align-items:center; padding:12px 0; border-top:1px solid var(--line); }
+.model-route-row { display:grid; grid-template-columns:minmax(150px,1fr) auto; gap:10px 14px; align-items:center; padding:12px 0; border-top:1px solid var(--line); }
 .model-route-row:first-child { border-top:0; }
 .model-route-copy { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .model-route-copy small { color:var(--ink-faint); font-size:11px; }
 .model-route-controls { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
 .model-route-controls select { min-width:150px; max-width:240px; }
+/* The automatic choice explains itself on its own line, under the selects it changed. */
+.model-route-autopick { flex-basis:100%; contain:inline-size; text-align:right; font-size:12px; line-height:1.5; color:var(--nova-accent-ink); }
+@media (max-width:600px){ .model-route-autopick{text-align:left} }
 @media (max-width:600px){ .model-route-row{grid-template-columns:1fr} .model-route-controls{justify-content:flex-start} }
 
 .setting-section,
@@ -1265,12 +1274,7 @@ footer {
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #141516;
-    --plate: #212225;
-    --surface: #2a2c30;
-    --surface-raised: #33353a;
-    --surface-active: #303236;
-    --nav-active: rgba(200, 103, 18, .16);
+    --nav-active: var(--nova-accent-wash);
     --card-shadow: none;
   }
   .settings-nav .nav-item:hover { background: rgba(255, 255, 255, .05); }
@@ -1735,8 +1739,34 @@ label.toggle-row:last-child,
 #knowledge-panel .knowledge-source-action.rt-Button.destructive[data-armed="true"] { border-color: var(--warn); background: var(--warn-wash); }
 
 .secret > button.test { flex: none; }
-.secret > .key-test-result { flex: 1 0 100%; min-height: 0; font-size: 12px; line-height: 1.5; color: var(--ink-dim); }
+.secret > .key-test-result { order: 2; flex: 1 0 100%; min-height: 0; font-size: 12px; line-height: 1.5; color: var(--ink-dim); }
 .secret > .key-test-result:empty { display: none; }
 .secret > .key-test-result[data-status="ok"] { color: var(--ok, #2f9e6f); }
 .secret > .key-test-result[data-status="warn"] { color: var(--warn, #c9822b); }
 .secret > .badge[data-staged="1"] { color: var(--warn, #c9822b); }
+.local-model-card { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px var(--space-4); align-items:center; padding:var(--space-3) 0; border-top:1px solid var(--line); }
+.local-model-choice { display:flex; gap:10px; align-items:flex-start; min-width:0; cursor:pointer; }
+.local-model-choice input { margin-top:3px; }
+.local-model-copy { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.local-model-copy strong { font-size:var(--text-base); font-weight:var(--weight-semibold); }
+.local-model-copy small { color:var(--ink-faint); font-size:var(--text-sm); line-height:var(--leading-normal); }
+.local-model-actions { display:flex; gap:var(--space-2); align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+.local-model-actions button { display:inline-flex; align-items:center; gap:6px; }
+.local-model-actions progress { width:96px; height:6px; border:0; border-radius:var(--radius-pill); overflow:hidden; appearance:none; background:var(--nova-inset); }
+.local-model-actions progress::-webkit-progress-bar { background:var(--nova-inset); }
+.local-model-actions progress::-webkit-progress-value { border-radius:var(--radius-pill); background:var(--accent); }
+.local-model-percent { color:var(--ink-dim); font-size:var(--text-sm); font-variant-numeric:tabular-nums; }
+.local-model-error { grid-column:1 / -1; margin:0; }
+.badge[data-fit="recommended"] { border-color:color-mix(in srgb, var(--ok) 35%, transparent); background:var(--ok-wash); color:var(--ok); }
+.local-model-notice { display:flex; align-items:center; gap:var(--space-2); }
+.local-model-notice svg { flex:none; color:var(--accent); }
+#local-models h3 { margin:var(--space-5) 0 var(--space-1); font-size:var(--text-base); }
+#model-service { margin:var(--space-3) 0; }
+@media (max-width:600px){ .local-model-card{grid-template-columns:1fr} .local-model-actions{justify-content:flex-start} }
+
+/* A single executor category needs no tab bar; the pane caption already names it. */
+.executor-subnav:has(> .executor-tab:only-child) { display: none; }
+/* 创建空间 is the one action on the 设备 page. */
+#space-host-section .space-create { justify-self: start; border-color: transparent; background: var(--nova-accent); color: var(--nova-on-accent); font-weight: 600; }
+#space-host-section .space-create:hover:not(:disabled) { background: var(--nova-accent-hover); color: var(--nova-on-accent); }
+.executor-subnav:has(> .executor-tab:only-child) ~ .executor-pane > .executor-pane-caption { display: none; }

@@ -13,7 +13,6 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/model_client.dart';
 import '../context/local_publication.dart';
 import '../context/profile_agent.dart';
-import '../context/profile_corrections.dart';
 import 'components.dart';
 import 'local_profile_results.dart';
 import 'theme.dart';
@@ -146,142 +145,29 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     }
   }
 
-  Future<void> _correctProfile(String category) async {
-    await _loadProvider();
-    if (!mounted || provider == null) throw StateError('model_required');
-    final selectedProvider = provider!;
-    final value = TextEditingController(
-      text:
-          profile.corrections.values(
-            profile.repository.correctionScope,
-          )[category] ??
-          '',
-    );
-    try {
-      final accepted = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: Text(
-            t(
-              '修改${ProfileCorrections.categories[category]}',
-              'Edit personal info',
-            ),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  t(
-                    '你填写的内容会替代对应的推测，保存在手机，并允许以下模型用于后续个人信息和对话：\n\n$providerLabel',
-                    'Your text replaces the corresponding inference and is saved on this phone. You allow the following model to use it for future personal info and conversations:\n\n$providerLabel',
-                  ),
-                ),
-                TextField(controller: value, maxLines: 4, maxLength: 2600),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('保存并允许使用', 'Save and allow use')),
-            ),
-          ],
-        ),
-      );
-      if (accepted == true) {
-        await _requireProvider(selectedProvider);
-        await profile.corrections.correct(
-          profile.repository.correctionScope,
-          category,
-          value.text,
-          selectedProvider,
-        );
-      }
-    } finally {
-      value.dispose();
-    }
-  }
-
   Future<void> _showResults() async {
-    var editing = false;
-    String? correctionError;
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
-        builder: (routeContext) => StatefulBuilder(
-          builder: (context, refresh) => Scaffold(
-            backgroundColor: Nova.page,
-            appBar: AppBar(
-              title: Text(t('近况与个人信息', 'Updates and personal info')),
-            ),
-            body: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                LocalProfileResults(
-                  host: host,
-                  publication: widget.publication,
-                  repository: profile.repository,
-                  generation: widget.generation,
-                  kind: 'all',
-                  language: widget.language,
-                  adoptTodo: widget.adoptTodo,
-                  revision: profile.repository.value?['revision'] as int? ?? 0,
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(t('补充或修改个人信息', 'Edit personal info')),
-                  subtitle: Text(
-                    t(
-                      '你填写的内容将替代对应的推测。',
-                      'What you enter replaces the corresponding inference.',
-                    ),
-                  ),
-                ),
-                if (provider == null) const Text('请先在设置中配置模型，再保存个人信息。'),
-                if (correctionError != null)
-                  Text(
-                    correctionError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                for (final category in ProfileCorrections.categories.entries)
-                  ListTile(
-                    title: Text(category.value),
-                    subtitle: Text(
-                      profile.corrections.values(
-                            profile.repository.correctionScope,
-                          )[category.key] ??
-                          t('未填写', 'Not provided'),
-                    ),
-                    trailing: const Icon(LucideIcons.pencil),
-                    onTap: editing || busy || provider == null
-                        ? null
-                        : () async {
-                            refresh(() {
-                              editing = true;
-                              correctionError = null;
-                            });
-                            try {
-                              await _correctProfile(category.key);
-                            } catch (failure) {
-                              correctionError = _message(failure);
-                            } finally {
-                              if (routeContext.mounted) {
-                                refresh(() => editing = false);
-                              }
-                              _changed();
-                            }
-                          },
-                  ),
-              ],
-            ),
+        builder: (routeContext) => Scaffold(
+          backgroundColor: Nova.page,
+          appBar: AppBar(
+            title: Text(t('近况与个人信息', 'Updates and personal info')),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              LocalProfileResults(
+                host: host,
+                publication: widget.publication,
+                repository: profile.repository,
+                generation: widget.generation,
+                kind: 'all',
+                language: widget.language,
+                adoptTodo: widget.adoptTodo,
+                revision: profile.repository.value?['revision'] as int? ?? 0,
+              ),
+            ],
           ),
         ),
       ),
@@ -557,6 +443,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     try {
       if (!processingAllowed) await _processing();
       if (processingAllowed) {
+        profile.requestCompaction();
         await profile.run(savedObservationsOnly: savedObservationsOnly);
       }
     } catch (failure) {
