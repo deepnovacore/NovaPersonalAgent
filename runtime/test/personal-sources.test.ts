@@ -585,17 +585,18 @@ test('local sources use explicit grants, exclude private trees and reconcile dur
   } finally {await f.close()}
 })
 
-test('metadata coverage counts 10000 files while body budget is enforced and failed roots retain index', async () => {
+// 2100 plain files: above the 2000-entry per-project cap and far past max_files, well under the 20000 visit cap.
+test('metadata coverage counts 2100 files while body budget is enforced and failed roots retain index', async () => {
   const f = await fixture()
   try {
-    for (let start = 0; start < 10000; start += 100) {
+    for (let start = 0; start < 2100; start += 100) {
       await Promise.all(Array.from({length: 100}, (_, index) => writeFile(join(f.folder, `note-${start + index}.md`), 'A short note.')))
     }
     await f.sources.command('sources.add', {path: f.folder, consent: true, max_files: 2, max_bytes: 100})
     const source = f.sources.list()[0]!
-    assert.equal(source.scanned, 10000)
+    assert.equal(source.scanned, 2100)
     assert.equal(source.read, 2)
-    assert.equal(source.reasons.body_budget, 9998)
+    assert.equal(source.reasons.body_budget, 2098)
     await rename(f.folder, `${f.folder}-offline`)
     await f.sources.command('sources.sync', {id: source.id})
     assert.equal(f.sources.list()[0]!.state, 'error')

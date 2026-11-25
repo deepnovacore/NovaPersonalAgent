@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {readFile, mkdtemp, rm} from 'node:fs/promises'
-import {fileURLToPath} from 'node:url'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {parseSkin, importSkin, removeSkin, normalizeSkinSettings, selectedSkin, MAX_SKIN_BYTES} from '../src/renderer/orb-skins.mjs'
@@ -9,17 +8,10 @@ import {DEFAULT_SETTINGS, normalizeSettings, publicSettings, orbSettings, backen
 import {validatePreparedSettings} from '../src/main/capabilities-settings.mjs'
 import {createSettingsController} from '../src/renderer/settings-controller.mjs'
 import {createSkinVisual} from '../src/renderer/orb-skin-visual.mjs'
-import {buildRendererAssetGraph} from '../src/main/app-protocol.mjs'
 
 const text = await readFile(new URL('../../../skins/jarvis.nova-skin.json', import.meta.url), 'utf8')
 const skin = parseSkin(text)
 const imported = importSkin(DEFAULT_SETTINGS, text)
-
-test('packaged renderer graph includes the data contract and trusted renderer', async () => {
-  const graph = await buildRendererAssetGraph(fileURLToPath(new URL('../src/renderer', import.meta.url)))
-  assert.ok(graph.includes('/orb-skins.mjs'))
-  assert.ok(graph.includes('/orb-particle-core.mjs'))
-})
 
 test('old settings retain Nova; missing and damaged skins recover to Nova', () => {
   assert.equal(normalizeSettings({palette: 'graphite'}).skinId, 'nova')

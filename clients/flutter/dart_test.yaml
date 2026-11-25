@@ -1,7 +1,10 @@
-# Opt-in suites excluded from the default run:
-#   flutter test --exclude-tags live,golden
+# Opt-in suites are skipped by the default `flutter test` run (and CI). Opt in explicitly:
+#   flutter test --run-skipped --tags live <file>   (with the NOVA_* environment the suite documents)
+#   flutter test --run-skipped --tags golden <file> [--update-goldens]
 tags:
   # Needs real services or built relay/runtime artifacts selected by NOVA_* environment variables.
   live:
+    skip: "live suite; run with --run-skipped --tags live and its NOVA_* environment"
   # Pixel goldens. The PNGs are intentionally untracked (docs/ASSET_PUBLICATION.md), so they cannot pass on a clean checkout.
   golden:
+    skip: "golden captures; run with --run-skipped --tags golden"
