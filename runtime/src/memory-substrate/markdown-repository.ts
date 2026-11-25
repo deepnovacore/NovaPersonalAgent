@@ -12,6 +12,7 @@ const MAX_BATCH=64*1024*1024
 const MAX_ENTRIES=10_000
 const MARKER='.nova-memory.json'
 const LOCK_POLL_MS=25
+const LOCK_OWNER=z.object({pid:z.number().int().positive(),token:z.string().min(1).max(128)}).strict()
 const LOCK_SLEEP=new Int32Array(new SharedArrayBuffer(4))
 const JOURNAL='.nova-memory-batch.json'
 const legacyMarkerText='{"format":"nova-understanding","version":1}\n'
@@ -22,7 +23,8 @@ const entryPath=(id:string)=>`entries/${digest(id)}.md`
 const failure=(code:string)=>new Error(`MEMORY_MARKDOWN_${code}`)
 const journalSchema=z.object({version:z.literal(1),operationId:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),baseCommit:z.string().regex(/^[a-f0-9]{40,64}$/).nullable(),files:z.array(z.object({path:z.string().refine(path=>path===MARKER||/^entries\/[a-f0-9]{64}\.md$/u.test(path)||semanticPath.test(path)),beforeHash:z.string().regex(/^[a-f0-9]{64}$/).nullable(),after:z.string().refine(text=>Buffer.byteLength(text)<=MAX_FILE)}).strict()).max(MAX_ENTRIES*3+3)}).strict()
 type Journal=z.infer<typeof journalSchema>
-interface LockOwner {owner:{pid:number;token:string};bytes:string;ino:number;dev:number}
+/** `owner` is null for empty or torn content, which only a crash before the bytes reached disk leaves behind. */
+interface LockOwner {owner:{pid:number;token:string}|null;bytes:string;ino:number;dev:number}
 export interface MarkdownEdit {entry_id:string;expected_revision:number;content:EntryRevision['content'];path:string;hash:string}
 export type ApprovedMarkdownEdit=Pick<MarkdownEdit,'entry_id'|'expected_revision'|'path'|'hash'>
 export interface MarkdownSnapshot {revisions:EntryRevision[];edits:MarkdownEdit[];baselines:Record<string,string>}
@@ -84,14 +86,20 @@ export class MarkdownRepository {
   this.initialized=true
  }
 
- /** Covers the caller's full SQLite read/admit/commit/file-publication cycle. Never steals a live owner's lock. */
+ /**
+  * Covers the caller's full SQLite read/admit/commit/file-publication cycle. Never steals a live owner's lock.
+  * The lock and its contender are advisory process state, not data: they are never fsynced (content publication
+  * keeps its own fsyncs). A lock name only becomes visible through link() after its bytes are written and closed,
+  * so while the system is up a reader never sees partial content; empty or unparseable content can only survive a
+  * power loss, whose writer is gone, and is reclaimed like a dead owner's lock.
+  */
  withLock<T>(fn:()=>T):T {
   this.ensureRoot()
   const lock=join(this.root,'.nova-memory.lock')
   const owner={pid:process.pid,token:randomUUID()}
   const bytes=JSON.stringify(owner)
   const contender=`.nova-lock-${owner.pid}-${owner.token}.tmp`
-  this.writeExclusive(contender,bytes)
+  this.writeTransient(contender,bytes)
   let acquired=false
   try {
    const deadline=Date.now()+this.lockWaitMs
@@ -101,8 +109,8 @@ export class MarkdownRepository {
     let previous:LockOwner
     try{previous=this.lockOwner(lock)}
     catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
-    let dead=false
-    try{process.kill(previous.owner.pid,0)}catch(error){dead=(error as NodeJS.ErrnoException).code==='ESRCH'}
+    let dead=previous.owner===null
+    if(previous.owner!==null)try{process.kill(previous.owner.pid,0)}catch(error){dead=(error as NodeJS.ErrnoException).code==='ESRCH'}
     if(!dead){
      if(Date.now()>=deadline)throw failure('BUSY')
      Atomics.wait(LOCK_SLEEP,0,0,LOCK_POLL_MS)
@@ -113,7 +121,6 @@ export class MarkdownRepository {
     if(checked.bytes!==previous.bytes||checked.ino!==previous.ino||checked.dev!==previous.dev)throw failure('BUSY')
     unlinkSync(lock)
    }
-   this.syncDirectory(this.root)
    return fn()
   }finally{
    if(acquired){const current=this.lockOwner(lock);if(current.bytes!==bytes)throw failure('LOCK_CONFLICT');unlinkSync(lock)}
@@ -122,7 +129,6 @@ export class MarkdownRepository {
     if(this.readFile(contender)!==bytes)throw failure('LOCK_CONFLICT')
     unlinkSync(join(this.root,contender))
    }
-   this.syncDirectory(this.root)
   }
  }
  hasSnapshot():boolean {this.initialize();return hasPath(join(this.root,MARKER))}
@@ -478,8 +484,10 @@ export class MarkdownRepository {
   const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW)
   try{
    const bytes=readFileSync(fd,'utf8')
-   const owner=z.object({pid:z.number().int().positive(),token:z.string().min(1).max(128)}).strict().parse(JSON.parse(bytes))
-   return {owner,bytes,ino:stat.ino,dev:stat.dev}
+   let parsed:unknown=null
+   try{parsed=JSON.parse(bytes)}catch{ /* torn by a crash; see withLock */ }
+   const owner=LOCK_OWNER.safeParse(parsed)
+   return {owner:owner.success?owner.data:null,bytes,ino:stat.ino,dev:stat.dev}
   }finally{closeSync(fd)}
  }
  private assertGitRefs(path:string):void {
@@ -506,11 +514,19 @@ export class MarkdownRepository {
   try {if(fstatSync(fd).size>limit)throw failure('LIMIT');const text=readFileSync(fd,'utf8');if(Buffer.byteLength(text)>limit)throw failure('LIMIT');return text}finally{closeSync(fd)}
  }
  private fileHash(path:string):string|null {return hasPath(join(this.root,path))?digest(this.readFile(path)):null}
+ /** Durable exclusive create for content staging (journal, atomic writes). */
  private writeExclusive(relative:string,text:string):void {
+  this.createExclusive(relative,text,true)
+ }
+ /** Exclusive create without fsync, for the advisory lock contender only. */
+ private writeTransient(relative:string,text:string):void {
+  this.createExclusive(relative,text,false)
+ }
+ private createExclusive(relative:string,text:string,durable:boolean):void {
   const path=join(this.root,relative);this.assertSafe(dirname(path),true)
   const fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
-  try{writeFileSync(fd,text);fsyncSync(fd)}finally{closeSync(fd)}
-  this.syncDirectory(dirname(path))
+  try{writeFileSync(fd,text);if(durable)fsyncSync(fd)}finally{closeSync(fd)}
+  if(durable)this.syncDirectory(dirname(path))
  }
  private atomicWrite(file:Journal['files'][number],operationId:string):void {
   const path=join(this.root,file.path);const temporary=`.nova-${operationId}-${digest(file.path)}.tmp`

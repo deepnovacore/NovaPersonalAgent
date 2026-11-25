@@ -4,6 +4,7 @@ import {mkdtempSync,readFileSync,writeFileSync,readdirSync,rmSync,statSync,symli
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync,spawn} from 'node:child_process'
+import {createRequire,syncBuiltinESMExports} from 'node:module'
 import {MarkdownRepository} from '../src/memory-substrate/markdown-repository.js'
 import type {EntryRevision} from '../src/memory-substrate/store.js'
 
@@ -183,6 +184,36 @@ test('repository locks recover confirmed dead owners without stealing a live loc
  writeFileSync(lock,JSON.stringify({pid:process.pid,token:'live-test-owner'}))
  assert.throws(()=>repo.withLock(()=>undefined),/BUSY/)
  assert.equal((JSON.parse(readFileSync(lock,'utf8')) as {token:string}).token,'live-test-owner')
+})
+
+test('a lock left empty or torn by a power loss is reclaimed, while a live owner still yields BUSY',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock')
+ // Without fsync a crash can keep the directory entry but lose or truncate the bytes.
+ for(const torn of ['','{"pid":12','not json',JSON.stringify({pid:0,token:'x'})]){
+  writeFileSync(lock,torn)
+  assert.equal(repo.withLock(()=>repo.read()).revisions.length,0,`reclaims ${JSON.stringify(torn)}`)
+  assert.equal(existsSync(lock),false)
+ }
+ // A crashed contender never blocks a later acquire or leaves the canonical lock behind.
+ writeFileSync(join(root,'.nova-lock-12345-crashed.tmp'),'')
+ assert.equal(repo.withLock(()=>repo.open([first])).revisions.length,1)
+ assert.equal(existsSync(lock),false)
+ writeFileSync(lock,JSON.stringify({pid:process.pid,token:'live-test-owner'}))
+ assert.throws(()=>new MarkdownRepository(root,{lockWaitMs:50}).withLock(()=>undefined),/BUSY/)
+ assert.equal(readFileSync(lock,'utf8'),JSON.stringify({pid:process.pid,token:'live-test-owner'}))
+})
+
+test('the advisory lock never fsyncs while content publication still does',{skip:process.platform==='win32'},t=>{
+ const fs=createRequire(import.meta.url)('node:fs') as {fsyncSync:(fd:number)=>void}
+ const original=fs.fsyncSync;let calls=0
+ fs.fsyncSync=fd=>{calls++;original(fd)};syncBuiltinESMExports()
+ t.after(()=>{fs.fsyncSync=original;syncBuiltinESMExports()})
+ const repo=new MarkdownRepository(fixture(t));repo.initialize()
+ calls=0;repo.withLock(()=>undefined)
+ assert.equal(calls,0,'lock acquire and release are not durable')
+ repo.withLock(()=>repo.open([first]))
+ assert.ok(calls>0,'publishing entries keeps its fsyncs')
 })
 
 test('a waiting repository takes the lock once a live owner releases it, and still reports BUSY after its budget',t=>{
