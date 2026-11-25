@@ -18,9 +18,19 @@ export const FOREGROUND_RETRY_MS=30_000
 export interface JobPort{readonly job?:()=>BackgroundJob;readonly foregroundBusy?:()=>boolean;/** How often a held run looks again; FOREGROUND_RETRY_MS unless given. */readonly foregroundRetryMs?:number}
 /** Finished runs kept per job, for status and diagnostics: a busy job never pushes out another job's history. */
 const RETAINED=50
+/** Finished runs kept in all, whatever the number of jobs; well under the stored limit. */
+const RETAINED_TOTAL=800
 
 /** How a run ended: `cancelled` is a run stopped for a reason that says nothing about the work. */
 export type JobOutcome='completed'|'failed'|'cancelled'
+/** Open runs all stay. Of the finished ones each job keeps its newest, and the ledger as a whole keeps a bounded number. */
+export function retainedRuns(runs:readonly JobRun[]):JobRun[]{
+ // Oldest finish first: a long run that ends after many short ones is the newest, not the first to go.
+ const ended=runs.filter(run=>run.ended_at).sort((a,b)=>a.ended_at!.localeCompare(b.ended_at!)),retire=new Set<string>()
+ for(const name of new Set(ended.map(run=>run.job))){const own=ended.filter(run=>run.job===name);for(const run of own.slice(0,Math.max(0,own.length-RETAINED)))retire.add(run.run_id)}
+ const kept=ended.filter(run=>!retire.has(run.run_id));for(const run of kept.slice(0,Math.max(0,kept.length-RETAINED_TOTAL)))retire.add(run.run_id)
+ return runs.filter(run=>!retire.has(run.run_id))
+}
 export interface JobPolicy{
  /** Model calls and reserved output tokens one run may spend. */
  readonly maxCalls:number
@@ -35,23 +45,20 @@ export interface JobPolicy{
  */
 export class BackgroundJobLedger{
  #state:State=empty();#tail:Promise<unknown>=Promise.resolve();#store:BoundedJsonStore<State>;#jobs=new Map<string,BackgroundJob>()
- constructor(readonly path:string,readonly changed:()=>void=()=>{/* no observer */},readonly now:()=>Date=()=>new Date()){this.#store=new BoundedJsonStore(path,stateSchema)}
+ constructor(readonly path:string,readonly changed:(job:string)=>void=()=>{/* no observer */},readonly now:()=>Date=()=>new Date()){this.#store=new BoundedJsonStore(path,stateSchema)}
  // Everything here can be rebuilt: an unreadable file costs a backoff and some history, never a start-up.
  async open(){try{this.#state=await this.#store.read(empty())}catch{this.#state=empty()}}
  async close(){await this.#tail}
  /** One handle per name; the policy of the first call stands. */
  job(name:string,policy:JobPolicy):BackgroundJob{let job=this.#jobs.get(name);if(!job){job=new BackgroundJob(this,id.parse(name),policy);this.#jobs.set(name,job)}return job}
  read(){return this.#state}
- mutate<T>(change:(next:State)=>T):Promise<T>{
+ mutate<T>(job:string,change:(next:State)=>T):Promise<T>{
   const pending=this.#tail.then(async()=>{
    const next=structuredClone(this.#state),result=change(next)
-   // Oldest finish first: a long run that ends after many short ones is the newest, not the first to go.
-   const ended=next.runs.filter(run=>run.ended_at).sort((a,b)=>a.ended_at!.localeCompare(b.ended_at!)),retire=new Set<string>()
-   for(const job of new Set(ended.map(run=>run.job))){const own=ended.filter(run=>run.job===job);for(const run of own.slice(0,Math.max(0,own.length-RETAINED)))retire.add(run.run_id)}
-   next.runs=next.runs.filter(run=>!retire.has(run.run_id))
+   next.runs=retainedRuns(next.runs)
    if(isDeepStrictEqual(next,this.#state))return result
    await this.#store.write(next);this.#state=next
-   try{this.changed()}catch{/* persistence already committed */}
+   try{this.changed(job)}catch{/* persistence already committed */}
    return result
   })
   this.#tail=pending.catch(()=>{/* no observer */});return pending
@@ -75,7 +82,7 @@ export class BackgroundJob{
  retryIn(){const state=this.ledger.read().jobs[this.name];return state?Math.max(0,Date.parse(state.next_attempt)-+this.ledger.now()):0}
  /** Starts the run for this subject and tag, or returns the one already recorded for them. `force` is a run the user asked for: it does not wait out a backoff. */
  start(subject:string,tag:string,force=false):Promise<JobRun>{
-  return this.ledger.mutate(next=>{
+  return this.ledger.mutate(this.name,next=>{
    const run_id=createHash('sha256').update(canonicalJson([this.name,id.parse(subject),id.parse(tag)])).digest('hex'),prior=next.runs.find(run=>run.run_id===run_id)
    if(prior)return structuredClone(prior)
    if(!force&&!this.ready())throw Error('job_backoff')
@@ -86,7 +93,7 @@ export class BackgroundJob{
  }
  /** Reserves one model call before it is made; a run that has spent its budget gets no more. */
  reserve(runId:string,maxTokens:number):Promise<void>{
-  return this.ledger.mutate(next=>{
+  return this.ledger.mutate(this.name,next=>{
    const run=next.runs.find(run=>run.job===this.name&&run.run_id===runId);if(!run||run.ended_at)throw Error('job_run_ended')
    if(run.model_calls>=this.policy.maxCalls||run.reserved_output_tokens+maxTokens>this.policy.maxTokens)throw Error('job_budget_exhausted')
    run.model_calls++;run.reserved_output_tokens+=maxTokens
@@ -97,7 +104,7 @@ export class BackgroundJob{
   * says nothing about the work) leaves it alone. `modelCalls` records calls the run counted itself instead of reserving.
   */
  finish(runId:string,outcome:JobOutcome,modelCalls?:number):Promise<JobRun>{
-  return this.ledger.mutate(next=>{
+  return this.ledger.mutate(this.name,next=>{
    const run=next.runs.find(run=>run.job===this.name&&run.run_id===runId);if(!run)throw Error('job_run_not_found')
    if(run.ended_at)return structuredClone(run)
    const now=this.ledger.now();run.ended_at=now.toISOString();run.outcome=outcome;if(modelCalls!==undefined)run.model_calls=modelCalls
@@ -107,6 +114,8 @@ export class BackgroundJob{
    return structuredClone(run)
   })
  }
+ /** Ends every run still open as cancelled: for a job that runs one piece of work at a time, they are records that lost their ending. */
+ async cancelActive(){for(const stale of this.activeRuns())await this.finish(stale.run_id,'cancelled').catch(()=>undefined)}
  /**
   * Opens the record of one run for a producer that schedules itself, and returns how to close it. The record is
   * bookkeeping: a ledger that cannot take it never stops the work, so neither step throws. The producer runs one piece
@@ -115,7 +124,7 @@ export class BackgroundJob{
   */
  async begin(label:string):Promise<(outcome:JobOutcome,modelCalls?:number)=>Promise<void>>{
   let run:JobRun|undefined
-  try{for(const stale of this.activeRuns())await this.finish(stale.run_id,'cancelled');run=await this.start((label+':'+this.ledger.now().toISOString()).slice(0,400)+':'+randomUUID(),this.name,true)}catch{/* unrecorded */}
+  try{await this.cancelActive();run=await this.start((label+':'+this.ledger.now().toISOString()).slice(0,400)+':'+randomUUID(),this.name,true)}catch{/* unrecorded */}
   return async(outcome,modelCalls)=>{if(run)await this.finish(run.run_id,outcome,modelCalls).catch(()=>undefined)}
  }
 

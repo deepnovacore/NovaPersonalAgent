@@ -117,15 +117,16 @@ export class DailyWorkbench {
  async refresh(automatic=false,force=false):Promise<void>{
   if(this.#run)return this.#run
   // The run includes closing its record, so whoever joins it, and close(), wait for both.
-  const work=(async()=>{let threw=false
+  const work=(async()=>{let threw=false;this.#modelCalls=0;this.#interrupted=false
    try{await this.#refresh(automatic,force)}catch(error){threw=true;throw error}
-   finally{const record=this.#record;this.#record=undefined;if(record)await (await record)(!threw&&this.#status!=='failed'?'completed':this.#error==='sources_changed'?'cancelled':'failed')}
+   finally{const record=this.#record;this.#record=undefined;if(record)await (await record)(!threw&&this.#status!=='failed'?'completed':this.#interrupted?'cancelled':'failed',this.#modelCalls)}
   })();this.#run=work
   try{await work}finally{this.#run=undefined;this.options.changed()}
  }
  /** The record of the run in flight, opened by its first model call: a refresh answered from the cache is not a run. */
- #record:Promise<(outcome:JobOutcome)=>Promise<void>>|undefined
- #model:WorkbenchGenerator=(request,signal)=>{this.#record??=this.options.job?.().begin(this.#key());return this.options.generate(request,signal)}
+ #record:Promise<(outcome:JobOutcome,modelCalls?:number)=>Promise<void>>|undefined
+ #modelCalls=0;#interrupted=false
+ #model:WorkbenchGenerator=(request,signal)=>{this.#record??=this.options.job?.().begin(this.#key());this.#modelCalls++;return this.options.generate(request,signal)}
  async #refresh(automatic:boolean,force:boolean){
   await this.sync();if(!this.#opened||this.#defer||!this.#inputs.length||!this.options.ready()||this.#error==='sources_unavailable'||this.#error==='cache_invalid')return
   if(automatic&&!force&&this.#state.automatic_day>=this.#day())return
@@ -262,7 +263,9 @@ export class DailyWorkbench {
    }
    if(batchFailure)throw batchFailure instanceof Error?batchFailure:Error('generation_failed')
    guard();this.#publish(cards);this.#state.key=this.#key(inputs);this.#state.updated_at=this.#now().toISOString();await this.#save();this.#status='ready'
-  }catch(error){this.#status='failed';this.#error=cancel.aborted?'sources_changed':error instanceof Error&&['invalid_workbench_matches','workbench_records_changed'].includes(error.message)?error.message:'generation_failed';if(cancel.aborted&&automatic&&!force)this.#state.automatic_day=spentDay;
+  }catch(error){this.#status='failed';
+   // Stopped by changed sources, a changed account or shutdown: that says nothing about the work.
+   this.#interrupted=cancel.aborted||error instanceof Error&&['context_authorization_changed','workbench_closed'].includes(error.message);this.#error=cancel.aborted?'sources_changed':error instanceof Error&&['invalid_workbench_matches','workbench_records_changed'].includes(error.message)?error.message:'generation_failed';if(cancel.aborted&&automatic&&!force)this.#state.automatic_day=spentDay;
   this.#state.failure=error instanceof z.ZodError?error.issues.map(issue=>issue.path.join('.')+':'+issue.code).join(',').slice(0,1000):error instanceof Error&&'classification' in error&&typeof error.classification==='string'&&/^[a-zA-Z0-9_]{1,80}$/u.test(error.classification)?error.classification:error instanceof Error&&error.name==='TimeoutError'?'generation_timeout':error instanceof Error&&'code' in error&&typeof error.code==='string'&&/^[A-Z_]+$/u.test(error.code)?error.code:error instanceof Error&&/^[a-zA-Z0-9_.:-]{1,160}$/u.test(error.message)?error.message:this.#error;await this.#save().catch(()=>undefined)}
  }
  async #adoptHistory(id:string){

@@ -158,7 +158,7 @@ export class ProjectDigests{
     // A consent rejection is not the provider's fault and nothing was sent: refund the budget and wait for the inputs to move.
     if(outcome.outcome==='consent'){for(const project of batch)this.#blocked.set(project.input.project_key,project.key);this.#spent.splice(-batch.length,batch.length)}
     else if(outcome.outcome!=='aborted')for(const project of batch){const failed=this.#failures.get(project.input.project_key);this.#failures.set(project.input.project_key,{key:project.key,count:failed?.key===project.key?failed.count+1:1,at:now})}
-   }finally{outcome.latency_ms=this.#now()-now;if(record)await (await record)(outcome.outcome!=='ok'?outcome.outcome==='aborted'||outcome.outcome==='consent'?'cancelled':'failed':outcome.digests?'completed':'failed')}
+   }finally{outcome.latency_ms=this.#now()-now;if(record)await (await record)(outcome.outcome!=='ok'?outcome.outcome==='aborted'||outcome.outcome==='consent'?'cancelled':'failed':outcome.digests?'completed':'failed',1)}
   })()
   this.#run=run
   void run.finally(()=>{

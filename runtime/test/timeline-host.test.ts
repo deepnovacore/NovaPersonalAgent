@@ -9,6 +9,7 @@ import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
 import type {TimelineInput} from '../src/personal-agent/timeline-brief.js'
 import {GatewayPersonalWriter} from '../src/model/personal-writer.js'
 import type {CompleteRequest} from '../src/model/model-gateway.js'
+import {TimelineCache} from '../src/personal-agent/timeline-cache.js'
 
 test('restart restores the saved account before presenting cached timeline without generation',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-account-restart-'));
@@ -171,4 +172,35 @@ test('the timeline writer sends no model call that its pre-send check refuses',a
  let asked=0
  await assert.rejects(writer.generateTimeline(pool,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal,undefined,{scope:'local',force:false,beforeModelCall:()=>{asked++;return Promise.reject(Error('processing_consent_required'))}}))
  assert.ok(asked>0);assert.equal(gateway.completions,0)
+})
+
+test('a call that waited does not trust a check that began before it arrived, and a moved version alone does not clear the cache',async t=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-host-race-'))
+ const clears=t.mock.method(TimelineCache.prototype,'clear')
+ let allowed=true,version='1',hold:Promise<void>|undefined,sent=0,late:unknown,moved:unknown
+ const input={id:'personal:race',version:'1',kind:'im',text:'Release passed',observed_at:new Date().toISOString()}
+ // A read answers with what was readable when it began, however long it takes.
+ const memory={productSurfaces:true,timelineEvidence:()=>{const now=allowed?[{...input,version}]:[],gate=hold;hold=undefined;return gate?gate.then(()=>now):Promise.resolve(now)}} as unknown as PersonalMemoryResource
+ const reply={cards:[{category:'Release',title:'Release passed',why_now:'A result was recorded',facts:[{text:input.text,quote:input.text,ref:input.id}],uncertainty:'',actions:[],refs:[input.id]}]}
+ let stage=0
+ const host=new PersonalAgentHost({path:join(dir,'state.json'),userScope:'local',memory:()=>memory,pool:new SuggestionPool(),evidence:()=>null,generateTimeline:async(_inputs,_context,_signal,_progress,run)=>{
+  const call=async(waited:boolean)=>{await run!.beforeModelCall!(waited);sent++}
+  if(stage++===0){
+   // A check is in flight (begun by a source event) when access is withdrawn without any event.
+   let release!:()=>void;hold=new Promise<void>(resolve=>{release=resolve});host.connectionChanged()
+   const early=call(false);await new Promise(resolve=>setImmediate(resolve));allowed=false
+   const waited=call(true).catch(error=>{late=error});release();await early.catch(()=>undefined);await waited
+  }else{
+   // A rescan moved the version; the source is still readable.
+   version='2';host.connectionChanged();try{await call(false)}catch(error){moved=error}
+  }
+  return reply
+ }})
+ try{
+  await host.open({deferBackground:true});await host.refreshTimeline();await host.timeline.refresh()
+  assert.match(String(late),/processing_consent_required/,'the call that waited was refused');assert.equal(sent,1,'only the call checked before the withdrawal went out')
+  assert.ok(clears.mock.callCount()>0,'a source that left clears the cache')
+  allowed=true;const before=clears.mock.callCount();await host.refreshTimeline();await host.timeline.refresh()
+  assert.match(String(moved),/processing_consent_required/);assert.equal(clears.mock.callCount(),before,'a moved version alone keeps the cache')
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })

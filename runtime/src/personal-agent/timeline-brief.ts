@@ -219,7 +219,7 @@ export class TimelineBrief {
   if(this.#state.checkpoint.generation&&this.#state.checkpoint.generation===this.#state.key&&(this.#state.failure||this.#state.diagnostics?.failed_batches.length||this.#state.diagnostics?.pending_batches))this.#state.checkpoint={last_success_at:null,input_versions:[],generation:''}
   this.#persisted=structuredClone(this.#state);this.#access=undefined;this.#inputs=[];this.#date='';this.#status='idle';this.#defer=true;this.#opened=true;this.#abort=new AbortController()
   // A run an earlier process left unfinished says nothing about the work.
-  this.#job=this.#jobOf?.();for(const run of this.#job?.activeRuns()??[])await this.#job!.finish(run.run_id,'cancelled').catch(()=>undefined)}
+  this.#job=this.#jobOf?.();await this.#job?.cancelActive()}
  startGeneration(){this.#defer=false;this.#schedule()}
  #save(){const state=structuredClone(this.#state);const run=this.#tail.then(async()=>{await this.#store.write(state);this.#persisted=state});this.#tail=run.catch(()=>undefined);return run}
  /** IDs only: each cached citation must be re-read under current source permissions. */
@@ -357,7 +357,11 @@ export class TimelineBrief {
   const checkpointVersions=new Map(this.#state.checkpoint.input_versions.map(({id,version})=>[id,version]))
   const inputs=structuredClone(selectTimelineInputs(this.#inputs.filter(input=>!input.history_only)).map(source=>{const input={...source};delete input.account_scope;return input}))
   const newInputIds=inputs.filter(input=>checkpointVersions.get(input.id)!==input.version).map(input=>input.id)
-  const priorCards=this.#visibleCards().map(card=>({id:card.id,title:card.title,category:card.category,why_now:card.why_now.slice(0,120),anchor_date:card.time.anchor_date,evidence_ids:[...new Set(card.refs)].slice(0,TIMELINE_MAX_REFS)}))
+  // A card's title and reason were written from its sources. Only a card whose every source is an input of this run, at the
+  // version the card was written from, counts as published for this run: its text goes to the model, the generator's check of
+  // the inputs covers it, and the host matches revisions against the same list the model saw.
+  const inputIds=new Set(inputs.map(input=>input.id))
+  const priorCards=this.#visibleCards().filter(card=>card.refs.every(id=>inputIds.has(id))&&this.#sourcesAvailable(card)).map(card=>({id:card.id,title:card.title,category:card.category,why_now:card.why_now.slice(0,120),anchor_date:card.time.anchor_date,evidence_ids:[...new Set(card.refs)].slice(0,TIMELINE_MAX_REFS)}))
   const context:TimelineContext={local_date:this.#date,timezone:this.#timezone,...(priorCards.length?{prior_cards:priorCards}:{}),new_input_ids:newInputIds},cancel=this.#abort.signal,timeout=AbortSignal.timeout(600000),signal=AbortSignal.any([cancel,timeout])
   this.#status='working';this.#error=null;this.changed()
   const publish=async(generated:TimelineGenerated,done:boolean)=>{

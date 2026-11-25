@@ -12,6 +12,7 @@ export class ModelLane{
   // A task that throws before returning its promise still gives its place back.
   const settle=async(release:()=>void,waited:boolean)=>{try{return await task(waited)}finally{release();this.#drain()}}
   if(priority==='foreground'){this.#foreground++;return settle(()=>{this.#foreground--},false)}
+  width=Math.max(1,Math.floor(width)||1)
   return new Promise<T>((resolve,reject)=>{
    // Admission and the call are one step: nothing can start or abort between taking the place and using it.
    let waited=false

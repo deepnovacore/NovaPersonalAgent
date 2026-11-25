@@ -54,3 +54,27 @@ test('a synthesis stopped by changed inputs, and one an earlier process left unf
  brief.update([{...input,version:'v2',kind:'file'}],'2026-10-18','Asia/Shanghai');await running
  assert.deepEqual(job.runs().map(run=>run.outcome),['cancelled','cancelled']);assert.equal(job.failures,0);assert.equal(job.ready(),true)
 }))
+
+test('a published card goes back to the model only while every source it was written from is an input of the run',()=>fixture(async f=>{
+ const other:TimelineInput={...input,id:'mail',kind:'mail',text:'Synthetic invoice is overdue'}
+ const both={cards:[{...reply.cards[0]!,title:'Node and invoice',facts:[{text:'The node is down',quote:'node is still down',ref:'message'},{text:'The invoice is overdue',quote:'invoice is overdue',ref:'mail'}],refs:['message','mail']}]}
+ const seen:(string[]|undefined)[]=[]
+ const brief=f.make((_inputs,context)=>{seen.push(context.prior_cards?.map(card=>card.title));return Promise.resolve(seen.length===1?both:{cards:[]})})
+ await brief.open();brief.update([input,other],'2026-10-17','Asia/Shanghai');await brief.refresh();assert.equal(brief.snapshot().cards.length,1)
+ // Every source still there: the card is offered for revision.
+ const added:TimelineInput={...input,id:'new',text:'Synthetic disk is filling up'}
+ brief.update([input,other,added],'2026-10-17','Asia/Shanghai');await brief.refresh();assert.deepEqual(seen[1],['Node and invoice'])
+ // The mail was withdrawn: the card stays on screen as history, but its text is not sent again.
+ brief.update([input,added,{...input,id:'newer',text:'Synthetic fan is failing'}],'2026-10-17','Asia/Shanghai');await brief.refresh()
+ assert.equal(seen[2],undefined);assert.equal(brief.snapshot().cards.length,1)
+}))
+
+test('a card written from an earlier version of a note is not sent back once the note was corrected',()=>fixture(async f=>{
+ const note:TimelineInput={id:'memory:note',version:'v1',kind:'memory',text:'Synthetic plan: ship on Friday',observed_at:'2026-10-17T01:00:00Z'}
+ const card={cards:[{...reply.cards[0]!,title:'Ship on Friday',facts:[{text:'Ship on Friday',quote:'ship on Friday',ref:'memory:note'}],refs:['memory:note']}]}
+ const seen:(string[]|undefined)[]=[]
+ const brief=f.make((_inputs,context)=>{seen.push(context.prior_cards?.map(item=>item.title));return Promise.resolve(seen.length===1?card:{cards:[]})})
+ await brief.open();brief.update([note],'2026-10-17','Asia/Shanghai');await brief.refresh();assert.equal(brief.snapshot().cards.length,1)
+ brief.update([{...note,version:'v2',text:'Synthetic plan: date withdrawn'}],'2026-10-17','Asia/Shanghai');await brief.refresh()
+ assert.deepEqual(seen,[undefined,undefined],'the old wording never reaches the model again')
+}))

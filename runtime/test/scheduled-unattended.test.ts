@@ -59,6 +59,12 @@ test('a run the verifier cannot accept ends and tells the user; a host wait keep
  assert.equal(host.schedules.getRun(again.run_id).terminal_summary?.outcome,'failed')
  const failure=main(host).find(message=>message.id==='scheduled-outcome:'+again.run_id)!
  assert.match(failure.text,/没有完成/);assert.doesNotMatch(failure.text,/只读取和整理信息|ECONNRESET/)
+ // A verifier's reason too long for its event record is still the verifier's.
+ await host.schedules.runNow('run-long',schedule.id,1);await host.scheduledTaskTick()
+ const long=host.schedules.activeRuns()[0]!
+ await host.tasks.applyDecision(fenceOf(long.task_id!),{kind:'wait',reason:'\u0001'.repeat(3999)+'x',evidence_refs:[]},{stage:'verifier'})
+ await host.scheduledTaskTick();await host.scheduledTaskTick()
+ assert.match(main(host).find(message=>message.id==='scheduled-outcome:'+long.run_id)!.text,/只读取和整理信息/)
 }))
 
 test('a run waiting on changed authorization ends at once with the withheld notice; an uncertain delivery ends after the window',async()=>{

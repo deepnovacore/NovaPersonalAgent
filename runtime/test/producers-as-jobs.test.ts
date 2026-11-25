@@ -30,7 +30,7 @@ test('project digests: each batch is a recorded run, and a scheduled batch waits
  try{
   await service.open();service.update([file('README.md')]);await pause(150);assert.equal(calls,0);assert.deepEqual(job.runs(),[])
   // Once the conversation ends, the held batch starts on its own.
-  busy=false;await until(()=>calls===1&&job.runs().length===1&&job.activeRuns().length===0);assert.deepEqual(outcomes(job),['completed'])
+  busy=false;await until(()=>calls===1&&job.runs().length===1&&job.activeRuns().length===0);assert.deepEqual(outcomes(job),['completed']);assert.equal(job.runs()[0]!.model_calls,1)
   fail=true;service.update([file('README.md','v2')]);await until(()=>job.runs().length===2&&job.activeRuns().length===0);assert.deepEqual(outcomes(job),['completed','failed'])
   // A reply with no digest for the batch is a failed run, as the producer itself treats it.
   fail=false;empty=true;service.update([file('README.md','v3')]);await until(()=>job.runs().length===3&&job.activeRuns().length===0);assert.equal(outcomes(job)[2],'failed')
@@ -63,11 +63,16 @@ test('context cards: a generation is a recorded run',()=>withJob('context-cards'
 
 test('daily workbench: a run that reaches the model is recorded once; a refresh with nothing new is not',()=>withJob('workbench',async(dir,job)=>{
  const input:TimelineInput={id:'m1',version:'1',text:'我会整理发布材料。长期目标是让助手成为每日工作入口。',kind:'im',group:'chat:a',relation:'self',author:{key:'me',kind:'person',is_user:true},observed_at:'2026-10-18T01:00:00Z'}
- const generate:WorkbenchGenerator=request=>Promise.resolve(request.phase==='reconcile'?{groups:request.matters.map(m=>({members:[m.id],state:m.state,current:m.id,basis:[m.id]}))}:request.phase==='extract'?{matters:[]}:{matches:[],suggestions:[]})
+ let calls=0,scope='local',switchDuring=false
+ const generate:WorkbenchGenerator=(request,signal)=>{calls++;if(switchDuring)scope='other';return answer(request,signal)}
+ const answer:WorkbenchGenerator=request=>Promise.resolve(request.phase==='reconcile'?{groups:request.matters.map(m=>({members:[m.id],state:m.state,current:m.id,basis:[m.id]}))}:request.phase==='extract'?{matters:[]}:{matches:[],suggestions:[]})
  const life=new LifeService(join(dir,'life.json'));await life.open()
- const daily=new DailyWorkbench({path:join(dir,'daily.json'),life:()=>life,inputs:()=>Promise.resolve([input]),timezone:()=>'Asia/Shanghai',now:()=>new Date('2026-10-18T03:00:00Z'),ready:()=>true,changed:()=>undefined,generate,job:()=>job})
+ const daily=new DailyWorkbench({path:join(dir,'daily.json'),life:()=>life,inputs:()=>Promise.resolve(switchDuring?[input,{...input,id:'m2',group:'chat:b'}]:[input]),timezone:()=>'Asia/Shanghai',now:()=>new Date('2026-10-18T03:00:00Z'),ready:()=>true,changed:()=>undefined,generate,scope:()=>scope,job:()=>job})
  try{
   await daily.open();await daily.refresh(true);assert.equal(daily.snapshot().error,null);assert.deepEqual(outcomes(job),['completed'])
+  assert.equal(job.runs()[0]!.model_calls,calls);assert.ok(calls>0)
   await daily.refresh();assert.equal(job.runs().length,1)
+  // The account changed while the model was answering: the run was stopped, it did not fail.
+  switchDuring=true;await daily.refresh(false,true);assert.equal(daily.snapshot().status,'failed');assert.deepEqual(outcomes(job),['completed','cancelled'])
  }finally{await daily.close();await life.close()}
 }))

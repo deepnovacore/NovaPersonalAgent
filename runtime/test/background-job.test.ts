@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import {mkdtemp,rm,realpath,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {BackgroundJobLedger} from '../src/personal-agent/background-job.js'
+import {BackgroundJobLedger,retainedRuns} from '../src/personal-agent/background-job.js'
 
 const policy={maxCalls:3,maxTokens:5000,backoff:(failures:number)=>60000*2**(failures-1)}
 
@@ -69,5 +69,20 @@ test('every recorded run of a self-scheduling producer is its own run, and a led
   assert.deepEqual(job.runs().map(run=>run.outcome),['completed','failed','cancelled','completed']);await ledger.close()
   const broken=new BackgroundJobLedger(join(dir,'missing-directory','jobs.json'));await broken.open()
   const end=await broken.job('sample',policy).begin('unwritable');await end('completed');await broken.close()
+ }finally{await rm(dir,{recursive:true,force:true})}
+})
+
+test('finished runs are kept per job and bounded in all; open runs always stay; the observer is told which job changed',async()=>{
+ const run=(job:string,n:number,ended=true)=>({run_id:job+':'+n,job,subject:'s',tag:'t',started_at:'2026-10-12T01:00:00.000Z',ended_at:ended?new Date(Date.UTC(2026,9,12,1,0,n)).toISOString():null,outcome:ended?'completed' as const:null,model_calls:0,reserved_output_tokens:0})
+ const many=Array.from({length:20},(_,job)=>Array.from({length:60},(_,n)=>run('job'+job,n))).flat(),open=run('job0',999,false)
+ const kept=retainedRuns([...many,open])
+ assert.equal(kept.filter(item=>item.ended_at).length,800);assert.ok(kept.includes(open))
+ assert.ok(kept.filter(item=>item.job==='job3'&&item.ended_at).length<=50);assert.ok(kept.some(item=>item.run_id==='job3:59'),'the newest of each job stay')
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'job-observer-')),told:string[]=[]
+ try{
+  const ledger=new BackgroundJobLedger(join(dir,'jobs.json'),job=>{told.push(job)});await ledger.open()
+  const first=await ledger.job('one',policy).start('a','t');await ledger.job('two',policy).start('a','t');await ledger.job('one',policy).finish(first.run_id,'completed')
+  assert.deepEqual(told,['one','two','one'])
+  await ledger.job('two',policy).cancelActive();assert.deepEqual(ledger.job('two',policy).runs().map(item=>item.outcome),['cancelled']);await ledger.close()
  }finally{await rm(dir,{recursive:true,force:true})}
 })

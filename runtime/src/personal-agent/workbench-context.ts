@@ -109,15 +109,16 @@ export class WorkbenchContext{
   const candidates=structuredClone(this.#candidates),key=this.#key();if(key===this.#state.key){this.#status='ready';this.changed();return}
   this.#firstChangeAt=null;this.#pendingKey='';this.#status='working';this.changed()
   const signal=AbortSignal.any([this.#abort.signal,AbortSignal.timeout(120000)])
-  let failedAt=0,outcome:JobOutcome='completed'
+  // `reached` counts the generator, not its gateway calls: it may make none, or retry.
+  let failedAt=0,outcome:JobOutcome='completed',reached=0
   // The record opens beside the work, not before it: the generator is called in the same step as without a job.
   const run=(async()=>{const record=this.port.job?.().begin(key);try{
    if(automatic)await this.#write(next=>{next.automatic_call_times=[...next.automatic_call_times.filter(at=>at>Date.now()-3_600_000),Date.now()].slice(-6)})
-   const result=contextCardsSchema.parse(await this.generate!(candidates,signal));signal.throwIfAborted()
+   reached=1;const result=contextCardsSchema.parse(await this.generate!(candidates,signal));signal.throwIfAborted()
    const seen=new Set<string>()
    const cards=result.cards.filter(card=>{if(seen.has(card.candidate_id)||leaksRawField(card)||!this.#candidate(card)||!card.refs.every(ref=>candidates.some(candidate=>candidate.candidate_id===card.candidate_id&&candidate.refs.some(allowed=>sameRef(ref,allowed)))))return false;seen.add(card.candidate_id);return true})
    const cardBasis=Object.fromEntries(cards.map(card=>{const candidate=candidates.find(c=>c.candidate_id===card.candidate_id)!;return [card.candidate_id,{root:candidate.root,entries:[...(candidate.sources??new Set(candidate.refs.map(ref=>ref.entry_id)))]}]}))
    await this.#write(next=>{next.card_sources=cardBasis;next.cards=cards;next.key=key;next.retry_key='';next.retry_not_before=0});this.#status='ready'
-  }catch(error){failedAt=Date.now();outcome=this.#abort.signal.aborted?'cancelled':'failed';if(this.#opened&&!signal.aborted)await this.#write(next=>{next.retry_key=key;next.retry_not_before=failedAt+300000}).catch(()=>undefined);this.#status='failed';console.error('[workbench-context] generation_failed',error instanceof z.ZodError?JSON.stringify(error.issues.map(i=>({code:i.code,path:i.path}))):error instanceof Error?error.name:'unknown')}finally{if(record)await (await record)(outcome);this.#run=undefined;this.changed();if(this.#opened){if(this.#manualPending){this.#manualPending=false;void this.refresh()}else if(key!==this.#key())this.update(this.#inputs,this.#digests&&{items:this.#digests,pending:this.#digestsPending});else if(this.#status==='failed'){this.#firstChangeAt=failedAt;this.#lastChangeAt=failedAt;this.#pendingKey=key;this.#schedule()}}}})();this.#run=run;await run
+  }catch(error){failedAt=Date.now();outcome=this.#abort.signal.aborted||error instanceof Error&&error.message==='processing_consent_required'?'cancelled':'failed';if(this.#opened&&!signal.aborted)await this.#write(next=>{next.retry_key=key;next.retry_not_before=failedAt+300000}).catch(()=>undefined);this.#status='failed';console.error('[workbench-context] generation_failed',error instanceof z.ZodError?JSON.stringify(error.issues.map(i=>({code:i.code,path:i.path}))):error instanceof Error?error.name:'unknown')}finally{if(record)await (await record)(outcome,reached);this.#run=undefined;this.changed();if(this.#opened){if(this.#manualPending){this.#manualPending=false;void this.refresh()}else if(key!==this.#key())this.update(this.#inputs,this.#digests&&{items:this.#digests,pending:this.#digestsPending});else if(this.#status==='failed'){this.#firstChangeAt=failedAt;this.#lastChangeAt=failedAt;this.#pendingKey=key;this.#schedule()}}}})();this.#run=run;await run
  }
 }

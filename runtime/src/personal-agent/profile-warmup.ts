@@ -185,7 +185,7 @@ export class ProfileWarmup{
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(this.#timeoutMs)])
   let outcome:ProfileOutcome={outcome:'ok',latency_ms:0,items:0}
   const run=(async()=>{
-   let cancel:()=>void=()=>{/* Assigned when the abort listener is installed. */},record:Promise<(outcome:JobOutcome)=>Promise<void>>|undefined
+   let cancel:()=>void=()=>{/* Assigned when the abort listener is installed. */},record:Promise<(outcome:JobOutcome,modelCalls?:number)=>Promise<void>>|undefined
    try{
     if(automatic&&!await this.claimAutomaticUpdate())return
     // The record opens beside the work, not before it: the generator is called in the same step as without a job.
@@ -219,7 +219,7 @@ export class ProfileWarmup{
     outcome={...outcome,outcome:classify(error,signal,controller)}
     if(this.#opened&&outcome.outcome!=='aborted'){this.#failures++;this.#failedKey=key}
    }
-   finally{signal.removeEventListener('abort',cancel);outcome.latency_ms=Date.now()-started;if(record)await (await record)(outcome.outcome==='ok'?'completed':outcome.outcome==='aborted'||outcome.outcome==='consent'?'cancelled':'failed')}
+   finally{signal.removeEventListener('abort',cancel);outcome.latency_ms=Date.now()-started;if(record)await (await record)(outcome.outcome==='ok'?'completed':outcome.outcome==='aborted'||outcome.outcome==='consent'?'cancelled':'failed',1)}
   })()
   this.#run=run;this.changed()
   void run.finally(()=>{

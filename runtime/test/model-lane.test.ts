@@ -54,3 +54,9 @@ test('a background task is told whether it had to wait for its turn',async()=>{
  fg.resolve();await foreground;await held
  assert.deepEqual(seen,[false,true])
 })
+
+test('a width that is not a positive number counts as one instead of closing the lane',async()=>{
+ const lane=new ModelLane(),ran:number[]=[]
+ for(const width of [0,-3,Number.NaN,0.4])await lane.run('background',()=>{ran.push(width);return Promise.resolve()},undefined,width)
+ assert.equal(ran.length,4);assert.deepEqual(lane.snapshot(),{foreground:0,background:0,waiting:0})
+})
