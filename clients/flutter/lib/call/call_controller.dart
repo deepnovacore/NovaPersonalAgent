@@ -8,9 +8,13 @@ import 'call_task.dart';
 
 /// A call waiting for the owner's decision. Editable until confirmed.
 class CallProposal {
-  CallProposal(this.task, this.readiness);
+  CallProposal(this.task, this.readiness, this.voice);
   CallTask task;
   CallReadiness readiness;
+
+  /// Whether a voice service is configured for the agent to speak with.
+  bool voice;
+  bool get ready => readiness.ready && voice;
   final decision = Completer<CallTask?>();
 }
 
@@ -21,6 +25,8 @@ class CallController extends ChangeNotifier {
     required this.platform,
     required this.createProvider,
     required this.present,
+    this.voiceReady,
+    this.openVoiceSettings,
     this.beforeCall,
     this.afterCall,
     this.language = _zh,
@@ -31,6 +37,10 @@ class CallController extends ChangeNotifier {
 
   /// The owner's configured voice service, or null when none is set up.
   final Future<VoiceProvider?> Function() createProvider;
+
+  /// Cheap check that a voice service is configured; assumed true when absent.
+  final Future<bool> Function()? voiceReady;
+  final Future<void> Function()? openVoiceSettings;
 
   /// Shows the call surface, which follows this controller until it is idle.
   final void Function() present;
@@ -68,7 +78,7 @@ class CallController extends ChangeNotifier {
       return {'status': 'refused', 'reason': 'calls_unavailable'};
     }
     if (!readiness.supported) return {'status': 'refused', 'reason': 'unsupported'};
-    final pending = proposal = CallProposal(task, readiness);
+    final pending = proposal = CallProposal(task, readiness, await _voice());
     outcome = null;
     notifyListeners();
     present();
@@ -92,7 +102,23 @@ class CallController extends ChangeNotifier {
     try {
       pending.readiness = await platform.status();
     } catch (_) {}
+    pending.voice = await _voice();
     notifyListeners();
+  }
+
+  Future<bool> _voice() async {
+    try {
+      return await voiceReady?.call() ?? true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setUpVoice() async {
+    try {
+      await openVoiceSettings?.call();
+    } catch (_) {}
+    await refreshReadiness();
   }
 
   /// One-time setup from the confirmation card. Returns a failure code or null.
@@ -113,7 +139,7 @@ class CallController extends ChangeNotifier {
   void confirm(CallTask edited) {
     final pending = proposal;
     if (pending == null || pending.decision.isCompleted) return;
-    if (!pending.readiness.ready) return;
+    if (!pending.ready) return;
     pending.decision.complete(edited);
   }
 

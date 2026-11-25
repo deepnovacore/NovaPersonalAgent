@@ -158,6 +158,19 @@ enum CallStatus {
   failed,
 }
 
+/// Plain causes for failures the owner can fix, so the model does not guess.
+const _ownerAction = <String, String>{
+  'voice_not_configured':
+      'Nothing was dialled. Nova has no voice service configured for the call agent; the user sets one up in Nova\'s own voice settings (not Android system settings).',
+  'helper_unavailable':
+      'Nothing was dialled. Nova\'s phone helper is not connected; the user pairs it in Nova under Phone control.',
+  'companion_not_granted':
+      'Nothing was dialled. One-time call setup in Nova is not finished; the call confirmation card offers it.',
+  'phone_permission_denied':
+      'Nothing was dialled. Nova lacks the Android phone permission; the call confirmation card asks for it.',
+  'busy': 'Nothing was dialled. The phone was already on a call.',
+};
+
 class CallOutcome {
   const CallOutcome(
     this.status, {
@@ -179,6 +192,7 @@ class CallOutcome {
   Map<String, dynamic> toToolResult() => {
     'status': status.name,
     if (reason.isNotEmpty) 'reason': reason,
+    'what_the_user_can_do': ?_ownerAction[reason],
     'connected_seconds': connectedMs ~/ 1000,
     if (achieved != null) 'agent_reports_achieved': achieved,
     if (result.isNotEmpty) 'agent_result': result,

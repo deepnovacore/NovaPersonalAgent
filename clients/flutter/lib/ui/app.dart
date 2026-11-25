@@ -299,6 +299,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         platform: ChannelCallPlatform(),
         language: () => language,
         present: _presentCall,
+        voiceReady: () async => await voiceSettings.read() != null,
+        openVoiceSettings: () async {
+          if (mounted) {
+            await showVoiceSettings(context, voiceSettings, language: language);
+          }
+        },
         createProvider: () async {
           final config = await voiceSettings.read();
           return config == null ? null : createVoiceProvider(config);

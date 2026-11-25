@@ -176,6 +176,29 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
     ),
   );
 
+  Widget _voiceNotice() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      NovaNotice(
+        t(
+          '还没有设置语音服务，Nova 没法开口说话。',
+          'No voice service is set up yet, so Nova cannot speak on the call.',
+        ),
+        tone: NovaTone.warning,
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton(
+            onPressed: widget.calls.setUpVoice,
+            child: Text(t('设置语音服务', 'Set up voice')),
+          ),
+        ),
+      ),
+    ],
+  );
+
   Widget _readiness(CallReadiness r) {
     if (r.ready) return const SizedBox.shrink();
     final needsPairing = !r.helper;
@@ -220,7 +243,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
   @override
   Widget build(BuildContext context) {
     final proposal = _proposal;
-    final ready = proposal.readiness.ready;
+    final ready = proposal.ready;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -305,6 +328,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                     style: NovaText.caption,
                   ),
                 ),
+                if (!proposal.voice) _voiceNotice(),
                 _readiness(proposal.readiness),
               ],
             ),

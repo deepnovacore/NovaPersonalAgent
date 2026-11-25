@@ -172,4 +172,37 @@ void main() {
     expect(platform.calls('start'), isEmpty);
     expect(after.single.reason, 'voice_not_configured');
   });
+
+  test('a missing voice service blocks dialing until it is set up', () async {
+    var voice = false;
+    final calls = CallController(
+      platform: platform,
+      createProvider: () async => provider,
+      present: () => presented++,
+      voiceReady: () async => voice,
+      openVoiceSettings: () async => voice = true,
+    );
+    final pending = calls.request(_args);
+    await settle();
+    expect(calls.proposal!.ready, isFalse);
+    calls.confirm(calls.proposal!.task);
+    await settle();
+    expect(platform.calls('start'), isEmpty);
+    await calls.setUpVoice();
+    expect(calls.proposal!.ready, isTrue);
+    calls.decline();
+    expect((await pending)['status'], 'declined');
+  });
+
+  test('a fixable failure tells the model what the user can do', () {
+    final result = const CallOutcome(
+      CallStatus.failed,
+      reason: 'voice_not_configured',
+    ).toToolResult();
+    expect(result['what_the_user_can_do'], contains('voice settings'));
+    expect(
+      const CallOutcome(CallStatus.completed).toToolResult(),
+      isNot(contains('what_the_user_can_do')),
+    );
+  });
 }
