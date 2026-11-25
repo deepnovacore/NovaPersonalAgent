@@ -721,7 +721,8 @@ microphone denied), the shared crypto vectors, and the live-tagged
 media client against a real relay with media enabled and the real Host
 `SpaceVoiceController` (fixture `test/support/space_voice_relay_fixture.mjs`; only the
 provider is fake). It needs `NOVA_RELAY_BUILD_ROOT` and `NOVA_RUNTIME_BUILD_ROOT` from
-`npm run build:space`. It does not go through the Host mailbox or pairing UI: intents
+`npm run build:space`, and is skipped unless run with `flutter test --run-skipped --tags live`.
+It does not go through the Host mailbox or pairing UI: intents
 and receipts are passed directly.
 
 **Not done:** physical-device acceptance. AEC and speakerphone barge-in, clear-to-silence

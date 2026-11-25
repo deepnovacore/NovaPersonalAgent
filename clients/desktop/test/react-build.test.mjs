@@ -7,7 +7,7 @@ import {join,relative,sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {buildRenderer, rendererEntries} from '../scripts/build-renderer.mjs'
 
-test('renderer builds at the desktop startup default without an output override',async()=>{
+test('renderer builds at the desktop startup default without an output override and emits the complete approved graph',async()=>{
  const directory=await realpath(await mkdtemp(join(tmpdir(),'nova-renderer-default-')))
  try{
   await mkdir(join(directory,'scripts'))
@@ -17,12 +17,36 @@ test('renderer builds at the desktop startup default without an output override'
   await cp(new URL('../src/main/desktop-identity.mjs',import.meta.url),join(directory,'src/main/desktop-identity.mjs'))
   await cp(new URL('../src/main/data-root.mjs',import.meta.url),join(directory,'src/main/data-root.mjs'))
   await symlink(fileURLToPath(new URL('../../../node_modules',import.meta.url)),join(directory,'node_modules'),process.platform==='win32'?'junction':'dir')
+  await mkdir(join(directory,'build/renderer'),{recursive:true})
+  await writeFile(join(directory,'build/renderer/unrelated.txt'),'keep')
   const env={...process.env}
   delete env.NOVA_DESKTOP_RENDERER_OUTPUT_ROOT
   const result=spawnSync(process.execPath,[join(directory,'scripts/build-renderer.mjs')],{env,encoding:'utf8'})
   assert.equal(result.status,0,result.stderr)
   assert.match(await readFile(join(directory,'build/renderer/index.html'),'utf8'),/react\/index\.mjs/)
   assert.ok((await readFile(join(directory,'build/renderer/react/index.mjs'),'utf8')).length>0)
+  // Reuse this build for the complete-graph contract instead of bundling the renderer again.
+  const {buildRendererAssetGraph}=await import('../src/main/app-protocol.mjs')
+  const output=join(directory,'build/renderer')
+  const graph=await buildRendererAssetGraph(output)
+  assert.ok(graph.includes('/capture-worklet.mjs'))
+  assert.ok(graph.includes('/react/index.mjs'))
+  assert.ok(graph.includes('/design-tokens.css'),'main entry must load the design token definitions')
+  assert.ok(graph.includes('/react/settings.mjs'))
+  assert.ok(graph.includes('/assets/nova-idle.mp4'))
+  assert.ok(graph.includes('/assets/pets/connecting.webp'),'startup Star Beast idle clip must ship')
+  assert.ok(graph.includes('/assets/pets/connected.webp'),'startup Star Beast star clip must ship')
+  assert.ok(!graph.includes('/index.mjs'),'old DOM entry must not be reachable')
+  assert.ok(!graph.includes('/personal-view.mjs'),'old DOM workbench must not be reachable')
+  const capture=await readFile(join(output,'capture-worklet.mjs'),'utf8')
+  assert.ok(!/from ['"]\.\/audio\.mjs/.test(capture),'audio worklet must be self contained')
+  const html=await readFile(join(output,'index.html'),'utf8')
+  assert.match(html,/<title>Nova Personal Agent<\/title>/)
+  for(const name of Object.keys(rendererEntries))assert.match(await readFile(join(output,`${name}.html`),'utf8'),/<title>[^<]*Nova Personal Agent[^<]*<\/title>/)
+  assert.match(html,/href=".\/design-tokens\.css"/);assert.match(await readFile(join(output,'design-tokens.css'),'utf8'),/--[a-z-]+\s*:/);assert.match(html,/script-src 'self'/);assert.doesNotMatch(html,/unsafe-eval|unsafe-inline|https:\/\//)
+  assert.match(await readFile(join(output,'settings.html'),'utf8'),/nova-window-settings/)
+  assert.match(await readFile(join(output,'computer-bar.html'),'utf8'),/computer-bar-page/)
+  assert.equal(await readFile(join(output,'unrelated.txt'),'utf8'),'keep')
  }finally{await rm(directory,{recursive:true,force:true})}
 })
 
@@ -37,34 +61,6 @@ test('renderer builder refuses the source tree and preserves unrelated output fi
   // Missing dependencies or component entry points must fail rather than serve a blank legacy fallback.
   assert.equal(await readFile(join(directory,'unrelated.txt'),'utf8'),'keep')
  } finally {await rm(directory,{recursive:true,force:true})}
-})
-
-test('complete built renderer graph includes the bundled capture worklet and only approved local media',async()=>{
- const {buildRendererAssetGraph}=await import('../src/main/app-protocol.mjs')
- const directory=await mkdtemp(join(tmpdir(),'nova-renderer-graph-'))
- try{
-  await writeFile(join(directory,'unrelated.txt'),'keep')
-  await buildRenderer({outputRoot:directory})
-  const graph=await buildRendererAssetGraph(directory)
-  assert.ok(graph.includes('/capture-worklet.mjs'))
-  assert.ok(graph.includes('/react/index.mjs'))
-  assert.ok(graph.includes('/design-tokens.css'),'main entry must load the design token definitions')
-  assert.ok(graph.includes('/react/settings.mjs'))
-  assert.ok(graph.includes('/assets/nova-idle.mp4'))
-  assert.ok(graph.includes('/assets/pets/connecting.webp'),'startup Star Beast idle clip must ship')
-  assert.ok(graph.includes('/assets/pets/connected.webp'),'startup Star Beast star clip must ship')
-  assert.ok(!graph.includes('/index.mjs'),'old DOM entry must not be reachable')
-  assert.ok(!graph.includes('/personal-view.mjs'),'old DOM workbench must not be reachable')
-  const capture=await readFile(join(directory,'capture-worklet.mjs'),'utf8')
-  assert.ok(!/from ['"]\.\/audio\.mjs/.test(capture),'audio worklet must be self contained')
-  const html=await readFile(join(directory,'index.html'),'utf8')
-  assert.match(html,/<title>Nova Personal Agent<\/title>/)
-  for(const name of Object.keys(rendererEntries))assert.match(await readFile(join(directory,`${name}.html`),'utf8'),/<title>[^<]*Nova Personal Agent[^<]*<\/title>/)
-  assert.match(html,/href=".\/design-tokens\.css"/);assert.match(await readFile(join(directory,'design-tokens.css'),'utf8'),/--[a-z-]+\s*:/);assert.match(html,/script-src 'self'/);assert.doesNotMatch(html,/unsafe-eval|unsafe-inline|https:\/\//)
-  assert.match(await readFile(join(directory,'settings.html'),'utf8'),/nova-window-settings/)
-  assert.match(await readFile(join(directory,'computer-bar.html'),'utf8'),/computer-bar-page/)
-  assert.equal(await readFile(join(directory,'unrelated.txt'),'utf8'),'keep')
- }finally{await rm(directory,{recursive:true,force:true})}
 })
 
 test('release camera graph is isolated to its bundled page dependencies',async()=>{

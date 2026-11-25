@@ -95,7 +95,7 @@ jobs:
       - run: node push-gateway/test/native-crypto-checks.mjs --output-root "${{ runner.temp }}" --run-id "space-${{ github.run_id }}-${{ github.run_attempt }}"
       # Build-tool tests: the Space stack builder and the VoiceMem SDK preparer (which needs POSIX symlinks).
       - run: node --test scripts/build-space-stack.test.mjs
-      - run: node --test runtime/scripts/prepare-voicemem-sdk.test.mjs runtime/scripts/clean-dist.test.mjs
+      - run: node --test runtime/scripts/prepare-voicemem-sdk.test.mjs runtime/scripts/clean-dist.test.mjs runtime/scripts/build-dist.test.mjs
         if: runner.os != 'Windows'
       - name: Verify Space tests with a symlinked temporary directory
         if: runner.os != 'Windows'
@@ -112,26 +112,24 @@ jobs:
     timeout-minutes: 30
     env:
       PUB_CACHE: ${{ github.workspace }}/.pub-cache
-      NOVA_RELAY_BUILD_ROOT: ${{ github.workspace }}/relay/dist/src
-      NOVA_GATEWAY_BUILD_ROOT: ${{ github.workspace }}/push-gateway/dist
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci --ignore-scripts --no-audit --no-fund -w relay -w push-gateway --include-workspace-root
-      - run: npm run build -w relay && npm run build -w push-gateway
       - name: Install pinned Flutter SDK
         run: |
           git clone --depth 1 --branch 3.44.6 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
           echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
-      - name: Analyze and run the full Dart suite, including the real Dart to Node Space contracts
+      # `live` suites (the only users of built relay/push-gateway output) stay excluded here, so the
+      # job needs no npm install; the tool tests below use only Node built-ins.
+      - name: Analyze and run the Dart suite
         working-directory: clients/flutter
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
-          # `live` suites need real services and `golden` PNGs are intentionally untracked (see dart_test.yaml).
-          flutter test --no-pub --exclude-tags live,golden
+          # dart_test.yaml skips the `live` (real services) and `golden` (untracked PNGs) suites.
+          flutter test --no-pub
       - name: Flutter tool tests
         run: |
           node --test clients/flutter/tool/*test.mjs
@@ -209,17 +207,18 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm install --global npm@11.6.0
       - run: npm ci
+      # `check` compiles runtime/dist once; the steps below reuse it through the run-only scripts.
       - run: npm run check
         env:
           # tsc + eslint over runtime can exceed the default ~2 GB heap on the macOS runner.
           NODE_OPTIONS: --max-old-space-size=4096
-      - run: npm run test:runtime
-        if: runner.os != 'Windows'
       # Full runtime regression runs on macOS/Linux; Windows keeps platform
-      # coverage plus the desktop/native/installer acceptance below.
-      - run: npm run test:runtime:win:platform
+      # coverage plus the desktop/native/installer acceptance below. The space-*
+      # runtime tests run in the space-stack job on all three platforms.
+      - run: npm run test:run --workspace @nova-personal-agent/runtime -- --exclude-prefix space-
+        if: runner.os != 'Windows'
+      - run: npm run test:win:platform:run --workspace @nova-personal-agent/runtime
         if: runner.os == 'Windows'
-      # Both runtime test paths above compile runtime/dist.
       - run: node --test scripts/live/*contract.test.mjs
         working-directory: runtime
       - name: Install Linux desktop test dependencies
@@ -237,12 +236,12 @@ jobs:
       # npm may restore the Electron package without its platform binary from
       # cache. The pinned install script is idempotent and closes that gap.
       - run: node clients/desktop/node_modules/electron/install.js
-      - name: Run npm run test:desktop
+      - name: Run desktop tests against the runtime compiled by check
         shell: pwsh
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "nova-desktop-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-          npm run test:desktop 2>&1 | Tee-Object "$evidence/desktop-tests.log"
+          npm run test:desktop:prebuilt-runtime 2>&1 | Tee-Object "$evidence/desktop-tests.log"
           $code = $LASTEXITCODE
           "exit_code=$code" | Set-Content "$evidence/result.txt"
           if ($code -ne 0 -and '${{ runner.os }}' -eq 'Windows') {
@@ -271,7 +270,8 @@ jobs:
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "nova-capability-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-          npm run smoke:capability-status --workspace @nova-personal-agent/desktop 2>&1 | Tee-Object -FilePath "$evidence/capability-smoke.log"
+          # The desktop test step above already built the app.
+          npm run smoke:capability-status:run --workspace @nova-personal-agent/desktop 2>&1 | Tee-Object -FilePath "$evidence/capability-smoke.log"
           $code = $LASTEXITCODE
           "exit_code=$code" | Set-Content "$evidence/result.txt"
           if ($code -ne 0) {

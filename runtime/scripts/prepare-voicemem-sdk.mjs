@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {createRequire} from 'node:module'
-import {cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs'
+import {cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs'
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
@@ -54,6 +54,9 @@ export function prepareVoiceMemSdk({source, output}) {
   cpSync(join(patchRoot, 'PATCH-NOTICE.md'), join(destination, 'PATCH-NOTICE.md'))
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const output = process.argv[2] ?? resolve(import.meta.dirname, '../dist/src/memory/voicemem-sdk')
+  const defaultOutput = resolve(import.meta.dirname, '../dist/src/memory/voicemem-sdk')
+  const output = process.argv[2] ?? defaultOutput
+  // The incremental runtime build keeps dist; replace only the copy this postbuild owns.
+  if (output === defaultOutput) rmSync(defaultOutput, {recursive: true, force: true})
   prepareVoiceMemSdk({output})
 }
