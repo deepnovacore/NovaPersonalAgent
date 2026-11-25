@@ -9,6 +9,27 @@ const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周�
 const BRIEF_SLOTS: any[] = [['briefing_outlook', '早间简报', '早间时间', '08:30'], ['briefing_review', '晚间简报', '晚间时间', '18:30']];
 const VOICE_FREQUENCIES = [{ value: 'never', label: '从不' }, { value: 'sometimes', label: '偶尔（约 20%）' }, { value: 'often', label: '经常（约 50%）' }, { value: 'always', label: '总是' }];
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** Submits every scheduling field together, so one edited slot never clears the others. */
+export async function submitBriefing(configure: (params: any) => Promise<any>, settings: any, edited: any) {
+    const draft = { ...settings, ...edited };
+    const params: any = {
+        briefing_outlook_enabled: draft.briefing_outlook_enabled ?? false,
+        briefing_outlook_time: draft.briefing_outlook_time ?? '08:30',
+        briefing_review_enabled: draft.briefing_review_enabled ?? false,
+        briefing_review_time: draft.briefing_review_time ?? '18:30',
+        briefing_weekdays: draft.briefing_weekdays ?? [1, 2, 3, 4, 5],
+        quiet_start: draft.quiet_start ?? '22:00',
+        quiet_end: draft.quiet_end ?? '08:00'
+    };
+    if (!params.briefing_weekdays.length && (params.briefing_outlook_enabled || params.briefing_review_enabled))
+        throw Error(t('请选择至少一天'));
+    for (const key of ['briefing_outlook_time', 'briefing_review_time', 'quiet_start', 'quiet_end'])
+        if (!TIME_PATTERN.test(params[key]))
+            throw Error(t('请输入有效时间'));
+    if (briefQuietConflict(params))
+        throw Error(refusalText('brief_in_quiet_hours'));
+    await configure(params);
+}
 /**
  * Diary and briefing rows. The diary switch saves immediately; the briefing
  * card keeps an explicit draft (owned by the settings page) until 保存简报设置
@@ -28,23 +49,7 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
     const weekdays: number[] = draft.briefing_weekdays ?? [1, 2, 3, 4, 5];
     const toggleWeekday = (day: number, on: boolean) => change('briefing_weekdays', on ? [...new Set([...weekdays, day])].sort((a: number, b: number) => a - b) : weekdays.filter((value: number) => value !== day));
     async function saveBrief() {
-        const params: any = {
-            briefing_outlook_enabled: draft.briefing_outlook_enabled ?? false,
-            briefing_outlook_time: draft.briefing_outlook_time ?? '08:30',
-            briefing_review_enabled: draft.briefing_review_enabled ?? false,
-            briefing_review_time: draft.briefing_review_time ?? '18:30',
-            briefing_weekdays: weekdays,
-            quiet_start: draft.quiet_start ?? '22:00',
-            quiet_end: draft.quiet_end ?? '08:00'
-        };
-        if (!params.briefing_weekdays.length && (params.briefing_outlook_enabled || params.briefing_review_enabled))
-            throw Error(t('请选择至少一天'));
-        for (const key of ['briefing_outlook_time', 'briefing_review_time', 'quiet_start', 'quiet_end'])
-            if (!TIME_PATTERN.test(params[key]))
-                throw Error(t('请输入有效时间'));
-        if (briefQuietConflict(params))
-            throw Error(refusalText('brief_in_quiet_hours'));
-        await configure(params);
+        await submitBriefing(configure, s, editedDraft);
         setDraft((current: any) => current === editedDraft ? null : current);
     }
     return <div aria-busy={busy}>

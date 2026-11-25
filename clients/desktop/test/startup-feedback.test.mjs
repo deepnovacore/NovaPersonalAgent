@@ -1,4 +1,4 @@
-import {isEndpointSecret} from '../src/renderer/compatible-providers.mjs'
+import {isEndpointSecret, isClearableSecret} from '../src/renderer/compatible-providers.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
@@ -79,18 +79,19 @@ test('closing settings releases recording and clears UI ownership after phone mi
   const begin = source.indexOf("window.on('closed', () => {", open)
   const body = source.slice(begin, source.indexOf('\n  })', begin) + 5)
   const handlers = new Map()
-  let released = 0, previewsStopped = 0
+  let released = 0, resets = 0, previewsStopped = 0
   const context = vm.createContext({
     window: {on: (event, callback) => handlers.set(event, callback)},
     endVoiceprintRecording: () => { released++ },
     voicePreview: {dispose: () => { previewsStopped++ }},
-    settingsWindow: {}, pendingSettingsCategory: 'connections',
+    settingsGuard: {reset() { resets++ }}, settingsWindow: {}, pendingSettingsCategory: 'connections',
   })
   vm.runInContext(body, context)
   assert.equal(typeof handlers.get('closed'), 'function')
   assert.doesNotThrow(() => handlers.get('closed')())
   assert.equal(released, 1)
   assert.equal(previewsStopped, 1, 'a voice preview in flight ends with the window')
+  assert.equal(resets, 1, 'nothing unsaved outlives the window')
   assert.equal(context.settingsWindow, null)
   assert.equal(context.pendingSettingsCategory, null)
 })
@@ -113,7 +114,7 @@ test('settings public projection never opens the keychain or capability files', 
 test('unreadable stored credentials never become silent omissions', () => {
   const body = source.slice(source.indexOf('function decryptSecretsForSpawn('), source.indexOf('async function prepareDesktopConfiguration('))
   for (const reason of ['denied','cancelled','corrupt']) {
-    const context=vm.createContext({isEndpointSecret,secretsPresent:()=>({modelApiKey:true}),SECRET_KEYS:['modelApiKey'],readSecret:()=>null,
+    const context=vm.createContext({isEndpointSecret,isClearableSecret,secretsPresent:()=>({modelApiKey:true}),SECRET_KEYS:['modelApiKey'],readSecret:()=>null,
       secretValueIsSafe:()=>true,classifyBackendFailure,resolveSecretConfiguration:()=>({secrets:{}}),process:{env:{}},developmentEnv:{},console})
     vm.runInContext(body,context)
     assert.throws(()=>context.decryptSecretsForSpawn({},{}), error=>error.code==='credential_access_failed',reason)

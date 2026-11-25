@@ -270,6 +270,15 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     previewVoice: (draft, text) => ipcRenderer.invoke('nova:settings:preview-voice', draft, text),
     cancelPreviewVoice: () => ipcRenderer.invoke('nova:settings:cancel-preview-voice'),
     set: commit => ipcRenderer.invoke('nova:settings:set', commit),
+    // Only whether something is unsaved leaves the page, never what it is.
+    setDirty: value => ipcRenderer.send('nova:settings:dirty', value === true),
+    saveResult: (id, value) => ipcRenderer.send('nova:settings:save-result', id, value === true),
+    onSaveRequest: callback => {
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event, id) => callback(id)
+      ipcRenderer.on('nova:settings:save-request', listener)
+      return () => ipcRenderer.removeListener('nova:settings:save-request', listener)
+    },
     restart: () => ipcRenderer.invoke('nova:settings:set', {settingsPatch: {}}, true),
     probeCapabilities: payload => ipcRenderer.invoke('nova:capabilities:probe', payload),
     feishuCommand: (method, params = {}) => ipcRenderer.invoke('nova:settings:feishu', {method, params}),

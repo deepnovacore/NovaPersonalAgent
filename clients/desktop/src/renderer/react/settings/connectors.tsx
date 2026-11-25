@@ -5,6 +5,7 @@ import {
     Calendar,
     ChevronRight,
     FolderOpen,
+    GitPullRequest,
     Mail,
     MessagesSquare,
     RefreshCw,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import { t } from '../../locale.mjs';
 import { ImPanel } from './im';
-import { CalendarPanel, FilesPanel, MailPanel } from './integrations';
+import { CalendarPanel, connectorError, FilesPanel, GITHUB_TOOLKITS, GitHubPanel, MailPanel } from './integrations';
 
 /**
  * Connector settings use two hierarchy levels:
@@ -165,7 +166,7 @@ function deriveFilesStatus(personal: any): ConnectorStatus {
 function deriveConnectorStatus(personal: any, toolkits: string[]): ConnectorStatus {
     if (!personal)
         return CHECKING;
-    const mail = toolkits === MAIL_TOOLKITS;
+    const mail = toolkits === MAIL_TOOLKITS, github = toolkits === GITHUB_TOOLKITS;
     const connectors = personal.connectors;
     if (!connectors || typeof connectors !== 'object')
         return withDetail(STATUS.unavailable!, t('连接服务未启动，稍后再试'));
@@ -174,7 +175,7 @@ function deriveConnectorStatus(personal: any, toolkits: string[]): ConnectorStat
     const rows = (connectors.connections ?? []).filter((connection: any) => toolkits.includes(connection?.toolkit));
     const failing = rows.find((connection: any) => connection?.error || connection?.state === 'error');
     if (failing)
-        return withDetail(STATUS.attention!, typeof failing.error === 'string' && failing.error.trim() ? t(clip(failing.error)) : t('同步出错，点此查看'));
+        return withDetail(STATUS.attention!, typeof failing.error === 'string' && failing.error.trim() ? clip(connectorError(failing.error)) : t('同步出错，点此查看'));
     const pending = rows.filter((connection: any) => connection?.has_pending && connection?.state === 'connected');
     if (pending.length) {
         const last = Math.max(0, ...pending.map((connection: any) => new Date(connection?.last_complete ?? 0).getTime() || 0));
@@ -190,6 +191,8 @@ function deriveConnectorStatus(personal: any, toolkits: string[]): ConnectorStat
     }
     if (rows.length && rows.every((connection: any) => connection?.state === 'paused'))
         return withDetail(STATUS.paused!, t('同步已暂停，点此恢复'));
+    if (github)
+        return connectors.github_available === true ? withDetail(STATUS.offline!, t('尚未连接，点此连接 GitHub')) : withDetail(STATUS.setup!, t('还没有 GitHub 凭据，点此配置'));
     const localAvailable = mail ? connectors.mail_available === true : connectors.local_available === true;
     if (connectors.available !== true && !localAvailable)
         return withDetail(STATUS.unavailable!, t('连接服务未启动，稍后再试'));
@@ -217,7 +220,7 @@ const IDLE_READ: SourceRead = { data: null, failure: null, pending: true };
 
 /**
  * Personal state and the Feishu snapshot are read independently: each settles on its own,
- * so a slow or failing Feishu read never hides the other three cards.
+ * so a slow or failing Feishu read never hides the other cards.
  * Normal loads read the cached Feishu snapshot; only an explicit refresh asks the CLI to verify.
  */
 function useConnectorOverview(api: any, timeoutMs: number, verifyTimeoutMs: number) {
@@ -266,7 +269,7 @@ interface ConnectorCard {
     title: string;
     summary: string;
     Icon: LucideIcon;
-    panel: (api: any) => React.ReactNode;
+    panel: (api: any, settings: { view?: any; stage?: any }) => React.ReactNode;
 }
 
 const CONNECTOR_CARDS: ConnectorCard[] = [
@@ -297,6 +300,13 @@ const CONNECTOR_CARDS: ConnectorCard[] = [
         summary: '连接本机日历或 Google 日历，只读所选范围。',
         Icon: Calendar,
         panel: (api) => <CalendarPanel api={api}/>,
+    },
+    {
+        id: 'github',
+        title: 'GitHub',
+        summary: '只读同步与你相关的 issue 和 PR。',
+        Icon: GitPullRequest,
+        panel: (api, settings) => <GitHubPanel api={api} {...settings}/>,
     },
 ];
 
@@ -342,7 +352,7 @@ function ConnectorGrid({ statuses, loading, onOpen, onRetry, cardRefs }: any) {
     </ul>;
 }
 
-export function ConnectorsPage({ api, timeoutMs = READ_TIMEOUT_MS, verifyTimeoutMs = VERIFY_TIMEOUT_MS }: any) {
+export function ConnectorsPage({ api, view: settingsView, stage, timeoutMs = READ_TIMEOUT_MS, verifyTimeoutMs = VERIFY_TIMEOUT_MS }: any) {
     const overview = useConnectorOverview(api, timeoutMs, verifyTimeoutMs);
     const [view, setView] = useState<string | null>(null);
     const backRef = useRef<HTMLButtonElement | null>(null);
@@ -357,6 +367,7 @@ export function ConnectorsPage({ api, timeoutMs = READ_TIMEOUT_MS, verifyTimeout
             files: personalFailed ?? deriveFilesStatus(personal.data),
             mail: personalFailed ?? deriveConnectorStatus(personal.data, MAIL_TOOLKITS),
             calendar: personalFailed ?? deriveConnectorStatus(personal.data, CALENDAR_TOOLKITS),
+            github: personalFailed ?? deriveConnectorStatus(personal.data, GITHUB_TOOLKITS),
         };
     }, [overview.personal, overview.feishu]);
     const errors = [
@@ -401,7 +412,7 @@ export function ConnectorsPage({ api, timeoutMs = READ_TIMEOUT_MS, verifyTimeout
                 <span className="connector-status" data-tone={status.tone}>{t(status.label)}</span>
             </div>
             <div className="connector-detail-body">
-                {card.panel(api)}
+                {card.panel(api, { view: settingsView, stage })}
             </div>
         </div>;
     }

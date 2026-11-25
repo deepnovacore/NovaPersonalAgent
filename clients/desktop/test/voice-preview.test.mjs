@@ -192,7 +192,7 @@ test('main accepts previews only from the settings window and tears the preview 
   const block = source.slice(start, source.indexOf("  ipcMain.handle('nova:settings:set'", start))
   const handlers = {}, calls = []
   const settingsWebContents = {}, settingsWindow = {webContents: settingsWebContents}
-  const context = {voicePreview: {preview: async (...args) => { calls.push(['preview', ...args]); return {ok: true} }, cancel: () => calls.push(['cancel'])}, settingsWindow, ipcMain: {handle: (channel, handler) => { handlers[channel] = handler }}}
+  const context = {voicePreview: {preview: async (...args) => { calls.push(['preview', ...args]); return {ok: true} }, cancel: () => calls.push(['cancel'])}, settingsWindow, ipcMain: {on: () => {}, handle: (channel, handler) => { handlers[channel] = handler }}}
   runInContext(block, createContext(context))
   const previewVoice = handlers['nova:settings:preview-voice'], cancel = handlers['nova:settings:cancel-preview-voice']
   assert.deepEqual(await previewVoice({sender: settingsWebContents}, {a: 1}, 'hi'), {ok: true})

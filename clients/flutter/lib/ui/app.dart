@@ -5,6 +5,7 @@ import '../experience/experience_session.dart';
 import '../experience/experience_code_dialog.dart';
 import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
+import '../space/space_leave.dart';
 import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -220,6 +221,7 @@ class _WorkbenchShell extends StatefulWidget {
 class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool get _experience => widget.space?.personaId != null;
   final _experienceSession = ExperienceSession();
+  SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
   ExperiencePersonaSources? _personaSources;
   PersonaSnapshotPersistence? _personaSnapshotFile;
@@ -286,6 +288,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void initState() {
     super.initState();
+    _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
   }
 
@@ -1780,9 +1783,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     },
   );
 
+  String? _leaveLoss() =>
+      phoneVoice?.active == true || phoneVoice?.connecting == true
+      ? _t('正在进行的通话会挂断。', 'The call in progress will end.')
+      : agentCore?.busy == true || voiceDelegates?.busy == true
+      ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
+      : localConversation.currentState?.dictating == true
+      ? _t('正在听写的内容会丢失。', 'What you are dictating will be lost.')
+      : null;
+
   @override
   void dispose() {
     _speechPlayer?.dispose();
+    _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);

@@ -170,7 +170,8 @@ function archivePublication(db:LedgerDatabase,prefix:string,provider:string,payl
   const row=db.prepare('SELECT payload_json FROM memory_evidence WHERE id=?').get(ref.entry_id);if(!row)return
   const record=JSON.parse(String(row.payload_json)) as EvidenceRecord
   if(record.hash!==ref.version||!record.source_id.startsWith(prefix))return
-  if(['im','mail'].includes(record.source_kind)){const account=record.source_metadata?.account_id;if(typeof account!=='string'||!account)return;accounts.add(account)}
+  // A GitHub account is not one of the accounts presentation is scoped to, and must not hide prose that is.
+  if(['im','mail'].includes(record.source_kind)&&record.source_metadata?.provider!=='github'){const account=record.source_metadata?.account_id;if(typeof account!=='string'||!account)return;accounts.add(account)}
   sources.push({id:ref.entry_id,version:String(ref.version),label:record.locator,observed_at:record.observed_at,type:record.source_kind})
  }
  if(!sources.length)return
@@ -532,7 +533,8 @@ const profileContext=(localDay?:string)=>{
   }
   else draft=assignProfileIds(profileDraftSchema.parse({...q.draft,about:joinAbout(aboutParts),work:merge(q.draft.work,(oldDraft?.work??[]).filter(fact=>retain(fact,'work')),(item)=>item.title,6),interests:merge(q.draft.interests,(oldDraft?.interests??[]).filter(fact=>retain(fact,'interests')),(item)=>item.text,8),...keywordsField(merge(q.draft.keywords??[],(oldDraft?.keywords??[]).filter(fact=>retain(fact,'keywords')),(item)=>item.text.toLowerCase(),6))}))
   draft=profileDraftSchema.parse(draft)
-  const products=q.products?understandingProductsSchema.parse({projects:merge(q.products.projects,(old?.products?.projects??[]).filter(fact=>retain(fact)),(item)=>item.id,24),suggestions:merge(q.products.suggestions,(old?.products?.suggestions??[]).filter(fact=>retain(fact)),(item)=>item.id,24)}):batch.profile_only&&old?.products?{projects:old.products.projects.filter(authorizedFact),suggestions:old.products.suggestions.filter(authorizedFact)}:undefined
+  // A publication that does not mention products leaves the stored ones alone, minus any whose sources were withdrawn.
+  const products=q.products?understandingProductsSchema.parse({projects:merge(q.products.projects,(old?.products?.projects??[]).filter(fact=>retain(fact)),(item)=>item.id,24),suggestions:merge(q.products.suggestions,(old?.products?.suggestions??[]).filter(fact=>retain(fact)),(item)=>item.id,24)}):old?.products?{projects:old.products.projects.filter(authorizedFact),suggestions:old.products.suggestions.filter(authorizedFact)}:undefined
   const entryFacts=[...draft.work.map(fact=>({fact,kind:'work' as const})),...draft.interests.map(fact=>({fact,kind:'interests' as const})),...(draft.keywords??[]).map(fact=>({fact,kind:'keywords' as const}))]
   const facts=[...(draft.about?[draft.about]:[]),...entryFacts.map(item=>item.fact),...(products?.projects??[]),...(products?.suggestions??[])],ids=new Set(facts.flatMap(f=>f.refs.map(r=>r.entry_id)))
   const refs=[...new Map([...q.refs,...(old?.refs??[])].filter((r:ProcessingRef)=>ids.has(r.evidence_id)&&readRefs(db,prefix,consumer,[r],recipe,participants)!==null).map((r:ProcessingRef)=>[canonicalJson(r),r])).values()]

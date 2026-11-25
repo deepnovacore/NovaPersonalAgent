@@ -25,7 +25,7 @@ const ALL_SECRET_KEYS = Object.freeze([
   'minicpmRealtimeApiKey', 'personaplexRealtimeApiKey',
   'openaiCompatibleApiKey', 'compatibleAsrApiKey', 'compatibleTtsApiKey',
   'selfHostedAsrApiKey', 'selfHostedLlmApiKey', 'selfHostedTtsApiKey',
-  'composioApiKey',
+  'composioApiKey', 'githubToken',
   'dashscopeApiKey',
   'stepfunApiKey',
   'openaiApiKey',
@@ -126,6 +126,7 @@ test('the default settings are the documented schema', () => {
     systemNotifications: true,
     clarificationDepth: 'balanced',
     planReadback: 'summary',
+    githubAuth: 'token',
     generatePlan: true,
     buildReasoning: true,
     profileParticipantMessages: false,
@@ -316,6 +317,7 @@ test('normalizeSettings keeps valid fields and defaults each invalid one on its 
     systemNotifications: true,
     clarificationDepth: 'balanced',
     planReadback: 'summary',
+    githubAuth: 'token',
     generatePlan: true,
     buildReasoning: true,
     profileParticipantMessages: false,
@@ -397,6 +399,7 @@ test('normalizeSettings drops unknown keys instead of carrying them forward', ()
     'embeddingProvider',
     'geminiAsrModel', 'geminiTtsModel', 'geminiTtsVoice',
     'generatePlan',
+    'githubAuth',
     'importedSkins',
     'integratedModel',
     'integratedProvider',
@@ -624,6 +627,7 @@ test('publicSettings never carries the secrets object', () => {
     'embeddingProvider',
     'geminiAsrModel', 'geminiTtsModel', 'geminiTtsVoice',
     'generatePlan',
+    'githubAuth',
     'importedSkins',
     'integratedModel',
     'integratedProvider',
@@ -679,6 +683,7 @@ test('secretsPresent reports booleans for every key and leaks no ciphertext', ()
     openaiCompatibleApiKey:false, compatibleAsrApiKey:false, compatibleTtsApiKey:false,
     selfHostedAsrApiKey: false, selfHostedLlmApiKey: false, selfHostedTtsApiKey: false,
     composioApiKey: false,
+    githubToken: false,
     dashscopeApiKey: true,
     stepfunApiKey: false,
     openaiApiKey: false,
@@ -696,6 +701,7 @@ test('secretsPresent reports booleans for every key and leaks no ciphertext', ()
     openaiCompatibleApiKey:false, compatibleAsrApiKey:false, compatibleTtsApiKey:false,
     selfHostedAsrApiKey: false, selfHostedLlmApiKey: false, selfHostedTtsApiKey: false,
     composioApiKey: false,
+    githubToken: false,
     dashscopeApiKey: false,
     stepfunApiKey: false,
     openaiApiKey: false,
@@ -725,7 +731,7 @@ test('all secret fields seal, report presence, round-trip, and clear independent
     { secrets: Object.fromEntries(ALL_SECRET_KEYS.map(key => [key, ''])) },
     codec,
   )
-  assert.deepEqual(cleared.secrets, Object.fromEntries(['minicpmRealtimeApiKey', 'personaplexRealtimeApiKey', 'openaiCompatibleApiKey', 'compatibleAsrApiKey', 'compatibleTtsApiKey', 'composioApiKey', 'selfHostedAsrApiKey', 'selfHostedLlmApiKey', 'selfHostedTtsApiKey'].map(key => [key, {enc:'cleared',data:''}])))
+  assert.deepEqual(cleared.secrets, Object.fromEntries(['minicpmRealtimeApiKey', 'personaplexRealtimeApiKey', 'openaiCompatibleApiKey', 'compatibleAsrApiKey', 'compatibleTtsApiKey', 'composioApiKey', 'githubToken', 'selfHostedAsrApiKey', 'selfHostedLlmApiKey', 'selfHostedTtsApiKey'].map(key => [key, {enc:'cleared',data:''}])))
   assert.deepEqual(secretsPresent(cleared), Object.fromEntries(ALL_SECRET_KEYS.map(key => [key, false])))
 })
 

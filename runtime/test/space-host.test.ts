@@ -187,3 +187,18 @@ test('a relay transport failure reaches the client as a closed code, not raw fet
  const config={v:1 as const,mode:'host' as const,space:'s',personal_path:host.path,relay_url:'https://relay.example',epoch:1,identity,content_key:'x'.repeat(43),members:[]},controller=new SpaceHostController(join(dir,'config.json'),config,host,sdk as unknown as SpaceHostModules)
  try{await assert.rejects(controller.pairings(),/^Error: relay_unreachable$/u);await assert.rejects(controller.invitation(),/^Error: relay_unreachable$/u)}finally{await host.close();await rm(dir,{recursive:true,force:true})}
 });
+
+test('a relay that does not answer a pairing read never holds up other commands or the conversation queue',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'space-pairings-slow-'));const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve})
+ host.setSpaceHost({pairings:async()=>{await gate;return []},open:()=>Promise.resolve(),close:()=>Promise.resolve(),status:()=>({mode:'host'})} as unknown as Parameters<typeof host.setSpaceHost>[0])
+ const local={client_id:'desktop:local'}
+ try{
+  await host.open({deferBackground:true})
+  const denied=await host.command({type:'personal.command',request_id:'remote-pairings',method:'space.pairings',params:{}},{client_id:'phone'}) as {error?:string};assert.equal(denied.error,'local_desktop_required')
+  const pairings=host.command({type:'personal.command',request_id:'pairings',method:'space.pairings',params:{}},local) as Promise<{ok:boolean;data:unknown}>
+  const other=host.command({type:'personal.command',request_id:'create',method:'conversations.create',params:{}},local)
+  const first=await Promise.race([other,new Promise(resolve=>setTimeout(()=>resolve('blocked'),1000))]);assert.notEqual(first,'blocked');assert.equal((first as {ok:boolean}).ok,true)
+  release();assert.deepEqual(await pairings,{type:'personal.result',request_id:'pairings',ok:true,data:[]})
+ }finally{release();await host.close();await rm(dir,{recursive:true,force:true})}
+});

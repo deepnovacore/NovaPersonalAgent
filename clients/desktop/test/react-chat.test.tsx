@@ -348,23 +348,66 @@ test('a declined goal proposal keeps no action buttons',async()=>{
   await h.render()
   const card=document.querySelector('.message-feed .feed-card')! as HTMLElement
   assert.equal(card.querySelectorAll('button').length,0)
-  assert.ok(card.querySelector('.feed-unavailable')!.textContent!.includes('已忽略'))
+  assert.ok(card.querySelector('.feed-tag')!.textContent!.includes('已忽略'))
  } finally { await h.close() }
 })
 
-test('goal proposal card explains unavailable actions instead of offering them',async()=>{
+test('a press while disconnected is kept until reconnect and a second press takes it back',async()=>{
  const h=await mount();try{
   h.c.snapshot.feed=[goalProposalFeed]
   h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
   h.c.connected=false
   await h.render()
-  assert.ok(document.querySelector('.feed-unavailable')!.textContent!.includes('连接后可继续讨论'))
-  assert.equal(document.querySelectorAll('.feed-actions').length,0)
-  h.c.connected=true;h.c.snapshot.feed=[{...goalProposalFeed,lifecycle:'resolved'}]
+  const adopt=()=>[...document.querySelectorAll('.feed-actions button')].find(node=>node.textContent==='设为目标')!
+  assert.equal(document.querySelector('.feed-unavailable'),null)
+  const before=h.calls.length
+  await h.click(adopt());assert.equal(adopt().getAttribute('aria-busy'),'true')
+  await h.click(adopt());assert.equal(adopt().getAttribute('aria-busy'),null)
+  await h.click(adopt());assert.equal(h.calls.length,before)
+  h.c.connected=true
   await h.render()
-  assert.ok(document.querySelector('.feed-unavailable')!.textContent!.includes('已设为目标'))
+  assert.deepEqual(h.calls.filter((call:any)=>call[1]?.action==='adopt_goal').length,1)
+ } finally { await h.close() }
+})
+
+test('an adopted goal proposal keeps its result and no buttons',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.feed=[{...goalProposalFeed,lifecycle:'resolved'}]
+  h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
+  await h.render()
   assert.ok(document.querySelector('.feed-tag')!.textContent!.includes('已设为目标'))
   assert.equal(document.querySelectorAll('.feed-actions').length,0)
+ } finally { await h.close() }
+})
+
+test('a stale suggestion never appears unseen and keeps only its words once seen',async()=>{
+ const generic={...goalProposalFeed,goal_proposal:undefined,title:'有个新发现',why_now:'你昨天聊到的话题有新进展'}
+ const past='2000-01-01T00:00:00.000Z',seen={presented_at:past,notified_at:null,spoken_at:null}
+ for(const [base,overrides] of [[goalProposalFeed,{lifecycle:'invalidated'}],[generic,{lifecycle:'invalidated'}],[generic,{expires_at:past}]] as any[]){
+  const h=await mount();try{
+   h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
+   h.c.snapshot.feed=[{...base,...overrides,delivery:{presented_at:null,notified_at:null,spoken_at:null}}]
+   await h.render()
+   assert.equal(document.querySelector('.message-feed'),null)
+   h.c.snapshot.feed=[{...base,...overrides,delivery:seen}]
+   await h.render()
+   const card=document.querySelector('.feed-card')! as HTMLElement
+   assert.ok(card.textContent!.includes(base.title))
+   assert.equal(card.querySelectorAll('button').length,0)
+   assert.doesNotMatch(card.textContent!,/失效|过期|核对|依据|待回应/u)
+  } finally { await h.close() }
+ }
+})
+
+test('adopting a suggestion that went stale under the click hands the goal to the composer',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.feed=[goalProposalFeed]
+  h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
+  const command=h.c.command;h.c.command=async(method:string,params:any)=>{if(params?.action==='adopt_goal')throw Object.assign(Error('操作没有完成'),{refusal_code:'stale'});return command(method,params)}
+  await h.render()
+  await h.click([...document.querySelectorAll('.feed-actions button')].find(node=>node.textContent==='设为目标'))
+  assert.equal(h.c.draft,'把这个定为目标：练口语')
+  assert.equal(document.querySelector('.feed-error'),null)
  } finally { await h.close() }
 })
 

@@ -5,8 +5,12 @@ Themes and Lucide. Main workbench/chat, workspace pages, tasks and schedules,
 settings/setup and auxiliary windows are declarative component trees. DOM-free
 controllers, the TypeScript runtime, preload API, wire messages, native host,
 audio/camera engines and canvas renderers are retained. Legacy DOM view sources
-remain for existing regression tests/reference, but no compiled UI entry mounts
-them or serves them in its production asset graph.
+that nothing outside tests imported have been deleted together with their tests.
+The few legacy DOM files still in `src/renderer/` are kept only because a
+diagnostic or live script still loads them (`personal-view.mjs` and its
+dependencies for the catalogued live scripts, `index.html` for the orb
+transparency probe, `settings.html`/`skin-panel.mjs` for the skin smoke); no
+compiled UI entry mounts them and the app protocol serves only `build/renderer`.
 
 ## Build and source startup
 

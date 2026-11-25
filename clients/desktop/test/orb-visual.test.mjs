@@ -1099,51 +1099,6 @@ test('the stylesheet drops the gradient sphere but keeps the accessibility overr
   assert.match(contrast, /\.capture-indicator, \.unread-indicator \{ z-index: 1/)
 })
 
-test('the renderer feeds the visual from the same render pass as data-state', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  // Construction goes through the guarded factory: a canvas that cannot be
-  // acquired must not take the socket, drag, and label wiring down with it.
-  assert.match(source, /import \{ createSkinVisual \} from '\.\/orb-skin-visual\.mjs'/)
-  assert.match(source, /const visual = createSkinVisual\(/)
-  assert.doesNotMatch(source, /[^e]createOrbVisual\(/, 'never the unguarded factory')
-  assert.match(source, /prefers-reduced-motion: reduce/)
-  assert.match(source, /prefers-contrast: more/)
-  assert.match(
-    source,
-    /visual\.setState\(state\.name, \{ codexWorking: axes\.codex === 'working' \}\)/,
-  )
-  // The data-state contract still drives the label and accessibility surface.
-  assert.match(source, /shell\.dataset\.state = state\.name/)
-})
-
-test('the renderer applies the bootstrap palette and future settings pushes', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  // Construction always starts on the 'ember' default: bootstrap.settings does
-  // not exist until a later task, and is not available synchronously anyway.
-  assert.match(source, /palette: 'ember',/)
-  // Once bootstrap resolves, the palette it carries (if any) is applied live;
-  // optional chaining keeps this a no-op today instead of a throw.
-  assert.match(source, /applySkin\(bootstrap\.settings\)/)
-  // Future live pushes swap the palette the same way, guarded the same way.
-  assert.match(
-    source,
-    /window\.novaPersonalAgentDesktop\.settings\?\.onChanged\?\.\(next => \{\s*applySkin\(next\)/,
-  )
-})
-
-test('the renderer wires long-hover palette touring and live accessibility preferences', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  assert.match(source, /new OrbPaletteHoverController\(/)
-  assert.match(source, /transition: \(palette, options\) => visual\.transitionPalette\(palette, options\)/)
-  assert.match(source, /orb\.addEventListener\('pointerenter', \(\) => paletteHover\.enter\(\)\)/)
-  assert.match(source, /orb\.addEventListener\('pointerleave', \(\) => paletteHover\.leave\(\)\)/)
-  assert.match(source, /paletteHover\.setDisabled\(customSkinActive \|\| reducedMotionQuery\.matches \|\| highContrastQuery\.matches\)/)
-  assert.match(source, /paletteHover\.destroy\(\)/)
-})
-
 test('STATE_FPS covers every orb state and tiers them by how much they move', () => {
   assert.ok(Object.isFrozen(STATE_FPS))
   assert.deepEqual(Object.keys(STATE_FPS).sort(), [...ORB_STATE_NAMES].sort())
@@ -1732,52 +1687,6 @@ test('setAccessibility ignores reduced motion but still honors high contrast', (
   assert.equal(mounted.pending.length, 1, 'leaving high contrast restores the tier')
   assert.equal(mounted.visual.fps, 60)
   mounted.visual.destroy()
-})
-
-test('the renderer feeds microphone and playback amplitude into the visual', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  // Both capture paths land in detectLocalOnset, so one call covers browser and
-  // native microphones alike.
-  assert.match(source, /const level = measurePcmLevel\(pcm\)\n  visual\.setLevel\(level\)/)
-  assert.match(source, /getSpeakingLevel: \(\) => getPlaybackLevel\(\)/)
-  assert.match(source, /new PlaybackMeter\(/)
-  assert.match(source, /new NativeLevelEnvelope\(/)
-  assert.match(source, /nativeLevel\.push\(frame\.pcm/)
-  // Playback is routed through the meter rather than straight at the speakers.
-  assert.doesNotMatch(source, /node\.connect\(context\.destination\)/)
-})
-
-test('the renderer settles playback clear and emits one impulse per successful clear', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  // Native clear returns playback.cleared without a later playback.done. The
-  // impulse therefore stays visual-only while the completed playback axis
-  // settles immediately instead of waiting for an unrelated next generation.
-  assert.match(
-    source,
-    /function markPlaybackCleared\(\) \{\n  visual\.interrupt\(\)\n  axes\.playback = 'idle'\n\}/,
-  )
-  assert.equal(
-    (source.match(/playback = 'interrupted'/g) || []).length,
-    0,
-    'the removed playback state cannot be latched again',
-  )
-  // Both successful clear paths call the unconditional two-line helper once.
-  // There is no state guard that can suppress a later independent barge-in.
-  assert.equal(source.match(/markPlaybackCleared\(\)/g).length, 3)
-  assert.match(source, /if \(result\.cleared\) markPlaybackCleared\(\)/)
-})
-
-test('the renderer maps the onset attack window onto the candidate state', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  // 'candidate' is only reachable if the 50 ms attack window the tracker is
-  // still inside reaches the axes; without it the orb jumps idle → listening.
-  assert.match(
-    source,
-    /axes\.capture = onsetTracker\.active\n\s*\? 'listening'\n\s*: onsetTracker\.pending \? 'candidate' : 'idle'/,
-  )
 })
 
 test('the build syntax-checks the visual module', async () => {

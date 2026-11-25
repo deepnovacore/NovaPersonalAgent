@@ -1,6 +1,6 @@
 # Sources and connectors
 
-Nova only reads what you explicitly connect — local folders, mail and calendars, and Feishu chats — and only lets a model process that content once you separately consent to it.
+Nova only reads what you explicitly connect — local folders, mail and calendars, Feishu chats, and GitHub issues and pull requests that involve you — and only lets a model process that content once you separately consent to it.
 
 ## Connect, consent, pause, disconnect, delete
 
@@ -50,5 +50,23 @@ Bot reminders are opt-in and delivered only to your own private chat with the bo
 Disconnecting clears the login but keeps app configuration and history; deleting history clears the collected messages and the memory built from them, and reconnecting later starts a fresh collection.
 
 With processing consent, Profile may also draw on your own Feishu messages and the Gmail messages you sent. It works from a bounded sample, so it may not cover your whole history, and you can edit the result.
+
+## GitHub
+
+GitHub works in two ways that share one credential. Both are read-only.
+
+| | Sync | On-demand lookup (MCP) |
+|---|---|---|
+| Turn on | Settings → Connectors → GitHub | Settings → MCP → Add GitHub (read-only) |
+| Content | Issues and pull requests that involve you | Repositories, issues and pull requests looked up during a conversation |
+| Kept on this computer | Yes: searchable, and can feed the Timeline and daily brief | Not in memory or the Timeline; as part of a conversation, results are stored locally with its history |
+
+Use either an access token entered under API keys or your local `gh` login. A fine-grained token with read-only Issues and Pull requests is recommended. A `gh` token usually carries write access; Nova only calls read endpoints, reads the token at launch, and keeps it in memory, never on disk. It reads `gh`'s own login and ignores `GH_TOKEN` and `GITHUB_TOKEN` in the environment. Save and restart after changing the sign-in method or switching the `gh` account.
+
+Sync covers issues and pull requests updated in the last 1 to 30 days that involve you: those you opened, took part in, were assigned, were @mentioned in, or were asked to review. You can limit it to up to 20 repositories. Each item keeps its title, state, author, assignees and body; open items that need you also carry up to 20 recent comments. Code, diffs, inline review comments and notifications are not read. Bodies are truncated (around 8,000 characters, 20,000 for the whole item). Sync runs about 5 minutes after the previous scan ends and reads up to 990 items per query, newest created first; when there are more, or results change during a scan, Nova says so and does not withdraw items it did not reach. An item that no longer involves you is withdrawn only after two complete scans in a row miss it. GitHub search silently skips a selected repository that was renamed, deleted or is no longer readable, so its items are withdrawn the same way; choose the repository again after a rename. Saving the selection again withdraws the local copy and reads it afresh. Content is kept for 30 days after the last update.
+
+Processing consent is off by default. With it, open items where someone else requested your review, assigned you or @mentioned you become input to the Timeline and daily brief when they were updated after you consented; once closed or merged they leave at the next sync. Assignments, review requests and mentions you made yourself do not count. When GitHub's records do not show who asked, the item's author is taken to have asked. Also with consent, synced items can be recalled in conversation, and those you wrote or that need you can be used for Profile; none ever propose Workbench items or are extracted into ordinary memory or Todos.
+
+A connection is bound to the numeric GitHub account. If the credential changes to another account, sync pauses rather than mixing data, and repositories cannot be listed or sync resumed. Deleting local data also clears the repository choice and processing consent, so reconnecting starts over. GitHub Enterprise, phones and any write operation are not supported.
 
 [Workbench](workbench.md) · [Tasks](tasks.md) · [Personal memory](personal-memory.md) · [Core configuration](configuration.md)

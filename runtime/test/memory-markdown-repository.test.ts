@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtempSync,readFileSync,writeFileSync,readdirSync,rmSync,statSync,symlinkSync,mkdirSync,renameSync,linkSync,existsSync,chmodSync,unlinkSync} from 'node:fs'
+import {constants,mkdtempSync,readFileSync,writeFileSync,readdirSync,rmSync,statSync,symlinkSync,mkdirSync,renameSync,linkSync,existsSync,chmodSync,unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync,spawn} from 'node:child_process'
+import {createRequire,syncBuiltinESMExports} from 'node:module'
 import {MarkdownRepository} from '../src/memory-substrate/markdown-repository.js'
 import type {EntryRevision} from '../src/memory-substrate/store.js'
 
@@ -183,6 +184,88 @@ test('repository locks recover confirmed dead owners without stealing a live loc
  writeFileSync(lock,JSON.stringify({pid:process.pid,token:'live-test-owner'}))
  assert.throws(()=>repo.withLock(()=>undefined),/BUSY/)
  assert.equal((JSON.parse(readFileSync(lock,'utf8')) as {token:string}).token,'live-test-owner')
+})
+
+test('a lock left empty or torn by a power loss is reclaimed, while a live owner still yields BUSY',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock')
+ // Without fsync a crash can keep the directory entry but lose or truncate the bytes.
+ for(const torn of ['','{"pid":12','not json',JSON.stringify({pid:0,token:'x'})]){
+  writeFileSync(lock,torn)
+  assert.equal(repo.withLock(()=>repo.read()).revisions.length,0,`reclaims ${JSON.stringify(torn)}`)
+  assert.equal(existsSync(lock),false)
+ }
+ // A crashed contender never blocks a later acquire or leaves the canonical lock behind.
+ writeFileSync(join(root,'.nova-lock-12345-crashed.tmp'),'')
+ assert.equal(repo.withLock(()=>repo.open([first])).revisions.length,1)
+ assert.equal(existsSync(lock),false)
+ writeFileSync(lock,JSON.stringify({pid:process.pid,token:'live-test-owner'}))
+ assert.throws(()=>new MarkdownRepository(root,{lockWaitMs:50}).withLock(()=>undefined),/BUSY/)
+ assert.equal(readFileSync(lock,'utf8'),JSON.stringify({pid:process.pid,token:'live-test-owner'}))
+})
+
+test('a stale-lock reclaim that loses a race to a concurrent unlink retries instead of throwing',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock')
+ const fs=createRequire(import.meta.url)('node:fs') as {unlinkSync:(path:string)=>void}
+ const original=fs.unlinkSync;let raced=0
+ // Another reclaimer removes the dead lock between our re-check and our unlink.
+ fs.unlinkSync=path=>{if(path===lock&&raced++===0)original(path);original(path)};syncBuiltinESMExports()
+ t.after(()=>{fs.unlinkSync=original;syncBuiltinESMExports()})
+ writeFileSync(lock,'')
+ assert.equal(repo.withLock(()=>repo.read()).revisions.length,0)
+ assert.equal(raced>=1,true)
+ assert.equal(existsSync(lock),false)
+ assert.equal(existsSync(join(root,'.nova-memory.lock.reclaim')),false)
+})
+
+test('the reclaim marker is published complete by link, never created empty in place',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock'),marker=join(root,'.nova-memory.lock.reclaim')
+ const fs=createRequire(import.meta.url)('node:fs') as {linkSync:(from:string,to:string)=>void;openSync:(path:string,flags?:number,mode?:number)=>number}
+ const link=fs.linkSync,open=fs.openSync;const published:string[]=[];let createdInPlace=0
+ // A concurrent claimer may read the marker the instant its name exists, so it must already hold the owner bytes.
+ fs.linkSync=(from,to)=>{link(from,to);if(to===marker)published.push(readFileSync(marker,'utf8'))}
+ fs.openSync=(path,flags,mode)=>{if(path===marker&&typeof flags==='number'&&(flags&constants.O_CREAT)!==0)createdInPlace++;return open(path,flags,mode)}
+ syncBuiltinESMExports()
+ t.after(()=>{fs.linkSync=link;fs.openSync=open;syncBuiltinESMExports()})
+ writeFileSync(lock,'')
+ assert.equal(repo.withLock(()=>repo.read()).revisions.length,0)
+ assert.equal(published.length,1)
+ assert.equal((JSON.parse(published[0]!) as {pid:number}).pid,process.pid)
+ assert.equal(createdInPlace,0)
+ assert.equal(existsSync(marker),false)
+})
+
+test('only the reclaim marker holder may unlink a dead lock, and a stale marker never wedges the store',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock'),marker=join(root,'.nova-memory.lock.reclaim')
+ const deadPid=Number(execFileSync(process.execPath,['-p','process.pid'],{encoding:'utf8'}))
+ const deadLock=JSON.stringify({pid:deadPid,token:'dead-owner'})
+ // A live reclaimer holds the marker: a contender waits and never unlinks the lock itself.
+ writeFileSync(lock,deadLock);writeFileSync(marker,JSON.stringify({pid:process.pid,token:'live-reclaimer'}))
+ assert.throws(()=>new MarkdownRepository(root,{lockWaitMs:50}).withLock(()=>undefined),/BUSY/)
+ assert.equal(readFileSync(lock,'utf8'),deadLock)
+ assert.equal(readFileSync(marker,'utf8'),JSON.stringify({pid:process.pid,token:'live-reclaimer'}))
+ // Markers left by a dead or torn reclaimer are removed once and the dead lock is reclaimed.
+ for(const stale of [JSON.stringify({pid:deadPid,token:'dead-reclaimer'}),'']){
+  writeFileSync(lock,deadLock);writeFileSync(marker,stale)
+  assert.equal(repo.withLock(()=>repo.read()).revisions.length,0,`recovers from marker ${JSON.stringify(stale)}`)
+  assert.equal(existsSync(lock),false)
+  assert.equal(existsSync(marker),false)
+ }
+})
+
+test('the advisory lock never fsyncs while content publication still does',{skip:process.platform==='win32'},t=>{
+ const fs=createRequire(import.meta.url)('node:fs') as {fsyncSync:(fd:number)=>void}
+ const original=fs.fsyncSync;let calls=0
+ fs.fsyncSync=fd=>{calls++;original(fd)};syncBuiltinESMExports()
+ t.after(()=>{fs.fsyncSync=original;syncBuiltinESMExports()})
+ const repo=new MarkdownRepository(fixture(t));repo.initialize()
+ calls=0;repo.withLock(()=>undefined)
+ assert.equal(calls,0,'lock acquire and release are not durable')
+ repo.withLock(()=>repo.open([first]))
+ assert.ok(calls>0,'publishing entries keeps its fsyncs')
 })
 
 test('a waiting repository takes the lock once a live owner releases it, and still reports BUSY after its budget',t=>{
