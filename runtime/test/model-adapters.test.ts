@@ -600,7 +600,7 @@ test('each batch receives only the published cards citing its inputs, as keys, a
  const result=await new GatewayPersonalWriter({gateway,model:'same'}).generateTimeline([{id:'m',version:'v1',kind:'im',text:'Release slipped again',observed_at:'2026-10-16T01:00:00Z'}],{local_date:'2026-10-17',timezone:'Asia/Shanghai',prior_cards:prior,new_input_ids:['m']},new AbortController().signal)
  const sent=(JSON.parse(prompts[0]!) as {context:{prior_cards:{id:string;evidence_ids:string[]}[];new_input_ids:string[]}}).context
  assert.deepEqual(sent.prior_cards.map(item=>[item.id,item.evidence_ids]),[['prior-card-1',['e0']]],'only the related card, with batch keys');assert.deepEqual(sent.new_input_ids,['e0'])
- const {prior_id:_identity,...prose}=result.cards[0]! as {prior_id?:string};const text=JSON.stringify(prose)+result.opening
+ const {prior_id:_identity,...prose}=result.cards[0]! as {prior_id?:string};const text=JSON.stringify([prose,result.opening])
  assert.doesNotMatch(text,/\bg0\b|prior-card-1/);assert.match(result.cards[0]!.title,/Release/)
 })
 

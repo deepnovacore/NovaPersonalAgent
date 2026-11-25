@@ -162,7 +162,11 @@ export interface FrontendModuleSelection {
   readonly gui?: boolean
   /** Chat only: retrieval and the user's own memory are allowed; actions require Plan/Build. */
   readonly chatToolPolicy?: boolean
+  /** An on-device model with the local tool set (CONVERSATION_TOOL_PROFILE=local). */
+  readonly localModel?: boolean
 }
+
+export const LOCAL_MODEL_INSTRUCTION = '当前使用本机运行的本地模型，工具比云端模型少：不能创建定时任务、查询飞书或邮件等已同步的沟通记录，也不能操作电脑。提醒和按时间、周期执行的请求都属于定时任务，不要用 memory__remember 记下来代替。用户需要这些时，直接说明本地模型模式下不支持，可以在设置「模型 → 本地模型 → 高级配置」里把「任务执行与对话」改为云端模型；不要声称已经做了，也不要答应之后去做。'
 export function frontendInstructions(modules: FrontendModuleSelection = {}, executorApproval = false, language: PromptLanguage = 'zh-CN'): string {
   const memory = modules.memoryTools ?? FULL_MEMORY_TOOLS
   const chatOnly = modules.chatToolPolicy === true
@@ -193,6 +197,7 @@ export function frontendInstructions(modules: FrontendModuleSelection = {}, exec
 
     ...(modules.coding === false || chatOnly ? [] : ['用户追加或修改 coding 任务时，只澄清开始所必需而上下文无法确定的信息，随后调用 dispatch（executor=codex），instruction 保留该任务多轮的完整要求和最新纠正；尚未澄清不调用工具，明确后不能只口头答应。']),
     '回答提议原因或执行情况时只依据已有事实；未提供的触发请求、原因和历史明确说未知，不补出前情。',
+    ...(modules.localModel === true ? [LOCAL_MODEL_INSTRUCTION] : []),
   ].filter(line => !chatOnly || !(modules.schedules===true ? /\bdispatch\b/u : /\b(?:dispatch|schedule)\b/u).test(line)).map(line => translateSystemPrompt(line, language)).join('\n')
 }
 export const FRONTEND_INSTRUCTIONS = frontendInstructions()

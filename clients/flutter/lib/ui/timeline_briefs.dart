@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
+import 'theme.dart';
 import 'timeline_page.dart';
 import 'timeline_palette.dart';
 import '../context/timeline_time.dart';
@@ -630,7 +631,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: colors.wash,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -664,7 +665,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: scheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(NovaRadius.panel),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -715,7 +716,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
               key: ValueKey('timeline-question-$key'),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
                 border: Border.all(color: colors.accent.withValues(alpha: .3)),
               ),
               child: Column(
@@ -739,10 +740,6 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                           OutlinedButton(
                             key: ValueKey('timeline-option-$key-$option'),
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: colors.accent,
-                              side: BorderSide(
-                                color: colors.accent.withValues(alpha: .45),
-                              ),
                               visualDensity: VisualDensity.compact,
                             ),
                             onPressed: () =>
@@ -817,7 +814,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                     vertical: 8,
                   ),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(NovaRadius.control),
                   ),
                   textStyle: const TextStyle(
                     fontFamily: 'CupertinoSystemText',

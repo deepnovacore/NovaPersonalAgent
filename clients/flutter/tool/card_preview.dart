@@ -196,6 +196,10 @@ void main() {
         root('cupertino_icons').resolve('assets/CupertinoIcons.ttf'),
       ),
     );
+    await icons(
+      'packages/lucide_icons_flutter/Lucide',
+      File.fromUri(root('lucide_icons_flutter').resolve('assets/lucide.ttf')),
+    );
   });
 
   Future<void> shoot(

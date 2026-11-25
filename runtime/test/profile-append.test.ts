@@ -19,6 +19,7 @@ test('a stored interest text is kept as is: ASCII colon, long unpunctuated text,
 })
 
 const signal=new AbortController().signal
+const profile=(value:ProfileDraft)=>value
 const input=(id:string,content:string,observed_at='2026-10-10T09:00:00+08:00'):ProfileInput=>({id,version:1,content,origin:'stated',observed_at})
 const gatewayOf=(reply:(request:{system:string;prompt:string})=>unknown,requests:{system:string;prompt:string;usage?:{operation?:string}}[]=[])=>({complete:(request:{system:string;prompt:string})=>{requests.push(request);return Promise.resolve({text:JSON.stringify(reply(request))})}}) as unknown as ModelGateway
 
@@ -78,7 +79,7 @@ test('keyword shape accepts digits inside a word and rejects dates, versions, co
 const ref=(id:string)=>[{entry_id:id,version:1}]
 const at=(day:number)=>`2026-10-${String(day).padStart(2,'0')}T09:00:00+08:00`
 test('append never rewrites stored entries, deduplicates by name or by body with a shared source, and dates new entries by the append',()=>{
- const previous=assignProfileIds(<ProfileDraft>{about:null,work:[{title:'Orchard',text:'Builds Orchard.',refs:ref('a'),added_at:at(1)}],interests:[{label:'Speech',detail:'Reads papers.',text:'Speech：Reads papers.',refs:ref('a'),added_at:at(1)}]})
+ const previous=assignProfileIds(profile({about:null,work:[{title:'Orchard',text:'Builds Orchard.',refs:ref('a'),added_at:at(1)}],interests:[{label:'Speech',detail:'Reads papers.',text:'Speech：Reads papers.',refs:ref('a'),added_at:at(1)}]}))
  const {draft,stats}=appendProfileEntries(previous,{work:[{title:' orchard ',text:'Different body.',refs:ref('b')},{title:'Planner',text:'builds orchard',refs:ref('a')},{title:'Release',text:'builds orchard',refs:ref('b')},{title:'Garden',text:'Plans a garden.',refs:ref('b')}],interests:[{label:'Codecs',detail:'',text:'Codecs',refs:ref('b')}],keywords:[{text:'Web3',refs:ref('b')}]},at(9))
  assert.deepEqual(draft.work[0],previous.work[0],'the stored entry is untouched')
  assert.deepEqual(draft.work.map(item=>item.title),['Orchard','Release','Garden'],'a body match from another source and title is a different entry')
@@ -88,20 +89,20 @@ test('append never rewrites stored entries, deduplicates by name or by body with
 })
 
 test('append stops at four times the cap and counts the overflow',()=>{
- const full=assignProfileIds(<ProfileDraft>{about:null,work:Array.from({length:PROFILE_LIMITS.work*4},(_,i)=>({title:'W'+i,text:'t'+i,refs:ref('a')})),interests:[]})
- const {stats}=appendProfileEntries(full as ProfileDraft,{work:[{title:'New',text:'new',refs:ref('b')}],interests:[]},undefined)
+ const full=assignProfileIds(profile({about:null,work:Array.from({length:PROFILE_LIMITS.work*4},(_,i)=>({title:'W'+i,text:'t'+i,refs:ref('a')})),interests:[]}))
+ const {stats}=appendProfileEntries(full,{work:[{title:'New',text:'new',refs:ref('b')}],interests:[]},undefined)
  assert.deepEqual(stats,{candidates:1,dedup_dropped:0,appended:0,overflow:1})
 })
 
 test('persistent ids survive reorder and deleting a same-name item, and a duplicated stored id is reassigned once',()=>{
- const first=assignProfileIds(<ProfileDraft>{about:null,work:[{title:'Orchard',text:'one',refs:ref('a')},{title:'Orchard',text:'two',refs:ref('b')},{title:'Garden',text:'three',refs:ref('c')}],interests:[]})
+ const first=assignProfileIds(profile({about:null,work:[{title:'Orchard',text:'one',refs:ref('a')},{title:'Orchard',text:'two',refs:ref('b')},{title:'Garden',text:'three',refs:ref('c')}],interests:[]}))
  const ids=first.work.map(item=>item.id!)
  assert.equal(new Set(ids).size,3,'same-name entries get distinct ids');assert.equal(ids[1],ids[0]+'-2')
  const reordered=assignProfileIds({...first,work:[first.work[2]!,first.work[1]!,first.work[0]!]})
  assert.deepEqual(reordered.work.map(item=>item.id),[ids[2],ids[1],ids[0]],'reordering never recomputes ids')
  const deleted=assignProfileIds({...first,work:[first.work[1]!,first.work[2]!]})
  assert.deepEqual(deleted.work.map(item=>item.id),[ids[1],ids[2]],'deleting the first same-name item keeps the second id')
- const duplicated=assignProfileIds(<ProfileDraft>{about:null,work:[{id:'w_x',title:'A',text:'a',refs:ref('a')},{id:'w_x',title:'B',text:'b',refs:ref('b')}],interests:[{id:'w_x',label:'C',detail:'',text:'C',refs:ref('c')}]})
+ const duplicated=assignProfileIds(profile({about:null,work:[{id:'w_x',title:'A',text:'a',refs:ref('a')},{id:'w_x',title:'B',text:'b',refs:ref('b')}],interests:[{id:'w_x',label:'C',detail:'',text:'C',refs:ref('c')}]}))
  assert.equal(duplicated.work[0]!.id,'w_x');assert.notEqual(duplicated.work[1]!.id,'w_x');assert.notEqual(duplicated.interests[0]!.id,'w_x')
  assert.equal(new Set([...duplicated.work,...duplicated.interests].map(item=>item.id)).size,3)
  assert.deepEqual(assignProfileIds(duplicated),duplicated,'assignment is stable once unique')
@@ -133,7 +134,7 @@ test('dedup keeps symbols that carry meaning inside a word: C, C++ and C#, .NET 
  for(const [a,b] of [['C','C++'],['C','C#'],['C++','C#'],['.NET','NET'],['Node.js','Nodejs']] as const)assert.notEqual(normalizedEntryText(a),normalizedEntryText(b),a+' vs '+b)
  for(const [a,b] of [['Ｃ＋＋','c++'],['产品设计！','产品设计'],['  Web3 ','web3'],['维护发布流程。','维护发布流程']] as const)assert.equal(normalizedEntryText(a),normalizedEntryText(b),a+' vs '+b)
  // Names dedup by the full id key (case and width fold, every symbol stays), the same rule as the mobile client.
- const {draft}=appendProfileEntries(<ProfileDraft>{about:null,work:[],interests:[{id:'i_p',label:'产品设计',detail:'',text:'产品设计',refs:ref('a')}],keywords:[{id:'k_c',text:'C',refs:ref('a')}]},{work:[],interests:[{label:'产品设计！',detail:'',text:'产品设计！',refs:ref('b')}],keywords:[{text:'C++',refs:ref('b')},{text:'C#',refs:ref('b')},{text:'.NET',refs:ref('b')},{text:'c++',refs:ref('b')},{text:'Ｃ＋＋',refs:ref('b')},{text:'c',refs:ref('b')}]},at(9))
+ const {draft}=appendProfileEntries(profile({about:null,work:[],interests:[{id:'i_p',label:'产品设计',detail:'',text:'产品设计',refs:ref('a')}],keywords:[{id:'k_c',text:'C',refs:ref('a')}]}),{work:[],interests:[{label:'产品设计！',detail:'',text:'产品设计！',refs:ref('b')}],keywords:[{text:'C++',refs:ref('b')},{text:'C#',refs:ref('b')},{text:'.NET',refs:ref('b')},{text:'c++',refs:ref('b')},{text:'Ｃ＋＋',refs:ref('b')},{text:'c',refs:ref('b')}]},at(9))
  assert.deepEqual(draft.keywords?.map(item=>item.text),['C','C++','C#','.NET'])
  assert.deepEqual(draft.interests.map(item=>item.label),['产品设计','产品设计！'])
 })

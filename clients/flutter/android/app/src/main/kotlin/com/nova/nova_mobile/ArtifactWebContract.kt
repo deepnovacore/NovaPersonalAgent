@@ -12,6 +12,16 @@ internal object ArtifactWebContract {
     const val timeoutMillis = 15000L
     const val settleMillis = 200L
 
+    // Thumbnails: longer settle for first paint, shorter watchdog so one bad
+    // page cannot hold up the rest of the gallery.
+    const val snapshotWidth = 390
+    const val snapshotHeight = 430
+    const val snapshotPixels = 600
+    const val snapshotTimeoutMillis = 6000L
+    const val snapshotSettleMillis = 600L
+    const val rendererExitMillis = 500L
+    fun snapshotPixelHeight() = snapshotPixels * snapshotHeight / snapshotWidth
+
     fun validHtml(html: String?) = html != null && html.isNotEmpty() &&
         html.length <= maxHtmlBytes && html.toByteArray(Charsets.UTF_8).size <= maxHtmlBytes
     fun validScript(script: String?) = script != null && script.length <= maxScriptChars

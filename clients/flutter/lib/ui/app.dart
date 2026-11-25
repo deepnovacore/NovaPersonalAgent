@@ -40,7 +40,7 @@ import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/workspace_shell.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
 import 'timeline_page.dart';
 import 'my_overview.dart';
@@ -74,6 +74,10 @@ import '../agent_core/ios_model_client.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
+import '../browser/browser_overlay.dart';
+import '../browser/browser_session.dart';
+import '../browser/channel_browser_port.dart';
+import 'browser_logins_page.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 
@@ -243,6 +247,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PhoneRunTracker? phoneRun;
   NativeChatTaskRunner? nativeTasks;
 
+  /// The agent's own browser; only where a native WebView host exists.
+  BrowserSession? browser;
+
   /// One companion for the call and the phone-task pet: the native channel has
   /// a single callback handler.
   NativeVoiceCompanion? _companion;
@@ -280,6 +287,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     phoneRun = phoneChannel == null
         ? null
         : (PhoneRunTracker(phoneChannel!)..start());
+    if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
+      browser = BrowserSession(port: ChannelBrowserPort())
+        ..onUserStop = _stopBrowserTurn;
+    }
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
     unawaited(lifeHost.open().catchError((Object _) {}));
@@ -493,6 +504,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     fetch: SafeWebFetch().fetch,
                     readProfile: _readProfileForModel,
                     automaticExecution: true,
+                    browser: browser == null
+                        ? null
+                        : (tool, args, utterance, turnId) => browser!.run(
+                            tool,
+                            args,
+                            userUtterance: utterance,
+                            turnId: turnId,
+                          ),
+                    cancelBrowser: browser?.stop,
                     workspace: workspace,
                     shell: workspace == null ? null : WorkspaceShell(workspace),
                     queryNative: iosTasks == null
@@ -769,7 +789,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return _petAvatarStore = store;
   }
 
-  Future<void> _newChat() async {
+  /// The last starter text prefilled by the artifact gallery; while untouched
+  /// it may be replaced by another one.
+  String? _artifactDraft;
+
+  /// Opens an empty task, optionally with [draft] waiting in its composer for
+  /// the user to finish and send.
+  Future<void> _newChat({String? draft}) async {
     final host = agentCore;
     if (host == null || _creatingChat) return;
     setState(() => _creatingChat = true);
@@ -780,7 +806,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 c['id'] != ConversationStore.mainId &&
                 c['source_todo'] == null &&
                 c['backend'] == 'local' &&
-                (c['messages'] as List).isEmpty,
+                (c['messages'] as List).isEmpty &&
+                // A prefilled task must not mix with unsent work.
+                (draft == null ||
+                    localConversation.currentState?.hasDraft(
+                          c['id'] as String,
+                          prefilled: _artifactDraft,
+                        ) !=
+                        true),
           )
           .toList();
       final id =
@@ -794,6 +827,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _taskOpen = true;
           _tab = 1;
         });
+      }
+      if (draft != null) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted && chatId == id) {
+          localConversation.currentState?.prefill(draft);
+          _artifactDraft = draft;
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -1350,6 +1390,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               LucideIcons.messageSquareText,
             ),
             ('language', _t('语言', 'Language'), LucideIcons.globe),
+            if (browser != null)
+              (
+                'browser_logins',
+                _t('网站登录', 'Website sign-ins'),
+                LucideIcons.keyRound,
+              ),
             ...phoneControlSettingsRows(
               language,
               available: phoneChannel != null,
@@ -1378,6 +1424,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         }
       case 'connectors':
         await _openConnectors();
+      case 'browser_logins':
+        final port = browser?.port;
+        if (port != null) {
+          await Navigator.of(context).push<void>(
+            CupertinoPageRoute(
+              builder: (_) => BrowserLoginsPage(port: port, language: language),
+            ),
+          );
+        }
       case 'credentials':
         final settings = agentCore?.settings ?? ModelSettings();
         await showProviderCredentials(
@@ -1716,6 +1771,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Before the tracker and the avatar store it uses.
     _taskPet?.dispose();
     phoneRun?.dispose();
+    unawaited(browser?.dispose());
     phoneVoice?.removeListener(_phoneVoiceChanged);
     phoneVoice?.dispose();
     voiceDelegates?.removeListener(_voiceChanged);
@@ -1759,6 +1815,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             label(text.activeTool),
           )
         : null;
+  }
+
+  /// Stop on the browser picture ends the turn that is driving it.
+  void _stopBrowserTurn() {
+    if (agentCore?.activeTool?.startsWith('browser_') == true) {
+      agentCore!.cancel();
+    }
+    final delegates = voiceDelegates;
+    final task = delegates?.id;
+    if (task != null && delegates!.activeTool?.startsWith('browser_') == true) {
+      delegates.cancel(task);
+    }
   }
 
   void _stopAgentActivity(String id) {
@@ -2145,7 +2213,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     activeConversationId: taskChatId,
                                     language: language,
                                     schedules: localSchedules,
+                                    workspace: host.tools?.registry.workspace,
                                     onNew: _newChat,
+                                    onCreateArtifact: (draft) =>
+                                        unawaited(_newChat(draft: draft)),
                                     onOpen: (id) => setState(() {
                                       taskChatId = id;
                                       _taskOpen = true;
@@ -2311,6 +2382,24 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 onSettings: () => unawaited(_voiceSettings()),
                 onStart: () => unawaited(_startPhoneVoice()),
                 phoneRun: phoneRun,
+              ),
+            ),
+          if (browser != null)
+            Positioned.fill(
+              child: BrowserOverlay(
+                key: const ValueKey('browser-overlay'),
+                state: browser!.view,
+                webView: (_) => browserPlatformView(),
+                language: language,
+                topInset: MediaQuery.paddingOf(context).top + 64,
+                // Clear of the call controls, or the tab bar and composer.
+                bottomInset:
+                    MediaQuery.paddingOf(context).bottom +
+                    (fullCall
+                        ? 150
+                        : chatShown
+                        ? 132
+                        : 62),
               ),
             ),
         ],

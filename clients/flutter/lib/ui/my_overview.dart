@@ -54,14 +54,21 @@ class MyOverview extends StatelessWidget {
               ? value.isNotEmpty
               : value is List && value.isNotEmpty,
         );
-    // A profile without an introduction still says what it holds.
+    // A profile without an introduction still says what it holds. The Host
+    // sends interests as display lines plus structured `interest_items`.
     final topics = !generated
         ? const <String>[]
         : [
-            for (final key in const ['keywords', 'work'])
-              for (final item in draft[key] is List ? draft[key] as List : [])
-                if (item is Map)
-                  '${item['text'] ?? item['title'] ?? ''}'.trim(),
+            for (final section in [
+              draft['keywords'],
+              draft['interest_items'] ?? draft['interests'],
+              draft['work'],
+            ])
+              for (final item in section is List ? section : const [])
+                (item is Map
+                        ? '${item['label'] ?? item['title'] ?? item['text'] ?? ''}'
+                        : '$item')
+                    .trim(),
           ].where((text) => text.isNotEmpty).take(6).toList();
     final about = generated ? draft['about'] as String? ?? '' : written;
     final confirmed = !generated && written.isNotEmpty;

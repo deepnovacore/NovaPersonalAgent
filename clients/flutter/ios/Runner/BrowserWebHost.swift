@@ -1,0 +1,661 @@
+import Flutter
+import UIKit
+import WebKit
+
+/// The agent browser (docs/browser-tools.md): one WKWebView on real websites with
+/// the user's own sign-ins. Pages get no native bridge; the page script runs in an
+/// isolated content world and is reached only through callAsyncJavaScript.
+@MainActor final class BrowserWebHost: NSObject, FlutterStreamHandler, WKNavigationDelegate, WKUIDelegate {
+  // Dedicated persistent store, separate from the artifact preview and Safari.
+  // ITP stays on; it is the third-party-cookie control WKWebView offers.
+  private static let storeID = UUID(uuidString: "6E6F7661-6272-4F77-8365-720000000001")!
+  private static var store: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: storeID) }
+  private static let world = WKContentWorld.world(name: "nova-browser")
+  private static let maxResultBytes = 256 * 1024
+  private static let maxScriptBytes = 2 * 1024 * 1024
+  private static let navigationTimeout: TimeInterval = 20
+  private static let committedWait: TimeInterval = 6
+  private static let pageTimeout: TimeInterval = 10
+  private static let frameInterval: TimeInterval = 1.0 / 3
+  private static let frameLongEdge: CGFloat = 720
+
+  private struct Pending {
+    let token: Int
+    let reply: FlutterResult
+    var navigation: WKNavigation?
+    var started = false
+    var adopting = false
+    var from: URL?
+  }
+  private final class Once { var done = false }
+
+  private let channel: FlutterMethodChannel
+  private let frameChannel: FlutterEventChannel
+  private var web: WKWebView?
+  private var source: String?
+  private var name = "", secret = ""
+  private var gone = false
+  private var loopback = false
+  private var pending: Pending?
+  private var token = 0
+  private var mainStatus: Int?
+  private var downloadCancelled = false
+  private var takeover = false
+  private weak var container: BrowserTakeoverContainer?
+  private var sink: FlutterEventSink?
+  private var frameTimer: Timer?
+  private var capturing = false
+
+  init(registrar: FlutterPluginRegistrar) {
+    channel = FlutterMethodChannel(name: "nova/browser/v1", binaryMessenger: registrar.messenger())
+    frameChannel = FlutterEventChannel(name: "nova/browser/frames", binaryMessenger: registrar.messenger())
+    super.init()
+    registrar.register(BrowserViewFactory(host: self), withId: "nova/browser/view")
+    frameChannel.setStreamHandler(self)
+    channel.setMethodCallHandler { [weak self] call, reply in
+      MainActor.assumeIsolated {
+        guard let self else { reply(FlutterError(code: "not_open", message: nil, details: nil)); return }
+        self.handle(call.method, call.arguments as? [String: Any] ?? [:], reply)
+      }
+    }
+  }
+
+  private static func fail(_ code: String, _ detail: String? = nil) -> FlutterError {
+    FlutterError(code: code, message: detail, details: nil)
+  }
+
+  private static func number(_ value: Any?) -> Double? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+    let number = value.doubleValue
+    return number.isFinite && abs(number) <= 1_000_000 ? number : nil
+  }
+
+  static func webURL(_ text: String, loopback: Bool = false) -> URL? {
+    guard text.count <= 8192, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+      scheme == "http" || scheme == "https", !localHost(url.host, loopback: loopback) else { return nil }
+    return url
+  }
+
+  /// True for a host on this device or the local network, judged from its spelling alone (no
+  /// DNS, so a public name that resolves to a private address is not caught). IPv6 literals and
+  /// numeric spellings other than dotted decimal are refused whole. `loopback` lets `localhost`
+  /// and 127.0.0.0/8 through, for tests that serve a page on this device.
+  static func localHost(_ host: String?, loopback: Bool = false) -> Bool {
+    guard var name = host?.lowercased() else { return true }
+    while name.hasSuffix(".") { name.removeLast() }
+    if name.isEmpty || name.contains(":") || name.hasPrefix("[") { return true }
+    if name == "localhost" || name.hasSuffix(".localhost") { return !loopback }
+    if name.hasSuffix(".local") { return true }
+    let labels = name.split(separator: ".", omittingEmptySubsequences: false)
+    guard let last = labels.last else { return true }
+    let hex = last.hasPrefix("0x") && last.dropFirst(2).allSatisfy { $0.isHexDigit }
+    if !hex && !(!last.isEmpty && last.allSatisfy { $0.isASCII && $0.isNumber }) { return false }
+    let parts = labels.map { $0.count <= 3 && $0.allSatisfy { $0.isASCII && $0.isNumber } ? Int($0) : nil }
+    guard parts.count == 4, let a = parts[0], let b = parts[1], !parts.contains(where: { $0 == nil || $0! > 255 }) else { return true }
+    if a == 127 { return !loopback }
+    return a == 0 || a == 10 || a >= 224 || (a == 100 && (64...127).contains(b)) || (a == 169 && b == 254)
+      || (a == 172 && (16...31).contains(b)) || (a == 192 && (b == 168 || b == 0)) || (a == 198 && (18...19).contains(b))
+  }
+
+  private func handle(_ method: String, _ args: [String: Any], _ reply: @escaping FlutterResult) {
+    switch method {
+    case "open":
+      guard let script = args["page_script"] as? String, !script.isEmpty, script.utf8.count <= Self.maxScriptBytes else {
+        reply(Self.fail("invalid_argument")); return
+      }
+      loopback = args["allow_loopback"] as? Bool ?? false
+      open(script); reply(nil)
+    case "close": close(); reply(nil)
+    // Page-script input runs to completion within one call; nothing is ever queued here.
+    case "cancel_input": reply(nil)
+    case "sites": sites(reply)
+    case "clear_site":
+      let host = args["host"]
+      if host == nil || host is NSNull { clear(nil, reply); return }
+      guard let text = (host as? String)?.lowercased(), !text.isEmpty, text.count <= 253,
+        text.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else {
+        reply(Self.fail("invalid_argument")); return
+      }
+      clear(text, reply)
+    case "set_takeover":
+      guard let active = args["active"] as? Bool else { reply(Self.fail("invalid_argument")); return }
+      guard web != nil else { reply(Self.fail("not_open")); return }
+      takeover = active; place(); reply(nil)
+    case "navigate":
+      guard let text = args["url"] as? String, let url = Self.webURL(text, loopback: loopback) else { reply(Self.fail("invalid_argument")); return }
+      guard let web else { reply(Self.fail("not_open")); return }
+      guard pending == nil else { reply(Self.fail("busy")); return }
+      gone = false
+      place()
+      begin(reply, web.load(URLRequest(url: url)))
+    case "back", "state", "page", "tap", "insert_text", "key", "scroll":
+      guard let web else { reply(Self.fail("not_open")); return }
+      guard !gone else { reply(Self.fail("renderer_gone")); return }
+      act(method, args, web, reply)
+    default: reply(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func act(_ method: String, _ args: [String: Any], _ web: WKWebView, _ reply: @escaping FlutterResult) {
+    switch method {
+    case "back":
+      guard pending == nil else { reply(Self.fail("busy")); return }
+      guard web.canGoBack else { reply(result(loaded: false, error: "no_history")); return }
+      // Read before the move: a page served from the cache changes the address at once.
+      let from = web.url
+      begin(reply, web.goBack(), from: from)
+    case "state":
+      reply(["url": web.url?.absoluteString ?? "", "title": web.title ?? "", "loading": web.isLoading, "can_go_back": web.canGoBack])
+    case "page":
+      guard let function = args["function"] as? String, Self.validFunction(function),
+        let json = args["args_json"] as? String, json.utf8.count <= Self.maxResultBytes,
+        let data = json.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [Any] else {
+        reply(Self.fail("invalid_argument")); return
+      }
+      call(function, json, reply)
+    case "tap":
+      guard let x = Self.number(args["x"]), let y = Self.number(args["y"]) else { reply(Self.fail("invalid_argument")); return }
+      input("dispatchTap", [x, y], reply)
+    case "insert_text":
+      guard let text = args["text"] as? String, text.count <= 20000 else { reply(Self.fail("invalid_argument")); return }
+      input("insertText", [text], reply)
+    case "key":
+      guard let name = args["name"] as? String, ["enter", "backspace", "tab"].contains(name) else { reply(Self.fail("invalid_argument")); return }
+      input("key", [name], reply)
+    default:
+      guard let x = Self.number(args["x"]), let y = Self.number(args["y"]),
+        let dx = Self.number(args["dx"]), let dy = Self.number(args["dy"]) else { reply(Self.fail("invalid_argument")); return }
+      input("scrollBy", [x, y, dx, dy], reply)
+    }
+  }
+
+  static func validFunction(_ name: String) -> Bool {
+    guard let first = name.first, first.isASCII, first.isLetter, name.count <= 64 else { return false }
+    return name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+  }
+
+  // iOS has no public touch or key injection: the page script dispatches untrusted DOM events.
+  private func input(_ function: String, _ args: [Any], _ reply: @escaping FlutterResult) {
+    guard let data = try? JSONSerialization.data(withJSONObject: args), let json = String(data: data, encoding: .utf8) else {
+      reply(Self.fail("invalid_argument")); return
+    }
+    call(function, json) { value in reply(value is FlutterError ? value : nil) }
+  }
+
+  // MARK: Lifecycle
+
+  private func open(_ script: String) {
+    if web == nil {
+      let configuration = WKWebViewConfiguration()
+      configuration.websiteDataStore = Self.store
+      configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+      configuration.preferences.isFraudulentWebsiteWarningEnabled = true
+      configuration.allowsInlineMediaPlayback = true
+      configuration.mediaTypesRequiringUserActionForPlayback = .all
+      configuration.dataDetectorTypes = []
+      let created = WKWebView(frame: .zero, configuration: configuration)
+      created.navigationDelegate = self
+      created.uiDelegate = self
+      created.allowsLinkPreview = false
+      created.allowsBackForwardNavigationGestures = false
+      created.isInspectable = false
+      created.scrollView.contentInsetAdjustmentBehavior = .never
+      web = created
+      gone = false
+    }
+    if source != script, let web {
+      source = script
+      name = "_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
+      secret = UUID().uuidString
+      let boot = Self.bootstrap(script, name: name, secret: secret)
+      let controller = web.configuration.userContentController
+      controller.removeAllUserScripts()
+      controller.addUserScript(WKUserScript(source: boot, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.world))
+      // The current document predates this script; later documents get it at start.
+      web.evaluateJavaScript(boot, in: nil, in: Self.world) { _ in }
+    }
+    place()
+    updateFrames()
+  }
+
+  /// Calls the page-script function expression with the per-open name and secret.
+  /// Frames cross-origin with the top document return before running it.
+  static func bootstrap(_ script: String, name: String, secret: String) -> String {
+    let arguments = (try? JSONSerialization.data(withJSONObject: [name, secret])).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    return """
+    (function(){try{if(window!==window.top&&window.top.location.origin!==location.origin)return;}catch(e){return;}
+    (\(script)
+    ).apply(null,\(arguments));})();
+    """
+  }
+
+  private func close() {
+    finishPending(error: "closed")
+    guard let web else { return }
+    web.stopLoading()
+    web.navigationDelegate = nil
+    web.uiDelegate = nil
+    web.configuration.userContentController.removeAllUserScripts()
+    web.removeFromSuperview()
+    self.web = nil
+    source = nil
+    gone = false
+    takeover = false
+    capturing = false
+    updateFrames()
+  }
+
+  // MARK: Surfaces
+
+  /// Hidden surface: the web view is the bottom-most subview of the app window,
+  /// full window size, under Flutter's opaque root view. It stays in a window and
+  /// unhidden, so WebKit keeps timers, rendering and lazy loading running (an
+  /// alpha-0 or detached view can be throttled and snapshots blank), while the
+  /// user cannot see it, touch it or reach it through VoiceOver. takeSnapshot
+  /// renders the web content itself, so being covered does not affect frames.
+  private func place() {
+    guard let web else { return }
+    if takeover, let container, container.window != nil {
+      if web.superview !== container {
+        web.removeFromSuperview()
+        container.addSubview(web)
+      }
+      web.frame = container.bounds
+      web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      web.isUserInteractionEnabled = true
+      web.accessibilityElementsHidden = false
+      return
+    }
+    guard let window = Self.window() else { return }
+    if web.superview !== window {
+      web.removeFromSuperview()
+      window.insertSubview(web, at: 0)
+    } else if window.subviews.first !== web {
+      window.sendSubviewToBack(web)
+    }
+    web.frame = window.bounds
+    web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    web.isUserInteractionEnabled = false
+    web.accessibilityElementsHidden = true
+    if web.isFirstResponder || web.scrollView.isFirstResponder { web.endEditing(true) }
+  }
+
+  private static func window() -> UIWindow? {
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .sorted { ($0.activationState == .foregroundActive ? 0 : 1) < ($1.activationState == .foregroundActive ? 0 : 1) }
+      .flatMap(\.windows)
+    return windows.first { $0.isKeyWindow } ?? windows.first
+  }
+
+  /// Either order works: a container that appears while takeover is on adopts
+  /// the web view; one that leaves the window hands it back to the hidden surface.
+  fileprivate func containerMoved(_ moved: BrowserTakeoverContainer) {
+    if moved.window != nil { container = moved }
+    else if container === moved, web?.superview === moved { container = nil }
+    place()
+  }
+
+  // MARK: Navigation
+
+  private func begin(_ reply: @escaping FlutterResult, _ navigation: WKNavigation?, from: URL? = nil) {
+    token += 1
+    let current = token
+    downloadCancelled = false
+    pending = Pending(token: current, reply: reply, navigation: navigation, from: from ?? web?.url)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.navigationTimeout) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.pending?.token == current else { return }
+        self.finishPending(error: "timeout")
+        self.web?.stopLoading()
+      }
+    }
+    // Same-document navigations (fragment, history.pushState entries) never start a load.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let pending = self.pending, pending.token == current, !pending.started, !(self.web?.isLoading ?? false) else { return }
+        self.finishPending(error: nil)
+      }
+    }
+  }
+
+  private func result(loaded: Bool, error: String?) -> [String: Any] {
+    var value: [String: Any] = ["url": web?.url?.absoluteString ?? "", "title": web?.title ?? "", "loaded": loaded]
+    if let mainStatus { value["http_status"] = mainStatus }
+    if let error { value["error"] = error }
+    if loaded, web?.isLoading == true { value["loading"] = true }
+    return value
+  }
+
+  private func finishPending(error: String?) {
+    guard let done = pending else { return }
+    pending = nil
+    done.reply(result(loaded: error == nil, error: error))
+  }
+
+  private static func errorCode(_ error: Error) -> String {
+    let error = error as NSError
+    if error.domain == NSURLErrorDomain {
+      switch error.code {
+      case NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot,
+        NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
+        NSURLErrorSecureConnectionFailed: return "tls_error"
+      case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: return "name_not_resolved"
+      case NSURLErrorNotConnectedToInternet: return "offline"
+      case NSURLErrorTimedOut: return "timed_out"
+      case NSURLErrorAppTransportSecurityRequiresSecureConnection: return "insecure_blocked"
+      default: return "load_failed:\(error.code)"
+      }
+    }
+    if error.domain == WKError.errorDomain || error.domain == "WebKitErrorDomain" { return "policy_cancelled:\(error.code)" }
+    return "load_failed:\(error.code)"
+  }
+
+  nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    MainActor.assumeIsolated {
+      guard webView === web else { return }
+      mainStatus = nil
+      if pending?.adopting == true { pending?.navigation = navigation; pending?.adopting = false }
+      if let current = pending?.navigation, current === navigation { pending?.started = true }
+    }
+  }
+
+  // A committed page is usable while late resources still load; some pages never finish.
+  nonisolated func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    MainActor.assumeIsolated {
+      guard webView === web, let waiting = pending, let current = waiting.navigation, current === navigation else { return }
+      let token = waiting.token
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.committedWait) { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.pending?.token == token else { return }
+          self.finishPending(error: nil)
+        }
+      }
+    }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    MainActor.assumeIsolated {
+      guard webView === web, let current = pending?.navigation, current === navigation else { return }
+      finishPending(error: nil)
+    }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    MainActor.assumeIsolated { failed(webView, navigation, error) }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    MainActor.assumeIsolated { failed(webView, navigation, error) }
+  }
+
+  private func failed(_ webView: WKWebView, _ navigation: WKNavigation?, _ error: Error) {
+    guard webView === web, let pending, let current = pending.navigation, current === navigation else { return }
+    let ns = error as NSError
+    if downloadCancelled { finishPending(error: "download_cancelled"); return }
+    guard ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled else {
+      finishPending(error: Self.errorCode(error)); return
+    }
+    // A page-initiated navigation replaced ours: follow the one that starts next.
+    self.pending?.adopting = true
+    let current2 = pending.token
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let pending = self.pending, pending.token == current2, pending.adopting, !(self.web?.isLoading ?? false) else { return }
+        // History moves served from the page cache report a cancelled load although the page changed.
+        self.finishPending(error: self.web?.url != pending.from ? nil : "cancelled")
+      }
+    }
+  }
+
+  nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    MainActor.assumeIsolated {
+      guard webView === web else { return }
+      gone = true
+      if let done = pending { pending = nil; done.reply(Self.fail("renderer_gone")) }
+    }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+    MainActor.assumeIsolated {
+      let scheme = action.request.url?.scheme?.lowercased() ?? ""
+      if action.shouldPerformDownload { decisionHandler(.cancel); return }
+      // Only web schemes load at top level; nothing is ever handed to the OS. Redirects come
+      // through here too, so no frame is sent to this device or the local network.
+      if scheme == "http" || scheme == "https" {
+        decisionHandler(Self.localHost(action.request.url?.host, loopback: loopback) ? .cancel : .allow)
+      } else if action.targetFrame?.isMainFrame ?? true {
+        decisionHandler(.cancel)
+      } else {
+        decisionHandler(["about", "data", "blob"].contains(scheme) ? .allow : .cancel)
+      }
+    }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+    MainActor.assumeIsolated {
+      if response.isForMainFrame {
+        mainStatus = (response.response as? HTTPURLResponse)?.statusCode
+        if !response.canShowMIMEType { downloadCancelled = true; decisionHandler(.cancel); return }
+      }
+      decisionHandler(response.canShowMIMEType ? .allow : .cancel)
+    }
+  }
+
+  // Certificate failures fail the load (default handling); HTTP auth prompts are refused.
+  nonisolated func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    MainActor.assumeIsolated {
+      let method = challenge.protectionSpace.authenticationMethod
+      if method == NSURLAuthenticationMethodServerTrust || method == NSURLAuthenticationMethodClientCertificate {
+        completionHandler(.performDefaultHandling, nil)
+      } else {
+        completionHandler(.cancelAuthenticationChallenge, nil)
+      }
+    }
+  }
+
+  // MARK: UI delegate
+
+  // WebKit's popup blocker only calls this for user-gesture popups when
+  // javaScriptCanOpenWindowsAutomatically is false; they load in this view.
+  nonisolated func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+    for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    MainActor.assumeIsolated {
+      if let url = action.request.url, Self.webURL(url.absoluteString, loopback: loopback) != nil { webView.load(action.request) }
+      return nil
+    }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
+    MainActor.assumeIsolated { completionHandler() }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
+    MainActor.assumeIsolated { completionHandler(false) }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+    MainActor.assumeIsolated { completionHandler(nil) }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+    type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+    MainActor.assumeIsolated { decisionHandler(.deny) }
+  }
+
+  nonisolated func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+    MainActor.assumeIsolated { decisionHandler(.deny) }
+  }
+
+  // MARK: Page script
+
+  private static let callBody = """
+  const g = window[n];
+  const api = typeof g === 'function' ? g(s) : undefined;
+  if (!api || typeof api !== 'object') return {k: 'missing'};
+  if (!Object.prototype.hasOwnProperty.call(api, f) || typeof api[f] !== 'function') return {k: 'unknown'};
+  const r = api[f].apply(null, JSON.parse(a));
+  const j = JSON.stringify(r === undefined ? null : r);
+  if (typeof j !== 'string') return {k: 'ok', j: 'null'};
+  if (j.length > \(maxResultBytes)) return {k: 'big'};
+  return {k: 'ok', j: j};
+  """
+
+  /// iOS zooms the page when a field with small text takes focus. On the hidden
+  /// surface that shrinks the viewport the script measures, so undo it.
+  private func unzoom() {
+    guard let scroll = web?.scrollView, !takeover else { return }
+    if abs(scroll.zoomScale - scroll.minimumZoomScale) > 0.01 {
+      scroll.setZoomScale(scroll.minimumZoomScale, animated: false)
+    }
+  }
+
+  private func call(_ function: String, _ json: String, _ reply: @escaping FlutterResult) {
+    guard let web else { reply(Self.fail("not_open")); return }
+    unzoom()
+    let once = Once()
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.pageTimeout) {
+      MainActor.assumeIsolated {
+        guard !once.done else { return }
+        once.done = true; reply(Self.fail("script_timeout"))
+      }
+    }
+    web.callAsyncJavaScript(Self.callBody, arguments: ["n": name, "s": secret, "f": function, "a": json], in: nil, in: Self.world) { [weak self] outcome in
+      MainActor.assumeIsolated {
+        guard !once.done else { return }
+        once.done = true
+        guard let self else { reply(Self.fail("not_open")); return }
+        if self.gone { reply(Self.fail("renderer_gone")); return }
+        switch outcome {
+        case .failure(let error):
+          let ns = error as NSError
+          reply(Self.fail(ns.domain == WKError.errorDomain && ns.code == WKError.javaScriptExceptionOccurred.rawValue ? "script_error" : "script_unavailable"))
+        case .success(let value):
+          guard let map = value as? [String: Any], let kind = map["k"] as? String else { reply(Self.fail("script_error")); return }
+          switch kind {
+          case "missing": reply(Self.fail("script_unavailable"))
+          case "unknown": reply(Self.fail("invalid_argument", "unknown_function"))
+          case "big": reply(Self.fail("result_too_large"))
+          default:
+            guard let text = map["j"] as? String else { reply(Self.fail("script_error")); return }
+            reply(text.utf8.count > Self.maxResultBytes ? Self.fail("result_too_large") : text)
+          }
+        }
+      }
+    }
+  }
+
+  // MARK: Sites
+
+  private func sites(_ reply: @escaping FlutterResult) {
+    Self.store.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+      reply(Array(Set(records.map { $0.displayName.lowercased() }.filter { !$0.isEmpty })).sorted())
+    }
+  }
+
+  static func matches(_ record: String, _ host: String) -> Bool {
+    let record = record.lowercased()
+    return record == host || host.hasSuffix("." + record) || record.hasSuffix("." + host)
+  }
+
+  private func clear(_ host: String?, _ reply: @escaping FlutterResult) {
+    let store = Self.store
+    let types = WKWebsiteDataStore.allWebsiteDataTypes()
+    guard let host else {
+      store.removeData(ofTypes: types, modifiedSince: .distantPast) { reply(nil) }
+      return
+    }
+    store.fetchDataRecords(ofTypes: types) { records in
+      let matching = records.filter { Self.matches($0.displayName, host) }
+      store.removeData(ofTypes: types, for: matching) { reply(nil) }
+    }
+  }
+
+  // MARK: Frames
+
+  nonisolated func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    MainActor.assumeIsolated { sink = events; updateFrames() }
+    return nil
+  }
+
+  nonisolated func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    MainActor.assumeIsolated { sink = nil; updateFrames() }
+    return nil
+  }
+
+  private func updateFrames() {
+    if sink != nil, web != nil {
+      guard frameTimer == nil else { return }
+      frameTimer = Timer.scheduledTimer(withTimeInterval: Self.frameInterval, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated { self?.tick() }
+      }
+    } else {
+      frameTimer?.invalidate(); frameTimer = nil
+    }
+  }
+
+  private func tick() {
+    guard let web, sink != nil, !takeover, !gone, !capturing, UIApplication.shared.applicationState == .active else { return }
+    if web.window == nil { place() }
+    let size = web.bounds.size
+    guard size.width > 1, size.height > 1 else { return }
+    let scale = web.window?.screen.scale ?? 2
+    let longEdge = max(size.width, size.height) * scale
+    let factor = min(1, Self.frameLongEdge / longEdge)
+    let configuration = WKSnapshotConfiguration()
+    configuration.rect = web.bounds
+    // snapshotWidth is in points; the image is rendered at the screen scale.
+    configuration.snapshotWidth = NSNumber(value: Double(floor(size.width * scale * factor) / scale))
+    capturing = true
+    web.takeSnapshot(with: configuration) { [weak self] image, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        guard let image, self.sink != nil, !self.takeover else { self.capturing = false; return }
+        DispatchQueue.global(qos: .utility).async {
+          let jpeg = image.jpegData(compressionQuality: 0.6)
+          let width = Int((image.size.width * image.scale).rounded()), height = Int((image.size.height * image.scale).rounded())
+          DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+              self.capturing = false
+              guard let jpeg, let sink = self.sink, !self.takeover, self.web != nil else { return }
+              sink(["jpeg": FlutterStandardTypedData(bytes: jpeg), "width": width, "height": height])
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Platform view `nova/browser/view`: an empty container that holds the shared
+/// web view while takeover is on.
+final class BrowserTakeoverContainer: UIView {
+  fileprivate weak var host: BrowserWebHost?
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    host?.containerMoved(self)
+  }
+}
+
+private final class BrowserPlatformView: NSObject, FlutterPlatformView {
+  private let container: BrowserTakeoverContainer
+  init(_ container: BrowserTakeoverContainer) { self.container = container }
+  func view() -> UIView { container }
+}
+
+private final class BrowserViewFactory: NSObject, FlutterPlatformViewFactory {
+  private weak var host: BrowserWebHost?
+  init(host: BrowserWebHost) { self.host = host }
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    MainActor.assumeIsolated {
+      let container = BrowserTakeoverContainer(frame: frame)
+      container.backgroundColor = .systemBackground
+      container.host = host
+      return BrowserPlatformView(container)
+    }
+  }
+}

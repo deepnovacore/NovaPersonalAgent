@@ -9,6 +9,7 @@ import {
   DASHSCOPE_COMPATIBLE_BASE_URL,
   DEEPSEEK_BASE_URL,
   GEMINI_BASE_URL,
+  MODEL_ROUTE_LANE_PROVIDERS,
   MODEL_ROUTE_PROVIDER_METADATA,
   OPENAI_BASE_URL,
   STEPFUN_COMPATIBLE_BASE_URL,
@@ -55,6 +56,7 @@ const executorApprovalModeSchema = z.enum(['ask', 'yolo'])
 const clarificationDepthSchema = z.enum(['minimal', 'balanced', 'thorough'])
 const planReadbackSchema = z.enum(['summary', 'confirm', 'silent'])
 const progressBubblesSchema = z.enum(['off', 'milestones', 'all'])
+const conversationToolProfileSchema = z.enum(['full', 'local'])
 const embeddingProviderSchema = z.enum(['dashscope'])
 const memoryConnectionSchema = z.enum(['disabled', 'local', 'remote'])
 const searchProviderSchema = z.enum(['mcp', 'tavily'])
@@ -233,6 +235,8 @@ export const settingsSchema = z.object({
   clarification_depth: clarificationDepthSchema.default('balanced'),
   plan_readback: planReadbackSchema.default('summary'),
   build_reasoning: z.boolean().default(true),
+  conversation_tool_profile: conversationToolProfileSchema.default('full'),
+  local_engine_base_url: z.string().default(''),
   generate_plan: z.boolean().default(true),
   progress_bubbles: progressBubblesSchema.default('milestones'),
   search_provider: searchProviderSchema.default('tavily'),
@@ -621,6 +625,8 @@ export function loadSettings(environment: NodeJS.ProcessEnv = process.env, textC
     ),
     plan_readback: parsePlanReadback(environment.PLAN_READBACK),
     build_reasoning: optionalBoolean(environment.NOVA_BUILD_REASONING),
+    local_engine_base_url: optionalString(environment.LOCAL_ENGINE_BASE_URL),
+    conversation_tool_profile: parseSafeSelector(conversationToolProfileSchema, environment.CONVERSATION_TOOL_PROFILE, 'full'),
     generate_plan: optionalBoolean(environment.GENERATE_PLAN),
     progress_bubbles: parseProgressBubbles(environment.PROGRESS_BUBBLES),
     search_provider: parseSearchProvider(environment.SEARCH_PROVIDER),
@@ -843,6 +849,47 @@ function effectiveTextProvider(settings: Settings): string {
   const routed = settings.model_routes.conversationText
   if (routed !== undefined && routed !== null) return routed.provider
   return settings.cascade_llm_provider
+}
+
+/** Auxiliary models a cascaded assembly uses for the lanes without an explicit route. */
+export function cascadedAuxiliaryModels(settings: Settings, provider: string, model: string): Partial<Pick<Settings, 'watch_model' | 'support_model' | 'compressor_model'>> {
+  const routed = settings.model_routes
+  return {
+    ...(routed.watch !== undefined ? {} : {watch_model: stripLikePython(settings.watch_model ?? '') || (provider === 'qwen' ? 'qwen3-vl-plus' : model)}),
+    ...(routed.support !== undefined ? {} : {support_model: model}),
+    ...(routed.compressor !== undefined ? {} : {compressor_model: isProviderDefaultCompressor(settings.compressor_model) ? model : settings.compressor_model}),
+  }
+}
+
+/**
+ * What the lanes without an explicit route use today in the desktop's text graph, spelled out. Unset lanes
+ * follow the conversation provider, so a launcher that moves only the conversation elsewhere passes these
+ * back to leave the others where the user configured them. OpenAI and Gemini have no verified vision
+ * adapter, so an unset watch lane of theirs cannot be spelled out and keeps following the conversation.
+ */
+export function implicitModelRoutes(settings: Settings): ModelRoutes {
+  const provider = effectiveTextProvider(settings)
+  const routed = settings.model_routes
+  if (!MODEL_ROUTE_LANE_PROVIDERS.support.includes(provider as ModelRouteProvider)) return {}
+  const typed = provider as ModelRouteProvider
+  const model = routed.conversationText?.model ?? settings.cascade_llm_model ?? defaultCascadedLlmModel(provider)
+  const auxiliary = cascadedAuxiliaryModels(settings, provider, model)
+  const pick = (name: 'support_model' | 'compressor_model' | 'watch_model') => stripLikePython(auxiliary[name] ?? settings[name] ?? '')
+  const watchModel = pick('watch_model')
+  const watchProvider = visionModelProvider(watchModel) ?? typed
+  const lanes = {
+    support: {provider: typed, model: pick('support_model')},
+    fast: {provider: typed, model: stripLikePython(settings.fast_model)},
+    // An unset compressor shares the support lane's connection.
+    compressor: {provider: routed.support?.provider ?? typed, model: pick('compressor_model')},
+    ...(MODEL_ROUTE_LANE_PROVIDERS.watch.includes(watchProvider) ? {watch: {provider: watchProvider, model: watchModel}} : {}),
+  }
+  return Object.fromEntries(Object.entries(lanes).filter(([lane, route]) => !routed[lane as keyof typeof lanes] && route.model !== ''))
+}
+
+/** The provider whose endpoint a preset vision model uses, in the order `resolveWatchModelConnection` tries them. */
+function visionModelProvider(model: string): ModelRouteProvider | undefined {
+  return (['deepseek', 'stepfun', 'qwen', 'ark'] as const).find(provider => supportsVision(provider, model))
 }
 
 /** The selected text provider's own model endpoint and credential; null for native realtime only. */

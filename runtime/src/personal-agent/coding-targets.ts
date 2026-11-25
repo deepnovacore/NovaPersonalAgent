@@ -34,6 +34,8 @@ export interface CodingTargetPort {
   /** Directory is picker-only display metadata; validate returns a path-free persistent target. */
   list(): Promise<readonly (CodingTarget & {readonly directory?: string; readonly group_workspace_id?: string; readonly group_project?: string; readonly group_directory?: string})[]>
   forWork?(workId: string): Promise<CodingTarget | null>
+  /** Host-only working directory of a recorded session, or null once its workspace is gone. Survives restarts, unlike `taskDirectory`. */
+  sessionDirectory?(sessionId: string): Promise<string | null>
   validate(selection: CodingTargetSelection): Promise<CodingTarget>
   resolve(decision: CoordinatorDecision, selection?: CodingTargetSelection,taskContext?:TaskDispatchContext): Promise<IntakeTarget>
 }

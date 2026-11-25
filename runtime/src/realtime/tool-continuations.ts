@@ -76,7 +76,7 @@ interface ToolContinuationPorts {
   readonly spaceMobile?:SpaceMobilePort
   readonly scheduleHost?: Pick<ScheduleAgentController,'invoke'>
   readonly scopedTool?: (event:ToolCallReady)=>Promise<ToolAcceptance>
-  readonly toolGate?: (name:string)=>boolean
+  readonly toolGate?: (name:string,args?:Readonly<Record<string,unknown>>)=>boolean
   readonly onTool?: (event:{name:string;state:'running'|'ok'|'error';summary:string})=>void
   readonly validateScopedContext?:()=>Promise<boolean>
   readonly session: RealtimeSession
@@ -119,7 +119,7 @@ export class ToolContinuations {
   /** Text loops share admission/execution with voice without manufacturing provider events. */
   async invokeStandalone(event:ToolCallReady,turn:StandaloneToolTurn):Promise<ToolAcceptance>{
     if(!this.#ports.tools.bindings.has(event.name)||this.#ports.tools.hidden.has(event.name))return this.#refusalAcceptance(event,'unknown_tool','{"code":"unknown_tool"}')
-    if(this.#ports.toolGate&&!this.#ports.toolGate(event.name))return this.#refusalAcceptance(event,'chat_tool_forbidden','{"code":"chat_tool_forbidden","state":"refused"}')
+    if(this.#ports.toolGate&&!this.#ports.toolGate(event.name,event.arguments))return this.#refusalAcceptance(event,'chat_tool_forbidden','{"code":"chat_tool_forbidden","state":"refused"}')
     turn.signal.throwIfAborted()
     const intercepted=await this.#interceptHost(event,turn.user.origin_ref,turn)
     if(intercepted)return intercepted
@@ -946,7 +946,7 @@ export class ToolContinuations {
       acceptance = this.#overCapacityAcceptance(event)
     } else if (hidden) {
       acceptance = this.#refusalAcceptance(event, 'unknown_tool', '{"code":"unknown_tool","state":"refused"}')
-    } else if (this.#ports.toolGate && !this.#ports.toolGate(event.name)) {
+    } else if (this.#ports.toolGate && !this.#ports.toolGate(event.name,event.arguments)) {
       acceptance = this.#refusalAcceptance(event, 'chat_tool_forbidden', '{"code":"chat_tool_forbidden","state":"refused"}')
     } else if (this.#ports.scopedTool) {
       acceptance = await this.#ports.scopedTool(event)

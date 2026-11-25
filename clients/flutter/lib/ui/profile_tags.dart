@@ -1,11 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../context/display_contract.dart'
     show legacyInterestParts, profileEntryKey;
+import 'theme.dart';
 
 List<String>? _refs(Object? value) {
   if (value is! List) return null;
@@ -181,11 +182,7 @@ class _ProfileTagsState extends State<ProfileTags> {
                 'This week I noticed you have started to care about ${names.join(' and ')}',
               ),
               key: const ValueKey('profile-tags-recent'),
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.5,
-                color: scheme.onSurfaceVariant,
-              ),
+              style: NovaText.caption,
             ),
           ),
         if (widget.interests.isNotEmpty) ...[
@@ -211,11 +208,7 @@ class _ProfileTagsState extends State<ProfileTags> {
                         key: ValueKey(
                           'profile-interest-detail-${item['id'] ?? 'i$index'}',
                         ),
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.55,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                        style: NovaText.caption,
                       ),
                     if (widget.onInterestSourcesFor != null &&
                         item['refs'] is List)
@@ -302,14 +295,7 @@ class _ProfileTagsState extends State<ProfileTags> {
 
   Widget _heading(BuildContext context, String text) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
-    child: Text(
-      text,
-      style: TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w600,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
-    ),
+    child: Text(text, style: NovaText.group),
   );
 
   Widget _interest(BuildContext context, Map item, String id) {
@@ -321,11 +307,10 @@ class _ProfileTagsState extends State<ProfileTags> {
         widget.onInterestSourcesFor != null && item['refs'] is List;
     return Material(
       key: ValueKey('profile-interest-$id'),
-      color: open
-          ? scheme.primary.withValues(alpha: .14)
-          : scheme.primary.withValues(alpha: .07),
+      // The brand's selected chip; the open one is also outlined.
+      color: scheme.primaryContainer,
       shape: StadiumBorder(
-        side: BorderSide(color: scheme.primary.withValues(alpha: .3)),
+        side: open ? BorderSide(color: scheme.primary) : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -337,15 +322,13 @@ class _ProfileTagsState extends State<ProfileTags> {
           child: _label(
             context,
             item['label'] as String,
-            scheme.primary,
+            scheme.onPrimaryContainer,
             _isNew(item),
             trailing: detail
                 ? Icon(
-                    open
-                        ? CupertinoIcons.chevron_up
-                        : CupertinoIcons.chevron_down,
+                    open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
                     size: 15,
-                    color: scheme.primary,
+                    color: scheme.onPrimaryContainer,
                   )
                 : null,
           ),
@@ -379,7 +362,7 @@ class _ProfileTagsState extends State<ProfileTags> {
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.primary,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(NovaRadius.control),
           ),
           child: Text(
             t('新', 'New'),

@@ -75,8 +75,8 @@ const DATE_PASSED=/(?:截止|期限|日期|时间|计划日|约定日|deadline|d
  */
 /** Words that turn a completion word into a negation, plan, expectation or condition when they precede it in the same clause. */
 const NOT_DONE_CN=/未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快/u
-/** Plans and conditions hold for the whole clause, however far before the completion word they stand (如果下周五前全部完成). */
-const PLANNED_CN=/如果|若|假如|一旦|计划(?![中内里的])|准备|打算|预计|争取|希望|能否|是否|即将/u
+/** Plans and conditions hold for the whole clause, however far before the completion word they stand (如果下周五前全部完成); 计划中的… only modifies a noun, but 计划中午… is a plan. */
+const PLANNED_CN=/如果|若|假如|一旦|计划(?![中内里]?的)|准备|打算|预计|争取|希望|能否|是否|即将/u
 const NOT_DONE_EN=/\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b/iu
 /**
  * Whether a quote affirms that something finished: a completion word counts only in a clause that is not a question and where
@@ -291,7 +291,7 @@ export class TimelineBrief {
   const placed=<T extends {time?:z.infer<typeof resolvedTimeSchema>}>(card:T):T=>card.time?{...card,time:{...card.time,...effectiveTimelineAnchor(card.time)}}:card
   const cards=structuredClone(this.#visibleCards(state).map(raw=>placed(raw)).map(card=>({...card,sources_available:this.#sourcesAvailable(card,state,!this.#checking()),sources_checking:this.#checking(),historical:card.policy_revision!==1||!this.#sourcesAvailable(card,state,!this.#checking())})))
   const activeCount=cards.filter(card=>card.sources_available).length
-  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,...(this.#current(state)&&state.opening&&state.opening.scope===(this.#access?.scope??'local')&&state.opening.card_ids.every(id=>cards.some(card=>card.id===id&&card.sources_available))?{opening:state.opening.text}:{}),input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
+  return {generation_id:this.#current(state)?state.key:null,diagnostics:this.#current(state)?structuredClone(state.diagnostics):null,available:!!this.generate,status:this.#status,error:this.#error,updated_at:this.#current(state)?state.updated_at:null,...(this.#current(state)&&state.opening?.scope===(this.#access?.scope??'local')&&state.opening.card_ids.every(id=>cards.some(card=>card.id===id&&card.sources_available))?{opening:state.opening.text}:{}),input_count:this.#inputs.length,coverage:`本轮资料：${counts.messages} 条消息 · ${counts.files} 份文档 · ${counts.memories} 条个人记录${dates.length?'；消息记录 '+dates[0]+'—'+dates.at(-1):''}`,cards,
    /** Active cards still have their original evidence; archived cards are retained history whose sources moved or were withdrawn. */
    active_count:activeCount,archived_count:cards.length-activeCount,
    /** Stable across batch-progress publishes, so an expanded page stays expanded while the same generation runs. */

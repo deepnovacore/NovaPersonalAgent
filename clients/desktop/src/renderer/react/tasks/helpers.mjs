@@ -125,3 +125,17 @@ export function parseExecutorTaskSnapshot(frame) {
  }
  return {revision:frame.revision,active_project:frame.active_project,tasks:frame.tasks.map(task=>({...task}))}
 }
+
+/** Finished results, in the order the filter offers them. */
+export const ARTIFACT_TYPES={web:'网页',document:'文档',sheet:'表格',slides:'演示',image:'图片',audio:'音频',video:'视频'}
+// The controller replaces a host code with readable text and keeps the code beside it.
+export const artifactCode=error=>error?.refusal_code??error?.message??''
+export const artifactError=error=>t(artifactCode(error)==='artifact_unavailable'?'文件已移动或删除':'无法打开作品，请重试')
+export function relativeTime(value,now=Date.now()){
+ const seconds=Math.round((Date.parse(value)-now)/1000),format=new Intl.RelativeTimeFormat(currentLanguage(),{numeric:'auto'})
+ if(!Number.isFinite(seconds))return ''
+ for(const [unit,size] of [['year',31536000],['month',2592000],['day',86400],['hour',3600],['minute',60]])if(Math.abs(seconds)>=size)return format.format(Math.trunc(seconds/size),unit)
+ return t('刚刚')
+}
+/** Changes only when a Build or a task may have produced something new, so reading the list never triggers itself. */
+export const artifactsKey=snapshot=>JSON.stringify([(snapshot?.tasks??[]).map(task=>[task.id,task.phase,task.artifact_refs?.length??0]),(snapshot?.conversations?.items??[]).flatMap(item=>item.kind==='build'?[[item.id,item.generation,item.build?.log_revision,item.build?.status]]:[])])

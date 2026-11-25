@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
@@ -193,7 +194,15 @@ final class WorkspaceDirectory {
     }
   }
 
-  static ({int kind, int size}) _stat(int handle) {
+  // st_mtim, right after st_atim: 64-bit Linux ABIs agree on 88; 32-bit ones
+  // hold two 4-byte fields per timespec, which puts it at 80.
+  static bool get _linux64 => switch (Abi.current()) {
+    Abi.androidArm || Abi.androidIA32 || Abi.linuxArm || Abi.linuxIA32 => false,
+    _ => true,
+  };
+
+  /// [mtime] is microseconds since the epoch.
+  static ({int kind, int size, int mtime}) _stat(int handle) {
     final buffer = calloc<Uint8>(256);
     try {
       if (_fstat(handle, buffer.cast()) < 0) _fail();
@@ -207,7 +216,21 @@ final class WorkspaceDirectory {
                 .cast<Uint32>()
                 .value;
       final size = (buffer + (_darwin ? 96 : 48)).cast<Int64>().value;
-      return (kind: mode & 0xf000, size: size);
+      final time =
+          buffer +
+          (_darwin
+              ? 48
+              : _linux64
+              ? 88
+              : 80);
+      final (seconds, nanos) = _darwin || _linux64
+          ? (time.cast<Int64>().value, (time + 8).cast<Int64>().value)
+          : (time.cast<Int32>().value, (time + 4).cast<Int32>().value);
+      return (
+        kind: mode & 0xf000,
+        size: size,
+        mtime: seconds * 1000000 + nanos ~/ 1000,
+      );
     } finally {
       calloc.free(buffer);
     }
@@ -221,7 +244,7 @@ final class WorkspaceDirectory {
       if (info.kind != 0x8000) {
         throw const FileSystemException('Not a regular workspace file');
       }
-      return WorkspaceFile._(handle, info.size);
+      return WorkspaceFile._(handle, info.size, info.mtime);
     } catch (_) {
       _close(handle);
       rethrow;
@@ -259,7 +282,13 @@ final class WorkspaceDirectory {
           if (_errno().value != 0) _fail();
           break;
         }
-        final name = (item + (_darwin ? 21 : 19)).cast<Utf8>().toDartString();
+        // A Linux guest may create names that are not UTF-8; one of them must
+        // not make its whole directory unreadable.
+        final raw = (item + (_darwin ? 21 : 19)).cast<Utf8>();
+        final name = utf8.decode(
+          raw.cast<Uint8>().asTypedList(raw.length),
+          allowMalformed: true,
+        );
         if (name == '.' || name == '..') continue;
         if (++index < offset) continue;
         if (entries.length == limit) {
@@ -330,8 +359,12 @@ final class WorkspaceDirectory {
 }
 
 final class WorkspaceFile {
-  WorkspaceFile._(this.fd, this.length);
-  final int fd, length;
+  WorkspaceFile._(this.fd, this.length, this._mtime);
+  final int fd, length, _mtime;
+
+  /// Modification time of the opened inode, read from the same fstat as
+  /// [length].
+  DateTime get modified => DateTime.fromMicrosecondsSinceEpoch(_mtime);
   bool _closed = false;
   Uint8List read(int count) {
     final buffer = calloc<Uint8>(count);

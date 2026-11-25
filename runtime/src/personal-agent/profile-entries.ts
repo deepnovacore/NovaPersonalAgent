@@ -47,6 +47,8 @@ export function profileEntryName(kind:ProfileKind,entry:{title?:string;label?:st
 /** The normalized full name an entry is a duplicate under: the shared id fold, so case and width fold but symbols stay (C++, C# and .NET are distinct; c++ equals C++). */
 const nameKey=(kind:ProfileKind,entry:{title?:string;label?:string;text?:string})=>profileEntryKey(profileEntryName(kind,entry))
 /** The normalized body of a work item or interest. A body match alone is a duplicate only when the two share a source. */
+// An empty detail falls back to the text, so this is a truthiness check and not a nullish one.
+// eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
 const bodyKey=(kind:ProfileKind,entry:{text?:string;detail?:string})=>kind==='keywords'?'':normalizedEntryText(kind==='work'?entry.text??'':entry.detail||entry.text||'')
 /** The same derivation as display-contract `profileEntryIds`, shared with the Dart client. */
 const baseId=(kind:ProfileKind,name:string)=>profileEntryBaseId(PREFIX[kind],name)
@@ -61,7 +63,7 @@ export function assignProfileIds<T extends ProfileEntries>(draft:T):T{
  // Ids already stored keep priority over new ones, in stored order; a later holder of the same id gets a fresh one.
  for(const kind of kinds)for(const entry of (draft[kind]??[]) as EntryMeta[])if(entry.id&&!used.has(entry.id)){used.add(entry.id);kept.add(entry)}
  const fresh=(kind:ProfileKind,name:string)=>{const base=baseId(kind,name);let id=base,count=1;while(used.has(id))id=`${base}-${++count}`;used.add(id);return id}
- const next={...draft} as T
+ const next={...draft}
  for(const kind of kinds){
   const list=draft[kind] as (EntryMeta&{title?:string;label?:string;text?:string})[]|undefined
   if(!list)continue
@@ -149,6 +151,6 @@ export function mergeCompacted<K extends ProfileKind,E extends EntryMeta&Compact
   const earliest=sources.map((prior,index)=>({prior,index,ms:prior.added_at?Date.parse(prior.added_at):Infinity})).sort((a,b)=>a.ms-b.ms||a.index-b.index)[0]?.prior
   for(const prior of sources)claimed.add(prior.id!)
   const at=sources.length?earliestAddedAt(sources.map(prior=>prior.added_at))??addedAt:addedAt
-  return [{...fields,refs,...(earliest?.id?{id:earliest.id}:{}),...(at?{added_at:at}:{})} as Omit<E,'from'>&EntryMeta]
+  return [{...fields,refs,...(earliest?.id?{id:earliest.id}:{}),...(at?{added_at:at}:{})}]
  })
 }

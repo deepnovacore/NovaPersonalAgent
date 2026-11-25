@@ -85,6 +85,8 @@ flutter:
     - assets/pets/anim/connecting.webp
     - assets/pets/anim/connected.webp
     - assets/licenses/NovaDocumentSansSC-OFL.txt
+    # Agent browser page script, adapted from Mika (Apache-2.0).
+    - assets/browser/page.js
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -65,6 +65,8 @@ export function expectedNativeResources(targetId) {
     resources.push(resource('macos_calendar', 'native/macos_calendar', 'executable'))
     resources.push(resource('macos_voice_io', 'native/macos_voice_io', 'executable'))
   }
+  // Local LLM engine; its dylibs are bound as dependencies by the native/ scan. Apple silicon only.
+  if (targetId === 'darwin-arm64') resources.push(resource('llama_server', 'native/llama.cpp/llama-server', 'executable'))
   resources.push(
     resource(
       'livekit_local_inference',

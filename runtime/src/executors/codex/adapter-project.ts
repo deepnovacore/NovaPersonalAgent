@@ -353,6 +353,12 @@ export class ProjectCodexAdapter implements ProjectExecutorAdapter {
       try { return await this.#validateCodingTarget({workspace_id: binding.workspace_id, session_id: binding.session_id}) }
       catch (error) { if (error instanceof ProjectResolutionError) return null; throw error }
     },
+    sessionDirectory: async sessionId => {
+      const snapshot = await this.#store.snapshot()
+      const session = snapshot.sessions.find(item => item.session_id === sessionId)
+      if (!session) return null
+      try { return hostWorkspacePath(await this.#store.revalidateWorkspace(session.workspace_id)) } catch { return null }
+    },
     validate: selection => this.#validateCodingTarget(selection),
     resolve: (decision, selection,taskContext) => this.resolveIntakeTarget(decision, selection,taskContext),
   }

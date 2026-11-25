@@ -31,12 +31,22 @@ test('timeline palette constants match the shared kind/tone palette fixture and 
  const fixture=JSON.parse(await readFile(new URL('../../tests/fixtures/personal-agent/v1/contract/kind-tone-palette.json',ROOT),'utf8'))
  assert.deepEqual(TIMELINE_KIND_PALETTE,fixture.kind)
  assert.deepEqual(TIMELINE_TONE_PALETTE,fixture.tone)
- const css=(await readFile(new URL('src/renderer/workbench.css',ROOT),'utf8')).toLowerCase()
+ const css=await readFile(new URL('src/renderer/workbench.css',ROOT),'utf8'),theme=await readFile(new URL('src/renderer/react/theme.css',ROOT),'utf8')
+ // The stylesheet names Nova tokens; the fixture holds what they resolve to in each scheme.
+ const tokens=(block:string)=>Object.fromEntries([...block.matchAll(/(--nova-[\w-]+):(#[0-9a-f]{6})/gu)].map(match=>[match[1],match[2]]))
+ const palettes=[...theme.matchAll(/:root\{\s*(--nova-[^}]*)\}/gu)].map(match=>tokens(match[1]!)),schemes={light:palettes[0]!,dark:palettes[1]!}
+ const used=(pattern:RegExp,what:string)=>{const match=pattern.exec(css);assert.ok(match,`${what} uses Nova tokens in workbench.css`);return match.slice(1) as string[]}
  for(const [kind,entry] of Object.entries<any>(fixture.kind)){
-  const selector=kind==='insight'?'.timeline-attention-card{':`.timeline-attention-card[data-kind="${kind}"]{`
-  for(const scheme of ['light','dark'])assert.ok(css.includes(`${selector}--brief-accent:${entry[scheme].accent};--brief-wash:${entry[scheme].wash}`),`${kind} ${scheme} colors in workbench.css`)
+  const selector=kind==='insight'?'\\.timeline-attention-card\\{':`\\.timeline-attention-card\\[data-kind="${kind}"\\]\\{`
+  const [accent,wash]=used(new RegExp(`${selector}--brief-accent:var\\((--nova-[\\w-]+)\\);--brief-wash:var\\((--nova-[\\w-]+)\\)`,'u'),kind)
+  for(const scheme of ['light','dark'] as const)assert.deepEqual({accent:schemes[scheme][accent!],wash:schemes[scheme][wash!]},entry[scheme],`${kind} ${scheme}`)
  }
- for(const [tone,entry] of Object.entries<any>(fixture.tone))if(entry.light)assert.ok(css.includes(entry.light),`${tone} dot color in workbench.css`)
+ for(const [tone,entry] of Object.entries<any>(fixture.tone)){
+  if(!entry.light)continue
+  const selector=tone==='risk'?'\\.timeline-fact-tone\\{[^}]*':`\\.timeline-fact\\[data-tone="${tone}"\\] \\.timeline-fact-tone\\{`
+  const [dot]=used(new RegExp(`${selector}background:var\\((--nova-[\\w-]+)\\)`,'u'),tone)
+  for(const scheme of ['light','dark'] as const)assert.equal(schemes[scheme][dot!],entry[scheme],`${tone} dot ${scheme}`)
+ }
 })
 
 test('a brief shows at most two time labels and moves the rest into its evidence popover',async()=>{

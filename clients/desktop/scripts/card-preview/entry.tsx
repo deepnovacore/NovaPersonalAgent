@@ -20,6 +20,12 @@ const page=get('page','timeline'),en=get('lang','zh')==='en',theme=get('theme','
 setLanguage(en?'en':'zh-CN')
 // The app follows the system colour scheme; the preview pins it so both can be checked side by side.
 if(theme!=='system'){const original=window.matchMedia.bind(window);window.matchMedia=(query:string)=>/prefers-color-scheme:\s*dark/.test(query)?{...original(query),matches:theme==='dark',media:query,addEventListener(){},removeEventListener(){}} as any:original(query)}
+// Stylesheets ask the system for the scheme themselves, so their media conditions are pinned to the same theme.
+const pinScheme=(rules:CSSRuleList)=>{for(const rule of Array.from(rules)){
+ if(rule instanceof CSSMediaRule)rule.media.mediaText=rule.media.mediaText.replace(/\(prefers-color-scheme:\s*(dark|light)\)/g,(_,scheme)=>scheme===theme?'(min-width:0px)':'(max-width:0px)')
+ if('cssRules' in rule)pinScheme((rule as CSSGroupingRule).cssRules)
+}}
+if(theme!=='system')for(const sheet of Array.from(document.styleSheets))pinScheme(sheet.cssRules)
 new EventSource('/esbuild').addEventListener('change',()=>location.reload())
 const day=(offset:number)=>new Date(Date.now()+offset*86400000).toLocaleDateString('en-CA'),today=day(0)
 const iso=(offset:number)=>new Date(Date.now()+offset*86400000).toISOString()
@@ -58,7 +64,7 @@ function Preview({data}:{data:any}){
  const report=(...args:any[])=>setSaid(args.map(arg=>typeof arg==='string'?arg:JSON.stringify(arg)).join(' · ').slice(0,400))
  const c={connected:true,everConnected:true,snapshot:data,command:async(...args:any[])=>report('command',...args)}
  const props:any={page,c,run:async(fn:any)=>{try{await fn()}catch(error){report('error',String(error))}},api:{},discuss:async(...args:any[])=>report(...args),startConversation:async(...args:any[])=>report(...args),openTask:()=>{},openSettings:()=>{}}
- return <DesktopTheme><Bar said={said}/><main className="workbench personal-workspace" style={{maxWidth:width,margin:'0 auto',padding:'16px 20px'}}><div className="workbench-page"><WorkspacePage {...props}/></div></main></DesktopTheme>
+ return <DesktopTheme><Bar said={said}/><main className="workbench personal-workspace" style={{display:'block',maxWidth:width,margin:'0 auto',padding:'16px 20px'}}><div className="workbench-page"><WorkspacePage {...props}/></div></main></DesktopTheme>
 }
 const root=createRoot(document.getElementById('root')!)
 if(source==='file')fetch('/data.json').then(reply=>reply.ok?reply.json():Promise.reject(new Error('no --data file was given'))).then(data=>root.render(<Preview data={fromFile(data)}/>),error=>root.render(<pre style={{padding:24}}>{String(error)}</pre>))

@@ -7,6 +7,7 @@ import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
 import {isEndpointSecret} from '../renderer/compatible-providers.mjs'
 import {installWelcomeIpc} from './welcome-ipc.mjs'
 import {createVisor} from './visor.mjs'
+import {artifactThumbnail} from './artifact-thumbnail.mjs'
 import {createComputerOverlay} from './computer-overlay.mjs'
 import {parseVoicePreset, exportVoicePreset, MAX_PRESET_BYTES} from '../renderer/voice-preset.mjs'
 import {deleteVoiceprint, registerVoiceprint, voiceprintHealth} from './voiceprint.mjs'
@@ -28,6 +29,8 @@ import {createFrontendUsage} from './frontend-usage.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
 import {createSpaceCreateHandler} from './space-create.mjs'
 import {createTailscaleRelay} from './tailscale-relay.mjs'
+import {createLocalModelService} from './local-models/service.mjs'
+import {configureLocalEnvironment} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
 import {parseSettingsCommit, validatePreparedSettings, prepareCapabilityCommit, readCapabilityDocument, readCapabilityEditor, publicCapabilityProbe, capabilityEnvironment, assertEditorSafe, referencedCapabilitySecrets, capabilityPath, capabilityDocumentRevision, invalidCommit} from './capabilities-settings.mjs'
 import {parseCapabilityRegistry} from '@nova-personal-agent/runtime/desktop'
@@ -188,6 +191,7 @@ const developmentEnvFile = resolve(packageRoot, '../../.env')
 const developmentEnv = !app.isPackaged && existsSync(developmentEnvFile)
   ? parseEnv(readFileSync(developmentEnvFile, 'utf8')) : {}
 // Loaded only when the settings page creates a Host Space; the relay SDK stays out of startup.
+const loadModelRuntime = () => import('@nova-personal-agent/runtime')
 const loadSpaceHostRuntime = () => import('@nova-personal-agent/runtime/space-host')
 const tailscaleRelay = createTailscaleRelay({directory: () => resolve(app.getPath('userData'), 'space', 'relay')})
 // Preserve paths and launch flags already normalized by the source launcher.
@@ -246,6 +250,9 @@ let windowsPresentation = null
 let boardWindow = null
 let clearingConversation = null
 let settingsWindow = null
+let localModelService = null
+// Past the supervisor's own SIGTERM grace, so a normal stop is never cut short.
+const ENGINE_STOP_DEADLINE_MS = 6000
 let setupWindow = null
 let pendingSettingsCategory = null
 let wakeWord = null
@@ -340,6 +347,33 @@ function sendToWindow(window, channel, ...args) {
 
 function sendToOrb(channel, ...args) {
   sendToWindow(mainWindow, channel, ...args)
+}
+
+/** The engine crashed and could not be brought back; conversations fail until the user acts. */
+function notifyLocalEngineFailure() {
+  if (app.isQuitting || !Notification.isSupported()) return
+  const notification = new Notification({title: t('本地模型已停止'), body: t('本地模型多次意外退出，对话暂时无法回复。点击查看模型设置。')})
+  notification.on('click', () => { if (activeLaunchId !== null) openSettingsWindow(activeLaunchId, {category: 'models'}) })
+  try { notification.show() } catch { /* The settings panel shows the same state. */ }
+}
+
+function localModels() {
+  localModelService ??= createLocalModelService({
+    userData: app.getPath('userData'),
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    packageRoot,
+    // Electron's fetch follows the system proxy, which mainland users often need for model mirrors.
+    fetchImpl: (...args) => net.fetch(...args),
+    // Mirror order follows the interface language: ModelScope first for Chinese, Hugging Face for English.
+    language: () => currentLanguage(),
+    notify: event => sendToSettings('nova:local-models:event', event),
+    onEngineFailure: notifyLocalEngineFailure,
+    log: (code, detail) => console.error(`[desktop-diagnostic] ${code}`, JSON.stringify(detail ?? {})),
+  })
+  // The last line of defence for app.exit() and fatal errors, which skip the drain in before-quit.
+  process.once('exit', () => localModelService?.killNow())
+  return localModelService
 }
 
 function sendToSettings(channel, ...args) {
@@ -1464,6 +1498,18 @@ async function launchBackend(smokeChannel, onExit) {
         applyChatGptEnvironment(spec.env,view,chatGptBroker)
       }
     }
+    // The tool profile and engine address follow the local-model settings only, never an inherited environment.
+    delete spec.env.CONVERSATION_TOOL_PROFILE
+    delete spec.env.LOCAL_ENGINE_BASE_URL
+    if (!acceptance && currentSettings?.modelService === 'local') {
+      // A Host Space keeps its routes in its own document; local lanes are merged over them.
+      const hostRoutes = spec.env.NOVA_SPACE_HOST_CONFIG && !spec.env.MODEL_ROUTES?.trim()
+        ? await loadSpaceHostRuntime().then(runtime => runtime.readHostModelRoutes(spec.env.NOVA_SPACE_HOST_CONFIG)?.routes ?? {}).catch(() => null)
+        : undefined
+      await configureLocalEnvironment(spec.env, currentSettings, {hostRoutes, loadRuntime: loadModelRuntime,
+        // A launch that outlives the start of a quit must not load a model the quit would then wait for.
+        engine: async options => quitDrain ? null : localModels().llmEndpoint(currentSettings, options)})
+    } else if (!acceptance && !quitDrain) await localModels().llmEndpoint(currentSettings)
     computerLaunchEnvironment = spec.env
     if (codingUnavailable) spec.env.CODING_MODULE_ENABLED = 'false'
     const blocking = describeHostBlockingEnvironment(spec.env, true)
@@ -1770,6 +1816,10 @@ async function startSelectedCamera(camera, smokeChannel) {
   ipcMain.handle('nova:personal:article', async (event, value) => {
     if (event.sender !== mainWindow.webContents) throw new Error('article request rejected')
     await shell.openExternal(newsArticleUrl(value))
+  })
+  ipcMain.handle('nova:artifact:thumbnail', async (event, preview) => {
+    if (event.sender !== mainWindow.webContents) throw new Error('thumbnail request rejected')
+    return artifactThumbnail(preview)
   })
   ipcMain.handle('nova:personal:directory', async event => {
     if (event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) throw new Error('directory request rejected')
@@ -2330,6 +2380,21 @@ async function startSelectedCamera(camera, smokeChannel) {
     if(!acceptance&&presentationMode!=='background')wakeWord?.start()
     return settingsView()
   })
+  ipcMain.handle('nova:local-models:command', async (event, command, id) => {
+    if (event.sender !== settingsWindow?.webContents) throw new Error('local model command rejected')
+    const service = localModels()
+    if (command === 'view') return service.view()
+    if (typeof id !== 'string' || id.length > 64) throw new Error('invalid local model')
+    try {
+      if (command === 'download') service.download(id)
+      else if (command === 'cancel') service.cancel(id)
+      else if (command === 'remove') await service.remove(id)
+      else throw new Error('invalid local model command')
+    } catch (error) {
+      return {...await service.view(), error: error.code ?? 'failed', message: error.message}
+    }
+    return service.view()
+  })
   ipcMain.handle('nova:settings:voice-preset', async (event, action, settings) => {
     if (event.sender !== settingsWindow?.webContents) throw new Error('voice preset rejected')
     try {
@@ -2388,7 +2453,8 @@ async function startSelectedCamera(camera, smokeChannel) {
   installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected'})
   installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadSpaceHostRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
-    return completeConfiguredExperience(configuration,messages,signal)
+    return completeConfiguredExperience({...configuration,loadRuntime:loadModelRuntime,
+      configureLocal:env=>configureLocalEnvironment(env,currentSettings,{loadRuntime:loadModelRuntime,engine:async({blocked})=>blocked?null:localModels().runningEndpoint(currentSettings)})},messages,signal)
   }})
   ipcMain.handle('nova:bootstrap', event => {
     // The renderer binds its backend-exit listener only after this reply lands, so a push
@@ -2796,7 +2862,11 @@ app.on('before-quit', event => {
     await maintenance?.close()
     sourceSmokeStage('maintenance_closed')
   }), wait(3000).then(() => sourceSmokeStage('maintenance_deadline'))])
-  const relayDrain = backendDrain.finally(() => tailscaleRelay.close())
+  // Stopping the local LLM now also abandons a model load that a pending backend launch is waiting on,
+  // which would otherwise hold the drain for the full load timeout.
+  const engine = localModelService
+  const engineStop = engine && Promise.race([Promise.resolve(engine.stop()).catch(() => {}), wait(ENGINE_STOP_DEADLINE_MS).then(() => engine.killNow())])
+  const relayDrain = backendDrain.finally(() => Promise.all([tailscaleRelay.close(), engineStop]))
   const drain = Promise.all([relayDrain, maintenanceDrain, feishuSetupOwner.release()])
   const resumeQuit = () => { quitDrained = true; sourceSmokeStage('quit_resumed'); app.quit() }
   quitDrain = drain.then(resumeQuit, resumeQuit)

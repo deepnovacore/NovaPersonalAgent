@@ -101,6 +101,13 @@ mac:
       to: native/macos_voice_io
     - from: build/native/codex-sandbox-probe
       to: native/codex-sandbox-probe
+    # Local LLM engine (scripts/fetch-llama-server.mjs, Apple silicon only); signed by the native manifest hook.
+    - from: build/llama.cpp
+      to: native/llama.cpp
+      filter:
+        - llama-server
+        - "*.dylib"
+        - LICENSE
 
 win:
   target:

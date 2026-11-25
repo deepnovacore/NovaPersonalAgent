@@ -165,7 +165,7 @@ export async function reconcileTimelineTopics(gateway:ModelGateway,model:string,
    const merged=mergeGroups(response.text)
    if(key)stage!.put(key,'reconcile',{text:response.text})
    return merged
-  }catch(error){if(!(error instanceof SyntaxError)&&!(error instanceof z.ZodError)&&!(error instanceof Error&&/timeline_reconciliation$/u.test(error.message)))throw error;response_text=response.text}
+  }catch(error){if(!(error instanceof SyntaxError)&&!(error instanceof z.ZodError)&&!(error instanceof Error&&error.message.endsWith('timeline_reconciliation')))throw error;response_text=response.text}
  }
  return independent()
 }

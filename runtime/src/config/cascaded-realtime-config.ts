@@ -60,6 +60,8 @@ export interface VolcengineAsrConfig {
 
 export interface QwenCascadedLlmConfig {
   readonly protocol?: 'chat-completions' | 'responses'
+  /** The desktop's own llama-server, not a self-hosted deployment the user configured. */
+  readonly localEngine?: boolean
   readonly provider?: 'qwen' | 'deepseek' | 'openai' | 'gemini' | 'self-hosted' | 'openai-compatible'
   readonly baseUrl: string
   readonly apiKey: string
@@ -105,6 +107,14 @@ export function requireSelectedCascadedRealtimeConfig(
   return Object.freeze({selection, endpointing, asr, llm, tts})
 }
 
+/**
+ * The desktop launcher names its engine's exact address, so neither another server on this machine nor the
+ * endpoint a source-processing run selects is mistaken for it.
+ */
+function isLocalEngine(settings: Settings, baseUrl: string): boolean {
+  return Boolean(settings.local_engine_base_url) && new URL(baseUrl).href === new URL(settings.local_engine_base_url).href
+}
+
 /** Text sessions require only their selected LLM, independent of speech configuration. */
 export function requireSelectedCascadedLlmConfig(settings:Settings):SelectedCascadedLlmConfig {
   const selection=resolveCascadedSelection(settings)
@@ -121,6 +131,7 @@ export function requireSelectedCascadedLlmConfig(settings:Settings):SelectedCasc
         ...(selection.llmProvider === 'openai-compatible' ? {protocol: settings.openai_compatible_protocol} : {}),
         baseUrl: connection.baseUrl,
         ...(selection.llmProvider !== 'qwen' ? {provider: selection.llmProvider} : {}),
+        ...(selection.llmProvider === 'self-hosted' && isLocalEngine(settings, connection.baseUrl) ? {localEngine: true} : {}),
         apiKey: apiKey,
         model: selection.llmModel,
       }),

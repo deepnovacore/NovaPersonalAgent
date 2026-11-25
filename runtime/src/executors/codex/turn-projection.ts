@@ -1,5 +1,5 @@
-import {SensitiveContentPolicy,SensitivePathPolicy,redactUrlQueryCredentials} from '../../memory/sensitivity.js'
-import {isAbsolute,relative,resolve} from 'node:path'
+import {SensitiveContentPolicy,redactUrlQueryCredentials} from '../../memory/sensitivity.js'
+import {resolve} from 'node:path'
 import type {ExecutorProgress,ExecutorActivity} from '../../core/causal-runtime.js'
 import type {Clock} from '../../core/clock.js'
 import {snapshotJsonRecord} from './safe-json.js'
@@ -15,9 +15,9 @@ import {
   WORKING_INTERVAL,
 } from './protocol.js'
 import {isPlainRecord} from '../../core/guards.js'
+import {workspaceFileRefs} from '../workspace-refs.js'
 
 const observationSensitivity = new SensitiveContentPolicy()
-const artifactPathSensitivity = new SensitivePathPolicy()
 const EAGER_ACTIVITY_INTERVAL_SECONDS = 60
 
 export interface TurnCompletion {
@@ -311,14 +311,8 @@ export class AppServerTurnProjection {
       text=JSON.stringify({type:item.type,server:publicField(item.server),tool:publicField(item.tool),status,is_error:isPlainRecord(item.result)&&typeof item.result.isError==='boolean'?item.result.isError:null,readback:publicField(readback)})
     }
     this.#publicStages.add(key)
-    const refs:string[]=[]
-    if(item.type==='fileChange'&&Array.isArray(item.changes)&&this.#workspace)for(const change of item.changes){
-      if(!isPlainRecord(change)||typeof change.path!=='string')continue
-      const absolutePath=resolve(this.#workspace,change.path)
-      const path=relative(this.#workspace,absolutePath)
-      if(path&&!isAbsolute(path)&&path!=='..'&&!path.startsWith('../')&&!/[\p{C}]/u.test(path)&&path.length<=480&&artifactPathSensitivity.allows(absolutePath)&&observationSensitivity.scrub('artifact_path',path).kind==='clean')refs.push('workspace-file:'+path)
-      if(refs.length===128)break
-    }
+    // Only an applied change names its files; a proposed or declined one produced nothing.
+    const refs=item.type==='fileChange'&&stage==='completed'&&status==='completed'&&Array.isArray(item.changes)&&this.#workspace?workspaceFileRefs(this.#workspace,item.changes.map(change=>isPlainRecord(change)?change.path:null),path=>this.#sanitizePublicText?.(path).text??path):[]
     const sanitized=this.#sanitizePublicText?.(text)??{text,truncated:false};text=sanitized.text
     const event:ExecutorActivity={thread_id:this.#threadId!,turn_id:this.#activeTurnId!,item_id:item.id,stage,kind,...(sender?{sender}:{}),text:text.slice(0,16000),refs,...(fieldTruncated||sanitized.truncated||text.length>16000?{text_truncated:true}:{})}
     if(this.#responseTurnId===null){

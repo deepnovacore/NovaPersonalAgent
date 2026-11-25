@@ -12,14 +12,17 @@ class MainActivity : FlutterActivity() {
     private var spacePush: NovaSpacePush? = null
     private var spaceTools: NovaSpaceTools? = null
     private var artifactHost: ArtifactWebHost? = null
+    private var browserHost: BrowserWebHost? = null
     override fun provideFlutterEngine(context: Context): FlutterEngine = runtime.engine
     override fun shouldDestroyEngineWithHost() = false
     override fun onResume() {
         super.onResume()
         artifactHost?.resume()
+        browserHost?.resume()
     }
     override fun onPause() {
         artifactHost?.pause()
+        browserHost?.pause()
         super.onPause()
     }
     override fun onDestroy() {
@@ -27,6 +30,8 @@ class MainActivity : FlutterActivity() {
         spaceTools?.close()
         artifactHost?.dispose()
         artifactHost = null
+        browserHost?.dispose()
+        browserHost = null
         super.onDestroy()
         android.util.Log.i("NovaRuntime", "Activity detached; engine retained")
     }
@@ -55,6 +60,7 @@ class MainActivity : FlutterActivity() {
         spacePush = runtime.attachPush(this)
         spaceTools = NovaSpaceTools(this, flutterEngine.dartExecutor.binaryMessenger)
         artifactHost = ArtifactWebHost(this, flutterEngine.dartExecutor.binaryMessenger)
+        browserHost = BrowserWebHost.install(this, flutterEngine)
         android.util.Log.i("NovaRuntime", "Activity attached to retained engine")
     }
 }

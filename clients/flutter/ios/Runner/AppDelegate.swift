@@ -15,6 +15,7 @@ import Network
   private var spaceTools: NovaSpaceTools?
   private var workspace: NovaWorkspaceBridge?
   private var artifactHost: ArtifactWebHost?
+  private var browserHost: BrowserWebHost?
   #if NOVA_WORKSPACE_ACCEPTANCE
   private var acceptanceNetwork: FlutterMethodChannel?
   #endif
@@ -130,6 +131,9 @@ import Network
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaArtifacts") {
       artifactHost = ArtifactWebHost(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaBrowser") {
+      browserHost = BrowserWebHost(registrar: registrar)
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaLocalAgent") {
       let messenger = registrar.messenger()

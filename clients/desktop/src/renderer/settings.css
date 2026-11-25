@@ -1744,6 +1744,25 @@ label.toggle-row:last-child,
 .secret > .key-test-result[data-status="ok"] { color: var(--ok, #2f9e6f); }
 .secret > .key-test-result[data-status="warn"] { color: var(--warn, #c9822b); }
 .secret > .badge[data-staged="1"] { color: var(--warn, #c9822b); }
+.local-model-card { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px var(--space-4); align-items:center; padding:var(--space-3) 0; border-top:1px solid var(--line); }
+.local-model-choice { display:flex; gap:10px; align-items:flex-start; min-width:0; cursor:pointer; }
+.local-model-choice input { margin-top:3px; }
+.local-model-copy { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.local-model-copy strong { font-size:var(--text-base); font-weight:var(--weight-semibold); }
+.local-model-copy small { color:var(--ink-faint); font-size:var(--text-sm); line-height:var(--leading-normal); }
+.local-model-actions { display:flex; gap:var(--space-2); align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+.local-model-actions button { display:inline-flex; align-items:center; gap:6px; }
+.local-model-actions progress { width:96px; height:6px; border:0; border-radius:var(--radius-pill); overflow:hidden; appearance:none; background:var(--nova-inset); }
+.local-model-actions progress::-webkit-progress-bar { background:var(--nova-inset); }
+.local-model-actions progress::-webkit-progress-value { border-radius:var(--radius-pill); background:var(--accent); }
+.local-model-percent { color:var(--ink-dim); font-size:var(--text-sm); font-variant-numeric:tabular-nums; }
+.local-model-error { grid-column:1 / -1; margin:0; }
+.badge[data-fit="recommended"] { border-color:color-mix(in srgb, var(--ok) 35%, transparent); background:var(--ok-wash); color:var(--ok); }
+.local-model-notice { display:flex; align-items:center; gap:var(--space-2); }
+.local-model-notice svg { flex:none; color:var(--accent); }
+#local-models h3 { margin:var(--space-5) 0 var(--space-1); font-size:var(--text-base); }
+#model-service { margin:var(--space-3) 0; }
+@media (max-width:600px){ .local-model-card{grid-template-columns:1fr} .local-model-actions{justify-content:flex-start} }
 
 /* A single executor category needs no tab bar; the pane caption already names it. */
 .executor-subnav:has(> .executor-tab:only-child) { display: none; }

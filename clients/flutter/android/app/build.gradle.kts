@@ -94,6 +94,8 @@ flutter {
 dependencies {
     implementation(project(":phone-core"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Agent browser: document-start scripts and a dedicated WebView profile.
+    implementation("androidx.webkit:webkit:1.12.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.7.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
