@@ -258,6 +258,9 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
       if (scheduleFinalErrors.contains(code)) {
         pending = null;
         conflict = code == 'stale_schedule';
+        // The rule moved on: fetch it now, so loading the latest version reads the
+        // new one even if the host's own snapshot has not arrived.
+        if (conflict) widget.store.refresh(force: true);
         error = t(scheduleErrorText(e));
       } else {
         // Not sent or not yet confirmed: the draft and its request id are

@@ -11,7 +11,7 @@ import {createHash} from 'node:crypto'
 import {z} from 'zod'
 import {processingRefSchema,type ProcessingBatch,type ProcessingRequest,type ProcessingObservation} from '../memory-substrate/source-processing.js'
 import type {PersonalAgentHost} from './host.js'
-import type {BackgroundJob,JobRun} from './background-job.js'
+import type {BackgroundJob,JobOutcome,JobRun} from './background-job.js'
 import type {ProfileInput,ProfileDraft,ProfileObservation,ProfileCandidates} from './profile-warmup.js'
 import type {ProfileHistoryItem} from '../memory-substrate/source-processing.js'
 import {appendProfileEntries,visibleProfile} from './profile-entries.js'
@@ -50,8 +50,9 @@ export class SourceProcessingAgent{
  /** Read-only published versions, newest first; compact enough for every state projection. */
  #historyView(){return this.#history.map(item=>({generated_at:item.generated_at,generation_version:item.generation_version,about:item.draft.about?.text.slice(0,240)??null,work:item.draft.work.map(work=>work.title).slice(0,6),interests:item.draft.interests.map(interest=>interest.text).slice(0,8),unavailable_sources:item.unavailable_sources}))}
  profileSnapshot(){
-  const runs=this.job.runs().sort((a,b)=>b.started_at.localeCompare(a.started_at)),active=runs.filter(run=>!run.ended_at),latest=runs.find(run=>run.ended_at)
+  const runs=this.job.runs().sort((a,b)=>b.started_at.localeCompare(a.started_at)),active=runs.filter(run=>!run.ended_at),latest=runs.find(run=>run.ended_at&&run.outcome!=='cancelled')
   // A queued refresh is an accepted request that has not started a run yet; last_attempt_at comes from the job ledger.
+  // A run stopped by shutdown says nothing: the status follows the last run that reached an outcome.
   const status=active.length?'working':this.#error||latest?.outcome==='failed'?'failed':this.#products.profile_pending?'working':this.#refreshPending?'queued':this.#products.draft?'ready':'idle'
   return {status,draft:this.#products.draft,last_success:this.#products.last_success,history:this.#historyView(),last_attempt_at:runs[0]?.started_at??null,last_success_at:this.#products.generated_at??this.#history[0]?.generated_at??null,needs_update:this.#products.profile_needs_update===true,sources:this.#products.sources,processing:runs.slice(0,5).map(run=>({started_at:run.started_at,status:run.outcome??'running',model_calls:run.model_calls,tool_calls:0}))}}
  /** Full read-only publication history for an explicit client request. */
@@ -158,7 +159,7 @@ export class SourceProcessingAgent{
   const owner={batch_id:run.subject,task_id:'pipeline:'+run.run_id,run_id:run.run_id}
   // The model authorization and the lifetime this batch started under must still hold when it commits.
   const memory=this.host.options.memory(),consumer=memory?.sourceProcessingConsumer?.(),signal=this.job.signal
-  let outcome:'completed'|'failed'='failed';this.#failure=null
+  let outcome:JobOutcome='failed';this.#failure=null
   try{
    signal.throwIfAborted()
    // The same batch and recipe always map to the same run; one that already ended is not run again.
@@ -176,14 +177,16 @@ export class SourceProcessingAgent{
    const result=await this.operation({action:'commit',...owner,topics:[]}) as {applied:boolean}
    if(!result.applied)throw Error('processing_context_unavailable')
    outcome='completed'
-  }catch(error){this.#failure=error instanceof Error?error.message:'processing_failed'}
+  }catch(error){this.#failure=error instanceof Error?error.message:'processing_failed'
+   // Stopped by shutdown: that says nothing about the batch, so it neither counts as a failure nor backs off.
+   if(signal.aborted)outcome='cancelled'}
   try{await this.#end(run,outcome)}catch{/* the next tick settles a run left active */}
   try{await this.reload()}catch{/* presentation reloads on the next tick */}
  }
  /** Last pipeline failure code, for diagnostics only. */
  #failure:string|null=null
  get lastFailure(){return this.#failure}
- async #end(run:JobRun,outcome:'completed'|'failed'){
+ async #end(run:JobRun,outcome:JobOutcome){
   await this.job.finish(run.run_id,outcome)
   const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null}
   if(status.active_batch?.id===run.subject){const batch=status.active_batch;await this.operation({action:'retire',batch_id:batch.id,task_id:batch.task_id,run_id:batch.run_id,reason:batch.task_id?'task_terminal':'no_task_dispatched'})}

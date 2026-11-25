@@ -129,7 +129,8 @@ test('one batch at a time: a second caller is refused while a batch is in flight
   await assert.rejects(host.sourceProcessingAgent.runBatch(batch),/processing_busy/)
   // Closing aborts the batch in flight and waits for it; nothing is published after the abort.
   const closing=host.sourceProcessingAgent.close();release();await closing
-  assert.equal((await first).outcome,'failed')
+  // Shutdown says nothing about the batch: the run is cancelled and nothing backs off.
+  assert.equal((await first).outcome,'cancelled');assert.equal(host.sourceProcessingAgent.job.failures,0)
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM processing_profiles').get()!.n,0)
   await assert.rejects(host.sourceProcessingAgent.runBatch(batch),/processing_busy/)
  }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}

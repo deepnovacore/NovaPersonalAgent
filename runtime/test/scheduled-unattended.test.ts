@@ -89,3 +89,19 @@ test('a run waiting on changed authorization ends at once with the withheld noti
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
+
+test('a finished one-off rule reaches the desktop snapshot as spent, not as paused',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-unattended-')),path=join(dir,'personal.json')
+ let now=new Date('2026-10-12T02:00:00Z')
+ const host=new PersonalAgentHost({path,userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null,now:()=>now})
+ try{
+  await host.open()
+  const once=await host.schedules.create('once',{...input,rule:{kind:'once',timezone:'UTC',date:'2026-10-12',time:'03:00'}},authority)
+  const daily=await host.schedules.create('daily',input,authority);await host.schedules.pause('pause',daily.id,1)
+  assert.equal(host.snapshot().schedules.items.find(item=>item.id===once.id)!.spent,undefined)
+  now=new Date('2026-10-12T03:00:30Z');await host.scheduledTaskTick()
+  const items=host.snapshot().schedules.items
+  assert.deepEqual([items.find(item=>item.id===once.id)!.enabled,items.find(item=>item.id===once.id)!.spent],[false,true])
+  assert.equal(items.find(item=>item.id===daily.id)!.spent,undefined,'a rule the user paused is only paused')
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})

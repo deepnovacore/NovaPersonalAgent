@@ -251,7 +251,11 @@ export class SpaceHost {
     const seen=old.tag??this.#raw.get(key),next=old.tag===undefined?raw:tag;
     if(old.hash!==hash||(seen!==undefined&&seen!==next)){this.#enqueue(sender,{v:1,type:'receipt',op_id:intent.op_id,status:'rejected',error:'op_id_conflict'},'conflict-'+randomUUID());await this.#save();return}if(old.receipt&&old.receipt.status!=='pending'){
      // A stored conflict receipt omits its snapshot to keep the journal small; a replay carries the current one.
-     this.#enqueue(sender,old.receipt.status==='conflict'&&!old.intent.kind.startsWith('schedule.')?{...old.receipt,snapshot:this.snapshot(sender)}:old.receipt,'receipt-'+key);await this.#save();return}}else{
+     // A schedule conflict sent its snapshot through the chunked path, so its replay does the same.
+     const scheduleConflict=old.receipt.status==='conflict'&&old.intent.kind.startsWith('schedule.');
+     this.#enqueue(sender,old.receipt.status==='conflict'&&!scheduleConflict?{...old.receipt,snapshot:this.snapshot(sender)}:old.receipt,'receipt-'+key);if(scheduleConflict)this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+key+'-'+randomUUID());await this.#save();
+     // The new snapshot replaced the queued one; its sealed envelope goes too, or replays would fill the transport store.
+     if(scheduleConflict)await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id));return}}else{
     // An unknown op that may be a pruned one is answered without journaling it (see #prune): the answer depends only on the op and on
     // tombstones and the replay floor, which never move back. Its queue id is deterministic so repeated replays dedupe in the outbox.
     const refuse=async(error:string)=>{this.#enqueue(sender,{v:1,type:'receipt',op_id:intent.op_id,status:'rejected',error},'refused-'+key+'-'+error);await this.#save()};
@@ -328,9 +332,10 @@ export class SpaceHost {
      const p=z.object({action_id:z.string(),status:z.enum(['completed','denied','failed','unknown']),result:record.optional(),error:z.string().max(500).optional()}).parse(intent.input),action=this.#state.actions[p.action_id];if(action?.device!==sender)throw Error('action_not_found');if(action.result&&fingerprint(action.result)!==fingerprint(p))throw Error('action_result_conflict');action.result=p;await this.#record(sender,intent,hash,{status:'accepted'});
     }
    }catch(error){if(authorityCommitted)throw error;const code=error instanceof Error?error.message:'invalid_intent';// An owner snapshot with rules and reports can exceed one relay message, so a schedule conflict sends it through the chunked path instead of inside the receipt.
-    const conflict=code==='version_conflict',chunked=conflict&&intent.kind.startsWith('schedule.');
+    // A rule edited from a stale revision is a conflict too: the phone needs the current rules to retry.
+    const conflict=code==='version_conflict'||code==='stale_schedule',chunked=conflict&&intent.kind.startsWith('schedule.');
     await this.#record(sender,intent,hash,{status:conflict?'conflict':'rejected',error:code.slice(0,128),...(conflict&&!chunked?{snapshot:this.snapshot(sender)}:{})});
-    if(chunked){this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+key);await this.#save()}}
+    if(chunked){this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+key);await this.#save();await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id))}}
   });
   if(pollSetup)this.#startFeishuPoll(sender);
   if(voiceCall&&voiceAccept){void this.options.transport.stream(sender,{v:1,...voiceAccept},'voice-accept-'+key).catch(()=>{ /* the durable receipt carries the same accept */ });}

@@ -105,7 +105,11 @@ test('only the owner can change rules, and a replayed op never runs twice, acros
   // Refusals are readable codes, not validation dumps.
   await space.receive('owner',mutate('bad',{op:'create',input:{...input,acceptance:[]}}));assert.deepEqual([receipts('bad')[0]!.status,receipts('bad')[0]!.error],['rejected','invalid_params'])
   await space.receive('owner',mutate('smuggle',{op:'create',input:{...input,authority:{source:'builtin'}}}));assert.equal(receipts('smuggle')[0]!.error,'invalid_params')
-  await space.receive('owner',mutate('stale',{op:'pause',id,expected_revision:9}));assert.equal(receipts('stale')[0]!.error,'stale_schedule')
+  // A stale revision is a conflict: the current rules follow it, and again when the phone replays the request.
+  const before=()=>sent.filter(row=>row.type==='snapshot'||row.type==='snapshot.chunk').length;let snapshots=before()
+  const stale=mutate('stale',{op:'pause',id,expected_revision:9});await space.receive('owner',stale)
+  assert.deepEqual([receipts('stale')[0]!.status,receipts('stale')[0]!.error],['conflict','stale_schedule']);assert.equal('snapshot' in receipts('stale')[0]!,false);assert.ok(before()>snapshots,'the current rules follow the conflict')
+  snapshots=before();await space.receive('owner',stale);assert.equal(receipts('stale').at(-1)!.status,'conflict');assert.ok(before()>snapshots,'a replay sends them again')
   await space.receive('owner',mutate('missing',{op:'delete',id:'nope',expected_revision:1}));assert.equal(receipts('missing')[0]!.error,'schedule_not_found')
   assert.equal(rules().length,1)
   await space.receive('owner',mutate('update',{op:'update',id,expected_revision:1,input:{...input,title:'Renamed'}}));assert.deepEqual(receipts('update')[0]!.result,{id,revision:2});assert.equal(host.schedules.get(id).title,'Renamed')

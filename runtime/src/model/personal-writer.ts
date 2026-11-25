@@ -147,15 +147,14 @@ export class GatewayPersonalWriter {
     const perspective=timelinePerspective(pool,context);
     const diagnostics:TimelineDiagnostics={input_count:pool.length,selected_inputs:0,screened_topics:0,composition_batches:0,pending_batches:0,failed_batches:[],stages:[],host_received:0,published:0,host_dropped:{},cache_reused_topics:0,cache_reused_inputs:0,cache_screened_inputs:0,cache_stage_hits:0,cache_stage_misses:0,cache_skipped_topics:0,duplicates_folded:0,cards_folded:0,stale_state_repairs:0,stale_state_dropped:0,quotes_dropped:0,date_claims_dropped:0,reconcile_degraded:0,cards_retired:0};
     const stage=timelineStagePort(handle,diagnostics)
-    // Reuse a topic only while every member is still present with the version the screening saw.
-    // A withdrawn member is dropped from the topic; a changed version invalidates the whole topic.
+    // Reuse a topic only while every member is still present with the version the screening saw. Its title was written
+    // from all of them, so a member that left or changed sends the remaining ones back to screening.
     const poolById=new Map(pool.map(input=>[input.id,input])),reused:TimelineTopic[]=[],reusedIds=new Set<string>()
     for(const cached of handle?.getTopics()??[]){
       const inputs:TimelineInput[]=[];let invalid=false
       for(const member of cached.members){
         const input=poolById.get(member.id)
-        if(!input)continue
-        if(input.version!==member.version){invalid=true;break}
+        if(input?.version!==member.version){invalid=true;break}
         inputs.push(input)
       }
       if(invalid||!inputs.length)continue

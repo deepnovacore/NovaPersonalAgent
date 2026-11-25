@@ -120,14 +120,14 @@ export class ScheduleService{
     if(spent){item.enabled=false;item.spent=true}
     if(!due.latest){
      // A one-off rule that expired while the device was away has no later run to speak for it.
-     if(spent&&due.missed_count){const run=this.#run(item,null,'scheduled',scheduleHash([item.id,'missed',item.rule]));run.stage='terminal';run.terminal_summary={outcome:'missed',text:'The device was not running within the catchup window',evidence_refs:[],published:false};if(!next.runs.some(prior=>prior.run_id===run.run_id))next.runs.push(run)}
+     if(spent&&due.missed_count){const run=this.#run(item,null,'scheduled',scheduleHash([item.id,'missed',item.rule]));run.stage='terminal';run.terminal_summary={outcome:'missed',text:'到点时设备没有运行，这次已错过。',evidence_refs:[],published:false};if(!next.runs.some(prior=>prior.run_id===run.run_id))next.runs.push(run)}
      continue
     }
     const runId=scheduleHash([item.id,due.latest.slot_key])
     if(next.runs.some(run=>run.run_id===runId))continue
     const run=this.#run(item,due.latest,'scheduled',runId)
     if(next.runs.some(run=>run.schedule_id===item.id&&run.stage!=='terminal')){
-     run.stage='terminal';run.terminal_summary={outcome:'skipped',text:'Previous run remains unresolved',evidence_refs:[],published:false}
+     run.stage='terminal';run.terminal_summary={outcome:'skipped',text:'上一次运行还没有结束，这次已跳过。',evidence_refs:[],published:false}
     }else claimed.push(run)
     next.runs.push(run)
    }
