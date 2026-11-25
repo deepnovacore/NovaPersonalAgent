@@ -6,7 +6,7 @@ const WEEKDAYS=['周一','周二','周三','周四','周五','周六','周日']
 
 /** The diary is one row: a switch saved immediately through the existing personal command. */
 export function renderDiary({settings={},connected,card,el,command,onError}) {
- const a=card(t('每日日记'),t('根据昨天经授权的记忆写日记，只供你浏览，不作为模型记忆。'))
+ const a=card(t('每日日记'),t('Nova 根据最近几天经授权的聊天和记忆写日记，只供你浏览，不作为模型记忆。'))
  const row=el('div',undefined,'brief-slot'),label=el('label',undefined,'brief-toggle'),box=el('input')
  box.type='checkbox';box.setAttribute('role','switch');box.checked=settings.diary_enabled!==false;box.disabled=!connected;box.setAttribute('aria-label',t('写每日日记'))
  box.addEventListener('change',()=>{void command('discovery.configure',{diary_enabled:box.checked}).catch(onError)})

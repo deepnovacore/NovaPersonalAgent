@@ -5,7 +5,7 @@ import {chatFailure,type ChatFailure} from './chat-failure.js';
 import type {JsonValue} from '../core/events.js';
 import {spaceMobileArguments} from '../space-host/mobile-tools.js';
 import {COMPUTER_VISION_REQUIRED_MESSAGE} from './computer-use/contract.js'
-import type {DiaryEntry} from '../memory-substrate/diary.js'
+import type {DiaryEntry,DiaryStatus} from '../memory-substrate/diary.js'
 import {computerUseCommandSchema,type ComputerUseState,type ComputerUseCommandResult,type ComputerPreflightItem} from './computer-use/contract.js'
 import {loadComputerDeviceConfig} from '../executors/computer-config.js'
 import {supportsVision} from '../model/vision-capability.js'
@@ -1297,9 +1297,11 @@ export class PersonalAgentHost {
     #includeExpired=false;
     #soul: {role:string;version:number;updated_at:string|null;reply_style:string|null}|null=null;
     #diaryBefore:string|undefined;
+    #latestDiaries:readonly DiaryEntry[]=[];
     #memory: {
         diaries?:DiaryEntry[];
         diary_before?:string;
+        diary_status?:DiaryStatus;
         include_expired?: boolean;
         entries: MemoryEntry[];
         cursor: string | null;
@@ -1923,14 +1925,30 @@ export class PersonalAgentHost {
     }
     /** A digest landed or left: the profile input and todo candidates move; the digest set itself is already current. */
     #digestsChanged():void{if(this.#opened){const files=this.#sources?.contextEntries?.()??[];this.#updateProfileWarmup(files);this.#updateContext(files);this.#notify()}}
+    #diarySettings(){const {assistant_name,user_name}=this.identity();return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistant_name,userName:user_name}}
+    #diaryRefresh=0;
+    /** After a withdrawal: only the diaries, so it cannot fail with anything else. What cannot be read is not shown. */
+    async #refreshDiaries():Promise<void>{
+        const refresh=++this.#diaryRefresh,memory=this.options.memory();let latest:readonly DiaryEntry[]=[],page:readonly DiaryEntry[]=[];
+        try{latest=await memory?.diaries?.()??[];page=this.#diaryBefore?await memory?.diaries?.(this.#diaryBefore)??[]:latest}
+        catch{latest=[];page=[]}
+        if(refresh!==this.#diaryRefresh)return;
+        this.#latestDiaries=latest;if(this.#memory.diaries)this.#memory.diaries=[...page];
+        this.#notify();
+    }
+    /** The latest entries, independent of the page the desktop is looking at. */
+    diaries():readonly DiaryEntry[]{return this.#latestDiaries}
     async refreshMemory(cursor?: string, limit = 100, includeExpired=this.#includeExpired): Promise<void> {
         await this.life.refresh();
         await this.refreshTimeline();
         await this.sourceProcessingAgent.reload();
         this.#invalidateOverview();
         const refresh = this.#memoryRefresh, memory = this.options.memory();
-        memory?.configureDiary?.({enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone});
-        const diaries=await memory?.diaries?.(this.#diaryBefore)??[];
+        memory?.configureDiary?.(this.#diarySettings());
+        const diaryRefresh=this.#diaryRefresh;
+        const latestDiaries=await memory?.diaries?.()??[];
+        const diaries=this.#diaryBefore?await memory?.diaries?.(this.#diaryBefore)??[]:latestDiaries;
+        const diaryStatus=memory?.diaryStatus?.()??null;
         const page = memory?.list ? await memory.list({ ...(cursor ? { cursor } : {}), limit,...(includeExpired?{include_expired:true}:{}) }) : {entries: [], cursor: null};
         const pending_purges=await memory?.pendingPurges?.()??[];
         const soul=await memory?.soulState?.().catch(()=>null)??null;
@@ -1972,7 +1990,10 @@ export class PersonalAgentHost {
         this.#overviewAbort.abort();
         this.#overviewKey = key;
         this.#includeExpired=includeExpired;
-        this.#memory = {...page,diaries,...(this.#diaryBefore?{diary_before:this.#diaryBefore}:{}), pending_purges, include_expired:includeExpired, overview: this.#overviewCache?.key === key ? this.#overviewCache.value : null};
+        // Diaries read before a withdrawal never replace those read after it.
+        const currentDiaries=diaryRefresh===this.#diaryRefresh,shownDiaries=currentDiaries?diaries:this.#memory.diaries??[];
+        if(currentDiaries)this.#latestDiaries=latestDiaries;
+        this.#memory = {...page,diaries:shownDiaries,...(diaryStatus?{diary_status:diaryStatus}:{}),...(this.#diaryBefore?{diary_before:this.#diaryBefore}:{}), pending_purges, include_expired:includeExpired, overview: this.#overviewCache?.key === key ? this.#overviewCache.value : null};
         this.#soul=soul;
         this.#seedNews();
         this.#notify();
@@ -2474,7 +2495,7 @@ export class PersonalAgentHost {
         else if(scheduleCommand){data=await executeScheduleCommand(this,command.method,p,receiptId,{user_scope:this.options.userScope,source:'ui',origin_ref:'ui:'+client+':'+command.request_id,source_refs:[]})}
         else if(command.method==='identity.configure'){
             const q=z.object({assistant_name:identityNameSchema.min(1),user_name:userNameSchema}).strict().parse(p);
-            await this.#configureIdentity(command.request_id,payload,q);this.#notify();data=this.identity();
+            await this.#configureIdentity(command.request_id,payload,q);m?.configureDiary?.(this.#diarySettings());this.#notify();data=this.identity();
         }
         else if(command.method==='soul.set'){
             const q=z.object({role:z.string().max(1000),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
@@ -2606,7 +2627,7 @@ export class PersonalAgentHost {
         else if (command.method.startsWith('connector.')) {
             if (!this.#connectors) throw Error('unsupported');
             data = await this.#connectors.command(command.method, p);
-            if(['connector.consent','connector.configure','connector.pause','connector.disconnect','connector.delete'].includes(command.method))await this.#refreshExternalProfile();
+            if(['connector.consent','connector.configure','connector.pause','connector.disconnect','connector.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
             this.connectionChanged();
         }
         else if (command.method.startsWith('feishu.')) {
@@ -2614,7 +2635,7 @@ export class PersonalAgentHost {
             data = await this.#feishu.command(command.method, p);
             // Ingestion/deletion callbacks refresh evidence. Connection controls must
             // remain usable when the unrelated discovery model is unavailable.
-            if(['feishu.consent','feishu.configure','feishu.disconnect','feishu.delete'].includes(command.method))await this.#refreshExternalProfile();
+            if(['feishu.consent','feishu.configure','feishu.disconnect','feishu.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
             this.connectionChanged();
         }
         else if (command.method === 'memory.evidence') {
@@ -2675,6 +2696,9 @@ export class PersonalAgentHost {
             });
             await this.notifications.invalidateByEvidence(removedEvidence,false);
             this.#memory.entries=this.#memory.entries.filter(entry=>!removedEntries.has(entry.id));
+            // Both diary projections: Space snapshots read the latest one before any refresh.
+            this.#latestDiaries=this.#latestDiaries.filter(entry=>!removedEntries.has(entry.id));
+            if(this.#memory.diaries)this.#memory.diaries=this.#memory.diaries.filter(entry=>!removedEntries.has(entry.id));
             this.#memory.pending_purges=purged.status==='incomplete'?[{entry_id:q.id,expected_revision:Number(q.expected_version),operation_id:purged.operation_id}]:[];
             this.#notify();
             try{await this.revalidate();await this.refreshMemory()}catch(error){if(purged.status==='complete')throw error}
@@ -2705,7 +2729,7 @@ export class PersonalAgentHost {
                 if(Object.keys(q).some(key=>key.startsWith('briefing_')||key==='quiet_start'||key==='quiet_end')&&briefQuietConflicts(next.settings).length>0)throw Error('brief_in_quiet_hours'); if (q.enabled !== undefined)
                 next.settings.discovery_enabled = q.enabled; if (q.interval_minutes !== undefined)
                 next.settings.discovery_interval_minutes = q.interval_minutes; await this.#commit(next); });
-            this.options.memory()?.configureDiary?.({enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone});
+            this.options.memory()?.configureDiary?.(this.#diarySettings());
             this.#abort.abort();this.#abort=new AbortController();
             this.#schedule();
         }

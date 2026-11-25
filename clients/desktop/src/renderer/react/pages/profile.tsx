@@ -1,7 +1,7 @@
 import React from 'react'
 import {Sparkles} from 'lucide-react'
 import {Action,Sources,usePage,t} from './shared'
-import {MemorySection} from './memory'
+import {DiarySection,MemorySection} from './memory'
 import {Warmup} from './preferences'
 import {currentLanguage} from '../../locale.mjs'
 import {isNewEntry,noticedLabels,profileInterests,profileKeywords,readLastViewed,visitedAt,writeLastViewed,type ProfileInterest,type ProfileKeyword,type ProfileRef} from './profile-tags'
@@ -43,5 +43,5 @@ export function ProfilePage(){
     <div className="preference-actions"><Action action={()=>delegate(t('我想聊聊自己，和你一起补充对我的了解。'))}>{t('聊聊我')}</Action>{warmup&&<Action actionKey="profile:refresh" disabled={warmup.status==='working'} action={()=>command('profile.refresh',{})}>{t(warmup.status==='working'?'正在整理…':'更新一下')}</Action>}</div>
   </section>
   {products?.projects?.length>0&&<section className="profile-projects"><h3>{t('项目与参与')}</h3>{products.projects.map((project:any)=>{const correction=products.corrections?.[project.id]??'automatic';return <article className="profile-project" key={project.id}><h4>{project.name}</h4><p className="profile-project-state">{t('目前判断：{0}',t(projectState(project)))}</p><p>{project.summary}</p><div className="card-actions">{[['participating','正在参与'],['historical','历史项目'],['reference','参考资料'],['automatic','自动判断']].map(([value,label])=><Action key={value} className="quiet" aria-pressed={correction===value} actionKey={`project:${project.id}`} action={()=>command('projects.correct',{id:project.id,value})}>{t(label)}</Action>)}</div></article>})}</section>}
- </div><MemorySection/></>
+ <DiarySection/></div><MemorySection/></>
 }

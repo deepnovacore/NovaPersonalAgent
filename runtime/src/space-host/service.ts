@@ -11,7 +11,7 @@ import {loadWindowsSpaceSecretKey} from './windows-secret-key.js';
 import {BoundedJsonStore} from '../storage/bounded-json.js';
 import type {PersonalAgentHost} from '../personal-agent/host.js';
 import {canonicalJson} from '../text/canonical-json.js';
-import {displaySnapshot,displayText,pendingApprovals,visibleChatRequests} from './projection.js';
+import {displayDiaries,displaySnapshot,displayText,pendingApprovals,visibleChatRequests} from './projection.js';
 import {type HostSecretStore,connectorFeishuSchema,credentialsView,feishuMethod,feishuView,secretClearSchema,secretPutSchema,settingsPatchSchema,settingsView} from './host-admin.js';
 import type {HostModelRoutesStore} from './model-settings.js';
 import {APPROVAL_TTL_SECONDS} from '../core/approval-port.js';
@@ -102,9 +102,8 @@ export class SpaceHost {
   * - A first delivery that arrives after newer ops of the same device were pruned is refused as `op_expired`, for example an op held
   *   back by its client while more than `retainedReceipts` newer ops settled. It fails visibly and never runs twice.
   * - A chat turn that leaves the snapshot window can be pruned; if the window later shows it again, it appears without its turn id.
-  * Pre-existing limits, not addressed here: `remaps` and completed mobile `actions` still grow without bound; a version_conflict
-  * receipt carries a full snapshot in one message and can exceed the relay message limit; the Flutter controller does not enqueue a
-  * new snapshot.request after a terminal rejection of its pending one.
+  * Pre-existing limits, not addressed here: `remaps` and completed mobile `actions` still grow without bound; the Flutter controller
+  * does not enqueue a new snapshot.request after a terminal rejection of its pending one.
   */
  #prune(){
   const now=this.#now(),ops=this.#state.ops,tombstones=this.#replay.pruned_receipts,limit=this.options.retainedReceipts??RETAINED_RECEIPTS;
@@ -231,7 +230,7 @@ export class SpaceHost {
   const next=Math.min(...rows.flatMap(row=>row.expires_at===null?[]:[row.expires_at]));if(this.#approvalTimer){clearTimeout(this.#approvalTimer);this.#approvalTimer=undefined}
   if(this.#opened&&Number.isFinite(next)){this.#approvalTimer=setTimeout(()=>{this.#approvalTimer=undefined;this.#scheduleSnapshot()},Math.max(0,next-now)+50);this.#approvalTimer.unref()}
   return rows}
- snapshot(to?:string){const owner=to!==undefined&&this.#hostAdmin(to),turns=new Map(Object.entries(this.#state.ops).filter(([,op])=>op.intent.kind==='chat.send').map(([key,op])=>['space:'+key,op.intent.op_id]));return {...displaySnapshot(this.options.host,turns,owner?this.#approvals():[]),revision:++this.#state.projection_revision,owner,...(this.options.voice&&to!==undefined?{host_capabilities:this.options.voice.available(to)?['voice.v1']:[]}:{}),...(owner?{host_settings:{devices:this.options.transport.clients(),...settingsView(this.options.host),...(this.options.models?{models:this.options.models.view()}:{})},host_credentials:credentialsView(this.options.secrets,this.options.environment??process.env),host_feishu:this.#feishuProjection()}:{})}}
+ snapshot(to?:string){const owner=to!==undefined&&this.#hostAdmin(to),turns=new Map(Object.entries(this.#state.ops).filter(([,op])=>op.intent.kind==='chat.send').map(([key,op])=>['space:'+key,op.intent.op_id]));return {...displaySnapshot(this.options.host,turns,owner?this.#approvals():[]),revision:++this.#state.projection_revision,owner,...(this.options.voice&&to!==undefined?{host_capabilities:this.options.voice.available(to)?['voice.v1']:[]}:{}),...(owner?{diaries:displayDiaries(this.options.host),host_settings:{devices:this.options.transport.clients(),...settingsView(this.options.host),...(this.options.models?{models:this.options.models.view()}:{})},host_credentials:credentialsView(this.options.secrets,this.options.environment??process.env),host_feishu:this.#feishuProjection()}:{})}}
  #setupUrl:string|undefined;
  #feishuProjection(){const raw=this.options.host.snapshot().feishu,view=feishuView(raw);return this.#setupUrl&&view.app_setup?.state==='waiting'?{...view,app_setup:{...view.app_setup,verification_url:this.#setupUrl}}:view}
  async publishSnapshot(to?:string){await this.#publishSnapshot(to)}
@@ -249,8 +248,8 @@ export class SpaceHost {
     // A record written before tags existed keeps the legacy in-memory comparison; its raw fingerprint must never be compared against an HMAC tag.
     const seen=old.tag??this.#raw.get(key),next=old.tag===undefined?raw:tag;
     if(old.hash!==hash||(seen!==undefined&&seen!==next)){this.#enqueue(sender,{v:1,type:'receipt',op_id:intent.op_id,status:'rejected',error:'op_id_conflict'},'conflict-'+randomUUID());await this.#save();return}if(old.receipt&&old.receipt.status!=='pending'){
-     // A stored conflict receipt omits its snapshot to keep the journal small; a replay carries the current one.
-     this.#enqueue(sender,old.receipt.status==='conflict'?{...old.receipt,snapshot:this.snapshot(sender)}:old.receipt,'receipt-'+key);await this.#save();return}}else{
+     if(old.receipt.status==='conflict')this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+randomUUID());
+     this.#enqueue(sender,old.receipt,'receipt-'+key);await this.#save();if(old.receipt.status==='conflict')await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id));return}}else{
     // An unknown op that may be a pruned one is answered without journaling it (see #prune): the answer depends only on the op and on
     // tombstones and the replay floor, which never move back. Its queue id is deterministic so repeated replays dedupe in the outbox.
     const refuse=async(error:string)=>{this.#enqueue(sender,{v:1,type:'receipt',op_id:intent.op_id,status:'rejected',error},'refused-'+key+'-'+error);await this.#save()};
@@ -313,7 +312,7 @@ export class SpaceHost {
     else if(intent.kind==='mobile.result'){
      const p=z.object({action_id:z.string(),status:z.enum(['completed','denied','failed','unknown']),result:record.optional(),error:z.string().max(500).optional()}).parse(intent.input),action=this.#state.actions[p.action_id];if(action?.device!==sender)throw Error('action_not_found');if(action.result&&fingerprint(action.result)!==fingerprint(p))throw Error('action_result_conflict');action.result=p;await this.#record(sender,intent,hash,{status:'accepted'});
     }
-   }catch(error){if(authorityCommitted)throw error;const code=error instanceof Error?error.message:'invalid_intent';await this.#record(sender,intent,hash,{status:code==='version_conflict'?'conflict':'rejected',error:code.slice(0,128),...(code==='version_conflict'?{snapshot:this.snapshot(sender)}:{})})}
+   }catch(error){if(authorityCommitted)throw error;const code=error instanceof Error?error.message:'invalid_intent';await this.#record(sender,intent,hash,{status:code==='version_conflict'?'conflict':'rejected',error:code.slice(0,128)})}
   });
   if(pollSetup)this.#startFeishuPoll(sender);
   if(voiceCall&&voiceAccept){void this.options.transport.stream(sender,{v:1,...voiceAccept},'voice-accept-'+key).catch(()=>{ /* the durable receipt carries the same accept */ });}
@@ -352,10 +351,12 @@ export class SpaceHost {
    if(url){this.#setupUrl=url;if(this.#hostAdmin(owner)&&this.#opened&&!signal.aborted)await this.publishSnapshot(owner);return}
   }
  }
- async #record(sender:string,intent:SpaceIntent,hash:string,value:BusinessMessage,id?:string){const receipt={v:1,type:'receipt',op_id:intent.op_id,...value};const key=this.#key(sender,intent.op_id),tag=SECRET_KINDS.has(intent.kind)?this.#secretTag(key,fingerprint(intent)):undefined,projection=value.status==='accepted'&&['life.mutate','card.dismiss','source.input','snapshot.request','settings.patch','secret.put','secret.clear','connector.feishu','approval.resolve'].includes(intent.kind)?this.snapshot(sender):undefined;this.#enqueue(sender,receipt,id??'receipt-'+key);if(projection)this.#queueSnapshot(sender,projection,'snapshot-'+key);
+ async #record(sender:string,intent:SpaceIntent,hash:string,value:BusinessMessage,id?:string){const receipt={v:1,type:'receipt',op_id:intent.op_id,...value};const key=this.#key(sender,intent.op_id),tag=SECRET_KINDS.has(intent.kind)?this.#secretTag(key,fingerprint(intent)):undefined,projection=value.status==='accepted'&&['life.mutate','card.dismiss','source.input','snapshot.request','settings.patch','secret.put','secret.clear','connector.feishu','approval.resolve'].includes(intent.kind)?this.snapshot(sender):undefined;
+  // A conflict is resolved against the current state, so that goes first, and in chunks: it can exceed one relay message.
+  const current=value.status==='conflict';if(current)this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+randomUUID());
+  this.#enqueue(sender,receipt,id??'receipt-'+key);if(projection)this.#queueSnapshot(sender,projection,'snapshot-'+key);
   // Every path that records a secret op stores its salted tag, including the early pending and dependency records, so a retry stays idempotent across a restart.
-  const {snapshot:_snapshot,...stored}=receipt as BusinessMessage;
-  this.#state.ops[key]={...this.#state.ops[key]!,hash,...(tag?{tag}:{}),intent:this.#journalIntent(intent),sender,receipt:stored,recorded_at:this.#state.ops[key]?.recorded_at??this.#now()};await this.#save();if(projection)await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id))}
+  this.#state.ops[key]={...this.#state.ops[key]!,hash,...(tag?{tag}:{}),intent:this.#journalIntent(intent),sender,receipt,recorded_at:this.#state.ops[key]?.recorded_at??this.#now()};await this.#save();if(projection||current)await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id))}
  async #runChat(key:string){const op=this.#state.ops[key]!;const conversation=displayText(op.intent.input.conversation_id,'chat:main');let sequence=0;
   const unsubscribe=this.options.host.subscribeSpaceFrames(frame=>{if(frame.conversation_id!==conversation||typeof frame.text!=='string'||frame.role!=='assistant')return;void this.options.transport.stream(op.sender,{v:1,type:'chat.delta',op_id:op.intent.op_id,conversation_id:conversation,text:typeof frame.full_text==='string'?frame.full_text:frame.text,sequence:++sequence},'delta-'+randomUUID()).catch(()=>{/* previews are intentionally disposable */})});
   try{this.#requireChat(conversation);await this.options.host.submitConversationText(conversation,String(op.intent.input.text),'space:'+key);await this.options.host.waitConversation(conversation);await this.#serial(()=>this.#finishChat(key,this.options.host.spaceChatResult('space:'+key,conversation)??{text:'',status:'failed',message_id:'turn-'+key}))}

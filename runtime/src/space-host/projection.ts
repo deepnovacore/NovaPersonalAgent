@@ -46,6 +46,9 @@ export function pendingApprovals(host:PersonalAgentHost,deadline:(id:string,raw:
  const rows=(host.snapshot().pending_approvals??[]) as {approval_id:string;conversation_id:string|null;summary:string;kind?:string|null;allowed_decisions?:readonly string[];expires_at?:number|null}[];
  return rows.flatMap(row=>{if(!row.conversation_id)return [];const expires=deadline(row.approval_id,typeof row.expires_at==='number'&&Number.isFinite(row.expires_at)?row.expires_at:null);if(expires!==null&&expires<=now)return [];return [{id:row.approval_id,conversation_id:row.conversation_id,summary:displayText(row.summary).slice(0,500),kind:row.kind??null,allowed_decisions:[...(row.allowed_decisions??['accept','decline'])],expires_at:expires}]}).slice(0,32);
 }
+const DIARY_LIMIT=14,DIARY_TEXT_MAX=4000
+/** Private prose: the service adds it to the owner's own devices only. */
+export function displayDiaries(host:PersonalAgentHost):NonNullable<DisplaySnapshot['diaries']>{return host.diaries().slice(0,DIARY_LIMIT).map(({id,version,day,text})=>({id,version,day,text:text.slice(0,DIARY_TEXT_MAX)}))}
 export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,string>(),approvals?:DisplayApproval[]):DisplaySnapshot {
  const llm=host.options.memory()?.sourceProcessingLlm?.();const state=host.snapshot(),life=host.life.snapshot(),timeline=state.timeline as unknown as {cards?:Record<string,unknown>[];updated_at?:string|null;opening?:unknown;checkpoint?:{last_success_at?:string|null}};
  const preparation=state.profile_preparation,rawStatus:string=preparation.status,status:DisplaySnapshot['source_processing']['status']=rawStatus==='working'||rawStatus==='ready'||rawStatus==='failed'?rawStatus:'idle';
