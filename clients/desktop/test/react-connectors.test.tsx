@@ -77,23 +77,23 @@ const cardById = (container: HTMLElement, id: string) => cardButtons(container).
 const statusOf = (container: HTMLElement, id: string) => cardById(container, id).querySelector('.connector-status')?.textContent
 const detailTitle = (container: HTMLElement) => container.querySelector('#connector-detail-title')?.textContent ?? ''
 
-test('连接器入口按顺序渲染飞书、文件夹、邮件、日历四张图标卡片', async () => {
+test('连接器入口按顺序渲染飞书、文件夹、邮件、日历、GitHub 五张图标卡片', async () => {
   const b = bridge()
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
-  assert.deepEqual(cardButtons(v.container).map((card) => card.dataset.connector), ['feishu', 'files', 'mail', 'calendar'])
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
+  assert.deepEqual(cardButtons(v.container).map((card) => card.dataset.connector), ['feishu', 'files', 'mail', 'calendar', 'github'])
   for (const card of cardButtons(v.container)) {
     assert.ok(card.querySelector('svg.lucide'), `${card.dataset.connector} 卡片需要 lucide 图标`)
     assert.ok(card.querySelector('.connector-card-title')?.textContent)
     assert.ok(card.querySelector('.connector-card-description')?.textContent)
   }
-  assert.deepEqual(cardButtons(v.container).map((card) => card.querySelector('.connector-card-title')?.textContent), ['飞书', '文件夹', '邮件', '日历'])
+  assert.deepEqual(cardButtons(v.container).map((card) => card.querySelector('.connector-card-title')?.textContent), ['飞书', '文件夹', '邮件', '日历', 'GitHub'])
 })
 
 test('状态徽标来自 personal state 与飞书状态数据', async () => {
   const b = bridge()
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   for (const id of ['feishu', 'files', 'mail', 'calendar'])
     assert.equal(statusOf(v.container, id), '已连接', `${id} 应显示已连接`)
   assert.equal(cardById(v.container, 'feishu').dataset.tone, 'ok')
@@ -114,7 +114,7 @@ test('未连接、需要授权、异常与暂停状态映射为对应的中文�
     feishu: feishuState({ state: 'paused' }),
   })
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   assert.equal(statusOf(v.container, 'feishu'), '已暂停')
   assert.equal(statusOf(v.container, 'files'), '已暂停')
   assert.equal(statusOf(v.container, 'mail'), '需要授权')
@@ -126,7 +126,7 @@ test('未连接、需要授权、异常与暂停状态映射为对应的中文�
 test('未配置飞书时显示待配置，连接器服务缺失时显示不可用', async () => {
   const b = bridge({ personal: personalState({ connectors: null }), feishu: feishuState({ configured: false, scope_configured: false, state: 'unauthorized' }) })
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   assert.equal(statusOf(v.container, 'feishu'), '待配置')
   assert.equal(statusOf(v.container, 'mail'), '不可用')
   assert.equal(statusOf(v.container, 'calendar'), '不可用')
@@ -135,7 +135,7 @@ test('未配置飞书时显示待配置，连接器服务缺失时显示不可�
 test('点击飞书卡片进入详情并显示返回按钮与飞书面板，返回后回到卡片网格', async () => {
   const b = bridge()
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   fireEvent.click(cardById(v.container, 'feishu'))
   await waitFor(() => assert.ok(v.getByRole('button', { name: '返回连接器' })))
   assert.equal(detailTitle(v.container), '飞书')
@@ -144,14 +144,14 @@ test('点击飞书卡片进入详情并显示返回按钮与飞书面板，返�
   assert.ok([...v.container.querySelectorAll('.im-card h3')].some((heading) => heading.textContent === '飞书'))
   assert.ok(b.calls.some((call) => call[0] === 'feishu' && call[1] === 'feishu.status'), '详情页应读取飞书状态')
   fireEvent.click(v.getByRole('button', { name: '返回连接器' }))
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   assert.equal(v.container.querySelector('.connector-detail'), null)
 })
 
 test('文件夹、邮件、日历卡片分别挂载对应详情面板', async () => {
   const b = bridge()
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
 
   fireEvent.click(cardById(v.container, 'files'))
   await waitFor(() => assert.equal(detailTitle(v.container), '文件夹'))
@@ -159,7 +159,7 @@ test('文件夹、邮件、日历卡片分别挂载对应详情面板', async ()
   assert.ok(v.getByText('本机目录'))
   assert.ok(v.getByText('添加授权来源'))
   fireEvent.click(v.getByRole('button', { name: '返回连接器' }))
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
 
   fireEvent.click(cardById(v.container, 'mail'))
   await waitFor(() => assert.equal(detailTitle(v.container), '邮件'))
@@ -167,7 +167,7 @@ test('文件夹、邮件、日历卡片分别挂载对应详情面板', async ()
   assert.ok(v.getByRole('button', { name: '连接 Gmail' }))
   assert.ok(v.container.textContent?.includes('Gmail · me@example.test'))
   fireEvent.click(v.getByRole('button', { name: '返回连接器' }))
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
 
   fireEvent.click(cardById(v.container, 'calendar'))
   await waitFor(() => assert.equal(detailTitle(v.container), '日历'))
@@ -179,7 +179,7 @@ test('文件夹、邮件、日历卡片分别挂载对应详情面板', async ()
 test('邮件详情的 Gmail 授权仍走 connector.link 并打开授权页面', async () => {
   const b = bridge()
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   fireEvent.click(cardById(v.container, 'mail'))
   await waitFor(() => assert.ok(v.getByRole('button', { name: '连接 Gmail' })))
   fireEvent.click(v.getByRole('button', { name: '连接 Gmail' }))
@@ -190,7 +190,7 @@ test('邮件详情的 Gmail 授权仍走 connector.link 并打开授权页面', 
 test('刷新状态会重新读取个人状态与飞书状态', async () => {
   const b = bridge()
   const v = render(<ConnectorsPage api={b.api}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   const before = b.calls.filter((call) => call[1] === 'state' || call[1] === 'feishu.status').length
   fireEvent.click(v.getByRole('button', { name: '刷新状态' }))
   await waitFor(() => assert.ok(b.calls.filter((call) => call[1] === 'state' || call[1] === 'feishu.status').length > before))
@@ -202,7 +202,7 @@ test('状态数据缺失时仍渲染四张卡片、合法状态徽标且可安�
     feishuCommand: async () => ({}),
   }
   const v = render(<ConnectorsPage api={api as any}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   const labels = ['已连接', '待配置', '需要授权', '同步中', '已暂停', '需处理', '不可用', '未连接', '待检查', '读取失败']
   for (const card of cardButtons(v.container)) {
     const label = card.querySelector('.connector-status')?.textContent
@@ -215,7 +215,7 @@ test('状态数据缺失时仍渲染四张卡片、合法状态徽标且可安�
 
 test('桥接方法缺失时显示待检查而不是不可用', async () => {
   const v = render(<ConnectorsPage api={{} as any}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   await waitFor(() => assert.equal(statusOf(v.container, 'mail'), '待检查'))
   assert.equal(statusOf(v.container, 'calendar'), '待检查')
 })
@@ -226,13 +226,13 @@ test('接口缺失或读取失败时给出错误提示而不是崩溃', async ()
     feishuCommand: async () => { throw Error('offline') },
   }
   const v = render(<ConnectorsPage api={failing as any}/>)
-  await waitFor(() => assert.equal(cardButtons(v.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(v.container).length, 5))
   await waitFor(() => assert.ok(v.getByRole('alert')))
   assert.match(v.getByRole('alert').textContent ?? '', /连接状态读取失败/)
   assert.match(v.getByRole('alert').textContent ?? '', /飞书状态读取失败/)
   cleanup()
   const missing = render(<ConnectorsPage/>)
-  await waitFor(() => assert.equal(cardButtons(missing.container).length, 4))
+  await waitFor(() => assert.equal(cardButtons(missing.container).length, 5))
 })
 
 const description = (container: HTMLElement, id: string) => cardById(container, id).querySelector('.connector-card-description')?.textContent ?? ''
@@ -424,4 +424,30 @@ test('retrying a pairing-code failure actually retries its request; unknown back
  }finally{v.unmount()}
  const bad=render(<SpaceHostPanel api={{personalCommand:async()=>{throw Error('connections request rejected')}}}/>)
  try{await waitFor(()=>assert.ok(bad.getByText(/操作未完成/u)));assert.equal(bad.container.textContent?.includes('无法连接中继'),false)}finally{bad.unmount()}
+})
+
+test('GitHub 卡片区分缺少凭据、可连接与出错，并可配置仓库范围', async () => {
+  const row = { id: 'github-fixture', toolkit: 'github', identity: 'octo-fixture', state: 'connected', scope: { kind: 'github', repos: ['o/r'], pastDays: 14, captureAfter: '2026-11-18T00:00:00Z' }, processing_allowed: true, scan_limited: true }
+  const withGitHub = (extra: any, connections: any[] = []) => personalState({ connectors: { available: false, memory_available: true, connections, ...extra } })
+  for (const [personal, label] of [[withGitHub({ github_available: false }), '待配置'], [withGitHub({ github_available: true }), '未连接'], [withGitHub({ github_available: true }, [row]), '已连接'], [withGitHub({ github_available: true }, [{ ...row, state: 'paused', error: 'identity_mismatch' }]), '需处理']] as const) {
+    const v = render(<ConnectorsPage api={bridge({ personal }).api}/>)
+    await waitFor(() => assert.equal(statusOf(v.container, 'github'), label))
+    v.unmount()
+  }
+  const b = bridge({ personal: withGitHub({ github_available: true }, [row]) }), staged: any[] = []
+  const command = b.api.personalCommand
+  b.api.personalCommand = async (method: string, params: any) => method === 'connector.scopes' ? { items: [{ id: 'o/r', name: 'o/r' }, { id: 'o/s', name: 'o/s' }], next: null } : command(method, params)
+  const v = render(<ConnectorsPage api={b.api} view={{ githubAuth: 'gh' }} stage={(patch: any) => staged.push(patch)}/>)
+  await waitFor(() => assert.equal(statusOf(v.container, 'github'), '已连接'))
+  fireEvent.click(cardById(v.container, 'github'))
+  await waitFor(() => assert.match(v.container.textContent ?? '', /octo-fixture/))
+  assert.match(v.container.textContent ?? '', /通常带写权限/)
+  assert.match(v.container.textContent ?? '', /本轮只确认了一部分/)
+  fireEvent.change(v.getByLabelText('登录方式'), { target: { value: 'token' } })
+  assert.deepEqual(staged, [{ githubAuth: 'token' }])
+  fireEvent.click(v.getByText('调整同步范围'))
+  fireEvent.click(await v.findByLabelText('o/s'))
+  fireEvent.click(v.getByText('保存范围并开始同步'))
+  await waitFor(() => assert.ok(b.calls.some(([, method]) => method === 'connector.configure')))
+  assert.deepEqual(b.calls.find(([, method]) => method === 'connector.configure')[2], { id: 'github-fixture', scope: { kind: 'github', repos: ['o/r', 'o/s'], pastDays: 14 }, processingConsent: true })
 })

@@ -150,7 +150,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             return <section className="setting-section connectors-home" id="connectors-home" key={key}>
                 <h2>{t('连接器')}</h2>
                 <p className="hint">{t('把 Nova 连接到你常用的工具。选择一个连接器查看状态与配置。')}</p>
-                <ConnectorsPage api={api}/>
+                <ConnectorsPage api={api} view={view} stage={stage}/>
             </section>;
         }
         // 设备 has its own left-rail category and renders from a standalone section.

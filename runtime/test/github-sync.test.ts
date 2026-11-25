@@ -1,0 +1,96 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
+import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
+import {ComposioConnector} from '../src/connectors/composio/index.js'
+import type {ModelGateway} from '../src/model/model-gateway.js'
+import type {GitHubIssue,GitHubReader} from '../src/connectors/github/client.js'
+import {githubQueries} from '../src/connectors/github/provider.js'
+import {PERSONAL_SETTINGS_METHODS} from '../src/desktop/desktop-control.js'
+import {personalCommandSchema} from '../src/personal-agent/contracts.js'
+const iso=(offset=0)=>new Date(Date.now()+offset).toISOString()
+const pull=(extra:Partial<GitHubIssue>={}):GitHubIssue=>({node_id:'PR1',number:1,title:'Synthetic parser change',body:'Reworks the tokenizer',state:'open',html_url:'https://github.com/o/r/pull/1',repository_url:'https://api.github.com/repos/o/r',comments:0,created_at:iso(-86400000),updated_at:iso(60000),user:{id:9,login:'bob',type:'User'},assignees:[],pull_request:{merged_at:null},...extra})
+async function fixture(){
+ const root=await mkdtemp(join(tmpdir(),'nova-github-sync-')),calls={model:0}
+ const gateway:ModelGateway={async *stream(){ /* unused */ },complete(){calls.model++;return Promise.resolve({text:'{"entries":[]}'})}}
+ const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'fixture',gateway,model:'fixture',conversationProviders:['chat']})
+ const remote={user:{id:'7',login:'me'},review:[pull()],involved:[] as GitHubIssue[],incomplete:false}
+ const github:GitHubReader={user:()=>Promise.resolve(remote.user),repos:()=>Promise.resolve({items:[{id:'o/r',name:'o/r'}],next:null}),comments:()=>Promise.resolve([]),
+  search:query=>{const q=githubQueries('me'),items=query.startsWith(q[4]!.query)?remote.review:query.startsWith(q[1]!.query)?remote.involved:[];return Promise.resolve({total_count:items.length,incomplete_results:remote.incomplete,items})}}
+ const connector=new ComposioConnector({memory:()=>memory,client:null,github,onChange:()=>{ /* snapshot only */ },automatic:false})
+ await memory.open();await connector.open()
+ const {id}=await connector.command('connector.github_connect') as {id:string}
+ const row=()=>connector.snapshot().connections.find(c=>c.id===id)!
+ const sync=async()=>{do await connector.syncOnce(id);while(row().has_pending&&!row().error);await memory.flush()}
+ const brief=()=>memory.dailyBriefEvidence({localDate:iso().slice(0,10),timezone:'UTC'})
+ const objects=async()=>(await memory.options.client.memory('source_pending',{id}) as {objects:{status:string;source_id:string}[]}).objects
+ return {root,memory,connector,remote,id,row,sync,brief,objects,calls,scope:{kind:'github',repos:[] as string[],pastDays:30},close:async()=>{await connector.close();await memory.close();await rm(root,{recursive:true,force:true})}}
+}
+test('review requests reach timeline and brief, leave when merged, and never enter ordinary memory',async()=>{
+ const f=await fixture()
+ try{
+  assert.equal(f.connector.snapshot().github_available,true);assert.equal(f.row().identity,'me')
+  assert.deepEqual(await f.connector.command('connector.scopes',{id:f.id}),{items:[{id:'o/r',name:'o/r'}],next:null})
+  await assert.rejects(f.connector.command('connector.configure',{id:f.id,scope:{kind:'gmail',labels:['INBOX'],pastDays:1},processingConsent:true}),/scope_denied/)
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:true});await f.sync()
+  assert.equal(f.row().error,null);assert.equal(f.row().scan_limited,false)
+  const c=await f.memory.options.client.memory('source_connection',{action:'get',id:f.id}) as {sync_status:{retry_at:number}};assert(c.sync_status.retry_at>Date.now()+250000)
+  // The fixture's item is updated a minute ahead so it falls after consent; synthesis reads only what already happened.
+  f.remote.review=[pull({updated_at:iso()})];await f.sync()
+  const entry=(await f.memory.timelineEvidence()).find(e=>e.source.provider==='github')!
+  assert.equal(entry.group,'o/r#1');assert.equal(entry.relation,'addressed');assert.equal(entry.author.name,'bob')
+  assert.deepEqual((await f.brief()).map(e=>e.locator),['https://github.com/o/r/pull/1'])
+  assert.equal((await f.memory.sourceTags([entry.id]))[0]?.provider,'github')
+  assert.equal((await f.memory.profileSources())[0]?.source?.project,'GitHub')
+  assert.equal(f.calls.model,0,'no extraction call for issue text')
+  const search=async()=>(await f.memory.recallSources('parser tokenizer',{consumer:'chat',scope:'any',limit:8,filter:{kind:'im',provider:'github'}})).hits
+  assert.equal((await search())[0]?.evidence_id,entry.id)
+  // My review was submitted and the pull request merged: the same object stays, no longer addressed to me.
+  f.remote.review=[];f.remote.involved=[pull({state:'closed',pull_request:{merged_at:iso()},updated_at:iso()})];await f.sync()
+  assert.deepEqual(await f.brief(),[]);assert.deepEqual((await f.objects()).map(o=>o.status),['current']);assert.equal(f.calls.model,0)
+  assert.equal((await search()).length,1,'still searchable once merged')
+ }finally{await f.close()}
+})
+test('an item that left the results is withdrawn, but not on a partial scan',async()=>{
+ const f=await fixture()
+ try{
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:false});await f.sync()
+  f.remote.review=[];f.remote.incomplete=true;await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['current']);assert.equal(f.row().scan_limited,true)
+  f.remote.incomplete=false;await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['coverage_removed']);assert.equal(f.row().scan_limited,false)
+  f.remote.review=[pull()];await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['current'],'a returning item is current again')
+ }finally{await f.close()}
+})
+test('allowing processing later does not promote the backlog; editing the scope keeps the capture time',async()=>{
+ const f=await fixture(),captured=()=>(f.row().scope as {captureAfter:string}).captureAfter
+ try{
+  f.remote.review=[pull({updated_at:iso(-3600000)})]
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:false});await f.sync();assert.deepEqual(await f.brief(),[],'no consent, no brief')
+  const before=captured();await new Promise(r=>setTimeout(r,5))
+  await f.connector.command('connector.consent',{id:f.id,processingConsent:true});const after=captured();assert(after>before);assert.equal(f.row().state,'connected')
+  await f.sync();assert.deepEqual(await f.brief(),[],'updated before consent')
+  await f.connector.command('connector.consent',{id:f.id,processingConsent:true});assert.equal(captured(),after)
+  await f.connector.command('connector.configure',{id:f.id,scope:{...f.scope,repos:['o/r']},processingConsent:true});assert.equal(captured(),after)
+  await f.connector.command('connector.consent',{id:f.id,processingConsent:false});assert.equal((await f.memory.timelineEvidence()).length,0)
+ }finally{await f.close()}
+})
+test('a different account pauses the connection and deletion removes the local copy',async()=>{
+ const f=await fixture()
+ try{
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:true});await f.sync()
+  f.remote.user={id:'8',login:'me'};await f.connector.syncOnce(f.id);assert.equal(f.row().state,'paused');assert.equal(f.row().error,'identity_mismatch')
+  const second=await f.connector.command('connector.github_connect') as {id:string};assert.notEqual(second.id,f.id)
+  await f.connector.command('connector.delete',{id:f.id});assert.deepEqual(await f.objects(),[]);assert.deepEqual(await f.memory.timelineEvidence(),[])
+  assert.deepEqual((await f.memory.recallSources('parser tokenizer',{consumer:'chat',scope:'any',limit:8})).hits,[])
+ }finally{await f.close()}
+})
+test('without a token the connector is unavailable, and the command is allowlisted',async()=>{
+ const f=await fixture()
+ try{
+  const bare=new ComposioConnector({memory:()=>f.memory,client:null,onChange:()=>{ /* none */ },automatic:false});await bare.open()
+  assert.equal(bare.snapshot().github_available,false);await assert.rejects(bare.command('connector.github_connect'),/key_required/);await bare.close()
+  assert(PERSONAL_SETTINGS_METHODS.includes('connector.github_connect'));assert.equal(personalCommandSchema.safeParse({type:'personal.command',request_id:'1',method:'connector.github_connect',params:{}}).success,true)
+ }finally{await f.close()}
+})

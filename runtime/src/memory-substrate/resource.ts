@@ -642,7 +642,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     if(raw===null)return
     evidence=EvidenceRecordSchema.parse(raw)
     if(!evidence.raw_text||evidence.source_kind==='user_correction'||evidence.source_kind==='file')return
-    if(evidence.source_kind==='im' && evidence.source_metadata?.mention==='direct' && evidence.source_metadata.auto_capture===true){
+    // Issues and pull requests are searched and shown in the timeline; a stranger's public comment is not a personal fact.
+    if(evidence.source_kind==='im' && (evidence.source_metadata?.provider==='github' || evidence.source_metadata?.mention==='direct' && evidence.source_metadata.auto_capture===true)){
       // A direct mention is timeline input, never a Todo and never ordinary memory material.
       await this.options.client.memory('commit_extraction',{ticket,candidates:[],contexts:[],extracted:{im_action_checked:true}})
       await this.#refresh();return

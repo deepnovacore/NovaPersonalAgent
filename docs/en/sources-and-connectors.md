@@ -1,6 +1,6 @@
 # Sources and connectors
 
-Nova only reads what you explicitly connect — local folders, mail and calendars, and Feishu chats — and only lets a model process that content once you separately consent to it.
+Nova only reads what you explicitly connect — local folders, mail and calendars, Feishu chats, and GitHub issues and pull requests that involve you — and only lets a model process that content once you separately consent to it.
 
 ## Connect, consent, pause, disconnect, delete
 
@@ -50,5 +50,23 @@ Bot reminders are opt-in and delivered only to your own private chat with the bo
 Disconnecting clears the login but keeps app configuration and history; deleting history clears the collected messages and the memory built from them, and reconnecting later starts a fresh collection.
 
 With processing consent, Profile may also draw on your own Feishu messages and the Gmail messages you sent. It works from a bounded sample, so it may not cover your whole history, and you can edit the result.
+
+## GitHub
+
+GitHub works in two ways that share one credential. Both are read-only.
+
+| | Sync | On-demand lookup (MCP) |
+|---|---|---|
+| Turn on | Settings → Connectors → GitHub | Settings → MCP → Add GitHub (read-only) |
+| Content | Issues and pull requests that involve you | Repositories, issues and pull requests looked up during a conversation |
+| Kept on this computer | Yes: searchable, and can feed the Timeline and daily brief | No: results enter neither memory nor the Timeline |
+
+Use either an access token entered under API keys or your local `gh` login. A fine-grained token with read-only Issues and Pull requests is recommended. A `gh` token usually carries write access; Nova only calls read endpoints, reads the token at each launch, and keeps it in memory, never on disk. Save and restart after changing the sign-in method.
+
+Sync covers issues and pull requests updated in the last 1 to 30 days that involve you: those you opened, took part in, were assigned, were @mentioned in, or were asked to review. You can limit it to some repositories. Each item keeps its title, state, author, assignees and body; open items that need you also carry up to 20 recent comments. Code, diffs, inline review comments and notifications are not read. Bodies are truncated (around 8,000 characters, 20,000 for the whole item). Sync runs about every 5 minutes and reads up to 300 items per query; when there are more, or results change during a scan, Nova says so and does not withdraw items it did not reach. Content is kept for 30 days after the last update.
+
+Processing consent is off by default. With it, open items where your review was requested, someone else assigned you or you were @mentioned become input to the Timeline and daily brief when they were updated after you consented, and leave once closed or merged. Items can be recalled in conversation and used for Profile, but are never extracted into ordinary memory or Todos.
+
+A connection is bound to the numeric GitHub account. If the credential changes to another account, sync pauses rather than mixing data. GitHub Enterprise, phones and any write operation are not supported.
 
 [Workbench](workbench.md) · [Tasks](tasks.md) · [Personal memory](personal-memory.md) · [Core configuration](configuration.md)
