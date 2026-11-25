@@ -744,7 +744,8 @@ export class PersonalAgentHost {
         const speech=this.options.speech;
         if(!speech||!this.#opened||!this.localNotifications||!VOICE_KINDS.includes(message.kind)||message.priority>=100||message.source.type==='approval'||message.source.type==='confirmation')return;
         const feedId=feedSourceId(message),feed=feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId);
-        if(!feed||feed.task_ref)return;
+        // Goal proposals and check-ins are cards to act on; no client plays them as a voice bubble.
+        if(!feed||feed.task_ref||feed.goal_proposal||feed.goal_checkin)return;
         const text=message.title===message.body?message.body:message.title+'\n'+message.body;
         if([...text].length>600)return;
         const id='feed:'+feed.id+(message.occurrence==='initial'?'':':'+hash(message.occurrence)),main=this.#state.conversations.items.find(c=>c.id==='chat:main');

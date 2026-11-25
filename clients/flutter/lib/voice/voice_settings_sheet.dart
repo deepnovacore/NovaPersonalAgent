@@ -182,7 +182,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         'This service cannot synthesize speech; check the service and model',
       ),
       SpeechOutcome.failed => switch (result.code) {
-        'tts_http_failed' => t(
+        'tts_http_failed' || 'speech_http_failed' => t(
           '服务拒绝了请求，请检查密钥、模型和音色',
           'The service rejected the request; check the key, model and voice',
         ),

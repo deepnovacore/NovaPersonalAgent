@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/voice/audio_owner.dart';
 import 'package:nova_mobile/voice/cascaded/ports.dart';
@@ -64,6 +66,51 @@ void main() {
       expect(SpeechPlayer.segments('  '), isEmpty);
     },
   );
+
+  test(
+    'yielding audio also drops a clip queued behind the current one',
+    () async {
+      audio.stopGate = Completer<void>();
+      final player = make(grace: const Duration(seconds: 30));
+      final first = player.speak('a', 'hello');
+      await pumpEventQueue();
+      final second = player.speak('b', 'hello');
+      final yielded = SpeechPlayer.yieldAudio();
+      audio.stopGate!.complete();
+      await yielded;
+      expect((await first).outcome, SpeechOutcome.stopped);
+      expect((await second).outcome, SpeechOutcome.stopped);
+      expect(audio.starts, 1);
+      expect(owner.busy, false);
+      // Later taps are unaffected.
+      final third = player.speak('c', 'hello');
+      await pumpEventQueue();
+      expect(audio.starts, 2);
+      audio.control('playback.done');
+      expect((await third).outcome, SpeechOutcome.completed);
+    },
+  );
+
+  testWidgets('yielding audio gives up waiting for a stuck release', (
+    tester,
+  ) async {
+    // Made here: futures from setUp complete outside this test's clock.
+    owner = AudioOwner();
+    audio = SpeechAudio()..stopGate = Completer<void>();
+    tts = FakeTts(chunks: [pcm(4800)]);
+    final player = make();
+    unawaited(player.speak('a', 'hello'));
+    await tester.pump();
+    var yielded = false;
+    unawaited(SpeechPlayer.yieldAudio().then((_) => yielded = true));
+    await tester.pump(const Duration(seconds: 1));
+    expect(yielded, false);
+    await tester.pump(SpeechPlayer.yieldLimit);
+    expect(yielded, true);
+    expect(owner.busy, true, reason: 'the stuck clip still owns audio');
+    audio.stopGate!.complete();
+    await tester.pump();
+  });
 
   test('plays without capture and ends on the native done event', () async {
     final player = make(grace: const Duration(seconds: 30));

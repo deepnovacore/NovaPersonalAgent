@@ -17,6 +17,9 @@ class SpeechAudio implements AudioPort {
   String? utterance;
   int? epoch;
   int bytes = 0;
+
+  /// Holds the release of the audio until a test completes it.
+  Completer<void>? stopGate;
   @override
   Stream<Map<String, Object?>> get events => controller.stream;
   @override
@@ -52,7 +55,11 @@ class SpeechAudio implements AudioPort {
   @override
   Future<void> setSpeaker(bool v) async {}
   @override
-  Future<void> stop() async => stops++;
+  Future<void> stop() async {
+    stops++;
+    await stopGate?.future;
+  }
+
   @override
   Future<void> disconnect() async => stops++;
 

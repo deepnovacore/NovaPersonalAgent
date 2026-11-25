@@ -116,6 +116,19 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
     await run.finished.future;
   }
 
+  /// Stops whatever any player in the app is loading or playing (a message or
+  /// a settings preview) and returns once its audio is released.
+  /// Bounded: if the native layer never lets go, the caller finds audio in use.
+  static Future<void> yieldAudio() async {
+    _yields++;
+    await _current?.stop().timeout(yieldLimit, onTimeout: () {});
+  }
+
+  static const yieldLimit = Duration(seconds: 3);
+
+  /// A clip still queued behind another when audio is yielded never starts.
+  static int _yields = 0;
+
   /// Speaks [text]. [id] names the clip for caching; null never caches (a
   /// preview). [config] overrides the saved settings (an unsaved draft).
   Future<SpeechResult> speak(
@@ -124,13 +137,15 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
     String? id,
     VoiceConfiguration? config,
   }) async {
-    final other = _current;
+    final yields = _yields, other = _current;
     if (other != null && other != this) await other.stop();
     // Two taps can both be waiting here; whoever resumes last stops the other.
     do {
       await stop();
     } while (_run != null);
-    if (_disposed) return const SpeechResult(SpeechOutcome.stopped);
+    if (_disposed || yields != _yields) {
+      return const SpeechResult(SpeechOutcome.stopped);
+    }
     final run = _run = _Run(ownerTag);
     _current = this;
     _set(ownerTag, SpeechPhase.loading);

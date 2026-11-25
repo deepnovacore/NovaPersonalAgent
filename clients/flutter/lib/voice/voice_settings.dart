@@ -551,12 +551,13 @@ class VoiceSettings {
   Future<VoiceConfiguration> resolveSpeechDraft(
     VoiceConfiguration draft,
   ) async {
+    final saved = await readDraft();
+    // Merged exactly as saving would, so the preview speaks what gets saved.
     final tts = _withDefaultResource(
-      draft.tts.copyWith(
-        endpoint: draft.tts.endpoint.trim(),
-        model: draft.tts.model.trim(),
-        voice: draft.tts.voice.trim(),
-        resourceId: draft.tts.resourceId.trim(),
+      _mergeService(
+        draft.tts,
+        saved?.tts,
+        draft.ttsProvider == saved?.ttsProvider,
       ),
       draft.ttsProvider,
       asr: false,
@@ -758,33 +759,34 @@ class VoiceSettings {
     );
   }
 
+  static VoiceServiceConfiguration _mergeService(
+    VoiceServiceConfiguration next,
+    VoiceServiceConfiguration? previous,
+    bool sameProvider,
+  ) {
+    final sameEndpoint = next.endpoint.trim() == previous?.endpoint;
+    return VoiceServiceConfiguration(
+      endpoint: next.endpoint.trim(),
+      model: next.model.trim(),
+      voice: next.voice.trim(),
+      resourceId: next.resourceId.isEmpty && sameProvider && sameEndpoint
+          ? previous!.resourceId
+          : next.resourceId.trim(),
+      key: next.key,
+      credentialId: sameProvider && sameEndpoint
+          ? next.credentialId ?? previous?.credentialId
+          : next.credentialId == previous?.credentialId
+          ? null
+          : next.credentialId,
+    );
+  }
+
   VoiceConfiguration _mergeDraft(
     VoiceConfiguration draft,
     VoiceConfiguration? old, {
     bool asrOnly = false,
   }) {
-    VoiceServiceConfiguration merge(
-      VoiceServiceConfiguration next,
-      VoiceServiceConfiguration? previous,
-      bool sameProvider,
-    ) {
-      final sameEndpoint = next.endpoint.trim() == previous?.endpoint;
-      return VoiceServiceConfiguration(
-        endpoint: next.endpoint.trim(),
-        model: next.model.trim(),
-        voice: next.voice.trim(),
-        resourceId: next.resourceId.isEmpty && sameProvider && sameEndpoint
-            ? previous!.resourceId
-            : next.resourceId.trim(),
-        key: next.key,
-        credentialId: sameProvider && sameEndpoint
-            ? next.credentialId ?? previous?.credentialId
-            : next.credentialId == previous?.credentialId
-            ? null
-            : next.credentialId,
-      );
-    }
-
+    const merge = _mergeService;
     if (old != null &&
         draft.integratedProfile != old.integratedProfile &&
         draft.integrated.endpoint.trim() == old.integrated.endpoint &&

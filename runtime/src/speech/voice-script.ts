@@ -1,3 +1,4 @@
+import {abortable} from '../core/camera-session.js'
 import type {ModelGateway} from '../model/model-gateway.js'
 import {prepareForSpeech,SPEECH_FINAL_LIMIT} from '../realtime/speech-prep.js'
 
@@ -31,7 +32,7 @@ export function acceptRewrite(raw:string):string|undefined{
 /** The line to speak: the model's short rewrite when it is usable, otherwise the cleaned original. A cancelled signal propagates. */
 export async function voiceScript(text:string,rewrite:((text:string,signal:AbortSignal)=>Promise<string>)|undefined,signal:AbortSignal):Promise<string>{
  if(rewrite){
-  try{const accepted=acceptRewrite(await rewrite(text,signal));if(accepted)return accepted}
+  try{const accepted=acceptRewrite(await abortable(rewrite(text,signal),signal));if(accepted)return accepted}
   catch(error){signal.throwIfAborted();void error}
  }
  return plainScript(text)
@@ -40,5 +41,5 @@ export async function voiceScript(text:string,rewrite:((text:string,signal:Abort
 /** Support-model rewrite; no tools, no schema, bounded output. Callers decide whether the content may reach the model. */
 export function createScriptWriter(gateway:ModelGateway,model:string):(text:string,signal:AbortSignal)=>Promise<string>{
  return async(text,signal)=>(await gateway.complete({usage:{feature:'proactivity',operation:'voice_script'},model,system:SYSTEM,
-  prompt:'<notification>\n'+text.replaceAll('</notification>','')+'\n</notification>',reasoning:'disabled',maxTokens:400,timeoutSeconds:8,signal})).text
+  prompt:'<notification>\n'+text.replace(/[<>]/gu,character=>character==='<'?'＜':'＞')+'\n</notification>',reasoning:'disabled',maxTokens:400,timeoutSeconds:8,signal})).text
 }

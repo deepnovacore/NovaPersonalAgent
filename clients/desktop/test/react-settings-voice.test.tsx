@@ -3,11 +3,16 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import {JSDOM} from 'jsdom'
 const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'http://localhost'})
+// Other windows, as the page sees them: every other channel hears a post, the sender does not.
+class FakeChannel{static all=new Set<FakeChannel>();onmessage:any=null;constructor(public name:string){FakeChannel.all.add(this)}
+ postMessage(data:any){for(const other of FakeChannel.all)if(other!==this&&other.name===this.name)queueMicrotask(()=>other.onmessage?.({data}))}
+ close(){FakeChannel.all.delete(this)}}
+(globalThis as any).BroadcastChannel=FakeChannel
 // A fake context whose clips end when the test says so.
 const clips:any[]=[]
 class FakeAudioContext{state='running';currentTime=0;destination={};createBuffer(_c:number,length:number,rate:number){return {duration:length/rate,copyToChannel(){}}}
  createBufferSource(){const source:any={connect(){},disconnect(){},stop(){},start(){clips.push(source)},onended:null};return source}
- async resume(){}}
+ async resume(){} async suspend(){}}
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,HTMLInputElement:dom.window.HTMLInputElement,MutationObserver:dom.window.MutationObserver,AudioContext:FakeAudioContext,IS_REACT_ACT_ENVIRONMENT:true})
 const {render,fireEvent,waitFor,cleanup,act}=await import('@testing-library/react')
 const {default:SettingsApp}=await import('../src/renderer/react/settings.tsx')
@@ -41,6 +46,14 @@ test('voice controls follow the service: dropdown with a gated custom ID, or fre
  assert.equal(q('#cascaded-tts-voice-settings').hidden,true);assert.equal(q('#compatible-tts-voice-field').hidden,false)
  assert.equal(q('#compatibleTtsVoice').getAttribute('list'),'compatible-tts-voice-list');assert.equal(q('#compatibleTtsVoice').maxLength,256)
  assert.ok([...q('#compatible-tts-voice-list').querySelectorAll('option')].some((o:any)=>o.value==='alloy'))
+})
+test('a custom Volcengine voice never shows beside a service that has no such voice, and "custom" does not follow to another service',async()=>{
+ const b=bridge(base({cascadedTtsVoice:'S_custom'}));const v=render(<SettingsApp bridge={b.bridge}/>);await openPipeline(v)
+ const q=(s:string)=>v.container.querySelector(s) as any,choose=(value:string)=>fireEvent.change(q('#cascadedTtsProvider'),{target:{value}})
+ assert.equal(q('#cascadedTtsVoiceCustom').hidden,false)
+ for(const provider of ['openai-compatible','self-hosted']){choose(provider);assert.equal(q('#cascadedTtsVoiceCustom').hidden,true,provider)}
+ choose('volcengine');assert.equal(q('#cascadedTtsVoiceCustom').hidden,false);assert.equal(q('#cascadedTtsVoiceCustom').value,'S_custom')
+ fireEvent.change(q('#cascadedTtsVoicePreset'),{target:{value:'__custom__'}});choose('gemini');assert.equal(q('#cascadedTtsVoiceCustom').hidden,true);assert.equal(q('#cascadedTtsVoicePreset').value,'Kore')
 })
 test('preview sends the unsaved form with the typed key, shows loading then stop, and ends when the clip ends',async()=>{
  const b=bridge(base({secretsPresent:{doubaoBigmodelApiKey:true}}));const v=render(<SettingsApp bridge={b.bridge}/>);await openPipeline(v)

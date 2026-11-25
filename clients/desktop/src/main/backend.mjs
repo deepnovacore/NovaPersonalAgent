@@ -66,12 +66,16 @@ export function resolveSecretConfiguration(saved = {}, environment = {}, develop
  */
 export function withoutForeignTtsKeys(resolved, settings, ...environments) {
   const secrets = {...resolved.secrets}
-  // Compatible requests drop every trailing slash of the base; a self-hosted address is posted to as written, one slash aside.
-  for (const [key, name, url, slashes] of [['compatibleTtsApiKey', 'COMPATIBLE_TTS_BASE_URL', settings?.compatibleTtsBaseUrl ?? SETTINGS_DEFAULTS.compatibleTtsBaseUrl, /\/+$/u], ['selfHostedTtsApiKey', 'SELF_HOSTED_TTS_URL', settings?.selfHostedTtsUrl ?? '', /\/$/u]]) {
-    const inherited = ['dotenv', 'environment'].includes(resolved.secretSources[key])
-    if (inherited && environments.some(environment => environment[name]?.trim() && !sameAddress(environment[name], url, slashes))) secrets[key] = ''
-  }
+  for (const key of foreignTtsKeys(resolved.secretSources, settings, ...environments)) secrets[key] = ''
   return secrets
+}
+/** The names `withoutForeignTtsKeys` clears; the settings page shows them as absent without reading any value. */
+export function foreignTtsKeys(secretSources, settings, ...environments) {
+  // Compatible requests drop every trailing slash of the base; a self-hosted address is posted to as written, one slash aside.
+  return [['compatibleTtsApiKey', 'COMPATIBLE_TTS_BASE_URL', settings?.compatibleTtsBaseUrl ?? SETTINGS_DEFAULTS.compatibleTtsBaseUrl, /\/+$/u], ['selfHostedTtsApiKey', 'SELF_HOSTED_TTS_URL', settings?.selfHostedTtsUrl ?? '', /\/$/u]]
+    .filter(([key, name, url, slashes]) => ['dotenv', 'environment'].includes(secretSources[key])
+      && environments.some(environment => environment[name]?.trim() && !sameAddress(environment[name], url, slashes)))
+    .map(([key]) => key)
 }
 function sameAddress(left, right, slashes) {
   try { return new URL(left.trim()).toString().replace(slashes, '') === new URL(right).toString().replace(slashes, '') } catch { return false }

@@ -76,6 +76,7 @@ import { parseEnv } from 'node:util'
 import {
   backendLaunchSpec,
   resolveSecretConfiguration,
+  foreignTtsKeys,
   withoutForeignTtsKeys,
   SECRET_ENV_MAP,
   createReadinessListener,
@@ -541,6 +542,8 @@ function settingsView() {
       secretSources[key] = 'settings'
     }
   }
+  // Launch and preview drop these, so the page must not call them configured.
+  for (const key of foreignTtsKeys(secretSources, currentSettings, process.env, developmentEnv)) { effectivePresence[key] = false; delete secretSources[key] }
   return {
     capabilitiesDocument: capabilities.document,
     capabilitiesRevision: capabilities.revision ?? null,

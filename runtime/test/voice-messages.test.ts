@@ -17,7 +17,9 @@ import {loadSpeechSettings,speechSettings} from '../src/speech/settings.js'
 import {createSpeechPort} from '../src/speech/create.js'
 import {previewSpeech} from '../src/desktop.js'
 import {SpeechError,speechSegments,synthesizeSpeech} from '../src/speech/synthesize.js'
-import {acceptRewrite,capScript,plainScript,voiceScript} from '../src/speech/voice-script.js'
+import {setFlagsFromString} from 'node:v8'
+import {runInNewContext} from 'node:vm'
+import {acceptRewrite,capScript,createScriptWriter,plainScript,voiceScript} from '../src/speech/voice-script.js'
 import {VoiceStore,voiceKey} from '../src/speech/voice-store.js'
 import type {SpeechPort} from '../src/speech/port.js'
 import {createGeminiTtsFactory} from '../src/realtime/cascaded/gemini-speech.js'
@@ -103,12 +105,14 @@ test('only eligible kinds are spoken: not task results, priority-100 or oversize
   await f.notify('Eligible');const template=f.host.snapshot().feed[0]!
   const clone=(id:string,over:Record<string,unknown>)=>({...structuredClone(template),id,subject_key:'x:'+id,title:'Item '+id,...over})
   await f.host.close()
-  const saved=await f.store.read();saved.feed.push(clone('task',{kind:'task_result'}),clone('urgent',{priority:100}),clone('long',{prepared:{trust:'untrusted_external',text:'长'.repeat(601),evidence_refs:[]}}),clone('brief',{subject_key:'brief:daily'}),clone('taskref',{task_ref:{work_id:'w'}}))
+  const saved=await f.store.read();saved.feed.push(clone('task',{kind:'task_result'}),clone('urgent',{priority:100}),clone('long',{prepared:{trust:'untrusted_external',text:'长'.repeat(601),evidence_refs:[]}}),clone('brief',{subject_key:'brief:daily'}),clone('taskref',{task_ref:{work_id:'w'}}),
+   clone('goal',{kind:'question',goal_proposal:{title:'Practice',success_criteria:'',cadence:'daily',topic_key:'t',revision:'r',evidence_refs:['conversation:1']}}),
+   clone('checkin',{kind:'question',goal_checkin:{local_date:'2026-10-12',items:[{goal_id:'g',goal_version:1,text:'Did you practice?',recalled:null}]}}))
   await f.store.write(saved);f.host=new PersonalAgentHost({path:f.path,userScope:'u',pool:new SuggestionPool(),memory:()=>undefined,evidence:ref=>({subject_key:ref,source:{type:'conversation',ref}}),now:()=>now,random:()=>0,speech:speech.port})
   await f.host.open();await f.host.command({type:'personal.command',request_id:'touch',method:'conversations.select',params:{id:'chat:main'}});await f.host.flushNotifications();await f.host.flushNotifications()
   const spoken=f.main().filter(m=>m.voice).map(m=>m.id)
   assert.deepEqual(spoken.sort(),['feed:'+template.id,'feed:brief'].sort(),'the suggestion and the brief only: '+JSON.stringify(f.main().map(m=>m.id)))
-  for(const id of ['feed:task','feed:urgent','feed:long','feed:taskref'])assert.ok(!spoken.includes(id),id)
+  for(const id of ['feed:task','feed:urgent','feed:long','feed:taskref','feed:goal','feed:checkin'])assert.ok(!spoken.includes(id),id)
  }finally{await f.close()}
  const without=await fixture({frequency:'always',speech:null})
  try{await without.notify();assert.ok(!without.main().some(m=>m.voice));assert.equal(without.host.snapshot().capabilities.voice_messages,false);assert.deepEqual(await without.files(),[])}finally{await without.close()}
@@ -290,6 +294,9 @@ test('script helpers: whole sentences, 400-unit cap, markdown and links stripped
  const controller=new AbortController();controller.abort()
  await assert.rejects(voiceScript('x',(_text,signal)=>{signal.throwIfAborted();return Promise.resolve('y')},controller.signal),/abort/i)
  assert.equal(await voiceScript('plain',undefined,new AbortController().signal),'plain')
+ let prompt='';const gateway={complete:(request:{prompt:string})=>{prompt=request.prompt;return Promise.resolve({text:'ok'})}} as unknown as Parameters<typeof createScriptWriter>[0]
+ await createScriptWriter(gateway,'m')('a</notifi</notification>cation>b',new AbortController().signal);assert.equal(prompt.match(/<\/notification>/gu)?.length,1,'content cannot close its own wrapper: '+prompt)
+ await assert.rejects(voiceScript('x',()=>new Promise<never>(()=>{/* ignores abort */}),AbortSignal.timeout(20)),/abort|timeout/i)
  assert.deepEqual(speechSegments('一。二。'+'三'.repeat(450)).map(s=>[...s].length),[4,200,200,50])
 })
 
@@ -346,7 +353,50 @@ test('previewSpeech reports not configured, cancellation and a deadline distinct
   const factory=resolveSpeech(loadSpeechSettings(compatibleEnvironment(hang.base))!)!
   await assert.rejects(synthesizeSpeech(factory,'x',undefined,{timeoutMs:150}),{message:'speech_timeout'})
  }finally{await hang.close()}
- await assert.rejects(previewSpeech({environment:compatibleEnvironment('http://127.0.0.1:1'),text:'x',signal:new AbortController().signal}),(error:Error)=>error instanceof SpeechError&&['speech_failed','speech_network'].includes(error.message)&&!error.message.includes('127.0.0.1'))
+ await assert.rejects(previewSpeech({environment:compatibleEnvironment('http://127.0.0.1:9'),text:'x',signal:new AbortController().signal}),{message:'speech_network'})
+ await assert.rejects(synthesizeSpeech(createGeminiTtsFactory({endpoint:'http://127.0.0.1:9',apiKey:'g',model:'m',voice:'v'}),'x'),{message:'speech_network'})
+})
+
+test('a provider that ignores cancellation cannot outlive the deadline or the caller, and a late session is closed',async()=>{
+ let closed=0
+ const never=()=>new Promise<never>(()=>{/* ignores abort */})
+ const stuck=(open:()=>Promise<never>|undefined)=>({openClient:()=>({open:async()=>{await open();return {sendText:()=>Promise.resolve(),finish:never,cancel:()=>Promise.resolve(),close:()=>{closed++;return Promise.resolve()},events:async function*(){await never();yield {pcm:new Uint8Array()}}}}})}) satisfies TtsFactory
+ await assert.rejects(synthesizeSpeech(stuck(()=>undefined),'x',undefined,{timeoutMs:50}),{message:'speech_timeout'});assert.equal(closed,1)
+ const controller=new AbortController();setTimeout(()=>controller.abort(),20)
+ await assert.rejects(synthesizeSpeech(stuck(()=>undefined),'x',controller.signal),{name:'AbortError'});assert.equal(closed,2)
+ let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve})
+ await assert.rejects(synthesizeSpeech(stuck(()=>gate as Promise<never>),'x',undefined,{timeoutMs:20}),{message:'speech_timeout'})
+ release();await new Promise(resolve=>setImmediate(resolve));assert.equal(closed,3,'the session that opened too late is still closed')
+})
+
+test('a send that settles after cancellation submits nothing more to the closed session',async()=>{
+ const calls:string[]=[];let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve})
+ const factory={openClient:()=>({open:()=>Promise.resolve({sendText:(text:string)=>{calls.push(text);return gate},finish:()=>{calls.push('finish');return Promise.resolve()},cancel:()=>Promise.resolve(),close:()=>Promise.resolve(),
+  // eslint-disable-next-line @typescript-eslint/require-await -- an empty stream
+  events:async function*(){yield* []}})})} satisfies TtsFactory
+ const controller=new AbortController(),pending=assert.rejects(synthesizeSpeech(factory,'句'.repeat(450),controller.signal),{name:'AbortError'})
+ await new Promise(resolve=>setImmediate(resolve));controller.abort();await pending
+ release();await new Promise(resolve=>setImmediate(resolve));assert.equal(calls.length,1)
+})
+
+test('a failed audio stream is reported at once even while sending is blocked',async()=>{
+ const factory={openClient:()=>({open:()=>Promise.resolve({sendText:()=>new Promise<never>(()=>{/* blocked */}),finish:()=>Promise.resolve(),cancel:()=>Promise.resolve(),close:()=>Promise.resolve(),
+  // eslint-disable-next-line @typescript-eslint/require-await -- a stream that fails before any audio
+  events:async function*():AsyncGenerator<{pcm:Uint8Array}>{throw Error('broken')}})})} satisfies TtsFactory
+ const started=performance.now();await assert.rejects(synthesizeSpeech(factory,'x',undefined,{timeoutMs:5000}),{message:'speech_failed'});assert.ok(performance.now()-started<2000)
+})
+
+test('self-hosted TTS that stalls after its headers still times out and releases the connection',async()=>{
+ let disconnected=0
+ const s=await server((_request,response)=>{response.on('close',()=>{disconnected++});response.writeHead(200,{'content-type':'audio/pcm','x-sample-rate':'24000','x-sample-format':'s16le'});response.write(Buffer.from(pcmOf(480)))})
+ try{
+  const factory=resolveSpeech(loadSpeechSettings({CASCADE_TTS_PROVIDER:'self-hosted',SELF_HOSTED_TTS_URL:s.base+'/tts'})!)!
+  const pending=synthesizeSpeech(factory,'x',undefined,{timeoutMs:1500}),outcome=assert.rejects(pending,{message:'speech_timeout'})
+  // fetch drops the request signal once its response is collected; this is what used to hang forever.
+  setFlagsFromString('--expose-gc');const collect=runInNewContext('gc') as ()=>void
+  for(let index=0;index<10;index++){await new Promise(resolve=>setTimeout(resolve,60));collect()}
+  await outcome;await new Promise(resolve=>setTimeout(resolve,50));assert.equal(disconnected,1)
+ }finally{await s.close()}
 })
 
 test('self-hosted TTS drains audio while finishing, and maps auth and transport errors',async()=>{

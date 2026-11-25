@@ -755,12 +755,14 @@ function render(view, drafts, state) {
   }[view.cascadedLlmProvider] ?? [])
   populatePresetOptions(cascadedLlmModelPreset, modelPresets, t("自定义模型 ID…"))
   renderPreset(cascadedLlmModelPreset, cascadedLlmModel, view.cascadedLlmModels?.[view.cascadedLlmProvider], modelPresets)
-  document.querySelector('#cascaded-tts-voice-settings').hidden = ['self-hosted','openai-compatible'].includes(view.cascadedTtsProvider)
+  const ownTtsVoice = ['self-hosted','openai-compatible'].includes(view.cascadedTtsProvider)
+  document.querySelector('#cascaded-tts-voice-settings').hidden = ownTtsVoice
   document.querySelector('#compatible-tts-voice-field').hidden = view.cascadedTtsProvider !== 'openai-compatible'
   cascadedTtsProvider.value = view.cascadedTtsProvider
   const ttsVoices = view.cascadedTtsProvider === 'gemini' ? GEMINI_TTS_VOICES : VOLCENGINE_TTS_VOICES
   populatePresetOptions(cascadedTtsVoicePreset, ttsVoices)
   renderPreset(cascadedTtsVoicePreset, cascadedTtsVoiceCustom, view.cascadedTtsProvider === 'gemini' ? view.geminiTtsVoice : view.cascadedTtsVoice, ttsVoices)
+  if (ownTtsVoice) cascadedTtsVoiceCustom.hidden = true
   renderBadges(view.secretsPresent, view.secretSources)
   renderKeyUsage(view)
   document.querySelector('#startup-status').dataset.stage = view.startup?.stage ?? ''

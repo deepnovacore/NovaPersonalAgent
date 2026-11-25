@@ -259,15 +259,59 @@ void main() {
       expect((await settings.readForSpeech())!.tts.key, 'k');
     });
 
-    testWidgets('a rejected request is a readable error', (tester) async {
-      await open(tester);
-      tts = FakeTts(error: const CascadeFailure('tts_http_failed'));
-      final button = find.byKey(const ValueKey('TTS.preview'));
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await settle(tester);
-      expect(find.textContaining('服务拒绝了请求'), findsOneWidget);
-      expect(owner.busy, false);
+    // Self-hosted reports the first code, Gemini and compatible services the second.
+    for (final code in ['tts_http_failed', 'speech_http_failed']) {
+      testWidgets('a rejected request is a readable error ($code)', (
+        tester,
+      ) async {
+        await open(tester);
+        tts = FakeTts(error: CascadeFailure(code));
+        final button = find.byKey(const ValueKey('TTS.preview'));
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await settle(tester);
+        expect(find.textContaining('服务拒绝了请求'), findsOneWidget);
+        expect(owner.busy, false);
+      });
+    }
+
+    testWidgets('previews with the saved Resource ID, as saving would', (
+      tester,
+    ) async {
+      final official = VoiceConfiguration.speechDefaults(
+        SpeechProvider.volcengine,
+        asr: false,
+      ).endpoint;
+      for (final endpoint in [official, 'wss://tts.example.com/v3/tts']) {
+        final base = const VoiceConfiguration().copyWith(
+          ttsProvider: SpeechProvider.volcengine,
+          tts: VoiceServiceConfiguration(
+            endpoint: endpoint,
+            voice: 'S_clone',
+            resourceId: 'seed-icl-2.0',
+          ),
+        );
+        FlutterSecureStorage.setMockInitialValues({
+          VoiceSettings.storageKey: jsonEncode(base.toJson()),
+        });
+        final settings = VoiceSettings();
+        await settings.credentials.save(endpoint: endpoint, key: 'k');
+        final blank = base.copyWith(tts: base.tts.copyWith(resourceId: ''));
+        expect(
+          (await settings.resolveSpeechDraft(blank)).tts.resourceId,
+          'seed-icl-2.0',
+        );
+        // The saved ID belongs to the saved address only.
+        final moved = await settings
+            .resolveSpeechDraft(
+              blank.copyWith(
+                tts: blank.tts.copyWith(endpoint: 'wss://other.example.net/t'),
+              ),
+            )
+            .then<String?>((c) => c.tts.resourceId)
+            .catchError((Object _) => null);
+        expect(moved, isNot('seed-icl-2.0'));
+      }
     });
 
     testWidgets('audio held by a call is reported, not taken', (tester) async {

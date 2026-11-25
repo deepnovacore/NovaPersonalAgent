@@ -7,10 +7,17 @@ import {SourceArticle, PageContext} from '../src/renderer/react/pages/shared.tsx
 
 const PCM=(samples:number)=>{const bytes=new Uint8Array(samples*2),view=new DataView(bytes.buffer);for(let i=0;i<samples;i++)view.setInt16(i*2,Math.round(Math.sin(i/9)*16000),true);return bytes}
 const b64=(bytes:Uint8Array)=>Buffer.from(bytes).toString('base64')
-const sources:any[]=[]
+// Other windows, as the page sees them: every other channel hears a post, the sender does not.
+class FakeChannel{static all=new Set<FakeChannel>();onmessage:any=null;constructor(public name:string){FakeChannel.all.add(this)}
+ postMessage(data:any){for(const other of FakeChannel.all)if(other!==this&&other.name===this.name)queueMicrotask(()=>other.onmessage?.({data}))}
+ close(){FakeChannel.all.delete(this)}}
+(globalThis as any).BroadcastChannel=FakeChannel
+const sources:any[]=[],contexts:any[]=[]
 class FakeContext{
  state='running';currentTime=0
- resume=async()=>{}
+ resume=async()=>{await FakeContext.gate};suspended=0;suspend=async()=>{this.suspended++;this.state='suspended'}
+ constructor(){contexts.push(this)}
+ static gate:Promise<void>|undefined
  createBuffer(_c:number,length:number,rate:number){return {duration:length/rate,copyToChannel(){}}}
  createBufferSource(){const source:any={connect(){},disconnect(){},start(){},stop(){},onended:null};sources.push(source);return source}
  destination={}
@@ -104,10 +111,18 @@ test('only one clip plays at a time and switching stops the first',async()=>{
 test('a slower clip that was asked for first does not take over from the newer one',async()=>{
  const a=unique(),b=unique(),release:Record<string,(value:any)=>void>={},h=await mount({command:(m:string,p:any)=>m==='voice_messages.audio'?new Promise(resolve=>{release[p.message_id]=resolve}):Promise.resolve({})},{messages:[voiceMessage(a),voiceMessage(b)]});try{
   const states=()=>[...document.querySelectorAll('.voice-message')].map(node=>node.getAttribute('data-state')),buttons=[...document.querySelectorAll('.voice-play')]
-  await h.click(buttons[0]!);await h.click(buttons[1]!);assert.deepEqual(states(),['loading','loading'])
-  await act(async()=>{release[b]!(page(PCM(2400),null))});await h.flush();assert.deepEqual(states(),['loading','playing'])
-  await act(async()=>{release[a]!(page(PCM(2400),null))});await h.flush();assert.deepEqual(states(),['idle','playing'])
+  await h.click(buttons[0]!);await h.click(buttons[1]!);assert.deepEqual(states(),['idle','loading'])
+  await act(async()=>{release[b]!(page(PCM(2400),null))});await h.flush();assert.deepEqual(states(),['idle','playing'])
+  await act(async()=>{release[a]!({data:null})});await h.flush();assert.deepEqual(states(),['idle','playing']);assert.equal(document.querySelector('.voice-error'),null,'a superseded load fails silently')
  }finally{await h.close()}
+})
+test('a clip superseded while the audio device is still resuming never sounds',async()=>{
+ const a=unique(),b=unique(),pcm=PCM(800),started:string[]=[],h=await mount({command:(m:string,p:any)=>m==='voice_messages.audio'?p.message_id===a?Promise.resolve(page(pcm,null)):new Promise(()=>{}):Promise.resolve({})},{messages:[voiceMessage(a),voiceMessage(b)]});let open!:()=>void
+ try{
+  FakeContext.gate=new Promise(resolve=>{open=resolve})
+  const buttons=[...document.querySelectorAll('.voice-play')];await h.click(buttons[0]!);await h.flush();sources.at(-1).start=()=>{started.push('a')}
+  await h.click(buttons[1]!);open();await h.flush();assert.deepEqual(started,[])
+ }finally{FakeContext.gate=undefined;await h.close()}
 })
 test('double click while loading cancels instead of starting twice, and unmount stops playback',async()=>{
  const id=unique(),pcm=PCM(800);let release!:()=>void;const gate=new Promise<void>(r=>{release=r})
@@ -120,6 +135,26 @@ test('double click while loading cancels instead of starting twice, and unmount 
   await h.click(h.q('.voice-play'));await h.flush();assert.equal(sources.length,before+1,'the clip is cached after the cancelled load')
   let stopped=false;sources.at(-1).stop=()=>{stopped=true};await h.close();assert.ok(stopped,'unmount stops the source')
  }finally{}
+})
+test('a cancelled load asks for no further page, while another play of the same clip keeps it going',async()=>{
+ for(const again of [false,true]){
+  const id=unique(),pcm=PCM(800),releases:((value:any)=>void)[]=[],h=await mount({command:()=>new Promise(resolve=>{releases.push(resolve)})},{messages:[voiceMessage(id)]});try{
+   await h.click(h.q('.voice-play'));await h.click(h.q('.voice-play'));if(again)await h.click(h.q('.voice-play'))
+   await act(async()=>{releases[0]!(page(pcm,pcm.length))});await h.flush()
+   assert.equal(releases.length,again?2:1);assert.equal(document.querySelector('.voice-error'),null);assert.equal(h.q('.voice-message')!.dataset.state,again?'loading':'idle')
+   if(again){await act(async()=>{releases[1]!(page(pcm,null))});await h.flush();assert.equal(h.q('.voice-message')!.dataset.state,'playing')}
+  }finally{await h.close()}
+ }
+})
+test('a clip started in another window stops this one, and the audio device is released once nothing plays',async()=>{
+ const id=unique(),pcm=PCM(800),h=await mount({}, {messages:[voiceMessage(id)],pages:{[`${id}:0`]:page(pcm,null)}}),other=new FakeChannel('nova:pcm-player');try{
+  const announced=new Promise(resolve=>{other.onmessage=resolve})
+  await h.click(h.q('.voice-play'));await h.flush();await announced;assert.equal(h.q('.voice-message')!.dataset.state,'playing')
+  await act(async()=>{other.postMessage({at:Date.now()-5000,id:1});await new Promise(r=>setTimeout(r,20))});assert.equal(h.q('.voice-message')!.dataset.state,'playing','an earlier start elsewhere loses')
+  await act(async()=>{other.postMessage({at:Date.now()+1,id:0});await new Promise(r=>setTimeout(r,50))});assert.equal(h.q('.voice-message')!.dataset.state,'idle')
+  const context=contexts.at(-1);assert.equal(context.suspended,0,'a quick replay keeps the device')
+  await new Promise(r=>setTimeout(r,1700));assert.equal(context.suspended,1)
+ }finally{other.close();await h.close()}
 })
 test('a load failure shows a readable error and expands the text',async()=>{
  const id=unique(),h=await mount({}, {messages:[voiceMessage(id)],pages:{[`${id}:0`]:Object.assign(Error('voice_message_not_found'),{refusal_code:'voice_message_not_found'})}});try{

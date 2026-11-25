@@ -10,22 +10,24 @@ import {pcmPeaks,playPcm,type PcmPlayback} from '../pcm-player'
  */
 const BARS=28,CACHE_LIMIT=4,HEARD_KEY='nova:heard-voice-messages',HEARD_LIMIT=512
 type Clip={pcm:Uint8Array,peaks:number[]}
-/** The latest play request in this window: an older clip still loading must not take over from it. */
-let latestPlay=0
-const clips=new Map<string,Clip>(),loading=new Map<string,Promise<Clip>>()
+/** Ends the latest play in this window: a clip still loading must neither take over from a newer one nor report an error after it. */
+let stopLatest:(()=>void)|undefined
+const clips=new Map<string,Clip>(),loading=new Map<string,{clip:Promise<Clip>,wanted:Set<AbortSignal>}>()
 
 function cached(key:string){const clip=clips.get(key);if(clip){clips.delete(key);clips.set(key,clip)}return clip}
 function remember(key:string,clip:Clip){clips.delete(key);clips.set(key,clip);while(clips.size>CACHE_LIMIT)clips.delete(clips.keys().next().value!)}
 function decode(base64:string){const binary=atob(base64),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return bytes}
-/** Pages are fetched once per clip even when several plays race; the owning conversation must still be selected when they land. */
-function loadClip(c:any,conversationId:string,messageId:string){
+/** Pages are fetched once per clip even when several plays race, and no further page is asked for once none of them wants it. */
+function loadClip(c:any,conversationId:string,messageId:string,signal:AbortSignal){
  const key=conversationId+'\n'+messageId,hit=cached(key)
  if(hit)return Promise.resolve(hit)
  let pending=loading.get(key)
  if(!pending){
-  pending=(async()=>{
+  const wanted=new Set<AbortSignal>()
+  const clip=(async()=>{
    const parts:Uint8Array[]=[];let offset:number|null=0,size=0
    do{
+    if(offset!==0&&[...wanted].every(request=>request.aborted))throw Error('cancelled')
     const page:any=await c.command('voice_messages.audio',{conversation_id:conversationId,message_id:messageId,offset})
     if(typeof page?.data!=='string'||page.next_offset!==null&&(!Number.isSafeInteger(page.next_offset)||page.next_offset<=offset!))throw Error('invalid_audio_page')
     const bytes=decode(page.data);parts.push(bytes);size+=bytes.length;offset=page.next_offset
@@ -35,9 +37,10 @@ function loadClip(c:any,conversationId:string,messageId:string){
    for(const part of parts){pcm.set(part,at);at+=part.length}
    const clip={pcm,peaks:pcmPeaks(pcm,BARS)};remember(key,clip);return clip
   })().finally(()=>loading.delete(key))
-  loading.set(key,pending)
+  pending={clip,wanted};loading.set(key,pending)
  }
- return pending
+ pending.wanted.add(signal)
+ return pending.clip
 }
 function loadError(error:any){
  const code=error?.refusal_code??error?.message
@@ -56,20 +59,20 @@ type Props={c:any,message:any,children?:React.ReactNode,footer?:React.ReactNode}
 export function VoiceMessage({c,message,children,footer}:Props){
  const {voice}=message,conversationId:string=message.conversation_id??c.selectedId,id:string=message.id
  const key=conversationId+'\n'+id,[status,setStatus]=useState<'idle'|'loading'|'playing'>('idle'),[progress,setProgress]=useState(0),[error,setError]=useState(''),[expanded,setExpanded]=useState(false),[heard,setHeard]=useState(()=>isHeard(id)),[note,setNote]=useState(''),[peaks,setPeaks]=useState<number[]>(()=>cached(key)?.peaks??placeholder(key))
- const menu=useContextMenu(),generation=useRef(0),playback=useRef<PcmPlayback|null>(null),live=Boolean(c.voiceId||c.isVoiceConversation||c.dictationId||c.capturePending)
+ const menu=useContextMenu(),generation=useRef(0),request=useRef<AbortController|null>(null),playback=useRef<PcmPlayback|null>(null),live=Boolean(c.voiceId||c.isVoiceConversation||c.dictationId||c.capturePending)
  const hear=()=>{markHeard(id);setHeard(true)}
- const stop=()=>{generation.current++;playback.current?.stop();playback.current=null;setStatus('idle');setProgress(0)}
+ const stop=()=>{generation.current++;request.current?.abort();playback.current?.stop();playback.current=null;setStatus('idle');setProgress(0)}
  const play=async()=>{
   if(live)return
-  const token=++generation.current,turn=++latestPlay
-  playback.current?.stop();playback.current=null
+  stopLatest?.();stopLatest=stop
+  const token=++generation.current
+  const controller=request.current=new AbortController()
   setStatus('loading');setError('')
   try{
-   const clip=await loadClip(c,conversationId,id)
+   const clip=await loadClip(c,conversationId,id,controller.signal)
    if(token!==generation.current)return
    setPeaks(clip.peaks)
-   if(turn!==latestPlay){setStatus('idle');return}
-   const started=await playPcm(clip.pcm)
+   const started=await playPcm(clip.pcm,controller.signal)
    if(token!==generation.current){started.stop();return}
    playback.current=started;setStatus('playing');if(started.started())hear()
    await started.done
@@ -84,7 +87,7 @@ export function VoiceMessage({c,message,children,footer}:Props){
  const showText=(value:boolean)=>{setExpanded(value);if(value)hear()}
  useEffect(()=>{if(status!=='playing')return;const timer=setInterval(()=>{const active=playback.current;if(active)setProgress(active.duration?active.position()/active.duration:0)},80);return()=>clearInterval(timer)},[status])
  useEffect(()=>{if(live&&status!=='idle')stop()},[live])
- useEffect(()=>()=>{generation.current++;playback.current?.stop();playback.current=null;setStatus('idle')},[c.selectedId,key])
+ useEffect(()=>()=>{generation.current++;request.current?.abort();playback.current?.stop();playback.current=null;setStatus('idle')},[c.selectedId,key])
  useEffect(()=>{if(!note)return;const timer=setTimeout(()=>setNote(''),2500);return()=>clearTimeout(timer)},[note])
  const copy=async()=>{try{await navigator.clipboard.writeText(voice.script);setNote(t('已复制'))}catch{setNote(t('复制失败'))}}
  const open=(event:any)=>{if(event.defaultPrevented)return;menu.show(event)}

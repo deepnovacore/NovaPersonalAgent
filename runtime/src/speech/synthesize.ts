@@ -38,8 +38,10 @@ export function speechErrorCode(error:unknown):SpeechErrorCode{
   // connect: key, address and network failures are indistinguishable. handshake: the socket opened but the session was refused.
   return code==='configuration'?'speech_not_configured':code==='connect'?'speech_network':code==='handshake'?'speech_voice':'speech_failed'
  }
+ // The HTTP adapters name a request that never completed; nothing else about it leaves them.
+ if(/^(?:Compatible|Gemini) speech network$/u.test(message))return 'speech_network'
  // Self-hosted calls fetch directly, so a transport failure surfaces as the runtime's own TypeError.
- if(error instanceof TypeError&&/fetch failed/iu.test(message))return 'speech_network'
+ if(error instanceof TypeError&&/fetch failed|terminated/iu.test(message))return 'speech_network'
  return 'speech_failed'
 }
 
@@ -51,16 +53,25 @@ const settled=async(work:()=>Promise<unknown>,ms:number)=>{
 /**
  * open -> events draining in parallel -> sendText -> finish -> collect -> close. Events are consumed from the start because
  * some providers block `finish` (self-hosted) or cap queued jobs (Gemini, compatible) until audio is read. `close` always runs.
+ * Every step is raced against one owned signal, so a provider that ignores cancellation cannot hold the caller; whatever aborts it first
+ * (the caller, the deadline or a failed stream) is the reported cause. A plain timer is used because a combined signal can be collected.
  */
 export async function synthesizeSpeech(factory:TtsFactory,text:string,signal?:AbortSignal,options:{timeoutMs?:number}={}):Promise<Uint8Array>{
- const own=new AbortController(),deadline=AbortSignal.timeout(options.timeoutMs??SPEECH_TIMEOUT_MS)
- const owned=AbortSignal.any([own.signal,deadline,...(signal?[signal]:[])])
- let session:TtsSession|undefined,failed=true
- try{
+ const own=new AbortController(),owned=own.signal
+ const stopped=new Promise<never>((_resolve,reject)=>{owned.addEventListener('abort',()=>reject(owned.reason as Error),{once:true})})
+ void stopped.catch(()=>undefined)
+ const cancelled=()=>own.abort(new SpeechAborted())
+ const timer=setTimeout(()=>own.abort(new SpeechError('speech_timeout')),options.timeoutMs??SPEECH_TIMEOUT_MS)
+ signal?.addEventListener('abort',cancelled,{once:true})
+ if(signal?.aborted)cancelled()
+ let opening:Promise<TtsSession>|undefined,opened:TtsSession|undefined,failed=true
+ const work=async()=>{
   const segments=speechSegments(text)
   if(!segments.length)throw new SpeechError('speech_failed')
-  session=await factory.openClient().open(owned)
-  const live=session,chunks:Uint8Array[]=[];let size=0,drainError:unknown
+  owned.throwIfAborted()
+  opening=factory.openClient().open(owned)
+  const live=opened=await opening,chunks:Uint8Array[]=[];let size=0
+  owned.throwIfAborted()
   const drain=(async()=>{
    try{
     for await(const event of live.events(owned)){
@@ -68,32 +79,32 @@ export async function synthesizeSpeech(factory:TtsFactory,text:string,signal?:Ab
      if(size>SPEECH_MAX_BYTES)throw new SpeechError('speech_failed')
      chunks.push(event.pcm)
     }
-   }catch(error){drainError=error;throw error}
+   }catch(error){own.abort(error);throw error}
   })()
   // The drain is awaited below; this branch only guarantees a rejection is never unhandled while sending.
   void drain.catch(()=>undefined)
-  try{
-   for(const segment of segments)await live.sendText(segment,owned)
-   await live.finish(owned)
-  }catch(error){
-   // A stream that already failed is the root cause; later aborts are our own doing.
-   throw drainError??error
-  }
+  // A provider that ignores cancellation may settle after the session was closed; nothing more is sent then.
+  for(const segment of segments){await live.sendText(segment,owned);owned.throwIfAborted()}
+  await live.finish(owned)
   await drain
   const pcm=Buffer.concat(chunks),even=pcm.length-pcm.length%2
   if(!even)throw new SpeechError('speech_failed')
-  failed=false
   return new Uint8Array(pcm.buffer,pcm.byteOffset,even).slice()
+ }
+ try{
+  const pcm=await Promise.race([work(),stopped])
+  failed=false
+  return pcm
  }catch(error){
-  if(signal?.aborted)throw new SpeechAborted()
-  if(deadline.aborted)throw new SpeechError('speech_timeout')
-  throw new SpeechError(speechErrorCode(error))
+  const cause:unknown=owned.aborted?owned.reason:error
+  throw cause instanceof SpeechAborted?cause:new SpeechError(speechErrorCode(cause))
  }finally{
-  own.abort()
-  if(session){
-   const closing=session
+  clearTimeout(timer);signal?.removeEventListener('abort',cancelled)
+  own.abort(new SpeechAborted())
+  if(opened){
+   const closing=opened
    if(failed)await settled(()=>closing.cancel(),CLOSE_GRACE_MS)
    await settled(()=>closing.close(),CLOSE_GRACE_MS)
-  }
+  }else if(opening)void opening.then(late=>late.close()).catch(()=>undefined) // Opened after the caller was already released.
  }
 }

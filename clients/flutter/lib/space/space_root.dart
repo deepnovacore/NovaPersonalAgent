@@ -1081,9 +1081,16 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     // Dictation and a call never share the microphone (AudioOwner also refuses).
     if (call == null || call.busy || dictation?.busy == true) return;
     // A message being spoken yields the audio to the call.
-    final speech = _voiceMessages?.player;
-    if (speech != null && speech.active) await speech.stop();
+    await SpeechPlayer.yieldAudio();
     if (!mounted || call.busy || dictation?.busy == true) return;
+    // Left the app meanwhile: a call never starts from the background.
+    if (const [
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.detached,
+    ].contains(WidgetsBinding.instance.lifecycleState)) {
+      return;
+    }
     _leaveDictation();
     setState(() => _callPanel = true);
     unawaited(call.start('chat:main'));
@@ -1127,13 +1134,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     _dictationBase = chat.text;
     _dictationTarget = _composerTarget;
-    // A message being spoken yields the audio to the microphone.
-    final speech = _voiceMessages?.player;
-    if (speech != null && speech.active) {
-      unawaited(speech.stop().then((_) => mounted ? d.begin(language) : null));
-    } else {
-      unawaited(d.begin(language));
-    }
+    unawaited(d.begin(language));
   }
 
   Future<void> _open() async {
