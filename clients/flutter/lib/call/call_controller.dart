@@ -29,6 +29,8 @@ class CallController extends ChangeNotifier {
     this.openVoiceSettings,
     this.beforeCall,
     this.afterCall,
+    this.loadMonitor,
+    this.saveMonitor,
     this.language = _zh,
     this.confirmWindow = const Duration(minutes: 2),
   });
@@ -51,6 +53,12 @@ class CallController extends ChangeNotifier {
   final Future<void> Function(CallOutcome outcome)? afterCall;
   final String Function() language;
   final Duration confirmWindow;
+
+  /// The owner's saved listening choice, kept across calls.
+  final Future<CallMonitorMode?> Function()? loadMonitor;
+  final Future<void> Function(CallMonitorMode mode)? saveMonitor;
+  CallMonitorMode monitorMode = CallMonitorMode.both;
+  bool _monitorLoaded = false;
 
   CallProposal? proposal;
   CallSession? session;
@@ -78,6 +86,12 @@ class CallController extends ChangeNotifier {
       return {'status': 'refused', 'reason': 'calls_unavailable'};
     }
     if (!readiness.supported) return {'status': 'refused', 'reason': 'unsupported'};
+    if (!_monitorLoaded) {
+      _monitorLoaded = true;
+      try {
+        monitorMode = await loadMonitor?.call() ?? monitorMode;
+      } catch (_) {}
+    }
     final pending = proposal = CallProposal(task, readiness, await _voice());
     outcome = null;
     notifyListeners();
@@ -94,6 +108,16 @@ class CallController extends ChangeNotifier {
     }
     final result = await _run(confirmed);
     return result.toToolResult();
+  }
+
+  Future<void> setMonitor(CallMonitorMode mode) async {
+    monitorMode = mode;
+    _monitorLoaded = true;
+    notifyListeners();
+    try {
+      await saveMonitor?.call(mode);
+    } catch (_) {}
+    await session?.setMonitor(mode);
   }
 
   Future<void> refreshReadiness() async {
@@ -169,6 +193,7 @@ class CallController extends ChangeNotifier {
           platform: platform,
           provider: provider,
           task: task.copyWith(number: number),
+          monitorMode: monitorMode,
         )..addListener(notifyListeners);
         proposal = null;
         notifyListeners();

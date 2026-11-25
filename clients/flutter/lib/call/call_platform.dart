@@ -14,6 +14,26 @@ class CallReadiness {
   bool get ready => supported && helper && granted && phonePermission;
 }
 
+/// What the phone owner hears of the call; switchable while it runs.
+enum CallMonitorMode {
+  both,
+  farEnd,
+  agent,
+  off;
+
+  String get wire => switch (this) {
+    both => 'both',
+    farEnd => 'far_end',
+    agent => 'agent',
+    off => 'off',
+  };
+
+  static CallMonitorMode parse(String? wire) => values.firstWhere(
+    (m) => m.wire == wire,
+    orElse: () => both,
+  );
+}
+
 /// Native side of a carrier call; see CallBridge.kt for the contract.
 abstract interface class CallPlatform {
   Stream<Map<String, Object?>> get events;
@@ -25,7 +45,8 @@ abstract interface class CallPlatform {
 
   /// The dialable form, or throws [PlatformException] with the refusal code.
   Future<String> validate(String number);
-  Future<String> start(String number, {required int maxSeconds, required bool monitor});
+  Future<String> start(String number, {required int maxSeconds, required CallMonitorMode monitor});
+  Future<void> setMonitor(String callId, CallMonitorMode mode);
   Future<void> write(String callId, Uint8List pcm24k);
   Future<void> interrupt(String callId);
   Future<void> dtmf(String callId, String digits);
@@ -72,8 +93,11 @@ class ChannelCallPlatform implements CallPlatform {
   }
 
   @override
-  Future<String> start(String number, {required int maxSeconds, required bool monitor}) async =>
-      (await _call('start', {'number': number, 'maxSeconds': maxSeconds, 'monitor': monitor}))['callId'] as String;
+  Future<String> start(String number, {required int maxSeconds, required CallMonitorMode monitor}) async =>
+      (await _call('start', {'number': number, 'maxSeconds': maxSeconds, 'monitor': monitor.wire}))['callId'] as String;
+  @override
+  Future<void> setMonitor(String callId, CallMonitorMode mode) =>
+      _call('setMonitor', {'callId': callId, 'mode': mode.wire});
   @override
   Future<void> write(String callId, Uint8List pcm24k) => _call('write', {'callId': callId, 'pcm': pcm24k});
   @override

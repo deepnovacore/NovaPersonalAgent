@@ -309,6 +309,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           final config = await voiceSettings.read();
           return config == null ? null : createVoiceProvider(config);
         },
+        loadMonitor: () async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          return CallMonitorMode.parse(saved.callMonitor);
+        },
+        saveMonitor: (mode) async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          await saved.saveCallMonitor(mode.wire);
+        },
         // The carrier call and a live voice chat cannot share the audio path.
         beforeCall: () async {
           final voice = phoneVoice;

@@ -26,6 +26,7 @@ class FakeCallPlatform implements CallPlatform {
   String? prepareError;
   bool permissionGranted = true;
   String callId = 'c1';
+  final startModes = <CallMonitorMode>[];
 
   void push(String type, [Map<String, Object?> extra = const {}]) =>
       _events.add({'callId': callId, 'type': type, ...extra});
@@ -61,14 +62,18 @@ class FakeCallPlatform implements CallPlatform {
   Future<String> start(
     String number, {
     required int maxSeconds,
-    required bool monitor,
+    required CallMonitorMode monitor,
   }) async {
     log.add('start:$number');
+    startModes.add(monitor);
     final error = startError;
     if (error != null) throw error;
     return callId;
   }
 
+  @override
+  Future<void> setMonitor(String callId, CallMonitorMode mode) async =>
+      log.add('setMonitor:${mode.wire}');
   @override
   Future<void> write(String callId, Uint8List pcm24k) async {
     log.add('write');

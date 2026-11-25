@@ -3,9 +3,6 @@ package com.nova.nova_mobile.calls
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -52,7 +49,7 @@ object CallRuns {
 
     /** Blocking (binder calls); throws [CallRefused]. */
     @Synchronized
-    fun start(context: Context, number: String, maxSeconds: Int, monitor: Boolean): String {
+    fun start(context: Context, number: String, maxSeconds: Int, monitor: MonitorMode): String {
         val app = context.applicationContext
         if (Build.VERSION.SDK_INT < CallAudioService.MIN_SDK || !CallAccess.supported(app)) throw CallRefused("unsupported")
         val audio = CallAccess.audio(HelperHub.of(app).shell.value) ?: throw CallRefused("helper_unavailable")
@@ -101,7 +98,7 @@ class CallRun internal constructor(
     private val claim: CallClaim,
     private val audio: INovaCallAudio,
     maxSeconds: Int,
-    private val monitorWanted: Boolean,
+    @Volatile private var monitorMode: MonitorMode,
 ) {
     private val deadlines = CallDeadlines(SystemClock.elapsedRealtime(), maxSeconds)
     private val teardown = CallTeardown()
@@ -111,7 +108,7 @@ class CallRun internal constructor(
     private val writeLock = Any()
     private val keypad = Executors.newSingleThreadExecutor()
     @Volatile private var link: CallAudioLink? = null
-    @Volatile private var monitor: Monitor? = null
+    @Volatile private var monitor: CallMonitor? = null
     @Volatile private var audioLostAt = 0L
 
     val ended: Boolean get() = teardown.finished
@@ -132,8 +129,14 @@ class CallRun internal constructor(
     fun interrupt(): Int = synchronized(writeLock) {
         val ms = uplink.interrupt()
         link?.interrupt()
-        monitor?.flush()
+        monitor?.interrupt()
         ms
+    }
+
+    /** Takes effect on the next 20 ms frame. */
+    fun setMonitor(mode: MonitorMode) {
+        monitorMode = mode
+        monitor?.mode = mode
     }
 
     fun dtmf(digits: String) {
@@ -195,10 +198,9 @@ class CallRun internal constructor(
         if (!teardown.add { opened.close() }) { opened.close(); return }
         link = opened
         emit("audio_ready", "backend" to CallAudioService.backendName(opened.backend))
-        if (monitorWanted) {
-            val local = Monitor.open { monitorOff() }
-            if (local == null || !teardown.add { local.release() }) { local?.release(); monitorOff() } else monitor = local
-        }
+        // Opened even when off, so the owner can switch listening on mid-call.
+        val local = CallMonitor.open(monitorMode) { monitorOff() }
+        if (local == null || !teardown.add { local.release() }) { local?.release(); monitorOff() } else monitor = local
         thread(name = "nova-call-down", isDaemon = true) { readFarEnd(opened) }
         thread(name = "nova-call-up", isDaemon = true) { pace(opened) }
     }
@@ -215,7 +217,7 @@ class CallRun internal constructor(
             while (!ended) {
                 val frame = ByteArray(CallAudioService.DOWN_FRAME)
                 input.readFully(frame)
-                monitor?.writeFarEnd(frame)
+                monitor?.farEnd(frame)
                 emit("pcm", "pcm" to frame)
             }
         } catch (_: IOException) {}
@@ -229,7 +231,7 @@ class CallRun internal constructor(
                     val frame = uplink.next()
                     if (frame == null) { uplink.idle()?.let(::emitPlayed); null } else {
                         opened.agent.write(frame.pcm)
-                        monitor?.write(frame.pcm)
+                        monitor?.agent(frame.pcm)
                         uplink.sent(frame.audio)?.let(::emitPlayed)
                         pace.sent(System.nanoTime())
                     }
@@ -241,57 +243,6 @@ class CallRun internal constructor(
         } catch (_: InterruptedException) {}
     }
 
-    /**
-     * The owner hears both halves of the call. The system only plays the far end on the call's
-     * own route (usually the quiet earpiece), so it is replayed here beside the agent's voice.
-     * The call microphone is muted meanwhile, so none of this leaks back into the call.
-     */
-    private class Monitor(private val track: AudioTrack, private val farEnd: AudioTrack?, private val off: () -> Unit) {
-        @Volatile private var failed = false
-
-        fun writeFarEnd(pcm: ByteArray) {
-            if (!failed) runCatching { farEnd?.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING) }
-        }
-
-        fun write(pcm: ByteArray) {
-            if (failed) return
-            val written = runCatching { track.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING) }.getOrDefault(-1)
-            if (written < 0) fail()
-        }
-
-        fun flush() { if (!failed && runCatching { track.pause(); track.flush(); track.play() }.isFailure) fail() }
-
-        fun release() {
-            failed = true
-            for (t in listOfNotNull(track, farEnd)) { runCatching { t.stop() }; runCatching { t.release() } }
-        }
-
-        private fun fail() { if (!failed) { failed = true; thread(isDaemon = true) { off() } } }
-
-        companion object {
-            fun open(off: () -> Unit): Monitor? = runCatching {
-                val agent = track(CallAudioService.UP_RATE, CallAudioService.UP_FRAME) ?: return@runCatching null
-                Monitor(agent, runCatching { track(CallAudioService.DOWN_RATE, CallAudioService.DOWN_FRAME) }.getOrNull(), off)
-            }.getOrNull()
-
-            private fun track(rate: Int, frame: Int): AudioTrack? {
-                val format = AudioFormat.Builder().setSampleRate(rate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
-                val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                val track = AudioTrack.Builder()
-                    // Not a voice-communication stream: sharing that routing strategy with the
-                    // helper's uplink track makes the audio policy invalidate both, again and again.
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM)
-                    // Room for the pacer's lead plus scheduling jitter.
-                    .setBufferSizeInBytes(maxOf(min, frame * 15)).build()
-                if (track.state != AudioTrack.STATE_INITIALIZED) { track.release(); return null }
-                track.play()
-                return track
-            }
-        }
-    }
 
     private companion object {
         const val WATCH_MS = 50L

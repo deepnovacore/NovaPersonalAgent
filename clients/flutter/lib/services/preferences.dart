@@ -9,6 +9,11 @@ final class Preferences {
     await storage.setString('language', language);
   }
 
+  String? get callMonitor => storage.getString('call_monitor');
+  Future<void> saveCallMonitor(String wire) async {
+    await storage.setString('call_monitor', wire);
+  }
+
   bool get showProcess => storage.getBool('show_process') ?? true;
   Future<void> saveShowProcess(bool value) async {
     try {

@@ -17,14 +17,13 @@ class CallSession extends ChangeNotifier {
     required this.provider,
     required this.task,
     this.maxSeconds = 600,
-    this.monitor = true,
+    this.monitorMode = CallMonitorMode.both,
     this.silenceLimit = const Duration(seconds: 30),
   });
   final CallPlatform platform;
   final VoiceProvider provider;
   final CallTask task;
   final int maxSeconds;
-  final bool monitor;
   final Duration silenceLimit;
 
   static const _epoch = 1;
@@ -32,7 +31,10 @@ class CallSession extends ChangeNotifier {
 
   CallStage stage = CallStage.connecting;
   final captions = <CallCaption>[];
-  bool monitorOn = false;
+  CallMonitorMode monitorMode;
+
+  /// Whether this phone can play the call to its owner at all.
+  bool monitorOn = true;
   String? _callId;
   final _done = Completer<CallOutcome>();
   StreamSubscription<Map<String, Object?>>? _platformEvents;
@@ -70,9 +72,8 @@ class CallSession extends ChangeNotifier {
       _callId = await platform.start(
         task.number,
         maxSeconds: maxSeconds,
-        monitor: monitor,
+        monitor: monitorMode,
       );
-      monitorOn = monitor;
       _stage(CallStage.dialing);
     } on PlatformException catch (e) {
       _finish(CallOutcome(CallStatus.failed, reason: e.code));
@@ -90,6 +91,15 @@ class CallSession extends ChangeNotifier {
     if (id == null || stage == CallStage.ended) return;
     _localReason = 'takeover';
     await _quietly(() => platform.takeover(id));
+  }
+
+  /// Takes effect on the live call at once.
+  Future<void> setMonitor(CallMonitorMode mode) async {
+    monitorMode = mode;
+    notifyListeners();
+    final id = _callId;
+    if (id == null || stage == CallStage.ended) return;
+    await _quietly(() => platform.setMonitor(id, mode));
   }
 
   void _stage(CallStage next) {

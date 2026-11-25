@@ -19,6 +19,8 @@ void main() {
   CallController build({
     Duration window = const Duration(minutes: 2),
     bool withProvider = true,
+    Future<CallMonitorMode?> Function()? load,
+    Future<void> Function(CallMonitorMode)? save,
   }) {
     created = withProvider ? provider : null;
     return CallController(
@@ -28,6 +30,8 @@ void main() {
       beforeCall: () async => before++,
       afterCall: (o) async => after.add(o),
       confirmWindow: window,
+      loadMonitor: load,
+      saveMonitor: save,
     );
   }
 
@@ -204,5 +208,60 @@ void main() {
       const CallOutcome(CallStatus.completed).toToolResult(),
       isNot(contains('what_the_user_can_do')),
     );
+  });
+
+  test('the saved monitor mode is loaded once, saved on change and reused', () async {
+    final saved = <CallMonitorMode>[];
+    var loads = 0;
+    final calls = build(
+      load: () async {
+        loads++;
+        return CallMonitorMode.agent;
+      },
+      save: (m) async => saved.add(m),
+    );
+    var pending = calls.request(_args);
+    await settle();
+    expect(calls.monitorMode, CallMonitorMode.agent);
+    calls.confirm(calls.proposal!.task);
+    await settle();
+    expect(platform.startModes, [CallMonitorMode.agent]);
+
+    await calls.setMonitor(CallMonitorMode.farEnd);
+    expect(saved, [CallMonitorMode.farEnd]);
+    expect(platform.calls('setMonitor'), ['setMonitor:far_end']);
+
+    platform.push('audio_ready');
+    await settle();
+    await calls.session!.hangup();
+    platform.push('ended', {'reason': 'local_hangup', 'connectedMs': 1000});
+    await pending;
+
+    pending = calls.request(_args);
+    await settle();
+    calls.confirm(calls.proposal!.task);
+    await settle();
+    expect(platform.startModes.last, CallMonitorMode.farEnd);
+    expect(loads, 1);
+    platform.push('audio_ready');
+    await settle();
+    await calls.session!.hangup();
+    platform.push('ended', {'reason': 'local_hangup', 'connectedMs': 1000});
+    await pending;
+  });
+
+  test('a failing load or save does not block the call', () async {
+    final calls = build(
+      load: () async => throw StateError('x'),
+      save: (_) async => throw StateError('y'),
+    );
+    final pending = calls.request(_args);
+    await settle();
+    expect(calls.proposal, isNotNull);
+    expect(calls.monitorMode, CallMonitorMode.both);
+    await calls.setMonitor(CallMonitorMode.off);
+    expect(calls.monitorMode, CallMonitorMode.off);
+    calls.decline();
+    await pending;
   });
 }

@@ -48,7 +48,7 @@ class CallBridge private constructor(private val app: Context) {
                         "start" -> {
                             val number = args["number"] as? String ?: throw CallRefused("invalid_number")
                             val maxSeconds = (args["maxSeconds"] as? Number)?.toInt() ?: throw CallRefused("invalid_arguments")
-                            val monitor = args["monitor"] as? Boolean ?: false
+                            val monitor = MonitorMode.parse(args["monitor"] as? String)
                             mapOf("callId" to withContext(Dispatchers.IO) { CallRuns.start(app, number, maxSeconds, monitor) })
                         }
                         "write" -> { runFor(args)?.write(args["pcm"] as? ByteArray ?: throw CallRefused("invalid_arguments")); emptyMap() }
@@ -58,6 +58,7 @@ class CallBridge private constructor(private val app: Context) {
                             if (!CallNumbers.dtmfValid(digits)) throw CallRefused("invalid_digits")
                             runFor(args)?.dtmf(digits); emptyMap()
                         }
+                        "setMonitor" -> { runFor(args)?.setMonitor(MonitorMode.parse(args["mode"] as? String)); emptyMap() }
                         "hangup" -> { withContext(Dispatchers.IO) { runFor(args)?.hangup() }; emptyMap() }
                         "takeover" -> { withContext(Dispatchers.IO) { runFor(args)?.takeover() }; emptyMap() }
                         else -> { result.notImplemented(); return@launch }

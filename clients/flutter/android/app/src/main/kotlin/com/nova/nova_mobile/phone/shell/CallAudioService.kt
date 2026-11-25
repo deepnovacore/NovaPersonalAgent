@@ -190,6 +190,7 @@ class CallAudioService(
         private val death = IBinder.DeathRecipient { end(this, "owner_died") }
         private var downBytes = 0L; private var downDropped = 0L; private var downPeak = 0
         @Volatile private var upBytes = 0L
+        private var underruns = 0
         private var rebuilds = 0; private var lastHead = 0; private var headMovedAt = 0L
         @Volatile private var wroteAt = 0L
 
@@ -310,6 +311,7 @@ class CallAudioService(
             putString("ended", ended)
             putLong("downBytes", downBytes); putLong("downDropped", downDropped); putInt("downPeak", downPeak)
             putLong("upBytes", upBytes); putInt("upRebuilds", rebuilds)
+            putInt("upUnderruns", runCatching { synchronized(trackLock) { track }?.underrunCount }.getOrNull() ?: underruns)
             putInt("downRoute", runCatching { record?.routedDevice?.type }.getOrNull() ?: 0)
             putInt("upRoute", runCatching { synchronized(trackLock) { track }?.routedDevice?.type }.getOrNull() ?: 0)
         }
@@ -319,11 +321,14 @@ class CallAudioService(
             alive = false
             ended = reason
             runCatching { owner.unlinkToDeath(death, 0) }
+            underruns = runCatching { synchronized(trackLock) { track }?.underrunCount }.getOrNull() ?: 0
             runCatching { record?.stop() }
             runCatching { record?.release() }
             synchronized(trackLock) { runCatching { track?.release() }; track = null }
             (down + up).forEach { runCatching { it.close() } }
-            Log.i(TAG, "session ended: $reason")
+            // Counters only: whether the far end can have missed agent audio.
+            Log.i(TAG, "session ended: $reason backend=${backendName(backend)} down=$downBytes dropped=$downDropped " +
+                "peak=$downPeak up=$upBytes underruns=$underruns rebuilds=$rebuilds")
         }
     }
 

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/call/call_platform.dart';
 import 'package:nova_mobile/call/call_session.dart';
 import 'package:nova_mobile/call/call_task.dart';
 import 'package:nova_mobile/voice/voice_provider.dart';
@@ -270,5 +271,34 @@ void main() {
     platform.callId = 'c1';
     platform.push('ended', {'reason': 'busy'});
     expect((await done).status, CallStatus.busy);
+  });
+
+  test('start passes the monitor mode and setMonitor forwards the wire mode', () async {
+    final s = CallSession(
+      platform: platform,
+      provider: provider,
+      task: _task,
+      monitorMode: CallMonitorMode.agent,
+    );
+    final done = await talking(s);
+    expect(platform.startModes, [CallMonitorMode.agent]);
+    await s.setMonitor(CallMonitorMode.farEnd);
+    expect(s.monitorMode, CallMonitorMode.farEnd);
+    expect(platform.calls('setMonitor'), ['setMonitor:far_end']);
+    await s.hangup();
+    platform.push('ended', {'reason': 'local_hangup'});
+    await done;
+    await s.setMonitor(CallMonitorMode.off);
+    expect(s.monitorMode, CallMonitorMode.off);
+    expect(platform.calls('setMonitor'), hasLength(1));
+  });
+
+  test('monitor_off marks local listening unavailable', () async {
+    final s = build();
+    expect(s.monitorOn, isTrue);
+    await talking(s);
+    platform.push('monitor_off');
+    await settle();
+    expect(s.monitorOn, isFalse);
   });
 }
