@@ -226,6 +226,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      enableDrag: false,
       builder: (_) => TodoEditor(
         row: row,
         language: widget.language,

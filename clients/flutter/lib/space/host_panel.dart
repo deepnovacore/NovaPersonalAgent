@@ -59,6 +59,15 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
   Future<void> _patch(String method, Map<String, dynamic> params) =>
       _send('settings.patch', {'method': method, 'params': params});
 
+  Future<bool> _confirm(String title, String action) async =>
+      await showNovaActions(
+        context,
+        language: widget.language,
+        title: title,
+        actions: [(value: 'yes', label: action, destructive: true)],
+      ) ==
+      'yes';
+
   Future<String?> _ask(
     String title,
     String initial, {
@@ -68,6 +77,8 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
     final controller = TextEditingController(text: initial);
     final value = await showSpaceDialog<String>(
       context: context,
+      language: widget.language,
+      dirty: editedSince([controller]),
       builder: (context) => AlertDialog(
         title: Text(title),
         content: TextField(
@@ -282,8 +293,17 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                           key: ValueKey('host.credential.clear.${c['name']}'),
                           tooltip: t('清除', 'Clear'),
                           icon: const Icon(LucideIcons.trash2),
-                          onPressed: () =>
-                              _send('secret.clear', {'name': c['name']}),
+                          onPressed: () async {
+                            if (await _confirm(
+                              t(
+                                '清除${_providerLabel('${c['name']}')}的密钥？用到它的功能会停止，再用要重新填写。',
+                                'Clear the ${_providerLabel('${c['name']}')} key? Features that use it stop until you enter it again.',
+                              ),
+                              t('清除密钥', 'Clear key'),
+                            )) {
+                              await _send('secret.clear', {'name': c['name']});
+                            }
+                          },
                         ),
                     ],
                   ),
@@ -371,7 +391,17 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                 NovaTile(
                   key: const ValueKey('host.feishu.logout'),
                   title: t('退出登录', 'Sign out'),
-                  onTap: () => _send('connector.feishu', {'action': 'logout'}),
+                  onTap: () async {
+                    if (await _confirm(
+                      t(
+                        '退出电脑上的飞书登录？再用要重新登录。',
+                        'Sign out of Feishu on your computer? You will need to sign in again.',
+                      ),
+                      t('退出登录', 'Sign out'),
+                    )) {
+                      await _send('connector.feishu', {'action': 'logout'});
+                    }
+                  },
                 ),
             ],
           ),

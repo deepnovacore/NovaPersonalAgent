@@ -79,16 +79,17 @@ test('closing settings releases recording and clears UI ownership after phone mi
   const begin = source.indexOf("window.on('closed', () => {", open)
   const body = source.slice(begin, source.indexOf('\n  })', begin) + 5)
   const handlers = new Map()
-  let released = 0
+  let released = 0, resets = 0
   const context = vm.createContext({
     window: {on: (event, callback) => handlers.set(event, callback)},
     endVoiceprintRecording: () => { released++ },
-    settingsWindow: {}, pendingSettingsCategory: 'connections',
+    settingsGuard: {reset() { resets++ }}, settingsWindow: {}, pendingSettingsCategory: 'connections',
   })
   vm.runInContext(body, context)
   assert.equal(typeof handlers.get('closed'), 'function')
   assert.doesNotThrow(() => handlers.get('closed')())
   assert.equal(released, 1)
+  assert.equal(resets, 1, 'nothing unsaved outlives the window')
   assert.equal(context.settingsWindow, null)
   assert.equal(context.pendingSettingsCategory, null)
 })

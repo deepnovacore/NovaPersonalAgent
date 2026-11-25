@@ -45,6 +45,8 @@ Future<void> showModelSettingsEditor(
   try {
     await showLocalDialog<void>(
       context: context,
+      language: language,
+      dirty: editedSince([endpoint, model, key], () => (protocol, providerId)),
       builder: (context) => StatefulBuilder(
         builder: (context, setState) {
           void invalidateModels() {

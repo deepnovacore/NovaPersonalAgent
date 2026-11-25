@@ -374,6 +374,18 @@ class ConversationStore extends ChangeNotifier {
 
   /// Drops every message and per-conversation derived state (voice delivery
   /// records, in-flight turn checkpoint). The conversation itself is kept.
+  /// Keeps unsent composer text across restarts. Unknown rows are ignored.
+  Future<void> saveDraft(String id, String text) => _write((data) {
+    final row = (data['conversations'] as List)
+        .where((row) => row['id'] == id)
+        .firstOrNull;
+    if (text.isEmpty) {
+      row?.remove('draft');
+    } else {
+      row?['draft'] = text;
+    }
+  });
+
   Future<void> clearConversation(String id) => _write((data) {
     final item = (data['conversations'] as List).firstWhere(
       (e) => e['id'] == id,

@@ -1014,6 +1014,8 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
         if (!mounted) return;
         final value = await showLocalDialog<String>(
           context: context,
+          language: widget.language,
+          dirty: () => key.text.isNotEmpty || model.text.isNotEmpty,
           builder: (context) => StatefulBuilder(
             builder: (context, setDialog) => AlertDialog(
               title: Text(copy.changeKey),

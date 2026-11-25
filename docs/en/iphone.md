@@ -12,7 +12,7 @@ The mobile companion app **NovaCore** (`clients/flutter`) supports both **iOS an
 1. On the desktop, open **Settings → Devices** (设置 → 设备). Under **Connection**, keep **Tailscale automatic setup** (or choose **Advanced: existing relay** and enter your self-hosted [relay](../../relay/README.md)), then choose **Create Space**.
 2. In **Connect your phone**, choose **Create one-time pairing code** to show a QR code.
 3. In NovaCore on iOS or Android, create a Space, choose **Connect to a computer**, and scan the code or paste it.
-4. Back on the desktop, under **Phone waiting to connect**, enter the full fingerprint shown on the phone and choose **Confirm pairing**.
+4. Back on the desktop, **A phone wants to connect** appears by itself. Compare the fingerprint with the one on the phone and choose **It matches, connect**.
 
 The first confirmed phone on a fresh Host becomes the Space **owner**. Only the owner can approve Host actions from the phone and manage Host settings, model keys and Feishu sign-in. You can revoke paired devices from the desktop or CLI at any time. For the full flow and network requirements, see [Space / Host / Client setup and deployment](space-host-client.md).
 

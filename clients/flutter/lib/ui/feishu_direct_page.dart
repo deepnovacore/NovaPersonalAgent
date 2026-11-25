@@ -453,36 +453,95 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     }
   }
 
-  Future<void> _revokeProcessing() async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          t(
-            '停止使用消息并删除生成内容？',
-            'Stop using messages and delete generated content?',
-          ),
+  Future<bool> _confirm(String title, String body, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(t('取消', 'Cancel')),
+            ),
+            FilledButton(
+              key: const ValueKey('feishu.confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
+          ],
         ),
-        content: Text(
-          t(
-            '将删除这台设备上生成的近况与个人信息，已同步的消息仍保留。再次生成时需要重新同意。',
-            'Generated updates and personal info will be deleted from this device. Synced messages will remain. Generating again will require your consent.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('停止并删除', 'Stop and delete')),
-          ),
-        ],
+      ) ==
+      true;
+
+  Future<void> _removeChat(String id) async {
+    if (!await _confirm(
+      t('停止同步并删除消息？', 'Stop syncing and delete messages?'),
+      t(
+        '这个聊天已同步到手机的消息会删除。所有聊天都会停止用于生成近况，再次生成时需要重新同意。飞书里的消息不受影响。',
+        'Messages synced from this chat will be deleted from this phone. All chats stop being used for updates until you consent again. Messages in Feishu are not affected.',
       ),
-    );
-    if (accepted != true) return;
+      t('停止并删除', 'Stop and delete'),
+    )) {
+      return;
+    }
+    await _run(() => host.sources.remove(id));
+  }
+
+  void _closeSession() {
+    timer?.cancel();
+    session = null;
+    chats.clear();
+    chatPage = null;
+  }
+
+  Future<void> _disconnect() async {
+    if (!await _confirm(
+      t('断开飞书？', 'Disconnect Feishu?'),
+      t(
+        '会撤销飞书授权，并删除同步到这台手机的消息，以及由它们生成的近况与个人信息。飞书里的消息不受影响，之后可以重新授权。',
+        'This revokes Feishu access and deletes the messages synced to this phone, with the updates and personal info generated from them. Messages in Feishu are not affected, and you can authorize again later.',
+      ),
+      t('断开并删除', 'Disconnect and delete'),
+    )) {
+      return;
+    }
+    await _run(() async {
+      _closeSession();
+      await host.disconnect(revoke: true);
+    });
+  }
+
+  Future<void> _forgetApp() async {
+    if (!await _confirm(
+      t('改用其他飞书应用？', 'Use another Feishu app?'),
+      t(
+        '会移除这台手机上保存的应用凭据。要再用现在这个应用，需要重新绑定。',
+        'This removes the app credentials saved on this phone. To use the current app again you will need to bind it again.',
+      ),
+      t('移除', 'Remove'),
+    )) {
+      return;
+    }
+    await _run(() async {
+      _closeSession();
+      await host.auth.forgetApp();
+      await host.synchronizeIdentity();
+    });
+  }
+
+  Future<void> _revokeProcessing() async {
+    if (!await _confirm(
+      t('停止使用消息并删除生成内容？', 'Stop using messages and delete generated content?'),
+      t(
+        '将删除这台设备上生成的近况与个人信息，已同步的消息仍保留。再次生成时需要重新同意。',
+        'Generated updates and personal info will be deleted from this device. Synced messages will remain. Generating again will require your consent.',
+      ),
+      t('停止并删除', 'Stop and delete'),
+    )) {
+      return;
+    }
     await host.sources.grantProcessing(provider!, 'profile', false);
     await profile.repository.clear();
   }
@@ -1137,12 +1196,13 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                                           TextButton(
                                             onPressed: busy
                                                 ? null
-                                                : () => _run(() async {
-                                                    await host.sources.remove(
-                                                      id,
-                                                    );
-                                                  }),
-                                            child: const Text('断开并删除本机消息'),
+                                                : () => _removeChat(id),
+                                            child: Text(
+                                              t(
+                                                '停止同步并删除',
+                                                'Stop syncing and delete',
+                                              ),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -1157,7 +1217,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               ],
             ),
           ],
-          if (host.auth.configured)
+          if (host.auth.configured && !host.auth.revocationPending)
             NovaSection(
               margin: const EdgeInsets.only(bottom: 12),
               children: [
@@ -1169,45 +1229,20 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                     leading: Icon(LucideIcons.settings2, color: Nova.secondary),
                     title: Text(t('连接管理', 'Connection settings')),
                     children: [
-                      if (!host.auth.revocationPending)
+                      // Disconnecting keeps the app, so authorizing again is
+                      // one step; only then can the app itself be replaced.
+                      if (host.auth.identity != null)
                         TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => _run(() async {
-                                  timer?.cancel();
-                                  session = null;
-                                  chats.clear();
-                                  chatPage = null;
-                                  await host.auth.forgetApp();
-                                  await host.synchronizeIdentity();
-                                }),
-                          child: const Text('移除本机应用凭据，改绑其他应用'),
+                          key: const ValueKey('feishu.disconnect'),
+                          onPressed: busy ? null : _disconnect,
+                          child: Text(t('断开飞书', 'Disconnect Feishu')),
+                        )
+                      else
+                        TextButton(
+                          key: const ValueKey('feishu.forget'),
+                          onPressed: busy ? null : _forgetApp,
+                          child: Text(t('改用其他飞书应用', 'Use another Feishu app')),
                         ),
-                      const Divider(),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => _run(() async {
-                                timer?.cancel();
-                                session = null;
-                                chats.clear();
-                                chatPage = null;
-                                await host.disconnect();
-                              }),
-                        child: const Text('断开本机连接并清理缓存'),
-                      ),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => _run(() async {
-                                timer?.cancel();
-                                session = null;
-                                chats.clear();
-                                chatPage = null;
-                                await host.disconnect(revoke: true);
-                              }),
-                        child: const Text('断开并撤销飞书授权'),
-                      ),
                     ],
                   ),
                 ),
