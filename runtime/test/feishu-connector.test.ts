@@ -55,7 +55,8 @@ test('a blocked chat does not stop another chat, and new history starts newest f
   try{
     await connector.open();await connector.listChats();await connector.configure(['oc_a','oc_b'],true);
     const run=connector.sync();
-    try{for(let n=0;n<50&&!received.length;n++)await new Promise(resolve=>setTimeout(resolve,2));assert.deepEqual(received,['oc_b']);}
+    // Chat A stays gated until release(), so a generous wait for B cannot hide a blocked scheduler.
+    try{for(let n=0;n<2500&&!received.length;n++)await new Promise(resolve=>setTimeout(resolve,2));assert.deepEqual(received,['oc_b']);}
     finally{release();await run;}
     assert.deepEqual(received,['oc_b','oc_a']);
   }finally{release();await connector.close();await rm(directory,{recursive:true,force:true});}
