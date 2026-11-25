@@ -158,7 +158,11 @@ class CallRun internal constructor(
         emit("ended", "reason" to reason, "connectedMs" to deadlines.connectedMs(SystemClock.elapsedRealtime()))
     }
 
-    private fun emit(type: String, vararg fields: Pair<String, Any?>) = CallRuns.emit(mapOf("callId" to id, "type" to type, *fields))
+    private fun emit(type: String, vararg fields: Pair<String, Any?>) {
+        // Lifecycle only; audio frames and progress ticks would flood the log.
+        if (type != "pcm" && type != "played") android.util.Log.i("NovaCallRun", "$type ${fields.filter { it.first != "pcm" }.joinToString { "${it.first}=${it.second}" }}")
+        CallRuns.emit(mapOf("callId" to id, "type" to type, *fields))
+    }
     private fun emitPlayed(played: Played) = emit("played", "ms" to played.ms, "drained" to played.drained)
 
     private fun watch() {
@@ -258,7 +262,9 @@ class CallRun internal constructor(
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
                 val min = AudioTrack.getMinBufferSize(CallAudioService.UP_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 val track = AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    // Not a voice-communication stream: sharing that routing strategy with the
+                    // helper's uplink track makes the audio policy invalidate both, again and again.
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM)
                     // Room for the pacer's lead plus scheduling jitter.

@@ -180,6 +180,11 @@ class CallController extends ChangeNotifier {
     } catch (_) {
       result = const CallOutcome(CallStatus.failed, reason: 'calls_unavailable');
     }
+    // Codes and durations only: never the number or what was said.
+    debugPrint(
+      '[NovaCall] ended status=${result.status.name} reason=${result.reason} '
+      'connected_ms=${result.connectedMs} lines=${result.transcript.length}',
+    );
     proposal = null;
     session = null;
     outcome = result;

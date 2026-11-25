@@ -1042,9 +1042,12 @@ class ToolRunner {
           record['operation_id'] as String,
           userUtterance: userUtterance,
         );
-        // Native tasks and shell commands enforce their own execution deadlines.
+        // Native tasks, shell commands and phone calls enforce their own
+        // execution deadlines; a call lasts minutes.
         final output =
-            tool.name == 'device.run_task' || tool.name == 'shell.execute'
+            tool.name == 'device.run_task' ||
+                tool.name == 'shell.execute' ||
+                tool.name == 'phone.call'
             ? await execution
             : await execution.timeout(const Duration(seconds: 65));
         if (tool.name == 'device.run_task' && output['status'] == 'denied') {
