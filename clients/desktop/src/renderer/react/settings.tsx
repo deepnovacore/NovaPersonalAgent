@@ -14,7 +14,7 @@ import { startupMessage } from '../startup-notice.mjs';
 import { settingsLayout, LayoutNode } from './settings/layout';
 import { Action, Field } from './settings/controls';
 import { SkinPanel, VisorPanel, PermissionsPanel, UsagePanel, SkillsPanel, KnowledgePanel, DisplayPanel } from './settings/panels';
-import { ProactivityPanel, ChatGptPanel } from './settings/live';
+import { ProactivityPanel, ChatGptPanel, submitBriefing } from './settings/live';
 import { CapabilitiesPanel, ModuleToggle } from './settings/capabilities';
 import { ConnectorsPage } from './settings/connectors';
 import { ModelRoutesPanel } from './settings/models';
@@ -22,16 +22,21 @@ import { LocalModelsPanel } from './settings/local-models';
 import {SettingsCategoryIcon} from './settings/icons';
 import {NewsPreferencesPanel} from './settings/news';
 import { VoiceprintPanel } from './settings/voiceprint';
-const SECRET_LABELS: any = { minicpmRealtimeApiKey: 'MiniCPM-o', personaplexRealtimeApiKey: 'PersonaPlex', openaiCompatibleApiKey: 'OpenAI-compatible LLM', compatibleAsrApiKey: 'OpenAI-compatible ASR', compatibleTtsApiKey: 'OpenAI-compatible TTS', selfHostedAsrApiKey: 'Self-hosted ASR', selfHostedLlmApiKey: 'Self-hosted LLM', selfHostedTtsApiKey: 'Self-hosted TTS', composioApiKey: 'Composio', dashscopeApiKey: 'DashScope', stepfunApiKey: 'StepFun', openaiApiKey: 'OpenAI', geminiApiKey: 'Google Gemini', tavilyApiKey: 'Tavily', openrouterApiKey: 'OpenRouter · Jev', arkApiKey: 'Ark', deepseekApiKey: 'DeepSeek（官方）', doubaoBigmodelApiKey: '火山语音' };
+const SECRET_LABELS: any = { minicpmRealtimeApiKey: 'MiniCPM-o', personaplexRealtimeApiKey: 'PersonaPlex', openaiCompatibleApiKey: 'OpenAI-compatible LLM', compatibleAsrApiKey: 'OpenAI-compatible ASR', compatibleTtsApiKey: 'OpenAI-compatible TTS', selfHostedAsrApiKey: 'Self-hosted ASR', selfHostedLlmApiKey: 'Self-hosted LLM', selfHostedTtsApiKey: 'Self-hosted TTS', composioApiKey: 'Composio', githubToken: 'GitHub', dashscopeApiKey: 'DashScope', stepfunApiKey: 'StepFun', openaiApiKey: 'OpenAI', geminiApiKey: 'Google Gemini', tavilyApiKey: 'Tavily', openrouterApiKey: 'OpenRouter · Jev', arkApiKey: 'Ark', deepseekApiKey: 'DeepSeek（官方）', doubaoBigmodelApiKey: '火山语音' };
 const ALIASES: any = { 'startup-view': 'startupView', 'wake-word-enabled': 'wakeWordEnabled', 'auto-hide-seconds': 'autoHideSeconds', 'coding-progress-narration': 'codingProgressNarration', heartbeat: 'codexHeartbeatSeconds', 'coding-provider': 'codingBackend', 'memory-prerecall-enabled': 'memoryPrerecallEnabled' };
 const WORKSPACE_TEXT: any = { opened: '已打开当前工作区', open_failed: '系统未能打开当前工作区', cleared: '已清空工作区', cancelled: '已取消', not_managed: '当前工作区不在 Nova 工作区根目录中', empty: '没有可清空的工作区', busy: '另一项保存或维护操作正在进行', stop_failed: '后台未能安全停止，未清空工作区', clear_failed: '工作区清空未完整完成，可重试清理', restart_failed: '工作区已处理，但后台恢复失败，请重试连接', clear_and_restart_failed: '工作区清理未完整完成，后台恢复也失败；请重启后重试清理', rollback_pending: '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚', cleanup_pending: '工作区清理仍在进行，请稍后重试', unavailable: '工作区维护状态暂时不可用', recovered: '工作区恢复完成，后台已开始重新连接', recovery_failed: '工作区恢复尚未完成，后台保持停止；请重试恢复' };
 const NOTICE: any = { restarting: '已保存，后台正在重启并重新连接', failed: '未生效：请恢复上次可用设置，再检查未保存的草稿', restart_failed: '后端未启动：上次设置已保留，请恢复后端', recovery_pending: '上次设置已还原，请点击恢复以确认后端可用', recovery_failed: '设置恢复未完成，恢复记录已保留；若重试仍失败，请修复配置目录中的 settings.json.recovery 或配置冲突后再恢复', complete: '设置已生效' };
 const GUIDANCE: any = { opencode: ['OpenCode', '配置文件', '安装 opencode-ai，并用 OpenCode 自己的登录或配置文件设置模型与凭据。'], codebuddy: ['CodeBuddy', '', '安装 @tencent-ai/codebuddy-code，并在 CodeBuddy 命令行中完成登录或密钥配置。'], pi: ['Pi', '配置目录', '安装 Pi 与 pi-acp，并在 Pi 自己的配置中设置模型与登录。Pi 不支持逐项审批，询问模式下任务会被拒绝。'], deepseek: ['DeepSeek Harness', '配置目录', '安装 @deepseek-ai/dsh，并在其配置中设置凭据；也可以使用服务配置里的 DeepSeek API Key。'] };
+/** Model choices Nova filled in itself: discarding them loses nothing the user did. */
+function onlyAutoPicked(drafts: any, autoLanes: string[]) {
+    const lanes = Object.keys(drafts?.modelRoutes ?? {});
+    return lanes.length > 0 && lanes.every(lane => autoLanes.includes(lane)) && Object.keys(drafts).every(field => field === 'modelRoutes' || lanes.includes('conversationText') && ['cascadedLlmProvider', 'cascadedLlmModels'].includes(field));
+}
 const toOptions = (values: any[]) => values.map(v => typeof v === 'string' ? { value: v, label: v } : v);
 export default function SettingsApp({ bridge = (window as any).novaPersonalAgentDesktop, api = bridge?.settings }: any) {
-    const [snapshot, setSnapshot] = useState<any>({ view: {}, drafts: {}, dirty: false, busy: false }), [category, setCategory] = useState('general'), [status, setStatus] = useState(''), [notice, setNotice] = useState(''), [workspaceNote, setWorkspaceNote] = useState(''), [maintenance, setMaintenance] = useState(false), [secretDirty, setSecretDirty] = useState<Set<string>>(new Set()), [notes, setNotes] = useState<any>({}), [custom, setCustom] = useState<any>({}), [nativeVoices, setNativeVoices] = useState<any>({}), [idleText, setIdleText] = useState<string | null>(null), [modelPane, setModelPane] = useState('routes'), [executorPane, setExecutorPane] = useState('coding'), [newsLocal,setNewsLocal] = useState<any>({}), [briefingDraft,setBriefingDraft] = useState<any>(null);
+    const [snapshot, setSnapshot] = useState<any>({ view: {}, drafts: {}, dirty: false, busy: false }), [category, setCategory] = useState('general'), [status, setStatus] = useState(''), [notice, setNotice] = useState(''), [workspaceNote, setWorkspaceNote] = useState(''), [maintenance, setMaintenance] = useState(false), [secretDirty, setSecretDirty] = useState<Set<string>>(new Set()), [notes, setNotes] = useState<any>({}), [custom, setCustom] = useState<any>({}), [nativeVoices, setNativeVoices] = useState<any>({}), [idleText, setIdleText] = useState<string | null>(null), [modelPane, setModelPane] = useState('routes'), [executorPane, setExecutorPane] = useState('coding'), [newsLocal,setNewsLocal] = useState<any>({}), [briefingDraft,setBriefingDraft] = useState<any>(null), [secretClears, setSecretClears] = useState<Record<string, 'user' | 'endpoint'>>({}), [secretEditing, setSecretEditing] = useState<Set<string>>(new Set()), [routeDraft, setRouteDraft] = useState<any>({ hostDirty: false, autoLanes: [] });
     const experience = useExperienceState(bridge?.experience), [experienceState] = experience, navCategories = SETTINGS_CATEGORIES.filter((c: any) => c.id !== 'experience' || experienceState?.available === true), navIds = navCategories.map((c: any) => c.id), navFocus = navIds.includes(category) ? category : navIds[0];
-    const mounted = useRef(true), secretInputs = useRef<Record<string, HTMLInputElement | null>>({}), secretRevisions = useRef<Record<string, number>>({}), secretWrites = useRef<any>(null), writeOutcome = useRef<any>(null), categoryButtons = useRef<Record<string, HTMLButtonElement | null>>({}), maintenanceLock = useRef(false), currentView = useRef<any>({});
+    const mounted = useRef(true), secretInputs = useRef<Record<string, HTMLInputElement | null>>({}), secretRevisions = useRef<Record<string, number>>({}), secretWrites = useRef<any>(null), writeOutcome = useRef<any>(null), categoryButtons = useRef<Record<string, HTMLButtonElement | null>>({}), maintenanceLock = useRef(false), saveRoutes = useRef<any>(null), saveEverything = useRef<any>(null), currentView = useRef<any>({});
     currentView.current = snapshot.view;
     const controller = useMemo(() => createSettingsController({ api: { set: async (patch: any) => { const { capabilitiesDocument, capabilitiesBaseRevision, ...settingsPatch } = patch; if (secretWrites.current && Object.keys(secretWrites.current).length)
                 settingsPatch.secrets = { ...secretWrites.current }; const result = await api.set({ settingsPatch, ...(capabilitiesDocument === undefined ? {} : { capabilitiesDocument, capabilitiesBaseRevision }) }); writeOutcome.current = { persisted: result?.saved !== false, rejected: result?.rejectedSecrets ?? [] }; return result; } }, render: (view: any, drafts: any, state: any) => { if (mounted.current)
@@ -46,8 +51,29 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (input)
             input.value = ''; secretWrites.current = null; }; }, [api, controller, bridge]);
     const view = snapshot.view ?? {}, stage = (patch: any) => controller.stage(patch), setNote = (id: string, value: string) => setNotes((n: any) => ({ ...n, [id]: value }));
-    const buttons = settingsButtonState({ dirty: snapshot.dirty || secretDirty.size > 0 || idleText !== null, controllerBusy: snapshot.busy, lifecycleBusy: view.managedWorkspaces?.lifecycleBusy === true, workspaceBusy: maintenance, managedHealth: view.managedWorkspaces?.health, managedRecoveryStatus: view.managedWorkspaces?.recoveryStatus, currentManagedAvailable: view.managedWorkspaces?.current?.available === true, allManagedAvailable: view.managedWorkspaces?.all?.available === true });
-    function markSecret(key: string) { secretRevisions.current[key] = (secretRevisions.current[key] ?? 0) + 1; setSecretDirty(s => new Set(s).add(key)); }
+    const unsavedFields = snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
+    const unsaved = (snapshot.dirty && !onlyAutoPicked(snapshot.drafts, routeDraft.autoLanes)) || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null || briefingDraft !== null || Boolean(newsLocal.interestEdit) || routeDraft.hostDirty;
+    const unsavedNow = useRef(unsaved); unsavedNow.current = unsaved;
+    useEffect(() => { api?.setDirty?.(unsaved); }, [api, unsaved]);
+    const buttons = settingsButtonState({ dirty: unsavedFields, controllerBusy: snapshot.busy, lifecycleBusy: view.managedWorkspaces?.lifecycleBusy === true, workspaceBusy: maintenance, managedHealth: view.managedWorkspaces?.health, managedRecoveryStatus: view.managedWorkspaces?.recoveryStatus, currentManagedAvailable: view.managedWorkspaces?.current?.available === true, allManagedAvailable: view.managedWorkspaces?.all?.available === true });
+    const without = (set: Set<string>, key: string) => { const next = new Set(set); next.delete(key); return next; };
+    const withoutKey = (record: any, key: string) => { const next = { ...record }; delete next[key]; return next; };
+    function touchSecret(key: string) { secretRevisions.current[key] = (secretRevisions.current[key] ?? 0) + 1; }
+    function typeSecret(key: string, value: string) {
+        touchSecret(key);
+        // An emptied field means no new key was entered; removing the stored one is its own action.
+        setSecretDirty(s => value.trim() ? new Set(s).add(key) : without(s, key));
+        if (value.trim()) setSecretClears(c => c[key] === 'user' ? withoutKey(c, key) : c);
+    }
+    function resetSecretInput(key: string) {
+        touchSecret(key);
+        if (secretInputs.current[key]) secretInputs.current[key]!.value = '';
+        setSecretDirty(s => without(s, key));
+        setSecretEditing(s => without(s, key));
+    }
+    function clearSecret(key: string, reason: 'user' | 'endpoint') { resetSecretInput(key); setSecretClears(c => ({ ...c, [key]: reason })); }
+    function keepSecret(key: string) { touchSecret(key); setSecretClears(c => withoutKey(c, key)); }
+    function editSecret(key: string) { setSecretEditing(s => new Set(s).add(key)); setTimeout(() => secretInputs.current[key]?.focus(), 0); }
     async function saveAll() { if (controller.busy || secretWrites.current)
         return { saved: false, status: 'busy' };
         const idle = document.getElementById('auto-hide-seconds') as HTMLInputElement | null;
@@ -55,8 +81,10 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         for (const input of view.hostModelRoutes ? [] : document.querySelectorAll<HTMLInputElement>('[data-lane-custom-model]')) {
             if (!input.checkValidity()) { setStatus(input.validationMessage); setCategory('models'); setModelPane('routes'); input.reportValidity(); return { saved: false, status: 'invalid' }; }
         }
-        const writes: any = {}, revisions: any = {}; for (const key of secretDirty) {
-        writes[key] = secretInputs.current[key]?.value ?? '';
+        const writes: any = {}, revisions: any = {}; for (const key of new Set([...secretDirty, ...Object.keys(secretClears)])) {
+        const value = secretInputs.current[key]?.value ?? '';
+        if (!value.trim() && !secretClears[key]) continue;
+        writes[key] = value.trim() ? value : '';
         revisions[key] = secretRevisions.current[key];
     } ; secretWrites.current = writes; writeOutcome.current = null; try {
         const result: any = await controller.save(writes);
@@ -66,7 +94,9 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             if (secretRevisions.current[key] === revisions[key]) {
                 if (secretInputs.current[key])
                     secretInputs.current[key]!.value = '';
-                setSecretDirty(s => { const next = new Set(s); next.delete(key); return next; });
+                setSecretDirty(s => without(s, key));
+                setSecretClears(c => withoutKey(c, key));
+                setSecretEditing(s => without(s, key));
             }
         }
         if (writeOutcome.current?.rejected?.length)
@@ -103,18 +133,40 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             setMaintenance(false);
     } }
     function endpointPatch(patch: any) { for (const { endpoint, secret } of COMPATIBLE_STAGES) {
-        if (Object.hasOwn(patch, endpoint) && view[endpoint] !== patch[endpoint]) {
-            if (secretInputs.current[secret])
-                secretInputs.current[secret]!.value = '';
-            markSecret(secret);
-        }
+        if (Object.hasOwn(patch, endpoint) && view[endpoint] !== patch[endpoint]) clearSecret(secret, 'endpoint');
     } for (const { endpoint, secret } of SELF_HOSTED_STAGES) {
-        if (Object.hasOwn(patch, endpoint) && endpointOrigin(view[endpoint]) !== endpointOrigin(patch[endpoint])) {
-            if (secretInputs.current[secret])
-                secretInputs.current[secret]!.value = '';
-            markSecret(secret);
-        }
+        if (Object.hasOwn(patch, endpoint) && endpointOrigin(view[endpoint]) !== endpointOrigin(patch[endpoint])) clearSecret(secret, 'endpoint');
     } stage(patch); }
+    // 保存并关闭: every page's unsaved edits, stopping at the first that cannot be saved so the window stays on it.
+    saveEverything.current = async () => {
+        const personal = async (method: string, params: any = {}) => { const result = await api.personalCommand(method, params); if (result?.error) throw Error(result.error); return result; };
+        if (unsavedFields) { const result: any = await saveAll(); if (result.saved !== true || result.rejectedSecrets?.length) return false; }
+        if (routeDraft.hostDirty && await saveRoutes.current?.() !== true) { setCategory('models'); setModelPane('routes'); return false; }
+        const edit = newsLocal.interestEdit;
+        if (briefingDraft !== null || edit) try {
+            const state = await personal('state');
+            if (briefingDraft !== null) { await submitBriefing(params => personal('discovery.configure', params), state?.settings ?? {}, briefingDraft); setBriefingDraft((current: any) => current === briefingDraft ? null : current); }
+            if (edit) {
+                const custom = (edit.custom ?? '').trim(), interests = custom && !edit.interests.includes(custom) && edit.interests.length < 8 ? [...edit.interests, custom] : edit.interests;
+                if (edit.enabled && !interests.length) throw Error(t('尚未选择兴趣，可以随时添加。'));
+                await personal('news.configure', { enabled: edit.enabled, explore: edit.explore, interests, expected_version: edit.version });
+                setNewsLocal((prior: any) => prior.interestEdit === edit ? { ...prior, interestEdit: undefined } : prior);
+            }
+        } catch (error: any) { setCategory('diary'); setStatus(error?.message || t('保存失败')); return false; }
+        return true;
+    };
+    // Anything edited while that save ran is saved too before the window may close.
+    useEffect(() => api?.onSaveRequest?.((id: number) => { void (async () => {
+        // What was just saved stops counting only once it has rendered.
+        const settled = async () => { for (let i = 0; i < 20; i++) { await new Promise(done => setTimeout(done, i ? 25 : 0)); if (!unsavedNow.current) return; } };
+        const saved = await saveEverything.current() === true;
+        if (!saved) return false;
+        await settled();
+        if (!unsavedNow.current) return true;
+        const again = await saveEverything.current() === true;
+        await settled();
+        return again && !unsavedNow.current;
+    })().catch(() => false).then(saved => api.saveResult?.(id, saved)); }), [api]);
     function commitIdle(input: HTMLInputElement) {
         const text = input.value, value = Number(text);
         const valid = text.trim() !== '' && Number.isInteger(value) && (value === 0 || value >= 30 && value <= 3600);
@@ -123,7 +175,8 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         stage({ autoHideSeconds: value }); return true;
     }
     function secretUsage(key: string) { if (key === 'composioApiKey')
-        return t('应用连接；修改后需重启'); if (key === 'tavilyApiKey')
+        return t('应用连接；修改后需重启'); if (key === 'githubToken')
+        return t('GitHub 连接与查询；建议用细粒度只读令牌'); if (key === 'tavilyApiKey')
         return t('联网搜索'); const required = (key === 'dashscopeApiKey' && ((view.pipelineMode === 'integrated' && view.integratedProvider === 'qwen') || view.cascadedLlmProvider === 'qwen')) || (key === 'stepfunApiKey' && view.integratedProvider === 'stepfun') || (key === 'openaiApiKey' && (view.integratedProvider === 'openai' || view.cascadedLlmProvider === 'openai')) || (key === 'geminiApiKey' && [view.integratedProvider, view.cascadedLlmProvider, view.cascadedAsrProvider, view.cascadedTtsProvider].includes('gemini')) || (key === 'doubaoBigmodelApiKey' && view.pipelineMode === 'cascaded' && [view.cascadedAsrProvider, view.cascadedTtsProvider].includes('volcengine')) || COMPATIBLE_STAGES.some(({ secret, provider }: any) => key === secret && view[provider] === 'openai-compatible') || SELF_HOSTED_STAGES.some(({ secret, provider }: any) => key === secret && view[provider] === 'self-hosted') || (key === 'deepseekApiKey' && view.cascadedLlmProvider === 'deepseek') || (key === 'arkApiKey' && view.cascadedLlmProvider === 'ark'); return t(required ? '必需' : '当前未使用'); }
     const integratedModels = toOptions(NATIVE_VOICE_PROVIDERS[view.integratedProvider] ? [{ value: view.integratedProvider, label: view.integratedProvider === 'minicpm-o' ? 'MiniCPM-o 4.5' : 'PersonaPlex 7B' }] : view.integratedProvider === 'openai' ? ['gpt-realtime-2.1-mini', 'gpt-realtime-2.1'] : view.integratedProvider === 'gemini' ? ['gemini-3.8-live'] : view.integratedProvider === 'stepfun' ? ['stepaudio-3-realtime-preview'] : ['qwen-audio-3.1-realtime-plus', 'qwen-audio-3.0-realtime-plus', 'qwen-audio-3.0-realtime-flash', 'qwen3.5-omni-flash-realtime', 'qwen3.5-omni-plus-realtime']);
     if (view.integratedModel && !integratedModels.some(v => v.value === view.integratedModel))
@@ -149,13 +202,13 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             return <section className="setting-section connectors-home" id="connectors-home" key={key}>
                 <h2>{t('连接器')}</h2>
                 <p className="hint">{t('把 Nova 连接到你常用的工具。选择一个连接器查看状态与配置。')}</p>
-                <ConnectorsPage api={api}/>
+                <ConnectorsPage api={api} view={view} stage={stage}/>
             </section>;
         }
         // 设备 has its own left-rail category and renders from a standalone section.
         if (id === 'capabilities-problems') { const problems=view.capabilities?.problems??[]; return <p key={key} id={id} className="warning" hidden={!problems.length||!['capabilities','mcp'].includes(category)} role="alert">{problems.map((problem:string)=>t(problem)).join(' · ')}</p>; }
         if (id === 'local-models') return <LocalModelsPanel key={key} view={view} stage={stage} api={api} hidden={categoryHidden || modelPane !== 'local'}/>;
-        if (id === 'model-routes') return <ModelRoutesPanel key={key} view={view} stage={stage} api={api} onSaved={(next: any) => controller.syncView(next, {trackRestart: false})} hidden={modelPane !== 'routes'} active={category === 'models' && modelPane === 'routes'} drafts={snapshot.drafts} pendingSecrets={new Set([...secretDirty].filter(k => secretInputs.current[k]?.value?.trim()))} clearedSecrets={new Set([...secretDirty].filter(k => !secretInputs.current[k]?.value?.trim()))}/>;
+        if (id === 'model-routes') return <ModelRoutesPanel key={key} view={view} stage={stage} api={api} onSaved={(next: any) => controller.syncView(next, {trackRestart: false})} hidden={modelPane !== 'routes'} active={category === 'models' && modelPane === 'routes'} drafts={snapshot.drafts} pendingSecrets={secretDirty} clearedSecrets={new Set(Object.keys(secretClears).filter(k => !secretDirty.has(k)))} onDraftState={setRouteDraft} saveRef={saveRoutes}/>;
         if (id === 'visor-section')
             return category === 'themes' ? <VisorPanel key={key} api={bridge?.visor}/> : null;
         if (id === 'orb-skin-section')
@@ -270,7 +323,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             p['data-ready'] = view.codexStatus?.status === 'ready' ? '1' : '0';
         if (id.startsWith('badge-')) {
             const sk = id.slice(6), stored = view.secretsPresent?.[sk] === true, source = view.secretSources?.[sk];
-            text[id] = t(source === 'dotenv' && !isEndpointSecret(sk) ? '来自 .env' : stored ? source === 'environment' ? '来自系统配置' : '已设置' : '未设置');
+            text[id] = t(secretClears[sk] === 'user' ? '保存后删除' : source === 'dotenv' && !isEndpointSecret(sk) ? '来自 .env' : stored ? source === 'environment' ? '来自系统配置' : '已设置' : '未设置');
             p['data-present'] = stored ? '1' : '0';
             p['data-source'] = source === 'dotenv' && !isEndpointSecret(sk) ? 'dotenv' : stored ? source === 'environment' ? 'environment' : 'stored' : 'none';
         }
@@ -295,20 +348,20 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             p.ref = (el: HTMLInputElement | null) => { secretInputs.current[id] = el; };
             p.autoComplete = 'off';
             p.defaultValue = '';
-            p.hidden = view.secretsPresent?.[id] === true && !secretDirty.has(id);
+            p.hidden = secretClears[id] === 'user' || view.secretsPresent?.[id] === true && secretClears[id] !== 'endpoint' && !secretDirty.has(id) && !secretEditing.has(id);
             p.disabled = fromFile;
             p.placeholder = t(fromFile ? '在 repo .env 中修改，重启后生效' : '输入新密钥');
-            p.onInput = () => markSecret(id);
+            p.onInput = (e: any) => typeSecret(id, e.currentTarget.value);
             return createElement(tag, p);
         }
         if (tag === 'button' && props.class === 'clear') {
             const sk = props['data-key']!;
-            p.disabled = view.secretSources?.[sk] === 'dotenv' && !isEndpointSecret(sk);
-            p.onClick = () => { const input = secretInputs.current[sk]; if (input) {
-                input.value = '';
-                input.hidden = false;
-                input.focus();
-            } markSecret(sk); };
+            // Nothing to replace or remove until a key is stored here; a key from .env is managed there.
+            if (view.secretsPresent?.[sk] !== true || secretClears[sk] === 'endpoint' || view.secretSources?.[sk] === 'dotenv' && !isEndpointSecret(sk)) return null;
+            const label = SECRET_LABELS[sk] ? t(SECRET_LABELS[sk]) : sk, removable = view.secretSources?.[sk] !== 'environment' || sk === 'composioApiKey' || isEndpointSecret(sk);
+            if (secretClears[sk] === 'user') return <button key={key} type="button" className="secret-keep" data-key={sk} aria-label={t('撤销删除 {0} 密钥', label)} onClick={() => keepSecret(sk)}>{t('撤销')}</button>;
+            if (secretDirty.has(sk) || secretEditing.has(sk)) return <button key={key} type="button" className="secret-cancel" data-key={sk} aria-label={t('取消更换 {0} 密钥', label)} onClick={() => resetSecretInput(sk)}>{t('取消')}</button>;
+            return <React.Fragment key={key}><button type="button" className="secret-replace" data-key={sk} aria-label={t('更换 {0} 密钥', label)} onClick={() => editSecret(sk)}>{t('更换')}</button>{removable && <button type="button" className="clear" data-key={sk} aria-label={t('删除 {0} 密钥', label)} onClick={() => clearSecret(sk, 'user')}>{t('删除')}</button>}</React.Fragment>;
         }
         if (['input', 'select', 'textarea'].includes(tag) && props.type !== 'password') {
             const field = ALIASES[id] ?? props.name ?? id;

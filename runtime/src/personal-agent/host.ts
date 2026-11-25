@@ -1,3 +1,4 @@
+import {GITHUB_PROJECT} from '../memory-substrate/profile-source-input.js';
 import {abortable} from '../core/camera-session.js'
 import {contextDependenciesSchema,emptyContextDependencies,mergeContextDependencies,type ContextDependencies} from './context-dependencies.js'
 import {lifestyleNewsInterests} from '../news/interests.js';
@@ -1740,7 +1741,7 @@ export class PersonalAgentHost {
             await this.#commit(next);return 'done';
         }
         if(item?.lifecycle==='active'&&this.#checkinEligible(item.goal_checkin?.items.map(line=>line.goal_id)??[]))return 'pending';
-        const voided=next.feed.find(f=>f.id===run.feed_id);if(voided?.lifecycle==='active'){voided.lifecycle='invalidated';voided.updated_at=at}
+        const voided=next.feed.find(f=>f.id===run.feed_id);if(voided?.lifecycle==='active')this.#withdrawFeed(next,voided);
         Object.assign(settled,{status:'invalidated',attempts:0,feed_id:null});await this.#commit(next);return 'invalidated';
     })}
     async #runGoalCheckins():Promise<GoalCheckinOutcome>{
@@ -2053,7 +2054,7 @@ export class PersonalAgentHost {
         const retained=await this.#productMemory()?.profileSources?.(this.#profileExternal.map(input=>input.id))??[];
         const memories=await this.authorizedGenerationEntries((await this.#generationMemories([...new Set([...stated,...history.filter(id=>id.startsWith('memory:')).map(id=>id.slice(7))])])).filter((entry):entry is MemoryEntry=>!!entry&&memoryEligibleForDiscovery(entry)));
         const context=timelineContextInputs(this.#sources?.contextEntries?.()??[],memories,history).map(input=>input.kind==='memory'&&!stated.includes(input.id.slice(7))?{...input,history_only:true}:input);
-        return [...messages,...retained.filter(entry=>!messages.some(message=>message.id===entry.id)).map(entry=>({id:entry.id,version:String(entry.version),kind:entry.source?.kind??'memory',text:entry.content,observed_at:entry.observed_at??'',...(entry.source?.relation?{relation:entry.source.relation}:{})})),...context];
+        return [...messages,...retained.filter(entry=>entry.source?.project!==GITHUB_PROJECT&&!messages.some(message=>message.id===entry.id)).map(entry=>({id:entry.id,version:String(entry.version),kind:entry.source?.kind??'memory',text:entry.content,observed_at:entry.observed_at??'',...(entry.source?.relation?{relation:entry.source.relation}:{})})),...context];
     }
     /** Drops only cards whose cited message was really deleted; a paused or re-authorized source leaves cards untouched. */
     async #retireDeletedTimelineMessages():Promise<void>{
@@ -2289,14 +2290,19 @@ export class PersonalAgentHost {
         }).then(async result=>{await this.flushNotifications();return result})
     }
     async #pool(item: FeedItem): Promise<void> { if(!this.localNotifications||!await this.#productDependencies(item,this.options.discoveryMemoryConsumer?.()??null))return;const suggestion = this.options.pool.add({ origin: 'surrogate', kind: item.kind === 'question' ? 'question' : 'notify', content: { summary: item.title, why_now: item.why_now, personal_feed_id: item.id }, evidence_refs: item.evidence_refs.filter(r => memoryRefSchema.safeParse(r).success), salience: 40, expires_at: item.expires_at?Date.parse(item.expires_at)/1000:this.#now().getTime()/1000+86400 }); item.suggestion_id = suggestion.id; }
+    /** Stops offering an item. One that never reached the user also stops counting as unread: the client no longer shows it. */
+    #withdrawFeed(next:PersonalState,item:FeedItem):void{
+        item.lifecycle='invalidated';item.updated_at=this.#now().toISOString();
+        if(item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);
+        if(item.task_ref||item.delivery.presented_at||item.delivery.notified_at||item.delivery.spoken_at||item.delivery.im_sent_at)return;
+        const id='feed:'+item.id;
+        for(const conversation of next.conversations.items)for(const message of conversation.messages)if(message.id===id||message.id.startsWith(id+':'))message.read=true;
+    }
     async revalidate(): Promise<void> { await this.#serial(async () => { const next = structuredClone(this.#state); let changed = false; for (const item of next.feed) {
         if (item.lifecycle !== 'active')
             continue;
         if ((item.expires_at && Date.parse(item.expires_at) <= this.#now().getTime()) || !await this.#valid(item) || !this.#goalProposalEvidenceIntact(item)) {
-            item.lifecycle = 'invalidated';
-            item.updated_at = this.#now().toISOString();
-            if (item.suggestion_id)
-                this.options.pool.withdraw(item.suggestion_id);
+            this.#withdrawFeed(next,item);
             changed = true;
         }
     } if (changed)
@@ -2304,10 +2310,7 @@ export class PersonalAgentHost {
     async invalidateEvidence(ref: string): Promise<void> { await this.invalidateEvidenceMany([ref]); }
     async invalidateEvidenceMany(refs: readonly string[]): Promise<void> { const invalidRefs = new Set(refs); if (!invalidRefs.size) return; await this.#serial(async () => { const next = structuredClone(this.#state); let changed = false; for (const item of next.feed)
         if (item.lifecycle === 'active' && item.evidence_refs.some(ref => invalidRefs.has(ref))) {
-            item.lifecycle = 'invalidated';
-            item.updated_at = this.#now().toISOString();
-            if (item.suggestion_id)
-                this.options.pool.withdraw(item.suggestion_id);
+            this.#withdrawFeed(next,item);
             changed = true;
         } if (changed) await this.#commit(next); }); }
     sourceProgressChanged():void{
@@ -2441,8 +2444,8 @@ export class PersonalAgentHost {
     if(p.action!=='presented'&&p.action!=='notified'&&p.action!=='open')item.updated_at = this.#now().toISOString(); await this.#commit(next); return item; }); }
     #taskInputRuns=new Set<Promise<unknown>>();
     #readRuns=new Set<Promise<unknown>>();
-    /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. */
-    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
+    /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. The pairing poll asks the relay, so it must not hold one up either. */
+    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='space.pairings'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
     command(raw: unknown, context?:PersonalCommandContext): Promise<unknown> { const parsed = personalCommandSchema.parse(raw);
         if(PersonalAgentHost.#bypassRead(parsed)){if(!this.#opened||this.#readRuns.size>=8)return Promise.resolve({ type: 'personal.result', request_id: parsed.request_id, ok: false, error: 'unavailable' });const run=this.#executeCommand(parsed,context);this.#readRuns.add(run);void run.finally(()=>this.#readRuns.delete(run)).catch(()=>{ /* caller receives rejection */ });return run}
         if (!this.#opened || this.#pendingCommands >= 8)
@@ -2462,7 +2465,7 @@ export class PersonalAgentHost {
         const client=context?.client_id;
         if((scheduleCommand||taskCommand||command.method==='conversations.approve')&&!client)return {type:'personal.result',request_id:command.request_id,ok:false,error:'unauthenticated'};
         const receiptId=scoped?hash({client:client??null,request:command.request_id}):command.request_id;
-        const taskRead=command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='space.models.status'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
+        const taskRead=command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='space.models.status'||command.method==='space.pairings'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
         const payload=scoped?hash(canonicalJson(command)):hash(command),prior=taskRead?undefined:this.#state.receipts[receiptId];
         if(prior&&command.method==='identity.configure'&&prior.payload===payload&&!(prior.result as {identity_pending?:boolean})?.identity_pending){try{await this.synchronizePreferredName();return prior.result}catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof Error?error.message:'unavailable'}}}
         if(prior&&!(command.method==='identity.configure'&&prior.payload===payload&&(prior.result as {identity_pending?:boolean})?.identity_pending))

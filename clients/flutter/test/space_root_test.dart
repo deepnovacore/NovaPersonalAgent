@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
@@ -9,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nova_mobile/space/native_scope.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/space/space_leave.dart';
 import 'package:nova_mobile/space/space_root.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/space/space_storage.dart';
@@ -223,6 +225,61 @@ void main() {
       );
     }
   }
+  testWidgets('Leaving a Space asks only while something would be cut short', (
+    tester,
+  ) async {
+    final space = SpaceRecord(
+      id: 'busy',
+      name: 'Mine',
+      mode: SpaceMode.standalone,
+    );
+    final catalog = SpaceCatalog(
+      persistence: MemorySpacePersistence()
+        ..value = jsonEncode({
+          'selected': space.id,
+          'spaces': [space.toJson()],
+        }),
+    );
+    String? loss;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standaloneBuilder: (_) => const SizedBox(),
+          standalonePageBuilder: (_, onSwitch) => Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                SpaceLeaveScope.read(context)!.add(() => loss);
+                onSwitch();
+              },
+              child: const Text('switch'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    loss = 'the call ends';
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(find.text('the call ends'), findsOneWidget);
+    await tester.tap(find.byType(CupertinoDialogAction).first);
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, space.id);
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CupertinoDialogAction).last);
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, isNull);
+    loss = null;
+    await catalog.select(space.id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    catalog.dispose();
+  });
   testWidgets(
     'Create Space page paints an opaque background over the transparent theme',
     (tester) async {

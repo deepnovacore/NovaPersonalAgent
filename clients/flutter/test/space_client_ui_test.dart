@@ -1002,6 +1002,43 @@ void main() {
     expect(composer.text, isNot(contains('late duplicate')));
   });
 
+  testWidgets('a draft stays with its conversation and survives the screen', (
+    tester,
+  ) async {
+    final state = seededState()
+      ..snapshot['conversations'] = [
+        {'id': 'chat:main', 'kind': 'main', 'mode': 'chat'},
+        {
+          'id': 'topic:a',
+          'kind': 'topic',
+          'mode': 'chat',
+          'title': 'Task A',
+          'preview': 'Preview A',
+          'updated_at': '2026-11-01T10:00:01Z',
+        },
+      ];
+    String text() =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+    final kept = <String, String>{};
+    await pumpClient(tester, state, drafts: kept);
+    await tester.enterText(find.byType(TextField), 'main draft');
+    await tester.tap(find.text('任务').last);
+    await tester.pump();
+    await tester.tap(find.text('Task A'));
+    await tester.pump();
+    expect(text(), isEmpty);
+    await tester.enterText(find.byType(TextField), 'task draft');
+    await tester.tap(find.byTooltip('返回任务'));
+    await tester.pump();
+    await tester.tap(homeTab('Nova'));
+    await tester.pump();
+    expect(text(), 'main draft');
+    await tester.pumpWidget(const SizedBox());
+    expect(kept, {'chat:main': 'main draft', 'topic:a': 'task draft'});
+    await pumpClient(tester, seededState(), drafts: kept);
+    expect(text(), 'main draft');
+  });
+
   testWidgets('a transcript started in one task never lands in another', (
     tester,
   ) async {

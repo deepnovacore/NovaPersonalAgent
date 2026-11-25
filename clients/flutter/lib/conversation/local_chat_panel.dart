@@ -14,6 +14,7 @@ import '../ui/tool_step.dart';
 import '../ui/reason_copy.dart';
 import '../ui/tool_timeline.dart';
 import '../agent/phone_run.dart';
+import 'composer_drafts.dart';
 import 'dictation_composer.dart';
 import 'phone_dictation.dart';
 import 'package:nova_audio/nova_audio.dart';
@@ -151,7 +152,9 @@ class LocalChatPanel extends StatefulWidget {
 class LocalChatPanelState extends State<LocalChatPanel> {
   final input = TextEditingController();
   final scroll = ScrollController();
-  final drafts = <String, String>{};
+  late final ComposerDrafts drafts;
+  late final Map<String, String> _savedDrafts;
+  Timer? _draftTimer;
   final attachmentDrafts = <String, List<Map<String, dynamic>>>{};
   bool pickingAttachment = false;
   List<Map<String, dynamic>> get attachments =>
@@ -185,6 +188,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   @override
   void initState() {
     super.initState();
+    _savedDrafts = {
+      for (final row in widget.host.store.conversations)
+        if (row['draft'] case final String text) row['id'] as String: text,
+    };
+    drafts = ComposerDrafts(
+      input,
+      widget.conversationId,
+      kept: Map.of(_savedDrafts),
+    );
+    input.addListener(_draftChanged);
     if (widget.dictationAudio != null &&
         widget.requestMicrophone != null &&
         widget.audioOwner != null) {
@@ -206,6 +219,31 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     });
     _readModel();
     _changed();
+  }
+
+  void _draftChanged() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 800), _saveDrafts);
+  }
+
+  void _saveDrafts() {
+    _draftTimer?.cancel();
+    final now = drafts.all, store = widget.host.store;
+    for (final id in {...now.keys, ..._savedDrafts.keys}) {
+      final text = now[id] ?? '';
+      if (text == (_savedDrafts[id] ?? '')) continue;
+      unawaited(
+        store.saveDraft(id, text).then((_) {
+          // Only a stored text counts as saved; a failed one is tried again
+          // with the next edit and when the panel closes.
+          if (text.isEmpty) {
+            _savedDrafts.remove(id);
+          } else {
+            _savedDrafts[id] = text;
+          }
+        }, onError: (Object _) {}),
+      );
+    }
   }
 
   void _dictationChanged() {
@@ -249,24 +287,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   void appendDraft(String text, {required String conversationId}) {
     final current = conversationId == widget.conversationId;
-    final previous = current ? input.text : drafts[conversationId] ?? '';
-    final next = [
-      previous,
-      text,
-    ].where((part) => part.trim().isNotEmpty).join('\n\n');
-    if (current) {
-      prefill(next);
-    } else {
-      drafts[conversationId] = next;
-    }
+    if (current) unawaited(dictation?.cancel());
+    drafts.append(conversationId, text);
+    _draftChanged();
+    if (current && mounted) setState(() {});
   }
 
   /// Unsent text or attachments the user would lose sight of if this
   /// conversation were reused. [prefilled] text was never theirs.
   bool hasDraft(String conversationId, {String? prefilled}) {
-    final text = conversationId == widget.conversationId
-        ? input.text
-        : drafts[conversationId] ?? '';
+    final text = drafts.text(conversationId);
     return (text.trim().isNotEmpty && text != prefilled) ||
         (attachmentDrafts[conversationId]?.isNotEmpty ?? false);
   }
@@ -331,8 +361,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (oldWidget.conversationId != widget.conversationId) {
       unawaited(dictation?.cancel());
       _mode.reset();
-      drafts[oldWidget.conversationId] = input.text;
-      input.text = drafts[widget.conversationId] ?? '';
+      drafts.show(widget.conversationId);
       atBottom = true;
       _changed();
     }
@@ -345,6 +374,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   @override
   void dispose() {
     _copyTimer?.cancel();
+    _saveDrafts();
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
     dictation?.removeListener(_dictationChanged);
@@ -382,6 +412,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         false;
   }
 
+  bool get dictating => dictation?.busy == true;
   Future<void> cancelDictation() async => dictation?.cancel();
 
   Future<void> _pickAttachment() async {
@@ -488,11 +519,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         try {
           await widget.onVoiceText!(text);
           if (mounted) {
-            if (widget.conversationId == origin) {
-              if (input.text.trim() == text) input.clear();
-            } else if (drafts[origin]?.trim() == text) {
-              drafts[origin] = '';
-            }
+            final kept = drafts.text(origin);
+            if (kept.trim() == text) drafts.sent(origin, kept);
           }
         } catch (_) {
           if (mounted) {
@@ -545,11 +573,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
     } catch (_) {
       if (!mounted) return;
-      if (widget.conversationId == origin) {
-        if (input.text.isEmpty) input.text = draft;
-      } else if ((drafts[origin] ?? '').isEmpty) {
-        drafts[origin] = draft;
-      }
+      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -573,11 +597,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       attachmentDrafts[origin]?.removeWhere(files.contains);
       if (mounted) setState(() {});
     } else if (mounted && host.error != null) {
-      if (widget.conversationId == origin) {
-        if (input.text.isEmpty) input.text = draft;
-      } else if ((drafts[origin] ?? '').isEmpty) {
-        drafts[origin] = draft;
-      }
+      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
     }
   }
 

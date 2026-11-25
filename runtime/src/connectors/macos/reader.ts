@@ -4,6 +4,8 @@ import {resolve,isAbsolute} from 'node:path'
 import {z} from 'zod'
 import {snapshotRegularFile} from '../../storage/native-resource-snapshot.js'
 import {ComposioFailure} from '../composio/client.js'
+/** The helpers read one system app; none of them needs the host's credentials. */
+const helperEnvironment=():NodeJS.ProcessEnv=>Object.fromEntries(['PATH','HOME','USER','LOGNAME','TMPDIR','LANG','LC_ALL','__CF_USER_TEXT_ENCODING'].flatMap(name=>process.env[name]===undefined?[]:[[name,process.env[name]]]))
 const record=z.record(z.string(),z.unknown())
 /** Fixed native resources only; callers validate their command protocol. */
 export class MacNativeReader {
@@ -22,7 +24,7 @@ export class MacNativeReader {
   const body=JSON.stringify(input);if(Buffer.byteLength(body)>65536)throw new ComposioFailure('request_too_large')
   const executable=this.#executable()
   return new Promise((resolve,reject)=>{
-   const child=spawn(executable,[],{shell:false,stdio:['pipe','pipe','ignore'],...(this.resource==='macos_gui'?{env:{PATH:process.env.PATH,HOME:process.env.HOME}}:{}),signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])})
+   const child=spawn(executable,[],{shell:false,stdio:['pipe','pipe','ignore'],env:this.resource==='macos_gui'?{PATH:process.env.PATH,HOME:process.env.HOME}:helperEnvironment(),signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])})
    let bytes=0;const chunks:Buffer[]=[]
    child.on('error',()=>reject(new ComposioFailure('native_unavailable')))
    child.stdout.on('data',(chunk:Buffer)=>{bytes+=chunk.length;if(bytes>(this.resource==='macos_gui'?50:2)*1024*1024){child.kill();reject(new ComposioFailure('response_too_large'))}else chunks.push(chunk)})

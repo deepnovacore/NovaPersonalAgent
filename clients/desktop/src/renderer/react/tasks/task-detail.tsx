@@ -123,7 +123,7 @@ const TaskDetailView = forwardRef<TaskDetailHandle, TaskDetailProps>(function Ta
   const disabled=m.busy||props.c.connected===false, noSession=!detail?.session_ids?.length
   const draftDisabled=disabled||!owned||!detail?.viewer?.client_id||!m.session||!caps.input||terminal||!!m.draft.pending
   function control(label:string,method:string,params:()=>any,hidden=false,otherDisabled=false,title?:string){return <button type="button" hidden={hidden} disabled={disabled||otherDisabled} title={title} onClick={()=>void act(method,params())}>{t(label)}</button>}
-  return <section className="task-detail" onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();props.onClose()}}}>
+  return <section className="task-detail" onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing&&!(e.target as HTMLElement).closest('input,textarea,select,[contenteditable=true]')){e.preventDefault();props.onClose()}}}>
     <button ref={back} type="button" onClick={props.onClose}><ArrowLeft size={14} aria-hidden="true" />{t('返回任务卡片')}</button>
     {!detail&&<p role="status">{t('正在加载…')}</p>}
     {detail&&<>

@@ -7,7 +7,8 @@ See docs/acceptance.md, docs/parity.md and docs/environment.md for actual eviden
 and missing gates. The supported iPhone app remains the native one in clients/ios/Nova.
 No Apple development team is committed; select yours in Xcode or pass `DEVELOPMENT_TEAM`.
 
-Run `flutter pub get`, `flutter test`, and `flutter analyze` from this directory.
+Run `flutter pub get`, `flutter test`, and `flutter analyze` from this directory. `flutter test` skips
+the `live` and `golden` suites (see `dart_test.yaml`); opt in with `flutter test --run-skipped --tags live <file>`.
 Use external SDK/cache/build storage as documented in the approved migration design.
 No production endpoint or token is embedded. Development app identity is separate
 from the original native application so both can coexist during comparison.

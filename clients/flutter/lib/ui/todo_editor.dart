@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
+import 'local_dialog.dart';
 import 'strings.dart';
 import 'theme.dart';
 
@@ -31,10 +32,12 @@ class _TodoEditorState extends State<TodoEditor> {
       goal = widget.goals.any((g) => g['id'] == widget.row['goal_id'])
           ? widget.row['goal_id'] as String?
           : null;
+  late final bool Function() _dirty;
   String t(String text) => tr(widget.language, text);
   @override
   void initState() {
     super.initState();
+    _dirty = editedSince([title, note], () => (due, goal));
     title.addListener(() => setState(() {}));
   }
 
@@ -117,7 +120,13 @@ class _TodoEditorState extends State<TodoEditor> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UnsavedGuard(
+    dirty: _dirty,
+    language: widget.language,
+    child: _editor(context),
+  );
+
+  Widget _editor(BuildContext context) {
     final goalTitle = widget.goals
         .where((g) => g['id'] == goal)
         .firstOrNull?['title'];

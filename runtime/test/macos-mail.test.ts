@@ -1,5 +1,7 @@
 import * as module from '../src/connectors/macos/mail.js'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdtemp,rm,mkdir,writeFile,realpath} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
+import {MacNativeReader} from '../src/connectors/macos/reader.js'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
@@ -117,4 +119,16 @@ test('an unread body protects every stored message, not only the one that sorts 
   const after=await objects()
   assert.deepEqual(signature(after.objects),signature(read.objects),'an unread body must not overwrite any stored message')
  }finally{await manager.close();await memory.close();await rm(root,{recursive:true,force:true})}
+})
+
+test('the mail and calendar helpers start without the host credentials',{skip:process.platform!=='darwin'},async()=>{
+ const root=await realpath(await mkdtemp(join(tmpdir(),'nova-helper-env-'))),saved=process.env.NOVA_GITHUB_TOKEN
+ try{
+  const script=Buffer.from('#!/bin/sh\ncat >/dev/null\nprintf \'{"token":"%s","home":"%s"}\' "$NOVA_GITHUB_TOKEN" "$HOME"\n');await mkdir(join(root,'native'))
+  const row=(id:string)=>({logical_id:id,relative_path:'native/'+id,kind:'executable',platform:'darwin',architecture:process.arch,byte_size:script.length,sha256:createHash('sha256').update(script).digest('hex'),build_contract_version:1})
+  for(const id of ['macos_mail','macos_calendar'])await writeFile(join(root,'native',id),script,{mode:0o755})
+  await writeFile(join(root,'native-resources-v1.json'),JSON.stringify({schema_version:1,target:'darwin-'+process.arch,resources:['macos_mail','macos_calendar'].map(row)}))
+  process.env.NOVA_GITHUB_TOKEN='fixture-secret'
+  for(const id of ['macos_mail','macos_calendar'] as const)assert.deepEqual(await new MacNativeReader(root,id).request({command:'status'}),{token:'',home:process.env.HOME})
+ }finally{if(saved===undefined)delete process.env.NOVA_GITHUB_TOKEN;else process.env.NOVA_GITHUB_TOKEN=saved;await rm(root,{recursive:true,force:true})}
 })

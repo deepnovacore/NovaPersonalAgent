@@ -32,6 +32,10 @@ Future<Map<String, dynamic>?> requestLocalTask(
   try {
     return await showLocalDialog<Map<String, dynamic>>(
       context: context,
+      dirty: editedSince([
+        goalController,
+        acceptanceController,
+      ], () => (package, consent)),
       builder: (context) => StatefulBuilder(
         builder: (context, setDialog) => AlertDialog(
           title: const Text('在这台手机执行'),

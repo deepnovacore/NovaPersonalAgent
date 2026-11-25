@@ -37,6 +37,8 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
     final provider = currentProvider?['id'] as String? ?? 'upload-only';
     final save = await showSpaceDialog<bool>(
       context: context,
+      language: widget.language,
+      dirty: editedSince([name, text], () => (upload, processing)),
       builder: (context) => StatefulBuilder(
         builder: (context, setDialog) => AlertDialog(
           title: Text(t('向 Host 发送采集输入', 'Send collected input to the host')),

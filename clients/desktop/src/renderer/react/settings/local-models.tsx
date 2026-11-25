@@ -24,7 +24,8 @@ function requirement(model: any) {
     return ram.recommendedRamGB > ram.minRamGB ? t('需要 {0} GB 内存，建议 {1} GB 及以上', ram.minRamGB, ram.recommendedRamGB) : t('需要 {0} GB 内存', ram.minRamGB);
 }
 
-function ModelCard({ model, selected, onSelect, onCommand, busy, supported }: any) {
+function ModelCard({ model, selected, inUse, onSelect, onCommand, busy, supported }: any) {
+    const [armed, setArmed] = useState(false);
     const status = model.status ?? { state: 'absent', receivedBytes: 0, totalBytes: model.downloadBytes };
     const percent = status.totalBytes ? Math.floor(status.receivedBytes / status.totalBytes * 100) : 0;
     const installed = status.state === 'installed';
@@ -42,8 +43,9 @@ function ModelCard({ model, selected, onSelect, onCommand, busy, supported }: an
             <span className="badge" data-fit={model.fit}>{t(supported ? FIT[model.fit] ?? model.fit : '不支持此设备')}</span>
             {status.state === 'downloading' && <><progress max={100} value={percent} aria-label={t('{0} 下载进度', model.name)}/><span className="local-model-percent">{percent}%</span><button type="button" onClick={() => onCommand('cancel', model.id)}><Pause size={14} aria-hidden="true"/>{t('暂停')}</button></>}
             {(status.state === 'absent' || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={unsupported || busy} onClick={() => onCommand('download', model.id)}><Download size={14} aria-hidden="true"/>{t(status.state === 'absent' ? '下载' : '继续下载')}{status.state === 'paused' ? ` (${percent}%)` : ''}</button>}
-            {(installed || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={busy} onClick={() => onCommand('remove', model.id)}><Trash2 size={14} aria-hidden="true"/>{t('删除')}</button>}
+            {(installed || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={busy} data-armed={armed ? 'true' : undefined} className={armed ? 'destructive' : undefined} onBlur={() => setArmed(false)} onClick={() => { if (!armed) { setArmed(true); return; } setArmed(false); onCommand('remove', model.id); }}><Trash2 size={14} aria-hidden="true"/>{armed ? t('确认删除（{0}）', gb(status.state === 'installed' ? model.downloadBytes : status.receivedBytes || model.downloadBytes)) : t('删除')}</button>}
         </div>
+        {armed && <p className="warning local-model-error" role="status">{t(inUse ? '正在使用这个模型，删除后本地对话会停用；再次使用需要重新下载。' : '删除后再次使用需要重新下载。')}</p>}
         {status.state === 'error' && <p className="warning local-model-error" role="status">{t(ERRORS[status.error] ?? '下载失败，可继续重试')}</p>}
     </div>;
 }
@@ -104,7 +106,7 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
         {service === 'local' && local?.engine?.error && local.engine.error !== 'engine_restarting' && <p className="warning" role="status">{t(ERRORS[local.engine.error] ?? '本地模型启动失败')}</p>}
         <h3>{t('语言模型')}</h3>
         <p className="hint">{t('模型从 ModelScope 下载，失败时改用 Hugging Face；使用前会校验文件完整性。')}</p>
-        {!local ? <p className="hint">{t('正在读取本地模型…')}</p> : llms.map((model: any) => <ModelCard key={model.id} model={model} selected={selection.llm === model.id} onSelect={choose} onCommand={command} busy={busy} supported={local.device.supported}/>)}
+        {!local ? <p className="hint">{t('正在读取本地模型…')}</p> : llms.map((model: any) => <ModelCard key={model.id} model={model} selected={selection.llm === model.id} inUse={service === 'local' && selection.llm === model.id && model.status?.state === 'installed'} onSelect={choose} onCommand={command} busy={busy} supported={local.device.supported}/>)}
         {service === 'local' && selectedLlm?.capabilities?.taskExecution === 'experimental' && selection.stages?.task !== 'cloud' && <p className="hint" role="note">{t('这个模型调用工具不太稳定，偶尔会说做了实际没做的事，请以对话里显示的工具记录为准。复杂任务建议在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}
         {service === 'local' && selectedLlm?.capabilities?.taskExecution === 'unsupported' && selection.stages?.task !== 'cloud' && <p className="warning" role="status">{t('这个模型在评测中经常选错工具，甚至声称做了实际没做的事，只适合简单对话。请换更大的模型，或在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}
         {service === 'local' && selection.stages?.task !== 'cloud' && <p className="hint" role="note" data-local-scope>{t('本地模型模式下，对话可以联网搜索、记住和查询称呼与偏好、派发和停止编程任务；Build 可以读写文件和执行命令。定时任务、飞书和邮件等沟通记录的检索、电脑操作暂不支持，需要时请在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}

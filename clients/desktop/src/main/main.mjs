@@ -4,7 +4,8 @@ import {completeConfiguredExperience} from './experience-model.mjs'
 import {probeNativeVoice} from './native-voice-service.mjs'
 import {ChatGptAccounts} from './chatgpt-auth.mjs'
 import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
-import {isEndpointSecret} from '../renderer/compatible-providers.mjs'
+import {createGitHubAuth} from './github-cli.mjs'
+import {isClearableSecret} from '../renderer/compatible-providers.mjs'
 import {installWelcomeIpc} from './welcome-ipc.mjs'
 import {createVisor} from './visor.mjs'
 import {artifactThumbnail} from './artifact-thumbnail.mjs'
@@ -163,6 +164,7 @@ import {planSecretChange, rotationPayload} from './credential-hot-apply.mjs'
 import {SETUP_KEYS, setupCommit} from './setup-choice.mjs'
 import {selectedTextLlmProvider} from './settings-defaults.mjs'
 import {bindWindowShortcuts} from './window-shortcuts.mjs'
+import {createCloseGuard} from './close-guard.mjs'
 import { validReleaseCameraResult } from '../renderer/release-camera-contract.mjs'
 import { isValidCategory } from '../renderer/settings-categories.mjs'
 
@@ -192,6 +194,7 @@ const developmentEnv = !app.isPackaged && existsSync(developmentEnvFile)
   ? parseEnv(readFileSync(developmentEnvFile, 'utf8')) : {}
 // Loaded only when the settings page creates a Host Space; the relay SDK stays out of startup.
 const loadModelRuntime = () => import('@nova-personal-agent/runtime')
+const githubAuth = createGitHubAuth()
 const loadSpaceHostRuntime = () => import('@nova-personal-agent/runtime/space-host')
 const tailscaleRelay = createTailscaleRelay({directory: () => resolve(app.getPath('userData'), 'space', 'relay')})
 // Preserve paths and launch flags already normalized by the source launcher.
@@ -527,8 +530,8 @@ function settingsView() {
   const {secretsPresent: effectivePresence, secretSources} = resolveSecretConfiguration(
     {}, process.env, developmentEnv)
   for (const [key, present] of Object.entries(secretsPresent(currentSettings))) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && currentSettings.secrets?.[key]?.enc === 'cleared') { effectivePresence[key]=false; secretSources[key]='cleared'; continue }
-    if (present && (key === 'composioApiKey' || isEndpointSecret(key) || secretSources[key] !== 'dotenv')) {
+    if (isClearableSecret(key) && currentSettings.secrets?.[key]?.enc === 'cleared') { effectivePresence[key]=false; secretSources[key]='cleared'; continue }
+    if (present && (isClearableSecret(key) || secretSources[key] !== 'dotenv')) {
       effectivePresence[key] = true
       secretSources[key] = 'settings'
     }
@@ -816,10 +819,30 @@ function openMemoryBoard(launchId) {
   void window.loadURL('nova://orb/memory-board.html')
 }
 
+function revealSettingsWindow() {
+  // macOS restores a minimized window on show; other platforms may not, leaving a question attached to it unseen.
+  if (settingsWindow.isMinimized()) settingsWindow.restore()
+  settingsWindow.show()
+  settingsWindow.focus()
+}
+
+// Unattended runs close windows themselves and must never wait for an answer.
+const settingsGuard = createCloseGuard({
+  enabled: () => Boolean(settingsWindow) && !app.isQuitting && !sourceStartupSmoke && !acceptance && releaseSmokeChannel === null,
+  ask: async () => {
+    revealSettingsWindow()
+    const choice = await dialog.showMessageBox(settingsWindow, {
+      type: 'question', message: t("设置还没有保存"),
+      buttons: [t("保存并关闭"), t("继续编辑"), t("放弃更改")], defaultId: 0, cancelId: 1, noLink: true,
+    })
+    return ['save', 'cancel', 'discard'][choice.response] ?? 'cancel'
+  },
+  requestSave: id => sendToSettings('nova:settings:save-request', id),
+})
+
 function openSettingsWindow(launchId, { category } = {}) {
   if (settingsWindow) {
-    settingsWindow.show()
-    settingsWindow.focus()
+    revealSettingsWindow()
     void refreshManagedWorkspaceCapabilities().then(refreshSettingsCapabilities).then(() => {
       sendToSettings('nova:settings:changed', settingsFocusView(category))
     })
@@ -835,8 +858,15 @@ function openSettingsWindow(launchId, { category } = {}) {
     if (!allowRendererNavigation(url)) event.preventDefault()
   })
   window.once('ready-to-show', () => window.show())
+  window.on('close', event => {
+    if (!settingsGuard.blocks()) return
+    event.preventDefault()
+    void settingsGuard.confirm().then(proceed => { if (proceed && !window.isDestroyed()) window.destroy() })
+  })
+  window.webContents.on('render-process-gone', () => settingsGuard.reset())
   window.on('closed', () => {
     endVoiceprintRecording()
+    settingsGuard.reset()
     settingsWindow = null
     pendingSettingsCategory = null
   })
@@ -935,11 +965,14 @@ async function applyDesktopSettings(payload, restart = false) {
         capabilitiesChanged = commit.capabilitiesDocument !== undefined
         try { beforeSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec)) } catch { beforeSecrets = undefined }
         let afterSecrets
+        // Read before the synchronous commit, and apart from the launched token: a failed save must not change that one,
+        // and a switched gh login must show up as a change that needs a restart.
+        const auth = (commit.settingsPatch?.githubAuth ?? currentSettings.githubAuth) === 'gh' ? await githubAuth.draft({githubAuth: 'gh'}) : undefined
         const written = await accessCredentials(() => settingsWriter(commit.settingsPatch ?? {}, next => {
           validatePreparedSettings(commit.settingsPatch, publicSettings(next))
           if ([resolve(settingsFile()), resolve(`${settingsFile()}.recovery`)].includes(capabilityPath(next, process.env))) throw invalidCommit('capability_settings_path_conflict')
           const document = commit.capabilitiesDocument ?? readCapabilityDocument(next, process.env)
-          const secrets = decryptSecretsForSpawn(next, secretCodec)
+          const secrets = decryptSecretsForSpawn(next, secretCodec, auth)
           afterSecrets = secrets
           return prepareCapabilityCommit({settings: next, sourceSettings: currentSettings, document: commit.capabilitiesDocument, expectedRevision: commit.capabilitiesBaseRevision,
             environment: capabilityEnvironment(next, secrets, process.env, document), knownSecrets: Object.values(secrets),
@@ -1152,11 +1185,11 @@ function createTray() {
 // and an explicitly refreshed settings projection. Plaintext stays local to those calls;
 // the panel projection caches only examined public data for its settings generation.
 // Unreadable or invalid entries stop the attempt with a bounded, non-retrying error.
-function decryptSecretsForSpawn(settings, codec) {
+function decryptSecretsForSpawn(settings, codec, auth) {
   const present = secretsPresent(settings)
   const decrypted = {}
   for (const key of SECRET_KEYS) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && settings.secrets?.[key]?.enc === 'cleared') { decrypted[key]=''; continue }
+    if (isClearableSecret(key) && settings.secrets?.[key]?.enc === 'cleared') { decrypted[key]=''; continue }
     if (!present[key]) continue
     const plaintext = readSecret(settings, key, codec)
     if (typeof plaintext !== 'string' || !plaintext) {
@@ -1169,7 +1202,7 @@ function decryptSecretsForSpawn(settings, codec) {
       decrypted[key] = plaintext
     }
   }
-  return resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets
+  return (auth ?? githubAuth).apply(settings, resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets)
 }
 
 let chatGptAccounts, chatGptBroker
@@ -1455,6 +1488,7 @@ async function launchBackend(smokeChannel, onExit) {
   let ready
   const diagnostic = createBackendDiagnosticCollector()
   try {
+    await githubAuth.refresh(currentSettings)
     const decryptedSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {startupAttempt: true})
     refreshCapabilityEditor(decryptedSecrets)
     const capabilitiesDocument = launchDocument
@@ -2312,7 +2346,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:settings:personal', async (event, payload) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('connections request rejected')
-    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'discovery.configure', 'news.configure']
+    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'connector.github_connect', 'discovery.configure', 'news.configure']
     if (!payload || Object.getPrototypeOf(payload) !== Object.prototype || Object.keys(payload).sort().join(',') !== 'method,params'
       || !allowed.includes(payload.method) || !payload.params || Object.getPrototypeOf(payload.params) !== Object.prototype
       || JSON.stringify(payload.params).length > 16384) throw new Error('connections request rejected')
@@ -2350,7 +2384,8 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('capability probe rejected')
     try {
       if (!payload || typeof payload !== 'object' || Object.keys(payload).sort().join(',') !== 'document,server' || typeof payload.server !== 'string') throw new Error('invalid')
-      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {retry: true})
+      const auth = await githubAuth.draft(currentSettings)
+      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec, auth), {retry: true})
       assertEditorSafe(payload.document, Object.values(secrets))
       const environment = capabilityEnvironment(currentSettings, secrets, process.env, payload.document)
       const registry = parseCapabilityRegistry(payload.document, environment)
@@ -2443,6 +2478,12 @@ async function startSelectedCamera(camera, smokeChannel) {
       catch { return Object.freeze({status: 'unreadable'}) }
     }
     return probeKeyForSettings(key, candidate)
+  })
+  ipcMain.on('nova:settings:dirty', (event, value) => {
+    if (settingsWindow && event.sender === settingsWindow.webContents) settingsGuard.markDirty(value)
+  })
+  ipcMain.on('nova:settings:save-result', (event, id, value) => {
+    if (settingsWindow && event.sender === settingsWindow.webContents) settingsGuard.saved(id, value)
   })
   ipcMain.handle('nova:settings:set', async (event, payload, restart = false) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) {
@@ -2833,7 +2874,21 @@ function sourceSmokeStage(stage) {
 app.on('will-quit', () => sourceSmokeStage('will_quit'))
 app.on('quit', () => sourceSmokeStage('quit'))
 
+let quitAfterSettings = null
 app.on('before-quit', event => {
+  // Asked before anything is torn down, so 继续编辑 leaves Nova exactly as it was.
+  if (!app.isQuitting && settingsGuard.blocks()) {
+    event.preventDefault()
+    const asked = settingsWindow
+    // Joins a question already open for closing the window; one quit follows it however often quit was pressed.
+    if (!quitAfterSettings) void (quitAfterSettings = settingsGuard.confirm()).then(proceed => {
+      quitAfterSettings = null
+      if (!proceed) return
+      if (asked && !asked.isDestroyed()) asked.destroy()
+      app.quit()
+    })
+    return
+  }
   chatGptAccounts?.cancel()
   chatGptBroker?.close()
   sourceSmokeStage('before_quit')

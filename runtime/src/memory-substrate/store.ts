@@ -154,6 +154,17 @@ function write(db:LedgerDatabase,candidate:Candidate,deleted=false):EntryRevisio
   }
   return next??current(db,candidate.entry_id)
 }
+/**
+ * An issue or pull request is timeline and brief input only while it waits on the user and only from consent onwards.
+ * The stored flag was set when the item was read, so it is checked again against what the connection allows now.
+ */
+function gitHubCaptured(db:LedgerDatabase,record:EvidenceRecord):boolean{
+  if(record.source_metadata?.provider!=='github')return true
+  if(record.source_metadata.auto_capture!==true)return false
+  const object=sourceObjectFor(db,record.source_id);if(!object)return true
+  const scope=readConnection(db,object.connection_id)?.scope as {selection?:{captureAfter?:unknown}|null}|null|undefined,after=scope?.selection?.captureAfter
+  return typeof after==='string'&&Date.parse(record.observed_at)>=Date.parse(after)
+}
 export type MemoryOperation = 'engine_outbox'|'flush_files'|'space_source_input'|'space_source_snapshot'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
 export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,input:unknown,transaction=true):unknown {
   const value=z.record(z.string(),z.unknown()).parse(input)
@@ -245,7 +256,8 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         const since=q.since??new Date(Date.now()-14*86400000).toISOString()
         const candidates=db.prepare(`SELECT id FROM (SELECT id,json_extract(payload_json,'$.observed_at') at,
           row_number() OVER (PARTITION BY coalesce(json_extract(payload_json,'$.source_metadata.chat_id'),source_id) ORDER BY json_extract(payload_json,'$.observed_at') DESC,rowid DESC) rank
-          FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('calendar','im','mail') AND json_extract(payload_json,'$.observed_at')>=?)
+          FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('calendar','im','mail') AND json_extract(payload_json,'$.observed_at')>=?
+          AND (coalesce(json_extract(payload_json,'$.source_metadata.provider'),'')<>'github' OR json_extract(payload_json,'$.source_metadata.auto_capture')=1))
           ORDER BY rank,at DESC LIMIT 20000`).all(q.source_prefix.length,q.source_prefix,since)
         const retained=new Set(q.retained_ids),seen=new Set<string>();let recentCount=0
         for(const candidate of [...candidates,...q.retained_ids.map(id=>({id}))]){
@@ -253,7 +265,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           seen.add(String(candidate.id))
           if(recentCount>=q.limit&&!retained.has(String(candidate.id)))continue
           const record=effectiveEvidence(db,String(candidate.id),{purpose:'extraction',provider:q.provider})
-          if(!record?.raw_text||!record.source_id.startsWith(q.source_prefix)||!['calendar','im','mail'].includes(record.source_kind)||Date.parse(record.observed_at)>Date.now())continue
+          if(!record?.raw_text||!record.source_id.startsWith(q.source_prefix)||!['calendar','im','mail'].includes(record.source_kind)||Date.parse(record.observed_at)>Date.now()||!gitHubCaptured(db,record))continue
           const head=db.prepare('SELECT evidence_id FROM memory_message_heads WHERE key=?').get(sha256(canonicalJson([record.source_id,record.locator])))
           if(head&&head.evidence_id!==record.id)continue
           if(!head&&db.prepare("SELECT 1 FROM memory_evidence WHERE source_id=? AND json_extract(payload_json,'$.locator')=? AND rowid>(SELECT rowid FROM memory_evidence WHERE id=?) LIMIT 1").get(record.source_id,record.locator,record.id))continue
@@ -266,6 +278,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         result=db.prepare("SELECT id FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('calendar','im')").all(q.source_prefix.length,q.source_prefix).flatMap(row=>{
           const ref=effectiveEvidence(db,String(row.id),{purpose:'extraction',provider:q.provider})
           if(!ref||(ref.source_kind!=='calendar'&&(ref.source_kind!=='im'||ref.source_metadata?.mention!=='direct')))return []
+          if(!gitHubCaptured(db,ref))return []
           if(ref.source_kind==='im'){
             const metadata=ref.source_metadata
             if(metadata?.chat_id&&metadata.message_id){
@@ -465,5 +478,5 @@ export function isLedgerOnlyOperation(operation:MemoryOperation,value:Record<str
  if(['engine_outbox','flush_files','timeline_evidence','timeline_retired','source_search','source_processing','append_evidence_batch','profile_evidence','append_evidence','evidence','retrieval_evidence','processing_evidence','processing_stamp','diary_evidence','source_grant','expire','source_revision','extraction_ticket','source_pending','source_events'].includes(operation))return true
  // An extraction marker only records that an attempt ran; it never writes entries.
  if(operation==='record_extraction'||operation==='record_evidence_batch')return true
- return operation==='source_connection'&&['get','list','create','fence','sync_status','reset_sync'].includes(String(value.action))
+ return operation==='source_connection'&&['get','list','create','fence','sync_status','reset_sync','scope_detail'].includes(String(value.action))
 }

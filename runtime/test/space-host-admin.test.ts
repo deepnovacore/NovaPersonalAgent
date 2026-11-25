@@ -86,7 +86,7 @@ test('the writable secret list is an explicit allowlist of contract secrets',()=
  for(const name of SPACE_SECRET_NAMES){assert.ok(secretNames.includes(name),`${name} is not a contract secret`);assert.equal(secretPutSchema.safeParse({name,value:'x'}).success,true,name)}
  // A secret added to the contract later stays Host-only until someone reviews and lists it.
  for(const name of secretNames.filter(name=>!SPACE_SECRET_NAMES.includes(name)))assert.equal(secretClearSchema.safeParse({name}).success,false,name);
- for(const name of ['COMPOSIO_API_KEY','EXECUTOR_API_KEY','TAVILY_API_KEY','DESKTOP_TOKEN','MEMORY_TOKEN','SERVER_TOKEN_FILE','NATIVE_REALTIME_API_KEY'])assert.equal(SPACE_SECRET_NAMES.includes(name),false,name);
+ for(const name of ['COMPOSIO_API_KEY','NOVA_GITHUB_TOKEN','EXECUTOR_API_KEY','TAVILY_API_KEY','DESKTOP_TOKEN','MEMORY_TOKEN','SERVER_TOKEN_FILE','NATIVE_REALTIME_API_KEY'])assert.equal(SPACE_SECRET_NAMES.includes(name),false,name);
 });
 
 test('secrets: allowlist, 0600 store, env wins, snapshot has fingerprints only, journal has no secret bytes',async()=>{

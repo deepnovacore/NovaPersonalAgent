@@ -110,7 +110,7 @@ Nova runs on your computer (the Host); the NovaCore app on iOS or Android connec
 1. On the desktop, open **Settings → Devices**. Under **Connection**, keep **Tailscale automatic setup** (both devices must sign in to the same Tailscale network, with MagicDNS and HTTPS certificates enabled) or choose **Advanced: existing relay**, then choose **Create Space**. To use data already on this computer, set **Space data** to **Connect existing data on this computer**; the default is **Start a new Space**.
 2. Under **Connect your phone**, choose **Create one-time pairing code**.
 3. In NovaCore, create a Space, choose **Connect to a computer**, and scan the code.
-4. On the desktop, enter the full fingerprint shown on the phone under **Phone waiting to connect** and choose **Confirm pairing**.
+4. On the desktop, **A phone wants to connect** appears by itself. Compare the fingerprint with the one on the phone and choose **It matches, connect**.
 
 The first confirmed phone becomes the Space owner. See [Connect a phone](iphone.md) for what a Client can and cannot do, and [Space / Host / Client](space-host-client.md) for the full setup.
 

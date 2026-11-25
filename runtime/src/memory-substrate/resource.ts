@@ -542,7 +542,11 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     const old=await this.options.client.memory('source_grant',{source_id,action:'get'})
     const previous=old===null?null:processingGrantSchema.parse(old)
     if(previous&&previous.revision>=grant.revision)return false
-    await this.options.client.memory('source_grant',{source_id,expected_revision:previous?.revision??0,grant});await this.#refresh();return true
+    await this.options.client.memory('source_grant',{source_id,expected_revision:previous?.revision??0,grant})
+    // A withdrawal is already durable: editable files that need repair must not stop the caller from withdrawing the rest.
+    const withdrawn=!grant.extraction_provider&&!grant.embedding_provider&&!grant.conversation_providers?.length
+    try{await this.#refresh()}catch(error){if(!withdrawn)throw error}
+    return true
   }
   #fingerprint():string{return this.options.embeddingFingerprint??(this.options.embedding?this.options.embedding.id+':'+this.options.embedding.dims:'lexical')}
   #vector(value:Float32Array|undefined):number[]{if(!value||value.length!==this.options.embedding?.dims||!value.every(Number.isFinite)||!value.some(number=>number!==0))throw Error('invalid_embedding');return Array.from(value)}
@@ -701,7 +705,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     if(raw===null)return
     evidence=EvidenceRecordSchema.parse(raw)
     if(!evidence.raw_text||evidence.source_kind==='user_correction'||evidence.source_kind==='file')return
-    if(evidence.source_kind==='im' && evidence.source_metadata?.mention==='direct' && evidence.source_metadata.auto_capture===true){
+    // Issues and pull requests are searched and shown in the timeline; a stranger's public comment is not a personal fact.
+    if(evidence.source_kind==='im' && (evidence.source_metadata?.provider==='github' || evidence.source_metadata?.mention==='direct' && evidence.source_metadata.auto_capture===true)){
       // A direct mention is timeline input, never a Todo and never ordinary memory material.
       await this.options.client.memory('commit_extraction',{ticket,candidates:[],contexts:[],extracted:{im_action_checked:true}})
       await this.#refresh();return
