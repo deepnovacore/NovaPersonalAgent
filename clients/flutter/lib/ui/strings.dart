@@ -147,6 +147,33 @@ const _zh = <String, String>{
   "Review today's priorities, risks and next steps using current items, goals and authorized sources.":
       "从当前事项、目标和授权资料整理今天的优先级、风险与下一步。",
   "This schedule changed. Load its latest version.": "规则已更新，请载入最新版本。",
+  "Ran once · finished": "单次任务 · 已执行",
+  "Too long to show in full. Open your computer to read or edit it.":
+      "内容较长，这里只显示开头；请在电脑上查看或编辑完整内容。",
+  "Showing the latest runs. Earlier ones are on your computer.":
+      "这里显示最近几次运行，更早的记录请在电脑上查看。",
+  "This schedule no longer exists.": "这条规则已不存在。",
+  "Only the owner phone can change schedules.": "只有主设备可以管理定时任务。",
+  "This run is no longer available.": "这次运行记录已不可用。",
+  "Too many schedules. Delete one first.": "定时任务数量已达上限，请先删除一条。",
+  "Too long to send from your phone. Edit it on your computer.":
+      "内容过长，无法从手机发送，请在电脑上编辑。",
+  "Do this on your computer.": "请在电脑上完成这项操作。",
+  "Not sent: your computer could not be reached. Nothing was changed; try again.":
+      "未发送：暂时连不上电脑，没有任何改动，请稍后重试。",
+  "Sent, but your computer has not confirmed it yet. It will finish once your computer is online; retrying will not repeat it.":
+      "已发送，但电脑尚未确认。电脑在线后会完成；重试不会重复执行。",
+  "Your computer did not confirm this in time. Refresh to see the current state, then try again.":
+      "电脑没有及时确认这次请求，请刷新查看当前状态后再试。",
+  "Waiting for your computer…": "正在等待电脑同步…",
+  "This request is too old to confirm. Refresh to see the current state.":
+      "这次请求已过期，无法确认结果，请刷新查看当前状态。",
+  "This request changed while it was being retried. Try again.":
+      "重试期间请求内容发生了变化，请重新操作。",
+  "This schedule asks for data it is not allowed to use.": "这条规则请求了未获授权的数据范围。",
+  "This item changed on another device. Refresh and try again.":
+      "该内容已在其他设备上修改，请刷新后重试。",
+  "Your computer is busy. Try again shortly.": "电脑正忙，请稍后重试。",
   "Choose a future time.": "请选择未来的执行时间。",
   "Check the task details and time.": "请检查任务内容与执行时间。",
   "The previous run is still active.": "上次任务仍在进行。",

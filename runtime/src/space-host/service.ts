@@ -15,7 +15,8 @@ import {displayDiaries,displaySnapshot,displayText,pendingApprovals,visibleChatR
 import {type HostSecretStore,connectorFeishuSchema,credentialsView,feishuMethod,feishuView,secretClearSchema,secretPutSchema,settingsPatchSchema,settingsView} from './host-admin.js';
 import type {HostModelRoutesStore} from './model-settings.js';
 import {APPROVAL_TTL_SECONDS} from '../core/approval-port.js';
-import {approvalResolveSchema,intentSchema,mobileActionSchema,type BusinessMessage,type DisplayApproval,type SpaceIntent} from './contracts.js';
+import {executeScheduleCommand} from '../personal-agent/schedule-api.js';
+import {approvalResolveSchema,intentSchema,mobileActionSchema,scheduleAdoptResultSchema,scheduleMutateSchema,type BusinessMessage,type DisplayApproval,type SpaceIntent} from './contracts.js';
 import {voiceStopSchema,type SpaceVoiceCall,type SpaceVoiceController,type VoiceAccept} from './voice.js';
 export interface SpaceHostTransport {
  clients():string[];
@@ -60,7 +61,7 @@ const DEPENDENCY_WAIT_MS=7*86_400_000;
 const CLOCK_SKEW_MS=86_400_000;
 /** An op no replay or later op can still change: it has a final receipt, its chat is finished and its notification is published. */
 const settled=(op:JournalOp)=>op.receipt!==null&&op.receipt.status!=='pending'&&op.chat_status!=='admitted'&&!op.notification_pending;
-const ADMIN_KINDS=new Set(['settings.patch','secret.put','secret.clear','connector.feishu','device.revoke','approval.resolve']);
+const ADMIN_KINDS=new Set(['settings.patch','secret.put','secret.clear','connector.feishu','device.revoke','approval.resolve','schedule.mutate','schedule.adopt_result']);
 /** Kinds whose journaled intent is redacted; an HMAC tag over the full intent lets replays detect a changed value without storing it. */
 const SECRET_KINDS=new Set<SpaceIntent['kind']>(['secret.put','secret.clear','source.input','push.register']);
 const fingerprint=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -230,7 +231,7 @@ export class SpaceHost {
   const next=Math.min(...rows.flatMap(row=>row.expires_at===null?[]:[row.expires_at]));if(this.#approvalTimer){clearTimeout(this.#approvalTimer);this.#approvalTimer=undefined}
   if(this.#opened&&Number.isFinite(next)){this.#approvalTimer=setTimeout(()=>{this.#approvalTimer=undefined;this.#scheduleSnapshot()},Math.max(0,next-now)+50);this.#approvalTimer.unref()}
   return rows}
- snapshot(to?:string){const owner=to!==undefined&&this.#hostAdmin(to),turns=new Map(Object.entries(this.#state.ops).filter(([,op])=>op.intent.kind==='chat.send').map(([key,op])=>['space:'+key,op.intent.op_id]));return {...displaySnapshot(this.options.host,turns,owner?this.#approvals():[]),revision:++this.#state.projection_revision,owner,...(this.options.voice&&to!==undefined?{host_capabilities:this.options.voice.available(to)?['voice.v1']:[]}:{}),...(owner?{diaries:displayDiaries(this.options.host),host_settings:{devices:this.options.transport.clients(),...settingsView(this.options.host),...(this.options.models?{models:this.options.models.view()}:{})},host_credentials:credentialsView(this.options.secrets,this.options.environment??process.env),host_feishu:this.#feishuProjection()}:{})}}
+ snapshot(to?:string){const owner=to!==undefined&&this.#hostAdmin(to),turns=new Map(Object.entries(this.#state.ops).filter(([,op])=>op.intent.kind==='chat.send').map(([key,op])=>['space:'+key,op.intent.op_id]));return {...displaySnapshot(this.options.host,turns,owner?this.#approvals():[],owner),revision:++this.#state.projection_revision,owner,...(this.options.voice&&to!==undefined?{host_capabilities:this.options.voice.available(to)?['voice.v1']:[]}:{}),...(owner?{diaries:displayDiaries(this.options.host),host_settings:{devices:this.options.transport.clients(),...settingsView(this.options.host),...(this.options.models?{models:this.options.models.view()}:{})},host_credentials:credentialsView(this.options.secrets,this.options.environment??process.env),host_feishu:this.#feishuProjection()}:{})}}
  #setupUrl:string|undefined;
  #feishuProjection(){const raw=this.options.host.snapshot().feishu,view=feishuView(raw);return this.#setupUrl&&view.app_setup?.state==='waiting'?{...view,app_setup:{...view.app_setup,verification_url:this.#setupUrl}}:view}
  async publishSnapshot(to?:string){await this.#publishSnapshot(to)}
@@ -308,11 +309,26 @@ export class SpaceHost {
      catch(error){await started.call.end(started.call.endReason.value??'host_error');throw error}
      voiceCall=started.call;voiceAccept=started.accept;
     }
+    // Rule changes run the same `schedules.*` commands as the desktop UI. The receipt carries only ids: the snapshot queued with it has the rule.
+    else if(intent.kind==='schedule.mutate'){
+     const parsed=scheduleMutateSchema.safeParse(intent.input);if(!parsed.success)throw Error('invalid_params');
+     const {op,...params}=parsed.data,host=this.options.host;
+     const done=await executeScheduleCommand(host,'schedules.'+op,params,'space:'+key,{user_scope:host.options.userScope,source:'ui',origin_ref:'space:'+key,source_refs:[]}) as {id?:string;revision?:number;run_id?:string;schedule_id?:string};authorityCommitted=true;
+     await this.#record(sender,intent,hash,{status:'accepted',result:op==='run_now'?{id:done.schedule_id,run_id:done.run_id}:{id:done.id,revision:done.revision}});
+    }
+    else if(intent.kind==='schedule.adopt_result'){
+     const parsed=scheduleAdoptResultSchema.safeParse(intent.input);if(!parsed.success)throw Error('invalid_params');
+     const {goal_id,goal_version,...rest}=parsed.data,maps=this.#state.remaps[sender]??{},goal=typeof goal_id==='string'&&Object.hasOwn(maps,goal_id)?maps[goal_id]!:goal_id;
+     const result=await this.options.host.adoptScheduledResult('space:'+key,{...rest,...(goal!==undefined?{goal_id:goal}:{}),...(goal_version!==undefined?{goal_version}:{})});authorityCommitted=true;
+     await this.#record(sender,intent,hash,{status:'accepted',result});
+    }
     else if(intent.kind==='voice.stop'){const p=voiceStopSchema.parse(intent.input);await this.options.voice?.stop(sender,p.op_id);await this.#record(sender,intent,hash,{status:'accepted'})}
     else if(intent.kind==='mobile.result'){
      const p=z.object({action_id:z.string(),status:z.enum(['completed','denied','failed','unknown']),result:record.optional(),error:z.string().max(500).optional()}).parse(intent.input),action=this.#state.actions[p.action_id];if(action?.device!==sender)throw Error('action_not_found');if(action.result&&fingerprint(action.result)!==fingerprint(p))throw Error('action_result_conflict');action.result=p;await this.#record(sender,intent,hash,{status:'accepted'});
     }
-   }catch(error){if(authorityCommitted)throw error;const code=error instanceof Error?error.message:'invalid_intent';await this.#record(sender,intent,hash,{status:code==='version_conflict'?'conflict':'rejected',error:code.slice(0,128)})}
+   }catch(error){if(authorityCommitted)throw error;const code=error instanceof Error?error.message:'invalid_intent';
+    // A rule edited from a stale revision is a conflict too: the phone needs the current rules to retry.
+    await this.#record(sender,intent,hash,{status:code==='version_conflict'||code==='stale_schedule'?'conflict':'rejected',error:code.slice(0,128)})}
   });
   if(pollSetup)this.#startFeishuPoll(sender);
   if(voiceCall&&voiceAccept){void this.options.transport.stream(sender,{v:1,...voiceAccept},'voice-accept-'+key).catch(()=>{ /* the durable receipt carries the same accept */ });}
@@ -351,7 +367,7 @@ export class SpaceHost {
    if(url){this.#setupUrl=url;if(this.#hostAdmin(owner)&&this.#opened&&!signal.aborted)await this.publishSnapshot(owner);return}
   }
  }
- async #record(sender:string,intent:SpaceIntent,hash:string,value:BusinessMessage,id?:string){const receipt={v:1,type:'receipt',op_id:intent.op_id,...value};const key=this.#key(sender,intent.op_id),tag=SECRET_KINDS.has(intent.kind)?this.#secretTag(key,fingerprint(intent)):undefined,projection=value.status==='accepted'&&['life.mutate','card.dismiss','source.input','snapshot.request','settings.patch','secret.put','secret.clear','connector.feishu','approval.resolve'].includes(intent.kind)?this.snapshot(sender):undefined;
+ async #record(sender:string,intent:SpaceIntent,hash:string,value:BusinessMessage,id?:string){const receipt={v:1,type:'receipt',op_id:intent.op_id,...value};const key=this.#key(sender,intent.op_id),tag=SECRET_KINDS.has(intent.kind)?this.#secretTag(key,fingerprint(intent)):undefined,projection=value.status==='accepted'&&['life.mutate','card.dismiss','source.input','snapshot.request','settings.patch','secret.put','secret.clear','connector.feishu','approval.resolve','schedule.mutate','schedule.adopt_result'].includes(intent.kind)?this.snapshot(sender):undefined;
   // A conflict is resolved against the current state, so that goes first, and in chunks: it can exceed one relay message.
   const current=value.status==='conflict';if(current)this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+randomUUID());
   this.#enqueue(sender,receipt,id??'receipt-'+key);if(projection)this.#queueSnapshot(sender,projection,'snapshot-'+key);

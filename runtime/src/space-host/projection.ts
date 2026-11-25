@@ -1,6 +1,8 @@
 import {effectiveTimelineAnchor,resolvedTimeSchema} from '../personal-agent/timeline-time.js'
 import type {PersonalAgentHost} from '../personal-agent/host.js';
-import type {DisplayApproval,DisplayCard,DisplaySnapshot} from './contracts.js';
+import {SCHEDULE_SNAPSHOT_ITEMS,SCHEDULE_SNAPSHOT_RUNS,type DisplayApproval,type DisplayCard,type DisplaySchedules,type DisplaySnapshot} from './contracts.js';
+import {scheduleRunView} from '../personal-agent/schedule-api.js';
+import {schedulePresets} from '../personal-agent/schedule-presets.js';
 import {calendarDate,interestDisplayText,legacyInterestParts,PROFILE_INTEREST_DETAIL_MAX,PROFILE_INTEREST_LABEL_MAX,profileAddedAt,profileEntryIds,TIMELINE_CARD_KINDS,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema,type TimelineCardContract} from '../personal-agent/display-contract.js';
 export function displayText(value:unknown,fallback=''):string{return typeof value==='string'?value:typeof value==='number'||typeof value==='boolean'?String(value):fallback}
 const fields=['id','kind','title','note','status','importance','version','created_at','updated_at','due','goal_id','idea_id','success_criteria','progress'];
@@ -49,7 +51,36 @@ export function pendingApprovals(host:PersonalAgentHost,deadline:(id:string,raw:
 const DIARY_LIMIT=14,DIARY_TEXT_MAX=4000
 /** Private prose: the service adds it to the owner's own devices only. */
 export function displayDiaries(host:PersonalAgentHost):NonNullable<DisplaySnapshot['diaries']>{return host.diaries().slice(0,DIARY_LIMIT).map(({id,version,day,text})=>({id,version,day,text:text.slice(0,DIARY_TEXT_MAX)}))}
-export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,string>(),approvals?:DisplayApproval[]):DisplaySnapshot {
+const jsonBytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value));
+/** A rule larger than this is carried as a `partial` excerpt; ordinary rules (the presets are about 2 KiB) fit whole. */
+const SCHEDULE_ITEM_BYTES=6*1024;
+/** A run summary keeps what "save as an item" can use (its note holds 4,000 characters). */
+const SCHEDULE_RUN_TEXT=4000;
+/** Bytes of summary text across all projected runs, newest first; past it a run keeps a short excerpt. */
+const SCHEDULE_RUN_TEXT_BUDGET=128*1024,SCHEDULE_RUN_EXCERPT=280;
+/**
+ * The owner's scheduled tasks for a snapshot: an explicit allowlist of rule fields (never `authority` or `cursor`), never the
+ * built-in processing rule, and bounded in size so no stored rule or report can push the snapshot past its capacity.
+ */
+export function scheduleProjection(host:PersonalAgentHost,timezone=host.snapshot().settings.timezone??'UTC'):DisplaySchedules{
+ const all=host.schedules.list(),kept=all.slice(-SCHEDULE_SNAPSHOT_ITEMS);
+ const items=kept.map(item=>{
+  const full={id:item.id,title:item.title,goal:item.goal,acceptance:item.acceptance,rule:item.rule,context:item.context,revision:item.revision,enabled:item.enabled,next_slot:item.next_slot,...(item.spent?{spent:true as const}:{}),missed_count:item.missed_count,dst_gap_count:item.dst_gap_count};
+  return jsonBytes(full)<=SCHEDULE_ITEM_BYTES?full:{...full,goal:item.goal.slice(0,300),acceptance:item.acceptance.slice(0,3).map(text=>text.slice(0,120)),partial:true as const};
+ });
+ const runs=Object.fromEntries(kept.map(item=>[item.id,host.schedules.history(item.id,null,SCHEDULE_SNAPSHOT_RUNS).items.map(scheduleRunView)]));
+ let budget=SCHEDULE_RUN_TEXT_BUDGET;
+ for(const run of Object.values(runs).flat().sort((a,b)=>b.claimed_at.localeCompare(a.claimed_at))){
+  const summary:{outcome:string;text:string;published:boolean;truncated?:true}|null=run.summary;if(!summary)continue;
+  // A completed report is stored before the Host re-checks its sources and may still be withheld: it leaves the Host only once published.
+  if(summary.outcome==='completed'&&!summary.published){summary.text='';continue}
+  const whole=summary.text,capped=whole.slice(0,SCHEDULE_RUN_TEXT),text=Buffer.byteLength(capped)<=budget?capped:whole.slice(0,SCHEDULE_RUN_EXCERPT);
+  budget-=Buffer.byteLength(text);summary.text=text;if(text.length<whole.length)summary.truncated=true;
+ }
+ return {timezone,items,...(all.length>kept.length?{truncated:true as const}:{}),presets:schedulePresets(timezone),runs};
+}
+/** `schedules` (rules, their goals and run history) is set only for the Space owner. A published result still reaches every paired device through the shared feed and main chat, as before. */
+export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,string>(),approvals?:DisplayApproval[],schedules=false):DisplaySnapshot {
  const llm=host.options.memory()?.sourceProcessingLlm?.();const state=host.snapshot(),life=host.life.snapshot(),timeline=state.timeline as unknown as {cards?:Record<string,unknown>[];updated_at?:string|null;opening?:unknown;checkpoint?:{last_success_at?:string|null}};
  const preparation=state.profile_preparation,rawStatus:string=preparation.status,status:DisplaySnapshot['source_processing']['status']=rawStatus==='working'||rawStatus==='ready'||rawStatus==='failed'?rawStatus:'idle';
  const saved='last_success' in preparation?preparation.last_success:undefined,draft=preparation.draft??saved?.draft;
@@ -74,5 +105,5 @@ export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,stri
  });
  const conversations=(state.conversations?.items??[]).slice(-128).map(row=>({...pick(row,['id','kind','title','created_at','updated_at','generation_status','mode']),preview:displayText(row.last_message),...(row.build?{build_status:row.build.status}:{})}));
  const opening=timelineOpeningSchema.safeParse(timeline.opening);
- return {schema_version:1,...(opening.success?{timeline_opening:opening.data}:{}),pending_approvals:approvals??pendingApprovals(host,()=>null,Date.now()),timeline_entries:timelineEntries,timeline_available_evidence_ids:[],conversations,processing_provider:llm?{id:llm.baseUrl+'|'+llm.model,label:llm.model}:null,source_processing:{status,needs_update:'needs_update' in preparation&&preparation.needs_update===true},revision:state.revision,goals:life.goals.map(row=>pick(row,fields)),todos:life.todos.map(row=>pick(row,fields)),ideas:life.ideas.map(row=>pick(row,fields)),profile:life.profile,profile_presentation:profilePresentation,timeline:(timeline.cards??[]).map(card),feed:state.feed.slice(-200).map(row=>card({...row,body:row.prepared?.text??row.why_now})),notifications:host.notifications.display().map(card),chat:chatWindow(host).map(({row,request})=>{const turn=request?turns.get(request):undefined;return {...pick(row,['id','conversation_id','role','text','created_at','turn_id','status','failure_reason']),...(turn?{turn_id:turn,...(row.role==='user'?{id:'user_'+turn}:{})}:{})}})};
+ return {schema_version:1,capabilities:{schedules:schedules&&state.capabilities.schedules===true},...(schedules?{schedules:scheduleProjection(host,state.settings.timezone??'UTC')}:{}),...(opening.success?{timeline_opening:opening.data}:{}),pending_approvals:approvals??pendingApprovals(host,()=>null,Date.now()),timeline_entries:timelineEntries,timeline_available_evidence_ids:[],conversations,processing_provider:llm?{id:llm.baseUrl+'|'+llm.model,label:llm.model}:null,source_processing:{status,needs_update:'needs_update' in preparation&&preparation.needs_update===true},revision:state.revision,goals:life.goals.map(row=>pick(row,fields)),todos:life.todos.map(row=>pick(row,fields)),ideas:life.ideas.map(row=>pick(row,fields)),profile:life.profile,profile_presentation:profilePresentation,timeline:(timeline.cards??[]).map(card),feed:state.feed.slice(-200).map(row=>card({...row,body:row.prepared?.text??row.why_now})),notifications:host.notifications.display().map(card),chat:chatWindow(host).map(({row,request})=>{const turn=request?turns.get(request):undefined;return {...pick(row,['id','conversation_id','role','text','created_at','turn_id','status','failure_reason']),...(turn?{turn_id:turn,...(row.role==='user'?{id:'user_'+turn}:{})}:{})}})};
 }

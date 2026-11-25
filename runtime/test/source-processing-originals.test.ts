@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {SourceProcessingAgent} from '../src/personal-agent/source-processing-agent.js'
 import {emptyUnderstanding} from '../src/personal-agent/understanding-products.js'
 import type {PersonalAgentHost} from '../src/personal-agent/host.js'
-import type {ScheduledRunGrant} from '../src/personal-agent/scheduled-run-authority.js'
+import type {JobRun} from '../src/personal-agent/background-job.js'
 import {DatabaseSync} from 'node:sqlite'
 import {initializeMemory,memoryOperation} from '../src/memory-substrate/store.js'
 import type {ProfileInput} from '../src/personal-agent/profile-warmup.js'
@@ -17,8 +17,8 @@ for(const mode of ['direct','observed','profile_only','foreground','revoked','st
  const github=mode==='github'||mode==='github_only',originals=mode==='github'?[original,issue]:mode==='github_only'?[issue]:[original],refs=originals.map(({evidence_id,stamp,start,end})=>({evidence_id,stamp,start,end})),offered:string[][]=[]
  const project={id:'orchard',name:'Orchard',relation:'participating' as const,status:'current' as const,summary:'Derived project judgment',as_of:null,refs:[{entry_id:'message',version:'v1'}]}
  const products={...emptyUnderstanding(),projects:[project]}
- const batch={items:refs,provider:'provider',run_id:'run',task_id:'task',status:'bound',profile_only:mode==='profile_only'}
- const run={run_id:'run',task_id:'task',processing:{batch_id:'batch',recipe:'provider',calls:[]}}
+ const batch={items:refs,provider:'provider',run_id:'run',task_id:'pipeline:run',status:'bound',profile_only:mode==='profile_only'}
+ const run={run_id:'run',subject:'batch',tag:'provider',ended_at:null},job={getRun:()=>run,reserve:()=>Promise.resolve(),signal:new AbortController().signal}
  const generated:ProfileInput[][]=[],observed:ProfileInput[][]=[]
  let publication:Record<string,unknown>|undefined
  let foregroundBusy=false,consumer='provider'
@@ -40,13 +40,11 @@ for(const mode of ['direct','observed','profile_only','foreground','revoked','st
   sourceProcessingProfile:(entries:ProfileInput[])=>{try{generated.push(structuredClone(entries));if(mode==='foreground')foregroundBusy=true;if(mode==='revoked')consumer='changed';return Promise.resolve({about:null,work:[],interests:[]});}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}},
  }
  const host={options:{memory:()=>memory},
-  scheduledAuthority:{assert:()=>{/* This fixture deliberately has no side effects. */},signal:()=>new AbortController().signal},
-  schedules:{getRun:()=>run,reserveSourceProcessingCall:()=>{try{return Promise.resolve(run)}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}},
+  jobs:{job:()=>job},
   sourceProcessingForegroundBusy:()=>foregroundBusy,sourceProjectRoots:()=>[],
   snapshot:()=>({settings:{timezone:'UTC'}}),understandingProductsChanged:()=>{/* This fixture deliberately has no side effects. */},
  } as unknown as PersonalAgentHost
- const grant={run_id:'run',task_id:'task',consumer:'provider',fence:{task_id:'task'}} as ScheduledRunGrant
- const composing=new SourceProcessingAgent(host).call(grant,'compose',{action:'compose',refs})
+ const composing=new SourceProcessingAgent(host).compose(run as unknown as JobRun,{batch_id:'batch',task_id:'pipeline:run',run_id:'run'})
  if(mode==='revoked'){
   await assert.rejects(composing,/processing_context_unavailable/)
   assert.equal(publication,undefined,'a changed model authorization must still prevent publication')
@@ -78,10 +76,10 @@ test('a batch that only read GitHub keeps the Workbench items other sources alre
   memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null,conversation_providers:[]}})
   return [{entry_id:prefix+name,version:name}]
  }
- const claim=()=>{const batch=operation({action:'claim'}) as Batch,owner={batch_id:batch.id,task_id:'task',run_id:'run'};operation({action:'bind',...owner});operation({action:'read',batch_id:batch.id});return {batch,owner}}
+ const claim=()=>{const batch=operation({action:'claim'}) as Batch,owner={batch_id:batch.id,task_id:'pipeline:run',run_id:'run'};operation({action:'bind',...owner});operation({action:'read',batch_id:batch.id});return {batch,owner}}
  const read=()=>operation({action:'products'}) as {projects:{id:string}[];suggestions:{id:string}[];draft:{work:{title:string}[]};generated_at:string|null}
  const compose=async(generated:unknown)=>{
-  const {batch,owner}=claim(),run={run_id:'run',task_id:'task',processing:{batch_id:batch.id,recipe:batch.provider,calls:[]}},empty={about:null,work:[],interests:[]}
+  const {batch,owner}=claim(),run={run_id:'run',subject:batch.id,tag:batch.provider,ended_at:null},job={getRun:()=>run,reserve:()=>Promise.resolve(),signal:new AbortController().signal},empty={about:null,work:[],interests:[]}
   const memory={
    sourceProcessingConsumer:()=>provider,sourceProcessing:(request:Record<string,unknown>)=>Promise.resolve().then(()=>operation(request)),
    sourceProcessingProducts:()=>Promise.resolve(generated??{projects:[],suggestions:[]}),
@@ -89,9 +87,9 @@ test('a batch that only read GitHub keeps the Workbench items other sources alre
    sourceProcessingProfile:(_entries:unknown,_signal:unknown,_authorize:unknown,_call:unknown,_observations:unknown,base:unknown)=>Promise.resolve(base??empty),
   }
   const host={options:{memory:()=>memory},scheduledAuthority:{assert:()=>{/* This fixture deliberately has no side effects. */},signal:()=>new AbortController().signal},
-   schedules:{getRun:()=>run,reserveSourceProcessingCall:()=>Promise.resolve(run)},sourceProcessingForegroundBusy:()=>false,sourceProjectRoots:()=>[],
+   jobs:{job:()=>job},sourceProcessingForegroundBusy:()=>false,sourceProjectRoots:()=>[],
    snapshot:()=>({settings:{timezone:'UTC'}}),understandingProductsChanged:()=>{/* This fixture deliberately has no side effects. */}} as unknown as PersonalAgentHost
-  await new SourceProcessingAgent(host).call({run_id:'run',task_id:'task',consumer:provider,fence:{task_id:'task'}} as ScheduledRunGrant,'compose',{action:'compose',refs:batch.items})
+  await new SourceProcessingAgent(host).compose(run as unknown as JobRun,owner)
   operation({action:'commit',...owner,topics:[{title:'Orchard',summary:'Index',refs:batch.items}]})
   return batch
  }

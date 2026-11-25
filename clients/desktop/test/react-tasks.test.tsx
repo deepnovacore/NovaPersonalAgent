@@ -206,8 +206,21 @@ test('schedule editor shows a draft change made before its subscription and prev
  model.subscribe=(listener:()=>void)=>{model.set('title','Late edit');return subscribe(listener)}
  const v=render(<ScheduleEditor model={model} onSaved={()=>{}} onCancel={()=>{}} onReload={()=>{}} />)
  await waitFor(()=>assert.equal((v.getByLabelText('任务名称') as HTMLInputElement).value,'Late edit'))
- await waitFor(()=>assert.ok(v.container.querySelector('.schedule-preview')!.textContent!.includes('首次执行')))
+ await waitFor(()=>assert.match(v.container.querySelector('.schedule-preview')!.textContent!,/首次执行/))
  assert.equal(previews,1)
+})
+test('a finished one-off schedule is renamed without a future slot, and a new time needs one', async () => {
+ const sent:any[]=[],rule={kind:'once',date:'2020-01-01',time:'09:00',timezone:'Asia/Shanghai'}
+ const model:any=new ScheduleDraft({id:'s1',revision:3,title:'Before',goal:'g',acceptance:['a'],rule,context:{}},async(method:string,params:any)=>{if(method==='schedules.preview')return {next_slot:params.rule.date.startsWith('2020')?null:{scheduled_at:'2030-01-01T01:00:00.000Z'}};sent.push({method,params});return {id:'s1'}})
+ const v=render(<ScheduleEditor model={model} onSaved={()=>{}} onCancel={()=>{}} onReload={()=>{}} />)
+ // assert.match, not assert.ok: a failing assert.ok re-parses the rest of this file to build its message, on every poll.
+ await waitFor(()=>assert.match(v.container.querySelector('.schedule-preview')!.textContent!,/已经执行过/))
+ assert.equal(model.error,'');assert.equal((v.getByText('保存定时任务') as HTMLButtonElement).disabled,false)
+ model.set('title','After');await model.save()
+ assert.equal(sent[0].method,'schedules.update');assert.equal(sent[0].params.input.title,'After');assert.equal(sent[0].params.expected_revision,3)
+ model.set('rule',{timezone:rule.timezone,time:rule.time,date:rule.date,kind:'once'});assert.equal(model.keepsRule,true)
+ model.set('rule',{...rule,date:'2020-01-02'});await model.preview()
+ assert.equal(model.keepsRule,false);await assert.rejects(model.save(),/preview_required/)
 })
 
 const artifact = (extra: any = {}) => ({id:'a1',title:'landing',name:'index.html',type:'web',size:10,updated_at:'2026-01-01T00:00:00Z',source:{kind:'task',conversation_id:'chat:t',task_id:'t',title:'做官网',ref:'workspace-file:index.html'},...extra})

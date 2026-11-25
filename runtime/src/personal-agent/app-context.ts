@@ -76,7 +76,7 @@ export class ScheduledAppContext{
   await this.host.life.refresh()
   const items:AppContextPage['items']=[];let omitted=0
   if(section==='tasks'){
-   for(const task of this.host.tasks.list().filter(task=>task.id!==taskId&&(!task.trigger||!this.host.schedules.findRun(task.trigger.run_id)?.processing)))items.push({id:task.id,version:task.control_revision+':'+task.goal_revision+':'+task.phase,status:task.phase,waiting:task.waiting_reason!==null,execution_route:task.execution_route??null})
+   for(const task of this.host.tasks.list().filter(task=>task.id!==taskId&&!task.trigger?.schedule_id.startsWith('builtin-source-')))items.push({id:task.id,version:task.control_revision+':'+task.goal_revision+':'+task.phase,status:task.phase,waiting:task.waiting_reason!==null,execution_route:task.execution_route??null})
   }else if(section==='profile'||section==='projects'){
    await this.host.sourceProcessingAgent.reload();const product=this.host.sourceProcessingAgent.snapshot()
    const entries=section==='projects'?product.projects:product.draft?[...(product.draft.about?[{id:'about',...product.draft.about}]:[]),...product.draft.work.map(({id:_,added_at:__,...item},index)=>({id:'work:'+index,...item})),...product.draft.interests.map(({id:_,added_at:__,...item},index)=>({id:'interest:'+index,...item}))]:[]

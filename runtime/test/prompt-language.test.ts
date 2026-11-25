@@ -42,9 +42,10 @@ test('a local model is told what it cannot do and where to switch to the cloud, 
     assert.equal(en, zh.split('\n').map(line => ENGLISH_SYSTEM_PROMPTS[line]).join('\n'))
     assert.match(en, /Task execution and conversation/u)
   }
-  // Plan and Build have no scheduled tasks on a local model, so Chat does not send scheduling there.
-  assert.match(frontendInstructions({chatToolPolicy: true}), /委派、执行任务或创建定时任务/u)
+  // Scheduling belongs to Chat on a cloud model, so the Chat line never denies it; on a local model the local line says there is none.
+  assert.doesNotMatch(frontendInstructions({chatToolPolicy: true}), /创建定时任务的能力/u)
   assert.doesNotMatch(frontendInstructions({chatToolPolicy: true, localModel: true}), /创建定时任务的能力/u)
+  assert.match(frontendInstructions({chatToolPolicy: true, localModel: true}), /不能创建定时任务/u)
   assert.match(frontendInstructions({chatToolPolicy: true, localModel: true}), /委派或执行任务/u)
 })
 
@@ -76,4 +77,21 @@ test('frontendInstructions only requests available memory tools in both language
     }
   }
   assert.ok(frontendInstructions({memoryTools: FULL_MEMORY_TOOLS}).includes('source_filter'))
+})
+
+test('scheduling instructions follow the mode: Chat gets the tool rule, Plan and Build point to Chat', async () => {
+  const chat = frontendInstructions({chatToolPolicy: true, schedules: true})
+  assert.match(chat, /调用 schedule/u)
+  assert.doesNotMatch(chat, /\bdispatch\b/u)
+  assert.doesNotMatch(chat, /创建定时任务的能力/u)
+  const plan = frontendInstructions({schedulesInChat: true})
+  assert.match(plan, /本会话不能创建或管理定时任务/u)
+  assert.doesNotMatch(plan, /调用 schedule/u)
+  assert.match(frontendInstructions({schedulesInChat: true}, false, 'en'), /cannot create or manage scheduled tasks/u)
+  assert.doesNotMatch(frontendInstructions({chatToolPolicy: true}), /调用 schedule/u)
+  const {workbenchInstructions} = await import('../src/personal-agent/workbench-instructions.js')
+  for (const mode of ['plan', 'build'] as const) {
+    assert.match(workbenchInstructions(mode, 'zh-CN'), /本会话不能创建或管理定时任务/u)
+    assert.match(workbenchInstructions(mode, 'en'), /cannot create or manage scheduled tasks/u)
+  }
 })
