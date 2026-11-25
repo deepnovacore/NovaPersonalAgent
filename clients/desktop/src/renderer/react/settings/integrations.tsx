@@ -24,9 +24,35 @@ const TOOLKIT_TITLES: Record<string, string> = {
     macos_mail: '本机邮件',
     macos_calendar: '本机日历',
     googlecalendar: 'Google 日历',
+    github: 'GitHub',
 };
 const MAIL_TOOLKITS = ['gmail', 'macos_mail'];
 const CALENDAR_TOOLKITS = ['googlecalendar', 'macos_calendar'];
+export const GITHUB_TOOLKITS = ['github'];
+/** What each toolkit lets the user choose; `field` is the scope list the choices are saved under. */
+interface ScopeForm { kind: string; field: string; pastDays: number; maxPastDays: number; future?: boolean; legend: string; consent: string; max?: number }
+const RANGE_LEGEND = '允许读取的标签、邮箱文件夹或日历';
+const MODEL_CONSENT = '允许将所选原文发送给已配置的模型服务，抽取记忆和生成向量';
+const CALENDAR_SCOPE: ScopeForm = { kind: 'calendar', field: 'calendars', pastDays: 30, maxPastDays: 365, future: true, legend: RANGE_LEGEND, consent: MODEL_CONSENT };
+const SCOPE_FORMS: Record<string, ScopeForm> = {
+    gmail: { kind: 'gmail', field: 'labels', pastDays: 30, maxPastDays: 365, legend: RANGE_LEGEND, consent: MODEL_CONSENT },
+    macos_mail: { kind: 'macos_mail', field: 'mailboxes', pastDays: 180, maxPastDays: 180, legend: RANGE_LEGEND, consent: MODEL_CONSENT },
+    googlecalendar: CALENDAR_SCOPE,
+    macos_calendar: CALENDAR_SCOPE,
+    github: { kind: 'github', field: 'repos', pastDays: 30, maxPastDays: 30, max: 20, legend: '只同步这些仓库，最多 20 个（不选表示所有与我相关的仓库）', consent: '允许将同步的 issue 和 PR 发送给已配置的模型服务，用于对话检索、时间线、每日简报和画像' },
+};
+const CONNECTOR_ERRORS: Record<string, string> = {
+    rate_limited: '请求过于频繁，稍后自动重试',
+    authorization_required: '登录已失效，请更新凭据后恢复同步',
+    permission_denied: '没有读取权限，请检查授权后恢复同步',
+    identity_mismatch: '当前凭据属于另一个账号，已暂停同步',
+    scope_denied: '所选范围无效或无法访问，请重新选择',
+    key_required: '缺少凭据，请先完成配置',
+};
+/** Known failure codes read as a sentence; anything else is shown as it is. */
+export function connectorError(code: string) {
+    return t(CONNECTOR_ERRORS[code] ?? code);
+}
 
 function connectionStateLabel(state: string) {
     return CONNECTION_STATE_LABELS[state] ?? state;
@@ -199,19 +225,44 @@ export function CalendarPanel({ api }: any) {
     return <ConnectorPanel kind="calendar" api={api}/>;
 }
 
+/** GitHub reads with the user's own token or local gh login; neither goes through Composio. */
+export function GitHubPanel({ api, view, stage }: any) {
+    const { state, busy, error, command } = useCommand(api);
+    const call = (method: string, params: any = {}) => command('connector.' + method, params);
+    const snapshot = state?.connectors, gh = view?.githubAuth === 'gh';
+    const rows = (snapshot?.connections ?? []).filter((connection: any) => GITHUB_TOOLKITS.includes(connection.toolkit));
+    return <div aria-busy={busy} className="connector-panel" data-panel="github">
+        <p role="alert" hidden={!error}>{error && connectorError(error)}</p>
+        <Card title="GitHub 账号" description="只读同步与你相关的 issue 和 PR：标题、状态、正文，以及需要你处理的条目的最近评论。不读取代码和 diff，不会评论、创建或合并。">
+            {stage && <Field label="登录方式" options={[{ value: 'token', label: '访问令牌' }, { value: 'gh', label: '本机 gh 登录' }]} value={view?.githubAuth ?? 'token'} onChange={(githubAuth: string) => stage({ githubAuth })}/>}
+            <p className="personal-hint">{t(gh
+                ? 'gh 的登录令牌通常带写权限；Nova 只调用读接口，令牌只在内存中使用。想进一步收紧权限，请改用细粒度只读令牌。'
+                : '在设置 → API 密钥填写 GitHub 令牌。推荐细粒度令牌，只勾选 Issues 与 Pull requests 的只读权限。')}</p>
+            {!snapshot && <p className="personal-hint">{t('连接器服务当前不可用，请重启 Nova 后重试。')}</p>}
+            {snapshot?.memory_available === false ? <p className="personal-hint">{t('请先在本机配置中启用本地记忆，再连接应用。')}</p> : snapshot && <>
+                {!snapshot.github_available && <p className="personal-hint">{t('还没有读到 GitHub 凭据。完成上面的设置后保存并重启，再回到这里连接。')}</p>}
+                {snapshot.github_available && <Action disabled={busy} action={() => call('github_connect')}>{t('连接 GitHub')}</Action>}
+                <Action disabled={busy} action={() => call('status')}>{t('刷新连接')}</Action>
+            </>}
+        </Card>
+        {snapshot?.memory_available !== false && rows.map((connection: any) => <Connector key={connection.id} connection={connection} call={call} busy={busy} api={api}/>)}
+        {snapshot && snapshot.memory_available !== false && !rows.length && <p className="personal-hint">{t('尚未连接 GitHub。连接后可检索与你相关的 issue 和 PR，待你处理的条目会出现在时间线和每日简报。')}</p>}
+    </div>;
+}
+
 /** One connected account: scope editing, sync controls and local data deletion. */
 function Connector({ connection: c, call, busy, url, api }: any) {
     const [edit, setEdit] = useState<any>(null);
     const [deleting, setDeleting] = useState(false);
     const patch = (values: any) => setEdit((previous: any) => ({ ...previous, ...values }));
     const id = c.id;
-    const hasFuture = !['gmail', 'macos_mail'].includes(c.toolkit);
-    const past = edit?.pastDays ?? c.scope?.pastDays ?? (c.toolkit === 'macos_mail' ? 180 : 30);
+    const form = SCOPE_FORMS[c.toolkit] ?? CALENDAR_SCOPE;
+    const past = edit?.pastDays ?? c.scope?.pastDays ?? form.pastDays;
     async function loadScopes() {
         const choices = await call('scopes', { id });
         setEdit({
             choices,
-            selected: c.scope?.labels ?? c.scope?.calendars ?? c.scope?.mailboxes ?? [],
+            selected: c.scope?.[form.field] ?? [],
             processing: !!c.processing_allowed,
         });
     }
@@ -220,11 +271,7 @@ function Connector({ connection: c, call, busy, url, api }: any) {
         patch({ choices: { items: [...edit.choices.items, ...next.items], next: next.next } });
     }
     async function saveScope() {
-        const scope = hasFuture
-            ? { kind: 'calendar', calendars: edit.selected, pastDays: past, futureDays: edit.futureDays ?? c.scope?.futureDays ?? 90 }
-            : c.toolkit === 'macos_mail'
-                ? { kind: 'macos_mail', mailboxes: edit.selected, pastDays: past }
-                : { kind: 'gmail', labels: edit.selected, pastDays: past };
+        const scope = { kind: form.kind, [form.field]: edit.selected, pastDays: past, ...(form.future ? { futureDays: edit.futureDays ?? c.scope?.futureDays ?? 90 } : {}) };
         await call('configure', { id, scope, processingConsent: edit.processing });
         setEdit(null);
     }
@@ -232,10 +279,10 @@ function Connector({ connection: c, call, busy, url, api }: any) {
     const identity = c.identity && c.identity !== title ? ' · ' + c.identity : '';
     return <Card title={title + identity} description={t(connectionStateLabel(c.state))}>
         {c.toolkit === 'macos_mail' && <p>{t('仅扫描最近最多 180 天，每轮最多检查 500 封；达到限额时不撤回范围外邮件。')}</p>}
-        {c.scan_limited && <p>{t('已达到 500 封扫描上限，仅完成限额内读取。')}</p>}
+        {c.scan_limited && <p>{t(c.toolkit === 'github' ? '结果过多或在扫描中变化，本轮只确认了一部分；未读到的条目不会撤回。' : '已达到 500 封扫描上限，仅完成限额内读取。')}</p>}
         {c.last_complete && <p>{t('最近完整同步：')}{new Date(c.last_complete).toLocaleString()}</p>}
         {c.last_attempt && <p>{t('最近尝试：')}{new Date(c.last_attempt).toLocaleString()}</p>}
-        {c.error && <p role="alert">{t('同步需要处理：')}{c.error}</p>}
+        {c.error && <p role="alert">{t('同步需要处理：')}{connectorError(c.error)}</p>}
         {c.has_pending && <p>{t('正在分批同步，已保存进度。')}</p>}
         {c.state === 'authorizing' ? <>
             {url && <Action disabled={busy} action={() => api.openConnectorAuthorization(url)}>{t('打开授权页面')}</Action>}
@@ -244,13 +291,13 @@ function Connector({ connection: c, call, busy, url, api }: any) {
             <Action disabled={busy} action={loadScopes}>{t(c.scope ? '调整同步范围' : '选择同步范围')}</Action>
             {edit && <>
                 <fieldset className="selection-list">
-                    <legend>{t('允许读取的标签、邮箱文件夹或日历')}</legend>
-                    {edit.choices.items.map((item: any) => <Field key={item.id} label={item.name} type="checkbox" value={edit.selected.includes(item.id)} onChange={(checked: boolean) => patch({ selected: checked ? [...edit.selected, item.id] : edit.selected.filter((selectedId: string) => selectedId !== item.id) })}/>)}
+                    <legend>{t(form.legend)}</legend>
+                    {edit.choices.items.map((item: any) => <Field key={item.id} label={item.name} type="checkbox" value={edit.selected.includes(item.id)} disabled={!!form.max && edit.selected.length >= form.max && !edit.selected.includes(item.id)} onChange={(checked: boolean) => patch({ selected: checked ? [...edit.selected, item.id] : edit.selected.filter((selectedId: string) => selectedId !== item.id) })}/>)}
                 </fieldset>
                 {edit.choices.next && <Action disabled={busy} action={loadMore}>{t('加载更多')}</Action>}
-                <Field label="回溯天数" type="number" min={1} max={c.toolkit === 'macos_mail' ? 180 : 365} value={past} onChange={(pastDays: number) => patch({ pastDays })}/>
-                {hasFuture && <Field label="未来天数" type="number" min={1} max={365} value={edit.futureDays ?? c.scope?.futureDays ?? 90} onChange={(futureDays: number) => patch({ futureDays })}/>}
-                <Field label="允许将所选原文发送给已配置的模型服务，抽取记忆和生成向量" type="checkbox" value={edit.processing} onChange={(processing: boolean) => patch({ processing })}/>
+                <Field label="回溯天数" type="number" min={1} max={form.maxPastDays} value={past} onChange={(pastDays: number) => patch({ pastDays })}/>
+                {form.future && <Field label="未来天数" type="number" min={1} max={365} value={edit.futureDays ?? c.scope?.futureDays ?? 90} onChange={(futureDays: number) => patch({ futureDays })}/>}
+                <Field label={form.consent} type="checkbox" value={edit.processing} onChange={(processing: boolean) => patch({ processing })}/>
                 <Action disabled={busy} action={saveScope}>{t('保存范围并开始同步')}</Action>
             </>}
             {c.scope && <>
@@ -264,7 +311,7 @@ function Connector({ connection: c, call, busy, url, api }: any) {
             </>}
             <Action disabled={busy} action={() => setDeleting(true)}>{t('删除本地数据')}</Action>
             {deleting && <>
-                <p>{t('删除 Nova 中此连接的同步数据及关联记忆；不会删除原应用中的邮件或日程。')}</p>
+                <p>{t(c.toolkit === 'github' ? '删除 Nova 中此连接的同步数据及关联记忆；不会改动 GitHub 上的内容。' : '删除 Nova 中此连接的同步数据及关联记忆；不会删除原应用中的邮件或日程。')}</p>
                 <Action disabled={busy} action={() => call('delete', { id })}>{t('确认删除本地数据')}</Action>
                 <Action action={() => setDeleting(false)}>{t('取消')}</Action>
             </>}

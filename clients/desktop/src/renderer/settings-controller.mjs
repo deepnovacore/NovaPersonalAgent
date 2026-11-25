@@ -55,6 +55,7 @@ const SECRET_KEY_NAMES = [
   'selfHostedLlmApiKey',
   'selfHostedTtsApiKey',
   'composioApiKey',
+  'githubToken',
   'dashscopeApiKey',
   'stepfunApiKey',
   'tavilyApiKey',

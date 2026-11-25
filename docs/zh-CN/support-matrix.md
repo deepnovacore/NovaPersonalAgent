@@ -75,6 +75,7 @@
 | macOS 日历 | 只读 | 仅 macOS |
 | Apple Mail | 只读 | 仅 macOS |
 | 飞书 Feishu | 只读 | 跨平台 |
+| GitHub（与你相关的 issue 和 PR） | 只读，直连 | 桌面端 |
 
 配置与授权范围详见[信息来源与连接器](sources-and-connectors.md)。
 

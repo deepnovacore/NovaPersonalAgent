@@ -464,6 +464,7 @@ test('the heartbeat slider and model fields carry Main-compatible bounds', () =>
 test('every API key is a password field with a badge, hint, and clear button', () => {
   for (const key of [
     'composioApiKey',
+    'githubToken',
     'dashscopeApiKey',
     'stepfunApiKey',
     'openaiApiKey',
@@ -485,7 +486,7 @@ test('every API key is a password field with a badge, hint, and clear button', (
   assert.match(html, /Codex/)
   assert.match(html, /Ark/)
   assert.match(html, /火山语音/)
-  assert.equal((html.match(/type="password"/g) || []).length, 18)
+  assert.equal((html.match(/type="password"/g) || []).length, 19)
 })
 
 test('API keys live in a collapsed semantic disclosure with a readable summary', () => {

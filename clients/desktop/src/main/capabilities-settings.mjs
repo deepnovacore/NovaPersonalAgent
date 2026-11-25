@@ -152,7 +152,8 @@ export async function prepareCapabilityCommit({settings, sourceSettings = settin
   let registry
   try { registry = parseCapabilityRegistry(nextDocument, environment) }
   catch (error) { throw invalidCommit(error?.reason ?? 'invalid_capabilities_configuration') }
-  const failed = registry.serverStatuses.find(server => server.status === 'failed')
+  // Settings alone may leave a server without its credential: removing a key must never be refused because something uses it.
+  const failed = registry.serverStatuses.find(server => server.status === 'failed' && !(document === undefined && server.reason?.startsWith('missing_environment:')))
   if (failed) throw invalidCommit(failed.reason ?? 'invalid_mcp_server')
   if (document === undefined) { await beforeWrite(null); return }
   const path = capabilityPath(settings, environment)
