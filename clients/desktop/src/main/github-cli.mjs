@@ -17,6 +17,10 @@ export function ghCandidates(environment = process.env, platform = process.platf
   return [...new Set([...path, ...common])]
 }
 
+/** gh prefers these over its own login, and the user chose the login, not whatever token is in the environment. */
+const AMBIENT_TOKENS = new Set(['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'])
+const loginEnvironment = environment => Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_TOKENS.has(name.toUpperCase())))
+
 /**
  * Reads the token of the user's own `gh` login, only while the user selected that mode.
  * Any failure is an empty token: the output and the error are never logged or returned.
@@ -25,7 +29,7 @@ export async function readGhToken({environment = process.env, platform = process
   for (const file of ghCandidates(environment, platform)) {
     try { await isExecutable(file) } catch { continue }
     try {
-      const {stdout} = await run(file, ['auth', 'token', '--hostname', 'github.com'], {encoding: 'utf8', timeout: 5000, maxBuffer: 16_384, windowsHide: true})
+      const {stdout} = await run(file, ['auth', 'token', '--hostname', 'github.com'], {env: loginEnvironment(environment), encoding: 'utf8', timeout: 5000, maxBuffer: 16_384, windowsHide: true})
       const token = String(stdout).trim()
       return token && token.length <= MAX_TOKEN_LENGTH && !CONTROL_CHARACTERS.test(token) && !/\s/u.test(token) ? token : ''
     } catch { return '' }
@@ -33,12 +37,18 @@ export async function readGhToken({environment = process.env, platform = process
   return ''
 }
 
-/** Holds the gh token in main-process memory; nothing here is written to settings. */
+/**
+ * Holds the gh token in main-process memory; nothing here is written to settings. `refresh` replaces the one the backend
+ * launches with; `draft` reads it for a probe or an unsaved commit and leaves the launched one alone.
+ */
 export function createGitHubAuth({read = readGhToken} = {}) {
-  let token = ''
+  let active = credential('')
+  const draft = async settings => credential(settings?.githubAuth === 'gh' ? await read() : '')
   return {
-    async refresh(settings) { token = settings?.githubAuth === 'gh' ? await read() : ''; return token !== '' },
-    /** In gh mode the saved token is not used, and a missing login masks an inherited value. */
-    apply(settings, secrets) { return settings?.githubAuth === 'gh' ? {...secrets, githubToken: token} : secrets },
+    draft,
+    async refresh(settings) { active = await draft(settings) },
+    apply: (settings, secrets) => active.apply(settings, secrets),
   }
 }
+/** In gh mode the saved token is not used, and a missing login masks an inherited value. */
+const credential = token => ({apply: (settings, secrets) => settings?.githubAuth === 'gh' ? {...secrets, githubToken: token} : secrets})

@@ -3,7 +3,7 @@ import {abortable} from '../../core/camera-session.js'
 import {readBoundedResponse} from '../../http/bounded-response.js'
 import {ComposioFailure} from '../composio/client.js'
 
-const REQUESTS=80,BYTES=24*1024*1024,RESPONSE=8*1024*1024,DEADLINE=60000
+const REQUESTS=240,BYTES=24*1024*1024,RESPONSE=8*1024*1024,DEADLINE=60000
 export interface GitHubBudget {requests:number;bytes:number;deadline:number;signal:AbortSignal}
 export function createGitHubBudget(signal?:AbortSignal):GitHubBudget{
  return {requests:0,bytes:0,deadline:Date.now()+DEADLINE,signal:AbortSignal.any([AbortSignal.timeout(DEADLINE),...(signal?[signal]:[])])}
@@ -23,6 +23,8 @@ export const issueSchema=z.object({
 export type GitHubIssue=z.infer<typeof issueSchema>
 const commentSchema=z.object({body:z.string().max(300000).nullish(),created_at:z.iso.datetime(),user:actorSchema})
 export type GitHubComment=z.infer<typeof commentSchema>
+const eventSchema=z.object({event:z.string().max(100),actor:actorSchema.optional(),assigner:actorSchema.optional(),assignee:actorSchema.optional(),review_requester:actorSchema.optional(),requested_reviewer:actorSchema.optional()})
+export type GitHubEvent=z.infer<typeof eventSchema>
 const searchSchema=z.object({total_count:z.number().int().nonnegative(),incomplete_results:z.boolean(),items:z.array(issueSchema).max(100)})
 export type GitHubSearch=z.infer<typeof searchSchema>
 export interface GitHubUser {id:string;login:string}
@@ -54,7 +56,7 @@ export class GitHubClient {
    return status===429||/rate limit/iu.test(text)?new ComposioFailure('rate_limited',60):failure('permission_denied')
   }
   drop()
-  return failure(status===401?'authorization_required':status===404||status===410||status===451?'not_found':status>=300&&status<400?'redirect_denied':'provider_failed')
+  return failure(status===401?'authorization_required':status===404||status===410||status===451?'not_found':status===422?'scope_denied':status>=300&&status<400?'redirect_denied':'provider_failed')
  }
  async user(budget=createGitHubBudget()):Promise<GitHubUser>{
   const user=parse(z.object({id:z.number().int().positive(),login:loginSchema}),await this.#get('/user',budget))
@@ -65,10 +67,19 @@ export class GitHubClient {
   const rows=parse(z.array(z.object({full_name:z.string().max(300)})).max(100),await this.#get(`/user/repos?per_page=100&sort=pushed&page=${page}`,createGitHubBudget()))
   return {items:rows.flatMap(row=>repoSchema.safeParse(row.full_name).success?[{id:row.full_name,name:row.full_name}]:[]),next:rows.length===100&&page<10?String(page+1):null}
  }
- /** Oldest first: an item updated during the scan keeps its place instead of shifting others off the next page. */
+ /** Ordered by creation: an update during the scan keeps its place. Newest first, so a capped scan keeps recent items. */
  async search(query:string,page:number,budget:GitHubBudget):Promise<GitHubSearch>{
-  if(query.length>256||!Number.isInteger(page)||page<1||page>34)throw failure('scope_denied')
-  return parse(searchSchema,await this.#get(`/search/issues?q=${encodeURIComponent(query)}&sort=created&order=asc&per_page=${SEARCH_PAGE}&page=${page}`,budget))
+  if(query.length>5000||!Number.isInteger(page)||page<1||page>33)throw failure('scope_denied')
+  return parse(searchSchema,await this.#get(`/search/issues?q=${encodeURIComponent(query)}&sort=created&order=desc&per_page=${SEARCH_PAGE}&page=${page}`,budget))
+ }
+ /** Who assigned or asked whom. Two pages cover far more than an open item normally collects. */
+ async events(repo:string,number:number,budget:GitHubBudget):Promise<GitHubEvent[]>{
+  const rows:GitHubEvent[]=[]
+  for(let page=1;page<=2;page++){
+   const part=parse(z.array(eventSchema).max(100),await this.#get(`/repos/${parse(repoSchema,repo)}/issues/${parse(z.number().int().positive(),number)}/events?per_page=100&page=${page}`,budget))
+   rows.push(...part);if(part.length<100)break
+  }
+  return rows
  }
  /** Comments are listed oldest first, so the latest ones sit on the last page, topped up from the one before it. */
  async comments(repo:string,number:number,total:number,budget:GitHubBudget):Promise<GitHubComment[]>{
@@ -79,4 +90,4 @@ export class GitHubClient {
   return last>1&&tail.length<20?[...await read(last-1),...tail].slice(-20):tail
  }
 }
-export type GitHubReader=Pick<GitHubClient,'user'|'repos'|'search'|'comments'>
+export type GitHubReader=Pick<GitHubClient,'user'|'repos'|'search'|'comments'|'events'>

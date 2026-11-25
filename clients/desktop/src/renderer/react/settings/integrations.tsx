@@ -39,13 +39,14 @@ const SCOPE_FORMS: Record<string, ScopeForm> = {
     macos_mail: { kind: 'macos_mail', field: 'mailboxes', pastDays: 180, maxPastDays: 180, legend: RANGE_LEGEND, consent: MODEL_CONSENT },
     googlecalendar: CALENDAR_SCOPE,
     macos_calendar: CALENDAR_SCOPE,
-    github: { kind: 'github', field: 'repos', pastDays: 30, maxPastDays: 30, legend: '只同步这些仓库（不选表示所有与我相关的仓库）', consent: '允许将同步的 issue 和 PR 发送给已配置的模型服务，用于对话检索、时间线、每日简报和画像' },
+    github: { kind: 'github', field: 'repos', pastDays: 30, maxPastDays: 30, legend: '只同步这些仓库，最多 20 个（不选表示所有与我相关的仓库）', consent: '允许将同步的 issue 和 PR 发送给已配置的模型服务，用于对话检索、时间线、每日简报和画像' },
 };
 const CONNECTOR_ERRORS: Record<string, string> = {
     rate_limited: '请求过于频繁，稍后自动重试',
     authorization_required: '登录已失效，请更新凭据后恢复同步',
     permission_denied: '没有读取权限，请检查授权后恢复同步',
     identity_mismatch: '当前凭据属于另一个账号，已暂停同步',
+    scope_denied: '所选范围无效或无法访问，请重新选择',
     key_required: '缺少凭据，请先完成配置',
 };
 /** Known failure codes read as a sentence; anything else is shown as it is. */

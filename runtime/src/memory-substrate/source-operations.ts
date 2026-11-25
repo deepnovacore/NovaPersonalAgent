@@ -127,6 +127,13 @@ export function sourceOperation(db:LedgerDatabase,operation:string,input:unknown
    c.scope=q.scope;c.fence.scope_revision++;c.fence.epoch++;c.pending_ids=[];c.continuation=null;c.checkpoint=null;c.completed_batch=c.batch
    save(db,c);withdrawObjects(db,c,run);advanceSourceRevision(db);return c
   }
+  // Rewrites a detail the caller keeps inside the scope. What may be read does not change, so nothing is withdrawn; the
+  // epoch still moves so that a page read under the old detail cannot land.
+  if(v.action==='scope_detail'){
+   const q=z.object({action:z.literal('scope_detail'),id:sourceIdSchema,expected_epoch:revisionSchema,scope:z.json()}).strict().parse(v)
+   if(q.expected_epoch!==c.fence.epoch)throw Error('STORE_STALE_REVISION')
+   c.scope=q.scope;c.fence.epoch++;save(db,c);return c
+  }
   if(v.action==='delete_begin'){
    const q=z.object({action:z.literal('delete_begin'),id:sourceIdSchema,expected_epoch:revisionSchema}).strict().parse(v)
    if(q.expected_epoch!==c.fence.epoch)throw Error('STORE_STALE_REVISION')

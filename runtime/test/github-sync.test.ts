@@ -18,7 +18,7 @@ async function fixture(){
  const gateway:ModelGateway={async *stream(){ /* unused */ },complete(){calls.model++;return Promise.resolve({text:'{"entries":[]}'})}}
  const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'fixture',gateway,model:'fixture',conversationProviders:['chat']})
  const remote={user:{id:'7',login:'me'},review:[pull()],involved:[] as GitHubIssue[],incomplete:false}
- const github:GitHubReader={user:()=>Promise.resolve(remote.user),repos:()=>Promise.resolve({items:[{id:'o/r',name:'o/r'}],next:null}),comments:()=>Promise.resolve([]),
+ const github:GitHubReader={user:()=>Promise.resolve(remote.user),repos:()=>Promise.resolve({items:[{id:'o/r',name:'o/r'}],next:null}),comments:()=>Promise.resolve([]),events:()=>Promise.resolve([]),
   search:query=>{const q=githubQueries('me'),items=query.startsWith(q[4]!.query)?remote.review:query.startsWith(q[1]!.query)?remote.involved:[];return Promise.resolve({total_count:items.length,incomplete_results:remote.incomplete,items})}}
  const connector=new ComposioConnector({memory:()=>memory,client:null,github,onChange:()=>{ /* snapshot only */ },automatic:false})
  await memory.open();await connector.open()
@@ -50,7 +50,7 @@ test('review requests reach timeline and brief, leave when merged, and never ent
   assert.equal((await search())[0]?.evidence_id,entry.id)
   // My review was submitted and the pull request merged: the same object stays, no longer addressed to me.
   f.remote.review=[];f.remote.involved=[pull({state:'closed',pull_request:{merged_at:iso()},updated_at:iso()})];await f.sync()
-  assert.deepEqual(await f.brief(),[]);assert.deepEqual((await f.objects()).map(o=>o.status),['current']);assert.equal(f.calls.model,0)
+  assert.deepEqual(await f.brief(),[]);assert.deepEqual(await f.memory.timelineEvidence(),[]);assert.deepEqual(await f.memory.timelineRetired([entry.id]),[entry.id],'a card citing the open version is withdrawn');assert.deepEqual((await f.objects()).map(o=>o.status),['current']);assert.equal(f.calls.model,0)
   assert.equal((await search()).length,1,'still searchable once merged')
  }finally{await f.close()}
 })
@@ -59,21 +59,30 @@ test('an item that left the results is withdrawn, but not on a partial scan',asy
  try{
   await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:false});await f.sync()
   f.remote.review=[];f.remote.incomplete=true;await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['current']);assert.equal(f.row().scan_limited,true)
-  f.remote.incomplete=false;await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['coverage_removed']);assert.equal(f.row().scan_limited,false)
+  f.remote.incomplete=false;await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['current'],'one whole scan after a partial one is not proof')
+  await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['coverage_removed']);assert.equal(f.row().scan_limited,false)
   f.remote.review=[pull()];await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['current'],'a returning item is current again')
+  f.remote.review=[];await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['current'],'missed once');f.remote.review=[pull()];await f.sync();f.remote.review=[];await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['current'],'seen in between');await f.sync();assert.deepEqual((await f.objects()).map(o=>o.status),['coverage_removed'])
  }finally{await f.close()}
 })
-test('allowing processing later does not promote the backlog; editing the scope keeps the capture time',async()=>{
- const f=await fixture(),captured=()=>(f.row().scope as {captureAfter:string}).captureAfter
+test('allowing processing withdraws nothing, does not promote the backlog, and keeps its time across scope edits',async()=>{
+ const f=await fixture(),captured=()=>(f.row().scope as {captureAfter:string|null}).captureAfter
  try{
   f.remote.review=[pull({updated_at:iso(-3600000)})]
-  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:false});await f.sync();assert.deepEqual(await f.brief(),[],'no consent, no brief')
-  const before=captured();await new Promise(r=>setTimeout(r,5))
-  await f.connector.command('connector.consent',{id:f.id,processingConsent:true});const after=captured();assert(after>before);assert.equal(f.row().state,'connected')
-  await f.sync();assert.deepEqual(await f.brief(),[],'updated before consent')
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:false});await f.sync();assert.equal(captured(),null)
+  // Updated after the connection was made but before processing was allowed.
+  f.remote.review=[pull({updated_at:iso()})];await f.sync();assert.deepEqual(await f.brief(),[],'no consent, no brief')
+  await f.connector.command('connector.pause',{id:f.id})
+  await f.connector.command('connector.consent',{id:f.id,processingConsent:true});const after=captured()!;assert(after)
+  assert.equal(f.row().state,'paused');assert.deepEqual((await f.objects()).map(o=>o.status),['current'],'the local copy stays')
+  await f.connector.command('connector.resume',{id:f.id});assert.deepEqual(await f.brief(),[]);assert.deepEqual(await f.memory.timelineEvidence(),[])
+  const c=await f.memory.options.client.memory('source_connection',{action:'get',id:f.id}) as {sync_status:{retry_at:number}};assert(c.sync_status.retry_at<=Date.now(),'a change syncs at once')
+  await f.sync();assert.deepEqual(await f.brief(),[],'updated before consent');assert.deepEqual(await f.memory.timelineEvidence(),[])
+  f.remote.review=[pull({updated_at:iso()})];await f.sync();assert.equal((await f.brief()).length,1);assert.equal((await f.memory.timelineEvidence()).length,1)
   await f.connector.command('connector.consent',{id:f.id,processingConsent:true});assert.equal(captured(),after)
   await f.connector.command('connector.configure',{id:f.id,scope:{...f.scope,repos:['o/r']},processingConsent:true});assert.equal(captured(),after)
-  await f.connector.command('connector.consent',{id:f.id,processingConsent:false});assert.equal((await f.memory.timelineEvidence()).length,0)
+  await f.sync();await f.connector.command('connector.consent',{id:f.id,processingConsent:false});assert.equal(captured(),null);assert.deepEqual(await f.memory.timelineEvidence(),[]);assert.deepEqual((await f.objects()).map(o=>o.status),['current'])
+  f.remote.review=[pull({updated_at:iso(1),title:'Changed while revoked'})];await f.sync();await f.connector.command('connector.consent',{id:f.id,processingConsent:true});assert.deepEqual(await f.brief(),[],'what changed while revoked is not promoted')
  }finally{await f.close()}
 })
 test('a different account pauses the connection and deletion removes the local copy',async()=>{
@@ -84,6 +93,27 @@ test('a different account pauses the connection and deletion removes the local c
   const second=await f.connector.command('connector.github_connect') as {id:string};assert.notEqual(second.id,f.id)
   await f.connector.command('connector.delete',{id:f.id});assert.deepEqual(await f.objects(),[]);assert.deepEqual(await f.memory.timelineEvidence(),[])
   assert.deepEqual((await f.memory.recallSources('parser tokenizer',{consumer:'chat',scope:'any',limit:8})).hits,[])
+ }finally{await f.close()}
+})
+test('another account can neither list repositories, resume, configure nor finish a restored reconcile',async()=>{
+ const f=await fixture()
+ try{
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:true});await f.sync()
+  // Stop exactly at the point where the pages are read and reconciling is next.
+  for(let i=0;i<5;i++)await f.connector.syncOnce(f.id)
+  const state=await f.memory.options.client.memory('source_connection',{action:'get',id:f.id}) as {continuation:{reconciling:boolean}|null};assert.equal(state.continuation?.reconciling,true)
+  f.remote.user={id:'8',login:'me'};await f.connector.syncOnce(f.id);assert.equal(f.row().state,'paused');assert.equal(f.row().error,'identity_mismatch')
+  for(const [method,extra] of [['scopes',{}],['resume',{}],['configure',{scope:f.scope,processingConsent:true}]] as const)await assert.rejects(f.connector.command('connector.'+method,{id:f.id,...extra}),/identity_mismatch/)
+  assert.equal(f.row().state,'paused')
+ }finally{await f.close()}
+})
+test('deleting forgets what was chosen and allowed, so reconnecting starts over',async()=>{
+ const f=await fixture()
+ try{
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:true});await f.sync()
+  await f.connector.command('connector.delete',{id:f.id});assert.equal(f.row().scope,null);assert.equal(f.row().processing_allowed,false)
+  assert.deepEqual(await f.connector.command('connector.github_connect'),{id:f.id});await assert.rejects(f.connector.command('connector.resume',{id:f.id}),/scope_denied/)
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:false});await f.sync();assert.equal(f.row().processing_allowed,false);assert.equal((await f.objects()).length,1);assert.deepEqual(await f.memory.timelineEvidence(),[])
  }finally{await f.close()}
 })
 test('without a token the connector is unavailable, and the command is allowlisted',async()=>{

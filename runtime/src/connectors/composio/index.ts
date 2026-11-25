@@ -126,7 +126,7 @@ export class ComposioConnector {
   const p=z.object({id:z.string().min(1).max(256)}).passthrough().parse(params),c=await this.#get(p.id),config=configSchema.parse(c.scope)
   if(method==='connector.scopes'){
    const q=z.object({id:z.string(),pageToken:z.string().max(16384).optional()}).strict().parse(params)
-   if(config.provider==='github'){if(!this.options.github)throw new ComposioFailure('key_required');return this.options.github.repos(q.pageToken)}
+   if(config.provider==='github')return (await this.#githubFor(config.accountId)).repos(q.pageToken)
    if(config.provider==='macos_mail'){if(!this.options.mail)throw new ComposioFailure('native_unavailable');const r=await this.options.mail.request({command:'list_mailboxes'});if(r.complete!==true)throw new ComposioFailure('snapshot_incomplete');return {items:r.items,next:null}}
    if(config.provider==='macos_calendar'){if(!this.options.local)throw new ComposioFailure('native_unavailable');const r=await this.options.local.request({command:'list_calendars'});return {items:r.items,next:null}}
    if(!config.identity||!client?.scopes)throw new ComposioFailure('connection_unverified')
@@ -140,6 +140,7 @@ export class ComposioConnector {
   }else if(method==='connector.configure'){
    const q=z.object({id:z.string(),scope:z.union([googleScopeSchema,macMailScopeSchema,githubSelectionSchema]),processingConsent:z.boolean()}).strict().parse(params)
    if(!config.identity||SCOPE_KIND[config.toolkit]!==q.scope.kind)throw new ComposioFailure('scope_denied')
+   if(config.provider==='github')await this.#githubFor(config.accountId)
    this.#active.get(p.id)?.abort.abort()
    const next=connectionSchema.parse(await m.options.client.memory('source_connection',{action:'scope',id:p.id,expected_scope_revision:c.fence.scope_revision,scope:{...config,selection:q.scope.kind==='github'?{...q.scope,captureAfter:await this.#captureAfter(c,config.selection,q.processingConsent)}:q.scope}}))
    await this.#setGrant(next,q.processingConsent)
@@ -148,10 +149,10 @@ export class ComposioConnector {
    const q=z.object({id:z.string(),processingConsent:z.boolean()}).strict().parse(params)
    this.#active.get(p.id)?.abort.abort()
    let paused=connectionSchema.parse(await m.options.client.memory('source_connection',{action:'fence',id:p.id,expected_epoch:c.fence.epoch,state:'paused'}))
-   if(config.selection?.kind==='github'&&q.processingConsent){
+   if(config.selection?.kind==='github'){
     // Allowing processing now must not turn the backlog synced before it into fresh requests.
-    const captureAfter=await this.#captureAfter(c,config.selection,true)
-    if(captureAfter!==config.selection.captureAfter)paused=connectionSchema.parse(await m.options.client.memory('source_connection',{action:'scope',id:p.id,expected_scope_revision:paused.fence.scope_revision,scope:{...config,selection:{...config.selection,captureAfter}}}))
+    const captureAfter=await this.#captureAfter(c,config.selection,q.processingConsent)
+    if(captureAfter!==config.selection.captureAfter)paused=connectionSchema.parse(await m.options.client.memory('source_connection',{action:'scope_detail',id:p.id,expected_epoch:paused.fence.epoch,scope:{...config,selection:{...config.selection,captureAfter}}}))
    }
    await this.#setGrant(paused,q.processingConsent)
    await m.options.client.memory('source_connection',{action:'fence',id:p.id,expected_epoch:paused.fence.epoch,state:c.state})
@@ -160,18 +161,37 @@ export class ComposioConnector {
   }else if(['connector.pause','connector.resume','connector.disconnect','connector.delete'].includes(method)){
    z.object({id:z.string()}).strict().parse(params);this.#active.get(p.id)?.abort.abort()
    if(method==='connector.resume'&&(c.deleting.length>0||!config.selection||!config.identity))throw new ComposioFailure('scope_denied')
+   if(method==='connector.resume'&&config.provider==='github')await this.#githubFor(config.accountId)
    if(method==='connector.delete'){
-    if(!c.deleting.length)await m.options.client.memory('source_connection',{action:'delete_begin',id:p.id,expected_epoch:c.fence.epoch})
+    let current=c
+    // Reconnecting the same account finds this row again, so what was chosen and allowed must not outlive the data.
+    if(config.provider==='github'&&!c.deleting.length){
+     current=connectionSchema.parse(await m.options.client.memory('source_connection',{action:'scope',id:p.id,expected_scope_revision:c.fence.scope_revision,scope:{...config,selection:null}}))
+     await this.#setGrant(current,false)
+    }
+    if(!current.deleting.length)await m.options.client.memory('source_connection',{action:'delete_begin',id:p.id,expected_epoch:current.fence.epoch})
     while((await m.options.client.memory('source_connection',{action:'delete_step',id:p.id,limit:200}) as {remaining:boolean}).remaining){ /* bounded worker transactions, old generation only */ }
    }else await m.options.client.memory('source_connection',{action:'fence',id:p.id,expected_epoch:c.fence.epoch,state:method==='connector.resume'?'connected':method==='connector.disconnect'?'disconnected':'paused'})
   }else throw new ComposioFailure('unsupported_command')
+  if(config.provider==='github'&&['connector.configure','connector.consent','connector.resume'].includes(method))await this.#wakeGitHub(p.id)
   await this.#refresh();this.#schedule(1000);return this.snapshot()
  }
- /** Kept while processing stays allowed, so editing the repositories does not reset what counts as new. */
- async #captureAfter(c:SourceConnection,selection:z.infer<typeof configSchema>['selection'],consent:boolean):Promise<string>{
-  if(selection?.kind!=='github'||!consent)return new Date().toISOString()
-  const grant=await this.#grant(c)
-  return this.#allowed(grant,this.#memory().processingGrant(true,grant.revision,c.fence.scope_revision))?selection.captureAfter:new Date().toISOString()
+ /** Null while processing is not allowed; kept while it stays allowed, so editing the repositories does not reset it. */
+ async #captureAfter(c:SourceConnection,selection:z.infer<typeof configSchema>['selection'],consent:boolean):Promise<string|null>{
+  if(!consent)return null
+  const grant=await this.#grant(c),kept=selection?.kind==='github'&&this.#allowed(grant,this.#memory().processingGrant(true,grant.revision,c.fence.scope_revision))?selection.captureAfter:null
+  return kept??new Date().toISOString()
+ }
+ /** The client, only while its credential still belongs to the account this connection was made for. */
+ async #githubFor(accountId:string):Promise<GitHubReader>{
+  const github=this.options.github;if(!github)throw new ComposioFailure('key_required')
+  if((await github.user()).id!==accountId)throw new ComposioFailure('identity_mismatch')
+  return github
+ }
+ /** A change the user just made should not wait out the polling interval, but a provider's own limit still holds. */
+ async #wakeGitHub(id:string):Promise<void>{
+  const c=await this.#get(id)
+  if(c.sync_status&&c.sync_status.error!=='rate_limited'&&c.sync_status.retry_at>Date.now())await this.#memory().options.client.memory('source_connection',{action:'sync_status',id,expected_epoch:c.fence.epoch,status:{...c.sync_status,retry_at:0}})
  }
  async #grant(c:SourceConnection):Promise<ProcessingGrant>{
   const m=this.#memory(),raw=await m.options.client.memory('source_grant',{source_id:c.fence.connection_id,action:'get'})
@@ -214,8 +234,13 @@ export class ComposioConnector {
   const batch=c.batch>c.completed_batch?c.batch:c.completed_batch+1,changes:ApplyPage['changes']=[]
   let complete=false
   if(state.reconciling){
-   const rows=await this.#objects(c,state.after)
-   for(const o of rows.objects)if(o.status==='current'&&o.metadata.scan_batch!==batch)changes.push({object_key:o.object_key,source_id:o.source_id,semantic_hash:hash('coverage_removed'),metadata:o.metadata,evidence:[],status:'coverage_removed'})
+   if(config.provider==='github')await this.#githubFor(config.accountId)
+    // Search results can shift under a scan without changing their count, so one whole scan is not proof: an item goes
+    // only after two in a row missed it. A limited or reset scan in between starts the count again.
+    const previous=config.provider!=='github'?null:c.checkpoint===null?undefined:checkpointSchema.parse(c.checkpoint)
+    const missed=(seen:unknown)=>previous===null?seen!==batch:previous!==undefined&&previous.limited!==true&&typeof seen==='number'&&seen<batch-1
+    const rows=await this.#objects(c,state.after)
+   for(const o of rows.objects)if(o.status==='current'&&missed(o.metadata.scan_batch))changes.push({object_key:o.object_key,source_id:o.source_id,semantic_hash:hash('coverage_removed'),metadata:o.metadata,evidence:[],status:'coverage_removed'})
    state.after=rows.next;complete=rows.next===null
   }else{
    const checkpoint=state.snapshot?null:checkpointSchema.parse(c.checkpoint)

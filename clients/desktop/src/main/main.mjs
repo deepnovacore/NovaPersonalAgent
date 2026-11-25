@@ -937,13 +937,14 @@ async function applyDesktopSettings(payload, restart = false) {
         capabilitiesChanged = commit.capabilitiesDocument !== undefined
         try { beforeSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec)) } catch { beforeSecrets = undefined }
         let afterSecrets
-        // Read before the synchronous commit so switching to the gh login validates and applies with its token.
-        if (commit.settingsPatch?.githubAuth !== undefined) await githubAuth.refresh(commit.settingsPatch)
+        // Read before the synchronous commit, and apart from the launched token: a failed save must not change that one,
+        // and a switched gh login must show up as a change that needs a restart.
+        const auth = (commit.settingsPatch?.githubAuth ?? currentSettings.githubAuth) === 'gh' ? await githubAuth.draft({githubAuth: 'gh'}) : undefined
         const written = await accessCredentials(() => settingsWriter(commit.settingsPatch ?? {}, next => {
           validatePreparedSettings(commit.settingsPatch, publicSettings(next))
           if ([resolve(settingsFile()), resolve(`${settingsFile()}.recovery`)].includes(capabilityPath(next, process.env))) throw invalidCommit('capability_settings_path_conflict')
           const document = commit.capabilitiesDocument ?? readCapabilityDocument(next, process.env)
-          const secrets = decryptSecretsForSpawn(next, secretCodec)
+          const secrets = decryptSecretsForSpawn(next, secretCodec, auth)
           afterSecrets = secrets
           return prepareCapabilityCommit({settings: next, sourceSettings: currentSettings, document: commit.capabilitiesDocument, expectedRevision: commit.capabilitiesBaseRevision,
             environment: capabilityEnvironment(next, secrets, process.env, document), knownSecrets: Object.values(secrets),
@@ -1156,7 +1157,7 @@ function createTray() {
 // and an explicitly refreshed settings projection. Plaintext stays local to those calls;
 // the panel projection caches only examined public data for its settings generation.
 // Unreadable or invalid entries stop the attempt with a bounded, non-retrying error.
-function decryptSecretsForSpawn(settings, codec) {
+function decryptSecretsForSpawn(settings, codec, auth) {
   const present = secretsPresent(settings)
   const decrypted = {}
   for (const key of SECRET_KEYS) {
@@ -1173,7 +1174,7 @@ function decryptSecretsForSpawn(settings, codec) {
       decrypted[key] = plaintext
     }
   }
-  return githubAuth.apply(settings, resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets)
+  return (auth ?? githubAuth).apply(settings, resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets)
 }
 
 let chatGptAccounts, chatGptBroker
@@ -2355,8 +2356,8 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('capability probe rejected')
     try {
       if (!payload || typeof payload !== 'object' || Object.keys(payload).sort().join(',') !== 'document,server' || typeof payload.server !== 'string') throw new Error('invalid')
-      await githubAuth.refresh(currentSettings)
-      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {retry: true})
+      const auth = await githubAuth.draft(currentSettings)
+      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec, auth), {retry: true})
       assertEditorSafe(payload.document, Object.values(secrets))
       const environment = capabilityEnvironment(currentSettings, secrets, process.env, payload.document)
       const registry = parseCapabilityRegistry(payload.document, environment)

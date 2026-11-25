@@ -18,7 +18,7 @@ test('reads go only to the fixed origin, as GET, without following redirects',as
 })
 test('status codes separate a denial from a rate limit',async()=>{
  const at=(status:number,headers:Record<string,string>={},body:unknown={})=>new GitHubClient(TOKEN,()=>json(body,status,headers)).user()
- await assert.rejects(at(401),code('authorization_required'));await assert.rejects(at(404),code('not_found'));await assert.rejects(at(500),code('provider_failed'))
+ await assert.rejects(at(401),code('authorization_required'));await assert.rejects(at(404),code('not_found'));await assert.rejects(at(422),code('scope_denied'));await assert.rejects(at(500),code('provider_failed'))
  await assert.rejects(at(403,{},{message:'Resource not accessible by personal access token'}),code('permission_denied'))
  await assert.rejects(at(403,{'retry-after':'42'}),code('rate_limited',42))
  await assert.rejects(at(403,{'x-ratelimit-remaining':'0','x-ratelimit-reset':String(Math.floor(Date.now()/1000)+3600*48)}),code('rate_limited',86400))
@@ -29,7 +29,7 @@ test('status codes separate a denial from a rate limit',async()=>{
 })
 test('request and byte budgets stop a scan',async()=>{
  const client=new GitHubClient(TOKEN,()=>json({id:1,login:'me'})),budget=createGitHubBudget()
- for(let i=0;i<80;i++)await client.user(budget)
+ for(let i=0;i<240;i++)await client.user(budget)
  await assert.rejects(client.user(budget),code('budget_exhausted'))
  const large=new GitHubClient(TOKEN,()=>Promise.resolve(new Response('[]',{headers:{'content-length':String(9*1024*1024)}})))
  await assert.rejects(large.user(),code('response_too_large'))
@@ -42,4 +42,8 @@ test('latest comments come from the last page, topped up to twenty',async()=>{
  const rows=await client.comments('o/r',1,42,createGitHubBudget())
  assert.deepEqual(pages,['3','2']);assert.equal(rows.length,20);assert.equal(rows[0]!.body,'c22');assert.equal(rows.at(-1)!.body,'c41')
  assert.deepEqual(await client.comments('o/r',1,0,createGitHubBudget()),[])
+})
+test('events are bounded to two pages',async()=>{
+ const pages:string[]=[],client=new GitHubClient(TOKEN,url=>{pages.push(new URL(url).searchParams.get('page')!);return json(Array.from({length:100},()=>({event:'labeled',actor:null,extra:1})))})
+ assert.equal((await client.events('o/r',1,createGitHubBudget())).length,200);assert.deepEqual(pages,['1','2'])
 })
