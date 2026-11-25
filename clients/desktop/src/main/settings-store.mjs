@@ -1,5 +1,5 @@
 import {NATIVE_VOICE_PROVIDERS, validNativeRealtimeUrl} from '../renderer/native-voice.mjs'
-import {isEndpointSecret, COMPATIBLE_STAGES, COMPATIBLE_FIELDS, validCompatibleUrl} from '../renderer/compatible-providers.mjs'
+import {isClearableSecret, COMPATIBLE_STAGES, COMPATIBLE_FIELDS, validCompatibleUrl} from '../renderer/compatible-providers.mjs'
 import {normalizeSkinSettings} from '../renderer/orb-skins.mjs'
 import {SELF_HOSTED_STAGES, validSelfHostedUrl, endpointOrigin} from '../renderer/voice-preset.mjs'
 import {validUploadUrl} from './voiceprint.mjs'
@@ -42,6 +42,7 @@ export const SECRET_KEYS = Object.freeze([
   'selfHostedLlmApiKey',
   'selfHostedTtsApiKey',
   'composioApiKey',
+  'githubToken',
   'dashscopeApiKey',
   'stepfunApiKey',
   'openaiApiKey',
@@ -79,6 +80,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   modelService: 'cloud',
   localModels: DEFAULT_LOCAL_MODELS,
   language: 'zh-CN',
+  // 'gh' reads the local GitHub CLI login at launch; its token is never stored.
+  githubAuth: 'token',
   startupView: 'workbench',
   lastPresentation: 'workbench',
   // Written by main when the user maximizes or restores the workbench; true means expanding fills the work area.
@@ -257,7 +260,7 @@ function normalizeSecrets(raw) {
   const secrets = {}
   if (!isRecord(raw)) return secrets
   for (const key of SECRET_KEYS) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && raw[key]?.enc === 'cleared') { secrets[key] = {enc:'cleared',data:''}; continue }
+    if (isClearableSecret(key) && raw[key]?.enc === 'cleared') { secrets[key] = {enc:'cleared',data:''}; continue }
     const entry = validSecretEntry(raw[key])
     if (entry) secrets[key] = entry
   }
@@ -286,6 +289,7 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
     localModels: normalizeLocalModels(source.localModels, fallback.localModels),
     ...normalizeSkinSettings(source, fallback),
     language: pick(source.language, fallback.language, DEFAULT_SETTINGS.language, value => ['zh-CN', 'en'].includes(value) ? value : null),
+    githubAuth: pick(source.githubAuth, fallback.githubAuth, DEFAULT_SETTINGS.githubAuth, value => value === 'token' || value === 'gh' ? value : null),
     startupView: pick(source.startupView, fallback.startupView, DEFAULT_SETTINGS.startupView, value => ['orb', 'workbench', 'last'].includes(value) ? value : null),
     lastPresentation: pick(source.lastPresentation, fallback.lastPresentation, DEFAULT_SETTINGS.lastPresentation, value => ['orb', 'workbench'].includes(value) ? value : null),
     workbenchMaximized: pick(source.workbenchMaximized, fallback.workbenchMaximized, DEFAULT_SETTINGS.workbenchMaximized, value => typeof value === 'boolean' ? value : null),
@@ -433,6 +437,7 @@ export function publicSettings(settings) {
     systemNotifications: normalized.systemNotifications,
     clarificationDepth: normalized.clarificationDepth,
     planReadback: normalized.planReadback,
+    githubAuth: normalized.githubAuth,
     generatePlan: normalized.generatePlan,
     buildReasoning: normalized.buildReasoning,
     profileParticipantMessages: normalized.profileParticipantMessages,
@@ -541,7 +546,7 @@ function updatedSecrets(stored, updates, codec) {
       continue
     }
     if (value === '') {
-      if (key === 'composioApiKey' || isEndpointSecret(key)) secrets[key] = {enc:'cleared',data:''}
+      if (isClearableSecret(key)) secrets[key] = {enc:'cleared',data:''}
       else delete secrets[key]
       continue
     }

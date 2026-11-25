@@ -86,6 +86,7 @@ const SECRET_KEYS = [
   'selfHostedLlmApiKey',
   'selfHostedTtsApiKey',
   'composioApiKey',
+  'githubToken',
   'dashscopeApiKey', 'stepfunApiKey', 'tavilyApiKey', 'openrouterApiKey',
   'arkApiKey', 'deepseekApiKey', 'openaiApiKey', 'geminiApiKey', 'doubaoBigmodelApiKey',
 ]
@@ -98,6 +99,7 @@ const SECRET_LABELS = {
   selfHostedLlmApiKey: 'Self-hosted LLM',
   selfHostedTtsApiKey: 'Self-hosted TTS',
   composioApiKey: 'Composio',
+  githubToken: 'GitHub',
   dashscopeApiKey: 'DashScope',
   stepfunApiKey: 'StepFun',
   openaiApiKey: 'OpenAI',
@@ -405,6 +407,7 @@ function keyUsage(view) {
       && view.cascadedLlmProvider === 'ark' ? t("必需") : t("当前未使用"),
     doubaoBigmodelApiKey: view.pipelineMode === 'cascaded' && [view.cascadedAsrProvider,view.cascadedTtsProvider].includes('volcengine') ? t("必需") : t("当前未使用"),
     composioApiKey: t('应用连接；修改后需重启'),
+    githubToken: t('GitHub 连接与查询；建议用细粒度只读令牌'),
     tavilyApiKey: searchKeyUsage(view.capabilities?.runtime?.modules?.search),
     openrouterApiKey: t("增强个性化（可选）；不配则改用对话模型判断资讯相关度，可在“主动性”里关闭"),
   }

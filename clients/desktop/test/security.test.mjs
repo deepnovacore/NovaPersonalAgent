@@ -20,9 +20,9 @@ test('settings links open only fixed API key pages in the external browser', asy
   // The shipped settings page is the React layout; its key-link anchors are serialized props.
   const layout = await readFile(new URL('../src/renderer/react/settings/layout.ts', import.meta.url), 'utf8')
   const links = [...layout.matchAll(/"class":"key-link","href":"([^"]+)","target":"_blank","rel":"noopener noreferrer"/g)]
-  assert.equal(links.length, 7)
+  assert.equal(links.length, 8)
   for (const [, href] of links) handler({url: href.replaceAll('&amp;', '&')})
-  assert.equal(opened.length, 8)
+  assert.equal(opened.length, 9)
 })
 
 test('accepts only loopback websocket bootstrap with a 128-bit token', () => {
