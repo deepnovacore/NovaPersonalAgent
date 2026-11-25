@@ -308,6 +308,14 @@ final class LocalMemoryStore {
     return entry;
   });
 
+  /// Everything remembered and not forgotten, oldest first.
+  List<LocalMemoryEntry> get active => available
+      ? [
+          for (final entry in _entries)
+            if (entry.forgottenAt == null) entry,
+        ]
+      : const [];
+
   List<LocalMemoryEntry> recall(String query, {int limit = 5}) {
     if (!available || limit <= 0) return [];
     final terms = RegExp(

@@ -50,6 +50,33 @@ void main() {
     );
   });
 
+  testWidgets('retry clears the floating bar on a short screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 320);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          extendBody: true,
+          body: SpaceReconnectPage(
+            reconnecting: false,
+            lastOkAt: null,
+            onRetry: () {},
+          ),
+          bottomNavigationBar: const SizedBox(height: 90),
+        ),
+      ),
+    );
+    await tester.drag(find.byType(Scrollable), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.text('重新连接')).bottom, lessThan(320 - 90));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the reconnect page offers a retry and shows progress', (
     tester,
   ) async {

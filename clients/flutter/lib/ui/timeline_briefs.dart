@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
+import 'home_tab_icons.dart';
 import 'theme.dart';
 import 'timeline_page.dart';
 import 'timeline_palette.dart';
@@ -126,7 +126,10 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
   @override
   Widget build(BuildContext context) {
     if (entries.isEmpty) {
-      return EmptyNote(t('还没有近况', 'No updates yet'), icon: LucideIcons.clock);
+      return EmptyNote(
+        t('还没有近况', 'No updates yet'),
+        glyph: DayArcIcon(color: Nova.tertiary, size: 34),
+      );
     }
     final sorted = sortTimelineEntries(entries);
     final rest = sorted.length - visible;

@@ -217,7 +217,7 @@ void main() {
         expect(panel.widget.conversationId, isNot(ConversationStore.mainId));
         await typeThroughKeyboard('Task draft');
         await hideKeyboard();
-        await tester.tap(find.text('Nova'));
+        await tester.tap(find.byKey(const ValueKey('home-pet')));
         await tester.pumpAndSettle(
           const Duration(milliseconds: 100),
           EnginePhase.sendSemanticsUpdate,

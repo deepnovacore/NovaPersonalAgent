@@ -224,16 +224,22 @@ class _Ring extends CustomPainter {
 
 /// Quiet empty state inside a grouped list.
 class EmptyNote extends StatelessWidget {
-  const EmptyNote(this.text, {super.key, this.icon});
+  const EmptyNote(this.text, {super.key, this.icon, this.glyph});
   final String text;
   final IconData? icon;
+
+  /// Drawn in place of [icon].
+  final Widget? glyph;
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(32, 28, 32, 24),
     child: Column(
       children: [
-        if (icon != null) Icon(icon, size: 30, color: Nova.tertiary),
-        if (icon != null) const SizedBox(height: 10),
+        if (glyph case final glyph?)
+          glyph
+        else if (icon != null)
+          Icon(icon, size: 30, color: Nova.tertiary),
+        if (icon != null || glyph != null) const SizedBox(height: 10),
         Text(
           text,
           textAlign: TextAlign.center,

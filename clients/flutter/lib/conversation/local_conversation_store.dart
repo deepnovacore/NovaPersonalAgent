@@ -1,6 +1,7 @@
 import '../memory/memory_tool_history.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import '../generic/nova_opening.dart';
 import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
 
@@ -31,6 +32,13 @@ class ConversationStore extends ChangeNotifier {
       (jsonDecode(jsonEncode(_data['conversations'])) as List)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
+
+  /// Every stored message as `conversation:time`, without copying the history.
+  Set<String> get messageKeys => {
+    for (final item in _data['conversations'] as List)
+      for (final message in item['messages'] as List)
+        '${item['id']}:${message['time']}',
+  };
 
   Future<void> open() async {
     final raw = await persistence.read();
@@ -381,6 +389,52 @@ class ConversationStore extends ChangeNotifier {
     item['messages'] = <dynamic>[];
     item.remove('active_turn');
     item.remove('voice_deliveries');
+  });
+
+  /// Nova's first message, once, while the main chat has nothing in it.
+  Future<bool> writeOpening(NovaOpening opening) => _write((data) {
+    final item = (data['conversations'] as List)
+        .where((e) => e['id'] == mainId)
+        .firstOrNull;
+    if (item == null ||
+        (item['messages'] as List).isNotEmpty ||
+        item['active_turn'] != null) {
+      return false;
+    }
+    (item['messages'] as List).add({
+      'role': 'assistant',
+      'content': opening.text,
+      'nova_welcome': true,
+      ...opening.toJson(),
+      'time': DateTime.now().toUtc().toIso8601String(),
+    });
+    return true;
+  });
+
+  /// Swaps the topic of an opening nobody has answered yet.
+  Future<bool> setOpeningIndex(int index) => _write((data) {
+    final item = (data['conversations'] as List)
+        .where((e) => e['id'] == mainId)
+        .firstOrNull;
+    final messages = item?['messages'] as List? ?? const [];
+    if (messages.length != 1 ||
+        item['active_turn'] != null ||
+        messages.single['nova_welcome'] != true) {
+      return false;
+    }
+    final message = messages.single as Map;
+    final opening = message['opening'];
+    if (opening is! Map ||
+        index < 0 ||
+        index >= (opening['topics'] as List? ?? const []).length) {
+      return false;
+    }
+    final turned = {...opening, 'index': index};
+    final text = NovaOpening.from({'opening': turned})?.text;
+    if (text == null) return false;
+    message['opening'] = turned;
+    message['content'] = text;
+    return true;
   });
 
   Future<void> setFeedback(String id, String time, String? feedback) =>

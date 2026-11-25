@@ -257,7 +257,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(tester.takeException(), isNull);
-        if (page != 'Nova') {
+        if (page == 'Feeds') {
           await tester.pageBack();
           await tester.pumpAndSettle();
         }
@@ -273,7 +273,7 @@ void main() {
       for (final page in ['Nova', 'Feeds', 'Todos', 'Ideas', 'Goals']) {
         if (page != 'Nova') await openLibrary(tester, page);
         expect(tester.takeException(), isNull);
-        if (page != 'Nova') {
+        if (page == 'Feeds') {
           await tester.pageBack();
           await tester.pumpAndSettle();
         }

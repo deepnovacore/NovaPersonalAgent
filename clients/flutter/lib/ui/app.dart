@@ -43,7 +43,13 @@ import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
 import 'timeline_page.dart';
+import '../agent_core/model_client.dart';
+import '../personal/diary_material.dart';
+import '../personal/local_diary.dart';
+import 'diary_page.dart';
 import 'my_overview.dart';
+import 'goals_page.dart';
+import 'home_tab_bar.dart';
 import 'permission_primer.dart';
 import 'local_tasks.dart';
 import '../agent_core/model_settings.dart';
@@ -80,6 +86,8 @@ import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
+
+export 'home_tab_bar.dart' show BottomAppBarTabs;
 
 /// The real reason a saved profile/timeline cannot be shown right now.
 ///
@@ -255,7 +263,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   NativeVoiceCompanion? _companion;
   PhoneTaskPet? _taskPet;
   PetAvatarStore? _petAvatarStore;
-  int _tab = 0;
+  HomeTab _tab = HomeTab.chat;
+  GoalsSection _goalsSection = GoalsSection.goals;
   AgentCoreHost? agentCore;
   LocalMemoryStore? _localMemory;
   bool _agentCoreOpening = false;
@@ -272,7 +281,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool _taskOpen = false, _creatingChat = false;
   String? get chatId => agentCore == null
       ? null
-      : (_tab == 1 && _taskOpen ? taskChatId : ConversationStore.mainId);
+      : (_tab == HomeTab.tasks && _taskOpen
+            ? taskChatId
+            : ConversationStore.mainId);
   int _modelRevision = 0;
   @override
   void initState() {
@@ -562,6 +573,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         };
       });
       unawaited(_openLocalSchedules(host));
+      if (spaceMode == SpaceMode.standalone && !_experience) {
+        // Optional: an unreadable diary file leaves everything else working.
+        unawaited(_openDiary(host, localMemory).catchError((Object _) {}));
+      }
       unawaited(_openProfileGeneration().catchError((Object _) {}));
       // Open a separate durable context for the voice worker. Failure leaves
       // plain voice available and never substitutes an in-memory task journal.
@@ -825,7 +840,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         setState(() {
           taskChatId = id;
           _taskOpen = true;
-          _tab = 1;
+          _tab = HomeTab.tasks;
         });
       }
       if (draft != null) {
@@ -852,7 +867,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     if (!mounted || chatId == null) return;
     setState(() {
-      _tab = 0;
+      _tab = HomeTab.chat;
     });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
@@ -876,7 +891,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       setState(() {
         taskChatId = id;
         _taskOpen = true;
-        _tab = 1;
+        _tab = HomeTab.tasks;
       });
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || chatId != id) return;
@@ -966,7 +981,162 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
+  /// The diary Nova writes on this phone; null outside a personal standalone
+  /// Space and while its file cannot be read.
+  LocalDiary? _diary;
+  AppLifecycleListener? _diaryLifecycle;
+
+  Future<void> _openDiary(AgentCoreHost host, LocalMemoryStore? memory) async {
+    final directory = await SpaceStorage.directory();
+    if (!mounted) return;
+    final diary = LocalDiary(
+      persistence: FileLifePersistence(
+        File('${directory.path}/local-diary.json'),
+      ),
+      enabled: preferences?.dailyDiary ?? true,
+      material: () =>
+          lifeHost.repo == null || (memory != null && !memory.available)
+          ? null
+          : diaryMaterial(
+              conversations: host.store,
+              life: lifeHost.snapshot(),
+              memory: memory,
+            ),
+      model: (messages, cancelled) async {
+        var withdrawn = false;
+        unawaited(cancelled.then((_) => withdrawn = true));
+        final model = await host.settings.read();
+        if (withdrawn) throw StateError('stale');
+        if (model == null) throw StateError('no_model');
+        final client = ModelClient(
+          disableThinking: true,
+          jsonObject: model.supportsJsonObject,
+        );
+        unawaited(cancelled.then((_) => client.cancel()));
+        try {
+          var text = '';
+          await for (final delta in client.stream(model, messages)) {
+            if (delta['_nova_replace'] == true) text = '';
+            text += delta['content'] as String? ?? '';
+          }
+          return text;
+        } finally {
+          client.cancel();
+        }
+      },
+    );
+    try {
+      await lifeHost.open();
+      await diary.open();
+    } catch (_) {
+      diary.dispose();
+      rethrow;
+    }
+    if (!mounted) {
+      diary.dispose();
+      return;
+    }
+    void reconcile() => unawaited(diary.reconcile().catchError((Object _) {}));
+    host.store.addListener(reconcile);
+    lifeHost.addListener(reconcile);
+    memory?.addForgetListener(diary.reconcile);
+    _closeDiary = () {
+      host.store.removeListener(reconcile);
+      lifeHost.removeListener(reconcile);
+      memory?.removeForgetListener(diary.reconcile);
+      _diaryLifecycle?.dispose();
+      diary.dispose();
+    };
+    _diaryLifecycle = AppLifecycleListener(
+      onResume: () => unawaited(diary.check()),
+    );
+    setState(() => _diary = diary);
+    unawaited(diary.check());
+  }
+
+  VoidCallback? _closeDiary;
+
+  Future<void> _diarySettings() async {
+    final diary = _diary;
+    if (diary == null) return;
+    final selected = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 16),
+            _settingGroup(
+              context,
+              _t('每日日记', 'Daily diary'),
+              [
+                ('on', _t('写日记', 'On'), LucideIcons.notebookPen),
+                ('off', _t('不写', 'Off'), LucideIcons.circleOff),
+              ],
+              subtitles: {
+                'on': _t(
+                  'Nova 会在打开应用时，把最近几天你说的话和事项发给当前对话模型，写成日记',
+                  'When the app is open, Nova sends what you said and kept over the last few days to your current chat model to write its diary',
+                ),
+                'off': _t('已写的日记会保留', 'Entries already written are kept'),
+              },
+              selected: diary.enabled ? 'on' : 'off',
+              onSelected: (choice) => Navigator.pop(context, choice == 'on'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || selected == diary.enabled) return;
+    try {
+      final saved =
+          preferences ?? Preferences(await SharedPreferences.getInstance());
+      await saved.saveDailyDiary(selected);
+      diary.setEnabled(selected);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _t(
+                '无法保存日记设置，请重试。',
+                'Could not save the diary setting. Please retry.',
+              ),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  void _openDiaryPage(LocalDiary diary) => unawaited(
+    Navigator.of(context).push<void>(
+      CupertinoPageRoute(
+        builder: (_) => DiaryPage(
+          changes: diary,
+          language: language,
+          entries: () => diary.entries,
+          emptyText: () =>
+              diaryEmptyText(diary.state, language, enabled: diary.enabled),
+          onDelete: diary.delete,
+        ),
+      ),
+    ),
+  );
+
   Widget _myPage() {
+    final diary = _diary;
+    return diary == null
+        ? _overview(null)
+        : ListenableBuilder(
+            listenable: diary,
+            builder: (context, _) => _overview(diary),
+          );
+  }
+
+  Widget _overview(LocalDiary? diary) {
     final connector = feishu;
     final hint = _profileHint();
     return MyOverview(
@@ -989,6 +1159,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               ?.cast<String, dynamic>() ??
           {},
       language: language,
+      diary: diary?.entries.firstOrNull,
+      diaryHint: diary == null
+          ? null
+          : diaryEmptyText(diary.state, language, enabled: diary.enabled),
+      onDiary: diary == null ? null : () => _openDiaryPage(diary),
       onOpen: _workspace,
       generatedProfile: _experience
           ? _personaProfile()
@@ -1032,8 +1207,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       _phoneVoiceExpanded = true;
       _phoneVoiceShown = true;
       final id = phoneVoice?.conversationId;
-      _tab = id == null || id == ConversationStore.mainId ? 0 : 1;
-      if (_tab == 1) {
+      _tab = id == null || id == ConversationStore.mainId
+          ? HomeTab.chat
+          : HomeTab.tasks;
+      if (_tab == HomeTab.tasks) {
         taskChatId = id;
         _taskOpen = true;
       }
@@ -1151,12 +1328,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   bool _sendingSharedIdea = false;
 
-  Future<void> _sendIdeaFromPage(String text, BuildContext pageContext) async {
+  Future<void> _sendIdeaFromPage(String text) async {
     final host = agentCore;
     if (_sendingSharedIdea || host == null) return;
     _sendingSharedIdea = true;
-    Navigator.of(pageContext).pop();
-    setState(() => _tab = 0);
+    setState(() => _tab = HomeTab.chat);
     try {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || !identical(host, agentCore)) return;
@@ -1180,68 +1356,76 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
+  Widget _workbench(int page) => ListenableBuilder(
+    listenable: Listenable.merge([lifeHost, _profileChanges]),
+    builder: (context, _) {
+      final store = lifeHost.store;
+      final connector = feishu;
+      final hint = _profileHint();
+      if (store == null) {
+        // The Goals tab stays mounted behind the others; only a page in view
+        // may animate.
+        return GoalsSection.values.any((item) => item.page == page) &&
+                _tab != HomeTab.goals
+            ? const SizedBox()
+            : const Center(child: CircularProgressIndicator());
+      }
+      return WorkbenchPage(
+        key: ValueKey('workbench-$page'),
+        store: store,
+        page: page,
+        profileScope: 'host.${widget.space?.id ?? ''}',
+        language: language,
+        showHeading: false,
+        localProfile: _experience && page == 5
+            ? (_) => _personaProfile()
+            : page != 5 || connector == null
+            ? null
+            : (excludeAbout) => LocalProfileResults(
+                host: connector,
+                publication: lifeHost.publication,
+                kind: 'profile',
+                language: language,
+                repository: profileAgent?.repository,
+                generation: profileGeneration,
+                revision: _profileRevision,
+                excludeAbout: excludeAbout,
+                emptyHint: hint.hint,
+                onOpenConnectors: hint.connect
+                    ? () => unawaited(_openConnectors())
+                    : null,
+              ),
+        onSettings: _settings,
+        onDelegate: _delegate,
+        onSharedIdea: (text) => unawaited(_sendIdeaFromPage(text)),
+        // Pushed pages return to the shell; a tab is already there.
+        onOpenConversation: () {
+          final shell = ModalRoute.of(this.context);
+          Navigator.of(
+            this.context,
+          ).popUntil((route) => route == shell || route.isFirst);
+          setState(() => _tab = HomeTab.chat);
+        },
+      );
+    },
+  );
+
+  Widget _goalsPage() => GoalsPage(
+    section: _goalsSection,
+    onSection: (section) => setState(() => _goalsSection = section),
+    language: language,
+    body: (section) => _workbench(section.page),
+  );
+
   Future<void> _workspace(int page) async {
     await Navigator.of(context).push<void>(
       CupertinoPageRoute(
         builder: (_) => Scaffold(
           backgroundColor: Nova.sheet,
           appBar: AppBar(
-            title: Text(
-              _t(
-                ['', '资讯', '待办', '想法', '目标', '个人资料'][page],
-                ['', 'Feeds', 'Todos', 'Ideas', 'Goals', 'Profile'][page],
-              ),
-            ),
+            title: Text(page == 1 ? _t('资讯', 'Feeds') : _t('个人资料', 'Profile')),
           ),
-          body: ListenableBuilder(
-            listenable: Listenable.merge([lifeHost, _profileChanges]),
-            builder: (context, _) {
-              final store = lifeHost.store;
-              final connector = feishu;
-              final hint = _profileHint();
-              return Column(
-                children: [
-                  Expanded(
-                    child: store == null
-                        ? const Center(child: CircularProgressIndicator())
-                        : WorkbenchPage(
-                            store: store,
-                            page: page,
-                            profileScope: 'host.${widget.space?.id ?? ''}',
-                            language: language,
-                            showHeading: false,
-                            localProfile: _experience && page == 5
-                                ? (_) => _personaProfile()
-                                : page != 5 || connector == null
-                                ? null
-                                : (excludeAbout) => LocalProfileResults(
-                                    host: connector,
-                                    publication: lifeHost.publication,
-                                    kind: 'profile',
-                                    language: language,
-                                    repository: profileAgent?.repository,
-                                    generation: profileGeneration,
-                                    revision: _profileRevision,
-                                    excludeAbout: excludeAbout,
-                                    emptyHint: hint.hint,
-                                    onOpenConnectors: hint.connect
-                                        ? () => unawaited(_openConnectors())
-                                        : null,
-                                  ),
-                            onSettings: _settings,
-                            onDelegate: _delegate,
-                            onSharedIdea: (text) =>
-                                unawaited(_sendIdeaFromPage(text, context)),
-                            onOpenConversation: () {
-                              Navigator.pop(context);
-                              setState(() => _tab = 0);
-                            },
-                          ),
-                  ),
-                ],
-              );
-            },
-          ),
+          body: _workbench(page),
         ),
       ),
     );
@@ -1389,6 +1573,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               _t('消息显示', 'Message display'),
               LucideIcons.messageSquareText,
             ),
+            if (_diary != null)
+              ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
             ('language', _t('语言', 'Language'), LucideIcons.globe),
             if (browser != null)
               (
@@ -1462,6 +1648,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (channel != null && mounted) {
           await openPhoneControlPage(context, channel, language: language);
         }
+      case 'diary':
+        await _diarySettings();
       case 'message_display':
         await _messageDisplaySettings();
       case 'language':
@@ -1526,6 +1714,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (mounted) {
         setState(() => _modelRevision++);
         profileGeneration?.wake();
+        unawaited(_diary?.check());
       }
     } catch (_) {
       if (mounted) {
@@ -1763,6 +1952,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _closeDiary?.call();
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
@@ -1952,10 +2142,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       listenable: Listenable.merge([host, ?voiceDelegates, ?phoneVoice]),
       builder: (context, _) {
         final blocked = _mainClearBlocked(host);
-        final empty =
-            (host.store.conversation(ConversationStore.mainId)['messages']
-                    as List)
-                .isEmpty;
+        // Nova's own opening is not something the user would clear.
+        final empty = emptyIdeaOpening(
+          host.store.conversation(ConversationStore.mainId)['messages'] as List,
+        );
         return IconButton(
           key: const ValueKey('global.clear'),
           tooltip: blocked
@@ -1971,15 +2161,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _clearMain() async {
     final host = agentCore;
     if (host == null || _mainClearBlocked(host)) return;
+    final cited = _diary?.citesConversation(ConversationStore.mainId) ?? false;
     final confirmed = await showLocalDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(_t('清空当前对话？', 'Clear this conversation?')),
         content: Text(
-          _t(
-            '当前对话的消息和上下文将被清除，长期记忆和操作记录会保留。',
-            'This conversation’s messages and context will be erased. Long-term memory and action records will be kept.',
-          ),
+          [
+            _t(
+              '当前对话的消息和上下文将被清除，长期记忆和操作记录会保留。',
+              'This conversation’s messages and context will be erased. Long-term memory and action records will be kept.',
+            ),
+            if (cited)
+              _t(
+                '引用这段对话的日记也会一并删除，且不会重写。',
+                'Diary entries that cite it will be deleted too and not written again.',
+              ),
+          ].join('\n\n'),
         ),
         actions: [
           TextButton(
@@ -2093,7 +2291,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final delegatedTask =
         chatId != null && voiceDelegates?.ownsConversation(chatId!) == true;
     final hasChat = host != null && chatId != null;
-    final chatShown = hasChat && (_tab == 0 || (_tab == 1 && _taskOpen));
+    final chatShown =
+        hasChat &&
+        (_tab == HomeTab.chat || (_tab == HomeTab.tasks && _taskOpen));
     final fullCall = _phoneVoiceExpanded && phoneVoice != null;
     final connector = feishu;
     final profileHint = _profileHint();
@@ -2104,11 +2304,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         (phoneVoice!.active || phoneVoice!.connecting);
     // In a chat, the call bar takes the chat header's place instead of
     // stacking under it; other pages keep their bar and show it below.
-    final taskChat = _tab == 1 && _taskOpen && host != null;
-    final callInHeader = compactCall && (_tab == 0 || taskChat);
+    final taskChat = _tab == HomeTab.tasks && _taskOpen && host != null;
+    final callInHeader = compactCall && (_tab == HomeTab.chat || taskChat);
     final appBar = callInHeader
         ? _callBar(back: taskChat)
-        : _tab == 0
+        : _tab == HomeTab.chat
         ? _novaBar()
         : taskChat
         ? _taskBar()
@@ -2116,16 +2316,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ? _pageBar()
         : null;
     final page = PopScope(
-      canPop: !fullCall && (_tab == 0 || host == null),
+      canPop: !fullCall && (_tab == HomeTab.chat || host == null),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
           setState(() {
             if (fullCall) {
               _phoneVoiceExpanded = false;
-            } else if (_tab == 1 && _taskOpen) {
+            } else if (_tab == HomeTab.tasks && _taskOpen) {
               _taskOpen = false;
             } else {
-              _tab = 0;
+              _tab = HomeTab.chat;
             }
           });
         }
@@ -2139,41 +2339,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               enabled: !fullCall,
               child: Scaffold(
                 backgroundColor: Nova.page,
+                extendBody: true,
                 appBar: appBar,
                 bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
                     ? null
                     : BottomAppBarTabs(
-                        index: _tab,
-                        onTap: (index) {
+                        tab: _tab,
+                        avatar: petAvatarStore,
+                        language: language,
+                        calling:
+                            phoneVoice?.active == true ||
+                            phoneVoice?.connecting == true,
+                        onTap: (tab) {
                           FocusManager.instance.primaryFocus?.unfocus();
-                          setState(() => _tab = index);
+                          setState(() => _tab = tab);
                         },
-                        items: [
-                          (
-                            LucideIcons.messageCircle,
-                            LucideIcons.messageCircle,
-                            'Nova',
-                            0,
-                          ),
-                          (
-                            LucideIcons.layers,
-                            LucideIcons.layers,
-                            _t('任务', 'Tasks'),
-                            0,
-                          ),
-                          (
-                            LucideIcons.clock,
-                            LucideIcons.clock,
-                            _t('时间线', 'Timeline'),
-                            0,
-                          ),
-                          (
-                            LucideIcons.userRound,
-                            LucideIcons.userRound,
-                            _t('我的', 'Me'),
-                            0,
-                          ),
-                        ],
                       ),
                 body: SafeArea(
                   // A tab without a top bar owns the status-bar inset itself;
@@ -2198,13 +2378,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                           if (compactCall && !callInHeader) _compactCallPanel(),
                           Expanded(
                             child: IndexedStack(
-                              index: host == null && _tab < 2
-                                  ? 0
-                                  : _tab == 0
-                                  ? 1
-                                  : _tab == 1
-                                  ? (_taskOpen ? 1 : 0)
-                                  : _tab,
+                              index: switch (_tab) {
+                                HomeTab.chat => host == null ? 0 : 1,
+                                HomeTab.tasks =>
+                                  host != null && _taskOpen ? 1 : 0,
+                                HomeTab.timeline => 2,
+                                HomeTab.goals => 3,
+                                HomeTab.me => 4,
+                              },
                               children: [
                                 if (host != null)
                                   ConversationHome(
@@ -2281,7 +2462,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     onOpenTask: (id) => setState(() {
                                       taskChatId = id;
                                       _taskOpen = true;
-                                      _tab = 1;
+                                      _tab = HomeTab.tasks;
                                     }),
                                     onVoiceText:
                                         phoneVoice?.active == true &&
@@ -2289,8 +2470,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? phoneVoice!.submitText
                                         : null,
                                     active:
-                                        (_tab == 0 ||
-                                            (_tab == 1 && _taskOpen)) &&
+                                        (_tab == HomeTab.chat ||
+                                            (_tab == HomeTab.tasks &&
+                                                _taskOpen)) &&
                                         !fullCall,
                                     header: _taskContext(host),
                                     phoneRun: phoneRun,
@@ -2347,6 +2529,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                   onStartTask: (todo) =>
                                       unawaited(_startTodoTask(todo)),
                                 ),
+                                _goalsPage(),
                                 _myPage(),
                               ],
                             ),
@@ -2360,6 +2543,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             tracker: phoneRun!,
                             language: language,
                             visible: !fullCall,
+                            bottomInset:
+                                homeTabBarExtent(
+                                  MediaQuery.paddingOf(context).bottom,
+                                ) +
+                                8,
                             onStop: _stopPhoneTask,
                           ),
                         ),
@@ -2393,20 +2581,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 language: language,
                 topInset: MediaQuery.paddingOf(context).top + 64,
                 // Clear of the call controls, or the tab bar and composer.
-                bottomInset:
-                    MediaQuery.paddingOf(context).bottom +
-                    (fullCall
-                        ? 150
-                        : chatShown
-                        ? 132
-                        : 62),
+                bottomInset: fullCall
+                    ? MediaQuery.paddingOf(context).bottom + 150
+                    : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
+                          (chatShown ? 78 : 8),
               ),
             ),
         ],
       ),
     );
     // The Nova bar already shows the Space line; other bars sit under it.
-    if (widget.space == null || fullCall || (_tab == 0 && !callInHeader)) {
+    if (widget.space == null ||
+        fullCall ||
+        (_tab == HomeTab.chat && !callInHeader)) {
       return page;
     }
     return Column(
@@ -2428,72 +2615,4 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ],
     );
   }
-}
-
-/// iOS tab bar: hairline top border, filled accent icon when selected.
-class BottomAppBarTabs extends StatelessWidget {
-  const BottomAppBarTabs({
-    super.key,
-    required this.index,
-    required this.onTap,
-    required this.items,
-  });
-  final int index;
-  final ValueChanged<int> onTap;
-  final List<(IconData, IconData, String, int)> items;
-  @override
-  // iOS tab bar labels keep a fixed size; Dynamic Type applies to content.
-  Widget build(BuildContext context) => MediaQuery.withNoTextScaling(
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: Nova.page,
-        border: Border(top: BorderSide(color: Nova.separator, width: .5)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 54,
-          child: Row(
-            children: [
-              for (final (i, item) in items.indexed)
-                Expanded(
-                  child: Semantics(
-                    selected: i == index,
-                    button: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onTap(i),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Badge(
-                            isLabelVisible: item.$4 > 0,
-                            backgroundColor: Nova.red,
-                            label: Text(item.$4 > 99 ? '99+' : '${item.$4}'),
-                            child: Icon(
-                              i == index ? item.$2 : item.$1,
-                              size: 25,
-                              color: i == index ? Nova.accent : Nova.tertiary,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            item.$3,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w500,
-                              color: i == index ? Nova.accent : Nova.tertiary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 }

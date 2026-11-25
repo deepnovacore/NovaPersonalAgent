@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -750,6 +751,85 @@ void main() {
     await turn;
     await tester.pump();
     expect(find.byTooltip('Copy'), findsNWidgets(2));
+  });
+
+  testWidgets('clearing names the diary only when it cites the chat', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'language': 'en'});
+    final directory = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('nova-diary-clear'),
+    );
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => directory!.path);
+    SpaceStorage.active = const SpaceRecord(
+      id: 'phone',
+      name: 'Phone',
+      mode: SpaceMode.standalone,
+    );
+    addTearDown(() {
+      SpaceStorage.active = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    for (final cited in [true, false]) {
+      final store = ConversationStore(MemoryLifePersistence());
+      await store.open();
+      final main = await store.ensureMain();
+      await store.append(main, {'role': 'user', 'content': 'a long day'});
+      final other = await store.create();
+      await store.append(other, {'role': 'user', 'content': 'elsewhere'});
+      final source = store.messageKeys.firstWhere(
+        (key) => key.startsWith('$main:') == cited,
+      );
+      await tester.runAsync(
+        () async =>
+            File(
+              '${(await SpaceStorage.directory()).path}/local-diary.json',
+            ).writeAsString(
+              jsonEncode({
+                'schema_version': 1,
+                'entries': [
+                  {
+                    'id': 'diary:2026-11-24',
+                    'day': '2026-11-24',
+                    'text': 'I was there.',
+                    'sources': ['message:$source'],
+                  },
+                ],
+              }),
+            ),
+      );
+      final host = AgentCoreHost(store: store, settings: await _settings());
+      await tester.pumpWidget(
+        NovaApp(
+          key: UniqueKey(),
+          audio: FakeAudio(),
+          requestMicrophone: () async => false,
+          preferences: Preferences(await SharedPreferences.getInstance()),
+          agentCore: host,
+          lifeHost: LifeHost(repository: LocalLife(MemoryLifePersistence())),
+        ),
+      );
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await tester.tap(find.byKey(const ValueKey('global.clear')));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear this conversation?'), findsOneWidget);
+      expect(
+        find.textContaining('Diary entries that cite it'),
+        cited ? findsOneWidget : findsNothing,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      host.dispose();
+    }
+    await tester.runAsync(() => directory!.delete(recursive: true));
   });
 
   testWidgets('clear erases messages and context but keeps the tool journal', (

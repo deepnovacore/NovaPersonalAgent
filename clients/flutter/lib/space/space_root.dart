@@ -3,6 +3,7 @@ import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
 import '../experience/persona.dart';
 import '../generic/shared_ideas.dart';
+import '../generic/nova_opening.dart';
 import '../ui/shared_idea_suggestions.dart';
 import '../services/preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,7 +23,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import '../ui/app.dart' show BottomAppBarTabs;
+import '../ui/diary_page.dart';
+import '../ui/goals_page.dart';
+import '../ui/home_tab_bar.dart';
 import '../ui/components.dart';
 import '../ui/theme.dart';
 import '../ui/my_overview.dart';
@@ -973,7 +976,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   late String language = widget.language ?? spacePlatformLanguage();
   String t(String zh, String en) => language == 'zh' ? zh : en;
   bool sending = false;
-  int tab = 0;
+  HomeTab tab = HomeTab.chat;
+  GoalsSection goalsSection = GoalsSection.goals;
   PhoneDictation? dictation;
   String _dictationBase = '';
 
@@ -987,7 +991,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   /// The composer a dictation run writes into; null once it was sent or left.
   String? _dictationTarget;
   String get _composerTarget =>
-      tab == 1 ? taskConversation ?? 'chat:main' : 'chat:main';
+      tab == HomeTab.tasks ? taskConversation ?? 'chat:main' : 'chat:main';
 
   /// Ends any dictation run so a late transcript cannot reach a composer the
   /// user has sent from or left.
@@ -1386,7 +1390,84 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     return emptyIdeaOpening(messages);
   }
 
-  void _sendIdea(String text, {BuildContext? pageContext}) {
+  static String? _messageKey(Map<String, dynamic> message) =>
+      (message['turn_id'] ?? message['id']) as String?;
+
+  /// Nova opens an empty main chat itself; the first message the user sends
+  /// fixes its place in the history. Returns the opening as it stands now, which
+  /// may not be stored yet.
+  Map<String, dynamic>? _syncOpening(SpaceClientState state) {
+    final empty = _emptyIdeaOpening(state);
+    final opening = state.opening, language = _ideaLanguage;
+    Map<String, dynamic>? next;
+    if (opening != null && opening['before'] == null && !empty) {
+      final main = state.messages
+          .where(
+            (row) => (row['conversation_id'] ?? 'chat:main') == 'chat:main',
+          )
+          .toList();
+      final before = main.length > 1 && main.first['origin'] == 'proactive'
+          ? main[1]
+          : main.firstOrNull;
+      final key = before == null ? null : _messageKey(before);
+      if (key == null) return opening;
+      next = {...opening, 'before': key};
+    } else if (empty &&
+        (opening == null || opening['before'] != null) &&
+        language != null &&
+        _canSendIdea(state)) {
+      final ideas = SharedIdeasScope.of(context);
+      final topics = ideas?.topics(language) ?? const [];
+      if (topics.isEmpty) {
+        final now = DateTime.now();
+        // A failed catalogue load stays quiet; ask again now and then.
+        if (ideas != null &&
+            (_ideasAsked == null ||
+                now.difference(_ideasAsked!) > const Duration(minutes: 1))) {
+          _ideasAsked = now;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(ideas.load(language));
+          });
+        }
+        return opening;
+      }
+      next = NovaOpening.compose(
+        topics,
+        language: language,
+        now: DateTime.now(),
+      ).toJson();
+    }
+    final shown = next?['before'] == null ? opening : next;
+    if (next == null || _openingSync) return shown;
+    _openingSync = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        await state.setOpening(next);
+      } catch (_) {
+        // Local only: the chat works without it and a later build retries.
+      } finally {
+        _openingSync = false;
+      }
+    });
+    return shown;
+  }
+
+  /// Local only, like the opening itself: a failed write keeps the topic.
+  Future<void> _nextTopic(SpaceClientState state, NovaOpening opening) async {
+    if (_openingSync || state.opening?['before'] != null) return;
+    _openingSync = true;
+    try {
+      await state.setOpening(opening.next.toJson());
+    } catch (_) {
+    } finally {
+      _openingSync = false;
+    }
+  }
+
+  bool _openingSync = false;
+  DateTime? _ideasAsked;
+
+  void _sendIdea(String text) {
     if (sending) return;
     final state = controller?.state;
     if (state == null || !_canSendIdea(state)) {
@@ -1398,15 +1479,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       );
       return;
     }
-    if (pageContext != null) Navigator.of(pageContext).pop();
-    setState(() => tab = 0);
+    setState(() => tab = HomeTab.chat);
     unawaited(send(idea: text));
   }
 
   Future<void> send({String? idea}) async {
     if (sending || (idea == null && dictation?.busy == true)) return;
     if (idea == null &&
-        tab == 1 &&
+        tab == HomeTab.tasks &&
         _readOnlyTask(
           controller!.state
               .cards('conversations')
@@ -1423,7 +1503,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     try {
       await controller!.sendChat(
         text,
-        conversationId: idea == null && tab == 1
+        conversationId: idea == null && tab == HomeTab.tasks
             ? taskConversation ?? 'chat:main'
             : 'chat:main',
       );
@@ -1448,11 +1528,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     }
   }
 
-  Map<String, String> get _kindNames => {
-    'goal': t('目标', 'Goals'),
-    'todo': t('待办', 'To-dos'),
-    'idea': t('想法', 'Ideas'),
-  };
   Widget _empty(String text) => Center(
     child: Padding(
       padding: const EdgeInsets.all(32),
@@ -1641,20 +1716,26 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         : NovaNotice(lines.join('\n'), tone: NovaTone.warning);
   }
 
+  Widget _goals() => GoalsPage(
+    section: goalsSection,
+    onSection: (section) => setState(() => goalsSection = section),
+    language: language,
+    body: (section) => _workbench(section.page),
+  );
+
   Widget _workbench(int page) => Column(
     children: [
       _pending(controller!.state),
       Expanded(
         child: WorkbenchPage(
+          key: ValueKey('workbench-$page'),
           store: personal!.store,
           page: page,
           profileScope: 'host.${widget.space.id}',
           showHeading: false,
           language: language,
           onSettings: () => _settings(controller!),
-          onSharedIdea: _ideaLanguage == null
-              ? null
-              : (text) => _sendIdea(text, pageContext: context),
+          onSharedIdea: _ideaLanguage == null ? null : _sendIdea,
         ),
       ),
     ],
@@ -1674,12 +1755,12 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         availableEvidenceIds:
             state.snapshot['timeline_available_evidence_ids'] as List? ?? [],
         onAction: (draft) => setState(() {
-          tab = 0;
+          tab = HomeTab.chat;
           chat.text = draft;
         }),
       ),
       onDiscuss: (text) => setState(() {
-        tab = 0;
+        tab = HomeTab.chat;
         chat.text = text;
       }),
     );
@@ -1776,6 +1857,29 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   Widget _chat(SpaceClientController c) {
     final state = c.state;
     final canSend = !sending && state.hostOnline && dictation?.busy != true;
+    final shown = state.messages
+        .where(
+          (m) =>
+              (m['conversation_id'] ?? 'chat:main') ==
+              (tab == HomeTab.tasks ? taskConversation : 'chat:main'),
+        )
+        .toList();
+    final placed = tab == HomeTab.chat ? _syncOpening(state) : null;
+    final opening = NovaOpening.from(placed);
+    final openingBefore = placed?['before'];
+    // Absent from a history that no longer reaches back that far.
+    final openingAt = openingBefore == null
+        ? -1
+        : shown.indexWhere((m) => _messageKey(m) == openingBefore);
+    Widget openingMessage(ValueChanged<String>? onSend) => Padding(
+      padding: const EdgeInsets.only(bottom: 22),
+      child: NovaOpeningMessage(
+        opening: opening!,
+        language: _ideaLanguage ?? language,
+        onSend: onSend,
+        onNext: () => unawaited(_nextTopic(state, opening)),
+      ),
+    );
     return Column(
       children: [
         Expanded(
@@ -1784,13 +1888,12 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             children: [
               ..._approvals(
                 state,
-                conversationId: tab == 1 ? taskConversation : 'chat:main',
+                conversationId: tab == HomeTab.tasks
+                    ? taskConversation
+                    : 'chat:main',
               ),
-              for (final m in state.messages.where(
-                (m) =>
-                    (m['conversation_id'] ?? 'chat:main') ==
-                    (tab == 1 ? taskConversation : 'chat:main'),
-              ))
+              for (final (index, m) in shown.indexed) ...[
+                if (opening != null && index == openingAt) openingMessage(null),
                 SpaceChatMessage(
                   message: m,
                   language: language,
@@ -1808,10 +1911,13 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     }
                   },
                 ),
+              ],
+              if (opening != null && openingBefore == null)
+                openingMessage(_canSendIdea(state) ? _sendIdea : null),
               for (final preview in state.previews.values.where(
                 (m) =>
                     (m['conversation_id'] ?? 'chat:main') ==
-                    (tab == 1 ? taskConversation : 'chat:main'),
+                    (tab == HomeTab.tasks ? taskConversation : 'chat:main'),
               ))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 22),
@@ -1866,21 +1972,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             ],
           ),
         ),
-        if (tab == 0 &&
-            _ideaLanguage != null &&
-            _canSendIdea(state) &&
-            _emptyIdeaOpening(state))
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: chat,
-            builder: (_, value, _) => value.text.isEmpty
-                ? SharedIdeaSuggestions(
-                    language: language,
-                    compact: true,
-                    onSend: _sendIdea,
-                  )
-                : const SizedBox.shrink(),
-          ),
-        if (tab == 0 && voiceCall != null && _callPanel)
+        if (tab == HomeTab.chat && voiceCall != null && _callPanel)
           SpaceCallPanel(
             call: voiceCall!,
             language: language,
@@ -1972,7 +2064,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                         builder: (context, value, _) {
                           // With nothing to send the key starts a call.
                           final callKey =
-                              tab == 0 &&
+                              tab == HomeTab.chat &&
                               _voiceAvailable(state) &&
                               value.text.trim().isEmpty;
                           return IconButton.filled(
@@ -2072,6 +2164,22 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     );
   }
 
+  /// Null on an older Host, and for a device that is not, or no longer, the
+  /// owner's: the last snapshot outlives a revocation on disk.
+  static List<DiaryEntry>? _diaries(SpaceClientState state) {
+    final error = state.error ?? '';
+    return state.snapshot['owner'] != true ||
+            !state.snapshot.containsKey('diaries') ||
+            ['revoked', 'inactive', 'unknown_device'].any(error.contains)
+        ? null
+        : DiaryEntry.fromSnapshot(state.snapshot['diaries']);
+  }
+
+  String get _diaryHint => t(
+    '电脑上的 Nova 还没有写日记。',
+    'Nova has not written a diary on your computer yet.',
+  );
+
   Widget _me(SpaceClientController c) => MyOverview(
     avatar: PetAvatar(
       store: petAvatar,
@@ -2088,14 +2196,27 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     draft: Map<String, dynamic>.from(
       c.state.snapshot['profile_presentation'] as Map? ?? const {},
     ),
+    diary: _diaries(c.state)?.firstOrNull,
+    diaryHint: _diaryHint,
+    onDiary: _diaries(c.state) == null
+        ? null
+        : () => unawaited(
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => DiaryPage(
+                  changes: c.state,
+                  language: language,
+                  entries: () => _diaries(c.state) ?? const [],
+                  emptyText: () => _diaryHint,
+                ),
+              ),
+            ),
+          ),
     onOpen: (page) {
       if (page == 5) {
         _openPersonalPage(t('个人资料', 'Profile'), () => _profileDetails(c.state));
-      } else if (page == 1) {
-        _openPersonalPage(t('资讯', 'News'), () => _feeds(c.state));
       } else {
-        final kind = {2: 'todo', 3: 'idea', 4: 'goal'}[page]!;
-        _openPersonalPage(_kindNames[kind]!, () => _workbench(page));
+        _openPersonalPage(t('资讯', 'News'), () => _feeds(c.state));
       }
     },
   );
@@ -2412,11 +2533,15 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     }
     final state = c.state;
     final disconnected = state.linkStatus() == SpaceLinkStatus.disconnected;
-    final notice = tab < 2 && !disconnected ? _notice(state) : null;
+    final notice =
+        (tab == HomeTab.chat || tab == HomeTab.tasks) && !disconnected
+        ? _notice(state)
+        : null;
     return Scaffold(
+      extendBody: true,
       appBar: AppBar(
         toolbarHeight: 64,
-        leading: tab == 1 && taskOpen
+        leading: tab == HomeTab.tasks && taskOpen
             ? IconButton(
                 tooltip: t('返回任务', 'Back to tasks'),
                 icon: const Icon(LucideIcons.chevronLeft),
@@ -2425,7 +2550,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                   setState(() => taskOpen = false);
                 },
               )
-            : tab == 3
+            : tab == HomeTab.me
             ? null
             : IconButton(
                 tooltip: t('刷新', 'Refresh'),
@@ -2434,19 +2559,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               ),
         automaticallyImplyLeading: false,
         centerTitle: true,
-        title: tab == 0
+        title: tab == HomeTab.chat
             ? PetAvatarTitle(
                 store: petAvatar,
                 title: 'NovaCore',
                 language: language,
               )
             : Text(
-                [
-                  'NovaCore',
-                  t('任务', 'Tasks'),
-                  t('时间线', 'Timeline'),
-                  t('我的', 'Me'),
-                ][tab],
+                tab.label(language),
                 style: const TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w600,
@@ -2476,10 +2596,11 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     onRetry: () => unawaited(c.reconnectNow()),
                   )
                 : switch (tab) {
-                    0 => _chat(c),
-                    1 => taskOpen ? _chat(c) : _tasks(state),
-                    2 => _timeline(state),
-                    _ => _me(c),
+                    HomeTab.chat => _chat(c),
+                    HomeTab.tasks => taskOpen ? _chat(c) : _tasks(state),
+                    HomeTab.timeline => _timeline(state),
+                    HomeTab.goals => _goals(),
+                    HomeTab.me => _me(c),
                   },
           ),
         ],
@@ -2487,28 +2608,15 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
           ? null
           : BottomAppBarTabs(
-              index: tab,
-              onTap: (v) {
+              tab: tab,
+              avatar: petAvatar,
+              language: language,
+              calling: voiceCall?.busy == true,
+              onTap: (next) {
                 FocusManager.instance.primaryFocus?.unfocus();
-                if (v != tab) _leaveComposer();
-                setState(() => tab = v);
+                if (next != tab) _leaveComposer();
+                setState(() => tab = next);
               },
-              items: [
-                (
-                  LucideIcons.messageCircle,
-                  LucideIcons.messageCircle,
-                  'Nova',
-                  0,
-                ),
-                (LucideIcons.layers, LucideIcons.layers, t('任务', 'Tasks'), 0),
-                (LucideIcons.clock, LucideIcons.clock, t('时间线', 'Timeline'), 0),
-                (
-                  LucideIcons.userRound,
-                  LucideIcons.userRound,
-                  t('我的', 'Me'),
-                  0,
-                ),
-              ],
             ),
     );
   }

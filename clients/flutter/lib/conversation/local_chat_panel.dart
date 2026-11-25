@@ -1,4 +1,5 @@
 import '../voice/audio_owner.dart';
+import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
 import '../ui/shared_idea_suggestions.dart';
 import 'local_conversation_store.dart';
@@ -169,6 +170,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   Timer? _copyTimer;
   Map<String, _TurnActions> _actions = const {};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  SharedIdeas? _ideas;
+  bool _openingChat = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ideas = SharedIdeasScope.of(context);
+    if (identical(_ideas, ideas)) return;
+    _ideas = ideas;
+    _loadIdeas();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -304,6 +317,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   void didUpdateWidget(covariant LocalChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
+    if (widget.language != oldWidget.language ||
+        widget.active && !oldWidget.active) {
+      _loadIdeas();
+    }
     if (oldWidget.host != widget.host) {
       unawaited(dictation?.cancel());
       oldWidget.host.removeListener(_changed);
@@ -412,6 +429,43 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.onVoiceText == null &&
       !pickingAttachment &&
       dictation?.busy != true;
+
+  /// Nova opens an empty main chat itself instead of waiting to be asked.
+  void _openChat() {
+    final ideas = _ideas;
+    if (ideas == null || _openingChat || !canSendSharedIdea) return;
+    final topics = ideas.topics(widget.language);
+    if (topics.isEmpty) return;
+    _openingChat = true;
+    final store = widget.host.store;
+    unawaited(
+      store
+          .writeOpening(
+            NovaOpening.compose(
+              topics,
+              language: widget.language,
+              now: DateTime.now(),
+            ),
+          )
+          .then<void>(
+            (_) {},
+            onError: (Object _) {
+              // The empty chat stays usable; a later visit tries again.
+            },
+          )
+          .whenComplete(() => _openingChat = false),
+    );
+  }
+
+  /// The opening can still be answered: nothing has followed it.
+  bool get _openingOnly => emptyIdeaOpening(
+    widget.host.store.conversation(widget.conversationId)['messages'] as List,
+  );
+
+  void _loadIdeas() {
+    final ideas = _ideas;
+    if (ideas != null && widget.active) unawaited(ideas.load(widget.language));
+  }
 
   Future<void> sendSharedIdea(String text) async {
     if (!canSendSharedIdea) return;
@@ -935,6 +989,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
       if (m['role'] == 'assistant' &&
           m['time'] is String &&
+          m['nova_welcome'] != true &&
           (m['content'] as String? ?? '').trim().isNotEmpty &&
           (m['tool_calls'] as List? ?? []).isEmpty) {
         turns[turn].add(m);
@@ -1084,6 +1139,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     bool user,
     bool process,
   ) {
+    final opening = message['nova_welcome'] == true
+        ? NovaOpening.from(message)
+        : null;
     return Align(
       alignment: user ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -1126,6 +1184,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   ? SelectableText(
                       text,
                       style: const TextStyle(fontSize: 16, height: 1.5),
+                    )
+                  : opening != null
+                  ? NovaOpeningMessage(
+                      opening: opening,
+                      language: widget.language,
+                      onSend: canSendSharedIdea && _openingOnly
+                          ? (text) => unawaited(sendSharedIdea(text))
+                          : null,
+                      onNext: () => unawaited(
+                        widget.host.store
+                            .setOpeningIndex(opening.next.index)
+                            // A failed write keeps the topic.
+                            .catchError((Object _) => false),
+                      ),
                     )
                   : DefaultTextStyle.merge(
                       style: const TextStyle(fontSize: 16, height: 1.6),
@@ -1182,6 +1254,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
+      if (messages.isEmpty && canSendSharedIdea) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openChat());
+      }
       _actions = _turnActions(messages, runningHere);
       final messageWidgets = <Widget>[];
       final seenPreviews = <String>{};
@@ -1629,19 +1704,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                           ),
                       ],
                     ),
-                  ),
-                if (canSendSharedIdea &&
-                    attachments.isEmpty &&
-                    emptyIdeaOpening(messages))
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: input,
-                    builder: (_, value, _) => value.text.isEmpty
-                        ? SharedIdeaSuggestions(
-                            language: widget.language,
-                            compact: true,
-                            onSend: (text) => unawaited(sendSharedIdea(text)),
-                          )
-                        : const SizedBox.shrink(),
                   ),
                 if (voiceInput)
                   DictationStatus(

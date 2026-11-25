@@ -4,9 +4,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nova_mobile/ui/app.dart' show BottomAppBarTabs;
+import 'package:nova_mobile/ui/home_tab_bar.dart';
+import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/components.dart';
-import 'package:nova_mobile/ui/my_overview.dart';
 import 'support/space_client_fixture.dart';
 import 'support/fake_audio.dart';
 import 'package:nova_mobile/conversation/phone_dictation.dart';
@@ -14,12 +14,13 @@ import 'package:nova_mobile/voice/audio_owner.dart';
 import 'package:nova_mobile/space/client_state.dart'
     show SpaceClientState, approvalResolveKind;
 import 'package:nova_mobile/ui/settings_sheet.dart';
-import 'package:nova_mobile/ui/pet_avatar.dart';
+import 'package:nova_mobile/ui/shared_idea_suggestions.dart';
 import 'package:nova_mobile/ui/conversation_home.dart';
 import 'package:nova_mobile/ui/timeline_page.dart';
 import 'package:nova_mobile/ui/timeline_briefs.dart';
 import 'package:nova_mobile/ui/workbench_page.dart';
 import 'remote_model_settings_backend_test.dart' show fixture;
+import 'support/mobile_navigation.dart';
 
 /// Dictation the test drives by hand: it records, transcribes and emits text
 /// only when told, so a late transcript can be delivered at any moment.
@@ -311,34 +312,100 @@ void main() {
   ) async {
     var switched = 0;
     await pumpClient(tester, seededState(), onSwitchSpace: () => switched++);
-    for (final label in ['Nova', '任务', '时间线', '我的']) {
-      await tester.tap(
-        find.descendant(
-          of: find.byType(BottomAppBarTabs),
-          matching: find.text(label),
-        ),
-      );
+    for (final label in ['Nova', '任务', '时间线', '目标', '我的']) {
+      await tester.tap(homeTab(label));
       await tester.pump();
       expect(find.byTooltip('切换 Space'), findsOneWidget);
       await tester.tap(find.byTooltip('切换 Space'));
     }
-    expect(switched, 4);
+    expect(switched, 5);
   });
 
-  testWidgets('bottom tabs match the local app: Nova, 任务, 时间线, 我的', (
+  testWidgets('bottom tabs match the local app, with the pet in the middle', (
     tester,
   ) async {
     await pumpClient(tester, seededState());
     expect(find.byType(NavigationBar), findsNothing);
-    final tabs = tester.widget<BottomAppBarTabs>(find.byType(BottomAppBarTabs));
-    expect(tabs.items.map((i) => i.$3), ['Nova', '任务', '时间线', '我的']);
-    expect(tabs.items.map((i) => i.$1), [
-      LucideIcons.messageCircle,
-      LucideIcons.layers,
-      LucideIcons.clock,
-      LucideIcons.userRound,
-    ]);
-    expect(tabs.index, 0);
+    final bar = find.byType(BottomAppBarTabs);
+    final labels = tester
+        .widgetList<Text>(find.descendant(of: bar, matching: find.byType(Text)))
+        .map((text) => text.data);
+    expect(labels, ['时间线', '任务', '目标', '我的']);
+    expect(
+      find.descendant(of: bar, matching: find.byType(PetAvatar)),
+      findsOneWidget,
+    );
+    expect(tester.widget<BottomAppBarTabs>(bar).tab, HomeTab.chat);
+  });
+
+  testWidgets('the first message goes below the opening at once', (
+    tester,
+  ) async {
+    final state = seededState();
+    final rows = [...state.messages];
+    state
+      ..messages.clear()
+      ..opening = {
+        'opening': {
+          'intro': '晚上好。',
+          'topics': [
+            {'id': 'one', 'text': '聊聊今天'},
+          ],
+          'index': 0,
+        },
+      };
+    await pumpClient(tester, state);
+    final opening = find.byType(NovaOpeningMessage);
+    expect(opening, findsOneWidget);
+    state.messages.add(rows.first);
+    state.changed();
+    // One frame, before the place it took is stored.
+    await tester.pump(null, EnginePhase.paint);
+    void above() => expect(
+      tester.getTopLeft(opening).dy,
+      lessThan(tester.getTopLeft(find.text('hi?')).dy),
+    );
+    above();
+    await tester.pumpAndSettle();
+    expect(state.opening?['before'], 'a');
+    above();
+  });
+
+  testWidgets('the owner reads the diary its computer wrote', (tester) async {
+    final state = seededState();
+    await pumpClient(tester, state);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    // An older Host, or a device that is not the owner's, sends none.
+    expect(find.text('Nova 的日记'), findsNothing);
+    await state.apply({
+      'v': 1,
+      'type': 'snapshot',
+      'snapshot': {
+        ...state.snapshot,
+        'schema_version': 1,
+        'revision': 2,
+        'owner': true,
+        'diaries': [
+          {'id': 'd1', 'version': 1, 'day': '2026-11-24', 'text': '我替你松了口气。'},
+          {'id': 'broken', 'day': 'someday', 'text': '坏数据'},
+          {'id': 'd0', 'version': 1, 'day': '2026-11-23', 'text': '你累坏了。'},
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('11月24日 周二'), findsOneWidget);
+    await tester.tap(find.text('我替你松了口气。'));
+    await tester.pumpAndSettle();
+    expect(find.text('你累坏了。'), findsOneWidget);
+    expect(find.text('坏数据'), findsNothing);
+    // The entries live on the computer.
+    expect(find.byTooltip('删除日记'), findsNothing);
+    // The cached snapshot outlives a revocation; the open page does not show it.
+    state.markFailure('device_revoked');
+    state.changed();
+    await tester.pumpAndSettle();
+    expect(find.text('你累坏了。'), findsNothing);
   });
 
   testWidgets('single centered title follows the selected tab', (tester) async {
@@ -346,15 +413,11 @@ void main() {
     for (final (label, title) in [
       ('任务', '任务'),
       ('时间线', '时间线'),
+      ('目标', '目标'),
       ('我的', '我的'),
       ('Nova', 'NovaCore'),
     ]) {
-      await tester.tap(
-        find.descendant(
-          of: find.byType(BottomAppBarTabs),
-          matching: find.text(label),
-        ),
-      );
+      await tester.tap(homeTab(label));
       await tester.pump();
       expect(
         find.descendant(of: find.byType(AppBar), matching: find.text(title)),
@@ -408,14 +471,9 @@ void main() {
     (tester) async {
       final state = seededState();
       await pumpClient(tester, state);
-      await tester.tap(find.text('我的'));
+      await tester.tap(find.text('目标'));
       await tester.pumpAndSettle();
-      final todos = find.descendant(
-        of: find.byType(MyOverview),
-        matching: find.text('待办'),
-      );
-      await tester.ensureVisible(todos);
-      await tester.tap(todos);
+      await tester.tap(find.text('待办'));
       await tester.pumpAndSettle();
       expect(find.byType(WorkbenchPage), findsOneWidget);
       final check = find.byType(RoundCheck).first;

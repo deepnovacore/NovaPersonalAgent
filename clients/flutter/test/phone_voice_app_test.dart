@@ -135,7 +135,7 @@ void main() {
       expect(taskPanel.conversationId, child);
       expect(taskPanel.host, same(bridge.worker));
       expect(taskPanel.onTaskText, isNotNull);
-      await tester.tap(find.text('Nova').last);
+      await tester.tap(find.byKey(const ValueKey('home-pet')));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -507,6 +507,19 @@ void main() {
     final call = tester
         .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
         .session;
+    // The pet already shows the call while it connects.
+    call
+      ..connecting = true
+      ..error = null;
+    await tester.tap(find.byTooltip('Minimize call'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<BottomAppBarTabs>(find.byType(BottomAppBarTabs)).calling,
+      isTrue,
+    );
+    call.connecting = false;
+    await tester.tap(find.textContaining('Nova ·'));
+    await tester.pumpAndSettle();
     // Synthetic presentation state only. The permission-denied call has already
     // stopped; no provider connection or native recording is performed here.
     call.active = true;
