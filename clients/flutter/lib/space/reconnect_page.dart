@@ -30,8 +30,14 @@ class SpaceReconnectPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     key: const ValueKey('space-reconnect-page'),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 32),
+    child: SingleChildScrollView(
+      // The shell's bottom bar floats over the page.
+      padding: EdgeInsets.fromLTRB(
+        32,
+        0,
+        32,
+        MediaQuery.paddingOf(context).bottom,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

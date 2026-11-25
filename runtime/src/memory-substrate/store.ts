@@ -1,6 +1,6 @@
 import {initializeEngineOutbox,engineOutboxOperation} from './engine-outbox.js'
 import {initializeSpaceSources,spaceSourceOperation} from './space-source-input.js'
-import {diaryContentSchema} from './diary.js'
+import {diaryContentSchema,localDateFormatter} from './diary.js'
 import {initializeExplicitMemory,explicitMemoryOperation} from './explicit-memory.js'
 import {imMetadataSchema} from '../memory/provenance.js'
 import {searchSourceEvidence} from './source-retrieval.js'
@@ -14,7 +14,7 @@ import {z} from 'zod'
 import {canonicalJson} from '../text/canonical-json.js'
 import {trustSchema} from '../core/events.js'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
-import {initializeSourceState,correctionProcessingGrant,isCurrentEvidence,allowsProcessing,readProcessingGrant,sourceObjectFor,readConnection,sha256} from './source-state.js'
+import {initializeSourceState,correctionProcessingGrant,isCurrentEvidence,allowsProcessing,processingWithdrawn,readProcessingGrant,sourceObjectFor,readConnection,sha256} from './source-state.js'
 import {sourceOperation} from './source-operations.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
 import {initializeSourceProcessing,sourceProcessingOperation} from './source-processing.js'
@@ -87,6 +87,7 @@ export function initializeMemory(database:LedgerDatabase):void {
     CREATE TABLE IF NOT EXISTS memory_message_heads(key TEXT PRIMARY KEY,evidence_id TEXT NOT NULL REFERENCES memory_evidence(id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS memory_evidence_source ON memory_evidence(source_id);
     CREATE INDEX IF NOT EXISTS memory_evidence_profile_time ON memory_evidence(json_extract(payload_json,'$.observed_at') DESC,id DESC) WHERE json_extract(payload_json,'$.source_kind') IN ('im','mail');
+    CREATE INDEX IF NOT EXISTS memory_evidence_conversation_time ON memory_evidence(json_extract(payload_json,'$.observed_at') DESC) WHERE json_extract(payload_json,'$.source_kind')='conversation';
     CREATE TABLE IF NOT EXISTS memory_revisions(entry_id TEXT NOT NULL,revision INTEGER NOT NULL,payload_json TEXT NOT NULL,PRIMARY KEY(entry_id,revision));
     CREATE TABLE IF NOT EXISTS memory_suppressed(hash TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS memory_deleted_sources(source_id TEXT PRIMARY KEY);
@@ -96,6 +97,7 @@ export function initializeMemory(database:LedgerDatabase):void {
   initializeSourceProcessing(database)
   initializeEngineOutbox(database)
 }
+const DIARY_EVIDENCE_PER_DAY=64
 const scrubber = new SensitiveContentPolicy()
 function scrub(value:unknown, redactions:string[],path='content'):unknown {
   if (typeof value === 'string') {const result=scrubber.scrub(path,value);if(result.kind==='clean')return value;redactions.push(path);return result.kind==='redacted'?result.value:null}
@@ -163,7 +165,7 @@ function gitHubCaptured(db:LedgerDatabase,record:EvidenceRecord):boolean{
   const scope=readConnection(db,object.connection_id)?.scope as {selection?:{captureAfter?:unknown}|null}|null|undefined,after=scope?.selection?.captureAfter
   return typeof after==='string'&&Date.parse(record.observed_at)>=Date.parse(after)
 }
-export type MemoryOperation = 'engine_outbox'|'flush_files'|'space_source_input'|'space_source_snapshot'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
+export type MemoryOperation = 'engine_outbox'|'flush_files'|'space_source_input'|'space_source_snapshot'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
 export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,input:unknown,transaction=true):unknown {
   const value=z.record(z.string(),z.unknown()).parse(input)
   const deferFiles=operation==='explicit_write'&&z.boolean().parse(value.defer_files??false)
@@ -327,11 +329,34 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         if(['im','mail'].includes(safe.source_kind))db.prepare('INSERT INTO memory_message_heads VALUES(?,?) ON CONFLICT(key) DO UPDATE SET evidence_id=excluded.evidence_id').run(createHash('sha256').update(canonicalJson([safe.source_id,safe.locator])).digest('hex'),safe.id)
         result=refreshed??safe;break
       }
+      case 'diary_evidence':{
+        const q=z.object({source_prefix:z.string().min(1).startsWith('personal:').endsWith(':'),from:date,to:date,days:z.array(z.string().date()).min(1).max(8),timezone:z.string().min(1).max(64),provider:id.optional()}).strict().parse(input)
+        const formatter=localDateFormatter(q.timezone),kept=new Map(q.days.map(day=>[day,0])),rows:EvidenceRecord[]=[]
+        // The bound is per day and counts only what may be used: a busy day never hides another.
+        for(const row of db.prepare("SELECT id,json_extract(payload_json,'$.observed_at') AS observed_at FROM memory_evidence WHERE json_extract(payload_json,'$.source_kind')='conversation' AND json_extract(payload_json,'$.observed_at')>=? AND json_extract(payload_json,'$.observed_at')<? AND substr(source_id,1,?)=? ORDER BY json_extract(payload_json,'$.observed_at') DESC").all(q.from,q.to,q.source_prefix.length,q.source_prefix)){
+          const day=formatter.format(new Date(String(row.observed_at))),count=kept.get(day)
+          if(count===undefined||count>=DIARY_EVIDENCE_PER_DAY)continue
+          const ref=effectiveEvidence(db,String(row.id),q.provider?{purpose:'extraction',provider:q.provider}:{purpose:'local'})
+          if(ref?.raw_text?.trim()){rows.push(ref);kept.set(day,count+1)}
+        }
+        result=rows;break
+      }
+      // Written, deleted or permanently purged: none of these days may be written again.
+      case 'diary_closed':result=z.array(id).max(16).parse(value.ids).filter(entry=>current(db,entry)!==null||isPermanentlyPurged(db,entry));break
+      // Forgetting or withdrawing any cited source hides the prose written from it, whichever model wrote it.
+      case 'diary_withheld':{
+        const prefix=z.object({entry_prefix:id}).strict().parse(value).entry_prefix
+        result=all(db).filter(entry=>entry.kind==='diary'&&entry.op!=='tombstone'&&entry.entry_id.startsWith(prefix)&&entry.evidence_refs.some(ref=>{
+          const source=evidence(db,ref)
+          return !source||db.prepare('SELECT 1 FROM memory_suppressed WHERE hash=?').get(source.hash)!==undefined||processingWithdrawn(db,source.source_id)
+        })).map(entry=>entry.entry_id);break
+      }
       case 'commit_diary':
       case 'commit_consolidation': {
-        const q=z.object({entry_prefix:id,provider:id,candidate:CandidateSchema,contexts:z.array(z.object({entry_id:id,revision:z.number().int().positive(),stamp:z.string().min(1)}).strict()).min(1).max(32)}).strict().parse(value)
-        const c=q.candidate
-        if(operation==='commit_diary'){const content=diaryContentSchema.parse(c.content);if(c.entry_id!==q.entry_prefix+'diary:'+content.day||c.expected_revision!==0)throw Error('STORE_INVALID_OPERATION')}
+        const q=z.object({entry_prefix:id,provider:id,candidate:CandidateSchema,contexts:z.array(z.object({entry_id:id,revision:z.number().int().positive(),stamp:z.string().min(1)}).strict()).max(32),sources:z.array(z.object({id,stamp:z.string().min(1)}).strict()).min(1).max(16).optional(),soul:z.object({entry_id:id,revision:z.number().int().positive(),stamp:z.string().min(1)}).strict().optional()}).strict().parse(value)
+        const c=q.candidate,sources=q.sources??[]
+        if(q.contexts.length+sources.length===0||((sources.length>0||q.soul)&&operation!=='commit_diary'))throw Error('STORE_INVALID_OPERATION')
+        if(operation==='commit_diary'){const content=diaryContentSchema.parse(c.content);if(c.entry_id!==q.entry_prefix+'diary:'+content.day||c.expected_revision!==0||canonicalJson(content.sources??[])!==canonicalJson(sources.map(source=>source.id)))throw Error('STORE_INVALID_OPERATION')}
         if(c.kind!==(operation==='commit_diary'?'diary':'memory_summary')||c.origin!=='inferred'||c.written_by!=='merge'||c.op==='tombstone'||c.expected_revision===undefined||!c.entry_id.startsWith(q.entry_prefix)||new Set(q.contexts.map(r=>r.entry_id)).size!==q.contexts.length)throw Error('STORE_INVALID_OPERATION')
         const basis=z.array(z.object({id,revision:z.number().int().positive()}).strict()).parse(c.content.basis)
         const expected=q.contexts.map(r=>({id:r.entry_id,revision:r.revision})).sort((a,b)=>a.id.localeCompare(b.id))
@@ -342,6 +367,9 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           if(!row||!row.entry_id.startsWith(q.entry_prefix)||(row.kind==='memory_summary'||row.kind==='diary')||row.op==='tombstone'||row.revision!==context.revision||(row.valid_until!==null&&Date.parse(row.valid_until)<=Date.now())||processingStamp(db,row.evidence_refs,'extraction',q.provider)!==context.stamp){valid=false;break}
           for(const ref of row.evidence_refs)refs.add(ref)
         }
+        for(const source of sources){if(!source.id.startsWith(q.entry_prefix)||processingStamp(db,[source.id],'extraction',q.provider)!==source.stamp){valid=false;break}refs.add(source.id)}
+        // The role shaped the prose without being cited by it.
+        if(q.soul){const row=current(db,q.soul.entry_id);if(row?.kind!=='soul'||!row.entry_id.startsWith(q.entry_prefix)||row.op==='tombstone'||row.revision!==q.soul.revision||processingStamp(db,row.evidence_refs,'extraction',q.provider)!==q.soul.stamp)valid=false}
         if(!valid){result={applied:false};break}
         if(canonicalJson([...refs].sort())!==canonicalJson([...new Set(c.evidence_refs)].sort()))throw Error('STORE_INVALID_OPERATION')
         if((current(db,c.entry_id)?.revision??0)!==c.expected_revision){result={applied:false};break}
@@ -406,7 +434,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         db.prepare('INSERT OR IGNORE INTO memory_deleted_sources VALUES(?)').run(source)
         db.prepare('DELETE FROM memory_evidence WHERE source_id=?').run(source)
         result=[]
-        for(const entry of all(db)){if(entry.op!=='tombstone' && entry.evidence_refs.every(ref=>evidence(db,ref)===null)){
+        for(const entry of all(db)){if(entry.op!=='tombstone' && (entry.kind==='diary'?entry.evidence_refs.some(ref=>affected.includes(ref)):entry.evidence_refs.every(ref=>evidence(db,ref)===null))){
           const fields={...entry};Reflect.deleteProperty(fields,'revision');Reflect.deleteProperty(fields,'supersedes')
           const candidate=CandidateSchema.parse({...fields,op:'tombstone',origin:'inferred',written_by:'merge',content:{reason:'evidence_deleted'},recorded_at:new Date().toISOString()})
           ;(result as EntryRevision[]).push(write(db,candidate,true)!)
@@ -447,7 +475,7 @@ export function reconcileMemoryFiles(db:LedgerDatabase):void {
 
 /** Raw admission and permission fences remain usable when editable documents need repair. */
 export function isLedgerOnlyOperation(operation:MemoryOperation,value:Record<string,unknown>):boolean {
- if(['engine_outbox','flush_files','timeline_evidence','timeline_retired','source_search','source_processing','append_evidence_batch','profile_evidence','append_evidence','evidence','retrieval_evidence','processing_evidence','processing_stamp','source_grant','expire','source_revision','extraction_ticket','source_pending','source_events'].includes(operation))return true
+ if(['engine_outbox','flush_files','timeline_evidence','timeline_retired','source_search','source_processing','append_evidence_batch','profile_evidence','append_evidence','evidence','retrieval_evidence','processing_evidence','processing_stamp','diary_evidence','source_grant','expire','source_revision','extraction_ticket','source_pending','source_events'].includes(operation))return true
  // An extraction marker only records that an attempt ran; it never writes entries.
  if(operation==='record_extraction'||operation==='record_evidence_batch')return true
  return operation==='source_connection'&&['get','list','create','fence','sync_status','reset_sync','scope_detail'].includes(String(value.action))

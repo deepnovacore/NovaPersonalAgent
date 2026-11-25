@@ -1,12 +1,43 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../agent_core/schedule_time.dart';
 import '../personal/personal_store.dart';
 import '../protocol/request_id.dart';
 import 'strings.dart';
 
+/// Codes after which the same request cannot succeed: the draft is released
+/// for editing and a later save is a new request.
+const scheduleFinalErrors = {
+  'stale_schedule',
+  'invalid_params',
+  'schedule_in_past',
+  'schedule_running',
+  'context_not_authorized',
+  'context_authorization_changed',
+  'version_conflict',
+  'owner_required',
+  'owner_unassigned',
+  'schedule_not_found',
+  'schedule_run_not_found',
+  'builtin_schedule',
+  'schedule_capacity',
+  'schedule_too_large',
+  'computer_only',
+  'expired',
+  'op_expired',
+  'op_id_conflict',
+  'request_conflict',
+};
+
+/// English copy for a Host or Space error code; `tr` localizes it.
 String scheduleErrorText(Object error) {
   final code = error is PersonalCommandError ? error.code : error.toString();
+  const gone = 'This schedule no longer exists.',
+      owner = 'Only the owner phone can change schedules.',
+      expired =
+          'Your computer did not confirm this in time. Refresh to see the current state, then try again.',
+      changed = 'This request changed while it was being retried. Try again.';
   return const {
         'stale_schedule': 'This schedule changed. Load its latest version.',
         'schedule_in_past': 'Choose a future time.',
@@ -14,6 +45,29 @@ String scheduleErrorText(Object error) {
         'schedule_running': 'The previous run is still active.',
         'context_authorization_changed':
             'Source data changed. Run again for a current result.',
+        'context_not_authorized':
+            'This schedule asks for data it is not allowed to use.',
+        'version_conflict':
+            'This item changed on another device. Refresh and try again.',
+        'owner_required': owner,
+        'owner_unassigned': owner,
+        'schedule_not_found': gone,
+        'builtin_schedule': gone,
+        'schedule_run_not_found': 'This run is no longer available.',
+        'schedule_capacity': 'Too many schedules. Delete one first.',
+        'schedule_too_large':
+            'Too long to send from your phone. Edit it on your computer.',
+        'computer_only': 'Do this on your computer.',
+        'schedule_not_sent':
+            'Not sent: your computer could not be reached. Nothing was changed; try again.',
+        'schedule_unconfirmed':
+            'Sent, but your computer has not confirmed it yet. It will finish once your computer is online; retrying will not repeat it.',
+        'expired': expired,
+        'op_expired':
+            'This request is too old to confirm. Refresh to see the current state.',
+        'op_id_conflict': changed,
+        'request_conflict': changed,
+        'space_receipt_capacity': 'Your computer is busy. Try again shortly.',
       }[code] ??
       code;
 }
@@ -25,8 +79,12 @@ class ScheduleEditor extends StatefulWidget {
     this.value = const {},
     this.language = 'en',
     this.onSaved,
+    this.clock,
   });
   final PersonalStore store;
+
+  /// Computes the first run on the phone; defaults to the OS calendar.
+  final ScheduleClock? clock;
   final Map<String, dynamic> value;
   final String language;
   final ValueChanged<Map<String, dynamic>>? onSaved;
@@ -48,6 +106,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
   bool busy = false, conflict = false;
   int sequence = 0;
   Timer? timer;
+  late final ScheduleClock clock = widget.clock ?? ScheduleClock();
   String t(String text) => tr(widget.language, text);
   Map<String, dynamic> get rule => {
     'kind': kind,
@@ -122,24 +181,20 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     if (mounted) setState(() {});
   }
 
+  /// The first run is computed here from the rule; no request leaves the phone.
   Future<void> _preview() async {
-    if (!widget.store.connected) return;
     final version = ++sequence;
     try {
-      final result = await widget.store.command('schedules.preview', {
-        'rule': rule,
-      });
+      final slot = await clock.next(rule, DateTime.now());
       if (mounted && version == sequence) {
         setState(() {
-          next = result['next_slot'] == null
-              ? null
-              : Map<String, dynamic>.from(result['next_slot']);
-          error = next == null ? t('Choose a future time.') : null;
+          next = slot;
+          error = slot == null ? t('Choose a future time.') : null;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted && version == sequence) {
-        setState(() => error = t(scheduleErrorText(e)));
+        setState(() => error = t('Check the task details and time.'));
       }
     }
   }
@@ -200,18 +255,20 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     } catch (e) {
       if (!mounted) return;
       final code = e is PersonalCommandError ? e.code : '';
-      if ([
-        'stale_schedule',
-        'invalid_params',
-        'schedule_in_past',
-        'context_not_authorized',
-      ].contains(code)) {
+      if (scheduleFinalErrors.contains(code)) {
         pending = null;
         conflict = code == 'stale_schedule';
+        // The rule moved on: fetch it now, so loading the latest version reads the
+        // new one even if the host's own snapshot has not arrived.
+        if (conflict) widget.store.refresh(force: true);
         error = t(scheduleErrorText(e));
       } else {
+        // Not sent or not yet confirmed: the draft and its request id are
+        // kept, so a retry joins the same request instead of saving twice.
         error = t(
-          'Save is not confirmed. Your draft is kept; retry checks the same request.',
+          const ['schedule_not_sent', 'schedule_unconfirmed'].contains(code)
+              ? scheduleErrorText(e)
+              : 'Save is not confirmed. Your draft is kept; retry checks the same request.',
         );
         widget.store.refresh(force: true);
       }
@@ -220,21 +277,31 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     }
   }
 
-  Future<void> _reload() async {
-    try {
-      final value = await widget.store.command('schedules.get', {
-        'id': original['id'],
-      });
-      if (!mounted) return;
+  /// The latest version is the one in the Host snapshot.
+  void _reload() {
+    final latest =
+        (widget.store.snapshot?.object('schedules')['items'] as List? ?? [])
+            .whereType<Map>()
+            .where((row) => row['id'] == original['id'])
+            .firstOrNull;
+    if (latest == null || latest['partial'] == true) {
       setState(() {
-        _load(Map<String, dynamic>.from(value));
-        conflict = false;
-        error = null;
+        error = t(
+          scheduleErrorText(
+            PersonalCommandError(
+              latest == null ? 'schedule_not_found' : 'schedule_too_large',
+            ),
+          ),
+        );
       });
-      _calendarChanged();
-    } catch (e) {
-      if (mounted) setState(() => error = t(scheduleErrorText(e)));
+      return;
     }
+    setState(() {
+      _load(Map<String, dynamic>.from(latest));
+      conflict = false;
+      error = null;
+    });
+    _calendarChanged();
   }
 
   Future<void> _pickTime() async {

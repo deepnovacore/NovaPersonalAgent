@@ -5,9 +5,12 @@
  * profile prose. They may only be written outside this repository; never commit, paste or upload them.
  *
  *   node runtime/scripts/live/timeline-profile.mjs --data-root <copy> --out <dir outside repo> --label baseline
- *     [--only timeline|profile] [--timezone Asia/Shanghai] [--profile-batches 3] [--ledger workspace-graph.sqlite]
+ *     [--only timeline|profile|pipeline] [--timezone Asia/Shanghai] [--profile-batches 3] [--ledger workspace-graph.sqlite]
  *     [--dist <isolated runtime/dist>]
  *   node runtime/scripts/live/timeline-profile.mjs --compare <out>/baseline <out>/after [--out <dir outside repo>]
+ *
+ * `--only pipeline` runs the product's source-processing pipeline and WRITES its observations, profile and products into
+ * the copy's ledger (it may also request one profile rebuild in the copy). The other modes never write to the copy.
  *
  * Model settings and keys come from the process environment exactly as other live scripts read them
  * (optionally loaded from NOVA_LIVE_ENV_FILE); data paths from settings are never used, only --data-root.
@@ -15,7 +18,7 @@
  */
 import {AsyncLocalStorage} from 'node:async_hooks'
 import {createHash} from 'node:crypto'
-import {existsSync, realpathSync} from 'node:fs'
+import {existsSync, lstatSync, realpathSync} from 'node:fs'
 import {mkdir, readFile, readdir, writeFile} from 'node:fs/promises'
 import {dirname, join, relative, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -36,7 +39,7 @@ const write = async (path, text) => { await mkdir(dirname(path), {recursive: tru
 async function run() {
   if (!values['data-root']) fail('--data-root <copy of a data root> is required')
   if (!/^[A-Za-z0-9._-]{1,64}$/u.test(values.label ?? '')) fail('--label must be 1-64 characters of [A-Za-z0-9._-]')
-  if (values.only && !['timeline', 'profile'].includes(values.only)) fail('--only must be timeline or profile')
+  if (values.only && !['timeline', 'profile', 'pipeline'].includes(values.only)) fail('--only must be timeline, profile or pipeline')
   const batchesWanted = Number(values['profile-batches'])
   if (!Number.isInteger(batchesWanted) || batchesWanted < 1 || batchesWanted > 50) fail('--profile-batches must be 1..50')
   if (process.env.NOVA_LIVE_ENV_FILE && !values['test-models']) process.loadEnvFile(process.env.NOVA_LIVE_ENV_FILE)
@@ -108,9 +111,11 @@ async function run() {
     await memory.open({deferBackground: true})
     report.inputs.feishu_consent = await feishuConsent()
     await persist()
-    if (values.only !== 'profile') await phase.run('timeline', () => timeline())
-    if (values.only !== 'timeline') await phase.run('profile', () => profile())
-    report.status = report.timeline?.status === 'failed' || report.profile?.status === 'failed' ? 'failed' : 'completed'
+    if (!values.only || values.only === 'timeline') await phase.run('timeline', () => timeline())
+    if (!values.only || values.only === 'profile') await phase.run('profile', () => profile())
+    // Opt-in: it WRITES derived rows (observations, profile, products) into the copy's ledger, unlike the two phases above.
+    if (values.only === 'pipeline') await phase.run('pipeline', () => pipeline())
+    report.status = report.timeline?.status === 'failed' || report.profile?.status === 'failed' || report.pipeline?.status === 'failed' ? 'failed' : 'completed'
   } catch (error) {
     report.status = 'failed'; report.failure = errorCode(error); console.error('FAIL', report.failure)
   } finally {
@@ -193,6 +198,58 @@ async function run() {
     await persist()
   }
 
+  /**
+   * The product's source-processing pipeline itself (claim -> bind -> read -> products + profile -> publish -> commit),
+   * driven by SourceProcessingAgent.runBatch against the copy's ledger with a real job ledger for budget and backoff.
+   * Only the host shell is a shim: no conversations, tasks, timeline or connectors are started.
+   */
+  async function pipeline() {
+    const t = Date.now()
+    // This mode writes. A ledger file that is a symlink or has another hard link could be the live ledger reached through the copy.
+    for (const file of [ledger, ledger + '-wal', ledger + '-shm']) { if (!existsSync(file)) continue; const info = lstatSync(file); if (!info.isFile() || info.nlink !== 1) fail('--only pipeline needs a ledger that is a regular, unlinked file inside the copy') }
+    const [{SourceProcessingAgent}, {BackgroundJobLedger}] = await Promise.all(['personal-agent/source-processing-agent', 'personal-agent/background-job'].map(load))
+    // A fresh run ledger each time: an earlier attempt's failure backoff must not block this one.
+    const jobs = new BackgroundJobLedger(join(work, `pipeline-jobs-${Date.now()}.json`)); await jobs.open()
+    const host = {options: {memory: () => memory, userScope: 'live-pipeline'}, jobs, sourceProcessingForegroundBusy: () => false, sourceProjectRoots: () => [],
+      sourceProcessingNow: () => Date.now(), snapshot: () => ({settings: {timezone}}), understandingProductsChanged: () => {}, scheduledTaskTick: async () => {},
+      news: {clearSeededInterests: async () => {}}, life: {snapshot: () => ({todos: [], goals: [], ideas: []})}}
+    // One claim scans at most 200 queued source events and returns nothing when none of them is authorized for this
+    // model; the product reaches the next ones on later ticks. Walk the queue the same way, bounded.
+    let claims = 0, refreshed = false
+    const claimNext = async () => { for (let attempt = 0; attempt < 20000; attempt++) { claims++; const batch = await op({action: 'claim', local_day: localDay}); if (batch) return batch; if (attempt % 50 === 49 && !(await op({action: 'status'})).pending_changes) return null } return null }
+    const agent = new SourceProcessingAgent(host), localDay = new Date().toLocaleDateString('en-CA', {timeZone: timezone}), batches = []
+    // Name the ledger step that failed; the code alone does not say which one it was.
+    const op = async request => { try { return await memory.sourceProcessing(request) } catch (error) { throw Object.assign(Error('pipeline_' + request.action + '_' + (error?.code ?? error?.message ?? 'failed')), {code: 'pipeline_' + request.action + '_' + (error?.code ?? 'failed')}) } }
+    const before = await op({action: 'products', include_dismissed: true})
+    // The copy may carry a batch the real app had in flight; the product retires it the same way on its next tick.
+    const status = await op({action: 'status'}), stale = status.active_batch
+    if (stale) await op({action: 'retire', batch_id: stale.id, task_id: stale.task_id, run_id: stale.run_id, reason: stale.task_id ? 'task_terminal' : 'no_task_dispatched'})
+    try {
+      for (let n = 0; n < batchesWanted; n++) {
+        let batch = await claimNext()
+        // A copy whose sources were already processed has nothing new: ask for one manual rebuild, as the Refresh button does.
+        if (!batch && n === 0) { await op({action: 'refresh'}); refreshed = true; batch = await claimNext() }
+        if (!batch) break
+        const started = Date.now(), finished = await agent.runBatch(batch)
+        batches.push({items: batch.items.length, profile_only: batch.profile_only === true, outcome: finished.outcome, failure: agent.lastFailure,
+          model_calls: finished.model_calls, reserved_output_tokens: finished.reserved_output_tokens, elapsed_ms: Date.now() - started})
+        if (finished.outcome !== 'completed') break
+      }
+    } finally { await agent.close(); await jobs.close() }
+    const after = await op({action: 'products', include_dismissed: true}), draft = after.draft ?? null
+    report.pipeline_claims = {claims, refreshed, stale_batch: stale ? {status: stale.status, bound: !!stale.task_id} : null, pending_changes_after: (await op({action: 'status'})).pending_changes}
+    const kinds = rows => Object.fromEntries([...new Set(rows.map(row => row.kind))].map(kind => [kind, rows.filter(row => row.kind === kind).length]))
+    report.pipeline = {path: 'source-processing-pipeline', status: batches.length && batches.every(batch => batch.outcome === 'completed') ? 'completed' : batches.length ? 'failed' : 'nothing_to_process',
+      batches, model_calls: batches.reduce((sum, batch) => sum + batch.model_calls, 0), elapsed_ms: Date.now() - t,
+      before: {projects: before.projects?.length ?? 0, suggestions: before.suggestions?.length ?? 0, suggestions_by_kind: kinds(before.suggestions ?? [])},
+      counts: {about_length: draft?.about?.text.length ?? 0, work: draft?.work.length ?? 0, interests: draft?.interests.length ?? 0, keywords: draft?.keywords?.length ?? 0,
+        projects: after.projects?.length ?? 0, suggestions: after.suggestions?.length ?? 0, suggestions_by_kind: kinds(after.suggestions ?? [])},
+      draft, projects: after.projects ?? [], suggestions: after.suggestions ?? []}
+    report.limitations.push('pipeline: writes observations, profile and products into the copy ledger; project roots (git state) are not assembled headless, so projects come from sources only.')
+    console.log(`pipeline: ${report.pipeline.status}, ${batches.length} batches, ${report.pipeline.model_calls} model calls, ${report.pipeline.counts.projects} projects, ${report.pipeline.counts.suggestions} suggestions`)
+    await persist()
+  }
+
   async function profile() {
     const t = Date.now(), sources = await memory.profileSources()
     // Product batches are <=8 slices / <=16000 chars; the same bound is applied to the sampled profile sources.
@@ -210,7 +267,7 @@ async function run() {
     const entries = await load('personal-agent/profile-entries').catch(() => null)
     const incremental = !!entries?.appendProfileEntries
     report.profile = {path: 'direct-writer', interface: incremental ? 'append-compact' : 'legacy-generate',
-      path_note: 'SourceProcessingAgent needs the scheduled task loop and a conversation agent driving source__process tool calls, which cannot be assembled headless. This run calls the memory-bound writer methods the agent\'s compose step uses. append-compact: per batch sourceProcessingObserve(rows, existing) and a host append of its candidates, then one sourceProcessingProfile compaction over all batches with the appended draft as `previous`. legacy-generate: per batch sourceProcessingObserve, then one sourceProcessingProfile with all observations. No continuity, no understanding products, no publish.',
+      path_note: 'Direct calls to the writer methods, without the ledger. For the product pipeline itself (claim, publish, commit) use --only pipeline. This run calls the memory-bound writer methods the agent\'s compose step uses. append-compact: per batch sourceProcessingObserve(rows, existing) and a host append of its candidates, then one sourceProcessingProfile compaction over all batches with the appended draft as `previous`. legacy-generate: per batch sourceProcessingObserve, then one sourceProcessingProfile with all observations. No continuity, no understanding products, no publish.',
       status: 'running', batches: []}
     const signal = AbortSignal.timeout(1_200_000), authorize = async () => {}, observations = []
     const byId = new Map(sources.map(entry => [entry.id, entry]))
@@ -266,6 +323,7 @@ async function run() {
   }
 }
 
+// (pipeline) is defined inside run(); see `--only pipeline`.
 const timelineUnavailable = [
   {metric: 'reason per input not selected by screening (timeline/select)', reason: 'selectTimelineTopics returns only kept topic refs; the model gives no per-input rejection reason. Needs a rejected-input reason in the select schema plus a diagnostics counter.'},
   {metric: 'reason for cards removed in review (review_removed)', reason: 'the review phase returns the revised card list only; per-card removal reasons are not part of the reply schema.'},

@@ -22,6 +22,8 @@ dist/
 
 # JavaScript and Electron
 node_modules/
+# A worktree may link its dependencies from another checkout.
+node_modules
 build/
 .build/
 /clients/desktop/build

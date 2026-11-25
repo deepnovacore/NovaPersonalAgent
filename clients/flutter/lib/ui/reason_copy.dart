@@ -210,6 +210,26 @@ const _reasons = <String, (String, String)>{
     '定时任务记录已满，请先整理旧记录',
     'Schedule storage is full; remove old records first',
   ),
+  'schedule_running': (
+    '这条规则正在执行，请先取消当前运行再删除',
+    'This schedule is running; cancel the run before deleting it',
+  ),
+  'approval_requires_foreground': (
+    '需要你确认才能继续，回到前台后会重新开始这次任务',
+    'This needs your confirmation; it restarts when you return to the app',
+  ),
+  'foreground_confirmation_expired': (
+    '等待确认超过 2 小时，这次任务没有执行',
+    'Confirmation waited more than 2 hours; this run did not execute',
+  ),
+  'superseded_by_next_slot': (
+    '一直没有等到确认，已由下一次任务接替',
+    'Never confirmed; the next run replaced it',
+  ),
+  'initialization_failed': (
+    '任务没能启动，尚未执行任何操作',
+    'The task could not start; nothing was executed',
+  ),
   'stale_schedule': (
     '任务设置已更新，请刷新后再试',
     'The schedule changed; refresh and try again',

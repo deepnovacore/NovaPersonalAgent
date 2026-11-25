@@ -47,8 +47,8 @@ export function planMemoryToolCapabilities(input: MemoryPlanInput): MemoryToolCa
   return FULL_MEMORY_TOOLS
 }
 
-export function memoryToolsFor(caps: MemoryToolCapabilities, mode: {scheduled: boolean; sourceProcessing: boolean}): MemoryToolCapabilities {
-  return mode.scheduled || mode.sourceProcessing ? {...caps, remember: false, lookup: false} : caps
+export function memoryToolsFor(caps: MemoryToolCapabilities, mode: {scheduled: boolean}): MemoryToolCapabilities {
+  return mode.scheduled ? {...caps, remember: false, lookup: false} : caps
 }
 
 /** Shared conversations may compile before the owning graph has created its resource. */

@@ -294,14 +294,12 @@ test('mem0 offers recall and evidence, remote recall only, without source_filter
   }
 })
 
-test('evidence requires recall, remember description requires lookup, and scheduled/source-processing masks explicit tools', () => {
+test('evidence requires recall, remember description requires lookup, and a scheduled run masks explicit tools', () => {
   assert.equal(compileToolSchema([], {memory: {...FULL_MEMORY_TOOLS, evidence: false}}).bindings.has('memory__evidence'), false)
   assert.equal(compileToolSchema([], {memory: {...FULL_MEMORY_TOOLS, recall: false}}).bindings.has('memory__evidence'), false)
   const withoutLookup = compileToolSchema([], {memory: {...FULL_MEMORY_TOOLS, lookup: false}})
   assert.doesNotMatch(JSON.stringify(withoutLookup.schemas), /memory__lookup/u)
-  for (const mode of [{scheduled: true, sourceProcessing: false}, {scheduled: false, sourceProcessing: true}]) {
-    const tools = compileToolSchema([], {memory: memoryToolsFor(FULL_MEMORY_TOOLS, mode)})
-    assert.deepEqual([...tools.bindings.keys()].filter(name => name.startsWith('memory__')), ['memory__recall', 'memory__evidence'])
-  }
+  const tools = compileToolSchema([], {memory: memoryToolsFor(FULL_MEMORY_TOOLS, {scheduled: true})})
+  assert.deepEqual([...tools.bindings.keys()].filter(name => name.startsWith('memory__')), ['memory__recall', 'memory__evidence'])
   assert.deepEqual(compileToolSchema([], {includeExplicitMemory: true}).schemas, compileToolSchema([], {memory: {...FULL_MEMORY_TOOLS, recall: false, evidence: false}}).schemas)
 })

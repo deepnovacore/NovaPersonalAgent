@@ -103,7 +103,8 @@ export class TaskLoop {
       const decision = await this.ports.evaluate(task, this.#stop.signal)
       this.#stop.signal.throwIfAborted()
       applying = true
-      task = await this.tasks.applyDecision(fence, decision, undefined, this.ports.validateEvidence?()=>this.ports.validateEvidence!(task):undefined)
+      // A wait the verifier decided is marked as such: nothing else tells it apart from a wait the host recorded.
+      task = await this.tasks.applyDecision(fence, decision, decision.kind === 'wait' ? { stage: 'verifier' } : undefined, this.ports.validateEvidence?()=>this.ports.validateEvidence!(task):undefined)
       if (decision.kind === 'reconcile') {
         this.#again.add(taskId)
         return

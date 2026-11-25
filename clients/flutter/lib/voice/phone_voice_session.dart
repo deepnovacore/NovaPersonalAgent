@@ -454,6 +454,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
       for (final message
           in store.conversation(conversation)['messages'] as List) {
         if (unconfirmedTurns.contains(message['voice_turn']) ||
+            message['nova_welcome'] == true ||
             !['user', 'assistant'].contains(message['role']) ||
             message['tool_calls'] != null ||
             message['interrupted'] == true ||

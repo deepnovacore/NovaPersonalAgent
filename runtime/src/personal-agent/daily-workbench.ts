@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {FOREGROUND_RETRY_MS,type JobOutcome,type JobPort} from './background-job.js'
 import {TEMPORAL_RECIPE,temporalResultSchema,resolveWorkbenchGroups} from './workbench-temporal.js'
 import {readFile} from 'node:fs/promises'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
@@ -36,7 +37,7 @@ function unresolvedWorkbenchReference(card:{title:string;body:string;why:string|
  const references=(text:string)=>text.match(/\b[me]\d+\b/gu)??[];const quoted=new Set(card.refs.flatMap(ref=>references(ref.quote)));
  return references([card.title,card.body,card.why,card.next].join(' ')).some(id=>!quoted.has(id));
 }
-interface DailyWorkbenchOptions {
+interface DailyWorkbenchOptions extends JobPort {
  path:string;legacyPath?:string;generate:WorkbenchGenerator;life:()=>LifeService;changed:()=>void;
  inputs:()=>Promise<TimelineInput[]>;inputsReady?:()=>boolean;scope?:()=>string;timezone:()=>string;now?:()=>Date;ready:()=>boolean;
 }
@@ -89,7 +90,9 @@ export class DailyWorkbench {
   }catch{this.#inputs=[];this.#abort.abort();this.#abort=new AbortController();this.#status='failed';this.#error='sources_unavailable';this.options.changed()}})();this.#sync=run;void run.finally(()=>{if(this.#sync===run)this.#sync=undefined});return run
  }
  #schedule(){clearTimeout(this.#timer);if(!this.#opened||this.#defer||this.#run||!this.#inputs.length||!this.options.ready()||this.#state.automatic_day>=this.#day()||this.#state.key===this.#key())return
-  this.#timer=setTimeout(()=>{void this.refresh(true)},3000);this.#timer.unref()
+  // The automatic run never starts while the user is in a conversation.
+  const fire=()=>{if(this.options.foregroundBusy?.()){this.#timer=setTimeout(fire,this.options.foregroundRetryMs??FOREGROUND_RETRY_MS);this.#timer.unref();return}void this.refresh(true)}
+  this.#timer=setTimeout(fire,3000);this.#timer.unref()
  }
  #grounded(refs:readonly {entry_id:string;version:string|number}[]){return refs.every(ref=>this.#inputs.some(input=>input.id===ref.entry_id&&input.version===String(ref.version)))}
  sourcesForRefs(refs:readonly {entry_id:string;version:string|number}[]){return refs.flatMap(ref=>{const input=this.#inputs.find(input=>input.id===ref.entry_id&&input.version===String(ref.version));return input?.source?[input.source]:[]})}
@@ -113,9 +116,17 @@ export class DailyWorkbench {
  /** `force` re-runs the shared pipeline for an explicit user retry even when today's automatic attempt is spent or the inputs are unchanged. */
  async refresh(automatic=false,force=false):Promise<void>{
   if(this.#run)return this.#run
-  const work=this.#refresh(automatic,force);this.#run=work
+  // The run includes closing its record, so whoever joins it, and close(), wait for both.
+  const work=(async()=>{let threw=false;this.#modelCalls=0;this.#interrupted=false
+   try{await this.#refresh(automatic,force)}catch(error){threw=true;throw error}
+   finally{const record=this.#record;this.#record=undefined;if(record)await (await record)(!threw&&this.#status!=='failed'?'completed':this.#interrupted?'cancelled':'failed',this.#modelCalls)}
+  })();this.#run=work
   try{await work}finally{this.#run=undefined;this.options.changed()}
  }
+ /** The record of the run in flight, opened by its first model call: a refresh answered from the cache is not a run. */
+ #record:Promise<(outcome:JobOutcome,modelCalls?:number)=>Promise<void>>|undefined
+ #modelCalls=0;#interrupted=false
+ #model:WorkbenchGenerator=(request,signal)=>{this.#record??=this.options.job?.().begin(this.#key());this.#modelCalls++;return this.options.generate(request,signal)}
  async #refresh(automatic:boolean,force:boolean){
   await this.sync();if(!this.#opened||this.#defer||!this.#inputs.length||!this.options.ready()||this.#error==='sources_unavailable'||this.#error==='cache_invalid')return
   if(automatic&&!force&&this.#state.automatic_day>=this.#day())return
@@ -141,7 +152,7 @@ export class DailyWorkbench {
     }
     const previous=this.#state.cache.filter(c=>combined.some(b=>b.group===c.group)).flatMap(c=>c.matters).filter(m=>this.#grounded(m.refs)).slice(-8)
     this.#state.diagnostics.extraction_calls++
-    const result=z.object({matters:z.array(z.unknown()).max(100)}).strict().parse(await this.options.generate({phase:'extract',inputs:batchInputs,previous,date:day,timezone},signal));guard()
+    const result=z.object({matters:z.array(z.unknown()).max(100)}).strict().parse(await this.#model({phase:'extract',inputs:batchInputs,previous,date:day,timezone},signal));guard()
     this.#state.diagnostics.received+=result.matters.length
     const matters=result.matters.flatMap(value=>{const parsed=workbenchMatterSchema.safeParse(value);if(!parsed.success){this.#state.diagnostics.rejected++;return []}const raw=parsed.data;if(!validWorkbenchMatter(raw,batchInputs)){this.#state.diagnostics.rejected++;return []}
      const m=raw.kind==='goal'&&raw.due?{...raw,summary:raw.summary.slice(0,370)+'；目标日期：'+raw.due,due:null,due_quote:null}:raw
@@ -161,7 +172,7 @@ export class DailyWorkbench {
    let temporal=this.#state.temporal?.key===temporalKey?this.#state.temporal.result:undefined
    if(!temporal){
     this.#state.diagnostics.composition_calls++
-    temporal=temporalResultSchema.parse(await this.options.generate({phase:'reconcile',matters:extracted,inputs,date:day,timezone},signal));guard()
+    temporal=temporalResultSchema.parse(await this.#model({phase:'reconcile',matters:extracted,inputs,date:day,timezone},signal));guard()
    }
    const resolved=resolveWorkbenchGroups(extracted,temporal)
    this.#state.temporal={key:temporalKey,source_key:workbenchHash(inputs.map(i=>[i.id,i.version])),result:temporal};await this.#save()
@@ -179,7 +190,7 @@ export class DailyWorkbench {
     const cachedComposition=this.#state.compositions.find(c=>c.key===compositionKey)?.result
     let result:z.infer<typeof workbenchCompositionSchema>
     if(cachedComposition)result=structuredClone(cachedComposition)
-    else{this.#state.diagnostics.composition_calls++;result=this.#composition(await this.options.generate({phase:'compose',matters:batch,existing:candidates,date:day,timezone},signal));guard()}
+    else{this.#state.diagnostics.composition_calls++;result=this.#composition(await this.#model({phase:'compose',matters:batch,existing:candidates,date:day,timezone},signal));guard()}
     const pending=batch.filter(m=>m.kind!=='topic'),ids=new Set<string>()
     // Topic rows cannot authorize writes; tolerate models returning these extra matches.
     result.matches=result.matches.filter(match=>!batch.some(m=>m.kind==='topic'&&m.id===match.matter_id))
@@ -200,7 +211,7 @@ export class DailyWorkbench {
     for(let offset=0;offset<omitted.length&&unresolved.length;offset+=40){
      await this.sync();guard();const shard=omitted.slice(offset,offset+40),identityKey=workbenchHash([RECIPE,'identity',unresolved,shard])
      let checked=this.#state.compositions.find(c=>c.key===identityKey)?.result
-     if(!checked){this.#state.diagnostics.composition_calls++;checked=this.#composition(await this.options.generate({phase:'compose',identity_only:true,matters:unresolved,existing:shard,date:day,timezone},signal));guard()}
+     if(!checked){this.#state.diagnostics.composition_calls++;checked=this.#composition(await this.#model({phase:'compose',identity_only:true,matters:unresolved,existing:shard,date:day,timezone},signal));guard()}
      if(checked.matches.length!==unresolved.length||new Set(checked.matches.map(m=>m.matter_id)).size!==unresolved.length||checked.matches.some(m=>!unresolved.some(item=>item.id===m.matter_id)||m.target_id!==null&&!shard.some(row=>row.id===m.target_id&&row.kind===unresolved.find(item=>item.id===m.matter_id)!.kind)))throw Error('invalid_workbench_matches')
      this.#state.compositions=[...this.#state.compositions.filter(c=>c.key!==identityKey),{key:identityKey,result:checked}].slice(-256);await this.#save()
      for(const match of checked.matches)if(match.target_id!==null){result.matches.find(m=>m.matter_id===match.matter_id)!.target_id=match.target_id;unresolved.splice(unresolved.findIndex(m=>m.id===match.matter_id),1)}
@@ -252,7 +263,9 @@ export class DailyWorkbench {
    }
    if(batchFailure)throw batchFailure instanceof Error?batchFailure:Error('generation_failed')
    guard();this.#publish(cards);this.#state.key=this.#key(inputs);this.#state.updated_at=this.#now().toISOString();await this.#save();this.#status='ready'
-  }catch(error){this.#status='failed';this.#error=cancel.aborted?'sources_changed':error instanceof Error&&['invalid_workbench_matches','workbench_records_changed'].includes(error.message)?error.message:'generation_failed';if(cancel.aborted&&automatic&&!force)this.#state.automatic_day=spentDay;
+  }catch(error){this.#status='failed';
+   // Stopped by changed sources, a changed account or shutdown: that says nothing about the work.
+   this.#interrupted=cancel.aborted||error instanceof Error&&['context_authorization_changed','workbench_closed'].includes(error.message);this.#error=cancel.aborted?'sources_changed':error instanceof Error&&['invalid_workbench_matches','workbench_records_changed'].includes(error.message)?error.message:'generation_failed';if(cancel.aborted&&automatic&&!force)this.#state.automatic_day=spentDay;
   this.#state.failure=error instanceof z.ZodError?error.issues.map(issue=>issue.path.join('.')+':'+issue.code).join(',').slice(0,1000):error instanceof Error&&'classification' in error&&typeof error.classification==='string'&&/^[a-zA-Z0-9_]{1,80}$/u.test(error.classification)?error.classification:error instanceof Error&&error.name==='TimeoutError'?'generation_timeout':error instanceof Error&&'code' in error&&typeof error.code==='string'&&/^[A-Z_]+$/u.test(error.code)?error.code:error instanceof Error&&/^[a-zA-Z0-9_.:-]{1,160}$/u.test(error.message)?error.message:this.#error;await this.#save().catch(()=>undefined)}
  }
  async #adoptHistory(id:string){

@@ -4,18 +4,13 @@ import 'package:nova_mobile/personal/life_host.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
-import 'package:nova_mobile/ui/app.dart';
 import 'phone_voice_app_test.dart' show openChat;
+import 'support/mobile_navigation.dart';
 
 Future<void> tab(WidgetTester tester, String label) async {
   FocusManager.instance.primaryFocus?.unfocus();
   await tester.pumpAndSettle();
-  await tester.tap(
-    find.descendant(
-      of: find.byType(BottomAppBarTabs),
-      matching: find.text(label),
-    ),
-  );
+  await tester.tap(homeTab(label));
   await tester.pumpAndSettle();
 }
 
@@ -159,9 +154,8 @@ void main() {
       );
       expect(fixture.host.store.conversations, hasLength(2));
       await tab(tester, 'Me');
-      for (final label in ['What Nova knows about you', 'Goals']) {
-        expect(find.text(label), findsOneWidget);
-      }
+      expect(find.text('What Nova knows about you'), findsOneWidget);
+      expect(find.text('Feeds'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

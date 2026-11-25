@@ -1,4 +1,4 @@
-import type {DiaryEntry} from '../memory-substrate/diary.js'
+import type {DiaryEntry,DiaryStatus} from '../memory-substrate/diary.js'
 import type {TimelineInput} from '../personal-agent/timeline-brief.js'
 import type {ExplicitMemoryTurn,ExplicitMemoryArguments,ExplicitMemoryLookup,ExplicitMemoryReceipt,ExplicitMemoryPage} from './explicit-memory.js'
 import type {UnderstandingProducts,ProductGenerationContext} from '../personal-agent/understanding-products.js'
@@ -106,6 +106,8 @@ export interface PersonalMemoryRecallPort {
 }
 
 /** Identity and personal namespace are fixed by the host at construction, never by the model. */
+/** The names only shape how the diary addresses people; they are never facts. */
+export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string}
 export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Host-configured internal style channel, independent of the factual recall engine. */
   readonly supportsResponseStyle?: boolean
@@ -161,7 +163,8 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Explicit local-user erasure only; never expose this operation as a model tool. */
   /** Role text the user wrote for the agent; the card reads it regardless of model-provider authorization. */
   readonly soulState?: ()=>Promise<{role:string;version:number;updated_at:string|null;reply_style:string|null}>
-  readonly configureDiary?: (settings:{enabled:boolean;timezone:string})=>void
+  readonly configureDiary?: (settings:DiarySettings)=>void
+  readonly diaryStatus?: ()=>DiaryStatus|null
   readonly diaries?: (before?:string)=>Promise<DiaryEntry[]>
   readonly setSoul?: (role:string,expectedVersion:number|undefined,requestId:string)=>Promise<{role:string;version:number;updated_at:string|null;reply_style:string|null}>
   readonly purgeEntry?: (id:string,version:MemoryVersion,requestId:string)=>Promise<PersonalMemoryPurgeResult>

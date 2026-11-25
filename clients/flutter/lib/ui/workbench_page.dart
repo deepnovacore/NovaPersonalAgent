@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'shared_idea_suggestions.dart';
 import 'scheduled_tasks_page.dart';
 import 'profile_tags.dart';
@@ -1188,13 +1189,26 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return Scaffold(
         backgroundColor: Colors.transparent,
         floatingActionButton: widget.page >= 2 && widget.page <= 4
-            ? FloatingActionButton(
-                tooltip: 'New $_kind',
-                onPressed: store.available ? _create : null,
-                backgroundColor: store.available
-                    ? Nova.accent
-                    : Nova.accent.withValues(alpha: .25),
-                child: const Icon(LucideIcons.plus, size: 26),
+            ? Padding(
+                // Clear of a bar the page extends beneath; Scaffold already
+                // keeps the button above the system inset.
+                padding: EdgeInsets.only(
+                  bottom: math.max(
+                    0,
+                    MediaQuery.paddingOf(context).bottom -
+                        MediaQuery.viewPaddingOf(context).bottom,
+                  ),
+                ),
+                child: FloatingActionButton(
+                  // The Goals tab stays mounted beside other tabs' buttons.
+                  heroTag: null,
+                  tooltip: 'New $_kind',
+                  onPressed: store.available ? _create : null,
+                  backgroundColor: store.available
+                      ? Nova.accent
+                      : Nova.accent.withValues(alpha: .25),
+                  child: const Icon(LucideIcons.plus, size: 26),
+                ),
               )
             : null,
         body: NotificationListener<ScrollNotification>(
@@ -1215,7 +1229,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             child: ListView(
               key: _viewport,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(top: 4, bottom: 104),
+              padding: EdgeInsets.only(
+                top: 4,
+                bottom: 104 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 if (widget.showHeading)
                   Padding(

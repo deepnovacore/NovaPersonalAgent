@@ -22,6 +22,20 @@ final class Preferences {
     }
   }
 
+  /// On by default, like the desktop: the diary is written by the chat model
+  /// the user already talks to.
+  bool get dailyDiary => storage.getBool('daily_diary') ?? true;
+  Future<void> saveDailyDiary(bool value) async {
+    try {
+      if (!await storage.setBool('daily_diary', value)) {
+        throw StateError('preference_save_failed');
+      }
+    } catch (_) {
+      await storage.reload();
+      rethrow;
+    }
+  }
+
   /// Old credentials and snapshots are deliberately left untouched for recovery.
   /// This client never reads them or reconnects to a Runtime.
   Future<void> retireRuntimeConnection() async {

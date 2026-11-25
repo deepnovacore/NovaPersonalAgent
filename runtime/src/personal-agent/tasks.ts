@@ -87,6 +87,32 @@ export const taskInputSchema = z.object({
   execution_route: id.optional(), conversation_generation: z.number().int().nonnegative().optional(), conversation_id: id, goal: z.string().trim().min(1).max(16000), acceptance: z.array(z.string().trim().min(1).max(2000)).max(64), origin_ref: id, todo_ref: z.object({ id, version: z.number().int().nonnegative() }).strict().optional()
 }).strict()
 export const internalTaskInputSchema=taskInputSchema.extend({approved_plan:planSchema.optional(),trigger:taskTriggerSchema.optional()}).strict().refine(input=>!input.trigger||(input.origin_ref==='schedule-run:'+input.trigger.run_id&&input.conversation_id==='schedule:'+input.trigger.schedule_id&&input.conversation_generation===0),'invalid_schedule_origin')
+/**
+ * The record of a decision, within the event size limit. One that does not fit keeps what it was and who made it, and
+ * loses references, then the end of its reason or instruction: the task itself still holds the full text.
+ */
+function verificationEventText(decision: Exclude<TaskDecision, { kind: 'reconcile' }>, stage: string | undefined, code: string | undefined): string {
+  const diag = { ...(stage ? { stage } : {}), ...(code ? { code } : {}) }
+  const full = JSON.stringify({ ...decision, ...diag })
+  if (full.length <= EVENT_TEXT_MAX)
+    return full
+  // The words a reader of the event shows: why it waits, or what to correct.
+  const field = 'reason' in decision ? 'reason' : 'instruction' in decision ? 'instruction' : undefined
+  const whole = 'reason' in decision ? decision.reason : 'instruction' in decision ? decision.instruction : ''
+  const head = { kind: decision.kind, ...diag, truncated: true, ...('reason' in decision ? { reason_hash: hash(decision.reason) } : {}) }
+  let words = whole.slice(0, EVENT_TEXT_MAX / 2), refs = [...decision.evidence_refs]
+  for (;;) {
+    const text = JSON.stringify({ ...head, ...(field ? { [field]: words } : {}), evidence_refs: refs })
+    if (text.length <= EVENT_TEXT_MAX)
+      return text
+    if (refs.length)
+      refs = refs.slice(0, refs.length >> 1)
+    else if (words)
+      words = words.slice(0, words.length >> 1)
+    else return JSON.stringify(head)
+  }
+}
+const EVENT_TEXT_MAX = 16000
 const actorSchema = z.union([z.object({ kind: z.literal('nova') }).strict(), z.object({ kind: z.literal('user'), client_id: id }).strict()])
 export const taskFenceSchema = z.object({
   task_id: id, control_revision: z.number().int().nonnegative(), goal_revision: z.number().int().nonnegative()
@@ -659,6 +685,21 @@ export class TaskService {
     const task = this.get(taskId)
     return task.phase === 'waiting' && (Boolean(task.pending_delivery&&!this.#liveDeliveries.has(task.pending_delivery)&&task.waiting_reason==='task_delivery_uncertain') || this.hasUnknownWork(taskId) || this.pendingEffect(taskId) !== null || this.inputReceipts(taskId).some(receipt => receipt.status === 'unknown'))
   }
+  /** The task is waiting because its verifier decided so, not because the host recorded a recovery or failure state. */
+  verifierWaiting(taskId: string): boolean {
+    const task = this.#state.tasks.find(task => task.id === taskId)
+    if (task?.phase !== 'waiting')
+      return false
+    const last = this.#state.events.findLast(event => event.task_id === taskId && event.kind === 'verification')
+    try {
+      const decision = JSON.parse(last?.text ?? 'null') as { kind?: unknown, reason?: unknown, stage?: unknown, reason_hash?: unknown } | null
+      if (decision?.kind !== 'wait' || decision.stage !== 'verifier' || typeof decision.reason !== 'string')
+        return false
+      // A shortened event names the whole reason by its hash; the task keeps it whole.
+      return decision.reason_hash === undefined ? decision.reason === task.waiting_reason : decision.reason_hash === hash(task.waiting_reason)
+    }
+    catch { return false }
+  }
   wait(fence: TaskFence, reason: string, diag?: { readonly stage?: string; readonly code?: string }): Promise<TaskRecord> {
     return this.applyDecision(fence, { kind: 'wait', reason, evidence_refs: [] }, diag)
   }
@@ -734,7 +775,7 @@ export class TaskService {
       const code = typeof diag?.code === 'string' && /^[a-z_]{1,64}$/.test(diag.code) ? diag.code : undefined
       next.events.push({
         seq: ++next.event_seq, task_id: task.id, kind: 'verification',
-        text: JSON.stringify(stage || code ? { ...decision, ...(stage ? { stage } : {}), ...(code ? { code } : {}) } : decision),
+        text: verificationEventText(decision, stage, code),
         refs: decision.evidence_refs
       })
       return structuredClone(task) as TaskRecord

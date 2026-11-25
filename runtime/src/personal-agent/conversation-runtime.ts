@@ -13,6 +13,7 @@ import {createIdentityContextSync} from './identity-context.js'
 import {ScheduledResponseScope} from './scheduled-response-scope.js'
 import {ScheduledToolRuntime,scheduledToolResult} from './scheduled-tool-runtime.js'
 import {ScheduleAgentController} from './schedule-agent.js'
+import {runPolicy,restrictedToolView} from './run-policy.js'
 import {quarantineTaskResources} from '../executors/task-resources.js'
 import {access} from 'node:fs/promises'
 import {parseMemoryRef} from '../core/memory.js'
@@ -131,6 +132,9 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
   const workbenchVoice=mode==='voice'&&overrides?.chat!==false&&(voiceMode?voiceMode==='plan'||voiceMode==='build':conversation.kind==='build'||conversation.mode==='plan')&&!execution
   const chatMode=overrides?.chat!==false&&!workbenchVoice&&!execution&&['chat','topic'].includes(conversation.kind)&&(voiceMode??conversation.mode??'chat')==='chat'
   const localModel=usesLocalToolProfile(options.settings,mode,!!execution)
+  // Scheduling belongs to Chat alone, on a cloud model: the local tool profile has no scheduled tasks. The stored mode must be Chat too (a voice override cannot bring the tool into a
+  // Plan conversation), and voice needs the cascaded pipeline: only its final transcript is a verified user turn.
+  const scheduleMode=chatMode&&(conversation.mode??'chat')==='chat'&&(mode==='text'||options.settings.pipeline_mode==='cascaded')&&!localModel
   if((conversation.kind==='build'||conversation.mode==='plan')&&!execution&&mode==='text'){
    const workbenchMode=conversation.kind==='build'?'build':'plan'
    const reporter=bindUsageReporter(options.onUsage,{feature:'conversation',conversationId:conversation.id,trigger:'manual'})
@@ -143,15 +147,10 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    return {...workbench,runTurn:async(text,signal,context)=>{addDependencies(options.host.referenceContextDependencies(context?.references??[]));await authorizeContext(true);const result=await workbench.runTurn(text,signal,context);return {...result,context_dependencies:mergeContextDependencies(contextDependencies,result.context_dependencies)}}}
   }
   if(conversation.kind==='schedule'&&!execution)throw Error('scheduled_execution_required')
-  const processing=execution&&options.host.schedules.getRun(execution.run_id).processing
   const audioDrops:Record<string,number>={};let audioDropReportedAt=0
   let audioIdentityEpoch=-1;let audioIdentitySync:Promise<void>|undefined
-  const processingLlm=processing?options.memory()?.sourceProcessingLlm?.():undefined
-  if(processing&&!processingLlm)throw Error('processing_model_unavailable')
-  // options.settings may itself be a frozen layer whose values are inherited: spreading drops them, and assigning hits its read-only fields.
-  const settings=processingLlm?Object.create(options.settings,Object.getOwnPropertyDescriptors({cascade_llm_provider:processingLlm.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?'qwen':'self-hosted',dashscope_api_key:processingLlm.apiKey,cascade_llm_model:processingLlm.model,self_hosted_llm_base_url:processingLlm.baseUrl,self_hosted_llm_api_key:processingLlm.apiKey} satisfies Partial<typeof options.settings>)) as typeof options.settings:options.settings
-  const selectedProcessing=processing?requireSelectedCascadedLlmConfig(settings):undefined
-  const memoryConsumerFingerprint=selectedProcessing?createHash('sha256').update(selectedProcessing.config.baseUrl+'|'+selectedProcessing.config.model).digest('hex'):configuredMemoryConsumer(settings,mode)
+  const settings=options.settings
+  const memoryConsumerFingerprint=configuredMemoryConsumer(settings,mode)
   const verifierConsumerFingerprint=configuredTaskVerifierConsumer(options.settings)??null
   if(execution){options.host.scheduledAuthority.validate(execution);execution=options.host.scheduledRunGrant(execution.run_id,lifetime,memoryConsumerFingerprint??null)}
   const targetPort=options.codexResource?.mode==='project'?(options.codexResource.adapter as ProjectExecutorAdapter).targetPort:undefined
@@ -178,14 +177,15 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    quarantineTaskResources(options.externalMcp?.adapters.flatMap(adapter=>adapter.taskResource()?[adapter.taskResource()!]:[])??[])
   }
   if(recovery){if(!options.blackboard)throw Error('task_blackboard_unavailable');try{await access(options.blackboard.path+'.conversation-'+suffix)}catch{throw Error('task_blackboard_unavailable')}}
-  const usageContext:UsageContext={feature:processing?'source_processing':execution?'scheduled':mode==='voice'?'voice':'conversation',conversationId:conversation.id,...(execution?{runId:execution.run_id,taskId:execution.fence.task_id,trigger:'scheduled' as const}:{trigger:'manual' as const})}
+  const policy=runPolicy({mode,chatMode,scheduleMode,workbenchVoice,execution:!!execution})
+  const usageContext:UsageContext={feature:policy.usageFeature,conversationId:conversation.id,...(execution?{runId:execution.run_id,taskId:execution.fence.task_id,trigger:'scheduled' as const}:{trigger:'manual' as const})}
   const onUsage=bindUsageReporter(options.onUsage,usageContext)
   const configuredMemory=options.memoryComposition?undefined:personalMemoryFactory(options.settings)
   const memoryComposition=options.memoryComposition??configuredMemory!.composition
   const createPersonalMemory=configuredMemory?.factory??factoryForMemoryComposition(memoryComposition,options.settings)
   const memoryTools=options.memoryTools??resolveMemoryToolCapabilities(options.memory(),plannedMemoryTools({...options,memoryComposition,...(createPersonalMemory?{createPersonalMemory}:{})}))
   const {settings:localSettings,executors:localExecutors,agentDescriptors:localDescriptors}=localModel?localExecutorScope(options):{settings:options.settings,executors:options.executors??[],agentDescriptors:options.agentDescriptors??[]}
-  const core=buildAssembly({...options,memoryTools,...(onUsage?{onUsage}:{}),...(options.gateway?{gateway:gatewayWithUsage(options.gateway,usageContext)}:{}),taskHost:!execution,includeSpaceMobile:options.host.spaceHostStatus().mode==='host',includeSchedules:!execution,scheduledContext:!!execution,sourceProcessingContext:!!processing,sharedResources:true,cameraModuleEnabled:false,conversationId:conversation.id+':'+conversation.generation,
+  const core=buildAssembly({...options,memoryTools,...(onUsage?{onUsage}:{}),...(options.gateway?{gateway:gatewayWithUsage(options.gateway,usageContext)}:{}),...policy.assembly,includeSpaceMobile:options.host.spaceHostStatus().mode==='host',sharedResources:true,cameraModuleEnabled:false,conversationId:conversation.id+':'+conversation.generation,
    ...(options.blackboard?{blackboard:{...options.blackboard,path:options.blackboard.path+'.conversation-'+suffix}}:{}),
    ids:{next:namespace=>namespace+'-'+randomUUID()},
    ...(localModel?{settings:localSettings,executors:localExecutors,agentDescriptors:localDescriptors}:{}),
@@ -199,7 +199,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
   const approval=broker?scopeApprovalController(broker,view=>!!view.work&&core.runtime.inFlightDelegate(view.work.work_id)!==undefined):undefined
   const unsubscribeApproval=approval?.observe(view=>{options.host.recordTaskApproval(conversation.id,conversation.generation,view);notifyWaiting();if(view.work)void options.host.rememberWorkOwner(view.work.work_id,conversation.id,view.pending_approval_id).catch(()=>{ /* durable projection retried on work event */ });const identity=view.executorIdentity??{executor:options.codexResource?.adapter.manifest.name??'agent',display_name:options.codexResource?.adapter.manifest.display_name??'Agent'};emit(JSON.parse(executorApprovalMessage(view,core.runtime.clock.now(),identity)) as Record<string,unknown>)})
   let graphRef: ReturnType<typeof buildRealtimeAssembly> | undefined = undefined
-   const provider=(mode==='voice'?(options.createVoiceProvider??buildConversationVoiceProvider):(options.createTextProvider??buildCascadedTextProvider))({settings,memoryTools:workbenchVoice?NO_MEMORY_TOOLS:localModel?localMemoryTools(core.memoryTools):core.memoryTools,schedules:!execution&&!localModel,localModel,scheduledTask:!!execution,sourceProcessingTask:!!processing,chatToolPolicy:chatMode,clock:core.runtime.clock,idFactory:()=>randomUUID(),executorApproval:approval!==undefined,...(onUsage?{onUsage}:{}),...(telemetry?{telemetry}:{}),...(!execution&&options.settings.memory_prerecall_enabled?{prerecall:retrievalPrerecall(()=>graphRef?.retrieval,()=>memoryConsumerFingerprint??''),prerecallMeta:configuredPrerecallMeta(settings)}:{})})
+   const provider=(mode==='voice'?(options.createVoiceProvider??buildConversationVoiceProvider):(options.createTextProvider??buildCascadedTextProvider))({settings,memoryTools:workbenchVoice?NO_MEMORY_TOOLS:localModel?localMemoryTools(core.memoryTools):core.memoryTools,...policy.instructions,...(localModel?{schedulesInChat:false}:{}),localModel,clock:core.runtime.clock,idFactory:()=>randomUUID(),executorApproval:approval!==undefined,...(onUsage?{onUsage}:{}),...(telemetry?{telemetry}:{}),...(!execution&&options.settings.memory_prerecall_enabled?{prerecall:retrievalPrerecall(()=>graphRef?.retrieval,()=>memoryConsumerFingerprint??''),prerecallMeta:configuredPrerecallMeta(settings)}:{})})
   if(provider.capabilities)emit({type:'conversation.capabilities',conversation_id:conversation.id,conversation_generation:conversation.generation,mode,capabilities:provider.capabilities})
   let pending:{resolve:(result:ConversationTurnResult)=>void;reject:(error:unknown)=>void}|undefined
   const textOnly=mode==='text'
@@ -278,9 +278,9 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    emit({type: 'conversation.notice', code, message})
   }
   const graph=buildRealtimeAssembly({core,provider,usageContext,...(visibleToolNames?{providerToolView:tools=>({...tools,schemas:tools.schemas.filter(schema=>{const name=(schema.function as {name?:string}|undefined)?.name;return typeof name==='string'&&visibleToolNames.has(name)})}),toolGate:name=>visibleToolNames.has(name),...(chatToolNames?{onTool:recordToolEvent}:{})}:{}),...(options.additionalAgentControllers?{additionalAgentControllers:localModel?localAgentControllers(options.additionalAgentControllers):options.additionalAgentControllers}:{}),...(!execution?{conversationContext:async()=>{const value=await options.host.scheduledConversationContext(conversation.id,conversation.generation,memoryConsumerFingerprint??null);if(value){const parsed=JSON.parse(value) as {results:{run_id:string;text?:string}[]};addDependencies({state:'tracked',items:parsed.results.filter(item=>item.text!==undefined).map(item=>({kind:'scheduled',run_id:item.run_id}))});await authorizeContext(true)}return value}}:{}),suppressMemoryAdaptation:!!execution,memoryReadMode:mode,taskSourceTodo:origin=>{if(!sourceTodo||origin!==sourceOrigin||graph.service.taskTurnOrigin()!==origin)return;const todo=options.host.life.snapshot().todos.find(todo=>todo.id===sourceTodo!.id);if(todo?.version!==sourceTodo.version)throw Error('source_todo_conflict');return {...sourceTodo}},taskConversationId:conversation.id,taskConversationGeneration:conversation.generation,taskFrontendCurrent:()=>!lifetime.aborted,
-   ...(execution?{scopedTool:event=>scheduledTools!.accept(event),validateScopedContext:()=>scheduledTools!.validateContext()}:{scheduleHost:new ScheduleAgentController(options.host,core.gateway,options.settings.support_model,conversation.id,conversation.generation)}),
-   ...(execution?{providerToolView:tools=>{if(options.host.schedules.getRun(execution!.run_id).processing)return {...tools,schemas:tools.schemas.filter(schema=>(schema.function as {name?:string}|undefined)?.name==='source__process')};const context=options.host.schedules.getRun(execution!.run_id).definition.context;return {...tools,schemas:tools.schemas.filter(schema=>{const fn=schema.function;if(!fn||typeof fn!=='object'||Array.isArray(fn)||typeof fn.name!=='string')return false;const binding=tools.bindings.get(fn.name);return fn.name==='app__context'||(context.memory||context.knowledge)&&['memory__recall','memory__evidence'].includes(fn.name)||context.search&&binding?.executor==='search'&&core.runtime.executors.get('search')?.manifest.ops.some(op=>op.name===binding.op&&op.readonly)===true})}}}:{}),
-   ...(workbenchVoice?{suppressConversationMemoryCapture:true,providerToolView:tools=>({...tools,schemas:[]}),scopedTool:event=>Promise.resolve(scheduledToolResult(event,{state:'refused',code:'workbench_voice_readonly',message:'Return to text mode to confirm execution.'},'workbench_voice_readonly',false))}:{}),
+   ...(execution?{scopedTool:event=>scheduledTools!.accept(event),validateScopedContext:()=>scheduledTools!.validateContext()}:scheduleMode?{scheduleHost:new ScheduleAgentController(options.host,core.gateway,options.settings.support_model,conversation.id,conversation.generation)}:{}),
+   ...(execution?{providerToolView:tools=>restrictedToolView('scheduled',tools,options.host.schedules.getRun(execution!.run_id).definition.context,op=>core.runtime.executors.get('search')?.manifest.ops.some(item=>item.name===op&&item.readonly)===true)}:{}),
+   ...(workbenchVoice?{suppressConversationMemoryCapture:true,providerToolView:tools=>restrictedToolView('workbench_voice',tools,undefined,()=>false),scopedTool:event=>Promise.resolve(scheduledToolResult(event,{state:'refused',code:'workbench_voice_readonly',message:'Return to text mode to confirm execution.'},'workbench_voice_readonly',false))}:{}),
    ...(memoryConsumerFingerprint?{memoryConsumerFingerprint}:{}),
    ...(options.nextPlaybackGeneration?{nextPlaybackGeneration:options.nextPlaybackGeneration}:{}),
    ...(options.onAudioFrame?{onAudioFrame:frame=>{if(!lifetime.aborted&&voiceEnabled&&(options.host.presentationMode!=='background'||options.host.remoteVoiceConversationId()===conversation.id)&&(options.host.voiceConversationId()===conversation.id||options.host.presentationMode===null||options.host.presentationMode==='orb'))options.onAudioFrame?.(frame)}}:{}),...(options.onAudioClear?{onAudioClear:options.onAudioClear}:{}),...(options.onAudioAlert?{onAudioAlert:options.onAudioAlert}:{}),...(options.onAudioTerminal?{onAudioTerminal:options.onAudioTerminal}:{}),sharedPersonal:{host:options.host,memory:options.memory()},
@@ -444,8 +444,8 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    routes:()=>['nova',...graph.service.taskRoutes()],
    ready:task=>{if(currentResponse||taskTurnContinuing)deferredTaskWakes.add(task.id);return currentResponse===undefined&&!taskTurnContinuing},
    detail:adapter?'public-events':'summary-only',
-   ...(execution?{validateEvidence:(task:TaskRecord)=>options.host.schedules.getRun(execution!.run_id).processing?options.host.sourceProcessingAgent.valid(options.host.schedules.getRun(execution!.run_id),memoryConsumerFingerprint??null):options.host.appContext.validateTask(task.id,memoryConsumerFingerprint??null,verifierConsumerFingerprint)}:{}),
-   evaluate:(task,signal)=>execution&&options.host.schedules.getRun(execution.run_id).processing?options.host.sourceProcessingAgent.decision(task):taskVerifier.evaluateTask(task,options.host.tasks.evidence(task.id),signal,options.host.tasks.inputReceipts(task.id),execution?()=>options.host.appContext.validateTask(task.id,memoryConsumerFingerprint??null,verifierConsumerFingerprint):undefined),
+   ...(execution?{validateEvidence:(task:TaskRecord)=>options.host.appContext.validateTask(task.id,memoryConsumerFingerprint??null,verifierConsumerFingerprint)}:{}),
+   evaluate:(task,signal)=>taskVerifier.evaluateTask(task,options.host.tasks.evidence(task.id),signal,options.host.tasks.inputReceipts(task.id),execution?()=>options.host.appContext.validateTask(task.id,memoryConsumerFingerprint??null,verifierConsumerFingerprint):undefined),
    input:async(grant,sessionId,text)=>{
     let resolve!:(status:'accepted'|'failed'|'unknown')=>void
     const acknowledged=new Promise<'accepted'|'failed'|'unknown'>(done=>{resolve=done})
@@ -465,7 +465,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
     if (guiRoute && sessionId) throw new TaskExecutionRejected('executor_session_unavailable')
     if(target && !guiRoute){const result=await dispatchTarget(grant,target,instruction);if(!result.accepted)throw new TaskExecutionRejected('executor_admission_refused');return result}
     const task=options.host.tasks.get(grant.fence.task_id)
-    if(execution){if(execution.fence.control_revision!==grant.fence.control_revision||execution.fence.goal_revision!==grant.fence.goal_revision){execution=options.host.scheduledRunGrant(execution.run_id,lifetime,memoryConsumerFingerprint??null);scheduledScope=new ScheduledResponseScope(options.host.scheduledAuthority,execution);bindScheduledTools()}options.host.scheduledAuthority.assert(execution,grant.fence);if(task.id!==execution.task_id)throw new TaskExecutionRejected('invalid_schedule_binding');if(options.host.schedules.getRun(execution.run_id).processing&&!await options.host.sourceProcessingAgent.validate(execution))throw new TaskExecutionRejected('processing_context_unavailable')}
+    if(execution){if(execution.fence.control_revision!==grant.fence.control_revision||execution.fence.goal_revision!==grant.fence.goal_revision){execution=options.host.scheduledRunGrant(execution.run_id,lifetime,memoryConsumerFingerprint??null);scheduledScope=new ScheduledResponseScope(options.host.scheduledAuthority,execution);bindScheduledTools()}options.host.scheduledAuthority.assert(execution,grant.fence);if(task.id!==execution.task_id)throw new TaskExecutionRejected('invalid_schedule_binding')}
     if(task.execution_route&&task.execution_route!=='nova'){
      if(!graph.service.taskRoutes().includes(task.execution_route))throw new TaskExecutionRejected('task_executor_unavailable')
      const result=await graph.service.dispatchTask(grant,instruction)

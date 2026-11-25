@@ -6,11 +6,9 @@ import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
-import 'package:nova_mobile/generic/shared_ideas.dart';
 import 'package:nova_mobile/experience/onboarding.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'space_client_test.dart' show MemorySpacePersistence;
-import 'package:nova_mobile/ui/shared_idea_suggestions.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
 
@@ -125,40 +123,4 @@ void main() {
       },
     );
   }
-
-  testWidgets('compact suggestions stack vertically and send the chosen topic', (
-    tester,
-  ) async {
-    final ideas = SharedIdeas(
-      read: (_) async =>
-          '{"version":1,"language":"en","topics":[{"id":"one","text":"First idea"},{"id":"two","text":"Second idea"}]}',
-    );
-    String? sent;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SharedIdeasScope(
-            notifier: ideas,
-            child: SharedIdeaSuggestions(
-              language: 'en',
-              compact: true,
-              onSend: (text) => sent = text,
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final first = find.byKey(const ValueKey('shared-idea-opening:one'));
-    final second = find.byKey(const ValueKey('shared-idea-opening:two'));
-    expect(tester.getTopLeft(first).dx, tester.getTopLeft(second).dx);
-    expect(
-      (tester.getTopLeft(first).dy - tester.getTopLeft(second).dy).abs(),
-      greaterThanOrEqualTo(48),
-    );
-    await tester.tap(first);
-    expect(sent, 'First idea');
-    await tester.pumpWidget(const SizedBox.shrink());
-    ideas.dispose();
-  });
 }

@@ -167,6 +167,9 @@ export function purgeEntry(db:LedgerDatabase,path:string,input:unknown):PurgeRes
  if(!current)throw Error('STORE_NOT_FOUND');if(current.revision!==q.selection.expected_revision)throw Error('STORE_STALE_REVISION')
  const selectedIds=new Set([current.entry_id]);let changed=true
  while(changed){changed=false;for(const row of snapshot.revisions)if((row.kind==='memory_summary'||row.kind==='diary')&&Array.isArray(row.content.basis)&&row.content.basis.some(item=>item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.id==='string'&&selectedIds.has(item.id))&&!selectedIds.has(row.entry_id)){selectedIds.add(row.entry_id);changed=true}}
+ // Diaries also quote conversation turns directly: every diary that cites purged evidence goes with it.
+ const purgedRefs=new Set(snapshot.revisions.filter(row=>row.entry_id===current.entry_id).flatMap(row=>row.evidence_refs))
+ for(const row of snapshot.revisions)if(row.kind==='diary'&&row.evidence_refs.some(ref=>purgedRefs.has(ref)))selectedIds.add(row.entry_id)
  const selected=snapshot.revisions.filter(row=>selectedIds.has(row.entry_id))
  // A legacy hand-written profile was migrated into a user statement under one source (resource.migrateProfileStatement); purging the
  // profile removes that statement in this same transaction, only after the target, revision and receipt checks above passed.
