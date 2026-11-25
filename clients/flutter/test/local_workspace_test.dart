@@ -63,13 +63,9 @@ void main() {
       });
       await mount(tester, repo);
       await openLibrary(tester, 'Todos');
-      // The Me overview previews the newest to-do as well.
-      expect(find.text('Read locally'), findsWidgets);
+      expect(find.text('Read locally').hitTestable(), findsOneWidget);
       expect(find.byTooltip('本机空间'), findsNothing);
       expect(find.textContaining('1 项待同步'), findsNothing);
-      await tester.pageBack();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
       await openLibrary(tester, 'Goals');
       expect(find.byTooltip('New goal'), findsOneWidget);
     },
@@ -97,9 +93,6 @@ void main() {
         await openLibrary(tester, entry.key);
         expect(find.text('Local ${entry.value}').hitTestable(), findsOneWidget);
         expect(identical(host.store, store), isTrue);
-        await tester.pageBack();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
       }
       await openSettingsItem(tester, 'Local data');
       await tester.pageBack();

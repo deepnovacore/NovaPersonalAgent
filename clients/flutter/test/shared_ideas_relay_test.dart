@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nova_mobile/generic/shared_ideas.dart';
 import 'package:nova_mobile/space/client_controller.dart';
 import 'package:nova_mobile/space/space_root.dart';
+import 'package:nova_mobile/ui/goals_page.dart';
+import 'package:nova_mobile/ui/home_tab_bar.dart';
 import 'package:nova_mobile/ui/shared_idea_suggestions.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/theme.dart';
@@ -57,7 +59,7 @@ void main() {
       final ideas = SharedIdeas(
         read: (language) async {
           expect(language, 'zh');
-          return '{"version":1,"language":"zh","topics":[{"id":"tea","text":"$text"}]}';
+          return '{"version":1,"language":"zh","topics":[{"id":"tea","text":"$text"},{"id":"walk","text":"去散步"}]}';
         },
       );
       await tester.pumpWidget(
@@ -74,19 +76,32 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final line = find.byKey(const ValueKey('nova-opening:tea'));
+      final other = find.byKey(const ValueKey('nova-opening:walk'));
+      final next = find.byKey(const ValueKey('nova-opening-next'));
+      // One topic at a time, whichever the catalogue put first.
+      expect(line.evaluate().length + other.evaluate().length, 1);
+      final shown = line.evaluate().isNotEmpty;
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(line.evaluate().isNotEmpty, !shown);
+      // The choice is this phone's own state.
+      expect((state.opening?['opening'] as Map)['index'], 1);
+      if (shown) {
+        await tester.tap(next);
+        await tester.pumpAndSettle();
+      }
+      expect(line, findsOneWidget);
+      // After the Host's own proactive greeting.
       expect(
-        find.byKey(const ValueKey('shared-idea-opening:tea')),
-        findsOneWidget,
+        tester.getTopLeft(line).dy,
+        greaterThan(tester.getTopLeft(find.text('你好，我是 Nova。')).dy),
       );
 
       await tester.enterText(find.byType(TextField), '没发出去的草稿');
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('shared-idea-opening:tea')),
-        findsNothing,
-      );
-      await tester.tap(find.text('我的'));
+      await tester.tap(find.text('目标').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('想法'));
       await tester.pumpAndSettle();
@@ -100,12 +115,17 @@ void main() {
       relay.release.complete();
       await tester.pumpAndSettle();
 
-      expect(find.text('想法'), findsNothing);
+      // Sending from the tab lands on the chat; the root page is still there.
+      expect(find.byType(GoalsPage), findsNothing);
+      expect(find.byType(BottomAppBarTabs), findsOneWidget);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         '没发出去的草稿',
       );
-      expect(find.text(text), findsOneWidget);
+      // Once in the opening, now plain text, and once as the user's message.
+      expect(find.text(text), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('nova-opening-send')), findsNothing);
+      expect(next, findsNothing);
       await tester.pumpWidget(const SizedBox());
       ideas.dispose();
     },

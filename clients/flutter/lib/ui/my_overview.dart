@@ -2,15 +2,19 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
+import 'diary_page.dart';
 import 'theme.dart';
 
-/// The 「我的」 tab: what Nova knows about you first, then the four
-/// collections with a count and their latest entry, then personal settings.
+/// The 「我的」 tab: what Nova knows about you, what it wrote in its diary about
+/// your days together, then feeds and personal settings.
 class MyOverview extends StatelessWidget {
   const MyOverview({
     super.key,
     required this.life,
     required this.draft,
+    this.diary,
+    this.diaryHint,
+    this.onDiary,
     required this.onOpen,
     this.generatedProfile,
     this.avatar,
@@ -23,17 +27,16 @@ class MyOverview extends StatelessWidget {
   final void Function(int) onOpen;
   final Widget? generatedProfile;
 
+  /// The newest diary entry, and what to say while there is none.
+  final DiaryEntry? diary;
+  final String? diaryHint;
+  final VoidCallback? onDiary;
+
   /// The pet portrait beside 「Nova 对你的了解」.
   final Widget? avatar;
   final VoidCallback? onExperienceCode, onPetAvatar, onSettings;
   final String language;
   String t(String zh, String en) => language == 'zh' ? zh : en;
-
-  List<Map> _rows(String key, bool Function(Map) keep) =>
-      (life[key] as List? ?? []).whereType<Map>().where(keep).toList()..sort(
-        (a, b) =>
-            '${b['updated_at'] ?? ''}'.compareTo('${a['updated_at'] ?? ''}'),
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -72,13 +75,8 @@ class MyOverview extends StatelessWidget {
           ].where((text) => text.isNotEmpty).take(6).toList();
     final about = generated ? draft['about'] as String? ?? '' : written;
     final confirmed = !generated && written.isNotEmpty;
-    bool active(Map row) => row['status'] == 'active';
-    final goals = _rows('goals', active), ideas = _rows('ideas', active);
-    final todos = _rows(
-      'todos',
-      (row) => !const {'done', 'cancelled'}.contains(row['status']),
-    );
     final links = [
+      (LucideIcons.newspaper, t('资讯', 'Feeds'), () => onOpen(1)),
       if (onExperienceCode != null)
         (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
       if (onPetAvatar != null)
@@ -89,7 +87,12 @@ class MyOverview extends StatelessWidget {
     return ColoredBox(
       color: Nova.page,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          14,
+          16,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           _knowledge(
             context,
@@ -99,71 +102,19 @@ class MyOverview extends StatelessWidget {
             confirmed,
           ),
           const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final scale = MediaQuery.textScalerOf(context).scale(1);
-              final columns = constraints.maxWidth >= 320 && scale <= 1.35
-                  ? 2
-                  : 1;
-              const gap = 10.0;
-              final width =
-                  (constraints.maxWidth - gap * (columns - 1)) / columns;
-              final cells = [
-                _cell(
-                  label: t('目标', 'Goals'),
-                  icon: LucideIcons.flag,
-                  count: goals.length,
-                  preview: goals.firstOrNull,
-                  empty: t('暂无进行中的目标', 'No active goals'),
-                  destination: 4,
+          if (onDiary != null) ...[_diary(), const SizedBox(height: 18)],
+          NovaSection(
+            margin: EdgeInsets.zero,
+            children: [
+              for (final (icon, label, onTap) in links)
+                NovaTile(
+                  leading: NovaIconTile(icon),
+                  title: label,
+                  trailing: const CupertinoListTileChevron(),
+                  onTap: onTap,
                 ),
-                _cell(
-                  label: t('想法', 'Ideas'),
-                  icon: LucideIcons.lightbulb,
-                  count: ideas.length,
-                  preview: ideas.firstOrNull,
-                  empty: t('暂无记录', 'Nothing saved yet'),
-                  destination: 3,
-                ),
-                _cell(
-                  label: t('资讯', 'Feeds'),
-                  icon: LucideIcons.newspaper,
-                  empty: t('简报与推荐', 'Briefs and recommendations'),
-                  destination: 1,
-                ),
-                _cell(
-                  label: t('待办', 'To-dos'),
-                  icon: LucideIcons.listChecks,
-                  count: todos.length,
-                  preview: todos.firstOrNull,
-                  empty: t('查看全部', 'View all'),
-                  destination: 2,
-                ),
-              ];
-              return Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (final cell in cells) SizedBox(width: width, child: cell),
-                ],
-              );
-            },
+            ],
           ),
-          if (links.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            NovaSection(
-              margin: EdgeInsets.zero,
-              children: [
-                for (final (icon, label, onTap) in links)
-                  NovaTile(
-                    leading: NovaIconTile(icon),
-                    title: label,
-                    trailing: const CupertinoListTileChevron(),
-                    onTap: onTap,
-                  ),
-              ],
-            ),
-          ],
         ],
       ),
     );
@@ -248,62 +199,51 @@ class MyOverview extends StatelessWidget {
     );
   }
 
-  Widget _cell({
-    required String label,
-    required IconData icon,
-    required String empty,
-    required int destination,
-    int? count,
-    Map? preview,
-  }) => Material(
+  Widget _diary() => Material(
     color: Nova.cell,
     borderRadius: BorderRadius.circular(NovaRadius.panel),
     clipBehavior: Clip.antiAlias,
     child: InkWell(
-      onTap: () => onOpen(destination),
+      onTap: onDiary,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 14),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
+                Icon(LucideIcons.notebookPen, size: 17, color: Nova.accent),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    label,
-                    style: TextStyle(
-                      color: Nova.secondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
+                    t('Nova 的日记', 'Nova’s diary'),
+                    style: NovaText.heading,
                   ),
                 ),
-                Icon(icon, size: 16, color: Nova.secondary),
+                if (diary case final entry?)
+                  Text(
+                    diaryDate(entry.day, language),
+                    style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                  ),
+                const SizedBox(width: 2),
+                Icon(LucideIcons.chevronRight, size: 15, color: Nova.tertiary),
               ],
             ),
-            const SizedBox(height: 6),
-            // The blank keeps the row height while loading; nothing to read.
-            ExcludeSemantics(
-              excluding: count == null,
-              child: Text(
-                count == null ? ' ' : '$count',
-                style: TextStyle(
-                  color: Nova.text,
-                  fontSize: 24,
-                  height: 1.2,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 8),
             Text(
-              preview == null ? empty : '${preview['title'] ?? ''}',
-              maxLines: 1,
+              // The preview runs on; paragraphs belong to the full entry.
+              diary?.text.replaceAll(RegExp(r'\s*\n\s*'), ' ') ??
+                  diaryHint ??
+                  t(
+                    '还没有日记。聊过天之后，Nova 会写下那一天。',
+                    'No diary yet. After you chat, Nova writes about that day.',
+                  ),
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: preview == null ? Nova.tertiary : Nova.secondary,
-                fontSize: 13,
+                color: diary == null ? Nova.secondary : Nova.text,
+                fontSize: diary == null ? 14 : 15,
+                height: 1.6,
               ),
             ),
           ],

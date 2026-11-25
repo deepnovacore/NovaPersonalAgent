@@ -35,6 +35,23 @@ class SpaceClientState extends ChangeNotifier {
   final List<Map<String, dynamic>> pending = [];
   final Map<String, Map<String, dynamic>> previews = {};
   final List<Map<String, dynamic>> messages = [];
+
+  /// Nova's opening of an empty main chat, kept on this phone only: the chat
+  /// itself belongs to the Host. `before` names the message it precedes once
+  /// the user has written one.
+  Map<String, dynamic>? opening;
+  Future<void> setOpening(Map<String, dynamic>? value) => transaction(() async {
+    final previous = opening;
+    opening = value;
+    try {
+      await save();
+    } catch (_) {
+      opening = previous;
+      rethrow;
+    } finally {
+      changed();
+    }
+  });
   final Map<String, Map<String, dynamic>> chatRequests = {};
   final Map<String, Map<String, dynamic>> clientSources = {};
   final Map<String, Map<String, dynamic>> effects = {};
@@ -129,6 +146,7 @@ class SpaceClientState extends ChangeNotifier {
       messages.addAll(
         (value['messages'] as List? ?? []).map((v) => _copy(v as Map)),
       );
+      if (value['opening'] case final Map saved) opening = _copy(saved);
       clientSources.addAll(
         (value['client_sources'] as Map? ?? {}).map(
           (k, v) => MapEntry(k as String, _copy(v as Map)),
@@ -192,6 +210,7 @@ class SpaceClientState extends ChangeNotifier {
       'snapshot': snapshot,
       'pending': pending,
       'messages': messages,
+      'opening': ?opening,
       'chat_requests': chatRequests,
       'client_sources': clientSources,
       'effects': effects,
@@ -584,6 +603,7 @@ class SpaceClientState extends ChangeNotifier {
         'schedules',
         'capabilities',
         'timeline',
+        'diaries',
         'feed',
         'notifications',
         'chat',

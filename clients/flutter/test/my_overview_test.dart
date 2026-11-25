@@ -1,68 +1,57 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/diary_page.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
 
 void main() {
-  testWidgets(
-    'overview shows saved content, filters completed goals and routes previews',
-    (tester) async {
-      var opened = -1;
-      final life = <String, dynamic>{
-        'profile': {'about': 'I build useful tools.', 'version': 1},
-        'goals': [
-          {'title': 'Done goal', 'status': 'done'},
-          {
-            'title': 'Ship a useful prototype',
-            'status': 'active',
-            'note': 'Start with the core experience',
-          },
-        ],
-        'ideas': [
-          {
-            'title': 'Older thought',
-            'status': 'active',
-            'updated_at': '2026-01-01',
-          },
-          {
-            'title': 'Latest thought',
-            'status': 'active',
-            'updated_at': '2026-02-01',
-          },
-          {'title': 'Archived thought', 'status': 'archived'},
-        ],
-      };
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: MyOverview(
-              life: life,
-              // No generated profile yet: the introduction typed before
-              // manual editing was removed is still shown.
-              draft: const {},
-              language: 'en',
-              onOpen: (id) => opened = id,
+  testWidgets('overview puts the impression and the diary first', (
+    tester,
+  ) async {
+    var opened = -1, diary = 0;
+    Future<void> pump({DiaryEntry? entry, VoidCallback? onDiary}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MyOverview(
+                life: const {
+                  'profile': {'about': 'I build useful tools.', 'version': 1},
+                },
+                // No generated profile yet: the introduction typed before
+                // manual editing was removed is still shown.
+                draft: const {},
+                language: 'en',
+                diary: entry,
+                diaryHint: 'Nothing yet',
+                onDiary: onDiary,
+                onOpen: (id) => opened = id,
+              ),
             ),
           ),
-        ),
-      );
-      expect(find.text('I build useful tools.'), findsOneWidget);
-      expect(find.text('Written by you'), findsOneWidget);
-      expect(find.text('Done goal'), findsNothing);
-      await tester.tap(find.text('Ship a useful prototype'));
-      expect(opened, 4);
-      await tester.scrollUntilVisible(find.text('Latest thought'), 150);
-      expect(find.text('Archived thought'), findsNothing);
-      await tester.tap(find.text('Latest thought'));
-      expect(opened, 3);
-      await tester.scrollUntilVisible(find.text('Feeds'), 150);
-      await tester.tap(find.text('Feeds'));
-      expect(opened, 1);
-      expect(find.text('Briefs and recommendations'), findsOneWidget);
-      // Each collection previews only its newest entry beside the count.
-      expect(find.text('Older thought'), findsNothing);
-      expect(find.text('2'), findsOneWidget);
-    },
-  );
+        );
+    await pump(
+      entry: const DiaryEntry(
+        id: 'd',
+        day: '2026-10-27',
+        text: 'You sounded relieved today.',
+      ),
+      onDiary: () => diary++,
+    );
+    expect(find.text('I build useful tools.'), findsOneWidget);
+    expect(find.text('Written by you'), findsOneWidget);
+    expect(find.text('Tue, Oct 27'), findsOneWidget);
+    await tester.tap(find.text('You sounded relieved today.'));
+    expect(diary, 1);
+    await tester.tap(find.text('Feeds'));
+    expect(opened, 1);
+    // Goals, to-dos and ideas have their own tab.
+    for (final label in ['Goals', 'To-dos', 'Ideas']) {
+      expect(find.text(label), findsNothing);
+    }
+    await pump(onDiary: () => diary++);
+    expect(find.text('Nothing yet'), findsOneWidget);
+    await pump();
+    expect(find.text('Nova’s diary'), findsNothing);
+  });
   testWidgets('cleared profile stays cleared and compact large text fits', (
     tester,
   ) async {

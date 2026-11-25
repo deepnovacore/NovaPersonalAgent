@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/personal_store.dart';
 import 'components.dart';
+import 'home_tab_icons.dart';
 import 'theme.dart';
 
 /// Optional summary surface for the Today header.
@@ -137,7 +138,12 @@ class TimelinePage extends StatelessWidget {
                 color: Theme.of(context).colorScheme.surfaceContainerLowest,
               ),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             _todayHeader(context, current, life, briefs),
             if (sourceTimeline != null) ...[
@@ -326,7 +332,10 @@ class TimelinePage extends StatelessWidget {
     List<Map<String, dynamic>> groups,
   ) => [
     if (groups.isEmpty)
-      EmptyNote(t('还没有安排', 'No plans yet'), icon: LucideIcons.clock)
+      EmptyNote(
+        t('还没有安排', 'No plans yet'),
+        glyph: DayArcIcon(color: Nova.tertiary, size: 34),
+      )
     else
       for (final group in groups) ...[
         _groupHeading(context, group),

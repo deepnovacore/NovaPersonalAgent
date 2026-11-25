@@ -12,6 +12,16 @@ export function readProcessingGrant(db:LedgerDatabase,sourceId:string):Processin
  const row=db.prepare('SELECT payload_json FROM source_grants WHERE source_id=?').get(sourceId)
  return row?processingGrantSchema.parse(JSON.parse(String(row.payload_json))):null
 }
+/** The user withdrew extraction for this source, or disconnected where it came from. Switching models is not a withdrawal. */
+export function processingWithdrawn(db:LedgerDatabase,sourceId:string):boolean{
+ const revoked=(grant:ProcessingGrant|null)=>grant!==null&&grant.extraction_provider===null
+ if(revoked(readProcessingGrant(db,sourceId)))return true
+ const scope=/^(personal:[^:]+:feishu:)/u.exec(sourceId)?.[1]
+ const row=scope?db.prepare('SELECT payload_json FROM source_session_consents WHERE scope=?').get(scope):undefined
+ if(row!==undefined&&revoked(processingGrantSchema.parse(JSON.parse(String(row.payload_json)))))return true
+ const object=sourceObjectFor(db,sourceId);if(!object)return false
+ return revoked(readProcessingGrant(db,object.connection_id))||readConnection(db,object.connection_id)?.state==='disconnected'
+}
 export function allowsProcessing(db:LedgerDatabase,sourceId:string,purpose:'extraction'|'embedding'|'conversation',provider:string):boolean{
  const permitted=(grant:ProcessingGrant|null)=>purpose==='conversation'?(grant?.conversation_providers??[]).includes(provider):grant?.[purpose==='extraction'?'extraction_provider':'embedding_provider']===provider
  const grant=readProcessingGrant(db,sourceId);if(!grant||!permitted(grant))return false

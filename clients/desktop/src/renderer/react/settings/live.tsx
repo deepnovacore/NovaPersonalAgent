@@ -54,7 +54,7 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
     return <div aria-busy={busy}>
         <p role="alert">{error}</p>
         {diary ? <>
-            <Card title="每日日记" description="根据昨天经授权的记忆写日记，只供你浏览，不作为模型记忆。">
+            <Card title="每日日记" description="Nova 根据最近几天经授权的聊天和记忆写日记，只供你浏览，不作为模型记忆。">
                 <div className="brief-slot">
                     <label className="brief-toggle">
                         <input type="checkbox" role="switch" aria-label={t('写每日日记')} checked={s.diary_enabled !== false} disabled={!connected} onChange={(event: any) => void configure({ diary_enabled: event.target.checked }).catch(() => { })}/>

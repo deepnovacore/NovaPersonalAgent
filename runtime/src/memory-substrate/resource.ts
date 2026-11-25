@@ -1,6 +1,7 @@
 import {ProductionMemoryEngine, type EngineConfig} from '../memory/production-engine.js'
 import {LedgerRecallEngine,validateResponseStyleHits} from '../memory/ledger-recall-engine.js'
-import {prepareDiary,generateDiary,diaryContentSchema,type DiaryEntry} from './diary.js'
+import {prepareDiary,generateDiary,diaryContentSchema,diaryDays,diaryText,DiaryFailure,type DiaryEntry,type DiaryPlan,type DiaryStatus} from './diary.js'
+import {soulRoleContext} from '../composition/soul-context.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
 import {generateUnderstandingProducts} from '../model/understanding-writer.js'
 import type {ProductGenerationContext} from '../personal-agent/understanding-products.js'
@@ -23,7 +24,7 @@ import {z} from 'zod'
 import type {ModelGateway} from '../model/model-gateway.js'
 import {MemoryLedgerClientError,runInMemoryBackground,type MemoryLedgerClient,type MemoryRequestPriority} from '../memory-ledger/store-client.js'
 import {ledgerMemoryScope, MemoryObservationSchema, MemoryListOptionsSchema, MemorySourceRefSchema, LifeMemorySchema, type MemoryEntry, type MemoryObservation, type MemorySourceRef, type MemoryVersion} from '../memory/entry.js'
-import type {PersonalMemoryResource, PersonalMemoryRememberTurn, PersonalMemoryResponseAdaptation, PersonalMemoryPurgeResult, PersonalMemoryRecallHit} from '../memory/personal-memory.js'
+import type {DiarySettings, PersonalMemoryResource, PersonalMemoryRememberTurn, PersonalMemoryResponseAdaptation, PersonalMemoryPurgeResult, PersonalMemoryRecallHit} from '../memory/personal-memory.js'
 import {CandidateSchema, EntryRevisionSchema, EvidenceRecordSchema, contentHash, type Candidate,type EntryRevision, type EvidenceRecord} from './store.js'
 import {prepareAutomaticCandidate} from './candidates.js'
 import {SOUL_BODY_MAX} from './memory-documents.js'
@@ -128,43 +129,98 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   #refreshEpoch=0
   #preparedRevision=0
   #preparedSignatures=new Map<string,{signature:string;revision:number}>()
-  #diarySettings={enabled:false,timezone:'UTC'}
+  #diarySettings:DiarySettings={enabled:false,timezone:'UTC'}
   #diaryEpoch=0
   #diaryRun:Promise<void>|null=null
-  #diaryAttempts:{day:string;count:number;at:number}|null=null
-  configureDiary(settings:{enabled:boolean;timezone:string}):void{
+  #diaryAttempts=new Map<string,{count:number;at:number}>()
+  #diaryStatus:DiaryStatus|null=null
+  configureDiary(settings:DiarySettings):void{
     if(JSON.stringify(settings)!==JSON.stringify(this.#diarySettings)){this.#diaryEpoch++;this.#diarySettings={...settings}}
     this.#queueDiary()
   }
+  diaryStatus():DiaryStatus|null{return this.#diaryStatus===null?null:{...this.#diaryStatus}}
   async diaries(before?:string):Promise<DiaryEntry[]>{
-    return (await this.#rows()).filter(row=>row.kind==='diary'&&(!before||typeof row.content.day==='string'&&row.content.day<before)).flatMap(row=>{const parsed=diaryContentSchema.safeParse(row.content);return parsed.success?[{id:row.entry_id,version:row.revision,day:parsed.data.day,text:parsed.data.text}]:[]}).sort((a,b)=>b.day.localeCompare(a.day)).slice(0,30)
+    const rows=(await this.#rows()).filter(row=>row.kind==='diary'&&(!before||typeof row.content.day==='string'&&row.content.day<before))
+    if(!rows.length)return []
+    const withheld=new Set(z.array(z.string()).parse(await this.options.client.memory('diary_withheld',{entry_prefix:this.prefix})))
+    return rows.flatMap(row=>{const parsed=diaryContentSchema.safeParse(row.content);return parsed.success&&!withheld.has(row.entry_id)?[{id:row.entry_id,version:row.revision,day:parsed.data.day,text:diaryText(parsed.data.text)}]:[]}).sort((a,b)=>b.day.localeCompare(a.day)).slice(0,30)
+  }
+  #setDiaryStatus(day:string,state:DiaryStatus['state']):void{
+    if(this.#diaryStatus?.day===day&&this.#diaryStatus.state===state)return
+    this.#diaryStatus={day,state}
+    if(this.#opened&&state!=='written'){this.options.onChange?.();this.#onChange?.()}
   }
   #queueDiary():void{
     if(!this.#opened||!this.#diarySettings.enabled||this.options.personalMemoryEnabled===false||this.#diaryRun)return
     this.#diaryRun=this.#writeDiary().catch(()=>{/* No partial entry; retry at the next eligible maintenance tick. */}).finally(()=>{this.#diaryRun=null})
   }
+  /** At most one entry per tick, newest open day first. */
   async #writeDiary():Promise<void>{
-    const epoch=this.#diaryEpoch,workEpoch=this.#memoryWorkEpoch
+    const epoch=this.#diaryEpoch,workEpoch=this.#memoryWorkEpoch,timezone=this.#diarySettings.timezone
     await this.#pending
-    const authorized=await this.#authorizedRows(await this.#rows(false,false,true))
-    const plan=prepareDiary(authorized.entries,new Date(),this.#diarySettings.timezone)
-    if(!plan)return
-    const id=this.prefix+'diary:'+plan.day
-    if((await this.#rows(true)).some(row=>row.entry_id===id))return
-    const attempts=this.#diaryAttempts
-    if(attempts?.day===plan.day&&(attempts.count>=3||Date.now()-attempts.at<300000))return
-    for(const entry of plan.entries)if(await this.options.client.memory('processing_stamp',{ids:entry.evidence_refs,purpose:'extraction',provider:this.#extractionFingerprint()})!==authorized.contexts.get(entry.entry_id)!.stamp)return
-    if(!this.#opened||epoch!==this.#diaryEpoch||workEpoch!==this.#memoryWorkEpoch||!this.#diarySettings.enabled)return
-    this.#diaryAttempts={day:plan.day,count:attempts?.day===plan.day?attempts.count+1:1,at:Date.now()}
-    const content=await generateDiary(plan,{gateway:this.options.gateway,model:this.options.model,signal:this.#abort.signal})
-    if(!this.#opened||epoch!==this.#diaryEpoch||workEpoch!==this.#memoryWorkEpoch)return
-    const fresh=await this.#authorizedRows(await this.#rows(false,false,true)),current=prepareDiary(fresh.entries,new Date(),this.#diarySettings.timezone)
-    const contexts=plan.basis.map(ref=>authorized.contexts.get(ref.id)!)
-    if(current?.day!==plan.day||JSON.stringify(current.basis)!==JSON.stringify(plan.basis)||contexts.some(c=>fresh.contexts.get(c.entry_id)?.stamp!==c.stamp))return
-    const candidate=prepareAutomaticCandidate({entry_id:id,kind:'diary',origin:'inferred',evidence_refs:plan.evidence_refs,content:{...content},recorded_at:new Date().toISOString()},null)
-    if(!this.#opened||epoch!==this.#diaryEpoch||workEpoch!==this.#memoryWorkEpoch)return
-    await this.options.client.memory('commit_diary',{entry_prefix:this.prefix,provider:this.#extractionFingerprint(),candidate,contexts})
+    const days=diaryDays(new Date(),timezone),id=(day:string)=>this.prefix+'diary:'+day
+    const closed=new Set(z.array(z.string()).parse(await this.options.client.memory('diary_closed',{ids:days.map(id)})))
+    const open=days.filter(day=>{const attempts=this.#diaryAttempts.get(day);return !closed.has(id(day))&&!(attempts&&(attempts.count>=3||Date.now()-attempts.at<300000))})
+    for(const day of this.#diaryAttempts.keys())if(!days.includes(day))this.#diaryAttempts.delete(day)
+    if(!open.length)return
+    const current=()=>this.#opened&&epoch===this.#diaryEpoch&&workEpoch===this.#memoryWorkEpoch&&this.#diarySettings.enabled
+    const prepared=await this.#prepareDiary(open,timezone)
+    if(!current())return
+    if(!prepared){
+      // A day that failed keeps its reason; a day that is settled means there was something to write.
+      if(days.some(day=>!open.includes(day)&&!closed.has(id(day))))return
+      const unauthorized=await this.#diaryMaterialExists(open,timezone)
+      if(current()&&(unauthorized||closed.size===0))this.#setDiaryStatus(open[0]!,unauthorized?'unauthorized':'no_material')
+      return
+    }
+    const {plan,contexts,sources,soul,role}=prepared,day=plan.day
+    this.#diaryAttempts.set(day,{count:(this.#diaryAttempts.get(day)?.count??0)+1,at:Date.now()})
+    try{
+      const content=await generateDiary(plan,{gateway:this.options.gateway,model:this.options.model,signal:this.#abort.signal,voice:{assistantName:this.#diarySettings.assistantName??'Nova',userName:this.#diarySettings.userName??'',...(role?{role}:{})}})
+      if(!current())return
+      const fresh=await this.#prepareDiary([day],timezone)
+      if(!fresh||JSON.stringify([fresh.plan.basis,fresh.contexts,fresh.sources,fresh.soul,fresh.role])!==JSON.stringify([plan.basis,contexts,sources,soul,role])){this.#setDiaryStatus(day,'stale');return}
+      const candidate=prepareAutomaticCandidate({entry_id:id(day),kind:'diary',origin:'inferred',evidence_refs:plan.evidence_refs,content:z.record(z.string(),z.json()).parse(content),recorded_at:new Date().toISOString()},null)
+      if(!current())return
+      const result=z.object({applied:z.boolean()}).parse(await this.options.client.memory('commit_diary',{entry_prefix:this.prefix,provider:this.#extractionFingerprint(),candidate,contexts,...(sources.length?{sources}:{}),...(soul?{soul}:{})}))
+      this.#setDiaryStatus(day,result.applied?'written':'stale')
+    }catch(error){
+      if(!current())return
+      this.#setDiaryStatus(day,error instanceof DiaryFailure?error.code:'store_failed')
+      return
+    }
     if(this.#opened)await this.#refresh()
+  }
+  /** The first of `days` with authorized material, each input pinned to the authorization it was read under. */
+  async #prepareDiary(days:readonly string[],timezone:string):Promise<{plan:DiaryPlan;contexts:ResolutionContext[];sources:{id:string;stamp:string}[];soul?:ResolutionContext;role?:string}|null>{
+    const authorized=await this.#authorizedRows(await this.#rows(false,false,true)),provider=this.#extractionFingerprint()
+    const conversations=await this.#diaryConversations(days,timezone,provider)
+    const soulRow=this.#soulRow(authorized.entries),soulText=this.#soulRole(authorized.entries),role=soulText?soulRoleContext(soulText):null
+    const soul=soulRow?authorized.contexts.get(soulRow.entry_id)!:undefined
+    for(const day of days){
+      const plan=prepareDiary(authorized.entries,conversations,day,new Date(),timezone)
+      if(!plan)continue
+      const contexts=plan.basis.map(ref=>authorized.contexts.get(ref.id)!)
+      const groups=[...plan.entries.map(entry=>entry.evidence_refs),...plan.sources.map(source=>[source.id]),...(soulRow?[soulRow.evidence_refs]:[])]
+      // Re-read every stamp together: consent may have changed while the inputs were being listed.
+      const stamps=z.array(z.string().nullable()).length(groups.length).parse(await this.options.client.memory('processing_stamp',{groups,purpose:'extraction',provider}))
+      if(contexts.some((context,index)=>context.stamp!==stamps[index]))return null
+      const sources=plan.sources.map((source,index)=>({id:source.id,stamp:stamps[contexts.length+index]!}))
+      if(sources.some(source=>source.stamp===null))return null
+      if(soul&&stamps.at(-1)!==soul.stamp)return null
+      return {plan,contexts,sources,...(soul?{soul}:{}),...(role?{role}:{})}
+    }
+    return null
+  }
+  async #diaryConversations(days:readonly string[],timezone:string,provider?:string):Promise<EvidenceRecord[]>{
+    // Local days can begin before and end after the UTC day of the same name.
+    const from=new Date(Date.parse(days.at(-1)!+'T00:00:00Z')-86400000).toISOString(),to=new Date(Date.parse(days[0]!+'T00:00:00Z')+2*86400000).toISOString()
+    return z.array(EvidenceRecordSchema).parse(await this.options.client.memory('diary_evidence',{source_prefix:this.prefix,from,to,days,timezone,...(provider?{provider}:{})}))
+      .filter(row=>!row.locator.startsWith(PROFILE_STATEMENT_LOCATOR))
+  }
+  async #diaryMaterialExists(days:readonly string[],timezone:string):Promise<boolean>{
+    const rows=(await this.#rows(false,false,true)).filter(row=>row.kind!=='diary'&&row.kind!=='memory_summary'),conversations=await this.#diaryConversations(days,timezone)
+    return days.some(day=>prepareDiary(rows,conversations,day,new Date(),timezone)!==null)
   }
   #consolidating:Promise<void>|null=null
   /** In-memory retry budget: a failing derivation must not become one model call per maintenance tick. */
@@ -357,7 +413,10 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     for(const engine of [...this.#engines,...this.#cleanupEngines])void engine.flush().catch(()=>{/* Content-free status is exposed by engineIndexStatus; the transactional job remains pending. */})
     const epoch=++this.#refreshEpoch,rows=await this.#rows(false,false,true,priority,skipFileReconcile),authorized=await this.#authorizedRows(rows,priority)
     if(epoch!==this.#refreshEpoch||!this.#opened)return
-    const signature=JSON.stringify({rows,contexts:[...authorized.contexts.values()]})
+    // A diary may cite turns no other entry does: withdrawing one changes neither the rows nor their contexts.
+    const withheld=rows.some(row=>row.kind==='diary')?z.array(z.string()).parse(await this.options.client.memory('diary_withheld',{entry_prefix:this.prefix},priority?{priority}:{})).sort():[]
+    if(epoch!==this.#refreshEpoch||!this.#opened)return
+    const signature=JSON.stringify({rows,contexts:[...authorized.contexts.values()],withheld})
     if(signature===this.#snapshotSignature)return
     this.#snapshotSignature=signature
     const summary=rows.find(row=>row.entry_id===this.prefix+'summary:daily')??null,now=new Date()
@@ -474,7 +533,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   processingGrant(consent:boolean,revision=1,scopeRevision=0):ProcessingGrant{return processingGrantSchema.parse({revision,scope_revision:scopeRevision,extraction_provider:consent?this.#extractionFingerprint():null,embedding_provider:consent&&this.options.embedding?this.#fingerprint():null,conversation_providers:consent?[...new Set(this.options.conversationProviders??[])]:[]})}
   async feishuProcessingConsent(mode:'suspend'|'reconcile'|'apply'|'activate',sources:string[],grant:ProcessingGrant,pending=false):Promise<ProcessingGrant>{
     const result=processingGrantSchema.parse(await this.options.client.memory('source_grant',{action:'feishu_consent',scope:this.prefix+'feishu:',mode,sources:sources.map(id=>id.startsWith(this.prefix)?id:this.prefix+id),grant,pending}));
-    if(mode==='activate')await this.#refresh();
+    await this.#refresh();
     return result
   }
   async setProcessingConsent(sourceId:string,grant:ProcessingGrant):Promise<void>{await this.#applyProcessingConsent(sourceId,grant)}

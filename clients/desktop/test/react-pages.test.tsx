@@ -85,6 +85,13 @@ test('reading articles records read state only after successful opening',async()
 test('goal reminder cadence and deletion use the current record version',async()=>{
  const p=await mount('goals',{life:{...life,goals:[{id:'g1',title:'Learn',status:'active',version:3,progress:{total:0,done:0}}]}});const select=p.host.querySelector('[aria-label="Learn的提醒节奏"]') as HTMLSelectElement;await act(async()=>{select.value='daily';select.dispatchEvent(new dom.window.Event('change',{bubbles:true}))});assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'goal',id:'g1',expected_version:3,cadence:'daily'}]);const previous=globalThis.confirm;globalThis.confirm=()=>true;try{await p.click('删除');assert.deepEqual(p.calls[1],['life.mutate',{op:'delete',kind:'goal',id:'g1',expected_version:3}])}finally{globalThis.confirm=previous;await p.close()}
 })
+test('the diary is visible outside the collapsed memory section and explains why it is empty',async()=>{
+ const p=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[],diary_status:{day:'2026-10-27',state:'fact_mismatch'}}})
+ const section=p.host.querySelector('.diary-section')!;assert.equal(section.closest('.memory-section'),null);assert.match(section.textContent!,/对不上/);await p.close()
+ const q=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4},{id:'d0',day:'2026-10-26',text:'Older',version:1}]}})
+ assert.deepEqual([...q.host.querySelectorAll('.diary-section details')].map(node=>(node as HTMLDetailsElement).open),[true,false]);await q.close()
+ const r=await mount('profile',{life,capabilities:{},memory:{}});assert.equal(r.host.querySelector('.diary-section'),null);await r.close()
+})
 test('diary actions use versioned forgetting and retain pagination commands',async()=>{
  const p=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4}],diary_before:'2026-10-27'}});await p.click('删除日记');assert.deepEqual(p.calls[0],['memory.forget',{id:'d1',expected_version:4}]);await p.click('最新日记');assert.deepEqual(p.calls[1],['memory.diaries',{}]);await p.close()
 })

@@ -52,7 +52,7 @@ void main() {
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
     expect(find.text('What Nova knows about you'), findsOneWidget);
-    await tester.tap(find.text('Nova').last);
+    await tester.tap(find.byKey(const ValueKey('home-pet')));
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -101,7 +101,7 @@ void main() {
       expect(find.text('我的'), findsOneWidget);
       expect(find.byType(LocalChatPanel), findsOneWidget);
       expect(find.text('NovaCore'), findsOneWidget);
-      expect(find.text('Nova'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-pet')), findsOneWidget);
       expect(find.text('时间线'), findsOneWidget);
       expect(find.text('任务'), findsOneWidget);
       expect(find.text('资讯'), findsNothing);
