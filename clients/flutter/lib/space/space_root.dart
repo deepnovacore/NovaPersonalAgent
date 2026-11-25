@@ -15,6 +15,8 @@ import 'package:nova_audio/nova_audio.dart';
 import '../conversation/dictation_composer.dart';
 import '../conversation/phone_dictation.dart';
 import '../voice/audio_owner.dart';
+import '../voice/speech_player.dart';
+import 'voice_message.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import 'package:flutter/cupertino.dart';
@@ -984,6 +986,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   AudioPort? _audio;
   Future<bool> Function()? _requestMicrophone;
 
+  /// Proactive voice messages, spoken with this phone's own speech service.
+  SpaceVoiceMessages? _voiceMessages;
+
   /// The composer a dictation run writes into; null once it was sent or left.
   String? _dictationTarget;
   String get _composerTarget =>
@@ -1027,6 +1032,15 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         (audio is ChannelAudio ? audio.requestMicrophone : null);
     _audio = audio;
     _requestMicrophone = requestMicrophone;
+    if (audio != null) {
+      _voiceMessages = SpaceVoiceMessages(
+        SpeechPlayer(
+          audio: audio,
+          owner: _audioOwner,
+          readConfiguration: _voiceSettings.readForSpeech,
+        ),
+      )..addListener(_changed);
+    }
     final create = widget.createDictation;
     if (create != null) {
       dictation = create(_dictationText)..addListener(_changed);
@@ -1062,13 +1076,34 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   bool _voiceAvailable(SpaceClientState state) =>
       voiceCall != null && state.hostCapability('voice.v1');
 
-  void _startCall() {
+  Future<void> _startCall() async {
     final call = voiceCall;
     // Dictation and a call never share the microphone (AudioOwner also refuses).
     if (call == null || call.busy || dictation?.busy == true) return;
+    // A message being spoken yields the audio to the call.
+    final speech = _voiceMessages?.player;
+    if (speech != null && speech.active) await speech.stop();
+    if (!mounted || call.busy || dictation?.busy == true) return;
     _leaveDictation();
     setState(() => _callPanel = true);
     unawaited(call.start('chat:main'));
+  }
+
+  Future<void> _speechSettings() async {
+    try {
+      await showVoiceSettings(
+        context,
+        _voiceSettings,
+        speechOnly: true,
+        language: language,
+        speech: _voiceMessages?.player,
+      );
+      await _voiceMessages?.refresh();
+    } catch (_) {
+      message(
+        t('无法读取语音设置，请稍后重试', 'Unable to read speech settings. Try again later.'),
+      );
+    }
   }
 
   Future<void> _dictationSettings() async {
@@ -1092,7 +1127,13 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     _dictationBase = chat.text;
     _dictationTarget = _composerTarget;
-    unawaited(d.begin(language));
+    // A message being spoken yields the audio to the microphone.
+    final speech = _voiceMessages?.player;
+    if (speech != null && speech.active) {
+      unawaited(speech.stop().then((_) => mounted ? d.begin(language) : null));
+    } else {
+      unawaited(d.begin(language));
+    }
   }
 
   Future<void> _open() async {
@@ -1119,7 +1160,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         voiceCall = call..addListener(_changed);
         value.onVoiceMessage = (payload) =>
             unawaited(call.onHostMessage(payload));
-        value.onSuspended = call.appSuspended;
+        value.onSuspended = () {
+          call.appSuspended();
+          unawaited(_voiceMessages?.player.stop());
+        };
       }
       personal = RemotePersonalAdapter(value.state, onSync: value.sync);
       value.state.addListener(_changed);
@@ -1129,8 +1173,17 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     }
   }
 
+  int _spokenRows = 0;
   void _changed() {
     _settleApprovals();
+    // A spoken message arriving is the moment to re-check the saved speech setup.
+    final spoken = controller?.state.messages
+        .where((m) => m['voice'] is Map)
+        .length;
+    if (spoken != null && spoken != _spokenRows) {
+      _spokenRows = spoken;
+      unawaited(_voiceMessages?.refresh());
+    }
     if (mounted) setState(() {});
   }
 
@@ -1300,6 +1353,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   @override
   void dispose() {
+    _voiceMessages?.removeListener(_changed);
+    _voiceMessages?.dispose();
     voiceCall?.removeListener(_changed);
     voiceCall?.dispose();
     dictation?.removeListener(_changed);
@@ -1794,6 +1849,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 SpaceChatMessage(
                   message: m,
                   language: language,
+                  voiceMessages: _voiceMessages,
                   onRetry: () {
                     final original = state.messages
                         .where(
@@ -2111,6 +2167,12 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             title: t('对话', 'Conversation'),
             rows: [
               ...conversationSettingsRows(language),
+              if (_voiceMessages != null)
+                (
+                  'speech',
+                  t('语音播放', 'Voice playback'),
+                  LucideIcons.volume2,
+                ),
               ('api_keys', t('API 密钥', 'API keys'), LucideIcons.lock),
             ],
           ),
@@ -2137,6 +2199,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           t('模型服务', 'Model services'),
           () => _modelServices(c),
         );
+      case 'speech':
+        await _speechSettings();
       case 'api_keys':
         await _openPersonalPage(
           t('API 密钥', 'API keys'),

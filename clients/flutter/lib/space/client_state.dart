@@ -478,6 +478,12 @@ class SpaceClientState extends ChangeNotifier {
         if (existing < 0) {
           messages.add(item);
         } else {
+          // The script belongs to the text it was written for: a final with the
+          // same text keeps it, and an edited text drops it.
+          final voice = messages[existing]['voice'];
+          if (voice is Map && messages[existing]['text'] == item['text']) {
+            item['voice'] = voice;
+          }
           messages[existing] = item;
         }
       case 'notification':

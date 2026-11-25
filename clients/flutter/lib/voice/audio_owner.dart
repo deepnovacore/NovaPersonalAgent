@@ -9,6 +9,7 @@ class AudioOwner {
   Future<void> _tail = Future.value();
   int _generation = 1000000;
   bool owns(Object owner) => identical(_owner, owner);
+  bool get busy => _owner != null;
   int nextGeneration() => ++_generation;
   Future<void> _serial(Future<void> Function() operation) {
     final result = _tail.then((_) => operation());

@@ -182,6 +182,16 @@ export function requireSelectedCascadedAsrConfig(settings:Settings):VolcengineAs
   return resolveAsrConfig(settings,key)
 }
 
+/** The selected TTS alone, independent of pipeline mode, ASR and LLM; proactive voice messages and previews resolve through it. */
+export function requireSelectedTtsConfig(settings:Settings):VolcengineTtsConfig | GeminiSpeechConfig | SelfHostedSpeechConfig | CompatibleSpeechConfig {
+  if(settings.cascade_tts_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'tts', stripLikePython(settings.compatible_tts_api_key ?? ''))
+  if(settings.cascade_tts_provider === 'self-hosted')return resolveTtsConfig(settings, stripLikePython(settings.self_hosted_tts_api_key ?? ''))
+  if(settings.cascade_tts_provider === 'gemini')return resolveGeminiSpeechConfig(settings, 'tts', stripLikePython(settings.gemini_api_key ?? ''))
+  const key=stripLikePython(settings.doubao_bigmodel_api_key ?? '')
+  if(!key)throw new ConfigurationError('缺少 DOUBAO_BIGMODEL_API_KEY')
+  return resolveTtsConfig(settings, key)
+}
+
 function resolveAsrConfig(settings: Settings, apiKey: string): VolcengineAsrConfig | GeminiSpeechConfig | SelfHostedSpeechConfig | CompatibleSpeechConfig {
   if(settings.cascade_asr_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'asr', stripLikePython(settings.compatible_asr_api_key ?? ''))
   if(settings.cascade_asr_provider === 'self-hosted')return {provider:'self-hosted', endpoint:selfHostedEndpoint(settings.self_hosted_asr_url, 'ws', 'SELF_HOSTED_ASR_URL'), apiKey}

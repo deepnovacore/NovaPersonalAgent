@@ -52,7 +52,7 @@ export function credentialsView(store:HostSecretStore|undefined,environment:Node
 }
 export function settingsView(host:PersonalAgentHost){
  const state=host.snapshot(),s=state.settings,soul=state.soul,news=state.news;
- const pick=['discovery_enabled','discovery_interval_minutes','timezone','briefing_outlook_enabled','briefing_review_enabled','briefing_outlook_time','briefing_review_time','briefing_weekdays','quiet_start','quiet_end','proactive_daily_cap','news_rank_fallback','diary_enabled'] as const;
+ const pick=['discovery_enabled','discovery_interval_minutes','timezone','briefing_outlook_enabled','briefing_review_enabled','briefing_outlook_time','briefing_review_time','briefing_weekdays','quiet_start','quiet_end','proactive_daily_cap','news_rank_fallback','diary_enabled','voice_message_frequency'] as const;
  return {identity:host.identity(),soul:{available:soul.available,role:soul.role,version:soul.version},discovery:Object.fromEntries(pick.filter(key=>(s as Record<string,unknown>)[key]!==undefined).map(key=>[key,(s as Record<string,unknown>)[key]])),news:{enabled:news.enabled,explore:news.explore,interests:news.interests.map(row=>row.text),profile_version:news.profile_version}};
 }
 function safeUrl(value:unknown,setup:boolean):string|undefined{

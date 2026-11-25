@@ -43,6 +43,8 @@ import {
   QWEN_31_VOICES,
   STEPFUN_VOICES,
   VOLCENGINE_TTS_VOICES,
+  GEMINI_TTS_VOICES,
+  COMPATIBLE_TTS_VOICE_SUGGESTIONS,
   resolveVoiceChoice,
 } from './voice-choice.mjs'
 
@@ -191,7 +193,6 @@ const integratedVoicePreset = document.querySelector('#integratedVoicePreset')
 const integratedVoiceCustom = document.querySelector('#integratedVoiceCustom')
 const geminiAsrModel = document.querySelector('#geminiAsrModel')
 const geminiTtsModel = document.querySelector('#geminiTtsModel')
-const GEMINI_TTS_VOICES = ['Kore','Puck','Aoede','Charon','Fenrir'].map(value=>({value,label:value}))
 const cascadedAsrProvider = document.querySelector('#cascadedAsrProvider')
 const cascadedLlmProvider = document.querySelector('#cascadedLlmProvider')
 const cascadedLlmModelPreset = document.querySelector('#cascadedLlmModelPreset')
@@ -306,6 +307,11 @@ function populatePresetOptions(select, presets, customLabel = t("自定义音色
 
 populatePresetOptions(integratedVoicePreset, QWEN_VOICES)
 populatePresetOptions(cascadedTtsVoicePreset, VOLCENGINE_TTS_VOICES)
+for (const value of COMPATIBLE_TTS_VOICE_SUGGESTIONS) {
+  const option = document.createElement('option')
+  option.value = value
+  document.querySelector('#compatible-tts-voice-list').append(option)
+}
 
 const secretTabs = ['models', 'connections']
 function selectSecretTab(selected) {
@@ -399,11 +405,11 @@ function keyUsage(view) {
         : memoryEmbeddingNote(view.capabilities?.runtime?.modules?.memory, moduleStatusNote) ?? t("可选；不配则联网搜索回退与本地记忆嵌入关闭"),
     stepfunApiKey: view.pipelineMode === 'integrated' && view.integratedProvider === 'stepfun' ? t("必需") : t("当前未使用"),
     openaiApiKey: (view.pipelineMode === 'integrated' ? view.integratedProvider : view.cascadedLlmProvider) === 'openai' ? t('必需') : t('当前未使用'),
-    geminiApiKey: (view.pipelineMode === 'integrated' ? view.integratedProvider === 'gemini' : [view.cascadedAsrProvider,view.cascadedLlmProvider,view.cascadedTtsProvider].includes('gemini')) ? t('必需') : t('当前未使用'),
+    geminiApiKey: (view.pipelineMode === 'integrated' ? view.integratedProvider === 'gemini' : [view.cascadedAsrProvider,view.cascadedLlmProvider,view.cascadedTtsProvider].includes('gemini')) ? t('必需') : view.cascadedTtsProvider === 'gemini' ? t('语音合成与语音消息') : t('当前未使用'),
     deepseekApiKey: view.pipelineMode === 'cascaded' && view.cascadedLlmProvider === 'deepseek' ? t("必需") : view.codingBackend === 'deepseek' ? t("编程执行器可使用") : t("当前未使用"),
     arkApiKey: view.pipelineMode === 'cascaded'
       && view.cascadedLlmProvider === 'ark' ? t("必需") : t("当前未使用"),
-    doubaoBigmodelApiKey: view.pipelineMode === 'cascaded' && [view.cascadedAsrProvider,view.cascadedTtsProvider].includes('volcengine') ? t("必需") : t("当前未使用"),
+    doubaoBigmodelApiKey: view.pipelineMode === 'cascaded' && [view.cascadedAsrProvider,view.cascadedTtsProvider].includes('volcengine') ? t("必需") : view.cascadedTtsProvider === 'volcengine' ? t("语音合成与语音消息") : t("当前未使用"),
     composioApiKey: t('应用连接；修改后需重启'),
     tavilyApiKey: searchKeyUsage(view.capabilities?.runtime?.modules?.search),
     openrouterApiKey: t("增强个性化（可选）；不配则改用对话模型判断资讯相关度，可在“主动性”里关闭"),
@@ -750,6 +756,7 @@ function render(view, drafts, state) {
   populatePresetOptions(cascadedLlmModelPreset, modelPresets, t("自定义模型 ID…"))
   renderPreset(cascadedLlmModelPreset, cascadedLlmModel, view.cascadedLlmModels?.[view.cascadedLlmProvider], modelPresets)
   document.querySelector('#cascaded-tts-voice-settings').hidden = ['self-hosted','openai-compatible'].includes(view.cascadedTtsProvider)
+  document.querySelector('#compatible-tts-voice-field').hidden = view.cascadedTtsProvider !== 'openai-compatible'
   cascadedTtsProvider.value = view.cascadedTtsProvider
   const ttsVoices = view.cascadedTtsProvider === 'gemini' ? GEMINI_TTS_VOICES : VOLCENGINE_TTS_VOICES
   populatePresetOptions(cascadedTtsVoicePreset, ttsVoices)

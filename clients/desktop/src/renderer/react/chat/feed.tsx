@@ -9,7 +9,8 @@ import {Markdown} from './markdown'
  * a `feed:<id>` assistant message; the card adds the item's own structure and actions on top of that
  * message instead of leaving it as a bare Markdown paragraph.
  */
-type FeedCardProps={feed:any,message:any,c:any,openLink?:(url:string)=>unknown,focusReference?:(references:any[],extra?:string)=>Promise<any>}
+/** `content` / `actions` split a generic card around a voice bubble: the bubble carries the message, the actions stay below it. */
+type FeedCardProps={feed:any,message:any,c:any,openLink?:(url:string)=>unknown,focusReference?:(references:any[],extra?:string)=>Promise<any>,part?:'full'|'content'|'actions'}
 type Tag={label:string,tone:'context'|'time'|'waiting'|'progress'|'attention'}
 const GOAL_CADENCE_LABEL:Record<string,string>={daily:'每天陪你练一点',progress:'有新进展时再问问你',off:'不主动提醒'}
 /** Kind and lifecycle labels mirror the legacy feed card (feed-card.mjs) so both surfaces read the same. */
@@ -26,6 +27,8 @@ const lifecycleOf=(feed:any)=>['active','resolved','invalidated'].includes(feed?
 const anchorId=(feed:any)=>`feed-card-${String(feed?.id??'item').replace(/[^A-Za-z0-9_-]/gu,'-')}`
 function goalProposalOf(feed:any){const goal=feed?.goal_proposal;return goal&&typeof goal.title==='string'&&goal.title.trim()?goal:null}
 function checkinItemsOf(feed:any){const items=feed?.goal_checkin?.items;return Array.isArray(items)?items.filter((line:any)=>line&&typeof line.text==='string'&&line.text.trim()):null}
+/** Goal proposals and check-ins carry their own layout and are never split around a voice bubble. */
+export const isStructuredFeed=(feed:any)=>Boolean(goalProposalOf(feed)||checkinItemsOf(feed))
 function text(value:any){return typeof value==='string'&&value.trim()?value.trim():''}
 
 function FeedTags({feed}:{feed:any}){
@@ -91,28 +94,32 @@ function GoalCheckinBody({feed,items,busy,c,run,focusReference}:any){
  </>
 }
 
-function GenericFeedBody({feed,busy,c,run,openLink,message,hintId}:any){
+function GenericFeedBody({feed,busy,c,run,openLink,message,hintId,part='full'}:any){
  const dismissed=isDismissed(feed),expired=isExpired(feed),lifecycle=lifecycleOf(feed),label=feedActionLabel(feed),why=text(feed.why_now)
  const prepared=text(feed.prepared?.text)&&text(feed.prepared.text)!==why?text(feed.prepared.text):''
  const unavailable=!c.connected?t('连接后可继续讨论。'):!feed.task_ref&&(lifecycle!=='active'||expired)?lifecycle==='invalidated'?t('依据已变化，这条建议已失效。'):expired?t('这条建议已过期，请核对当前情况。'):t('这条建议已有结果。'):''
  return <>
-  {text(feed.title)?<h3 id={anchorId(feed)}>{text(feed.title)}</h3>:null}
-  {why&&<p className="feed-why">{why}</p>}
-  {prepared&&<div className="feed-body-text"><Markdown text={prepared} openLink={openLink}/></div>}
-  {!prepared&&<div className="feed-body-text"><Markdown text={text(message?.text)||why} openLink={openLink}/></div>}
-  <FeedTags feed={feed}/>
-  {unavailable&&<p className="feed-unavailable" id={hintId}>{unavailable}</p>}
-  {!dismissed&&<div className="feed-actions">
-   <FeedButton variant="soft" busy={busy==='open'} disabled={Boolean(busy)||Boolean(unavailable)} title={unavailable||undefined} describedBy={unavailable?hintId:undefined} onClick={()=>run('open',()=>c.openFeed?.(feed.id,label))}>{t(label)}</FeedButton>
-   {lifecycle==='active'&&!expired&&c.connected&&<>
-    <FeedButton busy={busy==='snooze'} disabled={Boolean(busy)} onClick={()=>run('snooze',()=>c.command('feed.action',{id:feed.id,action:'snooze',snooze_until:new Date(Date.now()+3600000).toISOString()}))}>{t('稍后')}</FeedButton>
-    <FeedButton busy={busy==='dismiss'} disabled={Boolean(busy)} onClick={()=>run('dismiss',()=>c.command('feed.action',{id:feed.id,action:'dismiss'}))}>{t('忽略')}</FeedButton>
-   </>}
-  </div>}
+  {part!=='actions'&&<>
+   {text(feed.title)?<h3 id={anchorId(feed)}>{text(feed.title)}</h3>:null}
+   {why&&<p className="feed-why">{why}</p>}
+   {prepared&&<div className="feed-body-text"><Markdown text={prepared} openLink={openLink}/></div>}
+   {!prepared&&<div className="feed-body-text"><Markdown text={text(message?.text)||why} openLink={openLink}/></div>}
+   <FeedTags feed={feed}/>
+  </>}
+  {part!=='content'&&<>
+   {unavailable&&<p className="feed-unavailable" id={hintId}>{unavailable}</p>}
+   {!dismissed&&<div className="feed-actions">
+    <FeedButton variant="soft" busy={busy==='open'} disabled={Boolean(busy)||Boolean(unavailable)} title={unavailable||undefined} describedBy={unavailable?hintId:undefined} onClick={()=>run('open',()=>c.openFeed?.(feed.id,label))}>{t(label)}</FeedButton>
+    {lifecycle==='active'&&!expired&&c.connected&&<>
+     <FeedButton busy={busy==='snooze'} disabled={Boolean(busy)} onClick={()=>run('snooze',()=>c.command('feed.action',{id:feed.id,action:'snooze',snooze_until:new Date(Date.now()+3600000).toISOString()}))}>{t('稍后')}</FeedButton>
+     <FeedButton busy={busy==='dismiss'} disabled={Boolean(busy)} onClick={()=>run('dismiss',()=>c.command('feed.action',{id:feed.id,action:'dismiss'}))}>{t('忽略')}</FeedButton>
+    </>}
+   </div>}
+  </>}
  </>
 }
 
-export function FeedCard({feed,message,c,openLink,focusReference}:FeedCardProps){
+export function FeedCard({feed,message,c,openLink,focusReference,part='full'}:FeedCardProps){
  const [busy,setBusy]=useState<string|null>(null),[error,setError]=useState(''),lock=useRef(false)
  const goal=goalProposalOf(feed),items=checkinItemsOf(feed),kind=goal?'goal_proposal':items?`goal_checkin`:'generic',hintId=anchorId(feed)+'-hint'
  const run=async(key:string,action:()=>any)=>{
@@ -120,9 +127,9 @@ export function FeedCard({feed,message,c,openLink,focusReference}:FeedCardProps)
   lock.current=true;setBusy(key);setError('')
   try{await action?.()}catch(cause:any){setError(refusalText(cause?.message??cause))}finally{lock.current=false;setBusy(null)}
  }
- const labelled=goal||items||text(feed.title)
- return <section className="feed-card" data-feed-id={feed.id} data-kind={kind} data-dismissed={isDismissed(feed)?'true':undefined} aria-busy={busy?'true':undefined} aria-labelledby={labelled?anchorId(feed):undefined}>
-  {goal?<GoalProposalBody feed={feed} goal={goal} busy={busy} c={c} run={run} hintId={hintId}/>:items?<GoalCheckinBody feed={feed} items={items} busy={busy} c={c} run={run} focusReference={focusReference}/>:<GenericFeedBody feed={feed} busy={busy} c={c} run={run} openLink={openLink} message={message} hintId={hintId}/>}
+ const labelled=goal||items||(part!=='actions'&&text(feed.title))
+ return <section className="feed-card" data-part={part==='full'?undefined:part} data-feed-id={feed.id} data-kind={kind} data-dismissed={isDismissed(feed)?'true':undefined} aria-busy={busy?'true':undefined} aria-labelledby={labelled?anchorId(feed):undefined}>
+  {goal?<GoalProposalBody feed={feed} goal={goal} busy={busy} c={c} run={run} hintId={hintId}/>:items?<GoalCheckinBody feed={feed} items={items} busy={busy} c={c} run={run} focusReference={focusReference}/>:<GenericFeedBody feed={feed} busy={busy} c={c} run={run} openLink={openLink} message={message} hintId={hintId} part={part}/>}
   {error&&<p className="feed-error" role="alert">{error}</p>}
  </section>
 }

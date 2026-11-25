@@ -65,6 +65,8 @@ export const CASCADED_TTS_PROVIDERS = Object.freeze(['volcengine','gemini','self
 export const HEARTBEAT_MIN_SECONDS = 15
 export const HEARTBEAT_MAX_SECONDS = 120
 export const MAX_MODEL_OR_VOICE_LENGTH = 64
+// TTS voice IDs follow the compatible-service bound (cloned or service-prefixed IDs run long) in every TTS field.
+export const MAX_TTS_VOICE_LENGTH = 256
 export const MAX_DESKTOP_SETTING_LENGTH = 32_768
 // A key is a token, not a document: anything longer is a paste accident or an
 // attempt to grow the settings file, and is refused rather than stored.
@@ -181,12 +183,16 @@ function validCompatibleModel(value) {
   return typeof value === 'string' && value.trim() && value.trim().length <= 256 && !CONTROL_CHARACTERS.test(value) ? value.trim() : null
 }
 
-function validModelOrVoice(value) {
+function validModelOrVoice(value, limit = MAX_MODEL_OR_VOICE_LENGTH) {
   if (typeof value !== 'string') return null
   if (CONTROL_CHARACTERS.test(value)) return null
   const trimmed = value.trim()
-  if (trimmed === '' || [...trimmed].length > MAX_MODEL_OR_VOICE_LENGTH) return null
+  if (trimmed === '' || [...trimmed].length > limit) return null
   return trimmed
+}
+
+function validTtsVoice(value) {
+  return validModelOrVoice(value, MAX_TTS_VOICE_LENGTH)
 }
 
 function validBoolean(value) {
@@ -319,14 +325,14 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
     cascadedEndpointingProvider: pick(source.cascadedEndpointingProvider, fallback.cascadedEndpointingProvider, DEFAULT_SETTINGS.cascadedEndpointingProvider, validCascadedEndpointingProvider),
     geminiAsrModel: pick(source.geminiAsrModel, fallback.geminiAsrModel, DEFAULT_SETTINGS.geminiAsrModel, validModelOrVoice),
     geminiTtsModel: pick(source.geminiTtsModel, fallback.geminiTtsModel, DEFAULT_SETTINGS.geminiTtsModel, validModelOrVoice),
-    geminiTtsVoice: pick(source.geminiTtsVoice, fallback.geminiTtsVoice, DEFAULT_SETTINGS.geminiTtsVoice, validModelOrVoice),
+    geminiTtsVoice: pick(source.geminiTtsVoice, fallback.geminiTtsVoice, DEFAULT_SETTINGS.geminiTtsVoice, validTtsVoice),
     openaiCompatibleBaseUrl: pick(source.openaiCompatibleBaseUrl, fallback.openaiCompatibleBaseUrl, DEFAULT_SETTINGS.openaiCompatibleBaseUrl, validCompatibleUrl),
     openaiCompatibleProtocol: pick(source.openaiCompatibleProtocol, fallback.openaiCompatibleProtocol, DEFAULT_SETTINGS.openaiCompatibleProtocol, value => ['chat-completions','responses'].includes(value) ? value : null),
     compatibleAsrBaseUrl: pick(source.compatibleAsrBaseUrl, fallback.compatibleAsrBaseUrl, DEFAULT_SETTINGS.compatibleAsrBaseUrl, validCompatibleUrl),
     compatibleAsrModel: pick(source.compatibleAsrModel, fallback.compatibleAsrModel, DEFAULT_SETTINGS.compatibleAsrModel, validCompatibleModel),
     compatibleTtsBaseUrl: pick(source.compatibleTtsBaseUrl, fallback.compatibleTtsBaseUrl, DEFAULT_SETTINGS.compatibleTtsBaseUrl, validCompatibleUrl),
     compatibleTtsModel: pick(source.compatibleTtsModel, fallback.compatibleTtsModel, DEFAULT_SETTINGS.compatibleTtsModel, validCompatibleModel),
-    compatibleTtsVoice: pick(source.compatibleTtsVoice, fallback.compatibleTtsVoice, DEFAULT_SETTINGS.compatibleTtsVoice, validCompatibleModel),
+    compatibleTtsVoice: pick(source.compatibleTtsVoice, fallback.compatibleTtsVoice, DEFAULT_SETTINGS.compatibleTtsVoice, validTtsVoice),
     compatibleAsrOmitResponseFormat: pick(source.compatibleAsrOmitResponseFormat, fallback.compatibleAsrOmitResponseFormat, false, value => typeof value === 'boolean' ? value : null),
     compatibleTtsSendSampleRate: pick(source.compatibleTtsSendSampleRate, fallback.compatibleTtsSendSampleRate, DEFAULT_SETTINGS.compatibleTtsSendSampleRate, value => typeof value === 'boolean' ? value : null),
     selfHostedAsrUrl: pick(source.selfHostedAsrUrl, fallback.selfHostedAsrUrl, '', value => validSelfHostedUrl(value, 'asr')),
@@ -343,7 +349,7 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
       fallback.cascadedLlmModels,
     ),
     cascadedTtsProvider: pick(source.cascadedTtsProvider, fallback.cascadedTtsProvider, DEFAULT_SETTINGS.cascadedTtsProvider, validCascadedTtsProvider),
-    cascadedTtsVoice: pick(source.cascadedTtsVoice, fallback.cascadedTtsVoice, DEFAULT_SETTINGS.cascadedTtsVoice, validModelOrVoice),
+    cascadedTtsVoice: pick(source.cascadedTtsVoice, fallback.cascadedTtsVoice, DEFAULT_SETTINGS.cascadedTtsVoice, validTtsVoice),
     codexApprovalMode: pick(acceptsV4Fields ? source.codexApprovalMode : undefined, acceptsV4Fields ? fallback.codexApprovalMode : undefined, DEFAULT_SETTINGS.codexApprovalMode, validCodexApprovalMode),
     localToolApproval: pick(source.localToolApproval,fallback.localToolApproval,DEFAULT_SETTINGS.localToolApproval,enumValidator(new Set(['ask','never']))),
     systemNotifications: pick(source.systemNotifications, fallback.systemNotifications, DEFAULT_SETTINGS.systemNotifications, validBoolean),

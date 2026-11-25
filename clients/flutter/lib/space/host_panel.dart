@@ -94,6 +94,55 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
     return value == null || value.isEmpty ? null : value;
   }
 
+  static const _frequencies = ['never', 'sometimes', 'often', 'always'];
+  String _frequencyLabel(String value) => switch (value) {
+    'never' => t('从不', 'Never'),
+    'often' => t('经常（约 50%）', 'Often (about 50%)'),
+    'always' => t('总是', 'Always'),
+    _ => t('偶尔（约 20%）', 'Sometimes (about 20%)'),
+  };
+  String get _frequencyNote => t(
+    '开启后，主动消息的内容会发送给 Host 配置的语音合成服务，可能产生费用。',
+    'When on, the content of proactive messages is sent to the speech service configured on the host, which may incur charges.',
+  );
+
+  Future<void> _pickFrequency(String current) async {
+    final value = await showSpaceDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('语音消息', 'Voice messages')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final option in _frequencies)
+              ListTile(
+                key: ValueKey('host.voice_message_frequency.$option'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(_frequencyLabel(option)),
+                selected: option == current,
+                trailing: option == current
+                    ? const Icon(LucideIcons.check, size: 18)
+                    : null,
+                onTap: () => Navigator.pop(context, option),
+              ),
+            const SizedBox(height: 8),
+            Text(_frequencyNote, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t('取消', 'Cancel')),
+          ),
+        ],
+      ),
+    );
+    if (value != null && value != current) {
+      await _patch('discovery.configure', {'voice_message_frequency': value});
+    }
+  }
+
   String _providerLabel(String name) =>
       {
         'ARK_API_KEY': t('火山方舟', 'Volcano Ark'),
@@ -240,6 +289,19 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                       _patch('discovery.configure', {'enabled': v}),
                 ),
               ),
+              // An older Host rejects an unknown setting, so only a Host that
+              // reports it is offered the choice.
+              if (discovery['voice_message_frequency'] is String)
+                _tile(
+                  t('语音消息', 'Voice messages'),
+                  '${_frequencyLabel(_frequencies.contains(discovery['voice_message_frequency']) ? discovery['voice_message_frequency'] as String : 'sometimes')}\n$_frequencyNote',
+                  () => _pickFrequency(
+                    _frequencies.contains(discovery['voice_message_frequency'])
+                        ? discovery['voice_message_frequency'] as String
+                        : 'sometimes',
+                  ),
+                  key: const ValueKey('host.voice_message_frequency'),
+                ),
               NewsInterests(
                 key: const ValueKey('host.news'),
                 news: news,

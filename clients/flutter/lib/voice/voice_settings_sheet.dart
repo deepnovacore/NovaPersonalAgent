@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -7,12 +9,15 @@ import '../agent_core/model_presets.dart';
 import '../ui/provider_credentials_sheet.dart';
 import 'voice_settings.dart';
 import '../ui/theme.dart';
+import 'speech_player.dart';
 
 Future<bool?> showVoiceSettings(
   BuildContext context,
   VoiceSettings settings, {
   bool dictationOnly = false,
+  bool speechOnly = false,
   String language = 'zh',
+  SpeechPlayer? speech,
 }) async {
   final existing = await settings.readDraft();
   if (!context.mounted) return null;
@@ -31,7 +36,9 @@ Future<bool?> showVoiceSettings(
         settings: settings,
         initial: existing,
         dictationOnly: dictationOnly,
+        speechOnly: speechOnly,
         language: language,
+        speech: speech,
       ),
     ),
   );
@@ -46,11 +53,19 @@ class VoiceSettingsSheet extends StatefulWidget {
     required this.settings,
     this.initial,
     this.dictationOnly = false,
+    this.speechOnly = false,
     this.language = 'zh',
+    this.speech,
   });
+
+  /// Plays the voice preview; without it the sheet has no preview button.
+  final SpeechPlayer? speech;
   final VoiceSettings settings;
   final VoiceConfiguration? initial;
   final bool dictationOnly;
+
+  /// Only the speech service that plays voice messages.
+  final bool speechOnly;
   final String language;
   @override
   State<VoiceSettingsSheet> createState() => _VoiceSettingsSheetState();
@@ -105,7 +120,144 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   bool _endpointRewritten = false;
   bool _saving = false;
   String? _error;
+  String? _previewError;
+  bool _resolvingPreview = false;
+  static const _previewTag = 'voice-preview';
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  SpeechPlayer? get _speech => widget.speech;
+  SpeechPhase get _previewPhase =>
+      _speech?.tag == _previewTag ? _speech!.phase : SpeechPhase.idle;
+
+  void _speechChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Plays the form as it stands (unsaved). The key is looked up for the
+  /// draft's own address, so a saved key is never sent somewhere else.
+  Future<void> _preview() async {
+    final speech = _speech;
+    if (speech == null || _resolvingPreview) return;
+    if (_previewPhase != SpeechPhase.idle) {
+      await speech.stop();
+      return;
+    }
+    setState(() {
+      _previewError = null;
+      _resolvingPreview = true;
+    });
+    VoiceConfiguration config;
+    try {
+      config = await widget.settings.resolveSpeechDraft(
+        _draft.copyWith(tts: _tts.value),
+      );
+    } catch (_) {
+      _resolvingPreview = false;
+      if (mounted) {
+        setState(
+          () => _previewError = t(
+            '请先填写完整的服务地址、模型和音色，并配置密钥',
+            'Fill in the service address, model and voice, and configure the key first',
+          ),
+        );
+      }
+      return;
+    }
+    _resolvingPreview = false;
+    // Closed while the key was looked up: nothing may start playing now.
+    if (!mounted) return;
+    final result = await speech.speak(
+      _previewTag,
+      t('你好，这是语音试听。', 'Hello, this is a voice preview.'),
+      config: config,
+    );
+    if (!mounted) return;
+    final message = switch (result.outcome) {
+      SpeechOutcome.completed || SpeechOutcome.stopped => null,
+      SpeechOutcome.inUse => t(
+        '正在通话或语音输入，暂时无法试听',
+        'Audio is in use by a call or dictation',
+      ),
+      SpeechOutcome.unavailable => t(
+        '这个服务暂不支持语音合成，请检查服务和模型',
+        'This service cannot synthesize speech; check the service and model',
+      ),
+      SpeechOutcome.failed => switch (result.code) {
+        'tts_http_failed' => t(
+          '服务拒绝了请求，请检查密钥、模型和音色',
+          'The service rejected the request; check the key, model and voice',
+        ),
+        'audio_unavailable' ||
+        'audio_stopped' ||
+        'audio_stalled' => t('无法播放音频，请稍后重试', 'Could not play audio; try again'),
+        _ => t(
+          '试听失败，请检查服务地址、网络和密钥',
+          'Preview failed; check the address, network and key',
+        ),
+      },
+    };
+    setState(() => _previewError = message);
+  }
+
+  /// The voice control with the preview button beside it (TTS only).
+  Widget _beside(String title, Widget field, {bool enabled = true}) {
+    if (title != 'TTS' || _speech == null || !enabled) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: field),
+            const SizedBox(width: 8),
+            _previewButton(),
+          ],
+        ),
+        if (_previewError != null) _previewNotice(),
+      ],
+    );
+  }
+
+  Widget _previewNotice() => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        _previewError!,
+        key: const ValueKey('TTS.previewError'),
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
+    ),
+  );
+
+  Widget _previewButton() => Semantics(
+    button: true,
+    label: _previewPhase == SpeechPhase.idle
+        ? t('试听音色', 'Preview voice')
+        : t('停止试听', 'Stop preview'),
+    child: ExcludeSemantics(
+      child: OutlinedButton.icon(
+        key: const ValueKey('TTS.preview'),
+        onPressed: _saving ? null : _preview,
+        icon: _previewPhase == SpeechPhase.loading
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(
+                _previewPhase == SpeechPhase.idle
+                    ? LucideIcons.play
+                    : LucideIcons.square,
+                size: 16,
+              ),
+        label: Text(
+          _previewPhase == SpeechPhase.idle
+              ? t('试听', 'Preview')
+              : t('停止', 'Stop'),
+        ),
+      ),
+    ),
+  );
 
   @override
   void initState() {
@@ -137,10 +289,14 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     _tts = _ServiceFields(_draft.tts);
     _llm = _ServiceFields(_draft.fastLlm);
     _forebrainPreset = ModelPreset.forEndpoint(_draft.fastLlm.endpoint);
+    _speech?.addListener(_speechChanged);
   }
 
   @override
   void dispose() {
+    _speech?.removeListener(_speechChanged);
+    // A preview never outlives the page that started it.
+    if (_speech?.tag == _previewTag) unawaited(_speech!.stop());
     for (final fields in [_asr, _tts, _llm]) {
       fields.dispose();
     }
@@ -157,6 +313,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         await widget.settings.saveAsr(
           provider: _draft.asrProvider,
           asr: _asr.value,
+        );
+      } else if (widget.speechOnly) {
+        await widget.settings.saveTts(
+          provider: _draft.ttsProvider,
+          tts: _tts.value,
         );
       } else {
         await widget.settings.save(
@@ -275,6 +436,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       borderRadius: BorderRadius.circular(NovaRadius.panel),
       dropdownColor: Nova.inset,
       key: ValueKey('$title.voicePreset'),
+      isExpanded: true,
       initialValue: current,
       decoration: InputDecoration(labelText: t('音色', 'Voice')),
       items: [
@@ -460,21 +622,32 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         ),
       if (resourceField != null && !advanced) resourceField,
       if (voice && voicePresets.isNotEmpty)
-        _voicePreset(title, fields, voicePresets),
+        _beside(title, _voicePreset(title, fields, voicePresets)),
       if (voice &&
           (voicePresets.isEmpty ||
               !voicePresets.any((p) => p.$1 == fields.voice.text)))
-        TextField(
-          controller: fields.voice,
-          enabled: !_saving,
-          key: ValueKey('$title.voice'),
-          autocorrect: false,
-          decoration: InputDecoration(
-            labelText: optionalVoice
-                ? t('音色（可留空）', 'Voice (optional)')
-                : t('音色', 'Voice'),
+        _beside(
+          title,
+          TextField(
+            controller: fields.voice,
+            enabled: !_saving,
+            key: ValueKey('$title.voice'),
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: optionalVoice
+                  ? t('音色（可留空）', 'Voice (optional)')
+                  : t('音色', 'Voice'),
+            ),
           ),
+          // The preset menu already carries the button; its custom field
+          // below it must not add a second one.
+          enabled: voicePresets.isEmpty,
         ),
+      // A service without a voice field (self-hosted) still previews.
+      if (!voice && title == 'TTS' && _speech != null) ...[
+        Align(alignment: Alignment.centerLeft, child: _previewButton()),
+        if (_previewError != null) _previewNotice(),
+      ],
       _credentialControl(
         title,
         fields.endpoint.text,
@@ -785,6 +958,20 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           integrated: _draft.integrated.copyWith(credentialId: id),
         ),
       ),
+      if (_speech != null) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 20, bottom: 12),
+          child: Text(
+            t(
+              '语音消息（可选）：Nova 的语音消息用下面的语音合成服务播放。',
+              'Voice messages (optional): Nova\'s voice messages are played with this speech service.',
+            ),
+            key: const ValueKey('integrated.speechNote'),
+            style: NovaText.caption,
+          ),
+        ),
+        ..._ttsFields(),
+      ],
     ];
   }
 
@@ -906,6 +1093,21 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     ..._asrFields(),
     ..._forebrainFields(),
     const SizedBox(height: 12),
+    ..._ttsFields(),
+    if (_draft.asrProvider == SpeechProvider.selfHosted ||
+        _draft.ttsProvider == SpeechProvider.selfHosted)
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Text(
+          t(
+            '自部署服务必须兼容 Nova 的 ASR WebSocket / TTS HTTP PCM 协议，并可由手机直接访问。',
+            'Self-hosted services must speak Nova’s ASR WebSocket / TTS HTTP PCM protocols and be reachable from this phone.',
+          ),
+        ),
+      ),
+  ];
+
+  List<Widget> _ttsFields() => [
     _speechSelector(asr: false),
     _fields(
       'TTS',
@@ -926,17 +1128,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       optionalKey: _draft.ttsProvider == SpeechProvider.selfHosted,
       geminiBase: _draft.ttsProvider == SpeechProvider.gemini,
     ),
-    if (_draft.asrProvider == SpeechProvider.selfHosted ||
-        _draft.ttsProvider == SpeechProvider.selfHosted)
-      Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Text(
-          t(
-            '自部署服务必须兼容 Nova 的 ASR WebSocket / TTS HTTP PCM 协议，并可由手机直接访问。',
-            'Self-hosted services must speak Nova’s ASR WebSocket / TTS HTTP PCM protocols and be reachable from this phone.',
-          ),
-        ),
-      ),
   ];
 
   @override
@@ -962,6 +1153,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         title: Text(
           widget.dictationOnly
               ? t('语音输入设置', 'Voice input settings')
+              : widget.speechOnly
+              ? t('语音播放', 'Voice playback')
               : t('手机独立语音', 'Standalone voice'),
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
@@ -1008,6 +1201,16 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                       'Your self-hosted recognition service must be compatible with Nova and reachable from this phone.',
                     ),
                   ),
+              ] else if (widget.speechOnly) ...[
+                Text(
+                  t(
+                    '语音消息在这部手机上合成播放：文字会发送给你选择的语音合成服务，可能产生费用。密钥保存在本机安全存储中。',
+                    'Voice messages are synthesized on this phone: their text is sent to your selected speech service, which may incur charges. Credentials stay in this device’s secure storage.',
+                  ),
+                  style: NovaText.caption,
+                ),
+                const SizedBox(height: 12),
+                ..._ttsFields(),
               ] else ...[
                 Text(
                   t(

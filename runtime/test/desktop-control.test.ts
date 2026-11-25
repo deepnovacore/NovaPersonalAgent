@@ -119,11 +119,11 @@ test('settings connections port admits only sources, connectors and discovery sc
     assert.deepEqual(await handlePersonalSettings(command,method,{}),{error:'unsupported'},method)
   assert.deepEqual(await handlePersonalSettings(command,'discovery.configure','enabled'),{error:'invalid_request'})
   assert.equal(calls.length,0)
-  assert.deepEqual(await handlePersonalSettings(command,'state',{}),{revision:undefined,sources:[],connectors:null,settings:{},capabilities:{sources:false,discovery:false}})
+  assert.deepEqual(await handlePersonalSettings(command,'state',{}),{revision:undefined,sources:[],connectors:null,settings:{},capabilities:{sources:false,discovery:false,voice_messages:false}})
   assert.equal(calls.length,1)
-  const full={revision:7,conversations:{messages:[{text:'SECRET-CONVERSATION'}]},memory:{entries:[{content:'SECRET-MEMORY'}]},feed:[{title:'SECRET-FEED'}],life:{todos:[{title:'SECRET-TODO'}]},news:{items:[]},understanding:{items:[]},feishu:{token:'SECRET'},sources:[{id:'s',path:'/p'}],connectors:{available:true},settings:{discovery_enabled:true,timezone:'Asia/Shanghai'},capabilities:{sources:true,discovery:true,memory:{list:true}}}
+  const full={revision:7,conversations:{messages:[{text:'SECRET-CONVERSATION'}]},memory:{entries:[{content:'SECRET-MEMORY'}]},feed:[{title:'SECRET-FEED'}],life:{todos:[{title:'SECRET-TODO'}]},news:{items:[]},understanding:{items:[]},feishu:{token:'SECRET'},sources:[{id:'s',path:'/p'}],connectors:{available:true},settings:{discovery_enabled:true,timezone:'Asia/Shanghai'},capabilities:{voice_messages:true,sources:true,discovery:true,memory:{list:true}}}
   const projected=await handlePersonalSettings(()=>Promise.resolve({ok:true,data:full}),'state',{}) as Record<string,unknown>
-  assert.deepEqual(projected,{revision:7,sources:[{id:'s',path:'/p'}],connectors:{available:true},settings:{discovery_enabled:true,timezone:'Asia/Shanghai'},capabilities:{sources:true,discovery:true}})
+  assert.deepEqual(projected,{revision:7,sources:[{id:'s',path:'/p'}],connectors:{available:true},settings:{discovery_enabled:true,timezone:'Asia/Shanghai'},capabilities:{sources:true,discovery:true,voice_messages:true}})
   assert.ok(!JSON.stringify(projected).includes('SECRET'))
   assert.deepEqual(connectionsProjection(null).sources,[])
   assert.deepEqual(await handlePersonalSettings(()=>Promise.resolve({ok:true}),'discovery.configure',{enabled:false}),{ok:true},'payload-less success is not an error')

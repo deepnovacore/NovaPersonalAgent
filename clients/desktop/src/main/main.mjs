@@ -76,6 +76,7 @@ import { parseEnv } from 'node:util'
 import {
   backendLaunchSpec,
   resolveSecretConfiguration,
+  withoutForeignTtsKeys,
   SECRET_ENV_MAP,
   createReadinessListener,
   nodeRuntimeEntry,
@@ -159,6 +160,7 @@ import {
   validateBootstrap,
 } from './security.mjs'
 import {probeApiKey, probeKeyForSettings, canProbeKey} from './key-probe.mjs'
+import {createVoicePreviewService} from './voice-preview.mjs'
 import {planSecretChange, rotationPayload} from './credential-hot-apply.mjs'
 import {SETUP_KEYS, setupCommit} from './setup-choice.mjs'
 import {selectedTextLlmProvider} from './settings-defaults.mjs'
@@ -250,6 +252,12 @@ let windowsPresentation = null
 let boardWindow = null
 let clearingConversation = null
 let settingsWindow = null
+const voicePreview = createVoicePreviewService({
+  previewSpeech: input => import('@nova-personal-agent/runtime/desktop').then(runtime => runtime.previewSpeech(input)),
+  saved: () => currentSettings,
+  savedWithSecrets: () => accessCredentials(() => ({settings: currentSettings, secrets: decryptSecretsForSpawn(currentSettings, secretCodec)})),
+  operatorEnvironment: () => process.env,
+})
 let localModelService = null
 // Past the supervisor's own SIGTERM grace, so a normal stop is never cut short.
 const ENGINE_STOP_DEADLINE_MS = 6000
@@ -837,6 +845,7 @@ function openSettingsWindow(launchId, { category } = {}) {
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
     endVoiceprintRecording()
+    voicePreview.dispose()
     settingsWindow = null
     pendingSettingsCategory = null
   })
@@ -1169,7 +1178,7 @@ function decryptSecretsForSpawn(settings, codec) {
       decrypted[key] = plaintext
     }
   }
-  return resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets
+  return withoutForeignTtsKeys(resolveSecretConfiguration(decrypted, process.env, developmentEnv), settings, process.env, developmentEnv)
 }
 
 let chatGptAccounts, chatGptBroker
@@ -2443,6 +2452,15 @@ async function startSelectedCamera(camera, smokeChannel) {
       catch { return Object.freeze({status: 'unreadable'}) }
     }
     return probeKeyForSettings(key, candidate)
+  })
+  // Plays an unsaved voice from the settings form: one preview at a time, replies are audio or a closed code.
+  ipcMain.handle('nova:settings:preview-voice', async (event, draft, text) => {
+    if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('voice preview rejected')
+    return voicePreview.preview(draft, text)
+  })
+  ipcMain.handle('nova:settings:cancel-preview-voice', event => {
+    if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('voice preview rejected')
+    voicePreview.cancel()
   })
   ipcMain.handle('nova:settings:set', async (event, payload, restart = false) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) {

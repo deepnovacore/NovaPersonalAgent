@@ -3,6 +3,12 @@ export const SELF_HOSTED_STAGES = Object.freeze([
   {stage: 'llm', provider: 'cascadedLlmProvider', endpoint: 'selfHostedLlmBaseUrl', secret: 'selfHostedLlmApiKey', field: 'baseUrl'},
   {stage: 'tts', provider: 'cascadedTtsProvider', endpoint: 'selfHostedTtsUrl', secret: 'selfHostedTtsApiKey', field: 'url'},
 ])
+// The unsaved form fields a voice preview may carry, and the saved secret each TTS service authenticates with.
+export const TTS_DRAFT_FIELDS = Object.freeze(['cascadedTtsProvider', 'cascadedTtsVoice', 'compatibleTtsBaseUrl', 'compatibleTtsModel', 'compatibleTtsVoice',
+  'compatibleTtsSendSampleRate', 'selfHostedTtsUrl', 'geminiTtsModel', 'geminiTtsVoice'])
+export function ttsSecretName(provider) {
+  return provider === 'openai-compatible' ? 'compatibleTtsApiKey' : provider === 'self-hosted' ? 'selfHostedTtsApiKey' : provider === 'gemini' ? 'geminiApiKey' : 'doubaoBigmodelApiKey'
+}
 const cloudStage = (stage, provider) => stage === 'asr' && provider === 'volcengine' || stage === 'llm' && provider === 'deepseek'
 export const MAX_PRESET_BYTES = 65_536
 export function validSelfHostedUrl(value, stage) {

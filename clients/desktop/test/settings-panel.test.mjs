@@ -584,14 +584,14 @@ test('the heartbeat slider and model fields carry Main-compatible bounds', () =>
 })
 
 test('both voice fields offer presets while keeping a bounded custom id path', () => {
-  for (const [preset, custom, label] of [
-    ['integratedVoicePreset', 'integratedVoiceCustom', 'Qwen 自定义音色 ID'],
-    ['cascadedTtsVoicePreset', 'cascadedTtsVoiceCustom', 'TTS 自定义音色 ID'],
+  for (const [preset, custom, label, limit] of [
+    ['integratedVoicePreset', 'integratedVoiceCustom', 'Qwen 自定义音色 ID', 64],
+    ['cascadedTtsVoicePreset', 'cascadedTtsVoiceCustom', 'TTS 自定义音色 ID', 256],
   ]) {
     assert.match(html, new RegExp(`<select id="${preset}"`))
     assert.match(
       html,
-      new RegExp(`<input type="text" id="${custom}"[^>]*maxlength="64"[^>]*aria-label="${label}"[^>]*hidden`),
+      new RegExp(`<input type="text" id="${custom}"[^>]*maxlength="${limit}"[^>]*aria-label="${label}"[^>]*hidden`),
     )
   }
   assert.match(script, /resolveVoiceChoice/)

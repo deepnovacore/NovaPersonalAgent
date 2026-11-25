@@ -7,13 +7,14 @@ import { SystemNotificationsCard } from './system-notifications';
 
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const BRIEF_SLOTS: any[] = [['briefing_outlook', '早间简报', '早间时间', '08:30'], ['briefing_review', '晚间简报', '晚间时间', '18:30']];
+const VOICE_FREQUENCIES = [{ value: 'never', label: '从不' }, { value: 'sometimes', label: '偶尔（约 20%）' }, { value: 'often', label: '经常（约 50%）' }, { value: 'always', label: '总是' }];
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 /**
  * Diary and briefing rows. The diary switch saves immediately; the briefing
  * card keeps an explicit draft (owned by the settings page) until 保存简报设置
  * submits every scheduling field through `discovery.configure` in one command.
  */
-export function ProactivityPanel({ api, diary = false, keyMissing = false, memory, briefingDraft, onBriefingDraftChange }: any) {
+export function ProactivityPanel({ api, diary = false, keyMissing = false, memory, briefingDraft, onBriefingDraftChange, onConfigureVoice }: any) {
     const { state, busy, error, command } = useCommand(api), s = state?.settings ?? {};
     const [localDraft, setLocalDraft] = useState<any>(null);
     const editedDraft = onBriefingDraftChange ? briefingDraft : localDraft;
@@ -95,6 +96,10 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
                     <Field label="每日主动消息上限" type="number" min={1} max={10} step={1} value={s.proactive_daily_cap ?? 5} disabled={busy || !state} onChange={(v: number) => void configure({ proactive_daily_cap: Number.isFinite(v) ? Math.min(10, Math.max(1, Math.round(v))) : 5 }).catch(() => { })}/>
                     <Action aria-label={t('增加上限')} disabled={busy || !state} action={() => configure({ proactive_daily_cap: Math.min(10, (s.proactive_daily_cap ?? 5) + 1) })}>+</Action>
                 </div>
+            </Card>
+            <Card title="主动语音消息" description="部分主动消息会以语音气泡出现，可右键转文本。消息内容会发给你配置的语音合成服务，可能产生费用。">
+                <Field label="语音消息频率" value={s.voice_message_frequency ?? 'sometimes'} options={VOICE_FREQUENCIES} disabled={busy || !state || state.capabilities?.voice_messages !== true} onChange={(voice_message_frequency: string) => void configure({ voice_message_frequency }).catch(() => { })}/>
+                {state && state.capabilities?.voice_messages !== true && <p className="personal-hint" data-tone="warning">{t('尚未配置语音合成。')} <Action id="voice-messages-configure" action={() => onConfigureVoice?.()}>{t('去配置')}</Action></p>}
             </Card>
             <SystemNotificationsCard api={api} />
             {keyMissing && <Card title="资讯相关度" description="未配置资讯评分密钥时，会用对话模型判断相关度；你的兴趣、文章标题和摘要会发给它。">
