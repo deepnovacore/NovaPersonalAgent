@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import '../memory/local_memory_store.dart';
 import '../memory/local_memory_tools.dart';
@@ -752,7 +753,25 @@ class ToolRegistry {
           return {'status': 'failed', 'error': 'file_not_utf8'};
         }
       case 'web.fetch':
-        return fetch(args['url'] as String);
+        try {
+          return await fetch(args['url'] as String);
+        } on Exception catch (failure) {
+          // A read that failed changed nothing: say so, so the model can go
+          // on (another address, the browser) instead of the turn ending as
+          // an unknown outcome.
+          final text = switch (failure) {
+            FormatException(:final message) => message,
+            TimeoutException(:final message) => message ?? '',
+            HttpException(:final message) => message,
+            _ => '',
+          };
+          return {
+            'status': 'failed',
+            'reason': text.startsWith('web_fetch_') ? text : 'web_fetch_failed',
+            'message':
+                'Nothing was fetched. Try another address or another tool, or tell the user.',
+          };
+        }
       case 'device.run_task':
         if (runChatTask != null) return runChatTask!(args, operationId);
         return requestDeviceTask!(args, operationId);

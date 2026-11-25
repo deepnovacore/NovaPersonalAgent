@@ -1036,6 +1036,42 @@ void main() {
     expect((await run('new'))['status'], 'outcome_unknown');
     expect(starts, 1);
   });
+  test('a failed fetch is an answer the model can act on', () async {
+    final journal = ToolJournal(MemoryPersistence());
+    await journal.open();
+    final failures = <Exception>[
+      const HttpException('web_fetch_http_404'),
+      TimeoutException('web_fetch_timeout'),
+      const SocketException('no route'),
+    ];
+    final registry = ToolRegistry(
+      snapshot: emptyLife,
+      hasConflict: () => false,
+      mutate: (_, {required operationId}) async => {},
+      allowedWebDomains: {'example.com'},
+      fetch: (_) async => throw failures.removeAt(0),
+    );
+    final runner = ToolRunner(registry: registry, journal: journal);
+    for (final reason in [
+      'web_fetch_http_404',
+      'web_fetch_timeout',
+      'web_fetch_failed',
+    ]) {
+      final result = await runner.run(
+        turnId: 't',
+        callId: reason,
+        name: 'web_fetch',
+        arguments: {'url': 'https://example.com/$reason'},
+        approve: (_) async => true,
+      );
+      // Not `outcome_unknown`: that would end the turn.
+      expect(result['status'], 'completed');
+      expect(result['data'], containsPair('status', 'failed'));
+      expect(result['data'], containsPair('reason', reason));
+    }
+    expect(journal.hasUnresolved, false);
+  });
+
   test(
     'web prompt injection cannot grant writes, add tools or authorize internal HTTP',
     () async {
