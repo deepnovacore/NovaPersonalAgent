@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {SourceProcessingAgent} from '../src/personal-agent/source-processing-agent.js'
 import {emptyUnderstanding} from '../src/personal-agent/understanding-products.js'
 import type {PersonalAgentHost} from '../src/personal-agent/host.js'
-import type {ScheduleRun} from '../src/personal-agent/scheduled-tasks.js'
+import type {JobRun} from '../src/personal-agent/background-job.js'
 import type {ProfileInput} from '../src/personal-agent/profile-warmup.js'
 
 for(const mode of ['direct','observed','profile_only','foreground','revoked','statement'] as const)test(`compose preserves original factual text despite generated project judgments (${mode})`,async()=>{
@@ -12,8 +12,8 @@ for(const mode of ['direct','observed','profile_only','foreground','revoked','st
  const original={...ref,source_key:'source',text,version:'v1',source_kind:'conversation',observed_at:'2026-10-18T01:00:00Z',locator:mode==='statement'?'profile-statement:v1':'conversation',source_metadata:null}
  const project={id:'orchard',name:'Orchard',relation:'participating' as const,status:'current' as const,summary:'Derived project judgment',as_of:null,refs:[{entry_id:'message',version:'v1'}]}
  const products={...emptyUnderstanding(),projects:[project]}
- const batch={items:[ref],provider:'provider',run_id:'run',task_id:'task',status:'bound',profile_only:mode==='profile_only'}
- const run={run_id:'run',task_id:'task',stage:'bound',processing:{batch_id:'batch',recipe:'provider',calls:[]}}
+ const batch={items:[ref],provider:'provider',run_id:'run',task_id:'pipeline:run',status:'bound',profile_only:mode==='profile_only'}
+ const run={run_id:'run',subject:'batch',tag:'provider',ended_at:null},job={getRun:()=>run,reserve:()=>Promise.resolve(),signal:new AbortController().signal}
  const generated:ProfileInput[][]=[],observed:ProfileInput[][]=[]
  let publication:Record<string,unknown>|undefined
  let foregroundBusy=false,consumer='provider'
@@ -35,11 +35,11 @@ for(const mode of ['direct','observed','profile_only','foreground','revoked','st
   sourceProcessingProfile:(entries:ProfileInput[])=>{try{generated.push(structuredClone(entries));if(mode==='foreground')foregroundBusy=true;if(mode==='revoked')consumer='changed';return Promise.resolve({about:null,work:[],interests:[]});}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}},
  }
  const host={options:{memory:()=>memory},
-  schedules:{getRun:()=>run,reserveSourceProcessingModelCall:()=>Promise.resolve(run)},
+  jobs:{job:()=>job},
   sourceProcessingForegroundBusy:()=>foregroundBusy,sourceProjectRoots:()=>[],
   snapshot:()=>({settings:{timezone:'UTC'}}),understandingProductsChanged:()=>{/* This fixture deliberately has no side effects. */},
  } as unknown as PersonalAgentHost
- const composing=new SourceProcessingAgent(host).compose(run as unknown as ScheduleRun,{batch_id:'batch',task_id:'task',run_id:'run'})
+ const composing=new SourceProcessingAgent(host).compose(run as unknown as JobRun,{batch_id:'batch',task_id:'pipeline:run',run_id:'run'})
  if(mode==='revoked'){
   await assert.rejects(composing,/processing_context_unavailable/)
   assert.equal(publication,undefined,'a changed model authorization must still prevent publication')

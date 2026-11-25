@@ -200,17 +200,17 @@ async function run() {
 
   /**
    * The product's source-processing pipeline itself (claim -> bind -> read -> products + profile -> publish -> commit),
-   * driven by SourceProcessingAgent.runBatch against the copy's ledger with a real ScheduleService for budget and backoff.
+   * driven by SourceProcessingAgent.runBatch against the copy's ledger with a real job ledger for budget and backoff.
    * Only the host shell is a shim: no conversations, tasks, timeline or connectors are started.
    */
   async function pipeline() {
     const t = Date.now()
     // This mode writes. A ledger file that is a symlink or has another hard link could be the live ledger reached through the copy.
     for (const file of [ledger, ledger + '-wal', ledger + '-shm']) { if (!existsSync(file)) continue; const info = lstatSync(file); if (!info.isFile() || info.nlink !== 1) fail('--only pipeline needs a ledger that is a regular, unlinked file inside the copy') }
-    const [{SourceProcessingAgent}, {ScheduleService}] = await Promise.all(['personal-agent/source-processing-agent', 'personal-agent/scheduled-tasks'].map(load))
+    const [{SourceProcessingAgent}, {BackgroundJobLedger}] = await Promise.all(['personal-agent/source-processing-agent', 'personal-agent/background-job'].map(load))
     // A fresh run ledger each time: an earlier attempt's failure backoff must not block this one.
-    const schedules = new ScheduleService(join(work, `pipeline-schedules-${Date.now()}.json`)); await schedules.open()
-    const host = {options: {memory: () => memory, userScope: 'live-pipeline'}, schedules, sourceProcessingForegroundBusy: () => false, sourceProjectRoots: () => [],
+    const jobs = new BackgroundJobLedger(join(work, `pipeline-jobs-${Date.now()}.json`)); await jobs.open()
+    const host = {options: {memory: () => memory, userScope: 'live-pipeline'}, jobs, sourceProcessingForegroundBusy: () => false, sourceProjectRoots: () => [],
       sourceProcessingNow: () => Date.now(), snapshot: () => ({settings: {timezone}}), understandingProductsChanged: () => {}, scheduledTaskTick: async () => {},
       news: {clearSeededInterests: async () => {}}, life: {snapshot: () => ({todos: [], goals: [], ideas: []})}}
     // One claim scans at most 200 queued source events and returns nothing when none of them is authorized for this
@@ -231,11 +231,11 @@ async function run() {
         if (!batch && n === 0) { await op({action: 'refresh'}); refreshed = true; batch = await claimNext() }
         if (!batch) break
         const started = Date.now(), finished = await agent.runBatch(batch)
-        batches.push({items: batch.items.length, profile_only: batch.profile_only === true, outcome: finished.terminal_summary?.outcome ?? null, failure: agent.lastFailure,
-          model_calls: finished.processing?.model_calls ?? 0, reserved_output_tokens: finished.processing?.reserved_output_tokens ?? 0, elapsed_ms: Date.now() - started})
-        if (finished.terminal_summary?.outcome !== 'completed') break
+        batches.push({items: batch.items.length, profile_only: batch.profile_only === true, outcome: finished.outcome, failure: agent.lastFailure,
+          model_calls: finished.model_calls, reserved_output_tokens: finished.reserved_output_tokens, elapsed_ms: Date.now() - started})
+        if (finished.outcome !== 'completed') break
       }
-    } finally { await agent.close(); await schedules.close() }
+    } finally { await agent.close(); await jobs.close() }
     const after = await op({action: 'products', include_dismissed: true}), draft = after.draft ?? null
     report.pipeline_claims = {claims, refreshed, stale_batch: stale ? {status: stale.status, bound: !!stale.task_id} : null, pending_changes_after: (await op({action: 'status'})).pending_changes}
     const kinds = rows => Object.fromEntries([...new Set(rows.map(row => row.kind))].map(kind => [kind, rows.filter(row => row.kind === kind).length]))

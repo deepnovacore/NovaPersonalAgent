@@ -28,7 +28,7 @@ test('appends keep the compaction metadata; a compaction runs once per configure
  const claim=async()=>await op({action:'claim',local_day:today()}) as ProcessingBatch|null
  const run=async(batch:ProcessingBatch)=>{
   const finished=await host.sourceProcessingAgent.runBatch(batch)
-  assert.equal(finished.terminal_summary?.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
+  assert.equal(finished.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
  }
  try{
   await host.open();await host.command({type:'personal.command',request_id:'timezone',method:'discovery.configure',params:{timezone:timeZone}})

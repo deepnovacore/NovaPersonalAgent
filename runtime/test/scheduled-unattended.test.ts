@@ -5,7 +5,6 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
-import {executeScheduleCommand} from '../src/personal-agent/schedule-api.js'
 const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
 const input={title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily' as const,timezone:'UTC',time:'10:00'},context}
 const authority={user_scope:'test',source:'ui' as const,origin_ref:'ui:create',source_refs:[],allowed_context:context}
@@ -75,10 +74,3 @@ test('a run waiting on changed authorization ends at once with the withheld noti
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('the built-in processing rule is invisible to schedule commands',()=>fixture(async host=>{
- const builtin=await host.schedules.ensureSourceProcessing('test'),mine=await host.schedules.create('a',input,authority)
- const source={user_scope:'test',source:'ui' as const,origin_ref:'ui:list',source_refs:[]}
- const list=await executeScheduleCommand(host,'schedules.list',{},'list',source) as {items:{id:string}[]}
- assert.deepEqual(list.items.map(item=>item.id),[mine.id])
- for(const method of ['schedules.get','schedules.history'])await assert.rejects(executeScheduleCommand(host,method,{id:builtin.id},method,source),/schedule_not_found/)
-}))

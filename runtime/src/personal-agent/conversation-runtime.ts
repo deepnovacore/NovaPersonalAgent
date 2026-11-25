@@ -146,8 +146,6 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    return {...workbench,runTurn:async(text,signal,context)=>{addDependencies(options.host.referenceContextDependencies(context?.references??[]));await authorizeContext(true);const result=await workbench.runTurn(text,signal,context);return {...result,context_dependencies:mergeContextDependencies(contextDependencies,result.context_dependencies)}}}
   }
   if(conversation.kind==='schedule'&&!execution)throw Error('scheduled_execution_required')
-  // Source processing runs in its own pipeline and never reaches a conversation runtime.
-  if(execution&&options.host.schedules.getRun(execution.run_id).processing)throw Error('scheduled_execution_required')
   const audioDrops:Record<string,number>={};let audioDropReportedAt=0
   let audioIdentityEpoch=-1;let audioIdentitySync:Promise<void>|undefined
   const settings=options.settings

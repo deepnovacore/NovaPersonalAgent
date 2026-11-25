@@ -1,28 +1,8 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtemp,rm,realpath} from 'node:fs/promises'
+import {mkdtemp,rm,realpath,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {ScheduleService} from '../src/personal-agent/scheduled-tasks.js'
-
-test('built-in registration is durable, default on, and never claimed as an ordinary daily schedule',async()=>{
- const dir=await mkdtemp(join(await realpath(tmpdir()),'source-schedule-'));let now=new Date('2026-10-12T01:00:00Z')
- try{const service=new ScheduleService(join(dir,'schedules.json'),undefined,()=>now);await service.open()
- const first=await service.ensureSourceProcessing('test');assert.equal(first.enabled,true)
- assert.equal((await service.ensureSourceProcessing('test')).id,first.id)
- now=new Date('2026-10-13T01:00:00Z');assert.deepEqual(await service.claimDue(),[])
- const run=await service.claimSourceProcessing(first.id,'private-batch-sentinel','private-recipe-sentinel');assert.doesNotMatch(run.input.goal,/private-batch-sentinel|private-recipe-sentinel/);assert.match(run.input.goal,/exactly \{"action":"read"\}/);assert.equal(run.processing?.batch_id,'private-batch-sentinel');assert.equal(run.processing?.recipe,'private-recipe-sentinel');assert.equal((await service.claimSourceProcessing(first.id,'private-batch-sentinel','private-recipe-sentinel')).run_id,run.run_id)
- await assert.rejects(service.runNow('fake',first.id,first.revision),/builtin_schedule/)
- await service.close();const recovered=new ScheduleService(join(dir,'schedules.json'),undefined,()=>now);await recovered.open()
- assert.equal(recovered.activeRuns()[0]?.run_id,run.run_id)
- for(let i=0;i<8;i++)await recovered.reserveSourceProcessingModelCall(run.run_id,1000)
- await assert.rejects(recovered.reserveSourceProcessingModelCall(run.run_id,1000),/processing_model_budget_exhausted/)
- await recovered.markFinished(run.run_id,{outcome:'failed',text:'failed',evidence_refs:[],published:true})
- assert.equal(recovered.get(first.id).processing?.failures,1)
- await assert.rejects(recovered.claimSourceProcessing(first.id,'retry','recipe'),/processing_backoff/)
- await recovered.close()
- }finally{await rm(dir,{recursive:true,force:true})}
-})
 
 import {DatabaseSync} from 'node:sqlite'
 import {initializeMemory,memoryOperation} from '../src/memory-substrate/store.js'
@@ -42,26 +22,27 @@ function pipelineFixture(dir:string,extra:()=>Record<string,unknown>=()=>({})){
  const make=()=>new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory,pool:new SuggestionPool(),evidence:()=>null})
  let n=0
  const add=()=>{const at=new Date().toISOString(),id=pipelinePrefix+'e:'+ ++n,source_id=pipelinePrefix+'s:'+n;memoryOperation(db,'append_evidence',{id,source_id,source_kind:'file',locator:'notes-'+n+'.md',raw_text:'Sample notes '+n+'.',hash:'v'+n,observed_at:at,recorded_at:at,trust:'untrusted_external'});memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:pipelineProvider,embedding_provider:null,conversation_providers:[]}});return id}
- const settled=async(host:PersonalAgentHost,count:number)=>{const end=Date.now()+15000;while(Date.now()<end&&host.schedules.terminalRuns().length<count)await new Promise(r=>setTimeout(r,10));await host.sourceProcessingAgent.idle()}
- return {db,op,make,add,settled,revoke:()=>{consumer='changed'}}
+ const ended=(host:PersonalAgentHost)=>host.sourceProcessingAgent.job.runs().filter(run=>run.ended_at)
+ const settled=async(host:PersonalAgentHost,count:number)=>{const end=Date.now()+15000;while(Date.now()<end&&ended(host).length<count)await new Promise(r=>setTimeout(r,10));await host.sourceProcessingAgent.idle()}
+ return {db,op,make,add,settled,ended,revoke:()=>{consumer='changed'}}
 }
 
 test('a source change runs its batch through the pipeline with no task, conversation, feed item or message',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'source-pipeline-')),f=pipelineFixture(dir);let host=f.make()
  try{
-  await host.open();assert.equal(host.schedules.terminalRuns().length,0)
+  await host.open();assert.equal(f.ended(host).length,0)
   f.add();await host.sourceChanged({revision:1,phase:'ready'});await f.settled(host,1)
-  const first=host.schedules.terminalRuns()
-  assert.equal(first.length,1);assert.equal(first[0]!.terminal_summary?.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
+  const first=f.ended(host)
+  assert.equal(first.length,1);assert.equal(first[0]!.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
   assert.equal((await f.op({action:'status'}) as {completed_batches:number}).completed_batches,1)
   // The next batch in the same host completes too: nothing from the first run is left holding the rule.
   f.add();await host.sourceChanged({revision:2,phase:'ready'});await f.settled(host,2)
-  assert.deepEqual(host.schedules.terminalRuns().map(run=>run.terminal_summary?.outcome),['completed','completed'])
-  assert.equal(host.schedules.activeRuns().length,0);assert.equal(host.tasks.list().length,0);assert.equal(host.snapshot().tasks.length,0);assert.equal(host.snapshot().feed.length,0)
+  assert.deepEqual(f.ended(host).map(run=>run.outcome),['completed','completed'])
+  assert.equal(host.sourceProcessingAgent.job.activeRuns().length,0);assert.deepEqual(host.schedules.list(),[],'no schedule rule stands in for the job');assert.equal(host.schedules.terminalRuns().length,0);assert.equal(host.tasks.list().length,0);assert.equal(host.snapshot().tasks.length,0);assert.equal(host.snapshot().feed.length,0)
   assert.equal(host.conversationSnapshot().messages.length,0)
   assert.equal(host.sourceProcessingAgent.profileSnapshot().processing.length,2)
   await host.close();host=f.make();await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle()
-  assert.equal(host.schedules.terminalRuns().length,2,'a restart with nothing new starts nothing');assert.equal(host.tasks.list().length,0)
+  assert.equal(f.ended(host).length,2,'a restart with nothing new starts nothing');assert.equal(host.tasks.list().length,0)
  }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -71,13 +52,12 @@ test('a batch claimed under another recipe fails its run, is retired and backs o
   await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();f.add()
   const batch=await f.op({action:'claim'}) as ProcessingBatch
   const run=await host.sourceProcessingAgent.runBatch({...batch,provider:'recipe-before-upgrade'})
-  assert.equal(run.terminal_summary?.outcome,'failed');assert.equal(host.sourceProcessingAgent.lastFailure,'processing_recipe_changed')
+  assert.equal(run.outcome,'failed');assert.equal(host.sourceProcessingAgent.lastFailure,'processing_recipe_changed')
   const status=await f.op({action:'status'}) as {active_batch:ProcessingBatch|null;completed_batches:number}
   assert.equal(status.active_batch,null);assert.equal(status.completed_batches,0)
-  const rule=host.schedules.list().find(item=>item.processing)!
-  assert.equal(rule.processing!.failures,1);assert.ok(Date.parse(rule.processing!.next_attempt)>Date.now())
+  assert.equal(host.sourceProcessingAgent.job.failures,1);assert.equal(host.sourceProcessingAgent.job.ready(),false)
   // Backoff holds the next claim; the sources are still there for the attempt after it.
-  await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();assert.equal(host.schedules.terminalRuns().length,1)
+  await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();assert.equal(f.ended(host).length,1)
  }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -88,7 +68,7 @@ test('authorization changed mid-batch publishes nothing, fails the run and leave
  try{
   await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();f.add()
   const run=await host.sourceProcessingAgent.runBatch((await f.op({action:'claim'}) as ProcessingBatch))
-  assert.equal(run.terminal_summary?.outcome,'failed');assert.equal(host.sourceProcessingAgent.lastFailure,'processing_context_unavailable')
+  assert.equal(run.outcome,'failed');assert.equal(host.sourceProcessingAgent.lastFailure,'processing_context_unavailable')
   assert.equal(published,0);assert.equal(f.db.prepare('SELECT count(*) AS n FROM processing_profiles').get()!.n,0)
   const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
   const mine=await host.schedules.create('mine',{title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
@@ -97,26 +77,46 @@ test('authorization changed mid-batch publishes nothing, fails the run and leave
  }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('a batch committed before its run was recorded recovers as a success, and a task an older version bound is ended',async()=>{
+test('a batch committed before its run was recorded recovers as a success',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'source-recover-')),f=pipelineFixture(dir);let host=f.make()
  try{
   await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();f.add()
   // The ledger commit landed, the process stopped before the run was marked finished.
-  const first=await f.op({action:'claim'}) as ProcessingBatch,rule=await host.schedules.ensureSourceProcessing('test')
-  const committed=await host.schedules.claimSourceProcessing(rule.id,first.id,first.provider),owner={batch_id:first.id,task_id:'pipeline:'+committed.run_id,run_id:committed.run_id}
-  await host.schedules.bindTask(committed.run_id,owner.task_id);await f.op({action:'bind',...owner});await f.op({action:'read',batch_id:first.id});await f.op({action:'commit',...owner,topics:[]})
+  const first=await f.op({action:'claim'}) as ProcessingBatch
+  const committed=await host.sourceProcessingAgent.job.start(first.id,first.provider),owner={batch_id:first.id,task_id:'pipeline:'+committed.run_id,run_id:committed.run_id}
+  await f.op({action:'bind',...owner});await f.op({action:'read',batch_id:first.id});await f.op({action:'commit',...owner,topics:[]})
   await host.close();host=f.make();await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle()
-  assert.equal(host.schedules.getRun(committed.run_id).terminal_summary?.outcome,'completed')
-  assert.equal(host.schedules.list().find(item=>item.processing)!.processing!.failures,0,'a lost receipt is not a failure and does not back off')
-  // A run an older version left bound to a real task: the run fails and the task ends with it.
-  f.add();const second=await f.op({action:'claim'}) as ProcessingBatch,legacy=await host.schedules.claimSourceProcessing(rule.id,second.id,second.provider)
-  const task=await host.tasks.delegate('scheduled:'+legacy.run_id,legacy.input)
-  await host.schedules.bindTask(legacy.run_id,task.id);await f.op({action:'bind',batch_id:second.id,task_id:task.id,run_id:legacy.run_id});await host.tasks.recoveryWait(task.id,'task_origin_unavailable')
-  await host.close();host=f.make();await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle()
-  assert.equal(host.schedules.getRun(legacy.run_id).terminal_summary?.outcome,'failed')
+  assert.equal(host.sourceProcessingAgent.job.getRun(committed.run_id).outcome,'completed')
+  assert.equal(host.sourceProcessingAgent.job.failures,0,'a lost receipt is not a failure and does not back off')
+ }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('what an older version left under the built-in schedule rule is cleared on start: rule, runs, bound task and batch',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'source-legacy-')),f=pipelineFixture(dir);let host=f.make()
+ try{
+  await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();f.add()
+  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const mine=await host.schedules.create('mine',{title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
+  const batch=await f.op({action:'claim'}) as ProcessingBatch,ruleId='builtin-source-0123',runId='legacy-run'
+  const input={execution_route:'nova' as const,conversation_id:'schedule:'+ruleId,conversation_generation:0,goal:'Process sources',acceptance:['Processed'],origin_ref:'schedule-run:'+runId,trigger:{kind:'schedule' as const,schedule_id:ruleId,run_id:runId,definition_revision:1,definition_hash:'0'.repeat(64)}}
+  const task=await host.tasks.delegate('scheduled:'+runId,input)
+  await f.op({action:'bind',batch_id:batch.id,task_id:task.id,run_id:runId});await host.tasks.recoveryWait(task.id,'task_origin_unavailable')
+  // A client had taken the task over: it still ends.
+  const waiting=host.tasks.get(task.id);await host.tasks.control('take',{task_id:task.id,goal_revision:waiting.goal_revision,control_revision:waiting.control_revision},{kind:'nova'},{kind:'user',client_id:'desk'})
+  await host.close()
+  const path=join(dir,'personal.json.schedules.json'),state=JSON.parse(await readFile(path,'utf8')) as {items:Record<string,unknown>[];runs:Record<string,unknown>[]}
+  const rule={...state.items[0]!,id:ruleId,title:'资料增量整理',next_slot:null,authority:{user_scope:'test',source:'builtin',origin_ref:'builtin:source-processing',source_refs:[],allowed_context:context},processing:{failures:0,next_attempt:new Date().toISOString()}}
+  state.items.push(rule);state.runs.push({processing:{batch_id:batch.id,recipe:batch.provider,attempts:[],exhausted:false,calls:[]},run_id:runId,schedule_id:ruleId,definition_revision:1,definition_hash:'0'.repeat(64),definition:{title:'资料增量整理',goal:'Process sources',acceptance:['Processed'],rule:{kind:'daily',timezone:'UTC',time:'00:00'},context},authority:rule.authority,slot:null,trigger:'scheduled',claimed_at:new Date().toISOString(),input,stage:'bound',task_id:task.id,prepared_namespace:null,terminal_summary:null})
+  await writeFile(path,JSON.stringify(state))
+  host=f.make();await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle()
+  assert.deepEqual(host.schedules.list().map(item=>item.id),[mine.id]);assert.equal(host.schedules.findRun(runId),null)
   assert.equal(host.tasks.get(task.id).phase,'cancelled');assert.equal(host.tasks.get(task.id).pending_delivery,undefined)
+  assert.equal(host.snapshot().conversations.items.some(item=>item.id==='schedule:'+ruleId),false)
+  // The batch the old task held is released and its source is processed by the job.
+  await f.settled(host,1)
+  assert.equal(f.ended(host)[0]!.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
   assert.equal((await f.op({action:'status'}) as {active_batch:ProcessingBatch|null}).active_batch,null)
-  await assert.rejects(host.openScheduledResult(committed.run_id),/context_authorization_changed/,'an internal run has no result to open')
+  await host.flushNotifications();assert.equal(host.conversationSnapshot().messages.length,0)
  }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -129,7 +129,7 @@ test('one batch at a time: a second caller is refused while a batch is in flight
   await assert.rejects(host.sourceProcessingAgent.runBatch(batch),/processing_busy/)
   // Closing aborts the batch in flight and waits for it; nothing is published after the abort.
   const closing=host.sourceProcessingAgent.close();release();await closing
-  assert.equal((await first).terminal_summary?.outcome,'failed')
+  assert.equal((await first).outcome,'failed')
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM processing_profiles').get()!.n,0)
   await assert.rejects(host.sourceProcessingAgent.runBatch(batch),/processing_busy/)
  }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
@@ -139,11 +139,11 @@ test('a run left active by a stopped process fails on the next start without sur
  const dir=await mkdtemp(join(await realpath(tmpdir()),'source-restart-')),f=pipelineFixture(dir);let host=f.make()
  try{
   await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();f.add()
-  const batch=await f.op({action:'claim'}) as ProcessingBatch,rule=await host.schedules.ensureSourceProcessing('test')
-  const run=await host.schedules.claimSourceProcessing(rule.id,batch.id,batch.provider),owner={batch_id:batch.id,task_id:'pipeline:'+run.run_id,run_id:run.run_id}
-  await host.schedules.bindTask(run.run_id,owner.task_id);await f.op({action:'bind',...owner})
+  const batch=await f.op({action:'claim'}) as ProcessingBatch
+  const run=await host.sourceProcessingAgent.job.start(batch.id,batch.provider),owner={batch_id:batch.id,task_id:'pipeline:'+run.run_id,run_id:run.run_id}
+  await f.op({action:'bind',...owner})
   await host.close();host=f.make();await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle()
-  assert.equal(host.schedules.getRun(run.run_id).terminal_summary?.outcome,'failed')
+  assert.equal(host.sourceProcessingAgent.job.getRun(run.run_id).outcome,'failed')
   assert.equal((await f.op({action:'status'}) as {active_batch:ProcessingBatch|null}).active_batch,null)
   await host.flushNotifications()
   assert.equal(host.tasks.list().length,0);assert.equal(host.snapshot().tasks.length,0);assert.equal(host.conversationSnapshot().messages.length,0)
@@ -210,7 +210,7 @@ test('compose deduplicates restored references across slices of one long documen
    sourceProcessingObserve:()=>Promise.resolve({observations:[{kind:'work',text:'Long-term project research',refs:Array.from({length:3},()=>({entry_id:id,version:'v1'}))}],candidates:{work:[],interests:[],keywords:[]},stats:{candidates:0,dedup_dropped:0}}),
    sourceProcessingProfile:()=>Promise.resolve({about:{text:'Long-term project research',refs:[{entry_id:id,version:'v1'}]},work:[],interests:[]})} as unknown as PersonalMemoryResource
   const run=await host.sourceProcessingAgent.runBatch(batch)
-  assert.equal(run.terminal_summary?.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
+  assert.equal(run.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
   assert.equal(stored.length,1)
   assert.deepEqual(stored[0]!.refs,batch.items)
  }finally{await host.close();db.close();await rm(dir,{recursive:true,force:true})}
@@ -237,7 +237,7 @@ test('profile rule migration reuses observations and products without regenerati
   memory={sourceProcessing:op,sourceProcessingConsumer:()=>provider,
    sourceProcessingProducts:()=>{throw Error('unchanged products must not regenerate')},sourceProcessingObserve:()=>{throw Error('unchanged observations must not regenerate')},
    sourceProcessingProfile:(_entries:unknown,_signal:unknown,_authorize:unknown,_modelCall:unknown,observations:unknown[])=>{generated++;assert.equal(observations.length,1);return Promise.resolve({about:{text:'Rewritten portrait',refs},work:[],interests:[]})}} as unknown as PersonalMemoryResource
-  assert.equal((await host.sourceProcessingAgent.runBatch(batch)).terminal_summary?.outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
+  assert.equal((await host.sourceProcessingAgent.runBatch(batch)).outcome,'completed',host.sourceProcessingAgent.lastFailure??'')
   assert.equal(generated,1)
   const snapshot=await op({action:'products'}) as {draft:{about:{text:string}};suggestions:unknown[]}
   assert.equal(snapshot.draft.about.text,'Rewritten portrait');assert.deepEqual(snapshot.suggestions,products.suggestions)
@@ -259,7 +259,7 @@ test('saved observations cannot commit a batch whose Profile publication failed'
   const batch=await op({action:'claim'}) as ProcessingBatch
   memory={sourceProcessing:op,sourceProcessingConsumer:()=>provider,sourceProcessingObserve:()=>Promise.resolve({observations:[{kind:'work',text:'Develops Orchard',refs:[{entry_id:id,version:'v1'}]}],candidates:{work:[],interests:[],keywords:[]},stats:{candidates:0,dedup_dropped:0}}),sourceProcessingProfile:()=>{throw new DOMException('Model timed out','TimeoutError')}} as unknown as PersonalMemoryResource
   const run=await host.sourceProcessingAgent.runBatch(batch)
-  assert.equal(run.terminal_summary?.outcome,'failed');assert.match(host.sourceProcessingAgent.lastFailure??'',/timed out/iu)
+  assert.equal(run.outcome,'failed');assert.match(host.sourceProcessingAgent.lastFailure??'',/timed out/iu)
   const state=await op({action:'batch',batch_id:batch.id}) as {observed:boolean;published?:boolean;batch:ProcessingBatch}
   assert.equal(state.observed,true);assert.equal(state.published,false);assert.notEqual(state.batch.status,'completed')
   assert.equal((await op({action:'status'}) as {completed_batches:number}).completed_batches,0)

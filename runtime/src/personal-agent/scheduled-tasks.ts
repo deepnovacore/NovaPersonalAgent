@@ -1,4 +1,3 @@
-import {SOURCE_PROCESSING_GOAL} from '../core/source-processing-instructions.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {z} from 'zod'
@@ -18,7 +17,7 @@ const slotSchema=z.object({scheduled_at:instant,local_date:z.string(),local_time
 const definitionSchema=scheduleInputSchema.extend({shared:z.object({owner_revision:z.number().int().nonnegative()}).optional(),processing:z.object({failures:z.number().int().nonnegative(),next_attempt:instant}).strict().optional(),spent:z.literal(true).optional(),id,revision:z.number().int().positive(),enabled:z.boolean(),archived:z.boolean(),authority:authoritySchema,cursor:instant,next_slot:slotSchema.nullable(),missed_count:z.number().int().nonnegative(),dst_gap_count:z.number().int().nonnegative()}).strict()
 export type Schedule=z.infer<typeof definitionSchema>
 const summarySchema=z.object({outcome:z.enum(['completed','cancelled','missed','skipped','failed']),text:z.string().max(16000),evidence_refs:z.array(id).max(128),consumer:id.nullable().optional(),memory_origin:z.enum(['non_product']).optional(),published:z.boolean()}).strict()
-// Preserve accounting metadata written by newer runtimes sharing this local store.
+// `processing` (here and on the rule) is read only so dropLegacyProcessing can remove what older versions stored.
 const runSchema=z.object({processing:z.object({batch_id:id,recipe:id,attempts:z.array(id).max(24).default([]),exhausted:z.boolean().default(false),model_calls:z.number().int().nonnegative().optional(),reserved_output_tokens:z.number().int().nonnegative().optional(),calls:z.array(id).max(24)}).strict().optional(),run_id:id,schedule_id:id,definition_revision:z.number().int().positive(),definition_hash:id,definition:scheduleInputSchema,authority:authoritySchema,slot:slotSchema.nullable(),trigger:z.enum(['scheduled','manual']),claimed_at:instant,input:internalTaskInputSchema,stage:z.enum(['claimed','bound','prepared','terminal']),task_id:id.nullable(),prepared_namespace:id.nullable(),terminal_summary:summarySchema.nullable()}).strict()
 export type ScheduleRun=z.infer<typeof runSchema>
 const adoptionResultSchema=z.object({id,version:z.number().int().positive()}).strict()
@@ -61,35 +60,14 @@ export class ScheduleService{
   const items=structuredClone(runs.slice(offset,offset+limit))
   return {items,next_cursor:offset+limit<runs.length?items.at(-1)!.run_id:null}
  }
- /** Host-only default registration; public schedule input cannot set processing metadata. */
- ensureSourceProcessing(scope:string):Promise<Schedule>{
-  const key='builtin-source-'+scheduleHash(scope).slice(0,24),prior=this.#state.items.find(item=>item.id===key)
-  if(prior?.goal===SOURCE_PROCESSING_GOAL)return Promise.resolve(structuredClone(prior))
-  return this.#mutate(next=>{
-   const existing=next.items.find(item=>item.id===key)
-   if(existing){existing.goal=SOURCE_PROCESSING_GOAL;existing.revision++;return structuredClone(existing)}
-   const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,search:false}
-   const item:Schedule={id:key,revision:1,enabled:true,archived:false,title:'资料增量整理',goal:SOURCE_PROCESSING_GOAL,acceptance:['The batch was durably processed through source__process finish, with current authorization and grounded topic references.'],rule:{kind:'daily',timezone:'UTC',time:'00:00'},context,authority:{user_scope:id.parse(scope),source:'builtin',origin_ref:'builtin:source-processing',source_refs:[],allowed_context:context},cursor:this.now().toISOString(),next_slot:null,missed_count:0,dst_gap_count:0,processing:{failures:0,next_attempt:this.now().toISOString()}}
-   next.items.push(item);return structuredClone(item)
-  })
+ /**
+  * Source processing once kept its runs here under a built-in rule; they now live in the background job ledger. The
+  * schemas still read that state so an upgraded store opens, and this removes it.
+  */
+ dropLegacyProcessing():Promise<void>{
+  if(!this.#state.items.some(item=>item.processing)&&!this.#state.runs.some(run=>run.processing))return Promise.resolve()
+  return this.#mutate(next=>{const gone=new Set(next.items.filter(item=>item.processing).map(item=>item.id));next.items=next.items.filter(item=>!gone.has(item.id));next.runs=next.runs.filter(run=>!run.processing&&!gone.has(run.schedule_id))})
  }
- claimSourceProcessing(scheduleId:string,batchId:string,recipe:string):Promise<ScheduleRun>{
-  return this.#mutate(next=>{
-   const item=next.items.find(item=>item.id===scheduleId)
-   if(!item?.processing||!item.enabled||item.archived)throw Error('builtin_schedule')
-   const runId=scheduleHash([item.id,id.parse(batchId),id.parse(recipe)]),prior=next.runs.find(run=>run.run_id===runId)
-   if(prior)return structuredClone(prior)
-   if(Date.parse(item.processing.next_attempt)>+this.now())throw Error('processing_backoff')
-   if(next.runs.some(run=>run.schedule_id===item.id&&run.stage!=='terminal'))throw Error('schedule_running')
-   const run=this.#run(item,null,'scheduled',runId);run.processing={batch_id:batchId,recipe,attempts:[],exhausted:false,calls:[]};next.runs.push(run);return structuredClone(run)
-  })
- }
- reserveSourceProcessingModelCall(runId:string,maxTokens:number){return this.#changeRun(runId,run=>{
-  if(!run.processing||run.stage==='terminal')throw Error('builtin_schedule')
-  const count=run.processing.model_calls??0,budget=run.processing.reserved_output_tokens??0
-  if(count>=8||budget+maxTokens>64000)throw Error('processing_model_budget_exhausted')
-  run.processing.model_calls=count+1;run.processing.reserved_output_tokens=budget+maxTokens
- })}
  async create(requestId:string,value:ScheduleInput,source:ScheduleCreateAuthority):Promise<Schedule>{
   const input=scheduleInputSchema.parse(value),authority=authoritySchema.parse(source)
   this.#context(input.context,authority)
@@ -122,7 +100,6 @@ export class ScheduleService{
  delete(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'delete',null,item=>{item.archived=true;item.enabled=false;item.next_slot=null})}
  async runNow(requestId:string,scheduleId:string,expectedRevision:number):Promise<ScheduleRun>{
   const item=this.get(scheduleId)
-  if(item.processing)throw Error('builtin_schedule')
   return this.#mutate(next=>this.#request(next,item.authority.user_scope,requestId,{operation:'run_now',scheduleId,expectedRevision},'run',()=>{
    const current=this.#current(next,scheduleId,expectedRevision)
    if(next.runs.some(run=>run.schedule_id===scheduleId&&run.stage!=='terminal'))throw Error('schedule_running')
@@ -134,7 +111,7 @@ export class ScheduleService{
   return this.#mutate(next=>{
    const now=this.now(),claimed:ScheduleRun[]=[]
    for(const item of next.items){
-    if(item.processing||!item.enabled||item.archived||+now<=Date.parse(item.cursor))continue
+    if(!item.enabled||item.archived||+now<=Date.parse(item.cursor))continue
     const due=collectDueOccurrences(item.rule,new Date(item.cursor),now),next_slot=nextOccurrence(item.rule,now),spent=item.rule.kind==='once'&&!next_slot
     // The cursor only moves when a slot was reached; an idle tick must leave the state untouched (see #mutate).
     if(!due.latest&&!due.missed_count&&!due.dst_gaps.length&&!spent&&isDeepStrictEqual(next_slot,item.next_slot))continue
@@ -161,7 +138,7 @@ export class ScheduleService{
  markPrepared(runId:string,namespace:string){return this.#changeRun(runId,run=>{if(!run.task_id||namespace!=='schedule-run:'+run.run_id)throw Error('invalid_run_namespace');if(run.stage==='terminal')throw Error('run_terminal');run.prepared_namespace=namespace;run.stage='prepared'})}
  markFinished(runId:string,summary:ScheduleRun['terminal_summary']){
   const parsed=summarySchema.parse(summary)
-  return this.#changeRun(runId,(run,next)=>{if(run.terminal_summary){if(scheduleHash({...run.terminal_summary,published:false})!==scheduleHash({...parsed,published:false}))throw Error('run_result_conflict');return}run.stage='terminal';run.terminal_summary=parsed;const current=next.items.find(item=>item.id===run.schedule_id);if(current?.processing){current.processing.failures=parsed.outcome==='completed'?0:current.processing.failures+1;current.processing.next_attempt=new Date(this.now().getTime()+(parsed.outcome==='completed'?0:Math.min(3600000,60000*2**Math.min(current.processing.failures-1,6)))).toISOString()}})
+  return this.#changeRun(runId,run=>{if(run.terminal_summary){if(scheduleHash({...run.terminal_summary,published:false})!==scheduleHash({...parsed,published:false}))throw Error('run_result_conflict');return}run.stage='terminal';run.terminal_summary=parsed})
  }
  /** The caller publishes after telling the user, so an interrupted notice is retried. */
  markWithheld(runId:string){return this.#changeRun(runId,run=>{if(run.terminal_summary?.published)return;run.stage='terminal';run.terminal_summary={...(run.terminal_summary?.memory_origin?{memory_origin:run.terminal_summary.memory_origin}:{}),outcome:'failed',text:SCHEDULED_WITHHELD_TEXT,evidence_refs:[],published:false}})}
@@ -174,7 +151,7 @@ export class ScheduleService{
  #context(context:ScheduleContext,authority:ScheduleCreateAuthority){for(const key of Object.keys(context) as (keyof ScheduleContext)[])if(context[key]&&!authority.allowed_context[key])throw Error('context_not_authorized')}
  #current(next:State,scheduleId:string,revision:number){z.number().int().positive().parse(revision);const item=next.items.find(item=>item.id===id.parse(scheduleId));if(!item||item.archived)throw Error('schedule_not_found');if(item.revision!==revision)throw Error('stale_schedule');return item}
  #edit(requestId:string,scheduleId:string,revision:number,operation:string,input:unknown,change:(item:Schedule)=>void):Promise<Schedule>{
-  const existing=this.get(scheduleId);if(existing.processing)throw Error('builtin_schedule');const scope=existing.authority.user_scope
+  const existing=this.get(scheduleId),scope=existing.authority.user_scope
   return this.#mutate(next=>this.#request(next,scope,requestId,{operation,scheduleId,revision,input},'schedule',()=>{const item=this.#current(next,scheduleId,revision);change(item);item.revision++;return item})) as Promise<Schedule>
  }
  #request(next:State,scope:string,requestId:string,body:unknown,kind:'schedule'|'run',create:()=>Schedule|ScheduleRun){
@@ -184,7 +161,7 @@ export class ScheduleService{
   const result=create();next.receipts[key]={hash:payload,kind,id:kind==='schedule'?(result as Schedule).id:(result as ScheduleRun).run_id}
   return structuredClone(result)
  }
- #changeRun(runId:string,change:(run:ScheduleRun,next:State)=>void|Promise<void>){return this.#mutate(async next=>{const run=next.runs.find(run=>run.run_id===id.parse(runId));if(!run)throw Error('schedule_run_not_found');await change(run,next);return structuredClone(run)})}
+ #changeRun(runId:string,change:(run:ScheduleRun)=>void){return this.#mutate(next=>{const run=next.runs.find(run=>run.run_id===id.parse(runId));if(!run)throw Error('schedule_run_not_found');change(run);return structuredClone(run)})}
  #mutate<T>(change:(next:State)=>T|Promise<T>):Promise<T>{
   const pending=this.#tail.then(async()=>{
    const next=structuredClone(this.#state),result=await change(next)
