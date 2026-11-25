@@ -268,4 +268,77 @@ void main() {
     calls.decline();
     await pending;
   });
+
+  group('candidates', () {
+    const first = {'name': '小店', 'number': '+1 555 555 0100', 'address': '一号路'};
+    const second = {'name': '分店', 'number': '+15555550101'};
+
+    test(
+      'are validated, dialable forms stored, invalid ones dropped',
+      () async {
+        platform.invalidNumbers.add('112');
+        final c = build();
+        final pending = c.request({
+          ..._args,
+          'candidates': [
+            first,
+            {'name': '急救', 'number': '112'},
+            second,
+          ],
+        });
+        await settle();
+        expect(c.proposal!.task.candidates.map((e) => e.number), [
+          '+15555550100',
+          '+15555550101',
+        ]);
+        c.decline();
+        await pending;
+      },
+    );
+
+    test('the task number joins the list when it is not among them', () async {
+      final c = build();
+      final pending = c.request({
+        ..._args,
+        'number': '+15555550102',
+        'candidates': [first, second],
+      });
+      await settle();
+      final numbers = c.proposal!.task.candidates.map((e) => e.number);
+      expect(numbers, ['+15555550102', '+15555550100', '+15555550101']);
+      expect(c.proposal!.task.number, '+15555550102');
+      c.decline();
+      await pending;
+    });
+
+    test('a candidate already carrying the number is not duplicated', () async {
+      final c = build();
+      final pending = c.request({
+        ..._args,
+        'candidates': [first, second],
+      });
+      await settle();
+      expect(c.proposal!.task.candidates.map((e) => e.number), [
+        '+15555550100',
+        '+15555550101',
+      ]);
+      expect(c.proposal!.task.candidates.first.address, '一号路');
+      c.decline();
+      await pending;
+    });
+
+    test('without candidates there is nothing to choose', () async {
+      final c = build();
+      final pending = c.request(_args);
+      await settle();
+      expect(c.proposal!.task.candidates, isEmpty);
+      c.decline();
+      await pending;
+    });
+
+    test('malformed candidates are refused', () async {
+      final result = await build().request({..._args, 'candidates': 'x'});
+      expect(result, {'status': 'refused', 'reason': 'invalid_candidates'});
+    });
+  });
 }

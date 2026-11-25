@@ -177,4 +177,83 @@ void main() {
     });
     await tester.pumpAndSettle(const Duration(seconds: 9));
   });
+
+  group('candidates', () {
+    const other = '+15555550101';
+    Future<void> proposeWith(WidgetTester tester, List<Map> candidates) async {
+      await tester.runAsync(() async {
+        unawaited(
+          calls.request({
+            'number': '+15555550100',
+            'goal': '订位',
+            'callee': '小店',
+            'number_source': '高德地图',
+            'candidates': candidates,
+          }),
+        );
+        await settle();
+      });
+    }
+
+    testWidgets('two candidates show both full numbers; picking one dials it', (
+      tester,
+    ) async {
+      await proposeWith(tester, [
+        {'name': '小店', 'number': '+15555550100', 'address': '一号路'},
+        {'name': '分店', 'number': other},
+      ]);
+      await open(tester);
+      expect(find.text('+15555550100'), findsOneWidget);
+      expect(find.text(other), findsOneWidget);
+      expect(find.text('一号路'), findsOneWidget);
+      expect(find.text('号码来源：高德地图'), findsOneWidget);
+      expect(callButton(tester).onPressed, isNotNull);
+
+      await tester.tap(find.byKey(const ValueKey('candidate:$other')));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, '拨打'));
+      await tester.pump();
+      final task = await tester.runAsync(() => calls.proposal!.decision.future);
+      expect(task!.number, other);
+    });
+
+    testWidgets('the matching candidate is preselected', (tester) async {
+      await proposeWith(tester, [
+        {'name': '分店', 'number': other},
+        {'name': '小店', 'number': '+15555550100'},
+      ]);
+      await open(tester);
+      await tester.tap(find.widgetWithText(FilledButton, '拨打'));
+      await tester.pump();
+      final task = await tester.runAsync(() => calls.proposal!.decision.future);
+      expect(task!.number, '+15555550100');
+    });
+
+    testWidgets('a single candidate looks like today', (tester) async {
+      await proposeWith(tester, [
+        {'name': '小店', 'number': '+15555550100'},
+      ]);
+      await open(tester);
+      expect(find.text('选择要拨打的号码'), findsNothing);
+      expect(find.text('+15555550100'), findsOneWidget);
+    });
+
+    testWidgets('the call button waits for readiness with candidates', (
+      tester,
+    ) async {
+      platform.readiness = const CallReadiness(
+        supported: true,
+        helper: true,
+        granted: false,
+        phonePermission: false,
+        phase: 'none',
+      );
+      await proposeWith(tester, [
+        {'name': '小店', 'number': '+15555550100'},
+        {'name': '分店', 'number': other},
+      ]);
+      await open(tester);
+      expect(callButton(tester).onPressed, isNull);
+    });
+  });
 }

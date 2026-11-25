@@ -24,6 +24,9 @@ class FakeCallPlatform implements CallPlatform {
     phase: 'ready',
   );
   Object? startError, validateError;
+
+  /// Numbers `validate` rejects as undialable (emergency or special codes).
+  final invalidNumbers = <String>{};
   String? prepareError;
   bool permissionGranted = true;
   String callId = 'c1';
@@ -65,6 +68,9 @@ class FakeCallPlatform implements CallPlatform {
     log.add('validate:$number');
     final error = validateError;
     if (error != null) throw error;
+    if (invalidNumbers.contains(number)) {
+      throw PlatformException(code: 'invalid_number');
+    }
     return number.replaceAll(' ', '');
   }
 

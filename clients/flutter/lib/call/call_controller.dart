@@ -274,7 +274,11 @@ class CallController extends ChangeNotifier {
     final CallTask task;
     try {
       final parsed = CallTask.fromArguments(arguments, language: language());
-      task = parsed.copyWith(number: await platform.validate(parsed.number));
+      final number = await platform.validate(parsed.number);
+      task = parsed.copyWith(
+        number: number,
+        candidates: await _validCandidates(parsed.candidates, number),
+      );
     } on FormatException catch (e) {
       return {'status': 'refused', 'reason': 'invalid_${e.message}'};
     } on PlatformException catch (e) {
@@ -311,6 +315,29 @@ class CallController extends ChangeNotifier {
     }
     final result = await _run(confirmed);
     return result.toToolResult();
+  }
+
+  /// The candidates the platform accepts, with their dialable numbers. Others
+  /// are dropped. When any were supplied, the task's own [number] stays
+  /// choosable: it leads the list unless a candidate already carries it.
+  Future<List<CallCandidate>> _validCandidates(
+    List<CallCandidate> supplied,
+    String number,
+  ) async {
+    if (supplied.isEmpty) return const [];
+    final valid = <CallCandidate>[];
+    for (final c in supplied) {
+      try {
+        final dialable = await platform.validate(c.number);
+        if (!valid.any((v) => v.number == dialable)) {
+          valid.add(c.withNumber(dialable));
+        }
+      } catch (_) {}
+    }
+    if (!valid.any((c) => c.number == number)) {
+      valid.insert(0, CallCandidate(name: '', number: number));
+    }
+    return List.unmodifiable(valid.take(CallTask.maxCandidates));
   }
 
   /// Reads the saved choice once; later changes go through [setMonitor].

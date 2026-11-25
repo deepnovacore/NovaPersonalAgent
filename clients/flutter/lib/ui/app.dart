@@ -28,6 +28,7 @@ import '../call/call_controller.dart';
 import 'call_answering_settings.dart';
 import '../call/call_platform.dart';
 import '../call/call_sheet.dart';
+import '../call/number_lookup.dart';
 import '../voice/audio_owner.dart';
 import '../voice/voice_companion.dart';
 import '../voice/phone_task_pet.dart';
@@ -572,6 +573,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     readDeviceTasks: readDeviceTasks,
                     requestDeviceTask: requestDeviceTask,
                     placeCall: callController?.request,
+                    findNumber:
+                        callController == null || requestDeviceTask == null
+                        ? null
+                        : NumberLookup(
+                            listApps: listDeviceApps!,
+                            runTask: requestDeviceTask,
+                            validate: callController!.platform.validate,
+                          ).find,
                   ),
           );
       host.deviceHeldByOther ??= () =>

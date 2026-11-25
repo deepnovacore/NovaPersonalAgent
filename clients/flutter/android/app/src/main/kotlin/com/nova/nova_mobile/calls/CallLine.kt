@@ -4,6 +4,7 @@ import android.os.Build
 import android.telecom.Call
 import android.telecom.VideoProfile
 import androidx.annotation.RequiresApi
+import com.nova.nova_mobile.CallGuard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -61,6 +62,28 @@ object CallLine {
         CallAnswering.changed()
     }
 
+    /** Live calls now; a lookup's [UnexpectedCallGuard] leaves these alone. */
+    internal fun liveCalls(): Set<Call> = service?.calls?.filter { it.details.state != Call.STATE_DISCONNECTED }?.toSet().orEmpty()
+
+    /**
+     * Disconnects live outgoing calls that are not in [known] and are not the call of Nova's running [CallRuns.current];
+     * true when any was found. While Nova's own call is being placed (claimed, not yet reported) nothing is touched.
+     */
+    @Synchronized
+    internal fun disconnectUnexpectedOutgoing(known: Set<Call>): Boolean {
+        val bound = service ?: return false
+        val owned = claim?.takeIf { CallRuns.current != null }
+        if (owned != null && owned.call == null) return false
+        val stray = bound.calls.filter { call ->
+            val details = call.details
+            call !in known && call !== owned?.call && details.state != Call.STATE_DISCONNECTED &&
+                (details.callDirection == Call.Details.DIRECTION_OUTGOING || details.state in OUTGOING_STATES)
+        }
+        stray.forEach { runCatching { it.disconnect() } }
+        return stray.isNotEmpty()
+    }
+    private val OUTGOING_STATES = setOf(Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_SELECT_PHONE_ACCOUNT, Call.STATE_PULLING_CALL)
+
     fun activeCall(): Call? = service?.onlyCall()?.takeIf { it.details.state == Call.STATE_ACTIVE }
 
     /** Silences the handset microphone on the call until released; null when there is no call to mute. */
@@ -113,5 +136,18 @@ class MuteLease(private val wasMuted: Boolean, private val apply: (Boolean) -> U
         if (!held) return
         held = false
         if (!wasMuted) apply(false)
+    }
+}
+
+/**
+ * A lookup's net for a call it might have started anyway: outgoing calls that appear after [start] and are not Nova's own
+ * are disconnected. Without the companion binding (not granted, or no call) it finds nothing.
+ */
+@RequiresApi(Build.VERSION_CODES.S)
+class UnexpectedCallGuard private constructor(private val known: Set<Call>) : CallGuard {
+    override fun blockUnexpected(): Boolean = CallLine.disconnectUnexpectedOutgoing(known)
+
+    companion object {
+        fun start() = UnexpectedCallGuard(CallLine.liveCalls())
     }
 }

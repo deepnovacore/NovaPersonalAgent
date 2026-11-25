@@ -112,6 +112,10 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
   bool _settingUp = false, _goalMissing = false;
   String? _setupError;
 
+  /// The number the owner approves; one of the candidates when there is a choice.
+  late String _number = _task.number;
+  bool get _choosing => _task.candidates.length > 1;
+
   String Function(String, String) get t => widget.t;
 
   @override
@@ -141,6 +145,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
     if (goal.isEmpty) return setState(() => _goalMissing = true);
     widget.calls.confirm(
       _task.copyWith(
+        number: _number,
         callerName: _name.text.trim(),
         goal: goal,
         mayShare: _share.text.trim(),
@@ -245,6 +250,58 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
     );
   }
 
+  Widget _candidateList() => NovaCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(t('选择要拨打的号码', 'Choose the number to call'), style: NovaText.group),
+        const SizedBox(height: 6),
+        for (final c in _task.candidates)
+          Semantics(
+            inMutuallyExclusiveGroup: true,
+            checked: c.number == _number,
+            child: InkWell(
+              key: ValueKey('candidate:${c.number}'),
+              onTap: () => setState(() => _number = c.number),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      c.number == _number
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            c.name.isEmpty ? _task.callee : c.name,
+                            style: NovaText.body,
+                          ),
+                          if (c.address.isNotEmpty)
+                            Text(c.address, style: NovaText.caption),
+                          // Never truncated: the owner approves exactly this number.
+                          Text(
+                            c.number,
+                            style: NovaText.title.copyWith(fontSize: 22),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final proposal = _proposal;
@@ -268,10 +325,11 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                       if (_task.callee.isNotEmpty)
                         Text(_task.callee, style: NovaText.heading),
                       // Never truncated: the owner approves exactly this number.
-                      SelectableText(
-                        _task.number,
-                        style: NovaText.title.copyWith(fontSize: 26),
-                      ),
+                      if (!_choosing)
+                        SelectableText(
+                          _number,
+                          style: NovaText.title.copyWith(fontSize: 26),
+                        ),
                       if (_task.numberSource.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
@@ -283,6 +341,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                     ],
                   ),
                 ),
+                if (_choosing) _candidateList(),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Column(

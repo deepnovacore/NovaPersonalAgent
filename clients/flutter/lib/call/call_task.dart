@@ -1,3 +1,26 @@
+/// One number the owner may pick on the confirmation card. Never reaches the
+/// call agent.
+class CallCandidate {
+  const CallCandidate({
+    required this.name,
+    required this.number,
+    this.address = '',
+  });
+  final String name, number, address;
+
+  CallCandidate withNumber(String value) =>
+      CallCandidate(name: name, number: value, address: address);
+
+  @override
+  bool operator ==(Object other) =>
+      other is CallCandidate &&
+      other.name == name &&
+      other.number == number &&
+      other.address == address;
+  @override
+  int get hashCode => Object.hash(name, number, address);
+}
+
 /// What the owner approved for one outgoing call. Nothing outside it reaches the
 /// call agent: no memory, no profile, no conversation history.
 class CallTask {
@@ -10,12 +33,21 @@ class CallTask {
     this.questions = const [],
     this.mayShare = '',
     this.language = 'zh',
+    this.candidates = const [],
   });
   final String number, goal, callee, numberSource, callerName, mayShare;
   final String language;
   final List<String> questions;
 
-  static const maxGoal = 400, maxQuestions = 8, maxLine = 200, maxShare = 600;
+  /// Numbers the owner can choose between on the card; empty when there is no
+  /// choice to make. Never part of the call agent's instructions.
+  final List<CallCandidate> candidates;
+
+  static const maxGoal = 400,
+      maxQuestions = 8,
+      maxLine = 200,
+      maxShare = 600,
+      maxCandidates = 3;
 
   /// Model-authored arguments. Throws [FormatException] naming the bad field.
   factory CallTask.fromArguments(
@@ -44,7 +76,37 @@ class CallTask {
       }
       questions.add(q.trim());
     }
+    final rawCandidates = a['candidates'] ?? const [];
+    if (rawCandidates is! List || rawCandidates.length > maxCandidates) {
+      throw const FormatException('candidates');
+    }
+    final candidates = <CallCandidate>[];
+    for (final c in rawCandidates) {
+      if (c is! Map ||
+          c.keys.any((k) => !{'name', 'number', 'address'}.contains(k))) {
+        throw const FormatException('candidates');
+      }
+      String field(String key, int max, {bool required = false}) {
+        final value = c[key];
+        if (value == null && !required) return '';
+        if (value is! String) throw const FormatException('candidates');
+        final trimmed = value.trim();
+        if (trimmed.length > max || (required && trimmed.isEmpty)) {
+          throw const FormatException('candidates');
+        }
+        return trimmed;
+      }
+
+      candidates.add(
+        CallCandidate(
+          name: field('name', 80, required: true),
+          number: field('number', 40, required: true),
+          address: field('address', 120),
+        ),
+      );
+    }
     return CallTask(
+      candidates: List.unmodifiable(candidates),
       number: text('number', 40, required: true),
       goal: text('goal', maxGoal, required: true),
       callee: text('callee', 80),
@@ -61,7 +123,9 @@ class CallTask {
     String? callerName,
     String? goal,
     String? mayShare,
+    List<CallCandidate>? candidates,
   }) => CallTask(
+    candidates: candidates ?? this.candidates,
     number: number ?? this.number,
     goal: goal ?? this.goal,
     callee: callee,

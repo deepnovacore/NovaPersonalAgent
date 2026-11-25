@@ -154,4 +154,63 @@ void main() {
       ]);
     });
   });
+
+  group('candidates', () {
+    const one = {'name': ' 小店 ', 'number': ' +15555550100 ', 'address': '一号路'};
+
+    test('default to none and are parsed trimmed', () {
+      expect(CallTask.fromArguments(base()).candidates, isEmpty);
+      final task = CallTask.fromArguments({
+        ...base(),
+        'candidates': [
+          one,
+          {'name': '分店', 'number': '+15555550101'},
+        ],
+      });
+      expect(task.candidates, [
+        const CallCandidate(name: '小店', number: '+15555550100', address: '一号路'),
+        const CallCandidate(name: '分店', number: '+15555550101'),
+      ]);
+    });
+
+    test('bad shapes name the candidates field', () {
+      rejects({...base(), 'candidates': 'x'}, 'candidates');
+      rejects({
+        ...base(),
+        'candidates': [one, one, one, one],
+      }, 'candidates');
+      rejects({
+        ...base(),
+        'candidates': ['+15555550100'],
+      }, 'candidates');
+      rejects({
+        ...base(),
+        'candidates': [
+          {'name': '小店'},
+        ],
+      }, 'candidates');
+      rejects({
+        ...base(),
+        'candidates': [
+          {...one, 'extra': 1},
+        ],
+      }, 'candidates');
+      rejects({
+        ...base(),
+        'candidates': [
+          {...one, 'address': 'x' * 121},
+        ],
+      }, 'candidates');
+    });
+
+    test('copyWith keeps them and they never reach the agent', () {
+      final task = CallTask.fromArguments({
+        ...base(),
+        'candidates': [one],
+      });
+      expect(task.copyWith(number: '+15555550101').candidates, task.candidates);
+      expect(callAgentInstructions(task), isNot(contains('一号路')));
+      expect(callAgentInstructions(task), isNot(contains('+15555550100')));
+    });
+  });
 }
