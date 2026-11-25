@@ -18,6 +18,11 @@ test('screens pasted private keys, including truncated blocks, without hiding pu
   assert.deepEqual(policy.scrub('detail', '-----BEGIN PUBLIC KEY-----\nfixture-public-material\n-----END PUBLIC KEY-----'), {kind: 'clean'})
 })
 
+test('every GitHub token prefix is redacted',()=>{
+  const policy=new SensitiveContentPolicy()
+  for(const prefix of ['ghp','gho','ghu','ghs','ghr','github_pat'])assert.deepEqual(policy.scrub('detail',`see ${prefix}_FIXTUREFIXTURE0000 here`),{kind:'redacted',value:'see [redacted] here',matches:1})
+})
+
 test('denies sensitive paths without returning their labels', () => {
   const policy = new SensitivePathPolicy()
   const path = '/repo/.env.production'

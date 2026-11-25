@@ -1,3 +1,4 @@
+import {GITHUB_PROJECT} from '../memory-substrate/profile-source-input.js';
 import {abortable} from '../core/camera-session.js'
 import {contextDependenciesSchema,emptyContextDependencies,mergeContextDependencies,type ContextDependencies} from './context-dependencies.js'
 import {lifestyleNewsInterests} from '../news/interests.js';
@@ -2032,7 +2033,7 @@ export class PersonalAgentHost {
         const retained=await this.#productMemory()?.profileSources?.(this.#profileExternal.map(input=>input.id))??[];
         const memories=await this.authorizedGenerationEntries((await this.#generationMemories([...new Set([...stated,...history.filter(id=>id.startsWith('memory:')).map(id=>id.slice(7))])])).filter((entry):entry is MemoryEntry=>!!entry&&memoryEligibleForDiscovery(entry)));
         const context=timelineContextInputs(this.#sources?.contextEntries?.()??[],memories,history).map(input=>input.kind==='memory'&&!stated.includes(input.id.slice(7))?{...input,history_only:true}:input);
-        return [...messages,...retained.filter(entry=>!messages.some(message=>message.id===entry.id)).map(entry=>({id:entry.id,version:String(entry.version),kind:entry.source?.kind??'memory',text:entry.content,observed_at:entry.observed_at??'',...(entry.source?.relation?{relation:entry.source.relation}:{})})),...context];
+        return [...messages,...retained.filter(entry=>entry.source?.project!==GITHUB_PROJECT&&!messages.some(message=>message.id===entry.id)).map(entry=>({id:entry.id,version:String(entry.version),kind:entry.source?.kind??'memory',text:entry.content,observed_at:entry.observed_at??'',...(entry.source?.relation?{relation:entry.source.relation}:{})})),...context];
     }
     /** Drops only cards whose cited message was really deleted; a paused or re-authorized source leaves cards untouched. */
     async #retireDeletedTimelineMessages():Promise<void>{

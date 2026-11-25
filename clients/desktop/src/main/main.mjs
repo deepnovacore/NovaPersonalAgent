@@ -4,7 +4,8 @@ import {completeConfiguredExperience} from './experience-model.mjs'
 import {probeNativeVoice} from './native-voice-service.mjs'
 import {ChatGptAccounts} from './chatgpt-auth.mjs'
 import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
-import {isEndpointSecret} from '../renderer/compatible-providers.mjs'
+import {createGitHubAuth} from './github-cli.mjs'
+import {isClearableSecret} from '../renderer/compatible-providers.mjs'
 import {installWelcomeIpc} from './welcome-ipc.mjs'
 import {createVisor} from './visor.mjs'
 import {artifactThumbnail} from './artifact-thumbnail.mjs'
@@ -193,6 +194,7 @@ const developmentEnv = !app.isPackaged && existsSync(developmentEnvFile)
   ? parseEnv(readFileSync(developmentEnvFile, 'utf8')) : {}
 // Loaded only when the settings page creates a Host Space; the relay SDK stays out of startup.
 const loadModelRuntime = () => import('@nova-personal-agent/runtime')
+const githubAuth = createGitHubAuth()
 const loadSpaceHostRuntime = () => import('@nova-personal-agent/runtime/space-host')
 const tailscaleRelay = createTailscaleRelay({directory: () => resolve(app.getPath('userData'), 'space', 'relay')})
 // Preserve paths and launch flags already normalized by the source launcher.
@@ -528,8 +530,8 @@ function settingsView() {
   const {secretsPresent: effectivePresence, secretSources} = resolveSecretConfiguration(
     {}, process.env, developmentEnv)
   for (const [key, present] of Object.entries(secretsPresent(currentSettings))) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && currentSettings.secrets?.[key]?.enc === 'cleared') { effectivePresence[key]=false; secretSources[key]='cleared'; continue }
-    if (present && (key === 'composioApiKey' || isEndpointSecret(key) || secretSources[key] !== 'dotenv')) {
+    if (isClearableSecret(key) && currentSettings.secrets?.[key]?.enc === 'cleared') { effectivePresence[key]=false; secretSources[key]='cleared'; continue }
+    if (present && (isClearableSecret(key) || secretSources[key] !== 'dotenv')) {
       effectivePresence[key] = true
       secretSources[key] = 'settings'
     }
@@ -963,11 +965,14 @@ async function applyDesktopSettings(payload, restart = false) {
         capabilitiesChanged = commit.capabilitiesDocument !== undefined
         try { beforeSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec)) } catch { beforeSecrets = undefined }
         let afterSecrets
+        // Read before the synchronous commit, and apart from the launched token: a failed save must not change that one,
+        // and a switched gh login must show up as a change that needs a restart.
+        const auth = (commit.settingsPatch?.githubAuth ?? currentSettings.githubAuth) === 'gh' ? await githubAuth.draft({githubAuth: 'gh'}) : undefined
         const written = await accessCredentials(() => settingsWriter(commit.settingsPatch ?? {}, next => {
           validatePreparedSettings(commit.settingsPatch, publicSettings(next))
           if ([resolve(settingsFile()), resolve(`${settingsFile()}.recovery`)].includes(capabilityPath(next, process.env))) throw invalidCommit('capability_settings_path_conflict')
           const document = commit.capabilitiesDocument ?? readCapabilityDocument(next, process.env)
-          const secrets = decryptSecretsForSpawn(next, secretCodec)
+          const secrets = decryptSecretsForSpawn(next, secretCodec, auth)
           afterSecrets = secrets
           return prepareCapabilityCommit({settings: next, sourceSettings: currentSettings, document: commit.capabilitiesDocument, expectedRevision: commit.capabilitiesBaseRevision,
             environment: capabilityEnvironment(next, secrets, process.env, document), knownSecrets: Object.values(secrets),
@@ -1180,11 +1185,11 @@ function createTray() {
 // and an explicitly refreshed settings projection. Plaintext stays local to those calls;
 // the panel projection caches only examined public data for its settings generation.
 // Unreadable or invalid entries stop the attempt with a bounded, non-retrying error.
-function decryptSecretsForSpawn(settings, codec) {
+function decryptSecretsForSpawn(settings, codec, auth) {
   const present = secretsPresent(settings)
   const decrypted = {}
   for (const key of SECRET_KEYS) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && settings.secrets?.[key]?.enc === 'cleared') { decrypted[key]=''; continue }
+    if (isClearableSecret(key) && settings.secrets?.[key]?.enc === 'cleared') { decrypted[key]=''; continue }
     if (!present[key]) continue
     const plaintext = readSecret(settings, key, codec)
     if (typeof plaintext !== 'string' || !plaintext) {
@@ -1197,7 +1202,7 @@ function decryptSecretsForSpawn(settings, codec) {
       decrypted[key] = plaintext
     }
   }
-  return resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets
+  return (auth ?? githubAuth).apply(settings, resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets)
 }
 
 let chatGptAccounts, chatGptBroker
@@ -1483,6 +1488,7 @@ async function launchBackend(smokeChannel, onExit) {
   let ready
   const diagnostic = createBackendDiagnosticCollector()
   try {
+    await githubAuth.refresh(currentSettings)
     const decryptedSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {startupAttempt: true})
     refreshCapabilityEditor(decryptedSecrets)
     const capabilitiesDocument = launchDocument
@@ -2340,7 +2346,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:settings:personal', async (event, payload) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('connections request rejected')
-    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'discovery.configure', 'news.configure']
+    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'connector.github_connect', 'discovery.configure', 'news.configure']
     if (!payload || Object.getPrototypeOf(payload) !== Object.prototype || Object.keys(payload).sort().join(',') !== 'method,params'
       || !allowed.includes(payload.method) || !payload.params || Object.getPrototypeOf(payload.params) !== Object.prototype
       || JSON.stringify(payload.params).length > 16384) throw new Error('connections request rejected')
@@ -2378,7 +2384,8 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('capability probe rejected')
     try {
       if (!payload || typeof payload !== 'object' || Object.keys(payload).sort().join(',') !== 'document,server' || typeof payload.server !== 'string') throw new Error('invalid')
-      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {retry: true})
+      const auth = await githubAuth.draft(currentSettings)
+      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec, auth), {retry: true})
       assertEditorSafe(payload.document, Object.values(secrets))
       const environment = capabilityEnvironment(currentSettings, secrets, process.env, payload.document)
       const registry = parseCapabilityRegistry(payload.document, environment)

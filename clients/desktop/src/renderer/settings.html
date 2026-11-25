@@ -642,6 +642,14 @@
             <input type="password" id="composioApiKey" placeholder="输入新密钥；留空保持不变" autocomplete="off" spellcheck="false">
             <button type="button" class="clear" data-key="composioApiKey">清除并停用</button>
           </div>
+          <div class="secret" data-key="githubToken">
+            <label for="githubToken">GitHub</label>
+            <span class="badge" id="badge-githubToken">未设置</span>
+            <span class="key-usage" id="usage-githubToken">GitHub 连接与查询；建议用细粒度只读令牌</span>
+            <input type="password" id="githubToken" placeholder="输入新密钥；留空保持不变" autocomplete="off" spellcheck="false">
+            <button type="button" class="clear" data-key="githubToken">清除并停用</button>
+            <a class="key-link" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a>
+          </div>
           <div class="secret" data-key="tavilyApiKey">
             <label for="tavilyApiKey">Tavily</label>
             <span class="badge" id="badge-tavilyApiKey">未设置</span>
@@ -720,7 +728,5 @@
       <button type="button" id="settings-save" disabled>保存</button>
       <button type="button" id="settings-restart" title="使用已保存的配置重启后台服务">重启</button>
     </footer>
-    <script type="module" src="./settings.mjs"></script>
-    <script type="module" src="./visor-settings.mjs"></script>
   </body>
 </html>

@@ -40,7 +40,7 @@ export function attachSources(host,labels,{title='查看依据',renderItem}={}){
  return {info,popover,menu,open,close:()=>closeCurrent(false)}
 }
 
-const channel=source=>new Map([['mail','邮件'],['calendar','日程'],['im',source.provider==='feishu'?'飞书':'IM'],['file','文件'],['conversation','对话'],['task','任务']]).get(source.type)
+const channel=source=>new Map([['mail','邮件'],['calendar','日程'],['im',source.provider==='feishu'?'飞书':source.provider==='github'?'GitHub':'IM'],['file','文件'],['conversation','对话'],['task','任务']]).get(source.type)
 const safeSourceUrl=value=>{try{const url=new URL(value);return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?url.href:null}catch{return null}}
 /** Source channels stay in the info dialog; explicit mentions and lifecycle signals remain visible. */
 export function attachSourceTags(host,sources,{autoRecorded=false,sourceChanged=false,openArticle,title='查看来源'}={}){

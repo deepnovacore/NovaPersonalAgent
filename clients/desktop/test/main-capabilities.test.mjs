@@ -26,7 +26,7 @@ test('actual main prelaunch registry failures stop the supervisor without schedu
   for (const bytes of ['invalid json', ' '.repeat(256 * 1024 + 1), null]) {
     if (bytes === null) await rm(path)
     else await writeFile(path, bytes)
-    const context = vm.createContext({refreshSpaceModels: async () => {}, acceptance: null, readCapabilityDocument, classifyBackendFailure, currentSettings: {capabilitiesConfigPath: path}, process: {env: {}}, desktopConfig: {}, codexStatus: {status: 'ready'}})
+    const context = vm.createContext({refreshSpaceModels: async () => {}, githubAuth: {refresh: async () => {}}, acceptance: null, readCapabilityDocument, classifyBackendFailure, currentSettings: {capabilitiesConfigPath: path}, process: {env: {}}, desktopConfig: {}, codexStatus: {status: 'ready'}})
     vm.runInContext(launch, context)
     let retries = 0
     const supervisor = createBackendSupervisor({start: () => context.launchBackend(), stopBackend: async () => {}, onStatus: () => {}, schedule: () => {retries++; return 1}})
@@ -39,7 +39,7 @@ test('actual main prelaunch registry failures stop the supervisor without schedu
 })
 async function launchEnvironment({codingBackend, desktopConfig = {}, codexStatus = {status: 'ready'}, settings, quitDrain = null}) {
   const specs = []
-  const context = vm.createContext({refreshSpaceModels: async () => {}, acceptance: null, readCapabilityDocument: () => ({version: 1}), classifyBackendFailure,
+  const context = vm.createContext({refreshSpaceModels: async () => {}, githubAuth: {refresh: async () => {}}, acceptance: null, readCapabilityDocument: () => ({version: 1}), classifyBackendFailure,
     accessCredentials: fn => fn(), refreshCapabilityEditor() {}, preferredLanguage: () => 'en', acceptanceBackendSettings: value => value,
     quitDrain, currentSettings: settings ?? (codingBackend === undefined ? {} : {codingBackend}), process: {env: {}, cwd: () => '/tmp'}, desktopConfig, codexStatus, codingBlockedByCodex,
     randomBytes: () => Buffer.alloc(16), createReadinessListener: () => ({endpoint: Promise.resolve('ep'), close() {}}), createBackendDiagnosticCollector: () => ({}),

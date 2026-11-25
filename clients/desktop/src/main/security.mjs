@@ -228,6 +228,7 @@ const API_KEY_PAGES = new Set(['https://bailian.console.aliyun.com/?apiKey=1&tab
   'https://console.volcengine.com/ark/apiKey',
   'https://console.volcengine.com/speech/new/setting/apikeys',
   'https://app.tavily.com/',
+  'https://github.com/settings/personal-access-tokens',
   'https://openrouter.ai/settings/keys'])
 
 export function apiKeyWindowOpenHandler(openExternal) {

@@ -17,19 +17,22 @@ import {buildRenderer, rendererEntries} from './build-renderer.mjs'
 const root = resolve(import.meta.dirname, '..')
 
 const runtimeEntry = resolve(root, '../../runtime/dist/src/desktop-entry.js')
-const npmCli = process.env.npm_execpath
-assert.ok(npmCli, 'npm_execpath is required to build the runtime workspace')
-const runtimeBuild = spawnSync(process.execPath, [
-  npmCli,
-  'run',
-  'build',
-  '--workspace',
-  '@nova-personal-agent/runtime',
-], {
-  cwd: root,
-  encoding: 'utf8',
-})
-assert.equal(runtimeBuild.status, 0, runtimeBuild.stderr)
+// --prebuilt-runtime: the caller (root `npm test`, CI) already compiled runtime/dist in this flow.
+if (!process.argv.includes('--prebuilt-runtime')) {
+  const npmCli = process.env.npm_execpath
+  assert.ok(npmCli, 'npm_execpath is required to build the runtime workspace')
+  const runtimeBuild = spawnSync(process.execPath, [
+    npmCli,
+    'run',
+    'build',
+    '--workspace',
+    '@nova-personal-agent/runtime',
+  ], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  assert.equal(runtimeBuild.status, 0, runtimeBuild.stderr)
+}
 await readFile(runtimeEntry, 'utf8')
 await generateWireFrameTypes(root)
 const targetId = process.platform === 'darwin'

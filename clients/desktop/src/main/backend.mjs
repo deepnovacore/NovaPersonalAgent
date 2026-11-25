@@ -1,5 +1,5 @@
 import {NATIVE_VOICE_PROVIDERS} from '../renderer/native-voice.mjs'
-import {isEndpointSecret, COMPATIBLE_STAGES} from '../renderer/compatible-providers.mjs'
+import {isClearableSecret, COMPATIBLE_STAGES} from '../renderer/compatible-providers.mjs'
 import { createServer } from 'node:net'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -26,6 +26,7 @@ export const SECRET_ENV_MAP = Object.freeze({
   selfHostedLlmApiKey: 'SELF_HOSTED_LLM_API_KEY',
   selfHostedTtsApiKey: 'SELF_HOSTED_TTS_API_KEY',
   composioApiKey: 'COMPOSIO_API_KEY',
+  githubToken: 'NOVA_GITHUB_TOKEN',
   dashscopeApiKey: 'DASHSCOPE_API_KEY',
   stepfunApiKey: 'STEPFUN_API_KEY',
   openaiApiKey: 'OPENAI_API_KEY',
@@ -42,10 +43,10 @@ export const SECRET_ENV_MAP = Object.freeze({
 export function resolveSecretConfiguration(saved = {}, environment = {}, developmentEnv = {}) {
   const secrets = {}, secretsPresent = {}, secretSources = {}
   for (const [key, name] of Object.entries(SECRET_ENV_MAP)) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && saved[key] === '') { secrets[key]=''; secretsPresent[key]=false; secretSources[key]='cleared'; continue }
+    if (isClearableSecret(key) && saved[key] === '') { secrets[key]=''; secretsPresent[key]=false; secretSources[key]='cleared'; continue }
     const fromFile = developmentEnv[name]
     const fromEnvironment = environment[name]
-    const candidates = key === 'composioApiKey' || isEndpointSecret(key)
+    const candidates = isClearableSecret(key)
       ? [['settings', saved[key]], ['dotenv', fromFile], ['environment', fromEnvironment]]
       : [['dotenv', fromFile], ['settings', saved[key]], ['environment', fromEnvironment]]
     const selected = candidates.find(([, value]) => typeof value === 'string' && value.trim() && !CONTROL_CHARACTERS.test(value))
@@ -61,6 +62,7 @@ export function resolveSecretConfiguration(saved = {}, environment = {}, develop
 const ALWAYS_ACTIVE_SECRET_KEYS = Object.freeze([
   'openrouterApiKey',
   'composioApiKey',
+  'githubToken',
   'tavilyApiKey',
   'codexApiKey',
 ])
@@ -708,7 +710,7 @@ export function capabilityEnvironment(settings, decryptedSecrets, parentEnv = {}
     for (const [secretKey, envName] of Object.entries(SECRET_ENV_MAP)) {
       if (!activeSecretKeys.has(secretKey)) continue
       const value = decryptedSecrets[secretKey]
-      if ((secretKey === 'composioApiKey' || isEndpointSecret(secretKey)) && value === '') { env[envName]=''; continue }
+      if (isClearableSecret(secretKey) && value === '') { env[envName]=''; continue }
       if (typeof value !== 'string') continue
       if (CONTROL_CHARACTERS.test(value)) continue
       const trimmed = value.trim()

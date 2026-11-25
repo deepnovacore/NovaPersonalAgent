@@ -60,6 +60,7 @@ const rows: readonly Row[] = [
   ['GIT_CONFIG_GLOBAL', 'host_private', false, false, null, 'Host Git configuration file.', 'Host Git configuration file.'],
   ['OPENROUTER_API_KEY', 'core', true, true, null, 'OpenRouter credential for Jev.', 'OpenRouter credential for Jev.'],
   ['COMPOSIO_API_KEY', 'core', true, true, null, 'Composio application connection credential.', 'Composio application connection credential.'],
+  ['NOVA_GITHUB_TOKEN', 'core', true, true, null, 'GitHub token for the read-only GitHub connector and MCP preset; GITHUB_TOKEN is never read.', 'GitHub 只读连接器与 MCP 预设使用的令牌；不会读取 GITHUB_TOKEN。'],
 
   ['MEMORY_LEDGER_PATH', 'core', false, true, '~/.nova-personal-agent/workspace-graph.sqlite', 'Canonical memory ledger SQLite path; follows the legacy ~/.nova-audio-agent root until it is migrated.', '统一记忆账本 SQLite 路径；旧 ~/.nova-audio-agent 目录迁移完成前沿用旧位置。'],
   ['AOQ_API_HOST', 'host_private', false, false, null, 'AOQ API host used by the remote server.', '远程服务使用的北京 AOQ API 主机。'],
