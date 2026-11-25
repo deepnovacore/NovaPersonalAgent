@@ -163,3 +163,9 @@ for(const missing of ['vision_model','screen_permission','accessibility_permissi
  assert.ok(texts(panel).includes('仍可正常对话和使用其他 Build 工具。'))
  assert.ok(texts(panel).some(value=>value.includes({vision_model:'视觉模型',screen_permission:'屏幕录制',accessibility_permission:'辅助功能'}[missing])))
 })
+
+test('overlay pages and new workbench strings are translated',async context=>{
+ setLanguage('en');context.after(()=>setLanguage('zh-CN'))
+ for(const source of ['等待你在工作台批准下一步','正在停止…','停止失败，请在工作台点击停止','电脑操作暂不可用','当前模型不支持图片，切换到视觉模型后即可使用电脑操作。','需要视觉模型','操作后的屏幕','截图暂不可用。','电脑操作的高级配置无效，请检查后重试。','电脑操作暂时仅支持单屏，调整为单屏后可重新检查。','仍可正常对话和使用其他 Build 工具。'])
+  assert.doesNotMatch(t(source),/\p{Script=Han}/u,source)
+})

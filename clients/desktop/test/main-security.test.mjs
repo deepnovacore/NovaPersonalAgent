@@ -1258,3 +1258,90 @@ test('closing the workbench stays in background and macOS activation reopens it 
  destroyed=true;activate();assert.deepEqual(requests,[])
  destroyed=false;app.isQuitting=true;activate();assert.deepEqual(requests,[]);close({preventDefault(){prevented++}});assert.equal(prevented,1,'real Quit still closes the window')
 })
+
+test('记忆面板 copy stays in sender-validated main IPC instead of web clipboard permission', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(main, /ipcMain\.handle\('nova:memory-board:copy-json', async event => \{\n\s*if \(!boardWindow \|\| event\.sender !== boardWindow\.webContents\)/u)
+  assert.match(main, /clipboard\.writeText\(formatted\.body\)/u)
+})
+
+test('记忆面板 clear is zero-argument, sender-bound, single-flight, and rechecks its captured owner', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const preload = await readFile(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8')
+  const start = main.indexOf("ipcMain.handle('nova:memory-board:clear'")
+  const handler = main.slice(start, main.indexOf("ipcMain.handle('nova:memory-board:copy-json'", start))
+
+  assert.notEqual(start, -1)
+  assert.match(handler, /async \(event, \.\.\.args\) =>/)
+  assert.match(handler, /!boardWindow \|\| event\.sender !== boardWindow\.webContents \|\| args\.length !== 0/)
+  assert.match(handler, /if \(clearingConversation\) return clearingConversation/)
+  assert.match(handler, /const owner = backendControl, generation = backendGeneration, window = boardWindow/)
+  assert.match(handler, /await dialog\.showMessageBox\(window,/)
+  assert.match(handler, /owner !== backendControl \|\| generation !== backendGeneration \|\| window !== boardWindow \|\| window\.isDestroyed\(\)/)
+  assert.match(handler, /owner\.request\('conversation\.clear', \{\}, \{timeoutMs: 60000\}\)/)
+  assert.match(handler, /if \(owner !== backendControl \|\| generation !== backendGeneration\) return \{error: 'unavailable'\}/)
+  assert.match(preload, /clear: \(\) => ipcRenderer\.invoke\('nova:memory-board:clear'\)/)
+})
+
+test('microphone permission starts from the ready orb and every IPC edge is sender-bound', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const preload = await readFile(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8')
+
+  const start = main.slice(main.indexOf('async function start()'))
+  assert.doesNotMatch(start.slice(0, start.indexOf('\n}')), /resolveMicrophonePermission/)
+  assert.match(main, /ipcMain\.handle\('nova:microphone:permission', async event => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\)/)
+  assert.match(main, /resolveMicrophonePermission\(\{\s*platform: process\.platform,\s*systemPreferences,?\s*\}\)/)
+  assert.match(main, /ipcMain\.on\('nova:microphone:status', \(event, status\) => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\) return/)
+  assert.match(main, /ipcMain\.handle\('nova:microphone:retry', event => \{\n\s*if \(!settingsWindow \|\| event\.sender !== settingsWindow\.webContents\)/)
+  assert.match(preload, /requestPermission: \(\) => ipcRenderer\.invoke\('nova:microphone:permission'\)/)
+  assert.match(preload, /report: status => ipcRenderer\.send\('nova:microphone:status', status\)/)
+})
+
+test('main owns the fixed orb menu and validates every menu and board sender', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(source, /ipcMain\.on\('nova:orb-menu:show', event => \{\n\s*if \(mainWindow && event\.sender === mainWindow\.webContents\)/)
+  assert.match(source, /记忆面板/)
+  assert.match(source, /退出 Nova Personal Agent/)
+  assert.match(source, /click: \(\) => app\.quit\(\)/)
+  assert.match(source, /event\.sender !== boardWindow\.webContents/)
+  assert.match(source, /event\.sender === mainWindow\.webContents/)
+
+})
+
+test('camera bootstrap and protocol wiring catch canonical path disclosure or renderer URL choice', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(main, /import \{ startWithSelectedCamera \} from '.\/camera-source\.mjs'/)
+  const bootstrapAssignment = main.slice(main.indexOf('bootstrap = Object.freeze({'))
+  const bootstrapBody = bootstrapAssignment.slice(0, bootstrapAssignment.indexOf('})'))
+  assert.match(bootstrapBody, /cameraSource/)
+  assert.doesNotMatch(
+    bootstrapBody,
+    /camera\.file|cameraPath|DESKTOP_VIDEO_FILE|file:|nova:\/\/orb\/camera-source/u,
+  )
+
+  const load = main.slice(main.indexOf('loadAppWindow(mainWindow'))
+  const loadOptions = load.slice(0, load.indexOf('}).then('))
+  assert.match(loadOptions, /cameraFile: camera\.source === 'file' \? camera\.file : undefined/)
+  assert.match(loadOptions, /fetchCameraFile: \(url, init\) => net\.fetch\(url, init\)/)
+  assert.doesNotMatch(loadOptions, /request\.url|pathname|query|decodeURI/u)
+
+})
+
+test('drag and orb menu paths stay sender validated and bounded', async () => {
+  const mainSource = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(mainSource, /event\.sender === mainWindow\.webContents/)
+  assert.match(mainSource, /validDragDelta/)
+  assert.match(mainSource, /ipcMain\.on\('nova:confirmation-mode', \(event, active\) => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\) return\n\s*if \(typeof active !== 'boolean'\) return/u)
+  assert.match(mainSource, /orbWindow\.finishDrag\(position\)/u)
+  assert.match(mainSource, /label: t\("退出 Nova Personal Agent"\)/)
+  assert.match(mainSource, /click: \(\) => app\.quit\(\)/)
+})
+
+test('main sleeps only the orb, never the workbench', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  assert.match(main, /function sleepOrb\(\) \{\n  if \(presentationMode === 'orb'\) wakeWord\?\.sleep\('bubble'\)/)
+})

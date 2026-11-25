@@ -815,3 +815,44 @@ test('native, StepFun and connector secrets retain boolean presence while plaint
   controller.syncView(publicView({secretsPresent: {...presence, stepfunApiKey: 'unsafe-plaintext', minicpmRealtimeApiKey: false}}))
   assert.deepEqual(controller.snapshot().view.secretsPresent, {minicpmRealtimeApiKey:false,personaplexRealtimeApiKey:true,composioApiKey:true})
 })
+
+test('the settings controller announces completion without stale applied-state copy', () => {
+  assert.doesNotMatch(controllerScript, /已保存·(?:未生效|后端未启动)/u)
+  assert.match(controllerScript, /announce\('complete'\)/)
+})
+
+test('failed application exposes recovery without clearing unsaved drafts or accepting secret changes', async () => {
+  const {createSettingsController} = await import('../src/renderer/settings-controller.mjs')
+  const controller = createSettingsController({
+    api: {set: async () => ({integratedModel: 'previous-model', saved: false,
+      settingsApplyStatus: 'restart_failed', settingsRecoveryAvailable: true})},
+    render: () => {}, status: () => {},
+  })
+  controller.setView({integratedModel: 'previous-model'})
+  controller.stage({integratedModel: 'bad-model'})
+  const result = await controller.save({dashscopeApiKey: 'new-key'})
+  assert.equal(result.saved, false)
+  assert.deepEqual(result.acceptedSecrets, [])
+  assert.equal(controller.snapshot().dirty, true)
+  assert.equal(controller.snapshot().view.settingsRecoveryAvailable, true)
+  assert.equal(controller.snapshot().view.integratedModel, 'bad-model')
+})
+
+test('usage stays current through a stale save reply', async () => {
+  const response = deferred()
+  const renders = []
+  const controller = createSettingsController({api: {set: () => response.promise}, render: view => renders.push(view), status: () => {}})
+  const usage = {requests: 2, costCny: 0.12, pricedReports: 2, missingReports: 0, unpricedReports: 0, rows: [], priceDate: '2026-09-08'}
+  controller.setView(publicView({frontendUsage: {...usage, requests: 1}}))
+  controller.stage({palette: 'graphite'})
+  const saving = controller.save()
+  controller.syncView(publicView({frontendUsage: usage}))
+  response.resolve(publicView({frontendUsage: {...usage, requests: 1}, restarted: false}))
+  await saving
+  assert.equal(renders.at(-1).frontendUsage.requests, 2)
+})
+
+test('settings icon-button styling comes from the shared sprite class', () => {
+  assert.doesNotMatch(css, /--nav-icon|nav-item::before/)
+  assert.match(css, /\.settings-nav \.nav-item \.ui-icon \{[^}]*width:\s*18px/)
+})

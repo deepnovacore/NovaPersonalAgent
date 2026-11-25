@@ -54,3 +54,11 @@ test('orb preload sends only changed Visor state and refresh resends the current
  listeners.get('nova:visor:refresh')();assert.equal(sent.length,3)
  bridge.visor.report({...state});assert.equal(sent.length,3)
 })
+
+test('Visor settings and reports use the published desktop bridge after the app rename',async()=>{
+ const {readFile}=await import('node:fs/promises')
+ const read=path=>readFile(new URL(path,import.meta.url),'utf8')
+ const [preload,main]=await Promise.all([read('../src/preload/preload.cjs'),read('../src/main/main.mjs')])
+ assert.match(preload,/exposeInMainWorld\('novaPersonalAgentDesktop'/)
+ assert.match(main,/onOrb:\(\)=>requestPresentation\('orb'\)/)
+})

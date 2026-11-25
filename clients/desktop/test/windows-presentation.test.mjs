@@ -232,3 +232,10 @@ for (const platform of ['darwin', 'linux']) test(`${platform} keeps the native s
   await handler({sender}, 'orb')
   assert.deepEqual(events, ['listen-show', 'change-bounds', 'show', 'focus'])
 })
+
+test('two-shell construction and system-corner styling are limited to Windows', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const creation = main.slice(main.indexOf('async function createWindow('), main.indexOf('function openMemoryBoard('))
+  assert.match(creation, /if \(process\.platform === 'win32'\) \{\s*windowsPresentation = createWindowsPresentationWindows/u)
+  assert.match(creation, /windowsPresentation\?\.orb \?\? new BrowserWindow\(options\)/u)
+})

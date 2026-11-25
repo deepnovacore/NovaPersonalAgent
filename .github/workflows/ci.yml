@@ -207,18 +207,17 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm install --global npm@11.6.0
       - run: npm ci
-      # `check` compiles runtime/dist once; the steps below reuse it through the run-only scripts.
       - run: npm run check
         env:
           # tsc + eslint over runtime can exceed the default ~2 GB heap on the macOS runner.
           NODE_OPTIONS: --max-old-space-size=4096
-      # Full runtime regression runs on macOS/Linux; Windows keeps platform
-      # coverage plus the desktop/native/installer acceptance below. The space-*
-      # runtime tests run in the space-stack job on all three platforms.
-      - run: npm run test:run --workspace @nova-personal-agent/runtime -- --exclude-prefix space-
+      - run: npm run test:runtime
         if: runner.os != 'Windows'
-      - run: npm run test:win:platform:run --workspace @nova-personal-agent/runtime
+      # Full runtime regression runs on macOS/Linux; Windows keeps platform
+      # coverage plus the desktop/native/installer acceptance below.
+      - run: npm run test:runtime:win:platform
         if: runner.os == 'Windows'
+      # Both runtime test paths above compile runtime/dist (incrementally after check).
       - run: node --test scripts/live/*contract.test.mjs
         working-directory: runtime
       - name: Install Linux desktop test dependencies
@@ -236,12 +235,12 @@ jobs:
       # npm may restore the Electron package without its platform binary from
       # cache. The pinned install script is idempotent and closes that gap.
       - run: node clients/desktop/node_modules/electron/install.js
-      - name: Run desktop tests against the runtime compiled by check
+      - name: Run npm run test:desktop
         shell: pwsh
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "nova-desktop-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-          npm run test:desktop:prebuilt-runtime 2>&1 | Tee-Object "$evidence/desktop-tests.log"
+          npm run test:desktop 2>&1 | Tee-Object "$evidence/desktop-tests.log"
           $code = $LASTEXITCODE
           "exit_code=$code" | Set-Content "$evidence/result.txt"
           if ($code -ne 0 -and '${{ runner.os }}' -eq 'Windows') {

@@ -199,3 +199,21 @@ test('memory board keyboard navigation includes local memory', async () => {
   assert.equal(boardTabForKey('unknown', 'ArrowRight'), null)
   assert.equal(boardTabForKey('memory', 'Enter'), null)
 })
+
+test('the board stylesheet keeps the diagnostics record styling', async () => {
+  const css = await readFile(new URL('../src/renderer/memory-board.css', import.meta.url), 'utf8')
+
+  assert.match(css, /#diagnostics/u)
+  assert.match(css, /\.diagnostic-record/u)
+})
+
+test('the board stylesheet keeps channel card, scroll region and tab styling', async () => {
+  const css = await readFile(new URL('../src/renderer/memory-board.css', import.meta.url), 'utf8')
+
+  assert.match(css, /#channels\s*\{\s*display:\s*block;\s*\}/)
+  assert.doesNotMatch(css, /\.channel-card:nth-child/, 'accents follow the channel, not its slot')
+  assert.match(css, /\.channel-items\s*\{[^}]*overflow:\s*auto;/s)
+  assert.match(css, /font-family:\s*ui-monospace/)
+  assert.match(css, /\.channel-tabs\s*\{[^}]*overflow-x:\s*auto;/s)
+  assert.match(css, /\.channel-tabs \.channel-tab\[aria-selected="true"\]/)
+})
