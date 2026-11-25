@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'local_dialog.dart';
 import 'strings.dart';
 import 'theme.dart';
 
@@ -538,40 +539,48 @@ Future<String?> editTextSheet(
   int lines = 1,
 }) async {
   final controller = TextEditingController(text: value);
+  final dirty = editedSince([controller]);
   final result = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SheetHeader(
-            title: title,
-            cancel: tr(language, 'Cancel'),
-            done: tr(language, 'Save'),
-            onDone: () => Navigator.pop(context, controller.text.trim()),
-          ),
-          // Header stays pinned; the field scrolls when the keyboard leaves little room.
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-              child: TextField(
-                controller: controller,
-                autofocus: true,
-                maxLength: limit,
-                minLines: lines,
-                maxLines: math.max(lines, 6),
-                style: const TextStyle(fontSize: 16, height: 1.4),
-                decoration: InputDecoration(
-                  hintText: hint,
-                  counterStyle: TextStyle(color: Nova.tertiary, fontSize: 12),
+    enableDrag: false,
+    builder: (context) => UnsavedGuard(
+      dirty: dirty,
+      language: language,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SheetHeader(
+              title: title,
+              cancel: tr(language, 'Cancel'),
+              done: tr(language, 'Save'),
+              onDone: () => Navigator.pop(context, controller.text.trim()),
+            ),
+            // Header stays pinned; the field scrolls when the keyboard leaves little room.
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                child: TextField(
+                  controller: controller,
+                  autofocus: true,
+                  maxLength: limit,
+                  minLines: lines,
+                  maxLines: math.max(lines, 6),
+                  style: const TextStyle(fontSize: 16, height: 1.4),
+                  decoration: InputDecoration(
+                    hintText: hint,
+                    counterStyle: TextStyle(color: Nova.tertiary, fontSize: 12),
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );

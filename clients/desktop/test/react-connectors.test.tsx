@@ -387,7 +387,7 @@ test('Space 与手机面板不再包裹卡片，保留原有配对操作', async
     },
   }
   const v = render(<SpaceHostPanel api={api}/>)
-  await waitFor(() => assert.ok(v.getByRole('button', { name: '刷新设备' })))
+  await waitFor(() => assert.ok(v.getByRole('button', { name: '撤销 phone' })))
   assert.ok(v.container.querySelector('.space-host-panel'))
   assert.equal(v.container.querySelector('.im-card'), null, 'Space 页面不应再嵌套 card')
   assert.ok(v.getByRole('button', { name: '生成一次性配对码' }))

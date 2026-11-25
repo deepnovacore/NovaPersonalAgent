@@ -74,7 +74,7 @@ test('secret rows expose one-line present/source badges and hide configured inpu
  const managedInput=managed.querySelector('input[type="password"]') as HTMLInputElement
  assert.equal(managedInput.hidden,true)
  assert.equal(managedInput.disabled,true)
- assert.equal((managed.querySelector('button.clear') as HTMLButtonElement).disabled,true)
+ assert.equal(managed.querySelector('button.clear'),null)
  assert.ok(managed.querySelector('.key-link'),'key rows keep the get-key link')
  const editable=v.container.querySelector('.secret[data-key="stepfunApiKey"]') as HTMLElement
  const editableBadge=editable.querySelector('.badge') as HTMLElement

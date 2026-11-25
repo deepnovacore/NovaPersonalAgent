@@ -12,6 +12,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:nova_audio/channel_audio.dart';
 import 'package:nova_audio/nova_audio.dart';
+import '../conversation/composer_drafts.dart';
 import '../conversation/dictation_composer.dart';
 import '../conversation/phone_dictation.dart';
 import '../voice/audio_owner.dart';
@@ -41,6 +42,7 @@ import 'notification_router.dart';
 import 'host_panel.dart';
 import 'source_panel.dart';
 import 'space_dialog.dart';
+import 'space_leave.dart';
 import 'chat_message.dart';
 import 'space_call_controller.dart';
 import 'space_call_panel.dart';
@@ -63,6 +65,11 @@ Future<String> spaceSavedLanguage() async {
     return system.startsWith('zh') ? 'zh' : 'en';
   }
 }
+
+/// A fingerprint in fours, the way the computer shows it, so the two can be
+/// compared by eye.
+String fingerprintGroups(String value) =>
+    value.replaceAllMapped(RegExp('.{4}(?=.)'), (match) => '${match[0]} ');
 
 class SpaceRoot extends StatefulWidget {
   const SpaceRoot({
@@ -94,6 +101,10 @@ class _SpaceRootState extends State<SpaceRoot> {
   late final catalog = widget.catalog ?? SpaceCatalog();
   String? error;
   bool experienceUnavailable = false;
+  final _leave = SpaceLeave();
+
+  /// Unsent text by Space and conversation, for as long as the App runs.
+  final _drafts = <String, Map<String, String>>{};
   Future<void> nativeScope = Future.value();
   StreamSubscription<dynamic>? pushEvents;
   Future<void> tokenRefresh = Future.value();
@@ -126,6 +137,7 @@ class _SpaceRootState extends State<SpaceRoot> {
 
   void _changed() {
     nativeScope = SpaceNativeScope.activate(catalog.selected);
+    _drafts.removeWhere((id, _) => !catalog.spaces.any((v) => v.id == id));
     if (catalog.ready && pushEvents == null) {
       pushEvents = SpacePushClient.eventStream.listen((raw) {
         final event = Map<String, dynamic>.from(raw as Map);
@@ -151,9 +163,52 @@ class _SpaceRootState extends State<SpaceRoot> {
       catalog.spaces.toList(),
     );
     if (!mounted) return;
-    if (id != null && catalog.selectedId != id) {
+    if (id == null || catalog.selectedId == id) return;
+    if (_leave.loss == null) {
       await catalog.select(id, ignoreMissing: true);
+      return;
     }
+    final name = ExperiencePersona.spaceDisplayName(
+      catalog.spaces.firstWhere((v) => v.id == id),
+    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(t('「$name」有新通知', 'New notification in “$name”')),
+          action: SnackBarAction(
+            label: t('打开', 'Open'),
+            onPressed: () => unawaited(_requestSelect(id)),
+          ),
+        ),
+      );
+  }
+
+  /// Leaves the current Space, asking first when that cuts something short.
+  Future<void> _requestSelect(String? id) async {
+    final loss = _leave.loss;
+    if (loss != null) {
+      final leave = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: Text(t('离开这个 Space？', 'Leave this Space?')),
+          content: Text(loss),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(t('留下', 'Stay')),
+            ),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(t('离开', 'Leave')),
+            ),
+          ],
+        ),
+      );
+      if (leave != true || !mounted) return;
+    }
+    await catalog.select(id, ignoreMissing: true);
   }
 
   @override
@@ -196,7 +251,7 @@ class _SpaceRootState extends State<SpaceRoot> {
             widget.standalonePageBuilder == null)
           StandaloneSpaceBar(
             space: selected,
-            onSwitch: () => catalog.select(null),
+            onSwitch: () => unawaited(_requestSelect(null)),
             language: language,
           ),
         Expanded(
@@ -216,29 +271,37 @@ class _SpaceRootState extends State<SpaceRoot> {
               if (result.connectionState != ConnectionState.done) {
                 return const Center(child: CircularProgressIndicator());
               }
-              return KeyedSubtree(
-                key: ValueKey(selected.id),
-                child: selected.mode == SpaceMode.standalone
-                    // The strip above already consumed the status-bar inset
-                    // through its own SafeArea; the standalone page must not
-                    // apply the same top padding a second time.
-                    ? widget.standalonePageBuilder?.call(
-                            selected,
-                            () => catalog.select(null),
-                          ) ??
-                          MediaQuery.removePadding(
-                            context: context,
-                            removeTop: true,
-                            child: widget.standaloneBuilder(selected),
-                          )
-                    : widget.clientBuilder?.call(selected) ??
-                          SpaceClientScreen(
-                            space: selected,
-                            onSwitchSpace: () => catalog.select(null),
-                            audio: widget.audio,
-                            requestMicrophone: widget.requestMicrophone,
-                            audioOwner: widget.audioOwner,
-                          ),
+              return SpaceLeaveScope(
+                leave: _leave,
+                child: KeyedSubtree(
+                  key: ValueKey(selected.id),
+                  child: selected.mode == SpaceMode.standalone
+                      // The strip above already consumed the status-bar inset
+                      // through its own SafeArea; the standalone page must not
+                      // apply the same top padding a second time.
+                      ? widget.standalonePageBuilder?.call(
+                              selected,
+                              () => unawaited(_requestSelect(null)),
+                            ) ??
+                            MediaQuery.removePadding(
+                              context: context,
+                              removeTop: true,
+                              child: widget.standaloneBuilder(selected),
+                            )
+                      : widget.clientBuilder?.call(selected) ??
+                            SpaceClientScreen(
+                              space: selected,
+                              onSwitchSpace: () =>
+                                  unawaited(_requestSelect(null)),
+                              drafts: _drafts.putIfAbsent(
+                                selected.id,
+                                () => {},
+                              ),
+                              audio: widget.audio,
+                              requestMicrophone: widget.requestMicrophone,
+                              audioOwner: widget.audioOwner,
+                            ),
+                ),
               );
             },
           ),
@@ -935,8 +998,12 @@ class SpaceClientScreen extends StatefulWidget {
     this.audioOwner,
     this.createDictation,
     this.createCall,
+    this.drafts,
   });
   final SpaceRecord space;
+
+  /// Unsent text of this Space by conversation, kept while it is closed.
+  final Map<String, String>? drafts;
 
   /// Replaceable so tests can drive a Space voice call without relay media.
   final SpaceCallController Function(SpaceClientController controller)?
@@ -968,6 +1035,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   bool taskOpen = false;
   String? startupError;
   final chat = TextEditingController();
+  late final drafts = ComposerDrafts(chat, 'chat:main', kept: widget.drafts);
   final petAvatar = PetAvatarStore();
   String? _ideaLanguage;
   late String language = widget.language ?? spacePlatformLanguage();
@@ -1002,6 +1070,26 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     _mode.reset();
   }
 
+  SpaceLeave? _leave;
+  String? _loss() => voiceCall?.busy == true
+      ? t('正在进行的通话会挂断。', 'The call in progress will end.')
+      : dictation?.busy == true
+      ? t('正在听写的内容会丢失。', 'What you are dictating will be lost.')
+      : null;
+
+  /// Moves to another tab or conversation; each composer keeps its own text.
+  void _show(VoidCallback change) {
+    _leaveComposer();
+    setState(change);
+    drafts.show(_composerTarget);
+  }
+
+  /// Hands [text] to the main chat without touching what is written there.
+  void _discuss(String text) {
+    _show(() => tab = 0);
+    drafts.append('chat:main', text);
+  }
+
   late final _mode = DictationMode(chat)..addListener(_changed);
   final _chatFocus = FocusNode();
   final _voiceSettings = VoiceSettings();
@@ -1018,6 +1106,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   @override
   void initState() {
     super.initState();
+    drafts.show(_composerTarget);
+    _leave = SpaceLeaveScope.read(context)?..add(_loss);
     unawaited(petAvatar.load());
     unawaited(_restoreIdeaLanguage());
     unawaited(_open());
@@ -1300,6 +1390,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   @override
   void dispose() {
+    drafts.keep();
+    _leave?.remove(_loss);
     voiceCall?.removeListener(_changed);
     voiceCall?.dispose();
     dictation?.removeListener(_changed);
@@ -1399,7 +1491,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       return;
     }
     if (pageContext != null) Navigator.of(pageContext).pop();
-    setState(() => tab = 0);
+    _show(() => tab = 0);
     unawaited(send(idea: text));
   }
 
@@ -1417,19 +1509,15 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       return;
     }
     final text = idea ?? chat.text;
+    final target = idea == null ? _composerTarget : 'chat:main';
     if (text.trim().isEmpty) return;
     if (idea == null) _leaveDictation();
     setState(() => sending = true);
     try {
-      await controller!.sendChat(
-        text,
-        conversationId: idea == null && tab == 1
-            ? taskConversation ?? 'chat:main'
-            : 'chat:main',
-      );
-      if (idea == null) {
-        chat.clear();
-        _mode.sent();
+      await controller!.sendChat(text, conversationId: target);
+      if (idea == null && mounted) {
+        drafts.sent(target, text);
+        if (target == _composerTarget) _mode.sent();
       }
     } catch (error) {
       message(
@@ -1610,7 +1698,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 children: [
                   Expanded(
                     child: SelectableText(
-                      controller!.fingerprint,
+                      fingerprintGroups(controller!.fingerprint),
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
@@ -1673,15 +1761,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         opening: state.snapshot['timeline_opening'],
         availableEvidenceIds:
             state.snapshot['timeline_available_evidence_ids'] as List? ?? [],
-        onAction: (draft) => setState(() {
-          tab = 0;
-          chat.text = draft;
-        }),
+        onAction: _discuss,
       ),
-      onDiscuss: (text) => setState(() {
-        tab = 0;
-        chat.text = text;
-      }),
+      onDiscuss: _discuss,
     );
   }
 
@@ -1760,11 +1842,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 ),
               );
             } else {
-              _leaveComposer();
-              setState(() {
+              _show(() {
                 taskConversation = id;
                 taskOpen = true;
-                chat.clear();
               });
             }
           },
@@ -1803,7 +1883,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                         )
                         .firstOrNull;
                     if (original != null) {
-                      chat.text = original['text'] as String? ?? '';
+                      drafts.append(
+                        _composerTarget,
+                        original['text'] as String? ?? '',
+                      );
                       setState(() {});
                     }
                   },
@@ -2351,7 +2434,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               // SelectableText would reserve the tile's full three-line height.
               subtitle: SelectionArea(
                 child: Text(
-                  c.fingerprint,
+                  fingerprintGroups(c.fingerprint),
                   style: TextStyle(fontSize: 12, color: Nova.secondary),
                 ),
               ),
@@ -2421,8 +2504,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 tooltip: t('返回任务', 'Back to tasks'),
                 icon: const Icon(LucideIcons.chevronLeft),
                 onPressed: () {
-                  _leaveComposer();
-                  setState(() => taskOpen = false);
+                  _show(() => taskOpen = false);
                 },
               )
             : tab == 3
@@ -2490,8 +2572,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               index: tab,
               onTap: (v) {
                 FocusManager.instance.primaryFocus?.unfocus();
-                if (v != tab) _leaveComposer();
-                setState(() => tab = v);
+                if (v != tab) _show(() => tab = v);
               },
               items: [
                 (

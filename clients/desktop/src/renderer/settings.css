@@ -1767,6 +1767,8 @@ label.toggle-row:last-child,
 /* A single executor category needs no tab bar; the pane caption already names it. */
 .executor-subnav:has(> .executor-tab:only-child) { display: none; }
 /* 创建空间 is the one action on the 设备 page. */
+#space-host-section .space-host-pairing-fingerprint { font-family: ui-monospace, monospace; font-size: 15px; line-height: 1.9; letter-spacing: .04em; user-select: text; }
+#space-host-section .space-host-pairing-fingerprint span { display: inline-block; margin-right: .5em; }
 #space-host-section .space-create { justify-self: start; border-color: transparent; background: var(--nova-accent); color: var(--nova-on-accent); font-weight: 600; }
 #space-host-section .space-create:hover:not(:disabled) { background: var(--nova-accent-hover); color: var(--nova-on-accent); }
 .executor-subnav:has(> .executor-tab:only-child) ~ .executor-pane > .executor-pane-caption { display: none; }

@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
+import '../ui/local_dialog.dart';
+export '../ui/local_dialog.dart' show editedSince;
 
-/// Keep form controllers alive until the dialog has finished its exit animation.
+/// [showLocalDialog] inside the Space's own navigator.
 Future<T?> showSpaceDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
-}) async {
-  final route = DialogRoute<T>(context: context, builder: builder);
-  final result = await Navigator.of(context).push(route);
-  await route.completed;
-  return result;
-}
+  bool Function()? dirty,
+  String language = 'zh',
+}) => showLocalDialog<T>(
+  context: context,
+  builder: builder,
+  dirty: dirty,
+  language: language,
+  useRootNavigator: false,
+);

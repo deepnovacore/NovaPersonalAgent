@@ -124,11 +124,14 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:projects:repair',
     'nova:release-camera:result',
     'nova:settings:changed',
+    'nova:settings:dirty',
     'nova:settings:feishu',
     'nova:settings:get',
     'nova:settings:native-voice',
     'nova:settings:open',
     'nova:settings:personal',
+    'nova:settings:save-request',
+    'nova:settings:save-result',
     'nova:settings:set',
     'nova:settings:test-key',
     'nova:settings:voice-preset',
@@ -321,7 +324,7 @@ test('the settings window is a singleton that never rebinds the shared permissio
   const body = open.slice(0, open.indexOf('\n}\n'))
 
   assert.match(source, /let settingsWindow = null/)
-  assert.match(body, /if \(settingsWindow\) \{\n\s*settingsWindow\.show\(\)\n\s*settingsWindow\.focus\(\)[\s\S]*refreshManagedWorkspaceCapabilities\(\)[\s\S]*return\n\s*\}/)
+  assert.match(body, /if \(settingsWindow\) \{\n\s*revealSettingsWindow\(\)\n[\s\S]*refreshManagedWorkspaceCapabilities\(\)[\s\S]*return\n\s*\}/)
   assert.match(body, /settingsWindowOptions\(preload, launchId, screen\.getDisplayNearestPoint/)
   assert.match(body, /setWindowOpenHandler\(apiKeyWindowOpenHandler\(url => shell\.openExternal\(url\)\)\)/)
   assert.match(body, /allowRendererNavigation\(url\)/)
@@ -797,7 +800,7 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
       quit() { quits++; beforeQuit(event) },
       exit() { assert.fail('normal shutdown must close windows before quitting') },
     },
-    chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: null,
     backendSupervisor: hasBackend ? {stop: () => { backendStops++; return new Promise(resolve => { releaseBackend = resolve }) }} : null, backend: null,
     managedWorkspaceMaintenance: {close: () => new Promise(() => {})}, quitDrain: null, quitDrained: false,
@@ -821,6 +824,42 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
   assert.equal(backendStops, Number(hasBackend))
 })
 
+test('quitting with unsaved settings asks before anything is torn down', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  for (const proceed of [false, true]) {
+    let beforeQuit, quits = 0, prevented = 0, destroyed = 0, cancelled = 0, dirty = true
+    const context = vm.createContext({
+      app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
+      settingsWindow: {isDestroyed: () => false, destroy() { destroyed++; dirty = false }},
+      settingsGuard: {blocks: () => dirty, asking: true, confirm: async () => proceed}, quitAfterSettings: null,
+      chatGptAccounts: {cancel() { cancelled++ }}, chatGptBroker: null,
+    })
+    vm.runInContext(source.slice(source.indexOf("app.on('before-quit'")), context)
+    // Pressed twice while the question, perhaps opened by closing the window, is still up.
+    for (let i = 0; i < 2; i++) beforeQuit({preventDefault() { prevented++ }})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual([prevented, quits, destroyed, cancelled, context.app.isQuitting], [2, proceed ? 1 : 0, proceed ? 1 : 0, 0, undefined])
+  }
+})
+
+test('the unsaved-settings question brings a minimized settings window back first', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  for (const minimized of [true, false]) {
+    const steps = []
+    let guard
+    const context = vm.createContext({
+      createCloseGuard: deps => (guard = deps), app: {}, sourceStartupSmoke: false, acceptance: null, releaseSmokeChannel: null, t: text => text, sendToSettings() {},
+      settingsWindow: {isMinimized: () => minimized, restore: () => steps.push('restore'), show: () => steps.push('show'), focus: () => steps.push('focus')},
+      dialog: {showMessageBox: async () => { steps.push('ask'); return {response: 1} }},
+    })
+    vm.runInContext(source.slice(source.indexOf('function revealSettingsWindow'), source.indexOf('function openSettingsWindow')), context)
+    assert.equal(await guard.ask(), 'cancel')
+    assert.deepEqual(steps, [...(minimized ? ['restore'] : []), 'show', 'focus', 'ask'])
+  }
+})
+
 test('quit kills a local engine that does not stop before its deadline', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
   const {default: vm} = await import('node:vm')
@@ -829,7 +868,7 @@ test('quit kills a local engine that does not stop before its deadline', async (
   const context = vm.createContext({
     computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}}, tailscaleRelay: {close: async () => {}},
     app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
-    chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: {stop: () => new Promise(() => {}), killNow: () => { kills++ }}, ENGINE_STOP_DEADLINE_MS: deadline,
     backendSupervisor: null, backend: null, managedWorkspaceMaintenance: null, quitDrain: null, quitDrained: false,
     wait: milliseconds => new Promise(resolve => { if (milliseconds === deadline) releaseDeadline = resolve }),
