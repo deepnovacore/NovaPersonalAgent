@@ -204,6 +204,40 @@ test('a lock left empty or torn by a power loss is reclaimed, while a live owner
  assert.equal(readFileSync(lock,'utf8'),JSON.stringify({pid:process.pid,token:'live-test-owner'}))
 })
 
+test('a stale-lock reclaim that loses a race to a concurrent unlink retries instead of throwing',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock')
+ const fs=createRequire(import.meta.url)('node:fs') as {unlinkSync:(path:string)=>void}
+ const original=fs.unlinkSync;let raced=0
+ // Another reclaimer removes the dead lock between our re-check and our unlink.
+ fs.unlinkSync=path=>{if(path===lock&&raced++===0)original(path);original(path)};syncBuiltinESMExports()
+ t.after(()=>{fs.unlinkSync=original;syncBuiltinESMExports()})
+ writeFileSync(lock,'')
+ assert.equal(repo.withLock(()=>repo.read()).revisions.length,0)
+ assert.equal(raced>=1,true)
+ assert.equal(existsSync(lock),false)
+ assert.equal(existsSync(join(root,'.nova-memory.lock.reclaim')),false)
+})
+
+test('only the reclaim marker holder may unlink a dead lock, and a stale marker never wedges the store',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock'),marker=join(root,'.nova-memory.lock.reclaim')
+ const deadPid=Number(execFileSync(process.execPath,['-p','process.pid'],{encoding:'utf8'}))
+ const deadLock=JSON.stringify({pid:deadPid,token:'dead-owner'})
+ // A live reclaimer holds the marker: a contender waits and never unlinks the lock itself.
+ writeFileSync(lock,deadLock);writeFileSync(marker,JSON.stringify({pid:process.pid,token:'live-reclaimer'}))
+ assert.throws(()=>new MarkdownRepository(root,{lockWaitMs:50}).withLock(()=>undefined),/BUSY/)
+ assert.equal(readFileSync(lock,'utf8'),deadLock)
+ assert.equal(readFileSync(marker,'utf8'),JSON.stringify({pid:process.pid,token:'live-reclaimer'}))
+ // Markers left by a dead or torn reclaimer are removed once and the dead lock is reclaimed.
+ for(const stale of [JSON.stringify({pid:deadPid,token:'dead-reclaimer'}),'']){
+  writeFileSync(lock,deadLock);writeFileSync(marker,stale)
+  assert.equal(repo.withLock(()=>repo.read()).revisions.length,0,`recovers from marker ${JSON.stringify(stale)}`)
+  assert.equal(existsSync(lock),false)
+  assert.equal(existsSync(marker),false)
+ }
+})
+
 test('the advisory lock never fsyncs while content publication still does',{skip:process.platform==='win32'},t=>{
  const fs=createRequire(import.meta.url)('node:fs') as {fsyncSync:(fd:number)=>void}
  const original=fs.fsyncSync;let calls=0

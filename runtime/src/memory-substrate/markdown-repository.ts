@@ -12,6 +12,7 @@ const MAX_BATCH=64*1024*1024
 const MAX_ENTRIES=10_000
 const MARKER='.nova-memory.json'
 const LOCK_POLL_MS=25
+const RECLAIM_MARKER='.nova-memory.lock.reclaim'
 const LOCK_OWNER=z.object({pid:z.number().int().positive(),token:z.string().min(1).max(128)}).strict()
 const LOCK_SLEEP=new Int32Array(new SharedArrayBuffer(4))
 const JOURNAL='.nova-memory-batch.json'
@@ -103,6 +104,7 @@ export class MarkdownRepository {
   let acquired=false
   try {
    const deadline=Date.now()+this.lockWaitMs
+   let markerAttempt=false
    for(let stale=0;;){
     try{linkSync(join(this.root,contender),lock);acquired=true;break}
     catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
@@ -116,10 +118,24 @@ export class MarkdownRepository {
      Atomics.wait(LOCK_SLEEP,0,0,LOCK_POLL_MS)
      continue
     }
-    if(stale++>=1)throw failure('BUSY')
-    const checked=this.lockOwner(lock)
-    if(checked.bytes!==previous.bytes||checked.ino!==previous.ino||checked.dev!==previous.dev)throw failure('BUSY')
-    unlinkSync(lock)
+    if(stale>=1)throw failure('BUSY')
+    // Only the holder of the reclaim marker may re-check and unlink, so two reclaimers of the same dead lock
+    // cannot have the later unlink remove the lock the earlier one has just acquired.
+    if(!this.claimReclaim(bytes,!markerAttempt)){
+     markerAttempt=true
+     if(Date.now()>=deadline)throw failure('BUSY')
+     Atomics.wait(LOCK_SLEEP,0,0,LOCK_POLL_MS)
+     continue
+    }
+    try{
+     let checked:LockOwner
+     try{checked=this.lockOwner(lock)}
+     catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
+     if(checked.bytes!==previous.bytes||checked.ino!==previous.ino||checked.dev!==previous.dev)throw failure('BUSY')
+     try{unlinkSync(lock)}
+     catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
+     stale++
+    }finally{this.releaseReclaim(bytes)}
    }
    return fn()
   }finally{
@@ -130,6 +146,30 @@ export class MarkdownRepository {
     unlinkSync(join(this.root,contender))
    }
   }
+ }
+ /** Exclusive, non-durable reclaim marker; a marker left by a dead or torn writer is removed at most once per caller. */
+ private claimReclaim(bytes:string,removeStale:boolean):boolean {
+  for(;;){
+   try{this.writeTransient(RECLAIM_MARKER,bytes);return true}
+   catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+   if(!removeStale)return false
+   removeStale=false
+   const marker=join(this.root,RECLAIM_MARKER)
+   let held:LockOwner
+   try{held=this.lockOwner(marker)}
+   catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
+   let dead=held.owner===null
+   if(held.owner!==null)try{process.kill(held.owner.pid,0)}catch(error){dead=(error as NodeJS.ErrnoException).code==='ESRCH'}
+   if(!dead)return false
+   const checked=(()=>{try{return this.lockOwner(marker)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error}})()
+   if(checked&&(checked.bytes!==held.bytes||checked.ino!==held.ino||checked.dev!==held.dev))return false
+   if(checked)try{unlinkSync(marker)}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+  }
+ }
+ private releaseReclaim(bytes:string):void {
+  const marker=join(this.root,RECLAIM_MARKER)
+  try{if(this.lockOwner(marker).bytes===bytes)unlinkSync(marker)}
+  catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
  }
  hasSnapshot():boolean {this.initialize();return hasPath(join(this.root,MARKER))}
 
