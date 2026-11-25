@@ -5,7 +5,7 @@ import {BoundedJsonStore} from '../storage/bounded-json.js'
 import {canonicalJson} from '../text/canonical-json.js'
 
 const id=z.string().min(1).max(512),instant=z.string().datetime(),count=z.number().int().nonnegative()
-const runSchema=z.object({run_id:id,job:id,subject:id,tag:id,started_at:instant,ended_at:instant.nullable(),outcome:z.enum(['completed','failed']).nullable(),model_calls:count,reserved_output_tokens:count})
+const runSchema=z.object({run_id:id,job:id,subject:id,tag:id,started_at:instant,ended_at:instant.nullable(),outcome:z.enum(['completed','failed','cancelled']).nullable(),model_calls:count,reserved_output_tokens:count})
 export type JobRun=z.infer<typeof runSchema>
 const stateSchema=z.object({jobs:z.record(z.string(),z.object({failures:count,next_attempt:instant})),runs:z.array(runSchema).max(1024)})
 type State=z.infer<typeof stateSchema>
@@ -61,13 +61,15 @@ export class BackgroundJob{
  getRun(runId:string):JobRun{const run=this.ledger.read().runs.find(run=>run.job===this.name&&run.run_id===runId);if(!run)throw Error('job_run_not_found');return structuredClone(run)}
  get failures(){return this.ledger.read().jobs[this.name]?.failures??0}
  /** False while the job is backing off after a failure. */
- ready(){const state=this.ledger.read().jobs[this.name];return !state||Date.parse(state.next_attempt)<=+this.ledger.now()}
- /** Starts the run for this subject and tag, or returns the one already recorded for them. */
- start(subject:string,tag:string):Promise<JobRun>{
+ ready(){return this.retryIn()===0}
+ /** Milliseconds until the backoff ends; 0 when the job may start. */
+ retryIn(){const state=this.ledger.read().jobs[this.name];return state?Math.max(0,Date.parse(state.next_attempt)-+this.ledger.now()):0}
+ /** Starts the run for this subject and tag, or returns the one already recorded for them. `force` is a run the user asked for: it does not wait out a backoff. */
+ start(subject:string,tag:string,force=false):Promise<JobRun>{
   return this.ledger.mutate(next=>{
    const run_id=createHash('sha256').update(canonicalJson([this.name,id.parse(subject),id.parse(tag)])).digest('hex'),prior=next.runs.find(run=>run.run_id===run_id)
    if(prior)return structuredClone(prior)
-   if(!this.ready())throw Error('job_backoff')
+   if(!force&&!this.ready())throw Error('job_backoff')
    if(next.runs.some(run=>run.job===this.name&&!run.ended_at))throw Error('job_running')
    const run:JobRun={run_id,job:this.name,subject,tag,started_at:this.ledger.now().toISOString(),ended_at:null,outcome:null,model_calls:0,reserved_output_tokens:0}
    next.runs.push(run);return structuredClone(run)
@@ -81,13 +83,17 @@ export class BackgroundJob{
    run.model_calls++;run.reserved_output_tokens+=maxTokens
   })
  }
- /** Ends a run once; a success clears the backoff, a failure lengthens it. */
- finish(runId:string,outcome:'completed'|'failed'):Promise<JobRun>{
+ /**
+  * Ends a run once; a success clears the backoff, a failure lengthens it, and a cancelled run (stopped for a reason that
+  * says nothing about the work) leaves it alone. `modelCalls` records calls the run counted itself instead of reserving.
+  */
+ finish(runId:string,outcome:'completed'|'failed'|'cancelled',modelCalls?:number):Promise<JobRun>{
   return this.ledger.mutate(next=>{
    const run=next.runs.find(run=>run.job===this.name&&run.run_id===runId);if(!run)throw Error('job_run_not_found')
    if(run.ended_at)return structuredClone(run)
-   const now=this.ledger.now(),failures=outcome==='completed'?0:(next.jobs[this.name]?.failures??0)+1
-   run.ended_at=now.toISOString();run.outcome=outcome
+   const now=this.ledger.now();run.ended_at=now.toISOString();run.outcome=outcome;if(modelCalls!==undefined)run.model_calls=modelCalls
+   if(outcome==='cancelled')return structuredClone(run)
+   const failures=outcome==='completed'?0:(next.jobs[this.name]?.failures??0)+1
    next.jobs[this.name]={failures,next_attempt:new Date(now.getTime()+(failures?this.policy.backoff(failures):0)).toISOString()}
    return structuredClone(run)
   })

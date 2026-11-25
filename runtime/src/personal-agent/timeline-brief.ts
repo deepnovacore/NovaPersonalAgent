@@ -9,6 +9,7 @@ import {abortable} from '../core/camera-session.js'
 import {sourceTagSchema,type SourceTag} from '../memory/provenance.js'
 import type {TimelineCachePort,TimelineRunOptions} from './timeline-cache.js'
 import {clusterCards} from './timeline-cluster.js'
+import type {BackgroundJob} from './background-job.js'
 import {profileAddedAt,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema} from './display-contract.js'
 
 export interface TimelineAccess {scope:string;allowed:boolean;legacy_refs:readonly string[]}
@@ -29,6 +30,8 @@ const TIMELINE_BATCH_INPUTS=20
 const TIMELINE_BATCH_SPACING_MS=10*60_000
 const TIMELINE_DAY_SPACING_MS=30*60_000
 const TIMELINE_IDLE_SPACING_MS=4*3600_000
+/** A scheduled synthesis held back by foreground work looks again this often. */
+const TIMELINE_FOREGROUND_RETRY_MS=30_000
 const MESSAGE_KINDS=new Set(['im','mail','calendar'])
 export const TIMELINE_MAX_REFS=16
 const ref=z.string().min(1).max(600)
@@ -208,12 +211,17 @@ export class TimelineBrief {
  #loadFailed=false
  get loadFailed(){return this.#loadFailed}
  #access:TimelineAccess|undefined;#cache:TimelineCachePort|undefined;#pendingValidation=false;#epoch=0;#suspendedAt=0;#tail:Promise<void>=Promise.resolve();#defer=true;#store:BoundedJsonStore<State>;#state=empty();#inputs:TimelineInput[]=[];#date='';#timezone='UTC';#status='idle';#error:string|null=null;#opened=false;#timer:ReturnType<typeof setTimeout>|undefined;#abort=new AbortController();#run:Promise<void>|undefined
- constructor(path:string,readonly generate:TimelineGenerator|undefined,readonly changed:()=>void,options?:{readonly cache?:TimelineCachePort}){this.#store=new BoundedJsonStore(path,stateSchema);this.#cache=options?.cache}
+ /** The host's job for this synthesis: its run record and the backoff after failed runs. Without one, runs are neither recorded nor held back. */
+ #job:BackgroundJob|undefined;#foregroundBusy:(()=>boolean)|undefined
+ constructor(path:string,readonly generate:TimelineGenerator|undefined,readonly changed:()=>void,options?:{readonly cache?:TimelineCachePort;readonly job?:()=>BackgroundJob;readonly foregroundBusy?:()=>boolean}){this.#store=new BoundedJsonStore(path,stateSchema);this.#cache=options?.cache;this.#jobOf=options?.job;this.#foregroundBusy=options?.foregroundBusy}
+ #jobOf:(()=>BackgroundJob)|undefined
  async open(){this.#loadFailed=false;try{this.#state=await this.#store.read(empty());if(this.#state.timezone)for(const card of this.#state.cards)card.timezone??=this.#state.timezone}catch(error){if(!(error instanceof z.ZodError)&&!(error instanceof SyntaxError))throw error;this.#loadFailed=true;this.#state=empty()}
   if(this.#dropDuplicates())await this.#save()
   // Older progress writes claimed the whole pool even when a batch failed or never finished.
   if(this.#state.checkpoint.generation&&this.#state.checkpoint.generation===this.#state.key&&(this.#state.failure||this.#state.diagnostics?.failed_batches.length||this.#state.diagnostics?.pending_batches))this.#state.checkpoint={last_success_at:null,input_versions:[],generation:''}
-  this.#persisted=structuredClone(this.#state);this.#access=undefined;this.#inputs=[];this.#date='';this.#status='idle';this.#defer=true;this.#opened=true;this.#abort=new AbortController()}
+  this.#persisted=structuredClone(this.#state);this.#access=undefined;this.#inputs=[];this.#date='';this.#status='idle';this.#defer=true;this.#opened=true;this.#abort=new AbortController()
+  // A run an earlier process left unfinished says nothing about the work.
+  this.#job=this.#jobOf?.();for(const run of this.#job?.activeRuns()??[])await this.#job!.finish(run.run_id,'cancelled').catch(()=>undefined)}
  startGeneration(){this.#defer=false;this.#schedule()}
  #save(){const state=structuredClone(this.#state);const run=this.#tail.then(async()=>{await this.#store.write(state);this.#persisted=state});this.#tail=run.catch(()=>undefined);return run}
  /** IDs only: each cached citation must be re-read under current source permissions. */
@@ -308,9 +316,10 @@ export class TimelineBrief {
  #schedule(){
   clearTimeout(this.#timer);this.#timer=undefined
   if(!this.#access?.allowed||this.#pendingValidation||this.#defer||!this.#opened||!this.generate||this.#run||!this.#inputs.some(input=>!input.history_only)||this.#key()===this.#state.checkpoint.generation&&this.#state.perspective_revision===1)return
-  const delay=this.#scheduleDelay();if(delay===undefined)return
-  this.#timer=setTimeout(()=>{this.#timer=undefined;void this.refresh({force:false})},delay);this.#timer.unref()
+  const due=this.#scheduleDelay();if(due===undefined)return
+  this.#arm(Math.max(due,this.#job?.retryIn()??0))
  }
+ #arm(delay:number){clearTimeout(this.#timer);this.#timer=setTimeout(()=>{this.#timer=undefined;void this.refresh({force:false})},delay);this.#timer.unref()}
  /**
   * Event-batched, not polled. A first synthesis (or one from an older recipe) runs promptly; afterwards a batch of new messages runs
   * at most every ten minutes, a new day or an edited file/memory within half an hour, and a trickle of fewer new messages only after
@@ -343,6 +352,10 @@ export class TimelineBrief {
   const key=this.#key(),force=options.force!==false
   // Nothing has changed since the last successful synthesis: the stored cards are already the answer, so no model call is spent.
   if(!force&&this.#state.perspective_revision===1&&this.#state.checkpoint.generation===key){if(this.#current())this.#status='ready';return}
+  // A scheduled synthesis waits out the backoff after failed runs and never starts while the user is in a conversation;
+  // one the user asked for does neither.
+  if(!force&&this.#job&&!this.#job.ready()){this.#schedule();return}
+  if(!force&&this.#foregroundBusy?.()){this.#arm(TIMELINE_FOREGROUND_RETRY_MS);return}
   const checkpointVersions=new Map(this.#state.checkpoint.input_versions.map(({id,version})=>[id,version]))
   const inputs=structuredClone(selectTimelineInputs(this.#inputs.filter(input=>!input.history_only)).map(source=>{const input={...source};delete input.account_scope;return input}))
   const newInputIds=inputs.filter(input=>checkpointVersions.get(input.id)!==input.version).map(input=>input.id)
@@ -350,7 +363,7 @@ export class TimelineBrief {
   const context:TimelineContext={local_date:this.#date,timezone:this.#timezone,...(priorCards.length?{prior_cards:priorCards}:{}),new_input_ids:newInputIds},cancel=this.#abort.signal,timeout=AbortSignal.timeout(600000),signal=AbortSignal.any([cancel,timeout])
   this.#status='working';this.#error=null;this.changed()
   const publish=async(generated:TimelineGenerated,done:boolean)=>{
-   if(signal.aborted||!this.#compatible(inputs,context.local_date,context.timezone)||!this.#opened)return
+   if(signal.aborted||!this.#compatible(inputs,context.local_date,context.timezone)||!this.#opened)return false
    const result=timelineReplySchema.parse({cards:generated.cards,...(generated.opening!==undefined?{opening:generated.opening}:{})});
    const diagnostics=timelineDiagnosticsSchema.parse(generated.diagnostics??{input_count:inputs.length,selected_inputs:inputs.length,screened_topics:0,composition_batches:1,stages:[]})
    diagnostics.host_received=result.cards.length;diagnostics.host_dropped={}
@@ -404,13 +417,20 @@ export class TimelineBrief {
    const opening=openingText&&openingCards.length?{text:openingText,scope:this.#access?.scope??'local',card_ids:openingCards}:done?undefined:this.#state.opening
    const {opening:_previousOpening,...rest}=this.#state
    this.#state={...rest,...(opening?{opening}:{}),perspective_revision:1,diagnostics,failure:null,key,local_date:context.local_date,timezone:context.timezone,basis,cards:retainedCards,updated_at:changed?now:this.#state.updated_at,checkpoint:{last_success_at:complete?now:this.#state.checkpoint.last_success_at,input_versions:covered,generation:complete?key:this.#state.checkpoint.generation}};this.#pruneDismissed();this.#dropDuplicates();await this.#save();this.#loadFailed=false;if(done)this.#status='ready';this.changed()
+   return true
   }
+  const job=this.#job;let record:{run_id:string}|undefined,modelCalls=0,outcome:'completed'|'failed'|'cancelled'='cancelled'
   const work=(async()=>{try{
    this.#state.last_attempt=Date.now();this.#state.failure=null;await this.#save();signal.throwIfAborted()
+   // The record is bookkeeping: a ledger that cannot take it never stops the synthesis.
+   // Only one synthesis runs at a time, so a run still open here lost its ending to a failed write; it is closed first.
+   try{for(const stale of job?.activeRuns()??[])await job!.finish(stale.run_id,'cancelled');record=await job?.start(key+':'+this.#state.last_attempt,'timeline',true)}catch{/* unrecorded */}
    // Every refresh is cache-first, manual ones included; the generator re-authorizes through the host wrapper and only pays for changed input.
-   const generated=await abortable(this.generate!(inputs,context,signal,result=>publish(result,false),{...(this.#cache?{cache:this.#cache}:{}),scope:this.#access?.scope??'local',force}),signal)
-   signal.throwIfAborted();await publish(generated,true)
-  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{this.#run=undefined;this.changed();this.#schedule()}})()
+   const generated=await abortable(this.generate!(inputs,context,signal,async result=>{await publish(result,false)},{...(this.#cache?{cache:this.#cache}:{}),scope:this.#access?.scope??'local',force,onModelCall:()=>{modelCalls++}}),signal)
+   signal.throwIfAborted()
+   // Batches that failed leave their inputs uncovered: the run counts as failed, so the retry backs off instead of repeating at once.
+   if(await publish(generated,true))outcome=this.#state.diagnostics?.failed_batches.length?'failed':'completed'
+  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{if(record)await job!.finish(record.run_id,outcome,modelCalls).catch(()=>undefined);this.#run=undefined;this.changed();this.#schedule()}})()
   this.#run=work;await work
  }
  async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])];await this.#save();this.#loadFailed=false;this.changed()}

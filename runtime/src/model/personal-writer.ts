@@ -83,6 +83,8 @@ function timelineOpening(results:readonly TimelineReplyCard[][],openings:readonl
 }
 type BatchPayload=z.infer<typeof batchPayloadSchema>
 /** Bind a run to its cache, swallowing every cache failure: an optional index must never fail a briefing. */
+/** Screening runs three calls at once and composition two; the lane must not narrow either. */
+const TIMELINE_LANE_WIDTH=3
 const safeTimelineRun=(run:TimelineRunOptions|undefined):TimelineCacheRun|undefined=>{
  const port=run?.cache
  if(!port)return undefined
@@ -135,7 +137,8 @@ export class GatewayPersonalWriter {
     // One refresh has a composition call budget: batches that no longer fit wait
     // for the next refresh (they stay pending, so the checkpoint keeps their inputs uncovered and the brief retries them).
     // The count lives in this call: both workers and the repair path of this refresh share it, and an overlapping refresh on the same writer has its own.
-    const spend={calls:0},counted:ModelGateway={stream:request=>this.#gateway.stream(request),complete:request=>{spend.calls++;return this.#gateway.complete(request)}}
+    // Its calls are background work: up to TIMELINE_LANE_WIDTH at once, none started while a call the user is waiting on is in flight.
+    const spend={calls:0},counted:ModelGateway={stream:request=>this.#gateway.stream(request),complete:request=>{spend.calls++;return this.#lane.run('background',()=>{run?.onModelCall?.();return this.#gateway.complete(request)},request.signal,TIMELINE_LANE_WIDTH)}}
     try{
     // Prior-card ids and the new-input list guide an incremental synthesis; screening still sees only the ordinary context.
     const {prior_cards:priorCards,new_input_ids:newInputIds,...context}=rawContext

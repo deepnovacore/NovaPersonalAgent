@@ -68,6 +68,8 @@ export interface TimelineRunOptions {
  readonly cache?:TimelineCachePort
  readonly scope:string
  readonly force:boolean
+ /** Told of each model call as it is sent, for the run's record. */
+ readonly onModelCall?:()=>void
 }
 export interface TimelineCacheOptions {
  readonly now?:()=>number

@@ -86,6 +86,8 @@ import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, t
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
 import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
+/** A failed timeline synthesis waits one minute, doubling up to the spacing an ordinary batch of new messages gets: one bad batch must not hold fresh messages longer than that. */
+const TIMELINE_FAILURE_BACKOFF_MAX_MS=10*60_000;
 const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
 import {ScheduledRunAuthority,type ScheduledRunGrant} from './scheduled-run-authority.js';
 import {SCHEDULE_CATCHUP_MS} from './scheduled-time.js';
@@ -1374,7 +1376,7 @@ export class PersonalAgentHost {
       this.timeline=new TimelineBrief(options.path+'.timeline.json',options.generateTimeline?async(inputs,context,signal,progress,run)=>{
         const authorize=async()=>{signal.throwIfAborted();const allowed=await this.#timelineInputs();signal.throwIfAborted();if(inputs.some(input=>!allowed.some(current=>current.id===input.id&&current.version===input.version))){this.#timelineInvalidated();this.timeline.invalidate();void this.#timelineCache.clear();throw Error('processing_consent_required')}}
         await authorize();const result=await options.generateTimeline!(inputs,context,signal,async partial=>{await authorize();await progress?.(partial)},run);await authorize();return result
-      }:undefined,()=>this.#notify(),{cache:this.#timelineCache}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),spaceRelayNotificationAdapter(()=>this.#spaceHost?.service),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
+      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),spaceRelayNotificationAdapter(()=>this.#spaceHost?.service),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
           const authorize=async()=>{signal.throwIfAborted();const memory=this.#productMemory(),current=await this.#generationMemories(entries.map(e=>e.id));const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[]),...await memory?.profileSources?.(entries.filter(entry=>entry.source?.kind).map(entry=>entry.id))??[]],digests=new Map(profileInputsFromDigests(this.projectDigests.digests()).map(input=>[input.id,input]));if(entries.some(e=>{const digest=digests.get(e.id);return digest?digest.version!==e.version||digest.refs.some(ref=>!allowed.some(a=>a.id===ref.entry_id&&a.version===ref.version)):!allowed.some(a=>a.id===e.id&&a.version===e.version)}))throw Error('processing_consent_required');};
           await authorize();signal.throwIfAborted();appendAcceptanceCounts('profile_model',{source_entries:entries.filter(entry=>!!entry.source).length,stated_entries:entries.filter(entry=>entry.origin==='stated').length,model_calls:1});
           const result=await withModelPurpose('profile',()=>options.generateProfile!(entries,signal));
@@ -1441,6 +1443,8 @@ export class PersonalAgentHost {
             await this.synchronizePreferredName();
             this.understanding.reopen();
             await this.workbenchContext.open({deferGeneration:true});
+            // Before anything that runs as a job.
+            await this.jobs.open();
             await this.timeline.open();
             await this.#timelineCache.open();
             await this.projectDigests.open({deferGeneration:true});
@@ -1454,7 +1458,6 @@ export class PersonalAgentHost {
             await this.#restoreLocalProcessFences();
             await this.schedules.open();
             await this.schedules.dropLegacyProcessing();
-            await this.jobs.open();
             await this.#reconcileScheduledRuns();
             if(!this.#state.notifications_initialized){for(const item of this.#state.feed){const message=this.#feedNotification(item),key=feedNotificationKey(message);this.#state.notification_fingerprints[item.id]=key;if(item.lifecycle==='active'&&item.user_state==='snoozed'&&item.snooze_until&&Date.parse(item.snooze_until)>this.#now().getTime())this.#state.notification_intents[hash(key)]=message;}this.#state.notification_task_baseline=this.tasks.list().filter(t=>t.phase==='completed').map(t=>'verified:'+t.id+':'+t.goal_revision);this.#state.notifications_initialized=true;await this.#store.write(this.#state)}
             await this.recoverTasks();
@@ -1529,10 +1532,10 @@ export class PersonalAgentHost {
         clearInterval(this.#scheduledTimer);
         // Stop the batch in flight before its stores close; the next start fails the run it leaves into backoff.
         await this.sourceProcessingAgent.close();
-        await this.jobs.close();
         this.#discoveryWindow.cancel();
         this.#timelineInvalidated();
         await this.timeline.close();
+        await this.jobs.close();
         await this.#timelineCache.flush();
         await this.#timelineRefresh;
         await this.#scheduledTail;
