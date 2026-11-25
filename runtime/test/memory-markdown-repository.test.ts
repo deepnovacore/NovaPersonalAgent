@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtempSync,readFileSync,writeFileSync,readdirSync,rmSync,statSync,symlinkSync,mkdirSync,renameSync,linkSync,existsSync,chmodSync,unlinkSync} from 'node:fs'
+import {constants,mkdtempSync,readFileSync,writeFileSync,readdirSync,rmSync,statSync,symlinkSync,mkdirSync,renameSync,linkSync,existsSync,chmodSync,unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync,spawn} from 'node:child_process'
@@ -217,6 +217,24 @@ test('a stale-lock reclaim that loses a race to a concurrent unlink retries inst
  assert.equal(raced>=1,true)
  assert.equal(existsSync(lock),false)
  assert.equal(existsSync(join(root,'.nova-memory.lock.reclaim')),false)
+})
+
+test('the reclaim marker is published complete by link, never created empty in place',t=>{
+ const root=fixture(t);const repo=new MarkdownRepository(root);repo.initialize()
+ const lock=join(root,'.nova-memory.lock'),marker=join(root,'.nova-memory.lock.reclaim')
+ const fs=createRequire(import.meta.url)('node:fs') as {linkSync:(from:string,to:string)=>void;openSync:(path:string,flags?:number,mode?:number)=>number}
+ const link=fs.linkSync,open=fs.openSync;const published:string[]=[];let createdInPlace=0
+ // A concurrent claimer may read the marker the instant its name exists, so it must already hold the owner bytes.
+ fs.linkSync=(from,to)=>{link(from,to);if(to===marker)published.push(readFileSync(marker,'utf8'))}
+ fs.openSync=(path,flags,mode)=>{if(path===marker&&typeof flags==='number'&&(flags&constants.O_CREAT)!==0)createdInPlace++;return open(path,flags,mode)}
+ syncBuiltinESMExports()
+ t.after(()=>{fs.linkSync=link;fs.openSync=open;syncBuiltinESMExports()})
+ writeFileSync(lock,'')
+ assert.equal(repo.withLock(()=>repo.read()).revisions.length,0)
+ assert.equal(published.length,1)
+ assert.equal((JSON.parse(published[0]!) as {pid:number}).pid,process.pid)
+ assert.equal(createdInPlace,0)
+ assert.equal(existsSync(marker),false)
 })
 
 test('only the reclaim marker holder may unlink a dead lock, and a stale marker never wedges the store',t=>{

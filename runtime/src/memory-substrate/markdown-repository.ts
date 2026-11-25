@@ -121,7 +121,7 @@ export class MarkdownRepository {
     if(stale>=1)throw failure('BUSY')
     // Only the holder of the reclaim marker may re-check and unlink, so two reclaimers of the same dead lock
     // cannot have the later unlink remove the lock the earlier one has just acquired.
-    if(!this.claimReclaim(bytes,!markerAttempt)){
+    if(!this.claimReclaim(contender,!markerAttempt)){
      markerAttempt=true
      if(Date.now()>=deadline)throw failure('BUSY')
      Atomics.wait(LOCK_SLEEP,0,0,LOCK_POLL_MS)
@@ -147,10 +147,14 @@ export class MarkdownRepository {
    }
   }
  }
- /** Exclusive, non-durable reclaim marker; a marker left by a dead or torn writer is removed at most once per caller. */
- private claimReclaim(bytes:string,removeStale:boolean):boolean {
+ /**
+  * Exclusive, non-durable reclaim marker; a marker left by a dead or torn writer is removed at most once per caller.
+  * It is published by link() from the already written and closed contender, exactly like the lock itself: creating
+  * it in place would expose an empty file that a concurrent claimer reads as torn and unlinks from under a live holder.
+  */
+ private claimReclaim(contender:string,removeStale:boolean):boolean {
   for(;;){
-   try{this.writeTransient(RECLAIM_MARKER,bytes);return true}
+   try{linkSync(join(this.root,contender),join(this.root,RECLAIM_MARKER));return true}
    catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
    if(!removeStale)return false
    removeStale=false
