@@ -28,6 +28,7 @@ Future<Map<String, dynamic>> requestNativeTask(
   try {
     input = await showLocalDialog<Map<String, dynamic>>(
       context: context,
+      dirty: editedSince([acceptance], () => (scope, consent)),
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('在这台手机执行'),

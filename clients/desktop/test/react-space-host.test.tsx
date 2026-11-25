@@ -14,12 +14,11 @@ test('React Space panel requires the phone fingerprint and explicit revocation c
  const calls:any[]=[];let pending=true;const fingerprint='F'.repeat(43);
  const api={personalCommand:async(method:string,params:any)=>{calls.push([method,params]);if(method==='space.status')return {mode:'host',space:'safe-space',clients:['phone']};if(method==='space.pairings')return pending?[{id:'pair',device:'new-phone',fingerprint}]:[];if(method==='space.confirm_pairing')pending=false;if(method==='space.invitation')return {space:'safe-space',qr_image:'data:image/png;base64,cXJjb2Rl',secret:'one-time'};return {}}};
  const v=render(<SpaceHostPanel api={api}/>);
- await waitFor(()=>assert.ok(v.queryByRole('button',{name:'确认绑定'})));
- assert.ok(v.getByText(fingerprint));assert.ok(v.getByText('待连接的手机'));assertCollapsedDetail(v.queryByText('new-phone'));assertCollapsedDetail(v.queryByText('phone'));assertCollapsedDetail(v.queryByText('safe-space'));
- fireEvent.change(v.getByLabelText('输入手机显示的完整指纹'),{target:{value:fingerprint.slice(0,10)}});
- await act(async()=>fireEvent.click(v.getByRole('button',{name:'确认绑定'})));await waitFor(()=>assert.match(v.container.textContent??'',/指纹不匹配/));assert.ok(!calls.some(([m])=>m==='space.confirm_pairing'));
- fireEvent.change(v.getByLabelText('输入手机显示的完整指纹'),{target:{value:fingerprint}});await act(async()=>fireEvent.click(v.getByRole('button',{name:'确认绑定'})));await waitFor(()=>assert.ok(calls.some(([m,p])=>m==='space.confirm_pairing'&&p.id==='pair'&&p.fingerprint===fingerprint)));
- await waitFor(()=>assert.ok(!v.queryByRole('button',{name:'确认绑定'})));
+ await waitFor(()=>assert.ok(v.queryByRole('button',{name:'一致，连接'})));
+ assert.ok(v.getByLabelText('手机指纹 '+fingerprint));assert.equal(v.container.querySelectorAll('.space-host-pairing-fingerprint span').length,11);assertCollapsedDetail(v.queryByText('new-phone'));assertCollapsedDetail(v.queryByText('phone'));assertCollapsedDetail(v.queryByText('safe-space'));
+ assert.ok(!calls.some(([m])=>m==='space.confirm_pairing'),'nothing pairs before the person says it matches');
+ await act(async()=>fireEvent.click(v.getByRole('button',{name:'一致，连接'})));await waitFor(()=>assert.ok(calls.some(([m,p])=>m==='space.confirm_pairing'&&p.id==='pair'&&p.fingerprint===fingerprint)));
+ await waitFor(()=>assert.ok(!v.queryByRole('button',{name:'一致，连接'})));assert.ok(v.getByText('手机已连接。'));
  await act(async()=>fireEvent.click(v.getByRole('button',{name:'生成一次性配对码'})));await waitFor(()=>assert.ok(v.queryByAltText('使用手机扫码绑定')));
  assertCollapsedDetail(v.queryByLabelText('配对内容'));assertCollapsedDetail(v.queryByText('safe-space'));
  await act(async()=>fireEvent.click(v.getByText('连接详情')));await waitFor(()=>assert.ok(v.getByLabelText('配对内容').closest('details[open]')));
@@ -156,29 +155,29 @@ test('existing data creation sends only the explicit mode, never a renderer path
 })
 
 
-test('a request that expires on the Host shows a clear message and refreshes the pending list',async()=>{
- const fingerprint='f'.repeat(43),calls:any[]=[];let reads=0;
- const api={personalCommand:async(method:string,params:any)=>{calls.push([method,params]);if(method==='space.status')return {mode:'host',clients:[]};if(method==='space.pairings')return ++reads===1?[{id:'expired-after-read',device:'opaque-phone',fingerprint,expiresAt:Date.now()+60000}]:[];if(method==='space.confirm_pairing')return {error:'pairing_request_expired'};return {}}};
- const v=render(<SpaceHostPanel api={api}/>);await act(async()=>{});await waitFor(()=>assert.ok(v.queryByRole('button',{name:'确认绑定'})));
- fireEvent.change(v.getByLabelText('输入手机显示的完整指纹'),{target:{value:fingerprint}});
- await act(async()=>fireEvent.click(v.getByRole('button',{name:'确认绑定'})));
- await waitFor(()=>assert.match(v.container.textContent??'',/配对请求已过期/));
- assert.equal(v.container.textContent?.includes('pairing_request_expired'),false);assert.ok(reads>=2);assert.equal(v.queryByRole('button',{name:'确认绑定'}),null);
- assert.ok(calls.some(([method,params])=>method==='space.confirm_pairing'&&params.fingerprint===fingerprint));
+test('a phone that scans while the panel is open appears by itself and can be turned away',async()=>{
+ let rows:any[]=[];const calls:string[]=[];const api={personalCommand:async(method:string)=>{calls.push(method);if(method==='space.status')return {mode:'host',clients:[]};if(method==='space.pairings')return rows;return {}}};
+ const v=render(<SpaceHostPanel api={api}/>);await act(async()=>{});assert.equal(v.queryByRole('button',{name:'一致，连接'}),null);
+ rows=[{id:'stranger',fingerprint:'a'.repeat(43),expiresAt:Date.now()+60000}];
+ await waitFor(()=>assert.ok(v.queryByRole('button',{name:'不是我的手机'})),{timeout:4000});
+ await act(async()=>fireEvent.click(v.getByRole('button',{name:'不是我的手机'})));assert.equal(v.queryByRole('button',{name:'一致，连接'}),null);
+ const reads=calls.filter(m=>m==='space.pairings').length;await waitFor(()=>assert.ok(calls.filter(m=>m==='space.pairings').length>reads),{timeout:4000});
+ assert.equal(v.queryByRole('button',{name:'一致，连接'}),null,'a turned-away request stays away');assert.ok(!calls.includes('space.confirm_pairing'));
+ v.unmount();const after=calls.length;await new Promise(r=>setTimeout(r,2300));assert.equal(calls.length,after,'polling stops with the panel');
 });
-test('an already expired request cannot be confirmed and offers a fresh pairing code',async()=>{
- const calls:string[]=[],api={personalCommand:async(method:string)=>{calls.push(method);if(method==='space.status')return {mode:'host',clients:[]};if(method==='space.pairings')return [{id:'expired',device:'opaque-phone',fingerprint:'f'.repeat(43),expiresAt:Date.now()-1}];if(method==='space.invitation')return {qr_image:'data:image/png;base64,cXI='};return {}}};
- const v=render(<SpaceHostPanel api={api}/>);await act(async()=>{});await waitFor(()=>assert.ok(v.queryByRole('button',{name:'重新生成配对码'})));
- assert.equal((v.getByRole('button',{name:'确认绑定'}) as HTMLButtonElement).disabled,true);
- assert.match(v.container.textContent??'',/配对请求已过期/);
- await act(async()=>fireEvent.click(v.getByRole('button',{name:'确认绑定'})));assert.equal(calls.includes('space.confirm_pairing'),false);
- await act(async()=>fireEvent.click(v.getByRole('button',{name:'重新生成配对码'})));await waitFor(()=>assert.ok(v.queryByAltText('使用手机扫码绑定')));
+test('requests that can no longer be confirmed leave and a fresh code takes their place',async()=>{
+ for(const reason of ['pairing_request_expired','pairing_fingerprint_mismatch']){
+  const fingerprint='f'.repeat(43),calls:any[]=[];
+  const api={personalCommand:async(method:string,params:any)=>{calls.push([method,params]);if(method==='space.status')return {mode:'host',clients:[]};if(method==='space.pairings')return [{id:'late',device:'opaque-phone',fingerprint,expiresAt:Date.now()+60000}];if(method==='space.confirm_pairing')return {error:reason};if(method==='space.invitation')return {qr_image:'data:image/png;base64,cXI='};return {}}};
+  const v=render(<SpaceHostPanel api={api}/>);await act(async()=>{});await waitFor(()=>assert.ok(v.queryByRole('button',{name:'一致，连接'})));
+  await act(async()=>fireEvent.click(v.getByRole('button',{name:'一致，连接'})));
+  await waitFor(()=>assert.ok(v.queryByAltText('使用手机扫码绑定')));assert.match(v.container.textContent??'',/再扫一次配对码/);
+  assert.equal(v.container.textContent?.includes(reason),false);assert.equal(v.queryByRole('button',{name:'一致，连接'}),null);assert.equal(v.queryByText('手机已连接。'),null);
+  assert.ok(calls.some(([method,params])=>method==='space.confirm_pairing'&&params.fingerprint===fingerprint));cleanup()
+ }
 });
-test('a server fingerprint mismatch stays a mismatch and refreshes requests without exposing codes',async()=>{
- const fingerprint='f'.repeat(43);let reads=0;
- const api={personalCommand:async(method:string)=>{if(method==='space.status')return {mode:'host',clients:[]};if(method==='space.pairings'){reads++;return [{id:'pair',device:'opaque-phone',fingerprint}]};if(method==='space.confirm_pairing')return {error:'pairing_fingerprint_mismatch'};return {}}};
- const v=render(<SpaceHostPanel api={api}/>);await act(async()=>{});await waitFor(()=>assert.ok(v.queryByRole('button',{name:'确认绑定'})));
- fireEvent.change(v.getByLabelText('输入手机显示的完整指纹'),{target:{value:fingerprint}});
- await act(async()=>fireEvent.click(v.getByRole('button',{name:'确认绑定'})));
- await waitFor(()=>assert.match(v.container.textContent??'',/手机指纹不匹配/));assert.equal(v.container.textContent?.includes('pairing_fingerprint_mismatch'),false);assert.ok(reads>=2);
+test('a request that already expired is never shown',async()=>{
+ const calls:string[]=[],api={personalCommand:async(method:string)=>{calls.push(method);if(method==='space.status')return {mode:'host',clients:[]};if(method==='space.pairings')return [{id:'expired',device:'opaque-phone',fingerprint:'f'.repeat(43),expiresAt:Date.now()-1}];return {}}};
+ const v=render(<SpaceHostPanel api={api}/>);await act(async()=>{});await waitFor(()=>assert.ok(v.queryByRole('button',{name:'生成一次性配对码'})));
+ assert.equal(v.queryByRole('button',{name:'一致，连接'}),null);assert.doesNotMatch(v.container.textContent??'',/过期/);
 });

@@ -177,7 +177,10 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey('host.credential.clear.OPENAI_API_KEY')),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(state.pending.last['kind'], 'secret.put', reason: 'asks first');
+    await tester.tap(find.text('清除密钥'));
+    await tester.pumpAndSettle();
     expect(state.pending.last['kind'], 'secret.clear');
     expect(state.pending.last['input'], {'name': 'OPENAI_API_KEY'});
     // Queued offline name edits carry only their own field so neither reverts the other.
@@ -291,7 +294,16 @@ void main() {
     expect(find.text('飞书暂时无法验证登录，网络恢复后会自动继续'), findsOneWidget);
     expect(find.text('未连接'), findsNothing);
     expect(find.text('登录飞书'), findsNothing);
-    expect(find.byKey(const ValueKey('host.feishu.logout')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('host.feishu.logout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(state.pending, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('host.feishu.logout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('退出登录').last);
+    await tester.pumpAndSettle();
+    expect(state.pending.single['input'], {'action': 'logout'});
   });
 
   test('conflict retry refreshes the version Host checks', () {

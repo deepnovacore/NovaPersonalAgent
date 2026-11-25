@@ -124,11 +124,14 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:projects:repair',
     'nova:release-camera:result',
     'nova:settings:changed',
+    'nova:settings:dirty',
     'nova:settings:feishu',
     'nova:settings:get',
     'nova:settings:native-voice',
     'nova:settings:open',
     'nova:settings:personal',
+    'nova:settings:save-request',
+    'nova:settings:save-result',
     'nova:settings:set',
     'nova:settings:test-key',
     'nova:settings:voice-preset',
@@ -991,7 +994,7 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
       quit() { quits++; beforeQuit(event) },
       exit() { assert.fail('normal shutdown must close windows before quitting') },
     },
-    chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: null,
     backendSupervisor: hasBackend ? {stop: () => { backendStops++; return new Promise(resolve => { releaseBackend = resolve }) }} : null, backend: null,
     managedWorkspaceMaintenance: {close: () => new Promise(() => {})}, quitDrain: null, quitDrained: false,
@@ -1015,6 +1018,25 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
   assert.equal(backendStops, Number(hasBackend))
 })
 
+test('quitting with unsaved settings asks before anything is torn down', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  for (const proceed of [false, true]) {
+    let beforeQuit, quits = 0, prevented = 0, destroyed = 0, cancelled = 0, dirty = true
+    const context = vm.createContext({
+      app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
+      settingsWindow: {isDestroyed: () => false, destroy() { destroyed++; dirty = false }},
+      settingsGuard: {blocks: () => dirty, asking: true, confirm: async () => proceed}, quitAfterSettings: null,
+      chatGptAccounts: {cancel() { cancelled++ }}, chatGptBroker: null,
+    })
+    vm.runInContext(source.slice(source.indexOf("app.on('before-quit'")), context)
+    // Pressed twice while the question, perhaps opened by closing the window, is still up.
+    for (let i = 0; i < 2; i++) beforeQuit({preventDefault() { prevented++ }})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual([prevented, quits, destroyed, cancelled, context.app.isQuitting], [2, proceed ? 1 : 0, proceed ? 1 : 0, 0, undefined])
+  }
+})
+
 test('quit kills a local engine that does not stop before its deadline', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
   const {default: vm} = await import('node:vm')
@@ -1023,7 +1045,7 @@ test('quit kills a local engine that does not stop before its deadline', async (
   const context = vm.createContext({
     computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}}, tailscaleRelay: {close: async () => {}},
     app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
-    chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: {stop: () => new Promise(() => {}), killNow: () => { kills++ }}, ENGINE_STOP_DEADLINE_MS: deadline,
     backendSupervisor: null, backend: null, managedWorkspaceMaintenance: null, quitDrain: null, quitDrained: false,
     wait: milliseconds => new Promise(resolve => { if (milliseconds === deadline) releaseDeadline = resolve }),

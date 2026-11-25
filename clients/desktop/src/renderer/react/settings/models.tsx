@@ -24,26 +24,31 @@ const LANES = [
 export function needsProviderChoice(provider: string, available: string[]) {
     return Boolean(provider) && available.length > 0 && !available.includes(provider);
 }
-export function ModelRoutesPanel({ view, stage, api, onSaved, hidden, active = !hidden, pendingSecrets, clearedSecrets, drafts }: any) {
+export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, saveRef, hidden, active = !hidden, pendingSecrets, clearedSecrets, drafts }: any) {
     const [custom, setCustom] = useState<Record<string, boolean>>({});
     const [autoPicked, setAutoPicked] = useState<Record<string, string>>({}), autoTried = useRef(new Set<string>());
     const [draft, setDraft] = useState<any>(null), [busy, setBusy] = useState(false), [note, setNote] = useState('');
     const host = view.hostModelRoutes, readonly = Boolean(host?.locked), space = Boolean(host);
     const routes = {...view.modelRoutes, ...draft?.routes};
     async function saveHost() {
-        if (!draft || readonly || busy) return;
+        if (!draft || readonly || busy) return false;
         for (const input of document.querySelectorAll<HTMLInputElement>('#model-routes [data-lane-custom-model]')) {
-            if (!input.checkValidity()) { input.reportValidity(); return; }
+            if (!input.checkValidity()) { input.reportValidity(); return false; }
         }
         setBusy(true); setNote('');
         try {
             const result = await api.set({settingsPatch: {modelRoutes: draft.routes, hostModelRoutesVersion: draft.version}});
             onSaved?.(result);
-            if (result?.saved === true) { setDraft(null); setAutoPicked({}); setNote(t('已保存，待重启')); }
+            if (result?.saved === true) { setDraft(null); setAutoPicked({}); setNote(t('已保存，待重启')); return true; }
             else setNote(result?.problems?.[0] ?? t('模型选择未保存，请检查配置后重试。'));
         } catch { setNote(t('模型选择未保存，请检查配置后重试。')); }
         finally { setBusy(false); }
+        return false;
     }
+    // Choices made for the user are offered again next time, so only their own edits count as unsaved.
+    const autoLanes = Object.keys(autoPicked).sort().join(','), hostDirty = Object.keys(draft?.routes ?? {}).some(lane => !(lane in autoPicked));
+    useEffect(() => { onDraftState?.({ hostDirty, autoLanes: autoLanes ? autoLanes.split(',') : [] }); }, [hostDirty, autoLanes]);
+    if (saveRef) saveRef.current = saveHost;
     async function reloadHost() {
         if (busy) return;
         setBusy(true);

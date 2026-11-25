@@ -19,6 +19,24 @@ const life={ideas:[{id:'i1',kind:'idea',title:'Existing',note:'Original',status:
 test('idea edits carry expected version and survive failed save',async()=>{
  const p=await mount('ideas',{life},async()=>{throw Error('version_conflict')});await p.click('编辑');await p.input('想法标题','My retained edit');await p.click('保存修改');assert.equal((p.host.querySelector('[aria-label="想法标题"]') as HTMLInputElement).value,'My retained edit');assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'idea',id:'i1',expected_version:4,title:'My retained edit',note:'Original',importance:'normal',goal_id:null}]);await p.close()
 })
+test('editing one idea or hiding the form never replaces what is being written',async()=>{
+ const two={...life,ideas:[...life.ideas,{id:'i2',kind:'idea',title:'Second',note:'',status:'active',version:1}]}
+ const p=await mount('ideas',{life:two}),title=()=>(p.host.querySelector('[aria-label="想法标题"]') as HTMLInputElement).value,card=(id:string)=>p.host.querySelector(`[data-life-id="${id}"]`)!
+ await p.click('添加想法');await p.input('想法标题','Half written');await p.click('收起表单');await p.click('添加想法');assert.equal(title(),'Half written')
+ await p.click('编辑',card('i1'));assert.equal(title(),'Existing');await p.input('想法标题','Existing, edited')
+ await p.click('编辑',card('i2'));assert.equal(title(),'Second');await p.click('编辑',card('i1'));assert.equal(title(),'Existing, edited')
+ await p.click('取消编辑');assert.equal(title(),'Half written');await p.click('编辑',card('i1'));assert.equal(title(),'Existing','取消编辑 drops only that edit')
+ await p.click('添加想法');await p.click('保存');assert.equal(p.calls[0][1].op,'create');assert.equal(p.calls[0][1].title,'Half written');await p.close()
+})
+test('cancelling a todo can be undone at once and restored later',async()=>{
+ const todo={id:'t1',title:'Ship',status:'doing',version:7,due:'2026-10-29',importance:'normal'},p=await mount('timeline',{life:{...life,todos:[todo]}})
+ assert.equal([...p.host.querySelectorAll('.timeline-status-select option')].some(o=>(o as HTMLOptionElement).value==='cancelled'),false)
+ assert.equal(p.host.querySelector('.timeline-cancelled'),null)
+ await p.click('取消待办');assert.deepEqual(p.calls[0][1],{op:'update',kind:'todo',id:'t1',expected_version:7,status:'cancelled'})
+ p.c.snapshot={life:{...life,todos:[{...todo,status:'cancelled',version:8}]}};await p.render()
+ assert.match(p.host.querySelector('.timeline-undo')!.textContent!,/已取消「Ship」/);await p.click('撤销');assert.deepEqual(p.calls[1][1],{op:'update',kind:'todo',id:'t1',expected_version:8,status:'doing'})
+ assert.equal(p.host.querySelector('.timeline-undo'),null);await p.click('显示已取消（1）');await p.click('恢复');assert.equal(p.calls[2][1].status,'open');await p.close()
+})
 test('timeline mutations are versioned and planning starts a referenced conversation',async()=>{
  const p=await mount('timeline',{life:{...life,todos:[{id:'t1',title:'Ship',status:'open',version:7,due:'2026-10-29',importance:'normal'}]}});await p.click('标记完成');assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'todo',id:'t1',expected_version:7,status:'done'}]);await p.click('拆成行动步骤');assert.deepEqual(p.calls[1][1].references,[{kind:'todo',id:'t1',version:7}]);await p.close()
 })

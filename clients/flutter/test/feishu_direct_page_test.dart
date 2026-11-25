@@ -100,6 +100,10 @@ class _SyncCardCollection extends FeishuCollection {
 
 class _SyncCardHost extends FeishuHost {
   _SyncCardHost() : super(auth: _SyncCardAuth(), sources: _SyncCardSources());
+  final disconnects = <bool>[];
+  @override
+  Future<void> disconnect({bool revoke = false}) async =>
+      disconnects.add(revoke);
   @override
   bool get ready => true;
   late final sync = _SyncCardCollection(ingest)..addListener(notifyListeners);
@@ -558,12 +562,55 @@ void main() {
       await tester.tap(find.text('同步范围'));
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.textContaining('原文自本次成功读取'), findsOneWidget);
-      expect(find.text('断开并撤销飞书授权'), findsNothing);
+      expect(find.text('断开飞书'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
     timeout: const Timeout(Duration(seconds: 45)),
   );
+
+  testWidgets('disconnecting says what it deletes and can be declined', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (_) async => null,
+    );
+    final host = _SyncCardHost()..sync.running = false;
+    final publication = LocalPublicationContext(MemoryLifePersistence());
+    addTearDown(host.dispose);
+    addTearDown(publication.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeishuDirectPage(
+          host: host,
+          models: FixtureModels(),
+          publication: publication,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('连接管理'));
+    await tester.pumpAndSettle();
+    final disconnect = find.byKey(const ValueKey('feishu.disconnect'));
+    expect(find.byKey(const ValueKey('feishu.forget')), findsNothing);
+    await tester.tap(disconnect);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('删除同步到这台手机的消息'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(host.disconnects, isEmpty);
+    await tester.tap(disconnect);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('feishu.confirm')));
+    await tester.pumpAndSettle();
+    expect(host.disconnects, [true]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'unconfigured page offers create-new and connect-existing entry paths',

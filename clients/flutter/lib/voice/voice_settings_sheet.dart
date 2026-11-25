@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/model_client.dart';
 import '../agent_core/model_presets.dart';
+import '../ui/local_dialog.dart';
 import '../ui/provider_credentials_sheet.dart';
 import 'voice_settings.dart';
 import '../ui/theme.dart';
@@ -137,7 +139,21 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     _tts = _ServiceFields(_draft.tts);
     _llm = _ServiceFields(_draft.fastLlm);
     _forebrainPreset = ModelPreset.forEndpoint(_draft.fastLlm.endpoint);
+    _opened = jsonEncode(_edited.toJson());
   }
+
+  late final String _opened;
+  VoiceConfiguration get _edited => _draft.copyWith(
+    integrated: _draft.integrated.copyWith(
+      endpoint: IntegratedVoiceCatalog.officialEndpoint(
+        _draft.integratedProfile,
+      ),
+      key: '',
+    ),
+    asr: _asr.value,
+    tts: _tts.value,
+    fastLlm: _llm.value,
+  );
 
   @override
   void dispose() {
@@ -159,19 +175,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           asr: _asr.value,
         );
       } else {
-        await widget.settings.save(
-          _draft.copyWith(
-            integrated: _draft.integrated.copyWith(
-              endpoint: IntegratedVoiceCatalog.officialEndpoint(
-                _draft.integratedProfile,
-              ),
-              key: '',
-            ),
-            asr: _asr.value,
-            tts: _tts.value,
-            fastLlm: _llm.value,
-          ),
-        );
+        await widget.settings.save(_edited);
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
@@ -940,9 +944,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   ];
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    // A save in flight finishes before the page can be swiped away.
-    canPop: !_saving,
+  Widget build(BuildContext context) => UnsavedGuard(
+    dirty: () => jsonEncode(_edited.toJson()) != _opened,
+    // A save in flight finishes before the page can be closed.
+    blocked: () => _saving,
+    discarded: false,
+    language: widget.language,
     child: Scaffold(
       backgroundColor: Nova.sheet,
       appBar: AppBar(

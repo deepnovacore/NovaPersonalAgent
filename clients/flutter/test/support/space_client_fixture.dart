@@ -145,6 +145,7 @@ Future<void> pumpClient(
   PhoneDictation Function(ValueChanged<String> onText)? createDictation,
   SpaceCallController Function(SpaceClientController controller)? createCall,
   ValueChanged<SpaceClientController>? onController,
+  Map<String, String>? drafts,
 }) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -163,6 +164,7 @@ Future<void> pumpClient(
       requestMicrophone: requestMicrophone,
       createDictation: createDictation,
       createCall: createCall,
+      drafts: drafts,
     ),
   );
   await tester.pumpWidget(wrap?.call(app) ?? app);

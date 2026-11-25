@@ -163,6 +163,7 @@ import {planSecretChange, rotationPayload} from './credential-hot-apply.mjs'
 import {SETUP_KEYS, setupCommit} from './setup-choice.mjs'
 import {selectedTextLlmProvider} from './settings-defaults.mjs'
 import {bindWindowShortcuts} from './window-shortcuts.mjs'
+import {createCloseGuard} from './close-guard.mjs'
 import { validReleaseCameraResult } from '../renderer/release-camera-contract.mjs'
 import { isValidCategory } from '../renderer/settings-categories.mjs'
 
@@ -816,6 +817,21 @@ function openMemoryBoard(launchId) {
   void window.loadURL('nova://orb/memory-board.html')
 }
 
+// Unattended runs close windows themselves and must never wait for an answer.
+const settingsGuard = createCloseGuard({
+  enabled: () => Boolean(settingsWindow) && !app.isQuitting && !sourceStartupSmoke && !acceptance && releaseSmokeChannel === null,
+  ask: async () => {
+    settingsWindow.show()
+    settingsWindow.focus()
+    const choice = await dialog.showMessageBox(settingsWindow, {
+      type: 'question', message: t("设置还没有保存"),
+      buttons: [t("保存并关闭"), t("继续编辑"), t("放弃更改")], defaultId: 0, cancelId: 1, noLink: true,
+    })
+    return ['save', 'cancel', 'discard'][choice.response] ?? 'cancel'
+  },
+  requestSave: id => sendToSettings('nova:settings:save-request', id),
+})
+
 function openSettingsWindow(launchId, { category } = {}) {
   if (settingsWindow) {
     settingsWindow.show()
@@ -835,8 +851,15 @@ function openSettingsWindow(launchId, { category } = {}) {
     if (!allowRendererNavigation(url)) event.preventDefault()
   })
   window.once('ready-to-show', () => window.show())
+  window.on('close', event => {
+    if (!settingsGuard.blocks()) return
+    event.preventDefault()
+    void settingsGuard.confirm().then(proceed => { if (proceed && !window.isDestroyed()) window.destroy() })
+  })
+  window.webContents.on('render-process-gone', () => settingsGuard.reset())
   window.on('closed', () => {
     endVoiceprintRecording()
+    settingsGuard.reset()
     settingsWindow = null
     pendingSettingsCategory = null
   })
@@ -2444,6 +2467,12 @@ async function startSelectedCamera(camera, smokeChannel) {
     }
     return probeKeyForSettings(key, candidate)
   })
+  ipcMain.on('nova:settings:dirty', (event, value) => {
+    if (settingsWindow && event.sender === settingsWindow.webContents) settingsGuard.markDirty(value)
+  })
+  ipcMain.on('nova:settings:save-result', (event, id, value) => {
+    if (settingsWindow && event.sender === settingsWindow.webContents) settingsGuard.saved(id, value)
+  })
   ipcMain.handle('nova:settings:set', async (event, payload, restart = false) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) {
       throw new Error('settings update rejected')
@@ -2833,7 +2862,21 @@ function sourceSmokeStage(stage) {
 app.on('will-quit', () => sourceSmokeStage('will_quit'))
 app.on('quit', () => sourceSmokeStage('quit'))
 
+let quitAfterSettings = null
 app.on('before-quit', event => {
+  // Asked before anything is torn down, so 继续编辑 leaves Nova exactly as it was.
+  if (!app.isQuitting && settingsGuard.blocks()) {
+    event.preventDefault()
+    const asked = settingsWindow
+    // Joins a question already open for closing the window; one quit follows it however often quit was pressed.
+    if (!quitAfterSettings) void (quitAfterSettings = settingsGuard.confirm()).then(proceed => {
+      quitAfterSettings = null
+      if (!proceed) return
+      if (asked && !asked.isDestroyed()) asked.destroy()
+      app.quit()
+    })
+    return
+  }
   chatGptAccounts?.cancel()
   chatGptBroker?.close()
   sourceSmokeStage('before_quit')

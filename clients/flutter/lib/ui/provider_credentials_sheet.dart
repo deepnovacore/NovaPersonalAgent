@@ -254,6 +254,8 @@ Future<String?> _editCredential(
   try {
     return await showLocalDialog<String>(
       context: context,
+      language: language,
+      dirty: editedSince([url, key], () => selection),
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: Text(t('配置服务密钥', 'Configure provider key')),
