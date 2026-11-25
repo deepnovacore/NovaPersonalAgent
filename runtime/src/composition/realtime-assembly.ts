@@ -435,7 +435,7 @@ export class RealtimeAssembly {
     if (!this.#sharedPersonal && this.#personalMemory instanceof SubstrateMemoryResource) {this.#personalMemory.setOnChange(() => { void this.personalAgent.sourceChanged().catch(() => { /* projection failure is retried on refresh */ }) });this.#personalMemory.setOnSourceChange(change=>this.personalAgent.sourceChanged(change))}
     this.#onPersonalMemoryOpened = input.onPersonalMemoryOpened
     this.#createPersonalMemory = input.createPersonalMemory
-    this.#personalMemoryOpenTimeoutMs = input.personalMemoryOpenTimeoutMs ?? 30_000
+    this.#personalMemoryOpenTimeoutMs = Number.isFinite(input.personalMemoryOpenTimeoutMs) && input.personalMemoryOpenTimeoutMs! > 0 ? input.personalMemoryOpenTimeoutMs! : 30_000
     this.#personalMemoryTurnTracker = input.personalMemoryTurnTracker
     this.#unsubscribeProjectView = lifecycleProjectAdapter === undefined
       ? undefined

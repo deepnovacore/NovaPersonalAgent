@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
-import {missingOutputs, pruneStaleOutputs} from './build-dist.mjs'
+import {buildDist, distRootFromArgs, missingOutputs, pruneStaleOutputs} from './build-dist.mjs'
 
 function fixture(files) {
   const root = mkdtempSync(join(tmpdir(), 'nova-build-dist-'))
@@ -40,6 +40,36 @@ test('a source without its compiled output is reported so the build can drop sta
   const root = fixture(['src/a.ts', 'src/types.d.ts', 'test/b.test.ts', 'dist/src/a.js'])
   try {
     assert.deepEqual(missingOutputs(root).map(file => file.split('\\').join('/')), ['test/b.test.ts'])
+  } finally {
+    rmSync(root, {recursive: true, force: true})
+  }
+})
+
+test('a copied JSON output that went missing is reported from the build info', () => {
+  const root = fixture(['src/a.ts', 'dist/src/a.js', 'src/news/sources.json', 'test/fixtures/data.json'])
+  writeFileSync(join(root, 'dist/.tsbuildinfo'), JSON.stringify({fileNames: ['../src/a.ts', '../src/news/sources.json', '../../node_modules/x/package.json']}))
+  try {
+    assert.deepEqual(missingOutputs(root).map(file => file.split('\\').join('/')), ['src/news/sources.json'])
+    mkdirSync(join(root, 'dist/src/news'), {recursive: true});writeFileSync(join(root, 'dist/src/news/sources.json'), '')
+    assert.deepEqual(missingOutputs(root), [], 'fixtures tsc never copied are not expected')
+  } finally {
+    rmSync(root, {recursive: true, force: true})
+  }
+})
+
+test('the dist root follows a passed --outDir and pruning still runs after a failed compile', () => {
+  const root = fixture(['src/live.ts', 'out/src/live.js', 'out/src/gone.js', 'out/.tsbuildinfo'])
+  try {
+    assert.equal(distRootFromArgs(root, []), join(root, 'dist'))
+    assert.equal(distRootFromArgs(root, ['--outDir', 'out'], root), join(root, 'out'))
+    assert.equal(distRootFromArgs(root, ['--outDir=out'], root), join(root, 'out'))
+    let compiled = 0
+    const status = buildDist({packageRoot: root, args: ['--outDir', join(root, 'out')], compile: () => { compiled++; return 2 }, log: () => {}})
+    assert.equal(status, 2)
+    assert.equal(compiled, 1)
+    assert.equal(existsSync(join(root, 'out/src/gone.js')), false)
+    assert.equal(existsSync(join(root, 'out/src/live.js')), true)
+    assert.equal(existsSync(join(root, 'out/.tsbuildinfo')), true, 'complete outputs keep their build info')
   } finally {
     rmSync(root, {recursive: true, force: true})
   }

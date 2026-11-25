@@ -15,16 +15,14 @@ for (let index = 0; index < args.length; index++) {
   excluded.push(args[++index])
 }
 const root = resolve(import.meta.dirname, '..')
-// Without exclusions keep the shell-free glob, which stays short on Windows command lines.
-const targets = excluded.length === 0
-  ? ['dist/test/*.test.js']
-  : readdirSync(resolve(root, 'dist/test'))
-    .filter(file => file.endsWith('.test.js') && !excluded.some(prefix => file.startsWith(prefix)))
-    .sort()
-    .map(file => `dist/test/${file}`)
-if (targets.length === 0) {
+let compiled = []
+try { compiled = readdirSync(resolve(root, 'dist/test')).filter(file => file.endsWith('.test.js')) } catch (error) { if (error.code !== 'ENOENT') throw error }
+const selected = compiled.filter(file => !excluded.some(prefix => file.startsWith(prefix))).sort()
+if (selected.length === 0) {
   console.error('No compiled runtime tests found; run `npm run build` first.')
   process.exit(1)
 }
+// Without exclusions keep the shell-free glob, which stays short on Windows command lines.
+const targets = excluded.length === 0 ? ['dist/test/*.test.js'] : selected.map(file => `dist/test/${file}`)
 const result = spawnSync(process.execPath, ['--test', ...targets], {cwd: root, stdio: 'inherit'})
 process.exit(result.status ?? 1)

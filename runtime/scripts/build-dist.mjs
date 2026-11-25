@@ -1,7 +1,7 @@
-import {existsSync, readdirSync, rmSync, rmdirSync, statSync} from 'node:fs'
+import {existsSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
 import {createRequire} from 'node:module'
-import {join, resolve, sep} from 'node:path'
+import {isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 // Incremental runtime build. tsc reuses dist/.tsbuildinfo, so repeated builds in one
@@ -31,11 +31,46 @@ export function sourceFor(output) {
   return output
 }
 
-/** Sources whose primary output (.js) is missing, which incremental tsc would not re-emit. */
+/** JSON sources tsc copied last time, read from its build info (paths there are relative to distRoot). */
+function copiedJson(packageRoot, distRoot) {
+  let info
+  try { info = JSON.parse(readFileSync(join(distRoot, '.tsbuildinfo'), 'utf8')) } catch { return [] }
+  return (Array.isArray(info?.fileNames) ? info.fileNames : [])
+    .filter(name => typeof name === 'string' && name.endsWith('.json'))
+    .map(name => relative(packageRoot, resolve(distRoot, name)))
+    .filter(file => !file.startsWith('..') && !isAbsolute(file) && SOURCE_ROOTS.includes(file.split(/[\\/]/u)[0]))
+}
+
+/** Sources whose output (.js, or a copied .json) is missing, which incremental tsc would not re-emit. */
 export function missingOutputs(packageRoot, distRoot = join(packageRoot, 'dist')) {
-  return SOURCE_ROOTS.flatMap(root => walk(packageRoot, root))
+  const scripts = SOURCE_ROOTS.flatMap(root => walk(packageRoot, root))
     .filter(file => file.endsWith('.ts') && !file.endsWith('.d.ts'))
     .filter(file => !existsSync(join(distRoot, file.replace(/\.ts$/u, '.js'))))
+  const json = copiedJson(packageRoot, distRoot).filter(file => existsSync(join(packageRoot, file)) && !existsSync(join(distRoot, file)))
+  return [...scripts, ...json]
+}
+
+/** The dist root tsc writes to: a passed --outDir (resolved against cwd, as tsc does) or the tsconfig default. */
+export function distRootFromArgs(packageRoot, args, cwd = process.cwd()) {
+  let outDir
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === '--outDir' && args[index + 1] !== undefined) outDir = args[++index]
+    else if (arg.startsWith('--outDir=')) outDir = arg.slice('--outDir='.length)
+  }
+  return outDir === undefined ? join(packageRoot, 'dist') : resolve(cwd, outDir)
+}
+
+/** Compiles, then prunes stale outputs even after a failed compile; returns the compiler's exit status. */
+export function buildDist({packageRoot, args = [], compile, log = console.log}) {
+  const distRoot = distRootFromArgs(packageRoot, args)
+  const buildInfo = join(distRoot, '.tsbuildinfo')
+  // tsc trusts its build info even when outputs were deleted by hand; force a full emit then.
+  if (existsSync(buildInfo) && missingOutputs(packageRoot, distRoot).length > 0) rmSync(buildInfo, {force: true})
+  const status = compile(args)
+  const removed = pruneStaleOutputs(packageRoot, distRoot)
+  if (removed.length > 0) log(`Removed ${removed.length} stale runtime output(s): ${removed.map(file => file.split(sep).join('/')).join(', ')}`)
+  return status
 }
 
 /** Deletes compiled outputs whose source file no longer exists; returns them dist-relative. */
@@ -62,12 +97,8 @@ function removeEmptyDirectories(directory) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const packageRoot = resolve(import.meta.dirname, '..')
-  const buildInfo = join(packageRoot, 'dist', '.tsbuildinfo')
-  // tsc trusts its build info even when outputs were deleted by hand; force a full emit then.
-  if (existsSync(buildInfo) && missingOutputs(packageRoot).length > 0) rmSync(buildInfo, {force: true})
   const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc')
-  const result = spawnSync(process.execPath, [tsc, '-p', join(packageRoot, 'tsconfig.json'), ...process.argv.slice(2)], {stdio: 'inherit'})
-  if (result.status !== 0) process.exit(result.status ?? 1)
-  const removed = pruneStaleOutputs(packageRoot)
-  if (removed.length > 0) console.log(`Removed ${removed.length} stale runtime output(s): ${removed.map(file => file.split(sep).join('/')).join(', ')}`)
+  const status = buildDist({packageRoot, args: process.argv.slice(2),
+    compile: args => spawnSync(process.execPath, [tsc, '-p', join(packageRoot, 'tsconfig.json'), ...args], {stdio: 'inherit'}).status ?? 1})
+  if (status !== 0) process.exit(status)
 }

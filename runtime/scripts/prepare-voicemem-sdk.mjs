@@ -1,6 +1,6 @@
-import {createHash} from 'node:crypto'
+import {createHash, randomUUID} from 'node:crypto'
 import {createRequire} from 'node:module'
-import {cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs'
+import {cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
@@ -56,7 +56,22 @@ export function prepareVoiceMemSdk({source, output}) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const defaultOutput = resolve(import.meta.dirname, '../dist/src/memory/voicemem-sdk')
   const output = process.argv[2] ?? defaultOutput
-  // The incremental runtime build keeps dist; replace only the copy this postbuild owns.
-  if (output === defaultOutput) rmSync(defaultOutput, {recursive: true, force: true})
-  prepareVoiceMemSdk({output})
+  if (output !== defaultOutput) prepareVoiceMemSdk({output})
+  else {
+    // The incremental runtime build keeps dist. Build a fresh sibling (prepareVoiceMemSdk applies every safety
+    // check to it) and swap it in, so concurrent builds only ever see a complete SDK, absent at most between renames.
+    if (existsSync(defaultOutput) && lstatSync(defaultOutput).isSymbolicLink()) throw Error('voicemem_output_symlink')
+    const fresh = `${defaultOutput}.next-${process.pid}-${randomUUID()}`, old = `${defaultOutput}.old-${process.pid}-${randomUUID()}`
+    try {
+      prepareVoiceMemSdk({output: fresh})
+      try { renameSync(defaultOutput, old) } catch (error) { if (error.code !== 'ENOENT') throw error }
+      try { renameSync(fresh, defaultOutput) } catch (error) {
+        // Another build swapped in the same verified bytes first.
+        if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(error.code) || !existsSync(defaultOutput)) throw error
+      }
+    } finally {
+      rmSync(fresh, {recursive: true, force: true})
+      rmSync(old, {recursive: true, force: true})
+    }
+  }
 }
