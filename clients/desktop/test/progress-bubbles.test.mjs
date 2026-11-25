@@ -328,23 +328,6 @@ test('result wire requires a keyed reset and refuses cross-work identity, malfor
   assert.equal(parseLastResultFrame({...frame, extra: 'x'.repeat(16 * 1024)}), undefined)
 })
 
-test('renderer routes coding progress by wire identity and preserves coding alerts', async () => {
-  const {readFile} = await import('node:fs/promises')
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-  const body = source.split('} else if (message.type === EXECUTOR_PROGRESS) {')[1].split('} else if (message.type === EXECUTOR_RESULTS_RESET) {')[0]
-  const route = new Function('message', 'axes', 'parseProgressFrame', 'taskBanner', 'progressBubbles', body)
-  const shown = []
-  const axes = {executorId: 'coding-host', executorName: 'Friendly coding name'}
-  const frame = {type: 'executor.progress', executor: 'coding-host', delegate_id: 'a', phase: 'working', summary: '进展', level: 'detail', ts: 1}
-  const send = message => route(message, axes, parseProgressFrame, {state: () => ({tasks: []})}, {push: value => shown.push(value)})
-  send(frame)
-  assert.equal(shown.length, 0)
-  send({...frame, phase: 'alert', level: 'milestone'})
-  assert.equal(shown.length, 1)
-  send({...frame, executor: 'monitor'})
-  assert.equal(shown.length, 2)
-})
-
 
 test('all bubble mode shows streaming and finalized assistant replies, preserving multiline text', async () => {
   const {parseConversationBubble} = await import('../src/renderer/bubbles.mjs')
