@@ -386,7 +386,7 @@ test('the settings window is a singleton that never rebinds the shared permissio
   const body = open.slice(0, open.indexOf('\n}\n'))
 
   assert.match(source, /let settingsWindow = null/)
-  assert.match(body, /if \(settingsWindow\) \{\n\s*settingsWindow\.show\(\)\n\s*settingsWindow\.focus\(\)[\s\S]*refreshManagedWorkspaceCapabilities\(\)[\s\S]*return\n\s*\}/)
+  assert.match(body, /if \(settingsWindow\) \{\n\s*revealSettingsWindow\(\)\n[\s\S]*refreshManagedWorkspaceCapabilities\(\)[\s\S]*return\n\s*\}/)
   assert.match(body, /settingsWindowOptions\(preload, launchId, screen\.getDisplayNearestPoint/)
   assert.match(body, /setWindowOpenHandler\(apiKeyWindowOpenHandler\(url => shell\.openExternal\(url\)\)\)/)
   assert.match(body, /allowRendererNavigation\(url\)/)
@@ -1034,6 +1034,23 @@ test('quitting with unsaved settings asks before anything is torn down', async (
     for (let i = 0; i < 2; i++) beforeQuit({preventDefault() { prevented++ }})
     await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual([prevented, quits, destroyed, cancelled, context.app.isQuitting], [2, proceed ? 1 : 0, proceed ? 1 : 0, 0, undefined])
+  }
+})
+
+test('the unsaved-settings question brings a minimized settings window back first', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  for (const minimized of [true, false]) {
+    const steps = []
+    let guard
+    const context = vm.createContext({
+      createCloseGuard: deps => (guard = deps), app: {}, sourceStartupSmoke: false, acceptance: null, releaseSmokeChannel: null, t: text => text, sendToSettings() {},
+      settingsWindow: {isMinimized: () => minimized, restore: () => steps.push('restore'), show: () => steps.push('show'), focus: () => steps.push('focus')},
+      dialog: {showMessageBox: async () => { steps.push('ask'); return {response: 1} }},
+    })
+    vm.runInContext(source.slice(source.indexOf('function revealSettingsWindow'), source.indexOf('function openSettingsWindow')), context)
+    assert.equal(await guard.ask(), 'cancel')
+    assert.deepEqual(steps, [...(minimized ? ['restore'] : []), 'show', 'focus', 'ask'])
   }
 })
 

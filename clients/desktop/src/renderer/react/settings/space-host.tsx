@@ -6,7 +6,7 @@ import {currentLanguage} from '../../locale.mjs'
 /** Main's relay failures arrive as stable codes; these mean the relay itself is out of reach. */
 const RELAY_CODES=new Set(['relay_unreachable','relay_unavailable','relay_response_invalid','relay_tls_error','network_unavailable'])
 
-const POLL_MS=2000
+const POLL_MS=2000,POLL_MAX_MS=30000
 /** Both screens show the fingerprint in the same short groups, so it can be compared at a glance. */
 // A request never moves under the pointer because another one arrived or went away in the list read.
 const inArrivalOrder=(known:any[],rows:any[])=>[...known.flatMap(row=>rows.filter(next=>next.id===row.id)),...rows.filter(next=>!known.some(row=>row.id===next.id))]
@@ -19,7 +19,7 @@ export function SpaceHostPanel({api,experienceActive=false}: any) {
  const {state, busy, error, command}=useCommand(api,'personalCommand','space.status')
  const [pending,setPending]=useState<any[]>([]),[pairingError,setPairingError]=useState(''),[declined,setDeclined]=useState<string[]>([]),[outcome,setOutcome]=useState(''),[invitation,setInvitation]=useState<any>(null),[revoke,setRevoke]=useState<string|null>(null)
  const [detailsOpen,setDetailsOpen]=useState(false),[invitationFailed,setInvitationFailed]=useState(false)
- const createInvitation=async()=>{setInvitationFailed(false);try{setInvitation(await command('space.invitation'))}catch(error){setInvitationFailed(true);throw error}}
+ const createInvitation=async()=>{setInvitationFailed(false);try{setInvitation(await command('space.invitation'));void pollNow.current?.()}catch(error){setInvitationFailed(true);throw error}}
  const label=(zh:string,en:string)=>currentLanguage()==='en'?en:zh
  const relayMessage=label('无法连接中继服务。请检查网络、Tailscale 与中继地址后重试。','Cannot reach the relay service. Check your network, Tailscale and the relay address, then retry.')
  // Transport failures (raw `fetch failed`, or a code main assigns to an unreachable relay) never show verbatim.
@@ -30,18 +30,27 @@ export function SpaceHostPanel({api,experienceActive=false}: any) {
   if(/^[a-z_]+$/u.test(reason))return label('连接未完成，请重试。','Connection was not completed. Try again.')
   return label('操作未完成，请重新尝试；若持续失败，请检查后台连接。','The operation did not complete. Try again; if it persists, check the backend connection.')
  }
+ const pollNow=useRef<null|(()=>Promise<void>)>(null)
  const host=state?.mode==='host'&&!experienceActive
  // A phone that scanned the code shows up by itself; nothing has to be refreshed.
  useEffect(()=>{
   if(!host){setPending([]);return}
-  let active=true,timer:any
+  let active=true,timer:any,running=false,delay=POLL_MS
   const poll=async()=>{
-   try{const result=await api.personalCommand('space.pairings',{});if(result?.error)throw Error(result.error);if(active){setPending(rows=>inArrivalOrder(rows,Array.isArray(result)?result:[]));setPairingError('')}}
-   catch(e:any){if(active)setPairingError(e?.message??'unavailable')}
-   if(active)timer=setTimeout(()=>void poll(),POLL_MS)
+   clearTimeout(timer)
+   // A window out of sight asks nothing; coming back asks at once.
+   if(!active||running||document.visibilityState==='hidden')return
+   running=true
+   try{const result=await api.personalCommand('space.pairings',{});if(result?.error)throw Error(result.error);if(active){setPending(rows=>inArrivalOrder(rows,Array.isArray(result)?result:[]));setPairingError('')};delay=POLL_MS}
+   catch(e:any){delay=Math.min(delay*2,POLL_MAX_MS);if(active)setPairingError(e?.message??'unavailable')}
+   running=false
+   if(active)timer=setTimeout(()=>void poll(),delay)
   }
+  pollNow.current=()=>{delay=POLL_MS;return poll()}
+  const seen=()=>void poll()
+  document.addEventListener('visibilitychange',seen)
   void poll()
-  return ()=>{active=false;clearTimeout(timer)}
+  return ()=>{active=false;clearTimeout(timer);document.removeEventListener('visibilitychange',seen);pollNow.current=null}
  },[api,host])
  const requests=pending.filter(request=>!declined.includes(request.id)&&!(typeof request.expiresAt==='number'&&request.expiresAt<=Date.now()))
  const confirm=async(request:any)=>{
@@ -59,7 +68,7 @@ export function SpaceHostPanel({api,experienceActive=false}: any) {
  return <>{experienceActive&&<p className="hint" role="status">{label('体验空间开启时不能连接手机。回到「我的空间」后再配对。','Phone pairing is off while an experience Space is active. Switch back to My Space to pair.')}</p>}<div className="space-host-panel" aria-busy={busy} hidden={experienceActive}>
   <h3>{label('连接手机','Connect your phone')}</h3>
   <p className="personal-hint">{label('用手机扫码，然后在这里核对一次指纹。','Scan the code with your phone, then check its fingerprint here once.')}</p>
-  {(error||pairingError)&&<div className="space-host-actions" role="alert"><p>{pairingMessage(error||pairingError)}</p><Action disabled={busy} action={invitationFailed?createInvitation:()=>command()}>{invitationFailed?label('重试生成配对码','Retry pairing code'):error&&state?label('刷新连接状态','Refresh connection status'):label('重试','Retry')}</Action></div>}
+  {(error||pairingError)&&<div className="space-host-actions" role="alert"><p>{pairingMessage(error||pairingError)}</p><Action disabled={busy} action={invitationFailed?createInvitation:async()=>{void pollNow.current?.();await command()}}>{invitationFailed?label('重试生成配对码','Retry pairing code'):error&&state?label('刷新连接状态','Refresh connection status'):label('重试','Retry')}</Action></div>}
   {state?.mode==='host'?<>
    <div className="space-host-actions">
     <Action disabled={busy} action={createInvitation}>{label('生成一次性配对码','Create one-time pairing code')}</Action>

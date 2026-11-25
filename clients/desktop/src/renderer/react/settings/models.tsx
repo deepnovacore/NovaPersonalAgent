@@ -31,7 +31,8 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
     const host = view.hostModelRoutes, readonly = Boolean(host?.locked), space = Boolean(host);
     const routes = {...view.modelRoutes, ...draft?.routes};
     async function saveHost() {
-        if (!draft || readonly || busy) return false;
+        if (!draft) return true;
+        if (readonly || busy) return false;
         for (const input of document.querySelectorAll<HTMLInputElement>('#model-routes [data-lane-custom-model]')) {
             if (!input.checkValidity()) { input.reportValidity(); return false; }
         }
@@ -39,7 +40,7 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
         try {
             const result = await api.set({settingsPatch: {modelRoutes: draft.routes, hostModelRoutesVersion: draft.version}});
             onSaved?.(result);
-            if (result?.saved === true) { setDraft(null); setAutoPicked({}); setNote(t('已保存，待重启')); return true; }
+            if (result?.saved === true) { setDraft(null); setAutoPicked({}); onDraftState?.({ hostDirty: false, autoLanes: [] }); setNote(t('已保存，待重启')); return true; }
             else setNote(result?.problems?.[0] ?? t('模型选择未保存，请检查配置后重试。'));
         } catch { setNote(t('模型选择未保存，请检查配置后重试。')); }
         finally { setBusy(false); }

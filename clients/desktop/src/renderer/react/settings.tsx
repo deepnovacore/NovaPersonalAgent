@@ -157,11 +157,14 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     };
     // Anything edited while that save ran is saved too before the window may close.
     useEffect(() => api?.onSaveRequest?.((id: number) => { void (async () => {
+        // What was just saved stops counting only once it has rendered.
+        const settled = async () => { for (let i = 0; i < 20; i++) { await new Promise(done => setTimeout(done, i ? 25 : 0)); if (!unsavedNow.current) return; } };
         const saved = await saveEverything.current() === true;
-        await new Promise(done => setTimeout(done, 0));
-        if (!saved || !unsavedNow.current) return saved;
+        if (!saved) return false;
+        await settled();
+        if (!unsavedNow.current) return true;
         const again = await saveEverything.current() === true;
-        await new Promise(done => setTimeout(done, 0));
+        await settled();
         return again && !unsavedNow.current;
     })().catch(() => false).then(saved => api.saveResult?.(id, saved)); }), [api]);
     function commitIdle(input: HTMLInputElement) {

@@ -817,12 +817,18 @@ function openMemoryBoard(launchId) {
   void window.loadURL('nova://orb/memory-board.html')
 }
 
+function revealSettingsWindow() {
+  // macOS restores a minimized window on show; other platforms may not, leaving a question attached to it unseen.
+  if (settingsWindow.isMinimized()) settingsWindow.restore()
+  settingsWindow.show()
+  settingsWindow.focus()
+}
+
 // Unattended runs close windows themselves and must never wait for an answer.
 const settingsGuard = createCloseGuard({
   enabled: () => Boolean(settingsWindow) && !app.isQuitting && !sourceStartupSmoke && !acceptance && releaseSmokeChannel === null,
   ask: async () => {
-    settingsWindow.show()
-    settingsWindow.focus()
+    revealSettingsWindow()
     const choice = await dialog.showMessageBox(settingsWindow, {
       type: 'question', message: t("设置还没有保存"),
       buttons: [t("保存并关闭"), t("继续编辑"), t("放弃更改")], defaultId: 0, cancelId: 1, noLink: true,
@@ -834,8 +840,7 @@ const settingsGuard = createCloseGuard({
 
 function openSettingsWindow(launchId, { category } = {}) {
   if (settingsWindow) {
-    settingsWindow.show()
-    settingsWindow.focus()
+    revealSettingsWindow()
     void refreshManagedWorkspaceCapabilities().then(refreshSettingsCapabilities).then(() => {
       sendToSettings('nova:settings:changed', settingsFocusView(category))
     })

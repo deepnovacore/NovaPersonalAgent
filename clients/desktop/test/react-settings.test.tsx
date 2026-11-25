@@ -191,6 +191,29 @@ test('Space model choices save separately from API keys and preserve the first e
  assert.deepEqual(b.calls[1],{settingsPatch:{secrets:{dashscopeApiKey:'new-key'}}});
 })
 
+test('保存并关闭 with Space model choices saves them once and lets the window close',async()=>{
+ const results:boolean[]=[];let request:any;const host={version:4,applied_version:4,source:'space',locked:false};
+ const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:host,modelRoutes:{}});
+ const b=bridge(initial,async(commit:any)=>base({...initial,hostModelRoutes:{...host,version:5},modelRoutes:commit.settingsPatch.modelRoutes,saved:true,restarted:false,operationStatus:'applied',problems:[]}));
+ const api:any=b.api;api.saveResult=(_id:number,value:boolean)=>results.push(value);api.onSaveRequest=(fn:any)=>{request=fn;return()=>{}};
+ const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.ok(v.getByRole('button',{name:'保存模型选择'})));
+ fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:'qwen'}});
+ await act(async()=>request(1));await waitFor(()=>assert.equal(results.length,1));
+ assert.deepEqual(results,[true]);assert.equal(b.calls.length,1,'the routes are saved once')
+})
+// The settings page learns that the routes are saved only through a render, which may come later than the save's own answer.
+test('保存并关闭 waits for a slow render instead of reporting saved choices as unsaved',async()=>{
+ const results:boolean[]=[];let request:any;const host={version:4,applied_version:4,source:'space',locked:false};
+ const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:host,modelRoutes:{}});
+ const b=bridge(initial,async(commit:any)=>base({...initial,hostModelRoutes:{...host,version:5},modelRoutes:commit.settingsPatch.modelRoutes,saved:true,restarted:false,operationStatus:'applied',problems:[]}));
+ const api:any=b.api;api.saveResult=(_id:number,value:boolean)=>results.push(value);api.onSaveRequest=(fn:any)=>{request=fn;return()=>{}};
+ const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.ok(v.getByRole('button',{name:'保存模型选择'})));
+ fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:'qwen'}});
+ // act holds every render back until it ends.
+ await act(async()=>{request(1);await new Promise(done=>setTimeout(done,40))});
+ await waitFor(()=>assert.equal(results.length,1));assert.deepEqual(results,[true]);assert.equal(b.calls.length,1)
+})
+
 test('Space operator routes disable model editing while reload remains available',async()=>{
  const b=bridge(base({focusCategory:'models',modelCatalog:routeCatalog,modelRoutes:{fast:{provider:'qwen',model:'qwen-plus'}},hostModelRoutes:{version:1,applied_version:1,source:'environment',locked:true}}));
  const v=render(<SettingsApp bridge={b.bridge}/>);

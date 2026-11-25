@@ -165,6 +165,19 @@ test('a phone that scans while the panel is open appears by itself and can be tu
  assert.equal(v.queryByRole('button',{name:'一致，连接'}),null,'a turned-away request stays away');assert.ok(!calls.includes('space.confirm_pairing'));
  v.unmount();const after=calls.length;await new Promise(r=>setTimeout(r,2300));assert.equal(calls.length,after,'polling stops with the panel');
 });
+test('polling rests while the window is hidden, and slows down while the relay is out of reach',async()=>{
+ let hidden=true,fails=false;const calls:string[]=[];const api={personalCommand:async(method:string)=>{calls.push(method);if(method==='space.status')return {mode:'host',clients:[]};if(method==='space.pairings')return fails?{error:'relay_unreachable'}:[];return {}}};
+ const reads=()=>calls.filter(m=>m==='space.pairings').length;
+ Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>hidden?'hidden':'visible'});
+ try{
+  const v=render(<SpaceHostPanel api={api}/>);await act(async()=>{});await act(async()=>{await new Promise(r=>setTimeout(r,2300))});
+  assert.equal(reads(),0,'a hidden window asks nothing');
+  hidden=false;fails=true;await act(async()=>{fireEvent(document,new window.Event('visibilitychange'))});assert.equal(reads(),1,'coming back asks at once');
+  await act(async()=>{await new Promise(r=>setTimeout(r,2300))});assert.equal(reads(),1,'a failure is not repeated at the normal pace');
+  await act(async()=>fireEvent.click(v.getByRole('button',{name:'重试'})));assert.equal(reads(),2,'retry asks at once');
+  hidden=true;await act(async()=>{fireEvent(document,new window.Event('visibilitychange'))});assert.equal(reads(),2);
+ }finally{delete (document as any).visibilityState}
+});
 test('requests that can no longer be confirmed leave and a fresh code takes their place',async()=>{
  for(const reason of ['pairing_request_expired','pairing_fingerprint_mismatch']){
   const fingerprint='f'.repeat(43),calls:any[]=[];
