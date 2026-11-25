@@ -59,6 +59,7 @@ class _LoggingRegistry extends ToolRegistry {
     String operationId, {
     String? userUtterance,
     String? modelProvider,
+    String? turnId,
   }) async {
     final result = await super.execute(
       tool,

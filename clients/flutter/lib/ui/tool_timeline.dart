@@ -29,6 +29,8 @@ const _observeTools = {
   'web_search',
   'browser',
   'browser_open',
+  'browser_observe',
+  'browser_read',
   'observe',
   'computer_screenshot',
 };
@@ -72,7 +74,7 @@ ToolTarget? toolTarget(String name, Object? arguments) {
       return label == null || label.trim().isEmpty
           ? null
           : ToolTarget(label: label, key: path!);
-    case 'web_fetch' || 'browser' || 'browser_open':
+    case 'web_fetch' || 'browser' || 'browser_open' || 'browser_navigate':
       final url = decoded['url'];
       final host = url is String ? Uri.tryParse(url)?.host : null;
       return host == null || host.isEmpty

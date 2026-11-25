@@ -264,6 +264,9 @@ class AgentCoreHost extends ChangeNotifier {
     if (_executingTool == 'shell_execute') {
       unawaited(tools?.registry.shell?.cancel());
     }
+    if (_executingTool?.startsWith('browser_') == true) {
+      tools?.registry.cancelBrowser?.call();
+    }
     final cancelTask = tools?.registry.cancelChatTask;
     if (cancelTask != null) unawaited(cancelTask(owner: owner));
   }
@@ -824,7 +827,11 @@ class AgentCoreHost extends ChangeNotifier {
           if (personalReads.contains(call['function']['name']) &&
               result['status'] == 'completed') {
             advertised = advertised
-                .where((e) => e['function']['name'] != 'web_fetch')
+                .where(
+                  (e) =>
+                      e['function']['name'] != 'web_fetch' &&
+                      !(e['function']['name'] as String).startsWith('browser_'),
+                )
                 .toList();
           }
           await store.append(conversationId, toolMessage);

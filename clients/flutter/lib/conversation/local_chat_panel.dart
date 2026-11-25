@@ -1470,6 +1470,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                             '正在执行手机任务',
                                             'Working on your phone',
                                           ),
+                                          final String name
+                                              when name.startsWith(
+                                                'browser_',
+                                              ) =>
+                                            t('正在浏览网页', 'Browsing the web'),
                                           null =>
                                             host.draft.isEmpty
                                                 ? t('正在思考', 'Thinking')
