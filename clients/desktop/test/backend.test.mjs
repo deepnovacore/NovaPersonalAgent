@@ -491,12 +491,16 @@ test('integrated launch injects all active public settings and only its platform
   for (const name of [
     'CASCADE_ENDPOINTING_PROVIDER',
     'CASCADE_ASR_PROVIDER',
-    'CASCADE_TTS_PROVIDER',
-    'DOUBAO_TTS_VOICE',
-    'DOUBAO_BIGMODEL_API_KEY',
+    'COMPATIBLE_ASR_BASE_URL',
+    'GEMINI_ASR_MODEL',
+    'SELF_HOSTED_ASR_URL',
   ]) {
     assert.equal(name in spec.env, false, `${name} is inactive for integrated mode`)
   }
+  // The selected TTS (and its key) serve voice messages in this mode too.
+  assert.equal(spec.env.CASCADE_TTS_PROVIDER, 'volcengine')
+  assert.equal(spec.env.DOUBAO_TTS_VOICE, 'zh_female_vv_uranus_bigtts')
+  assert.equal(spec.env.DOUBAO_BIGMODEL_API_KEY, 'doubao-key')
 })
 
 test('StepFun launch selects its model and credential without leaking inactive provider keys', () => {
@@ -599,7 +603,7 @@ test('launch spec falls back to the settings-store defaults when settings is mis
   assert.equal(spec.env.PIPELINE_MODE, 'integrated')
   assert.equal(spec.env.CASCADE_LLM_PROVIDER, 'deepseek')
   assert.equal(spec.env.CASCADE_LLM_MODEL, 'deepseek-flash')
-  assert.equal(spec.env.DOUBAO_TTS_VOICE, undefined)
+  assert.equal(spec.env.DOUBAO_TTS_VOICE, 'zh_female_vv_uranus_bigtts')
 })
 
 test('launch spec falls back per-field for a partially-populated settings object', () => {
@@ -616,7 +620,7 @@ test('launch spec falls back per-field for a partially-populated settings object
   assert.equal(spec.env.PIPELINE_MODE, 'integrated')
   assert.equal(spec.env.CASCADE_LLM_PROVIDER, 'deepseek')
   assert.equal(spec.env.CASCADE_LLM_MODEL, 'deepseek-flash')
-  assert.equal(spec.env.DOUBAO_TTS_VOICE, undefined)
+  assert.equal(spec.env.DOUBAO_TTS_VOICE, 'zh_female_vv_uranus_bigtts')
 })
 
 test('missing DeepSeek key does not silently select Qwen text or unused speech keys', () => {
@@ -649,7 +653,7 @@ test('launch spec injects decrypted secrets as env overrides when present', () =
   assert.equal('MODEL_API_KEY' in spec.env, false)
   assert.equal(spec.env.CODEX_API_KEY, 'codex-key')
   assert.equal('ARK_API_KEY' in spec.env, false)
-  assert.equal('DOUBAO_BIGMODEL_API_KEY' in spec.env, false)
+  assert.equal(spec.env.DOUBAO_BIGMODEL_API_KEY, 'doubao-key')
 })
 
 test('launch spec supplies the resolved desktop search proxy without overriding explicit env', () => {

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../voice/audio_owner.dart';
 import '../voice/cascaded/ports.dart';
+import '../voice/speech_player.dart';
 import '../voice/voice_provider_factory.dart';
 import '../voice/voice_settings.dart';
 
@@ -118,6 +119,10 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     _changed();
     try {
       await _teardown;
+      if (!_owns(run)) return;
+      // Speech yields to the microphone only after this run is visibly
+      // starting, so a release or cancel while it stops is not lost.
+      await SpeechPlayer.yieldAudio();
       if (!_owns(run)) return;
       if (_teardownFailed) throw const CascadeFailure('dictation_unavailable');
       final VoiceConfiguration? configuration;

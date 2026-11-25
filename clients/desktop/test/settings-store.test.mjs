@@ -469,11 +469,12 @@ test('normalizeSettings rejects rather than clamps an out-of-range heartbeat', (
 })
 
 test('normalizeSettings bounds every model and voice string and refuses control characters', () => {
-  for (const field of ['integratedModel', 'integratedVoice', 'cascadedTtsVoice']) {
+  // Every TTS voice field shares the 256 bound of the compatible-service voice; models and realtime voices keep 64.
+  for (const [field, limit] of [['integratedModel', 64], ['integratedVoice', 64], ['cascadedTtsVoice', 256], ['geminiTtsVoice', 256], ['compatibleTtsVoice', 256]]) {
     assert.equal(normalizeSettings({ [field]: '  custom-value  ' })[field], 'custom-value')
-    assert.equal(normalizeSettings({ [field]: 'x'.repeat(64) })[field], 'x'.repeat(64))
-    assert.equal(normalizeSettings({ [field]: '😀'.repeat(64) })[field], '😀'.repeat(64))
-    for (const bad of ['', '   ', 'x'.repeat(65), '😀'.repeat(65), 'bad\nvalue', 42]) {
+    assert.equal(normalizeSettings({ [field]: 'x'.repeat(limit) })[field], 'x'.repeat(limit))
+    assert.equal(normalizeSettings({ [field]: '😀'.repeat(limit) })[field], '😀'.repeat(limit))
+    for (const bad of ['', '   ', 'x'.repeat(limit + 1), '😀'.repeat(limit + 1), 'bad\nvalue', 42]) {
       assert.equal(normalizeSettings({ [field]: bad })[field], DEFAULT_SETTINGS[field])
     }
   }

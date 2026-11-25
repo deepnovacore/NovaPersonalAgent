@@ -20,7 +20,9 @@ interface SpeechOptions {
 class SpeechError extends Error {}
 const failure=(code:string)=>new SpeechError(`Compatible speech ${code}`)
 function checkAbort(signal?:AbortSignal):void {if(signal?.aborted)throw failure('aborted')}
-function safeError(error:unknown):Error {return error instanceof SpeechError?error:failure('invalid_response')}
+/** undici reports an unreachable server as `fetch failed` and a dropped body as `terminated`. */
+const transportFailed=(error:unknown)=>error instanceof TypeError&&/^(?:fetch failed|terminated)$/u.test(error.message)
+function safeError(error:unknown):Error {return error instanceof SpeechError?error:failure(transportFailed(error)?'network':'invalid_response')}
 function discard(response:Response):void {void response.body?.cancel().catch(()=>{/* Best-effort abandoned-body cleanup. */})}
 function provider(options:SpeechOptions):'openai'|'custom' {
   return options.endpoint.replace(/\/+$/u,'')==='https://api.openai.com/v1'?'openai':'custom'

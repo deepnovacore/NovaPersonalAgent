@@ -211,6 +211,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
         ...(spaceConfigPath?{spaceHostConfigPath:spaceConfigPath}:{}),
         // The Space owner projection must read the same environment the operator passed, not the process default.
         spaceHostEnvironment: operatorEnvironment,
+        speechEnvironment: environment,
         includeSpaceMobile:!!spaceConfig,
         textOnly:!remote,
         nextPlaybackGeneration,

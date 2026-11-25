@@ -10,9 +10,11 @@ import 'package:nova_mobile/conversation/phone_dictation.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/audio_owner.dart';
 import 'package:nova_mobile/voice/cascaded/ports.dart';
+import 'package:nova_mobile/voice/speech_player.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 
 import 'support/fake_audio.dart';
+import 'support/speech_fixture.dart';
 
 class _Audio extends FakeAudio {
   int? generation;
@@ -208,6 +210,47 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+  }
+
+  for (final release in [true, false]) {
+    testWidgets(
+      'holding while a message is spoken ${release ? 'and letting go before it yields records nothing' : 'records once it yields, until release'}',
+      (tester) async {
+        await open(tester);
+        final speechAudio = SpeechAudio()..stopGate = Completer<void>();
+        final player = SpeechPlayer(
+          audio: speechAudio,
+          owner: AudioOwner(),
+          readConfiguration: () async => speakable(),
+          createTts: (_) => FakeTts(chunks: [pcm(48000)]),
+        );
+        unawaited(player.speak('m', 'hello'));
+        await tester.pump();
+        await tester.pump();
+        expect(player.active, true);
+        final gesture = await hold(tester, speakMs: 0);
+        expect(dictation.starting, true);
+        expect(mode.holding, true);
+        if (release) {
+          await gesture.up();
+          await settle(tester);
+        }
+        speechAudio.stopGate!.complete();
+        await settle(tester);
+        expect(player.active, false);
+        expect(dictation.recording, !release);
+        if (!release) {
+          audio.speak(1000);
+          await gesture.up();
+          await settle(tester);
+        }
+        expect(dictation.recording, false);
+        expect(mode.holding, false);
+        await dictation.cancel();
+        player.dispose();
+        await settle(tester);
+      },
+    );
   }
 
   testWidgets('the toggle switches between typing and the hold pad', (

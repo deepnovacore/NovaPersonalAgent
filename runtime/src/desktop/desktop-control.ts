@@ -144,7 +144,7 @@ export function connectionsProjection(snapshot: unknown): Record<string, unknown
     sources: Array.isArray(s.sources) ? s.sources : [],
     connectors: s.connectors ?? null,
     settings: s.settings ?? {},
-    capabilities: {sources: capabilities.sources === true, discovery: capabilities.discovery === true},
+    capabilities: {sources: capabilities.sources === true, discovery: capabilities.discovery === true, voice_messages: capabilities.voice_messages === true},
   }
 }
 export async function handlePersonalSettings(command: (input: unknown, context?: PersonalCommandContext) => Promise<unknown>, method: string, params: unknown): Promise<unknown> {

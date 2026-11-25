@@ -6,7 +6,7 @@ import vm from 'node:vm'
 import {readFile, mkdtemp, writeFile, rm} from 'node:fs/promises'
 import {statSync} from 'node:fs'
 import {join} from 'node:path'
-import {resolveSecretConfiguration} from '../src/main/backend.mjs'
+import {foreignTtsKeys, resolveSecretConfiguration} from '../src/main/backend.mjs'
 import {createBackendSupervisor} from '../src/main/backend-supervisor.mjs'
 import {classifyBackendFailure} from '../src/main/backend-supervisor.mjs'
 import {capabilityPath, capabilityDocumentRevision, readCapabilityDocument} from '../src/main/capabilities-settings.mjs'
@@ -95,7 +95,7 @@ test('actual main restarts instead of reporting applied when a coding backend ch
 })
 test('actual settings view never decrypts while projecting startup and panel state', () => {
   let decrypts = 0
-  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, codingBackendStatus, createManagedPhoneService: () => ({}), VISION_MODELS: {}, MODEL_CATALOG: {}, resolveSecretConfiguration, developmentEnv: {}, frontendUsage: {snapshot: () => ({})}, wakeWord: null, settingsWindow: null, skillsCache:[], capabilityEditorCache: null, settingsGeneration: 0, currentSettings: {}, process: {env: {}},
+  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, codingBackendStatus, createManagedPhoneService: () => ({}), VISION_MODELS: {}, MODEL_CATALOG: {}, resolveSecretConfiguration, foreignTtsKeys, developmentEnv: {}, frontendUsage: {snapshot: () => ({})}, wakeWord: null, settingsWindow: null, skillsCache:[], capabilityEditorCache: null, settingsGeneration: 0, currentSettings: {}, process: {env: {}},
     readCapabilityDocument: () => ({version: 1}), decryptSecretsForSpawn: () => {decrypts++; return {}},
     readCapabilityEditor: () => ({document: {version: 1}, revision: 'test-revision', problems: []}), capabilityEnvironment: () => ({}), capabilityPath, statSync, capabilityDocumentRevision: () => 'fixed',
     runtimeCapabilities: null, publicSettings: () => ({}), codexStatus: {}, backendStatus: {}, settingsApplyStatus: 'idle', settingsRecoveryAvailable: false, managedWorkspacesView: () => ({}),
@@ -103,6 +103,13 @@ test('actual settings view never decrypts while projecting startup and panel sta
   vm.runInContext(view, context)
   context.settingsView(); context.settingsView()
   assert.equal(decrypts, 0)
+  // Launch and preview drop a key that belongs to another address; the badge must agree.
+  context.process.env = {COMPATIBLE_TTS_API_KEY: 'operator', COMPATIBLE_TTS_BASE_URL: 'https://operator.example/v1'}
+  assert.equal(context.settingsView().secretsPresent.compatibleTtsApiKey, false)
+  assert.equal(context.settingsView().secretSources.compatibleTtsApiKey, undefined)
+  context.currentSettings = {compatibleTtsBaseUrl: 'https://operator.example/v1'}
+  assert.equal(context.settingsView().secretsPresent.compatibleTtsApiKey, true)
+  context.currentSettings = {}; context.process.env = {}
   context.settingsWindow = {}
   context.settingsView(); context.settingsView()
   assert.equal(decrypts, 0)

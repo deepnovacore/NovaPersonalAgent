@@ -1109,3 +1109,24 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .shared-ideas-opening button{flex:0 0 auto;min-height:32px;max-width:min(100%,300px);padding:4px 9px;overflow-wrap:anywhere;font-size:12px}
 .shared-ideas-opening button:hover:not(:disabled),.shared-ideas-list button:hover:not(:disabled){border-color:var(--accent)}
 .shared-ideas-opening button:disabled,.shared-ideas-list button:disabled{opacity:.55;cursor:default}
+/* Voice message bubble: a standalone bubble with the unheard dot outside it; the transcript and original card open beneath. */
+.voice-message{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}
+.voice-row{display:flex;align-items:center;gap:8px}
+.voice-bubble{display:flex;align-items:center;gap:10px;width:min(280px,100%);padding:6px 14px 6px 6px;border:1px solid var(--line);border-radius:var(--radius-pill);background:var(--surface-raised);color:var(--ink)}
+.voice-bubble:focus-visible{outline:var(--focus-ring-width) solid var(--accent);outline-offset:var(--focus-ring-offset)}
+.workbench .voice-play{flex:none;display:grid;place-items:center;width:var(--control-height-md);height:var(--control-height-md);padding:0;border:0;border-radius:var(--radius-pill);background:var(--accent);color:var(--accent-ink)}
+.workbench .voice-play:disabled{opacity:.5;cursor:default}
+.voice-wave{flex:1;min-width:0;height:24px;display:flex;align-items:center;gap:2px}
+.voice-wave i{flex:1;min-width:2px;max-width:5px;border-radius:var(--radius-pill);background:var(--ink-faint)}
+.voice-wave i[data-played="true"]{background:var(--accent)}
+.voice-message[data-state="loading"] .voice-wave{opacity:.55}
+.voice-duration{flex:none;font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink-dim)}
+.voice-unheard{flex:none;width:8px;height:8px;border-radius:var(--radius-pill);background:var(--warn)}
+.voice-hint,.voice-error{font-size:12px;color:var(--ink-dim)}
+.voice-error{color:var(--warn)}
+.voice-transcript{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--radius-lg);background:var(--surface-inset);overflow-wrap:anywhere}
+.voice-script{font-size:13px;line-height:1.6;white-space:pre-wrap}
+.voice-original{padding-top:8px;border-top:1px solid var(--line)}
+.workbench .voice-original .feed-card{padding:0;border:0;background:transparent;gap:6px}
+.workbench .message-feed .voice-message .feed-card[data-part="actions"]{padding:0;border:0;background:transparent;gap:0}
+@media(forced-colors:active){.voice-bubble{border-color:CanvasText}.voice-wave i{background:GrayText}.voice-wave i[data-played="true"]{background:Highlight}.voice-unheard{background:Highlight}}

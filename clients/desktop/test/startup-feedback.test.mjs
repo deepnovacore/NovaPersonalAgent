@@ -79,16 +79,18 @@ test('closing settings releases recording and clears UI ownership after phone mi
   const begin = source.indexOf("window.on('closed', () => {", open)
   const body = source.slice(begin, source.indexOf('\n  })', begin) + 5)
   const handlers = new Map()
-  let released = 0, resets = 0
+  let released = 0, resets = 0, previewsStopped = 0
   const context = vm.createContext({
     window: {on: (event, callback) => handlers.set(event, callback)},
     endVoiceprintRecording: () => { released++ },
+    voicePreview: {dispose: () => { previewsStopped++ }},
     settingsGuard: {reset() { resets++ }}, settingsWindow: {}, pendingSettingsCategory: 'connections',
   })
   vm.runInContext(body, context)
   assert.equal(typeof handlers.get('closed'), 'function')
   assert.doesNotThrow(() => handlers.get('closed')())
   assert.equal(released, 1)
+  assert.equal(previewsStopped, 1, 'a voice preview in flight ends with the window')
   assert.equal(resets, 1, 'nothing unsaved outlives the window')
   assert.equal(context.settingsWindow, null)
   assert.equal(context.pendingSettingsCategory, null)
@@ -99,7 +101,7 @@ test('settings public projection never opens the keychain or capability files', 
   const touched = () => {throw Error('keychain/file access')}
   const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, capabilityEditorCache:null, skillsCache:[], runtimeCapabilities:null, settingsWindow:{}, settingsGeneration:1, currentSettings:{},
     secretCodec:{available:touched}, capabilityDocumentRevision:touched, decryptSecretsForSpawn:touched,
-    readCapabilityDocument:touched, resolveSecretConfiguration:()=>({secretsPresent:{},secretSources:{}}),process:{env:{}},developmentEnv:{},
+    readCapabilityDocument:touched, resolveSecretConfiguration:()=>({secretsPresent:{},secretSources:{}}),foreignTtsKeys:()=>[],process:{env:{}},developmentEnv:{},
     secretsPresent:()=>({}), publicSettings:()=>({}), codexStatus:{},frontendUsage:{snapshot:()=>({})},VISION_MODELS:[],MODEL_CATALOG:{},backendStatus:{state:'stopped'},
     settingsApplyStatus:'idle',settingsRecoveryAvailable:false,managedWorkspacesView:()=>({}),microphoneStatus:'unknown',wakeWord:null,desktopConfig:null,dataRootNotice:null,
     hasPlaintextSecret:()=>false,keyringAvailable:null,startup:{stage:'configuration',code:null},

@@ -267,6 +267,8 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     // The payload may carry plaintext key values on their way *into* main; the
     // reply never carries any back out.
     testKey: (key, value) => ipcRenderer.invoke('nova:settings:test-key', key, value),
+    previewVoice: (draft, text) => ipcRenderer.invoke('nova:settings:preview-voice', draft, text),
+    cancelPreviewVoice: () => ipcRenderer.invoke('nova:settings:cancel-preview-voice'),
     set: commit => ipcRenderer.invoke('nova:settings:set', commit),
     // Only whether something is unsaved leaves the page, never what it is.
     setDirty: value => ipcRenderer.send('nova:settings:dirty', value === true),

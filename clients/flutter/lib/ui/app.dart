@@ -25,6 +25,7 @@ import 'local_schedules_page.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
 import '../voice/audio_owner.dart';
+import '../voice/speech_player.dart';
 import '../voice/voice_companion.dart';
 import '../voice/phone_task_pet.dart';
 import 'tool_step.dart';
@@ -244,6 +245,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final LifeHost lifeHost;
   final audioOwner = AudioOwner();
   late final OwnedAudioPort phoneAudio;
+
+  /// Voice preview in the settings sheet.
+  SpeechPlayer? _speechPlayer;
+  SpeechPlayer get speechPlayer => _speechPlayer ??= SpeechPlayer(
+    audio: audio,
+    owner: audioOwner,
+    readConfiguration: voiceSettings.readForSpeech,
+  );
   PhoneVoiceSession? phoneVoice;
   VoiceDelegateBridge? voiceDelegates;
   (bool, bool, bool)? _voiceUiState;
@@ -1234,7 +1243,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   Future<void> _voiceSettings() async {
     if (phoneVoice?.active == true || phoneVoice?.connecting == true) return;
-    await showVoiceSettings(context, voiceSettings, language: language);
+    await showVoiceSettings(
+      context,
+      voiceSettings,
+      language: language,
+      speech: speechPlayer,
+    );
   }
 
   /// Pulses when profile consent or the source identity changes, so a running
@@ -1297,7 +1311,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       var config = await voiceSettings.read();
       if (!mounted) return;
       if (config == null) {
-        await showVoiceSettings(context, voiceSettings, language: language);
+        await showVoiceSettings(
+          context,
+          voiceSettings,
+          language: language,
+          speech: speechPlayer,
+        );
         config = await voiceSettings.read();
       }
       if (!mounted || config == null || chatId != id) return;
@@ -1964,6 +1983,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _speechPlayer?.dispose();
     _closeDiary?.call();
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);

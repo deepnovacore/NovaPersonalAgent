@@ -138,6 +138,13 @@ Authenticated `personal.command` methods:
   may run text concurrently. Dictation requires voice to be ended first.
 - `conversations.read {id,through_message_id}` acknowledges only the displayed
   prefix. Repeating an old acknowledgement does not read later arrivals.
+- `voice_messages.audio {conversation_id,message_id,offset}` is a desktop-only read
+  (never available to mobile or experience clients, never queued behind writes) for a
+  message that carries `voice: {script, duration_ms}`. It returns
+  `{data, next_offset, sample_rate: 24000}`: `data` is base64 of at most 192 KiB of
+  raw s16le mono PCM, `offset` is an even byte offset, and `next_offset` is `null` on
+  the last page. An unknown message answers `voice_message_not_found`. `text` stays the
+  source of truth; `voice.script` is what was spoken.
 
 `input.text`, `input.audio`, and `input.dictation` accept `conversation_id`.
 Correlated `input.text_result` acknowledges durable host admission; model completion

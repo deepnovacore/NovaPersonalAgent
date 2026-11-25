@@ -118,6 +118,73 @@ void main() {
     },
   );
 
+  testWidgets(
+    'voice message frequency is offered only when the Host reports it',
+    (tester) async {
+      Map<String, dynamic> settings(Map<String, dynamic> discovery) => {
+        'owner': true,
+        'host_settings': {
+          'identity': {'assistant_name': 'nova'},
+          'soul': {'available': false},
+          'discovery': discovery,
+          'news': {'interests': [], 'explore': true, 'profile_version': 0},
+        },
+      };
+      // An older Host rejects the unknown field, so it must not be offered.
+      await pump(tester, stateWith(settings({'discovery_enabled': true})));
+      expect(
+        find.byKey(const ValueKey('host.voice_message_frequency')),
+        findsNothing,
+      );
+      final state = stateWith(
+        settings({
+          'discovery_enabled': true,
+          'voice_message_frequency': 'often',
+        }),
+      );
+      await pump(tester, state);
+      final tile = find.byKey(const ValueKey('host.voice_message_frequency'));
+      expect(tile, findsOneWidget);
+      expect(find.textContaining('经常（约 50%）'), findsOneWidget);
+      expect(find.textContaining('语音合成服务'), findsOneWidget);
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      for (final label in ['从不', '偶尔（约 20%）', '经常（约 50%）', '总是']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.tap(
+        find.byKey(const ValueKey('host.voice_message_frequency.always')),
+      );
+      await tester.pumpAndSettle();
+      expect(state.pending.single['kind'], 'settings.patch');
+      expect(state.pending.single['input'], {
+        'method': 'discovery.configure',
+        'params': {'voice_message_frequency': 'always'},
+      });
+    },
+  );
+
+  testWidgets('choosing the current voice message frequency sends nothing', (
+    tester,
+  ) async {
+    final state = stateWith({
+      'owner': true,
+      'host_settings': {
+        'discovery': {'voice_message_frequency': 'never'},
+      },
+    });
+    await pump(tester, state);
+    await tester.tap(
+      find.byKey(const ValueKey('host.voice_message_frequency')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('host.voice_message_frequency.never')),
+    );
+    await tester.pumpAndSettle();
+    expect(state.pending, isEmpty);
+  });
+
   testWidgets('owner edits enqueue settings.patch and credential intents', (
     tester,
   ) async {

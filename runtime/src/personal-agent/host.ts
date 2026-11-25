@@ -21,6 +21,9 @@ import {canonicalProject,projectResourceKey} from './local-tools.js'
 import {taskResourcesBusy,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
 import {localShellTreeState,type LocalShellProcess} from './local-shell.js'
 import {voiceModeSchema,type Conversation,type VoiceMode} from './conversations.js'
+import {composeVoice,type VoiceDraft} from '../speech/voice-message.js'
+import {VoiceStore,voiceKey,voiceKeys} from '../speech/voice-store.js'
+import type {SpeechPort} from '../speech/port.js'
 import {explicitMemoryTurn,type ExplicitMemoryTurn} from '../memory/explicit-memory.js'
 import {DailyWorkbench} from './daily-workbench.js'
 import type {WorkbenchGenerator} from './workbench-evidence.js'
@@ -85,7 +88,7 @@ import type { PersonalMemoryResource } from '../memory/personal-memory.js';
 import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
-import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
+import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
@@ -159,6 +162,10 @@ export interface HostOptions {
     newsLanguage?: string;
     profileParticipantMessages?: boolean;
     rankNews?: NewsRanker;
+    /** Speaks eligible proactive messages; absent when no TTS is configured, which leaves every message plain text. */
+    speech?: SpeechPort;
+    /** Uniform [0,1) source for the voice-message frequency; tests inject a fixed one. */
+    random?: () => number;
     /** Ranks with the chat-side model when no dedicated ranking key exists; used only while `settings.news_rank_fallback` is not false. */
     rankNewsFallback?: NewsRanker;
     generateProfile?: ProfileGenerator;
@@ -196,6 +203,13 @@ export function countSourceGroundedContextCards(cards:readonly {tab:'ideas'|'goa
     const grounded=cards.filter(card=>card.refs.some(ref=>current.has(JSON.stringify([ref.entry_id,ref.version]))));
     return {cards:grounded.length,ideas:grounded.filter(card=>card.tab==='ideas').length,goals:grounded.filter(card=>card.tab==='goals').length};
 }
+/** Kinds that may also be spoken: proactive prose, never task output or decisions. */
+const VOICE_KINDS:readonly string[]=['brief','suggestion','news'];
+/** Rewrite plus synthesis may delay one proactive message by at most this long before it goes out as text. */
+const VOICE_BUDGET_MS=20_000;
+/** A feed item's chat message, including the repeats a snooze presents again. */
+const isFeedMessage=(id:string,feeds:ReadonlySet<string>)=>[...feeds].some(feed=>id===feed||id==='feed:'+feed||id.startsWith('feed:'+feed+':'));
+interface PreparedVoice {key:string;draft:VoiceDraft}
 export type PresentationMode = 'background' | 'workbench' | 'orb'
 export type GoalCheckinOutcome='skipped'|'waiting'|'pending'|'done'|'capped'|'none'|'empty'|'admitted'|'discarded'|'invalidated'|'failed'
 export interface PresentedDecision {approval_id?:string|undefined;conversation_id?:string|undefined;proposal_id?:string|undefined}
@@ -726,7 +740,13 @@ export class PersonalAgentHost {
     recordGoalProgress(input:GoalProgress):Promise<void>{const row=goalProgressSchema.parse(input);return this.#serial(async()=>{const goals=this.life.snapshot().goals,goal=goals.find(g=>g.id===row.goal_id);if(!goal)throw Error('goal_not_found');if(goal.version!==row.goal_version)throw Error('version_conflict');const next=structuredClone(this.#state);next.goal_progress=[...next.goal_progress.filter(r=>r.goal_id!==row.goal_id&&goals.some(g=>g.id===r.goal_id)),row];await this.#commit(next)})}
     #pruneGoalProgress():Promise<void>{return this.#serial(async()=>{const goals=this.life.snapshot().goals;if(this.#state.goal_progress.every(r=>goals.some(g=>g.id===r.goal_id)))return;const next=structuredClone(this.#state);next.goal_progress=next.goal_progress.filter(r=>goals.some(g=>g.id===r.goal_id));await this.#commit(next)})}
     async #presentNotification(message:NotificationInput):Promise<void>{
+        const prepared=await this.#prepareVoice(message),voice=prepared==='text'?undefined:prepared;
+        try{await this.#presentMessage(message,voice,prepared!==undefined)}finally{if(voice)await this.#settleVoice(voice)}
+    }
+    async #presentMessage(message:NotificationInput,voice:PreparedVoice|undefined,attempted:boolean):Promise<void>{
         await this.#serial(async()=>{if(!this.localNotifications)throw Error('notification_route_changed');const next=structuredClone(this.#state);const feedId=feedSourceId(message),feed=feedId!==undefined?next.feed.find(f=>f.id===feedId):undefined;
+        // Speaking a message takes time whether or not it worked: what is no longer presentable by now is left to the service's retry.
+        if(attempted&&(await this.notificationValidity(message).catch(()=>'defer')!=='valid'||message.expires_at!==null&&message.expires_at<=this.#now().getTime()))throw Error('notification_deferred');
         const owner=feed?.task_ref?next.conversations.items.find(c=>c.id===next.conversations.work_owners[feed.task_ref!.work_id]):undefined;
         const durableTask=feed?.task_ref?this.tasks.list().find(t=>t.work_ids.includes(feed.task_ref!.work_id)||feed.task_ref!.work_id==='verified:'+t.id+':'+t.goal_revision):undefined;if(owner&&durableTask&&(durableTask.conversation_generation??0)!==owner.generation)return;
         const conversation=owner??next.conversations.items.find(c=>c.id==='chat:main')!;const taskTurn=feed?.kind==='task_result'&&feed.task_ref?'task:'+feed.task_ref.work_id:undefined;const id=feed?(taskTurn??'feed:'+feed.id)+(message.occurrence==='initial'?'':':'+hash(message.occurrence)):'notification:'+hash([message.event_key,message.revision,message.occurrence]);
@@ -735,9 +755,53 @@ export class PersonalAgentHost {
         // duplicate chat bubble would repeat the same request and survive after it is decided.
         const decisionNotice=message.source.type==='approval'||message.source.type==='confirmation';
         const progressDuringDecision=message.kind==='task_progress'&&this.#pendingDecisions().pending_approvals.some(row=>row.task_id!==undefined&&row.task_id===message.guard?.task_id);
-        if(previous?.text!==text&&!alreadyGenerated&&!decisionNotice&&!progressDuringDecision){if(previous)previous.text=text;else conversation.messages.push({...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,conversation_id:conversation.id,role:'assistant',origin:'proactive',text,created_at:this.#now().toISOString(),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})});conversation.messages=conversation.messages.slice(-512);conversation.updated_at=this.#now().toISOString();await this.#commit(next)}
+        if(previous?.text!==text&&!alreadyGenerated&&!decisionNotice&&!progressDuringDecision){if(previous){previous.text=text;delete previous.voice}else conversation.messages.push({...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,conversation_id:conversation.id,role:'assistant',origin:'proactive',text,...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),created_at:this.#now().toISOString(),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})});conversation.messages=conversation.messages.slice(-512);conversation.updated_at=this.#now().toISOString();await this.#commit(next)}
         if(feed&&(!feed.delivery.spoken_at||message.occurrence!=='initial'))await this.#pool(feed);
         });
+    }
+    async #voiceAudio(params:Record<string,unknown>):Promise<{data:string;next_offset:number|null;sample_rate:24000}>{
+        const q=z.object({conversation_id:z.string().min(1).max(128),message_id:z.string().min(1).max(128),offset:z.number().int().nonnegative().refine(offset=>offset%2===0)}).strict().parse(params);
+        const message=this.#state.conversations.items.find(item=>item.id===q.conversation_id&&item.kind!=='build'&&item.kind!=='schedule')?.messages.find(m=>m.id===q.message_id);
+        if(!message?.voice)throw Error('voice_message_not_found');
+        return this.#voice.read(voiceKey(q.conversation_id,q.message_id),q.offset);
+    }
+    /** A live orb or voice conversation already reads a pooled suggestion aloud; a voice bubble would say it twice. */
+    #voiceLive():boolean{return this.#voiceAnnouncementsEnabled&&(this.#presentationMode==='orb'||this.#state.conversations.voice_id!==null)}
+    /**
+     * The spoken form of a proactive text message, made before the message takes the write queue so a slow provider never blocks it.
+     * Anything short of a clean result leaves plain text. Only host shutdown defers (the delivery retries), and so does a message
+     * that stopped being valid or due while it was being spoken: the notification service re-checks it on the retry and drops it.
+     */
+    async #prepareVoice(message:NotificationInput):Promise<PreparedVoice|'text'|undefined>{
+        const speech=this.options.speech;
+        if(!speech||!this.#opened||!this.localNotifications||!VOICE_KINDS.includes(message.kind)||message.priority>=100||message.source.type==='approval'||message.source.type==='confirmation')return;
+        const feedId=feedSourceId(message),feed=feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId);
+        // Goal proposals and check-ins are cards to act on; no client plays them as a voice bubble.
+        if(!feed||feed.task_ref||feed.goal_proposal||feed.goal_checkin)return;
+        const text=message.title===message.body?message.body:message.title+'\n'+message.body;
+        if([...text].length>600)return;
+        const id='feed:'+feed.id+(message.occurrence==='initial'?'':':'+hash(message.occurrence)),main=this.#state.conversations.items.find(c=>c.id==='chat:main');
+        if(!main||main.messages.some(m=>m.id===id)||this.#voiceLive())return;
+        const key=voiceKey(main.id,id);
+        if(this.#voiceBusy.has(key)||!((this.options.random??Math.random)()<VOICE_MESSAGE_PROBABILITY[this.#state.settings.voice_message_frequency??'sometimes']))return;
+        this.#voiceBusy.add(key);
+        const signal=this.#voiceAbort.signal;let kept=false,written=true;
+        try{
+            if(!await this.#productDependencies(feed,this.options.discoveryMemoryConsumer?.()??null))return;
+            const draft=await composeVoice(speech,text,AbortSignal.any([signal,this.#voiceHurry.signal,AbortSignal.timeout(VOICE_BUDGET_MS)])).catch(()=>undefined);
+            if(signal.aborted)throw Error('notification_deferred');
+            if(draft)await this.#voice.write(key,draft.pcm).catch(()=>{/* not stored: plain text */written=false});
+            if(!draft||!written)return 'text';
+            kept=true;return {key,draft};
+        }catch(error){
+            if(signal.aborted||error instanceof Error&&error.message==='notification_deferred')throw signal.aborted?Error('notification_deferred'):error;
+            return 'text';
+        }finally{
+            if(!kept){this.#voiceBusy.delete(key);await this.#voice.remove(key)}
+        }
+    }
+    async #settleVoice(voice:PreparedVoice):Promise<void>{
+        try{if(!voiceKeys(this.#state.conversations.items).has(voice.key))await this.#voice.remove(voice.key)}finally{this.#voiceBusy.delete(voice.key)}
     }
     async #decisionNotifications():Promise<void>{
         const state=this.#pendingDecisions();const now=this.#now().getTime();
@@ -745,9 +809,15 @@ export class PersonalAgentHost {
             ...this.tasks.list().filter(t=>t.phase==='waiting'&&!t.trigger).map(t=>({type:'task_waiting',id:t.id,text:notificationTaskWaitingText(t.waiting_reason)}))];
         for(const row of rows)await this.notifications.publish({event_key:row.type+':'+row.id,revision:hash(row.text),occurrence:'initial',kind:'attention_required',title:'需要你处理',body:row.text+'\n请在 Nova 中查看并处理。',source:{type:row.type,id:row.id},created_at:now,expires_at:null,not_before:0,priority:60,coalesce_key:row.type+':'+row.id,feedback:[]});
     }
+    #urgentIntents():boolean{return Object.values(this.#state.notification_intents).some(m=>!VOICE_KINDS.includes(m.kind)||m.priority>=100)}
     flushNotifications():Promise<void>{
-        if(!this.#notificationReady)return Promise.resolve();if(this.#notificationRelay)return this.#notificationRelay;
-        const run=(async()=>{await this.#decisionNotifications();do{for(const [key,message]of Object.entries(this.#state.notification_intents)){await this.notifications.publish(message);await this.#serial(async()=>{const next=structuredClone(this.#state);delete next.notification_intents[key];await this.#commit(next)})}await this.notifications.dispatch()}while(this.#notificationReady&&Object.keys(this.#state.notification_intents).length>0)})();
+        if(!this.#notificationReady)return Promise.resolve();
+        if(this.#notificationRelay){
+            // Deliveries go out one at a time: anything that is never spoken must not wait for messages still to be voiced; they go as text until the pass that delivers it is over.
+            if(this.#urgentIntents())this.#voiceHurry.abort();
+            return this.#notificationRelay;
+        }
+        const run=(async()=>{await this.#decisionNotifications();do{if(this.#urgentIntents())this.#voiceHurry.abort();else this.#voiceHurry=new AbortController();for(const [key,message]of Object.entries(this.#state.notification_intents)){await this.notifications.publish(message);await this.#serial(async()=>{const next=structuredClone(this.#state);delete next.notification_intents[key];await this.#commit(next)})}await this.notifications.dispatch()}while(this.#notificationReady&&Object.keys(this.#state.notification_intents).length>0)})();
         this.#notificationRelay=run;void run.then(()=>{this.#notificationError=null},error=>{this.#notificationError=error instanceof Error?error.message:'notification_admission_failed';this.#notify()});void run.finally(()=>{if(this.#notificationRelay===run)this.#notificationRelay=undefined}).catch(()=>{/* caller owns the result */});return run;
     }
     async publishNotification(message:NotificationInput,valid?:()=>boolean):Promise<void>{if(valid){this.#runtimeNotificationGuards.set(message.event_key,valid);if(this.#runtimeNotificationGuards.size>2048)this.#runtimeNotificationGuards.delete(this.#runtimeNotificationGuards.keys().next().value!);}await this.#serial(async()=>{const next=structuredClone(this.#state);next.notification_intents[hash([message.event_key,message.revision,message.occurrence])]=message;await this.#commit(next)});await this.flushNotifications();}
@@ -1325,6 +1395,11 @@ export class PersonalAgentHost {
     #pendingCommands = 0;
     #release: (() => Promise<void>) | undefined;
     readonly #store: PersonalStore;
+    readonly #voice: VoiceStore;
+    /** Message audio being produced or committed right now: never swept, and one producer per message. */
+    readonly #voiceBusy=new Set<string>();
+    #voiceAbort=new AbortController();
+    #voiceHurry=new AbortController();
     #state: PersonalState = initialState();
     #stateNotice: {code:'state_corrupt'|'personal_store_capacity';original_path:string;backup_path:string}|null=null;
     #includeExpired=false;
@@ -1410,6 +1485,7 @@ export class PersonalAgentHost {
         try{await this.discoverLatest()}catch(error){this.#sourceSignature='';this.#sourcePending.legacy=true;throw error}
       }});
       this.workbench=new WorkbenchStore(options.path+'.workbench-agent');
+      this.#voice=new VoiceStore(options.path+'.voice');
       if(options.readingCopiesDirectory)this.#readingCopies=new ReadingCopies(options.readingCopiesDirectory,()=>{
         const state=this.snapshot(),account=typeof state.feishu==='object'&&state.feishu!==null&&'account_id' in state.feishu&&typeof state.feishu.account_id==='string'?state.feishu.account_id:undefined;
         return {scope:options.userScope+':'+(account??'local'),life:state.life,timeline:this.timeline.snapshot(true),timelineLoadFailed:this.timeline.loadFailed,profile:state.profile_preparation};
@@ -1491,6 +1567,9 @@ export class PersonalAgentHost {
             if(recovered){this.#state.revision++;await this.#store.write(this.#state);}
 
             this.#abort = new AbortController();
+            this.#voiceAbort = new AbortController();
+            // Audio left by a crash between its write and the commit, or by a quarantined state, has no message.
+            await this.#voice.sweep(new Set([...voiceKeys(this.#state.conversations.items),...this.#voiceBusy])).catch(()=>0);
             this.#loaded = true;
             this.#opened = true;
             // Cached account-scoped results must not wait for connector networking.
@@ -1575,6 +1654,7 @@ export class PersonalAgentHost {
     }
     close(): Promise<void> {
         this.#opened = false;
+        this.#voiceAbort.abort();
         this.#sourceReady = false;
         this.#memoryReady = false;
         const run=this.#lifecycle.then(()=>this.#close());
@@ -2167,7 +2247,7 @@ export class PersonalAgentHost {
         for(const todo of life.todos)if(todo.context_source)todo.sources=this.workbenchContext.sourcesForRefs(todo.context_source.refs);
         return {...life,goals:life.goals.map(goal=>{const row=this.goalProgress(goal.id);return row?{...goal,derived_progress:{summary:row.summary,next_step:row.next_step,last_progress_at:row.last_progress_at,stale:row.stale}}:goal})};
     }
-    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
     #understandingSource(){
         const selected=this.#state.conversations.items.find(c=>c.id===this.#state.conversations.selected_id);
         // This synchronous observer never consumes app-derived reports; async model paths use productConversation.
@@ -2189,7 +2269,10 @@ export class PersonalAgentHost {
         for(const item of this.#state.feed){const current=next.feed.find(f=>f.id===item.id);if(!current||current.lifecycle==='invalidated'||current.user_state==='dismissed'){for(const [key,message]of Object.entries(next.notification_intents))if(feedSourceId(message)===item.id)delete next.notification_intents[key];const source=feedNotification(item).source;await this.notifications.invalidate(source.type,source.id,false,source.version)}}
         const feedAuthority=(items:readonly FeedItem[])=>hash(items.map(item=>[item.id,item.updated_at,item.lifecycle,item.memory_origin,item.memory_refs,item.evidence_refs,item.prepared?.evidence_refs,item.schedule_ref]));
         const feedChanged=feedAuthority(next.feed)!==feedAuthority(this.#state.feed);
-        next.revision = this.#state.revision + 1; await this.#store.write(next); this.#state = next;if(feedChanged)this.#contextAuthorityGeneration++;
+        const voiceBefore=voiceKeys(this.#state.conversations.items);
+        next.revision = this.#state.revision + 1; await this.#store.write(next); this.#state = next;
+        // Audio goes only after the commit that removed its message (clear, delete, truncation, purge, replaced text) succeeded.
+        await this.#voice.discard(voiceBefore,voiceKeys(next.conversations.items));if(feedChanged)this.#contextAuthorityGeneration++;
         if(this.#opened)this.understanding.observe(isNew);this.#notify();
     }
     async #evidence(ref: string, forDiscovery=false): Promise<Evidence|null> {
@@ -2499,7 +2582,7 @@ export class PersonalAgentHost {
     #taskInputRuns=new Set<Promise<unknown>>();
     #readRuns=new Set<Promise<unknown>>();
     /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. The pairing poll asks the relay, so it must not hold one up either. */
-    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='space.pairings'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
+    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='space.pairings'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='voice_messages.audio'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
     command(raw: unknown, context?:PersonalCommandContext): Promise<unknown> { const parsed = personalCommandSchema.parse(raw);
         if(PersonalAgentHost.#bypassRead(parsed)){if(!this.#opened||this.#readRuns.size>=8)return Promise.resolve({ type: 'personal.result', request_id: parsed.request_id, ok: false, error: 'unavailable' });const run=this.#executeCommand(parsed,context);this.#readRuns.add(run);void run.finally(()=>this.#readRuns.delete(run)).catch(()=>{ /* caller receives rejection */ });return run}
         if (!this.#opened || this.#pendingCommands >= 8)
@@ -2507,6 +2590,12 @@ export class PersonalAgentHost {
     async #executeCommand(raw: unknown,context?:PersonalCommandContext): Promise<unknown> { const command = personalCommandSchema.parse(raw);
         if(context?.client_id!=='desktop:local'&&typeof command.params.id==='string'&&this.#state.conversations.items.some(item=>item.id===command.params.id&&item.kind==='build'))return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_workbench_required'};
         if(command.method.startsWith('space.')&&context?.client_id!=='desktop:local')return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_desktop_required'};
+        if(command.method==='voice_messages.audio'){
+            // Audio pages are bulky reads for the desktop main conversation only: never queued behind writes, never stored as receipts.
+            if(context?.client_id!=='desktop:local')return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_desktop_required'};
+            try{return {type:'personal.result',request_id:command.request_id,ok:true,data:await this.#voiceAudio(command.params)}}
+            catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof z.ZodError?'invalid_params':error instanceof Error?error.message:'unavailable'}}
+        }
         const localCommand=command.method.startsWith('workspaces.')||command.method.startsWith('build.')||command.method.startsWith('plans.')||command.method.startsWith('artifacts.')||command.method==='conversations.mode'||command.method==='settings.local_tool_approval';
         // Stop must stay reachable from the computer-use overlay in orb/background; every other local
         // command still requires a visible workbench so approvals have a place to land.
@@ -2738,7 +2827,7 @@ export class PersonalAgentHost {
             data=purged;
             const removedEvidence=new Set(purged.removed_evidence_ids??[]),removedEntries=new Set([q.id,...(purged.removed_entry_ids??[])]);
             const removedFeeds=new Set(this.#state.feed.filter(item=>item.memory_refs.some(ref=>removedEntries.has(ref.entry_id))||[...item.evidence_refs,...(item.prepared?.evidence_refs??[])].some(ref=>removedEvidence.has(ref))).map(item=>item.id));
-            const affectedConversations=new Set(this.#state.conversations.items.filter(item=>item.feed_ids.some(id=>removedFeeds.has(id))||(item.prepared?.evidence_refs.some(ref=>removedEvidence.has(ref))??false)||item.messages.some(message=>removedFeeds.has(message.id.replace(/^feed:/u,''))||message.references?.some(ref=>ref.kind==='feed'&&removedFeeds.has(ref.id)))).map(item=>item.id));
+            const affectedConversations=new Set(this.#state.conversations.items.filter(item=>item.feed_ids.some(id=>removedFeeds.has(id))||(item.prepared?.evidence_refs.some(ref=>removedEvidence.has(ref))??false)||item.messages.some(message=>isFeedMessage(message.id,removedFeeds)||message.references?.some(ref=>ref.kind==='feed'&&removedFeeds.has(ref.id)))).map(item=>item.id));
             for(const id of affectedConversations)await this.#conversationPool?.clear(id);
             // Host-owned cached suggestions and command receipts must not retain the selected memory.
             await this.#serial(async()=>{
@@ -2746,7 +2835,7 @@ export class PersonalAgentHost {
                 const removed=removedFeeds;
                 for(const item of next.feed)if(removed.has(item.id)&&item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);
                 next.feed=next.feed.filter(item=>!removed.has(item.id));
-                for(const conversation of next.conversations.items){if(affectedConversations.has(conversation.id)){conversation.prepared=null;conversation.generation++;if(next.conversations.voice_id===conversation.id)next.conversations.voice_id=null;}const selectedTurns=new Set(conversation.messages.filter(message=>message.references?.some(ref=>ref.kind==='feed'&&removed.has(ref.id))).map(message=>message.id));const firstAffected=conversation.messages.findIndex(message=>selectedTurns.has(message.id));conversation.messages=conversation.messages.filter((message,index)=>!removed.has(message.id.replace(/^feed:/u,''))&&!selectedTurns.has(message.id)&&!(firstAffected>=0&&index>=firstAffected&&message.role==='assistant'));conversation.feed_ids=conversation.feed_ids.filter(id=>!removed.has(id));}
+                for(const conversation of next.conversations.items){if(affectedConversations.has(conversation.id)){conversation.prepared=null;conversation.generation++;if(next.conversations.voice_id===conversation.id)next.conversations.voice_id=null;}const selectedTurns=new Set(conversation.messages.filter(message=>message.references?.some(ref=>ref.kind==='feed'&&removed.has(ref.id))).map(message=>message.id));const firstAffected=conversation.messages.findIndex(message=>selectedTurns.has(message.id));conversation.messages=conversation.messages.filter((message,index)=>!isFeedMessage(message.id,removed)&&!selectedTurns.has(message.id)&&!(firstAffected>=0&&index>=firstAffected&&message.role==='assistant'));conversation.feed_ids=conversation.feed_ids.filter(id=>!removed.has(id));}
                 const references=(value:unknown):boolean=>{if(Array.isArray(value))return value.some(references);if(value&&typeof value==='object'){const record=value as Record<string,unknown>;return (typeof record.id==='string'&&removedEntries.has(record.id))||(typeof record.entry_id==='string'&&removedEntries.has(record.entry_id))||Object.values(record).some(references)}return false};
                 for(const [id,receipt] of Object.entries(next.receipts))if(references(receipt.result))delete next.receipts[id];
                 await this.#commit(next);

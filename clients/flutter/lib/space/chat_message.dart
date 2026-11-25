@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../ui/theme.dart';
+import 'voice_message.dart';
 
 String spaceChatStatusText(
   Map<String, dynamic> message, {
@@ -88,7 +89,11 @@ class SpaceChatMessage extends StatelessWidget {
     required this.message,
     this.onRetry,
     this.language = 'zh',
+    this.voiceMessages,
   });
+
+  /// Speech state of the screen; null (or no usable phone TTS) keeps plain text.
+  final SpaceVoiceMessages? voiceMessages;
   final Map<String, dynamic> message;
   final String language;
   final VoidCallback? onRetry;
@@ -99,6 +104,9 @@ class SpaceChatMessage extends StatelessWidget {
     final explanation = spaceChatStatusText(message, language: language);
     final text = message['text'] as String? ?? '';
     final warn = status == 'failed' || status == 'unknown';
+    final voice = !user && voiceMessages?.available == true
+        ? SpaceVoice.parse(message['voice'])
+        : null;
     final note = explanation.isEmpty
         ? null
         : Padding(
@@ -158,7 +166,15 @@ class SpaceChatMessage extends StatelessWidget {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (text.isNotEmpty)
+                if (voice != null)
+                  SpaceVoiceBubble(
+                    messageId: '${message['id'] ?? message['turn_id']}',
+                    voice: voice,
+                    text: text,
+                    messages: voiceMessages!,
+                    language: language,
+                  )
+                else if (text.isNotEmpty)
                   SelectableText(
                     text,
                     style: TextStyle(

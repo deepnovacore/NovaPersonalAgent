@@ -1,5 +1,6 @@
 import type {PersonalCommandContext} from './personal-agent/host.js'
 import {personalCommandSchema} from './personal-agent/contracts.js'
+import type {PreviewSpeechInput} from './speech/preview.js'
 import {parsePromptLanguage, type PromptLanguage} from './realtime/prompt-language.js'
 export {VISION_MODELS, supportsVision} from './model/vision-capability.js'
 export {
@@ -1245,3 +1246,10 @@ export {probeMcpServer} from './executors/mcp-client.js'
 export {SensitiveContentPolicy} from './memory/sensitivity.js'
 export {FeishuConnector} from './connectors/feishu/index.js'
 export {probeAcceptanceGate,acceptanceRuntimeHash,allowAcceptanceLoopback,installAcceptanceGate,loadAcceptanceManifest,assertAcceptanceUrl,assertOriginalProfilePaths,acceptanceProfileHash,acceptanceManifest,acceptanceCounts,appendAcceptanceCounts} from './desktop/workbench-acceptance.js'
+
+/** Lazy: the speech stack (providers, composition) stays out of the Electron main process until a preview runs. */
+export async function previewSpeech(input:PreviewSpeechInput):Promise<{pcm:Uint8Array;sample_rate:24000}>{
+  return (await import('./speech/preview.js')).previewSpeech(input)
+}
+export {SPEECH_ERROR_CODES,type SpeechErrorCode} from './speech/synthesize.js'
+export type {PreviewSpeechInput}

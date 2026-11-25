@@ -35,6 +35,8 @@ import type {AgentController, AgentRuntimeDispatchPort} from '../executors/agent
 import {capabilityStatus, mcpBackendAuthorized, type CapabilityStatus} from '../config/capability-registry.js'
 import {recentDispatchSources} from '../realtime/history.js'
 import { randomUUID } from 'node:crypto'
+import {createSpeechPort} from '../speech/create.js'
+import {speechSettings} from '../speech/settings.js'
 import { AssemblyError, type Assembly, type AssemblyOptions } from './assembly.js'
 import {attachKnowledgeReferences} from '../knowledge/references.js'
 import { canonicalJson, compareCodePoints } from '../text/canonical-json.js'
@@ -205,6 +207,8 @@ export interface RealtimeAssemblyOptions {
   readonly spaceHostConfigPath?:string
   /** Environment the Space owner credential projection must read; defaults to the Host process environment. */
   readonly spaceHostEnvironment?:NodeJS.ProcessEnv
+  /** Environment the voice-message TTS reads in integrated mode, operator and Space-owner credentials included; defaults to the process environment. */
+  readonly speechEnvironment?:NodeJS.ProcessEnv
   readonly usageContext?: UsageContext
   readonly conversationContext?:()=>Promise<string|null>
   readonly suppressMemoryAdaptation?:boolean
@@ -370,9 +374,11 @@ export class RealtimeAssembly {
     readonly personalMemory?: PersonalMemoryResource
     readonly spaceHostConfigPath?:string
     readonly spaceHostEnvironment?:NodeJS.ProcessEnv
+    readonly speechEnvironment?:NodeJS.ProcessEnv
     readonly createPersonalMemory?: () => PersonalMemoryResource
     readonly personalMemoryOpenTimeoutMs?: number
     readonly memoryConsumerFingerprint?:string
+    readonly onUsage?:UsageReporter
     readonly personalMemoryTurnTracker: PersonalMemoryTurnTracker
   }) {
     const lifecycleProjectAdapter = input.sharedPersonal ? undefined : input.projectAdapter
@@ -398,6 +404,7 @@ export class RealtimeAssembly {
     this.#spaceHostEnvironment=input.spaceHostEnvironment
     const spaceConfig=this.#spaceHostConfigPath?readHostSpaceConfig(memoryPath(this.#spaceHostConfigPath)):undefined
     if(spaceConfig?.data_mode==='existing'&&!input.sharedPersonal&&spaceConfig.personal_path!==input.core.personalAgentConfig?.path)throw Error('space_existing_data_mismatch')
+    const speech=input.sharedPersonal?undefined:createSpeechPort(speechSettings(input.core.settings,input.speechEnvironment??process.env),{gateway:input.core.supportGateway,model:input.core.settings.support_model,onUsage:input.onUsage})
     this.personalAgent = input.sharedPersonal?.host ?? new PersonalAgentHost({
       ...((spaceConfig?.personal_path??input.core.personalAgentConfig?.path)?{readingCopiesDirectory:dirname(memoryPath(spaceConfig?.personal_path??input.core.personalAgentConfig!.path))}:{}),
       onDiagnostic:code=>this.#diagnose(code),
@@ -412,6 +419,7 @@ export class RealtimeAssembly {
       onTick: snapshot=>{input.core.runtime.post({kind:'discovery_tick',payload:{local_date:snapshot.local_date,weekday:snapshot.weekday,timezone:snapshot.timezone}},input.core.runtime.clock.now()+3)},
       evidenceRefs:()=>[...input.core.runtime.memory.channels.values()].flatMap(channel=>channel.items.slice(-4).map(item=>`${item.channel}:${item.seq}`)).slice(-16),
       ...input.core.personalAgentConfig?.models,
+      ...(speech?{speech}:{}),
       ...(input.service.inputCapabilities.includes('text_input')?{act:async item=>input.service.submitText(`请帮我处理这条建议：${item.title}`)}:{}),
     })
     this.#unbindPersonalModelContext=input.core.runtime.bindModelContextAuthorizer((view,slot,signal)=>this.personalAgent.authorizeModelContext(view,slot==='fast'?input.memoryConsumerFingerprint??null:configuredDiscoveryConsumer(input.core.settings)??null,signal))
@@ -1271,6 +1279,8 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
     }),
     personalMemoryTurnTracker,
     ...(options.memoryConsumerFingerprint?{memoryConsumerFingerprint:options.memoryConsumerFingerprint}:{}),
+    ...(options.onUsage?{onUsage:options.onUsage}:{}),
+    ...(options.speechEnvironment===undefined?{}:{speechEnvironment:options.speechEnvironment}),
     ...(options.personalMemoryOpenTimeoutMs===undefined?{}:{personalMemoryOpenTimeoutMs:options.personalMemoryOpenTimeoutMs}),
     ...(options.sharedPersonal === undefined ? {} : {sharedPersonal:options.sharedPersonal}),
     ...(projectAdapter === undefined ? {} : {projectAdapter}),
@@ -1548,6 +1558,7 @@ export function composeRealtime(
     ...providerTuning,
     ...(spaceConfigPath?{spaceHostConfigPath:spaceConfigPath}:{}),
     ...(options.spaceHostEnvironment===undefined?{}:{spaceHostEnvironment:options.spaceHostEnvironment}),
+    ...(options.speechEnvironment===undefined?{}:{speechEnvironment:options.speechEnvironment}),
     ...(createPersonalMemory === undefined ? {} : {createPersonalMemory}),
     ...(options.providerToolView === undefined
       ? {}

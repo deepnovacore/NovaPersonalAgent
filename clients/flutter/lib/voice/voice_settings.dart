@@ -396,6 +396,16 @@ class VoiceConfiguration {
         asrProvider != SpeechProvider.volcengine,
   );
 
+  void validateTts() => tts.validate(
+    websocket: ttsProvider == SpeechProvider.volcengine,
+    requireKey: ttsProvider != SpeechProvider.selfHosted,
+    requireResourceId: ttsProvider == SpeechProvider.volcengine,
+    requireModel:
+        ttsProvider != SpeechProvider.selfHosted &&
+        ttsProvider != SpeechProvider.volcengine,
+    requireVoice: ttsProvider != SpeechProvider.selfHosted,
+  );
+
   void validate() {
     if (pipeline == VoicePipeline.integrated) {
       integrated.validate(
@@ -404,15 +414,7 @@ class VoiceConfiguration {
       );
     } else {
       validateAsr();
-      tts.validate(
-        websocket: ttsProvider == SpeechProvider.volcengine,
-        requireKey: ttsProvider != SpeechProvider.selfHosted,
-        requireResourceId: ttsProvider == SpeechProvider.volcengine,
-        requireModel:
-            ttsProvider != SpeechProvider.selfHosted &&
-            ttsProvider != SpeechProvider.volcengine,
-        requireVoice: ttsProvider != SpeechProvider.selfHosted,
-      );
+      validateTts();
       fastLlm.validate(websocket: false);
       fastLlmConfiguration;
     }
@@ -525,6 +527,51 @@ class VoiceSettings {
     }
   }
 
+  /// Speech output needs only TTS, whatever the call pipeline is.
+  Future<VoiceConfiguration?> readForSpeech() async {
+    try {
+      final draft = await readDraft();
+      if (draft == null) return null;
+      final config = draft.copyWith(
+        tts: await _resolveService(
+          draft.tts,
+          useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+        ),
+      );
+      config.validateTts();
+      return config;
+    } catch (_) {
+      throw const AgentFailure('speech_settings_required');
+    }
+  }
+
+  /// A form draft made speakable without saving it. Its key comes only from the
+  /// credential saved for the draft's own address (or the one the draft picked,
+  /// if that covers the address); a key saved for another address is never used.
+  Future<VoiceConfiguration> resolveSpeechDraft(
+    VoiceConfiguration draft,
+  ) async {
+    final saved = await readDraft();
+    // Merged exactly as saving would, so the preview speaks what gets saved.
+    final tts = _withDefaultResource(
+      _mergeService(
+        draft.tts,
+        saved?.tts,
+        draft.ttsProvider == saved?.ttsProvider,
+      ),
+      draft.ttsProvider,
+      asr: false,
+    );
+    final config = draft.copyWith(
+      tts: await _resolveService(
+        tts,
+        useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+      ),
+    );
+    config.validateTts();
+    return config;
+  }
+
   Future<VoiceConfiguration?> readDraft() async {
     try {
       await credentials.list();
@@ -617,59 +664,120 @@ class VoiceSettings {
     return resolved;
   }
 
+  /// Saves speech output alone; calls and dictation keep their own setup.
+  Future<VoiceConfiguration> saveTts({
+    required SpeechProvider provider,
+    required VoiceServiceConfiguration tts,
+  }) async {
+    final old = await readDraft();
+    final merged = _mergeDraft(
+      (old ?? const VoiceConfiguration()).copyWith(
+        ttsProvider: provider,
+        tts: tts,
+      ),
+      old,
+    );
+    final value = (old ?? const VoiceConfiguration()).copyWith(
+      ttsProvider: provider,
+      tts: await _prepareService(
+        merged.tts,
+        provider != SpeechProvider.selfHosted,
+        true,
+      ),
+    );
+    final resolved = value.copyWith(
+      tts: await _resolveService(
+        value.tts,
+        useDefault: provider != SpeechProvider.selfHosted,
+      ),
+    );
+    resolved.validateTts();
+    await _write(value);
+    return resolved;
+  }
+
+  Future<VoiceServiceConfiguration> _prepareService(
+    VoiceServiceConfiguration service,
+    bool useDefault,
+    bool active, {
+    String? kept,
+  }) async {
+    if (service.endpoint.isEmpty) return service;
+    ProviderCredential? credential;
+    if (service.key.isNotEmpty) {
+      final referenced = service.credentialId == null
+          ? null
+          : await credentials.resolve(
+              service.endpoint,
+              credentialId: service.credentialId,
+            );
+      credential = await credentials.save(
+        id: referenced?.id,
+        endpoint: service.endpoint,
+        key: service.key,
+      );
+    } else if (active && (service.credentialId != null || useDefault)) {
+      credential = await credentials.resolve(
+        service.endpoint,
+        credentialId: service.credentialId,
+      );
+    }
+    return service.copyWith(
+      key: '',
+      credentialId: credential?.id ?? (active ? null : kept),
+    );
+  }
+
   Future<VoiceConfiguration> _prepare(
     VoiceConfiguration value, {
     bool asrOnly = false,
   }) async {
-    Future<VoiceServiceConfiguration> prepare(
-      VoiceServiceConfiguration service,
-      bool useDefault,
-      bool active,
-    ) async {
-      if (service.endpoint.isEmpty) return service;
-      ProviderCredential? credential;
-      if (service.key.isNotEmpty) {
-        final referenced = service.credentialId == null
-            ? null
-            : await credentials.resolve(
-                service.endpoint,
-                credentialId: service.credentialId,
-              );
-        credential = await credentials.save(
-          id: referenced?.id,
-          endpoint: service.endpoint,
-          key: service.key,
-        );
-      } else if (active && (service.credentialId != null || useDefault)) {
-        credential = await credentials.resolve(
-          service.endpoint,
-          credentialId: service.credentialId,
-        );
-      }
-      return service.copyWith(key: '', credentialId: credential?.id);
-    }
-
     return value.copyWith(
-      integrated: await prepare(
+      integrated: await _prepareService(
         value.integrated,
         true,
         !asrOnly && value.pipeline == VoicePipeline.integrated,
       ),
-      asr: await prepare(
+      asr: await _prepareService(
         value.asr,
         value.asrProvider != SpeechProvider.selfHosted,
         asrOnly || value.pipeline == VoicePipeline.cascaded,
       ),
-      tts: await prepare(
+      tts: await _prepareService(
         value.tts,
         value.ttsProvider != SpeechProvider.selfHosted,
         !asrOnly && value.pipeline == VoicePipeline.cascaded,
+        // Voice messages speak in either pipeline; the key is still matched to
+        // this address when it is used.
+        kept: value.tts.credentialId,
       ),
-      fastLlm: await prepare(
+      fastLlm: await _prepareService(
         value.fastLlm,
         true,
         !asrOnly && value.pipeline == VoicePipeline.cascaded,
       ),
+    );
+  }
+
+  static VoiceServiceConfiguration _mergeService(
+    VoiceServiceConfiguration next,
+    VoiceServiceConfiguration? previous,
+    bool sameProvider,
+  ) {
+    final sameEndpoint = next.endpoint.trim() == previous?.endpoint;
+    return VoiceServiceConfiguration(
+      endpoint: next.endpoint.trim(),
+      model: next.model.trim(),
+      voice: next.voice.trim(),
+      resourceId: next.resourceId.isEmpty && sameProvider && sameEndpoint
+          ? previous!.resourceId
+          : next.resourceId.trim(),
+      key: next.key,
+      credentialId: sameProvider && sameEndpoint
+          ? next.credentialId ?? previous?.credentialId
+          : next.credentialId == previous?.credentialId
+          ? null
+          : next.credentialId,
     );
   }
 
@@ -678,28 +786,7 @@ class VoiceSettings {
     VoiceConfiguration? old, {
     bool asrOnly = false,
   }) {
-    VoiceServiceConfiguration merge(
-      VoiceServiceConfiguration next,
-      VoiceServiceConfiguration? previous,
-      bool sameProvider,
-    ) {
-      final sameEndpoint = next.endpoint.trim() == previous?.endpoint;
-      return VoiceServiceConfiguration(
-        endpoint: next.endpoint.trim(),
-        model: next.model.trim(),
-        voice: next.voice.trim(),
-        resourceId: next.resourceId.isEmpty && sameProvider && sameEndpoint
-            ? previous!.resourceId
-            : next.resourceId.trim(),
-        key: next.key,
-        credentialId: sameProvider && sameEndpoint
-            ? next.credentialId ?? previous?.credentialId
-            : next.credentialId == previous?.credentialId
-            ? null
-            : next.credentialId,
-      );
-    }
-
+    const merge = _mergeService;
     if (old != null &&
         draft.integratedProfile != old.integratedProfile &&
         draft.integrated.endpoint.trim() == old.integrated.endpoint &&

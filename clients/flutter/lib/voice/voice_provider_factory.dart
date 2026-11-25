@@ -33,7 +33,6 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
       },
     );
   }
-  final t = config.tts;
   return CascadedVoiceProvider(
     asr: createVoiceAsr(config),
     llm: switch (config.fastLlmProtocol) {
@@ -43,41 +42,58 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
         configuration: config.fastLlmConfiguration,
       ),
     },
-    tts: switch (config.ttsProvider) {
-      SpeechProvider.groq || SpeechProvider.mistral =>
-        throw const FormatException('Selected preset supports ASR only'),
-      SpeechProvider.stepfun ||
-      SpeechProvider.together ||
-      SpeechProvider.togetherKokoro ||
-      SpeechProvider.openRouter ||
-      SpeechProvider.zhipu ||
-      SpeechProvider.openaiCompatible ||
-      SpeechProvider.siliconFlow => OpenAiCompatibleTts(
-        endpoint: t.endpoint,
-        model: t.model,
-        apiKey: t.key,
-        voice: t.voice,
-        requestSampleRate: config.ttsProvider == SpeechProvider.siliconFlow,
-      ),
-      SpeechProvider.gemini => GeminiBatchTts(
-        endpoint: t.endpoint,
-        model: t.model,
-        apiKey: t.key,
-        voice: t.voice,
-      ),
-      SpeechProvider.selfHosted => SelfHostedPcmTts(
-        endpoint: t.endpoint,
-        apiKey: t.key,
-        instruction: t.voice,
-      ),
-      SpeechProvider.volcengine => VolcTts(
-        endpoint: t.endpoint,
-        apiKey: t.key,
-        resourceId: t.resourceId,
-        voice: t.voice,
-      ),
-    },
+    tts: createVoiceTts(config),
   );
+}
+
+CascadeTts createVoiceTts(VoiceConfiguration config) {
+  config.validateTts();
+  final t = config.tts;
+  return switch (config.ttsProvider) {
+    SpeechProvider.groq || SpeechProvider.mistral =>
+      throw const FormatException('Selected preset supports ASR only'),
+    SpeechProvider.stepfun ||
+    SpeechProvider.together ||
+    SpeechProvider.togetherKokoro ||
+    SpeechProvider.openRouter ||
+    SpeechProvider.zhipu ||
+    SpeechProvider.openaiCompatible ||
+    SpeechProvider.siliconFlow => OpenAiCompatibleTts(
+      endpoint: t.endpoint,
+      model: t.model,
+      apiKey: t.key,
+      voice: t.voice,
+      requestSampleRate: config.ttsProvider == SpeechProvider.siliconFlow,
+    ),
+    SpeechProvider.gemini => GeminiBatchTts(
+      endpoint: t.endpoint,
+      model: t.model,
+      apiKey: t.key,
+      voice: t.voice,
+    ),
+    SpeechProvider.selfHosted => SelfHostedPcmTts(
+      endpoint: t.endpoint,
+      apiKey: t.key,
+      instruction: t.voice,
+    ),
+    SpeechProvider.volcengine => VolcTts(
+      endpoint: t.endpoint,
+      apiKey: t.key,
+      resourceId: t.resourceId,
+      voice: t.voice,
+    ),
+  };
+}
+
+/// Cheap, offline check that [config] describes a usable speech service.
+bool voiceTtsAvailable(VoiceConfiguration? config) {
+  if (config == null) return false;
+  try {
+    createVoiceTts(config);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 CascadeAsr createVoiceAsr(VoiceConfiguration config) {
