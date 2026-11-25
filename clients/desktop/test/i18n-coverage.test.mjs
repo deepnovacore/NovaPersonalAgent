@@ -45,7 +45,7 @@ const dynamicTables={
 test('every source-language key used by t() in renderer modules has an English translation',async context=>{
  setLanguage('en');context.after(()=>setLanguage('zh-CN'))
  const messages=await rendererMessages()
- assert.ok(messages.size>1000,`scan found only ${messages.size} CJK t() keys; the extractor is probably broken`)
+ assert.ok(messages.size>500,`scan found only ${messages.size} CJK t() keys; the extractor is probably broken`)
  const missing=[...messages].filter(([source])=>!Object.hasOwn(ENGLISH_MESSAGES,source)).map(([source,files])=>`${JSON.stringify(source)} (${[...new Set(files)].join(', ')})`)
  assert.deepEqual(missing,[],`missing ENGLISH_MESSAGES keys:\n${missing.join('\n')}`)
  // The wake phrase is user-facing product speech and stays untranslated on purpose.

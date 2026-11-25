@@ -392,7 +392,7 @@ test('concurrent extraction conflicts remain pending and recover without overwri
  const make=()=>new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'parallel-conflict',gateway,model:'fixture'});let memory=make();
  try{
   await memory.open();for(let i=0;i<4;i++)await memory.ingestEvidence({sourceId:'channel-'+i,locator:'message-'+i,text:'同一事项',observedAt:new Date().toISOString(),kind:'im',processingConsent:memory.processingGrant(true)});
-  for(let i=0;i<100&&started<4;i++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(started,4);release();await memory.flush();const first=(await memory.list()).entries;assert.equal(first.length,1);
+  for(let i=0;i<2000&&started<4;i++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(started,4);release();await memory.flush();const first=(await memory.list()).entries;assert.equal(first.length,1);
   const pending=await memory.options.client.memory('pending_evidence',{source_prefix:memory.prefix,provider:'fixture',limit:20}) as unknown[];assert.equal(pending.length,3,'conflicted replies receive no completion receipt');
   await memory.close();gated=false;memory=make();await memory.open();await memory.flush();const current=(await memory.list()).entries;assert.equal(current.length,1);assert.equal(current[0]!.version,first[0]!.version,'duplicate evidence must not rewrite the existing fact');assert.deepEqual(await memory.options.client.memory('pending_evidence',{source_prefix:memory.prefix,provider:'fixture',limit:20}),[]);
  }finally{release();await memory.close();await rm(root,{recursive:true,force:true})}

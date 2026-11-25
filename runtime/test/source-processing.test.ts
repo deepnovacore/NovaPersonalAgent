@@ -332,6 +332,22 @@ test('incremental publications preserve unrelated current products and erase rev
  }finally{db.close()}
 })
 
+test('a publication that says nothing about products keeps the stored ones and still drops revoked ones',()=>{
+ const {db,process,add,bind,commit}=setup()
+ const publish=(key:string,revision:number,products?:unknown)=>{const id=add(key),batch=process({action:'claim'})!;bind(batch);process({action:'read',batch_id:batch.id});const refs=[{entry_id:id,version:key}];process({action:'publish',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,expected_revision:revision,refs:batch.items,product_refs:batch.items,draft:{about:null,work:[{title:key,text:key,refs}],interests:[]},...(products?{products}:{})});commit(batch);return db.prepare('SELECT payload_json FROM processing_batches WHERE id=?').get(batch.id)!.payload_json as string}
+ const offer=(key:string)=>{const refs=[{entry_id:prefix+'e:'+key,version:key}];return {projects:[{id:'project-'+key,name:key,relation:'participating',status:'current',summary:key,as_of:null,refs}],suggestions:[{id:key,kind:'action',title:key,body:key,project_id:'project-'+key,todo_id:null,due:null,refs}]}}
+ const read=()=>{const result=process({action:'products'}) as {projects:{id:string}[];suggestions:{id:string}[];generated_at:string|null;draft:{work:unknown[]}};return {...result,ids:[result.projects.map(item=>item.id).sort(),result.suggestions.map(item=>item.id).sort()]}}
+ try{
+  publish('one',0,offer('one'));publish('two',1,offer('two'))
+  const third=publish('three',2)
+  assert.deepEqual(read().ids,[['project-one','project-two'],['one','two']]);assert.equal(read().draft.work.length,3)
+  assert.equal(read().generated_at,(JSON.parse(third) as {created_at:string}).created_at,'new prose carries its own time')
+  memoryOperation(db,'delete_source',{source_id:prefix+'source:one'});publish('four',(process({action:'products'}) as {revision:number}).revision)
+  assert.deepEqual(read().ids,[['project-two'],['two']])
+  assert.ok(!String(db.prepare('SELECT payload_json FROM processing_profiles').get()!.payload_json).includes('project-one'))
+ }finally{db.close()}
+})
+
 test('refresh requested while a batch is active survives completion and restart',()=>{
  const {db,process,add,commit}=setup()
  try{add('one');const batch=process({action:'claim'})!;process({action:'refresh'});commit(batch);initializeMemory(db);assert.ok(process({action:'claim'}))}finally{db.close()}
@@ -616,6 +632,21 @@ test('published discussion profile survives logout and file drafts but never fol
  }finally{db.close()}
 })
 
+
+test('GitHub sources do not tie a published profile to an account, and a Feishu source still does',()=>{
+ const {db,process,bind}=setup(),now=new Date().toISOString(),message=(name:string,account_id:string,providerName:string)=>{
+  const id=prefix+name,source_id=prefix+'source-'+name
+  memoryOperation(db,'append_evidence',{id,source_id,source_kind:'im',locator:name,raw_text:'I work on '+name,hash:name,observed_at:now,recorded_at:now,trust:'untrusted_external',source_metadata:{sender_id:'self',recipient_id:'self',account_id,provider:providerName,mention:'direct'}})
+  memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null,conversation_providers:[]}})
+  return {entry_id:id,version:name}
+ }
+ try{
+  const refs=[message('feishu-message','feishu-account','feishu'),message('github-message','42','github')]
+  const batch=process({action:'claim'})!;bind(batch);process({action:'read',batch_id:batch.id});process({action:'publish',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,expected_revision:0,refs:batch.items,draft:{about:{text:'You work on both.',refs},work:[],interests:[]}})
+  const read=(account_scope?:string)=>(process({action:'products',presentation:true,...(account_scope?{account_scope}: {})}) as {last_success:unknown}).last_success
+  assert.ok(read('feishu-account'));assert.equal(read('other-account'),null);assert.ok(read())
+ }finally{db.close()}
+})
 
 test('published profile versions are exposed as read-only recent history while the current card stays authoritative',()=>{
  const {db,process,add,bind,commit}=setup()

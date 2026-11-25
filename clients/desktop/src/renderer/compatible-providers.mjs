@@ -7,6 +7,8 @@ export const COMPATIBLE_STAGES = Object.freeze([
 ])
 export const COMPATIBLE_FIELDS = Object.freeze(['openaiCompatibleBaseUrl','openaiCompatibleProtocol','compatibleAsrBaseUrl','compatibleAsrModel','compatibleAsrOmitResponseFormat','compatibleTtsBaseUrl','compatibleTtsModel','compatibleTtsVoice','compatibleTtsSendSampleRate'])
 export function validCompatibleUrl(value) { return value ? validSelfHostedUrl(value, 'llm') : null }
+/** Clearing one of these stores an explicit empty value, which also masks an inherited environment value. */
+export function isClearableSecret(key) { return key === 'composioApiKey' || key === 'githubToken' || isEndpointSecret(key) }
 export function isEndpointSecret(key) { return ['minicpmRealtimeApiKey','personaplexRealtimeApiKey'].includes(key) || key.startsWith('selfHosted') || COMPATIBLE_STAGES.some(stage => stage.secret === key) }
 
 // Presets fill documented endpoint parameters; model availability remains account-specific.

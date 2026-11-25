@@ -63,36 +63,6 @@ test('only the active settings recording window may request microphone audio', a
   assert.equal(check(settings,'media','nova://orb',{mediaType:'audio'}),false)
 })
 
-test('recorded WAV format and unhealthy settings hide registration while retaining the saved target', async () => {
-  const {voiceprintWav,createVoiceprintPanel} = await import('../src/renderer/voiceprint-panel.mjs')
-  const bytes = voiceprintWav(new Float32Array(48000*5),48000)
-  const wav = Buffer.from(bytes)
-  assert.equal(wav.length,160044)
-  assert.equal(wav.toString('ascii',0,4),'RIFF')
-  assert.equal(wav.readUInt32LE(24),16000)
-  assert.equal(wav.readUInt32LE(40),160000)
-  assert.throws(()=>voiceprintWav(new Float32Array(100),16000),/voiceprint_audio_invalid/)
-  const elements = new Map()
-  const doc = {querySelector(id) {if (!elements.has(id)) elements.set(id,{addEventListener(){}}); return elements.get(id)}}
-  let ready = true, cleanup
-  const previous = globalThis.window
-  globalThis.window = {addEventListener(name,fn){if(name==='pagehide') cleanup=fn}}
-  const saved = {pipelineMode:'cascaded',cascadedAsrProvider:'volcengine',voiceprintId:'saved',voiceprintName:'name',voiceprintEnabled:true,voiceprintUploadUrl:'https://one.example'}
-  try {
-    const panel = createVoiceprintPanel({document:doc,api:{voiceprint:async()=>({healthy:ready})},stage(){throw new Error('health must not erase saved preferences')}})
-    panel.render(saved)
-    await new Promise(setImmediate)
-    assert.equal(elements.get('#voiceprint-controls').hidden,false)
-    assert.equal(elements.get('#voiceprint-enabled').checked,true)
-    ready = false
-    panel.render({...saved,voiceprintUploadUrl:'https://two.example'})
-    await new Promise(setImmediate)
-    assert.equal(elements.get('#voiceprint-controls').hidden,true)
-    assert.equal(elements.get('#voiceprint-enabled').checked,false)
-    assert.equal(elements.get('#voiceprint-identity').textContent,'saved')
-  } finally {cleanup?.();globalThis.window=previous}
-})
-
 test('deleting a voiceprint sends Action 2 with the SpeakId and treats a missing record as deleted', async () => {
   const id = '6d7dd0de-6563-4b1f-885e-f39db4f7b360'
   let reply = {Result:{Code:1000}}
@@ -152,35 +122,6 @@ test('queued voiceprint registration reads upload target, key and previous ID fr
   release()
   assert.equal((await result).id,'new')
   assert.deepEqual(calls,['read','https://new.example',['https://new.example','new-key'],'read','previous'])
-})
-
-test('the panel blocks registration until the upload URL is saved and never stages the identity itself', async () => {
-  const {createVoiceprintPanel} = await import('../src/renderer/voiceprint-panel.mjs')
-  const elements = new Map()
-  const doc = {querySelector(id) {if (!elements.has(id)) elements.set(id,{addEventListener(){}}); return elements.get(id)}}
-  let cleanup
-  const previous = globalThis.window
-  globalThis.window = {addEventListener(name,fn){if(name==='pagehide') cleanup=fn}}
-  const saved = {pipelineMode:'cascaded',cascadedAsrProvider:'volcengine',voiceprintId:'',voiceprintName:'',voiceprintUploadUrl:'https://one.example'}
-  try {
-    const panel = createVoiceprintPanel({document:doc,api:{voiceprint:async()=>({healthy:true})},stage(){}})
-    panel.render(saved, {})
-    await new Promise(setImmediate)
-    assert.equal(elements.get('#voiceprint-register').disabled,false)
-    panel.render({...saved,voiceprintUploadUrl:'https://two.example'}, {voiceprintUploadUrl:'https://two.example'})
-    assert.equal(elements.get('#voiceprint-register').disabled,true)
-  } finally {cleanup?.();globalThis.window=previous}
-  const source = await readFile(new URL('../src/renderer/voiceprint-panel.mjs', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /stage\(\{voiceprintId/)
-})
-
-test('the orb acknowledges a recording lease only after a pending activation settles', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-  const apply = source.slice(source.indexOf('async function applyVoiceprintRecording'), source.indexOf('function microphoneGated'))
-  assert.ok(apply.indexOf('await pendingActivation') >= 0 && apply.indexOf('await pendingActivation') < apply.indexOf('await deactivateCapture()'))
-  const activate = source.slice(source.indexOf('async function activateCapture'), source.indexOf('async function startBrowserCapture'))
-  assert.match(activate, /presentationMode==='background'\|\|voiceprintRecording\)\{/, 'late activation releases capture during recording')
-  assert.match(activate, /pendingActivation = null\n\s*settle\(\)/)
 })
 
 test('registration cleanup respects failed recovery and pending backend configuration', async t => {

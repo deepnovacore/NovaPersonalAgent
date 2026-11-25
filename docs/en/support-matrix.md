@@ -75,6 +75,7 @@ Implementation: [voiceprint](../../clients/desktop/src/main/voiceprint.mjs).
 | macOS Calendar | Read | macOS only |
 | Apple Mail | Read | macOS only |
 | Feishu | Read-only | Cross-platform |
+| GitHub (issues and pull requests that involve you) | Read-only, direct | Desktop |
 
 See [sources and connectors](sources-and-connectors.md) for setup and scopes.
 
