@@ -14,6 +14,11 @@ final class Preferences {
     await storage.setString('call_monitor', wire);
   }
 
+  String? get callAnswering => storage.getString('call_answering');
+  Future<void> saveCallAnswering(String json) async {
+    await storage.setString('call_answering', json);
+  }
+
   bool get showProcess => storage.getBool('show_process') ?? true;
   Future<void> saveShowProcess(bool value) async {
     try {

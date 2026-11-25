@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import com.nova.nova_mobile.MainActivity
 import com.nova.nova_mobile.R
 import kotlin.concurrent.thread
@@ -31,7 +32,8 @@ class CallForegroundService : Service() {
             SHOW -> {
                 // Always enter the foreground first: a service started with startForegroundService
                 // that stops before doing so crashes the app.
-                val notification = notification(callId)
+                shown = callId
+                val notification = notification(callId, null)
                 if (Build.VERSION.SDK_INT >= 34) startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
                 else startForeground(ID, notification)
                 if (wakeLock == null) wakeLock = getSystemService(PowerManager::class.java)
@@ -53,7 +55,14 @@ class CallForegroundService : Service() {
         stopSelf()
     }
 
-    private fun notification(callId: String?): Notification {
+    private var shown: String? = null
+
+    private fun showCaption(callId: String, text: String) {
+        if (shown != callId || CallRuns.run(callId) == null) return
+        runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(callId, text)) }
+    }
+
+    private fun notification(callId: String?, caption: String?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.call_notify_channel), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
@@ -62,7 +71,7 @@ class CallForegroundService : Service() {
             Intent(this, CallForegroundService::class.java).setAction(action).putExtra(EXTRA_CALL, callId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.sym_action_call)
-            .setContentTitle(getString(R.string.call_notify_title)).setContentText(getString(R.string.call_notify_text))
+            .setContentTitle(getString(R.string.call_notify_title)).setContentText(caption?.takeIf { it.isNotEmpty() } ?: getString(R.string.call_notify_text))
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open)
             .addAction(Notification.Action.Builder(null, getString(R.string.call_notify_takeover), command(TAKEOVER, 1)).build())
@@ -88,11 +97,38 @@ class CallForegroundService : Service() {
         private val main = Handler(Looper.getMainLooper())
         private var instance: CallForegroundService? = null
 
+        @Volatile private var captions = CaptionGate()
+
         fun start(context: Context, callId: String) {
+            captions = CaptionGate()
             context.startForegroundService(Intent(context, CallForegroundService::class.java).setAction(SHOW).putExtra(EXTRA_CALL, callId))
+        }
+
+        /** Shows [text] in place of the notification body, at most once a second; the latest line wins. */
+        fun caption(callId: String, text: String) {
+            val gate = captions
+            val wait = gate.put(text, SystemClock.elapsedRealtime()) ?: return
+            main.postDelayed({ gate.flush(SystemClock.elapsedRealtime())?.let { instance?.showCaption(callId, it) } }, wait)
         }
 
         /** Never stopService: the start may still be pending, and SHOW stops itself once the run is gone. */
         fun stop() { main.post { if (CallRuns.current == null) instance?.finish() } }
     }
+}
+
+/** Holds the newest caption and lets one through per [gapMs]; captions are spoken content and never logged. */
+internal class CaptionGate(private val gapMs: Long = 1_000, private val maxChars: Int = 120) {
+    private var lastAt: Long? = null
+    private var pending: String? = null
+
+    /** Ms to wait before [flush], or null when a flush is already due for an earlier caption. */
+    @Synchronized fun put(text: String, now: Long): Long? {
+        val line = text.trim().replace(Regex("\\s+"), " ")
+        val waiting = pending != null
+        pending = if (line.length <= maxChars) line else line.take(maxChars - 1) + "…"
+        if (waiting) return null
+        return lastAt?.let { (it + gapMs - now).coerceAtLeast(0) } ?: 0
+    }
+
+    @Synchronized fun flush(now: Long): String? = pending?.also { pending = null; lastAt = now }
 }

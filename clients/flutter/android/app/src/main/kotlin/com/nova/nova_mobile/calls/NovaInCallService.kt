@@ -31,6 +31,7 @@ class NovaInCallService : InCallService() {
         call.registerCallback(watcher)
         CallLine.added(call)
         CallLine.attach(this)
+        CallAnswering.added(this, call)
     }
 
     override fun onCallRemoved(call: Call) {

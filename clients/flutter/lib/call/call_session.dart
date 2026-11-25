@@ -19,12 +19,50 @@ class CallSession extends ChangeNotifier {
     this.maxSeconds = 600,
     this.monitorMode = CallMonitorMode.farEnd,
     this.silenceLimit = const Duration(seconds: 30),
+    this.captionInterval = const Duration(seconds: 1),
+    this.begin,
+    this.instructions,
+    this.tools,
+    this.connectedCue = callCueConnected,
   });
+
+  /// An incoming call the owner let Nova take. There is no number or goal:
+  /// [begin] answers the offer and the agent takes a message.
+  CallSession.answering({
+    required this.platform,
+    required this.provider,
+    required this.begin,
+    required String ownerName,
+    required String note,
+    String language = 'zh',
+    this.maxSeconds = 180,
+    this.silenceLimit = const Duration(seconds: 30),
+    this.captionInterval = const Duration(seconds: 1),
+  }) : task = CallTask(number: '', goal: '', language: language),
+       monitorMode = CallMonitorMode.farEnd,
+       instructions = callAnswerInstructions(
+         ownerName: ownerName,
+         note: note,
+         language: language,
+       ),
+       tools = callAnswerTools,
+       connectedCue = callCueAnswered;
   final CallPlatform platform;
   final VoiceProvider provider;
   final CallTask task;
   final int maxSeconds;
   final Duration silenceLimit;
+
+  /// Minimum gap between caption lines pushed to the native side.
+  final Duration captionInterval;
+
+  /// Starts the call and returns its id; defaults to dialing [task].
+  final Future<String> Function(CallPlatform platform)? begin;
+  final String? instructions;
+  final List<Map<String, dynamic>>? tools;
+
+  /// What the agent is told when audio is live.
+  final String connectedCue;
 
   /// Fixed for the call; changing the choice applies from the next one.
   final CallMonitorMode monitorMode;
@@ -41,7 +79,8 @@ class CallSession extends ChangeNotifier {
   final _done = Completer<CallOutcome>();
   StreamSubscription<Map<String, Object?>>? _platformEvents;
   StreamSubscription<VoiceEvent>? _providerEvents;
-  Timer? _silence, _closing;
+  Timer? _silence, _closing, _captionTimer;
+  DateTime? _captionSent;
   final _resamplers = <int, StreamingPcm16Resampler>{};
   final _agentLines = <String, CallCaption>{};
   final _theirLines = <String, CallCaption>{};
@@ -65,17 +104,22 @@ class CallSession extends ChangeNotifier {
       await provider
           .connect(
             epoch: _epoch,
-            instructions: callAgentInstructions(task),
-            tools: provider.capabilities.voiceTools ? callAgentTools : const [],
+            instructions: instructions ?? callAgentInstructions(task),
+            tools: provider.capabilities.voiceTools
+                ? tools ?? callAgentTools
+                : const [],
           )
           .timeout(const Duration(seconds: 20));
       if (_done.isCompleted) return _done.future;
       _platformEvents = platform.events.listen(_onPlatform);
-      _callId = await platform.start(
-        task.number,
-        maxSeconds: maxSeconds,
-        monitor: monitorMode,
-      );
+      final start = begin;
+      _callId = start != null
+          ? await start(platform)
+          : await platform.start(
+              task.number,
+              maxSeconds: maxSeconds,
+              monitor: monitorMode,
+            );
       _stage(CallStage.dialing);
     } on PlatformException catch (e) {
       _finish(CallOutcome(CallStatus.failed, reason: e.code));
@@ -113,7 +157,7 @@ class CallSession extends ChangeNotifier {
         });
         final lead = Duration(seconds: maxSeconds) - closingLead;
         _closing = Timer(lead.isNegative ? Duration.zero : lead, _cue);
-        unawaited(_quietly(() => provider.submitText(callCueConnected)));
+        unawaited(_quietly(() => provider.submitText(connectedCue)));
       case 'pcm':
         final pcm = e['pcm'];
         if (pcm is Uint8List && stage == CallStage.talking) _sendCapture(pcm);
@@ -130,6 +174,37 @@ class CallSession extends ChangeNotifier {
             (e['connectedMs'] as num?)?.toInt() ?? 0,
           ),
         );
+    }
+  }
+
+  /// The newest line goes to the native side (call notification), at most once
+  /// per [captionInterval]; a burst collapses to its latest state.
+  void _pushCaption() {
+    final id = _callId;
+    if (id == null || stage == CallStage.ended || _captionTimer != null) return;
+    final last = _captionSent;
+    final wait = last == null
+        ? Duration.zero
+        : captionInterval - DateTime.now().difference(last);
+    void send() {
+      _captionTimer = null;
+      final line = captions.cast<CallCaption?>().lastWhere(
+        (c) => c!.text.trim().isNotEmpty,
+        orElse: () => null,
+      );
+      if (line == null || stage == CallStage.ended) return;
+      _captionSent = DateTime.now();
+      final zh = task.language == 'zh';
+      final who = line.agent ? 'Nova: ' : (zh ? '对方: ' : 'Caller: ');
+      unawaited(
+        _quietly(() => platform.caption(id, '$who${line.text.trim()}')),
+      );
+    }
+
+    if (wait <= Duration.zero) {
+      send();
+    } else {
+      _captionTimer = Timer(wait, send);
     }
   }
 
@@ -175,6 +250,7 @@ class CallSession extends ChangeNotifier {
           line.text = e.replace || e.isFinal ? text : line.text + text;
         }
         notifyListeners();
+        _pushCaption();
       case VoiceEventKind.text:
         final key = e.responseId ?? 'response';
         final line = _agentLines[key];
@@ -184,6 +260,7 @@ class CallSession extends ChangeNotifier {
           line.text = e.replace ? e.text ?? '' : line.text + (e.text ?? '');
         }
         notifyListeners();
+        _pushCaption();
       case VoiceEventKind.audio:
         final pcm = e.pcm;
         if (pcm == null || id == null || stage != CallStage.talking) break;
@@ -296,6 +373,7 @@ class CallSession extends ChangeNotifier {
     stage = CallStage.ended;
     _silence?.cancel();
     _closing?.cancel();
+    _captionTimer?.cancel();
     unawaited(_platformEvents?.cancel());
     unawaited(_providerEvents?.cancel());
     unawaited(_quietly(provider.close));

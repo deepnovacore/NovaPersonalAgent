@@ -24,7 +24,7 @@ class CallBridge private constructor(private val app: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var activity = WeakReference<Activity>(null)
     private var engine: FlutterEngine? = null
-    private var permissionReply: MethodChannel.Result? = null
+    private var permissionReply: Pair<MethodChannel.Result, () -> Boolean>? = null
     private val supported get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     private fun attach(owner: Activity, flutter: FlutterEngine) {
@@ -40,7 +40,36 @@ class CallBridge private constructor(private val app: Context) {
                     val answer: Map<String, Any?> = when (call.method) {
                         "status" -> status()
                         "prepare" -> mapOf("error" to withContext(Dispatchers.IO) { prepare() })
-                        "requestPhonePermission" -> { requestPermission(result); return@launch }
+                        "requestPhonePermission" -> {
+                            requestPermission(result, arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE)) { CallRuns.phonePermission(app) }
+                            return@launch
+                        }
+                        "requestContactsPermission" -> {
+                            requestPermission(result, arrayOf(Manifest.permission.READ_CONTACTS)) { CallAnswering.contactsPermission(app) }
+                            return@launch
+                        }
+                        "configureAnswering" -> {
+                            val config = AnsweringConfig(args["enabled"] == true, args["keepAlive"] == true,
+                                AnsweringConfig.numbers(args["always"] as? List<*>), AnsweringConfig.numbers(args["never"] as? List<*>))
+                            config.save(app)
+                            if (!config.enabled) CallAnswering.withdraw()
+                            CallStandbyService.sync(app, config)
+                            emptyMap()
+                        }
+                        "answeringStatus" -> AnsweringConfig.load(app).let {
+                            mapOf("enabled" to it.enabled, "keepAlive" to it.keepAlive, "keepAliveRunning" to CallStandbyService.running,
+                                "contactsPermission" to CallAnswering.contactsPermission(app), "always" to it.always.toList(), "never" to it.never.toList())
+                        }
+                        "answer" -> {
+                            val offerId = args["offerId"] as? String ?: throw CallRefused("offer_gone")
+                            val maxSeconds = (args["maxSeconds"] as? Number)?.toInt() ?: throw CallRefused("invalid_arguments")
+                            mapOf("callId" to withContext(Dispatchers.IO) { CallRuns.answer(app, offerId, maxSeconds) })
+                        }
+                        "declineOffer" -> { (args["offerId"] as? String)?.let(CallAnswering::decline); emptyMap() }
+                        "caption" -> { CallRuns.caption(args["callId"] as? String, args["text"] as? String ?: ""); emptyMap() }
+                        "notifyResult" -> {
+                            CallAnswering.notifyResult(app, args["title"] as? String ?: "", args["text"] as? String ?: ""); emptyMap()
+                        }
                         "validate" -> when (val checked = CallRuns.dialable(app, args["number"] as? String ?: "")) {
                             is CallNumbers.Result.Number -> mapOf("number" to checked.number)
                             is CallNumbers.Result.Refused -> mapOf("error" to checked.code)
@@ -84,6 +113,7 @@ class CallBridge private constructor(private val app: Context) {
 
     private fun abandon() {
         CallRuns.listener = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) CallAnswering.withdraw()
         CallRuns.current?.let { run -> Thread { run.hangup() }.start() }
     }
 
@@ -112,18 +142,18 @@ class CallBridge private constructor(private val app: Context) {
         return CallAccess.prepare(app, hub.shell.value)
     }
 
-    private fun requestPermission(result: MethodChannel.Result) {
-        if (CallRuns.phonePermission(app)) { result.success(mapOf("granted" to true)); return }
+    private fun requestPermission(result: MethodChannel.Result, permissions: Array<String>, granted: () -> Boolean) {
+        if (granted()) { result.success(mapOf("granted" to true)); return }
         if (permissionReply != null) { result.error("permission_pending", null, null); return }
         val current = activity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
             ?: run { result.error("activity_unavailable", null, null); return }
-        permissionReply = result
-        current.requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE), PERMISSION)
+        permissionReply = result to granted
+        current.requestPermissions(permissions, PERMISSION)
     }
 
     private fun permissionsAnswered(code: Int) {
         if (code != PERMISSION) return
-        permissionReply?.success(mapOf("granted" to CallRuns.phonePermission(app)))
+        permissionReply?.let { (reply, granted) -> reply.success(mapOf("granted" to granted())) }
         permissionReply = null
     }
 

@@ -60,35 +60,67 @@ object CallRuns {
             is CallNumbers.Result.Number -> checked.number
             is CallNumbers.Result.Refused -> throw CallRefused(checked.code)
         }
-        val run = CallRun(app, UUID.randomUUID().toString(), CallLine.claimNextOutgoing(), audio, maxSeconds, monitor)
+        return launch(app, CallLine.claimNextOutgoing(), audio, CallDeadlines(SystemClock.elapsedRealtime(), maxSeconds), monitor) { run ->
+            try {
+                val telecom = app.getSystemService(TelecomManager::class.java)
+                val extras = Bundle()
+                if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+                    runCatching { telecom.getDefaultOutgoingPhoneAccount("tel") }.getOrNull()
+                        ?.let { extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
+                }
+                telecom.placeCall(Uri.fromParts("tel", dialled, null), extras)
+            } catch (e: SecurityException) {
+                run.abort(); throw CallRefused("phone_permission_denied")
+            } catch (e: RuntimeException) {
+                run.abort(); throw CallRefused("call_failed")
+            }
+        }
+    }
+
+    /**
+     * Answers the ringing call of an offer the owner accepted from the ask notification.
+     * Blocking (binder calls); throws [CallRefused]. Nothing answers a call without this.
+     */
+    @Synchronized
+    fun answer(context: Context, offerId: String, maxSeconds: Int): String {
+        val app = context.applicationContext
+        if (Build.VERSION.SDK_INT < CallAudioService.MIN_SDK || !CallAccess.supported(app)) throw CallRefused("unsupported")
+        if (!CallAnswering.answerable(offerId)) throw CallRefused("offer_gone")
+        if (current != null) throw CallRefused("busy")
+        val audio = CallAccess.audio(HelperHub.of(app).shell.value) ?: throw CallRefused("helper_unavailable")
+        if (!CallAccess.granted(app)) throw CallRefused("companion_not_granted")
+        val call = CallAnswering.take(offerId) ?: throw CallRefused("offer_gone")
+        val claim = CallLine.claimIncoming(call) ?: throw CallRefused("offer_gone")
+        return launch(app, claim, audio, CallDeadlines.answering(SystemClock.elapsedRealtime(), maxSeconds), MonitorMode.OFF, answered = true) {
+            claim.answer()
+        }
+    }
+
+    /** From here on a dialled and an answered call share one lifecycle. */
+    private fun launch(
+        app: Context, claim: CallClaim, audio: INovaCallAudio, deadlines: CallDeadlines, monitor: MonitorMode,
+        answered: Boolean = false, connect: (CallRun) -> Unit,
+    ): String {
+        val run = CallRun(app, UUID.randomUUID().toString(), claim, audio, deadlines, monitor, answered)
         current = run
         try {
             CallForegroundService.start(app, run.id)
         } catch (e: RuntimeException) {
             run.abort(); throw CallRefused("foreground_unavailable")
         }
-        try {
-            val telecom = app.getSystemService(TelecomManager::class.java)
-            val extras = Bundle()
-            if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
-                runCatching { telecom.getDefaultOutgoingPhoneAccount("tel") }.getOrNull()
-                    ?.let { extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
-            }
-            telecom.placeCall(Uri.fromParts("tel", dialled, null), extras)
-        } catch (e: SecurityException) {
-            run.abort(); throw CallRefused("phone_permission_denied")
-        } catch (e: RuntimeException) {
-            run.abort(); throw CallRefused("call_failed")
-        }
+        connect(run)
         run.begin()
         return run.id
     }
+
+    /** The latest line of the conversation, shown on the ongoing call notification. */
+    fun caption(callId: String?, text: String) { run(callId)?.let { CallForegroundService.caption(it.id, text) } }
 
     internal fun cleared(run: CallRun) { synchronized(this) { if (current === run) current = null } }
 }
 
 /**
- * One outgoing call driven by the agent: far-end PCM out to Dart, agent PCM paced into the call,
+ * One call driven by the agent, dialled by Nova or answered for the owner: far-end PCM out to Dart, agent PCM paced into the call,
  * optionally echoed to the owner. Every ending path converges on [finish].
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -97,10 +129,11 @@ class CallRun internal constructor(
     val id: String,
     private val claim: CallClaim,
     private val audio: INovaCallAudio,
-    maxSeconds: Int,
+    private val deadlines: CallDeadlines,
     @Volatile private var monitorMode: MonitorMode,
+    /** Answered for the owner: the far end is a stranger, so nothing is played on the handset. */
+    private val answered: Boolean,
 ) {
-    private val deadlines = CallDeadlines(SystemClock.elapsedRealtime(), maxSeconds)
     private val teardown = CallTeardown()
     private val uplink = Uplink()
     private val pace = PaceClock()
@@ -135,6 +168,7 @@ class CallRun internal constructor(
 
     /** Takes effect on the next 20 ms frame. */
     fun setMonitor(mode: MonitorMode) {
+        if (answered) return
         monitorMode = mode
         monitor?.mode = mode
     }
@@ -180,7 +214,8 @@ class CallRun internal constructor(
                 if (state == Call.STATE_ACTIVE && deadlines.activeAt == null) { deadlines.active(now); connect() }
             }
             if (audioLostAt != 0L && now - audioLostAt > AUDIO_LOST_MS) return finish("audio_failed:audio_lost", hang = true)
-            deadlines.due(now, claim.call != null)?.let { return finish(it, hang = it != "call_not_seen") }
+            // An answer that never connected leaves the call to the owner rather than rejecting the caller.
+            deadlines.due(now, claim.call != null)?.let { return finish(it, hang = it != "call_not_seen" && it != "answer_failed") }
             Thread.sleep(WATCH_MS)
         }
     }

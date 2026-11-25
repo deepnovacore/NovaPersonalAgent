@@ -229,7 +229,8 @@ void main() {
     await settle();
     expect(s.captions.single.agent, isFalse);
     expect(s.captions.single.text, contains('delegate_task'));
-    expect(platform.log, before);
+    // Only the caption line goes out; no tool or call action.
+    expect(platform.log, [...before, 'caption']);
     expect(platform.calls('hangup'), isEmpty);
     expect(platform.calls('dtmf'), isEmpty);
     expect(platform.calls('takeover'), isEmpty);

@@ -2,6 +2,7 @@ package com.nova.nova_mobile.calls
 
 import android.os.Build
 import android.telecom.Call
+import android.telecom.VideoProfile
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +28,19 @@ object CallLine {
     }
 
     /** The next outgoing call Telecom reports is Nova's; other calls are never touched. */
+    @Synchronized
     fun claimNextOutgoing(): CallClaim = CallClaim().also { claim = it }
+
+    /** Claims a ringing incoming call, only while it is the single live call and nothing else is claimed. */
+    @Synchronized
+    fun claimIncoming(call: Call): CallClaim? {
+        if (claim != null || !ringingAlone(call)) return null
+        return CallClaim().also { it.call = call; claim = it }
+    }
+
+    internal fun ringingAlone(call: Call): Boolean = service?.onlyCall() === call && call.details.state == Call.STATE_RINGING
+
+    @Synchronized
     fun unclaim(released: CallClaim) { if (claim === released) claim = null }
 
     internal fun added(call: Call) {
@@ -45,6 +58,7 @@ object CallLine {
             bound == null -> CallPhase.NONE
             else -> phaseOf(bound.onlyCall()?.details?.state, bound.calls.count { it.details.state != Call.STATE_DISCONNECTED })
         }
+        CallAnswering.changed()
     }
 
     fun activeCall(): Call? = service?.onlyCall()?.takeIf { it.details.state == Call.STATE_ACTIVE }
@@ -80,6 +94,8 @@ class CallClaim internal constructor() {
     val state: Int? get() = if (removed) Call.STATE_DISCONNECTED else call?.details?.state
 
     fun disconnect() { runCatching { call?.disconnect() } }
+    /** Only reached from [CallRuns.answer], after the owner accepted the offer for this call. */
+    fun answer() { runCatching { call?.answer(VideoProfile.STATE_AUDIO_ONLY) } }
     fun playDtmf(digit: Char) { runCatching { call?.playDtmfTone(digit) } }
     fun stopDtmf() { runCatching { call?.stopDtmfTone() } }
 }

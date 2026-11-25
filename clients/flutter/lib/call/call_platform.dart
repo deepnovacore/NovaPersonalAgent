@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'call_answering.dart';
 
 class CallReadiness {
   const CallReadiness({
@@ -50,6 +51,17 @@ abstract interface class CallPlatform {
   Future<void> dtmf(String callId, String digits);
   Future<void> hangup(String callId);
   Future<void> takeover(String callId);
+
+  /// Incoming calls: native asks the owner, Dart answers only on `incoming_offer`.
+  Future<void> configureAnswering(CallAnsweringConfig config);
+  Future<CallAnsweringStatus> answeringStatus();
+  Future<bool> requestContactsPermission();
+
+  /// Returns the callId, or throws [PlatformException] (offer_gone, busy, ...).
+  Future<String> answer(String offerId, {required int maxSeconds});
+  Future<void> declineOffer(String offerId);
+  Future<void> caption(String callId, String text);
+  Future<void> notifyResult(String title, String text);
 }
 
 class ChannelCallPlatform implements CallPlatform {
@@ -120,4 +132,30 @@ class ChannelCallPlatform implements CallPlatform {
   Future<void> hangup(String callId) => _call('hangup', {'callId': callId});
   @override
   Future<void> takeover(String callId) => _call('takeover', {'callId': callId});
+
+  @override
+  Future<void> configureAnswering(CallAnsweringConfig config) =>
+      _call('configureAnswering', config.toNative());
+  @override
+  Future<CallAnsweringStatus> answeringStatus() async =>
+      CallAnsweringStatus.fromMap(await _call('answeringStatus'));
+  @override
+  Future<bool> requestContactsPermission() async =>
+      (await _call('requestContactsPermission'))['granted'] == true;
+  @override
+  Future<String> answer(String offerId, {required int maxSeconds}) async =>
+      (await _call('answer', {
+            'offerId': offerId,
+            'maxSeconds': maxSeconds,
+          }))['callId']
+          as String;
+  @override
+  Future<void> declineOffer(String offerId) =>
+      _call('declineOffer', {'offerId': offerId});
+  @override
+  Future<void> caption(String callId, String text) =>
+      _call('caption', {'callId': callId, 'text': text});
+  @override
+  Future<void> notifyResult(String title, String text) =>
+      _call('notifyResult', {'title': title, 'text': text});
 }

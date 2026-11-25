@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:nova_mobile/call/call_answering.dart';
 import 'package:nova_mobile/call/call_platform.dart';
 import 'package:nova_mobile/voice/voice_provider.dart';
 
@@ -27,6 +28,15 @@ class FakeCallPlatform implements CallPlatform {
   bool permissionGranted = true;
   String callId = 'c1';
   final startModes = <CallMonitorMode>[];
+  final configs = <CallAnsweringConfig>[];
+  final captions = <String>[];
+  final notices = <(String, String)>[];
+  Object? answerError;
+  CallAnsweringStatus answeringState = const CallAnsweringStatus();
+
+  /// An `incoming_offer` / `offer_gone` event; these carry no callId.
+  void offer(String type, String offerId) =>
+      _events.add({'type': type, 'offerId': offerId});
 
   void push(String type, [Map<String, Object?> extra = const {}]) =>
       _events.add({'callId': callId, 'type': type, ...extra});
@@ -86,6 +96,42 @@ class FakeCallPlatform implements CallPlatform {
   Future<void> hangup(String callId) async => log.add('hangup');
   @override
   Future<void> takeover(String callId) async => log.add('takeover');
+  @override
+  Future<void> configureAnswering(CallAnsweringConfig config) async {
+    log.add('configureAnswering');
+    configs.add(config);
+  }
+
+  @override
+  Future<CallAnsweringStatus> answeringStatus() async => answeringState;
+  @override
+  Future<bool> requestContactsPermission() async {
+    log.add('requestContactsPermission');
+    return true;
+  }
+
+  @override
+  Future<String> answer(String offerId, {required int maxSeconds}) async {
+    log.add('answer:$offerId');
+    final error = answerError;
+    if (error != null) throw error;
+    return callId;
+  }
+
+  @override
+  Future<void> declineOffer(String offerId) async =>
+      log.add('declineOffer:$offerId');
+  @override
+  Future<void> caption(String callId, String text) async {
+    log.add('caption');
+    captions.add(text);
+  }
+
+  @override
+  Future<void> notifyResult(String title, String text) async {
+    log.add('notifyResult');
+    notices.add((title, text));
+  }
 }
 
 class FakeVoiceProvider implements VoiceProvider {

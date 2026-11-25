@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import '../voice/voice_provider.dart';
+import 'call_answering.dart';
 import 'call_platform.dart';
 import 'call_session.dart';
 import 'call_task.dart';
@@ -31,8 +32,12 @@ class CallController extends ChangeNotifier {
     this.afterCall,
     this.loadMonitor,
     this.saveMonitor,
+    this.loadAnswering,
+    this.saveAnswering,
+    this.deliverMessage,
     this.language = _zh,
     this.confirmWindow = const Duration(minutes: 2),
+    this.clock = DateTime.now,
   });
   static String _zh() => 'zh';
   final CallPlatform platform;
@@ -60,10 +65,208 @@ class CallController extends ChangeNotifier {
   CallMonitorMode monitorMode = CallMonitorMode.farEnd;
   bool _monitorLoaded = false;
 
+  /// Answering incoming calls: the saved choices, and where a finished call's
+  /// message for the owner goes (their main conversation).
+  final Future<CallAnsweringConfig> Function()? loadAnswering;
+  final Future<void> Function(CallAnsweringConfig config)? saveAnswering;
+  final Future<void> Function(String text)? deliverMessage;
+  final DateTime Function() clock;
+  CallAnsweringConfig answering = const CallAnsweringConfig();
+  StreamSubscription<Map<String, Object?>>? _events;
+  String? _pendingOffer;
+  final _goneOffers = <String>{};
+  static const answerSeconds = 180;
+
   CallProposal? proposal;
   CallSession? session;
   CallOutcome? outcome;
-  bool get idle => proposal == null && session == null;
+  bool get idle => proposal == null && session == null && _pendingOffer == null;
+
+  /// Called once by the app: restores the answering choices, tells the native
+  /// side, and starts listening for offers.
+  Future<void> start() async {
+    if (_events != null) return;
+    _events = platform.events.listen(_onEvent);
+    try {
+      answering = await loadAnswering?.call() ?? answering;
+    } catch (_) {}
+    notifyListeners();
+    await _push();
+  }
+
+  Future<void> setAnswering(CallAnsweringConfig config) async {
+    answering = config;
+    notifyListeners();
+    try {
+      await saveAnswering?.call(config);
+    } catch (_) {}
+    await _push();
+  }
+
+  Future<void> _push() async {
+    try {
+      await platform.configureAnswering(answering);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    unawaited(_events?.cancel());
+    super.dispose();
+  }
+
+  void _onEvent(Map<String, Object?> e) {
+    final offer = e['offerId'];
+    if (offer is! String) return;
+    switch (e['type']) {
+      case 'incoming_offer':
+        unawaited(_offered(offer));
+      case 'offer_gone':
+        if (_pendingOffer == offer) _goneOffers.add(offer);
+    }
+  }
+
+  Future<void> _decline(String offer) async {
+    try {
+      await platform.declineOffer(offer);
+    } catch (_) {}
+  }
+
+  Future<void> _tell(String title, String text) async {
+    try {
+      await platform.notifyResult(title, text);
+    } catch (_) {}
+  }
+
+  /// The owner tapped "Let Nova answer". Quiet: no call sheet is presented.
+  Future<void> _offered(String offer) async {
+    if (!idle || !answering.enabled) {
+      await _decline(offer);
+      return;
+    }
+    _pendingOffer = offer;
+    final zh = language() == 'zh';
+    var prepared = false;
+    final CallOutcome? result;
+    try {
+      result = await _answer(offer, zh, () => prepared = true);
+    } finally {
+      session = null;
+      _forget(offer);
+      notifyListeners();
+    }
+    if (result == null) return;
+    // Codes and durations only: never the number or what was said.
+    debugPrint(
+      '[NovaCall] answered ended status=${result.status.name} '
+      'reason=${result.reason} connected_ms=${result.connectedMs} '
+      'lines=${result.transcript.length}',
+    );
+    if (result.connectedMs > 0) await _report(result, zh);
+    if (prepared) {
+      try {
+        await afterCall?.call(result);
+      } catch (_) {}
+    }
+  }
+
+  /// Null when the offer was declined or dropped before any call began.
+  Future<CallOutcome?> _answer(
+    String offer,
+    bool zh,
+    void Function() prepared,
+  ) async {
+    VoiceProvider? provider;
+    try {
+      provider = await createProvider();
+      if (provider == null) {
+        await _decline(offer);
+        await _tell(
+          'Nova',
+          zh
+              ? '没有设置语音服务，Nova 没能接这通电话。请在 Nova 的语音设置里配置。'
+              : "No voice service is set up, so Nova could not answer. Set one up in Nova's voice settings.",
+        );
+        return null;
+      }
+      if (_goneOffers.contains(offer)) {
+        await _quietly(provider.close);
+        return null;
+      }
+      await beforeCall?.call();
+      prepared();
+      final live = session = CallSession.answering(
+        platform: platform,
+        provider: provider,
+        ownerName: answering.ownerName,
+        note: answering.note,
+        language: language(),
+        maxSeconds: answerSeconds,
+        begin: (p) {
+          if (_goneOffers.contains(offer)) {
+            throw PlatformException(code: 'offer_gone');
+          }
+          return p.answer(offer, maxSeconds: answerSeconds);
+        },
+      )..addListener(notifyListeners);
+      notifyListeners();
+      final done = await live.run();
+      live.removeListener(notifyListeners);
+      return done;
+    } catch (_) {
+      await _quietly(() async => provider?.close());
+      return const CallOutcome(CallStatus.failed, reason: 'calls_unavailable');
+    }
+  }
+
+  void _forget(String offer) {
+    if (_pendingOffer == offer) _pendingOffer = null;
+    _goneOffers.remove(offer);
+  }
+
+  Future<void> _report(CallOutcome r, bool zh) async {
+    final seconds = (r.connectedMs / 1000).round().clamp(1, 86400);
+    final at = clock().subtract(Duration(milliseconds: r.connectedMs));
+    String two(int n) => n.toString().padLeft(2, '0');
+    final time = '${two(at.hour)}:${two(at.minute)}';
+    final lines = StringBuffer(
+      zh
+          ? '📞 Nova 替你接了一通电话 · $time · 约 $seconds 秒'
+          : '📞 Nova took a call for you · $time · about $seconds s',
+    );
+    if (r.result.isNotEmpty) {
+      lines.write('\n\n${zh ? '结果' : 'Result'}: ${r.result}');
+    }
+    if (r.transcript.isNotEmpty) {
+      lines.write('\n');
+      for (final c in r.transcript) {
+        final who = c.agent ? 'Nova' : (zh ? '对方' : 'Caller');
+        lines.write('\n$who${zh ? '：' : ': '}${c.text.trim()}');
+      }
+    }
+    if (r.status == CallStatus.takenOver) {
+      lines.write(
+        zh ? '\n\n（你中途接管了这通电话。）' : '\n\n(You took over the call partway.)',
+      );
+    } else if (r.status == CallStatus.failed) {
+      lines.write(
+        zh
+            ? '\n\n（通话中途出了问题，记录可能不完整，建议回拨确认。）'
+            : '\n\n(Something went wrong during the call; the record may be incomplete. Consider calling back.)',
+      );
+    }
+    await _quietly(() async => deliverMessage?.call(lines.toString()));
+    final summary = r.result.isEmpty
+        ? (zh ? '点开查看通话记录' : 'Open Nova for the call record')
+        : String.fromCharCodes(r.result.runes.take(120));
+    await _tell(zh ? 'Nova 替你接了一通电话' : 'Nova took a call for you', summary);
+  }
+
+  static Future<void> _quietly(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (_) {}
+  }
 
   /// Tool entry. Returns a result for the model; never throws to it.
   Future<Map<String, dynamic>> request(Map<String, dynamic> arguments) async {

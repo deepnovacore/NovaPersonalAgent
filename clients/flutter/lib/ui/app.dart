@@ -23,7 +23,9 @@ import 'local_profile_results.dart';
 import 'local_schedules_page.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
+import '../call/call_answering.dart';
 import '../call/call_controller.dart';
+import 'call_answering_settings.dart';
 import '../call/call_platform.dart';
 import '../call/call_sheet.dart';
 import '../voice/audio_owner.dart';
@@ -319,6 +321,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               preferences ?? Preferences(await SharedPreferences.getInstance());
           await saved.saveCallMonitor(mode.wire);
         },
+        loadAnswering: () async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          final raw = saved.callAnswering;
+          if (raw == null) return const CallAnsweringConfig();
+          try {
+            return CallAnsweringConfig.fromJson(jsonDecode(raw));
+          } catch (_) {
+            return const CallAnsweringConfig();
+          }
+        },
+        saveAnswering: (config) async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          await saved.saveCallAnswering(jsonEncode(config.toJson()));
+        },
+        deliverMessage: _deliverCallMessage,
         // The carrier call and a live voice chat cannot share the audio path.
         beforeCall: () async {
           final voice = phoneVoice;
@@ -331,6 +350,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _resumeVoiceAfterCall = false;
         },
       );
+      unawaited(callController!.start());
     }
     if (audio is ChannelAudio) _companion = NativeVoiceCompanion();
     final companion = _companion;
@@ -586,6 +606,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               _phoneVoiceExpanded;
         };
       });
+      unawaited(_flushCallMessages(host));
       unawaited(_openLocalSchedules(host));
       unawaited(_openProfileGeneration().catchError((Object _) {}));
       // Open a separate durable context for the voice worker. Failure leaves
@@ -1352,6 +1373,37 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// Calls answered before the conversation host is open wait here.
+  final _pendingCallMessages = <String>[];
+
+  /// A finished answered call is written into the main conversation as an
+  /// assistant message, the way delegate results are (external insertion, so a
+  /// running turn is not disturbed).
+  Future<void> _deliverCallMessage(String text) async {
+    final host = agentCore;
+    if (host == null) {
+      _pendingCallMessages.add(text);
+      return;
+    }
+    await host.store.append(ConversationStore.mainId, {
+      'role': 'assistant',
+      'content': text,
+    }, external: true);
+  }
+
+  Future<void> _flushCallMessages(AgentCoreHost host) async {
+    while (_pendingCallMessages.isNotEmpty) {
+      final text = _pendingCallMessages.first;
+      try {
+        await host.store.append(ConversationStore.mainId, {
+          'role': 'assistant',
+          'content': text,
+        }, external: true);
+      } catch (_) {}
+      _pendingCallMessages.removeAt(0);
+    }
+  }
+
   Future<void> _settings() async {
     await callController?.ensureMonitorLoaded();
     if (!mounted) return;
@@ -1406,6 +1458,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   _t('通话旁听', 'Call listening'),
                   LucideIcons.headphones,
                 ),
+              if (callController != null)
+                (
+                  'call_answering',
+                  _t('代接来电', 'Answer calls'),
+                  LucideIcons.phoneIncoming,
+                ),
               ...phoneControlSettingsRows(
                 language,
                 available: phoneChannel != null,
@@ -1424,6 +1482,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     callController!.monitorMode == CallMonitorMode.agent
                     ? _t('听 Nova', 'Hear Nova')
                     : _t('听对方', 'Hear the other party'),
+              if (callController != null)
+                'call_answering': callController!.answering.enabled
+                    ? _t('已开启', 'On')
+                    : _t('未开启', 'Off'),
             },
           ),
         ],
@@ -1477,6 +1539,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         await _languageSettings();
       case 'call_monitor':
         await _callMonitorSettings();
+      case 'call_answering':
+        await showCallAnsweringSettings(
+          context,
+          callController!,
+          language: language,
+        );
       case 'tasks':
         if (!mounted) return;
         await Navigator.of(context).push<void>(

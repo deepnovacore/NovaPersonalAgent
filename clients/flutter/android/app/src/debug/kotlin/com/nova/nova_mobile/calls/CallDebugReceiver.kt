@@ -25,6 +25,11 @@ class CallDebugReceiver : BroadcastReceiver() {
                         CallAudioLink.preferredBackend = intent.getIntExtra("backend", 0).coerceIn(0, 2)
                         "backend=${CallAudioLink.preferredBackend} (until the app restarts)"
                     }
+                    // Counts only: the lists hold the owner's numbers.
+                    ANSWERING -> AnsweringConfig.load(app).let {
+                        "answering enabled=${it.enabled} keepAlive=${it.keepAlive} running=${CallStandbyService.running} " +
+                            "contactsPermission=${CallAnswering.contactsPermission(app)} always=${it.always.size} never=${it.never.size}"
+                    }
                     CHECK -> "check=" + CallSelfCheck.run(app, intent.getIntExtra("seconds", 20), intent.getIntExtra("backend", 0))
                     else -> "unknown action"
                 }
@@ -41,5 +46,6 @@ class CallDebugReceiver : BroadcastReceiver() {
         const val STATUS = "com.nova.calls.debug.STATUS"
         const val BACKEND = "com.nova.calls.debug.BACKEND"
         const val CHECK = "com.nova.calls.debug.CHECK"
+        const val ANSWERING = "com.nova.calls.debug.ANSWERING"
     }
 }
