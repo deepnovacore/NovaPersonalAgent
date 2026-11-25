@@ -215,6 +215,7 @@ class CallRun internal constructor(
             while (!ended) {
                 val frame = ByteArray(CallAudioService.DOWN_FRAME)
                 input.readFully(frame)
+                monitor?.writeFarEnd(frame)
                 emit("pcm", "pcm" to frame)
             }
         } catch (_: IOException) {}
@@ -240,9 +241,17 @@ class CallRun internal constructor(
         } catch (_: InterruptedException) {}
     }
 
-    /** The owner hears the agent's half of the call; the far end is already on the call audio. */
-    private class Monitor(private val track: AudioTrack, private val off: () -> Unit) {
+    /**
+     * The owner hears both halves of the call. The system only plays the far end on the call's
+     * own route (usually the quiet earpiece), so it is replayed here beside the agent's voice.
+     * The call microphone is muted meanwhile, so none of this leaks back into the call.
+     */
+    private class Monitor(private val track: AudioTrack, private val farEnd: AudioTrack?, private val off: () -> Unit) {
         @Volatile private var failed = false
+
+        fun writeFarEnd(pcm: ByteArray) {
+            if (!failed) runCatching { farEnd?.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING) }
+        }
 
         fun write(pcm: ByteArray) {
             if (failed) return
@@ -252,15 +261,23 @@ class CallRun internal constructor(
 
         fun flush() { if (!failed && runCatching { track.pause(); track.flush(); track.play() }.isFailure) fail() }
 
-        fun release() { failed = true; runCatching { track.stop() }; runCatching { track.release() } }
+        fun release() {
+            failed = true
+            for (t in listOfNotNull(track, farEnd)) { runCatching { t.stop() }; runCatching { t.release() } }
+        }
 
         private fun fail() { if (!failed) { failed = true; thread(isDaemon = true) { off() } } }
 
         companion object {
             fun open(off: () -> Unit): Monitor? = runCatching {
-                val format = AudioFormat.Builder().setSampleRate(CallAudioService.UP_RATE)
+                val agent = track(CallAudioService.UP_RATE, CallAudioService.UP_FRAME) ?: return@runCatching null
+                Monitor(agent, runCatching { track(CallAudioService.DOWN_RATE, CallAudioService.DOWN_FRAME) }.getOrNull(), off)
+            }.getOrNull()
+
+            private fun track(rate: Int, frame: Int): AudioTrack? {
+                val format = AudioFormat.Builder().setSampleRate(rate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
-                val min = AudioTrack.getMinBufferSize(CallAudioService.UP_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 val track = AudioTrack.Builder()
                     // Not a voice-communication stream: sharing that routing strategy with the
                     // helper's uplink track makes the audio policy invalidate both, again and again.
@@ -268,10 +285,11 @@ class CallRun internal constructor(
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM)
                     // Room for the pacer's lead plus scheduling jitter.
-                    .setBufferSizeInBytes(maxOf(min, CallAudioService.UP_FRAME * 15)).build()
-                if (track.state != AudioTrack.STATE_INITIALIZED) { track.release(); null }
-                else { track.play(); Monitor(track, off) }
-            }.getOrNull()
+                    .setBufferSizeInBytes(maxOf(min, frame * 15)).build()
+                if (track.state != AudioTrack.STATE_INITIALIZED) { track.release(); return null }
+                track.play()
+                return track
+            }
         }
     }
 
