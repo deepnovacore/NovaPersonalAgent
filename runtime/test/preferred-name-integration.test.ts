@@ -10,6 +10,7 @@ import {SuggestionPool} from '../src/core/suggestions.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
 import {initializeMemory,memoryOperation,type MemoryOperation} from '../src/memory-substrate/store.js'
+import {UnifiedRetrieval} from '../src/memory/retrieval.js'
 import {buildAssembly} from '../src/composition/assembly.js'
 import {buildRealtimeAssembly} from '../src/composition/realtime-assembly.js'
 import {VirtualClock} from '../src/core/clock.js'
@@ -93,6 +94,101 @@ test('pending settings admission retries the same persisted turn; replay after a
   assert.equal((await configure(host,'ui-pending','早先名字')).ok,true)
   assert.equal(host.identity().user_name,'较新名字')
   assert.equal((await f.memory.lookupExplicit({slot:'preferred_name'},'chat')).entries[0]?.text,'较新名字')
+ }finally{await f.close()}
+})
+
+test('a rename admitted but not yet written at a crash cannot overwrite a newer name on replay',async()=>{
+ for(const [label,name,change] of [['set','早先名字','set'],['clear','','set'],['set over a forget','早先名字','forget']] as const){
+  const f=await fixture()
+  try{
+   let host=await f.create();assert.equal((await configure(host,'initial','原名字')).ok,true)
+   const write=f.memory.writeExplicit.bind(f.memory)
+   f.memory.writeExplicit=()=>Promise.reject(Error('crash before the durable write'))
+   assert.equal((await configure(host,'ui-pending',name)).ok,false,label)
+   f.memory.writeExplicit=write
+   await host.close();host=await f.create();assert.equal(host.identity().user_name,'原名字',label)
+   const graph=await f.graph(host)
+   const newer=await tool(graph,'newer','叫我较新名字',change==='set'?{action:'set',kind:'preference',slot:'preferred_name',text:'较新名字',quote:'叫我较新名字'}:{action:'forget',slot:'preferred_name',quote:'叫我较新名字'})
+   assert.equal(newer.result.code,'committed',label)
+   const expected=change==='set'?'较新名字':''
+   assert.deepEqual(await configure(host,'ui-pending',name).then(value=>[value.ok,value.error]),[false,'STORE_STALE_REVISION'],label)
+   assert.equal(host.identity().user_name,expected,label)
+   assert.equal((await f.memory.lookupExplicit({slot:'preferred_name'},'chat')).entries[0]?.text??'',expected,label)
+   // A new request is a new decision.
+   assert.equal((await configure(host,'fresh','最后名字')).ok,true,label);assert.equal(host.identity().user_name,'最后名字',label)
+  }finally{await f.close()}
+ }
+})
+
+test('the ledger snapshot exists before a rename is persisted as pending, so every replay can be checked against it',async()=>{
+ const f=await fixture()
+ try{
+  let host=await f.create();assert.equal((await configure(host,'initial','原名字')).ok,true)
+  const begin=f.memory.beginExplicitTurn.bind(f.memory)
+  f.memory.beginExplicitTurn=()=>Promise.reject(Error('crash before the snapshot'))
+  assert.equal((await configure(host,'ui','早先名字')).ok,false)
+  assert.doesNotMatch(await readFile(f.path,'utf8'),/identity_pending/)
+  f.memory.beginExplicitTurn=begin
+  assert.equal((await configure(host,'ui','早先名字')).ok,true);assert.equal(host.identity().user_name,'早先名字')
+  // Interrupted without a newer name, the same request still finishes after a restart.
+  const write=f.memory.writeExplicit.bind(f.memory)
+  f.memory.writeExplicit=()=>Promise.reject(Error('crash before the durable write'))
+  assert.equal((await configure(host,'again','后来名字')).ok,false)
+  assert.match(await readFile(f.path,'utf8'),/identity_pending/)
+  f.memory.writeExplicit=write
+  await host.close();host=await f.create()
+  f.memory.beginExplicitTurn=()=>Promise.reject(Error('a replay takes no new snapshot'))
+  assert.equal((await configure(host,'again','后来名字')).ok,true);assert.equal(host.identity().user_name,'后来名字')
+  f.memory.beginExplicitTurn=begin
+  const twice=await Promise.all([configure(host,'twice','同名'),configure(host,'twice','同名')])
+  assert.deepEqual(twice.map(value=>value.ok),[true,true]);assert.equal(host.identity().user_name,'同名')
+ }finally{await f.close()}
+})
+
+test('a rename whose receipt is gone, or that never took a snapshot, is refused instead of written again',async()=>{
+ const f=await fixture()
+ try{
+  let host=await f.create();assert.equal((await configure(host,'ui','早先名字')).ok,true)
+  const write=f.memory.writeExplicit.bind(f.memory)
+  f.memory.writeExplicit=()=>Promise.reject(Error('crash before the durable write'))
+  assert.equal((await configure(host,'legacy','更早名字')).ok,false)
+  f.memory.writeExplicit=write
+  const graph=await f.graph(host)
+  assert.equal((await tool(graph,'newer','叫我较新名字',{action:'set',kind:'preference',slot:'preferred_name',text:'较新名字',quote:'叫我较新名字'})).result.code,'committed')
+  await graph.stop();await host.close()
+  const store=new PersonalStore(f.path),state=await store.read(),pending=state.receipts.legacy!
+  assert.ok(state.receipts.ui);delete state.receipts.ui
+  // Persisted by a version that took the snapshot after the receipt.
+  pending.result={identity_pending:true,turn:{sourceId:'identity:never-begun',text:'更早名字',occurredAt:new Date().toISOString()}}
+  await store.write(state)
+  host=await f.create()
+  assert.equal((await configure(host,'ui','早先名字')).ok,false);assert.equal(host.identity().user_name,'较新名字')
+  assert.deepEqual(await configure(host,'legacy','更早名字').then(value=>[value.ok,value.error]),[false,'STORE_STALE_REVISION'])
+  assert.equal(host.identity().user_name,'较新名字')
+ }finally{await f.close()}
+})
+
+test('a command that takes the request id while the snapshot is saved is not replaced',async()=>{
+ const f=await fixture()
+ try{
+  const host=await f.create();assert.equal((await configure(host,'initial','原名字')).ok,true)
+  const begin=f.memory.beginExplicitTurn.bind(f.memory)
+  f.memory.beginExplicitTurn=async turn=>{const result=await begin(turn);assert.equal((await board(host,'shared','state',{})).ok,true);return result}
+  assert.deepEqual(await configure(host,'shared','新名字').then(value=>[value.ok,value.error]),[false,'request_id_conflict'])
+  assert.equal(host.identity().user_name,'原名字')
+ }finally{await f.close()}
+})
+
+test('recall for scheduled work leaves out the preferred name and the sentence that set it',async()=>{
+ const f=await fixture(true)
+ try{
+  const host=await f.create(),graph=await f.graph(host)
+  assert.equal((await tool(graph,'name','以后叫我小林',{action:'set',kind:'preference',slot:'preferred_name',text:'小林',quote:'以后叫我小林'})).result.code,'committed')
+  assert.equal((await tool(graph,'fact','我的称呼习惯是喝茶',{action:'set',kind:'preference',text:'称呼习惯喝茶',quote:'我的称呼习惯是喝茶'})).result.code,'committed')
+  const retrieval=new UnifiedRetrieval({memory:()=>f.memory})
+  assert.match(JSON.stringify(await retrieval.recall('称呼',{consumer:'chat'})),/小林/)
+  const scheduled=await retrieval.recall('称呼',{consumer:'chat',excludePreferredName:true})
+  assert.doesNotMatch(JSON.stringify(scheduled),/小林/);assert.match(JSON.stringify(scheduled.entries),/喝茶/)
  }finally{await f.close()}
 })
 

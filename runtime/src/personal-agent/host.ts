@@ -2017,19 +2017,29 @@ export class PersonalAgentHost {
             const consumer=this.options.explicitMemoryConsumer?.();if(!consumer)throw Error('memory_consumer_unavailable');
             // The existing command receipt retains the exact UI turn until its
             // memory write and settings mirror finish, including across restart.
-            let turn:ExplicitMemoryTurn;
-            await this.#serial(async()=>{
-                const prior=this.#state.receipts[requestId]?.result as {identity_pending?:boolean;turn?:unknown}|undefined;
-                if(prior?.identity_pending){turn=explicitMemoryTurn.parse(prior.turn);return}
-                turn={sourceId:'identity:'+hash({scope:this.options.userScope,requestId,payload}),text:q.user_name||'user_name: (empty)',occurredAt:this.#now().toISOString()};
-                const next=structuredClone(this.#state);next.receipts[requestId]={payload,result:{identity_pending:true,turn}};
-                for(const key of Object.keys(next.receipts).slice(0,-256))delete next.receipts[key];
-                await this.#commit(next);
-            });
             await this.#preferredNameSync.commitMemory(async()=>{
-                await memory.beginExplicitTurn!(turn!);
-                if(q.user_name)return memory.writeExplicit!(turn!,requestId,{action:'set',kind:'preference',scope:'user',slot:'preferred_name',text:q.user_name,quote:turn!.text},consumer);
-                try{return await memory.writeExplicit!(turn!,requestId,{action:'forget',slot:'preferred_name',quote:turn!.text},consumer)}
+                const receipt=this.#state.receipts[requestId],prior=receipt?.result as {identity_pending?:boolean;turn?:unknown}|undefined;
+                // The same request may have been admitted or finished while this one waited.
+                if(receipt&&receipt.payload!==payload)throw Error('request_id_conflict');
+                if(prior&&!prior.identity_pending)return undefined;
+                let turn:ExplicitMemoryTurn;
+                if(prior?.identity_pending)turn=explicitMemoryTurn.parse(prior.turn);
+                else{
+                    // The id does not change between attempts, so one whose receipt is gone is refused rather than taken for a new request.
+                    turn={sourceId:'identity:'+hash({scope:this.options.userScope,requestId,payload}),text:q.user_name||'user_name: (empty)',occurredAt:this.#now().toISOString()};
+                    // The ledger snapshot comes first: a replay reuses it and is refused once a newer name exists, where a
+                    // snapshot taken at replay time would let this older request overwrite that name.
+                    await memory.beginExplicitTurn!(turn);
+                    await this.#serial(async()=>{
+                        // A command outside the command queue may have taken this id while the snapshot was saved.
+                        if(this.#state.receipts[requestId])throw Error('request_id_conflict');
+                        const next=structuredClone(this.#state);next.receipts[requestId]={payload,result:{identity_pending:true,turn}};
+                        for(const key of Object.keys(next.receipts).slice(0,-256))delete next.receipts[key];
+                        await this.#commit(next);
+                    });
+                }
+                if(q.user_name)return memory.writeExplicit!(turn,requestId,{action:'set',kind:'preference',scope:'user',slot:'preferred_name',text:q.user_name,quote:turn.text},consumer);
+                try{return await memory.writeExplicit!(turn,requestId,{action:'forget',slot:'preferred_name',quote:turn.text},consumer)}
                 catch(error){
                     const code=error instanceof Error&&'code' in error?String(error.code):error instanceof Error?error.message:'';
                     if(code!=='STORE_NOT_FOUND')throw error;

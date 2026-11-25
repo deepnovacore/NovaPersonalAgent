@@ -53,7 +53,7 @@ export class ScheduledToolRuntime{
     let result,refs:string[]
     if(call.name==='memory__recall'){
      if(!context.memory&&!context.knowledge)throw Error('context_not_authorized')
-     const args=recallSchema.parse(call.arguments),found=await retrieval.recall(args.query,{scope:args.scope,consumer:grant.consumer,limit:8,...(args.source_filter?{sourceFilter:args.source_filter}:{})})
+     const args=recallSchema.parse(call.arguments),found=await retrieval.recall(args.query,{scope:args.scope,consumer:grant.consumer,limit:8,excludePreferredName:true,...(args.source_filter?{sourceFilter:args.source_filter}:{})})
      result={...found,entries:context.memory?found.entries:[],snippets:context.knowledge?found.snippets:[]}
      refs=[...new Set([...result.entries.flatMap(entry=>entry.evidence_refs),...result.snippets.map(snippet=>snippet.evidence_id)])]
     }else{

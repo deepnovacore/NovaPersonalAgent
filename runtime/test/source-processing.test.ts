@@ -411,6 +411,20 @@ test('user correction atomically supersedes source-derived understanding and can
  }finally{db.close()}
 })
 
+test('a preferred name is not processed as a source, while other corrections are',()=>{
+ const {db,process}=setup()
+ try{
+  const now=new Date().toISOString()
+  for(const [key,text,slot] of [['name','老周','preferred_name'],['style','Short answers','reply_style'],['plain','Works in design',undefined]] as const){
+   const evidence=prefix+'e:'+key,source_id=prefix+'correction:'+key
+   memoryOperation(db,'append_evidence',{id:evidence,source_id,source_kind:'user_correction',locator:key,observed_at:now,recorded_at:now,raw_text:text,hash:'correction-'+key,trust:'trusted_user'})
+   memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null,conversation_providers:[]}})
+   memoryOperation(db,'merge',{entry_id:prefix+'explicit:'+key,expected_revision:0,kind:'preference',origin:'stated',written_by:'user_correction',evidence_refs:[evidence],content:{text,...(slot?{memory_slot:slot}:{})},recorded_at:now})
+  }
+  assert.deepEqual(process({action:'claim'})!.items.map(item=>item.evidence_id).sort(),[prefix+'e:plain',prefix+'e:style'])
+ }finally{db.close()}
+})
+
 test('dismissed identities survive rewritten evidence but never bypass current permission',()=>{
  const {db,process,add,bind,commit}=setup()
  try{const id=add('rewrite','Check the API'),batch=process({action:'claim'})!;bind(batch);process({action:'read',batch_id:batch.id});const refs=[{entry_id:id,version:'rewrite'}]

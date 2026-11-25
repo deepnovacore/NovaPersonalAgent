@@ -216,7 +216,8 @@ function joinAbout(parts:z.infer<typeof profileDraftSchema>['about'][]){
 function source(db:LedgerDatabase,prefix:string,provider:string,evidenceId:string,recipe:string,participants=false):{record:EvidenceRecord;stamp:string}|null{
  const record=effectiveEvidence(db,evidenceId,{purpose:'extraction',provider})
  if(!record?.raw_text||!record.id.startsWith(prefix)||!record.source_id.startsWith(prefix)||!['file','mail','im','conversation','user_correction'].includes(record.source_kind))return null
- if(record.source_kind==='user_correction'&&!db.prepare("SELECT 1 FROM memory_revisions r,json_each(r.payload_json,'$.evidence_refs') refs WHERE refs.value=? AND r.revision=(SELECT max(v.revision) FROM memory_revisions v WHERE v.entry_id=r.entry_id) AND json_extract(r.payload_json,'$.op')<>'tombstone' AND json_extract(r.payload_json,'$.kind') NOT IN ('todo','idea','goal','profile') LIMIT 1").get(record.id))return null
+ // A form of address is a display label, not a fact about the user to derive a profile from.
+ if(record.source_kind==='user_correction'&&!db.prepare("SELECT 1 FROM memory_revisions r,json_each(r.payload_json,'$.evidence_refs') refs WHERE refs.value=? AND r.revision=(SELECT max(v.revision) FROM memory_revisions v WHERE v.entry_id=r.entry_id) AND json_extract(r.payload_json,'$.op')<>'tombstone' AND json_extract(r.payload_json,'$.kind') NOT IN ('todo','idea','goal','profile') AND json_extract(r.payload_json,'$.content.memory_slot') IS NOT 'preferred_name' LIMIT 1").get(record.id))return null
  // Content-addressed message versions retain history; only their current head is eligible.
  if(['mail','im'].includes(record.source_kind)){
   const head=db.prepare('SELECT evidence_id FROM memory_message_heads WHERE key=?').get(sha256(canonicalJson([record.source_id,record.locator])))
