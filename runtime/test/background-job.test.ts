@@ -32,11 +32,11 @@ test('a job records its runs, holds one at a time, enforces the run budget and b
   now=new Date(now.getTime()+60000);const third=await again.start('batch-3','recipe');await again.reserve(third.run_id,4000)
   await assert.rejects(again.reserve(third.run_id,1001),/job_budget_exhausted/)
   await again.finish(third.run_id,'completed');assert.equal(again.failures,0);assert.equal(again.ready(),true)
-  // Finished runs are bounded; the newest stay.
+  // Finished runs are bounded per job; the newest stay, and a busy job never pushes out another job's history.
   for(let n=0;n<220;n++){const extra=await again.start('more-'+n,'recipe');await again.finish(extra.run_id,'completed')}
   // A run that started first and finished last is the newest.
   now=new Date(now.getTime()+1000);await reopened.job('other',policy).finish(long.run_id,'completed');assert.equal(reopened.job('other',policy).getRun(long.run_id).outcome,'completed')
-  assert.equal(again.runs().length,199);assert.equal(again.runs().at(-1)!.subject,'more-219')
+  assert.equal(again.runs().length,50);assert.equal(reopened.job('other',policy).runs().length,1);assert.equal(again.runs().at(-1)!.subject,'more-219')
   await reopened.close()
 
   // Derived state: a file that cannot be read starts empty instead of stopping the host.
@@ -56,4 +56,18 @@ test('one piece of work at a time; closing aborts it, waits for it and admits no
  job.open();assert.equal(job.signal.aborted,false);await job.launch(()=>Promise.resolve());await job.idle()
  // Work that throws frees the job and is not rethrown by close.
  await assert.rejects(job.launch(()=>Promise.reject(Error('boom'))),/boom/);assert.equal(job.busy,false)
+})
+
+test('every recorded run of a self-scheduling producer is its own run, and a ledger that cannot write never stops the work',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'job-begin-')),fixed=new Date('2026-10-12T01:00:00Z')
+ try{
+  const ledger=new BackgroundJobLedger(join(dir,'jobs.json'),undefined,()=>fixed);await ledger.open();const job=ledger.job('sample',policy)
+  await (await job.begin('same inputs'))('completed');await (await job.begin('same inputs'))('failed')
+  assert.deepEqual(job.runs().map(run=>run.outcome),['completed','failed'])
+  // A run left open (its ending was never written) is closed by the next one.
+  await job.begin('left open');await (await job.begin('next'))('completed')
+  assert.deepEqual(job.runs().map(run=>run.outcome),['completed','failed','cancelled','completed']);await ledger.close()
+  const broken=new BackgroundJobLedger(join(dir,'missing-directory','jobs.json'));await broken.open()
+  const end=await broken.job('sample',policy).begin('unwritable');await end('completed');await broken.close()
+ }finally{await rm(dir,{recursive:true,force:true})}
 })

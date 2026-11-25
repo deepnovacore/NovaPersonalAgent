@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {z} from 'zod'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
@@ -10,9 +10,17 @@ export type JobRun=z.infer<typeof runSchema>
 const stateSchema=z.object({jobs:z.record(z.string(),z.object({failures:count,next_attempt:instant})),runs:z.array(runSchema).max(1024)})
 type State=z.infer<typeof stateSchema>
 const empty=():State=>({jobs:{},runs:[]})
-/** Finished runs kept per ledger, for status and diagnostics. */
-const RETAINED=200
+/** For a producer that only records its runs: it keeps its own budget and its own wait after failures. */
+export const RECORD_ONLY:JobPolicy={maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:()=>0}
+/** A scheduled run held back by foreground work looks again this often. */
+export const FOREGROUND_RETRY_MS=30_000
+/** What the host gives a producer that runs as a job. */
+export interface JobPort{readonly job?:()=>BackgroundJob;readonly foregroundBusy?:()=>boolean;/** How often a held run looks again; FOREGROUND_RETRY_MS unless given. */readonly foregroundRetryMs?:number}
+/** Finished runs kept per job, for status and diagnostics: a busy job never pushes out another job's history. */
+const RETAINED=50
 
+/** How a run ended: `cancelled` is a run stopped for a reason that says nothing about the work. */
+export type JobOutcome='completed'|'failed'|'cancelled'
 export interface JobPolicy{
  /** Model calls and reserved output tokens one run may spend. */
  readonly maxCalls:number
@@ -38,7 +46,8 @@ export class BackgroundJobLedger{
   const pending=this.#tail.then(async()=>{
    const next=structuredClone(this.#state),result=change(next)
    // Oldest finish first: a long run that ends after many short ones is the newest, not the first to go.
-   const ended=next.runs.filter(run=>run.ended_at).sort((a,b)=>a.ended_at!.localeCompare(b.ended_at!)),retire=new Set(ended.slice(0,Math.max(0,ended.length-RETAINED)).map(run=>run.run_id))
+   const ended=next.runs.filter(run=>run.ended_at).sort((a,b)=>a.ended_at!.localeCompare(b.ended_at!)),retire=new Set<string>()
+   for(const job of new Set(ended.map(run=>run.job))){const own=ended.filter(run=>run.job===job);for(const run of own.slice(0,Math.max(0,own.length-RETAINED)))retire.add(run.run_id)}
    next.runs=next.runs.filter(run=>!retire.has(run.run_id))
    if(isDeepStrictEqual(next,this.#state))return result
    await this.#store.write(next);this.#state=next
@@ -87,7 +96,7 @@ export class BackgroundJob{
   * Ends a run once; a success clears the backoff, a failure lengthens it, and a cancelled run (stopped for a reason that
   * says nothing about the work) leaves it alone. `modelCalls` records calls the run counted itself instead of reserving.
   */
- finish(runId:string,outcome:'completed'|'failed'|'cancelled',modelCalls?:number):Promise<JobRun>{
+ finish(runId:string,outcome:JobOutcome,modelCalls?:number):Promise<JobRun>{
   return this.ledger.mutate(next=>{
    const run=next.runs.find(run=>run.job===this.name&&run.run_id===runId);if(!run)throw Error('job_run_not_found')
    if(run.ended_at)return structuredClone(run)
@@ -97,6 +106,17 @@ export class BackgroundJob{
    next.jobs[this.name]={failures,next_attempt:new Date(now.getTime()+(failures?this.policy.backoff(failures):0)).toISOString()}
    return structuredClone(run)
   })
+ }
+ /**
+  * Opens the record of one run for a producer that schedules itself, and returns how to close it. The record is
+  * bookkeeping: a ledger that cannot take it never stops the work, so neither step throws. The producer runs one piece
+  * of work at a time, so a run still open here lost its ending to a failed write and is closed first. Every call is a
+ * run of its own, whatever the label.
+  */
+ async begin(label:string):Promise<(outcome:JobOutcome,modelCalls?:number)=>Promise<void>>{
+  let run:JobRun|undefined
+  try{for(const stale of this.activeRuns())await this.finish(stale.run_id,'cancelled');run=await this.start((label+':'+this.ledger.now().toISOString()).slice(0,400)+':'+randomUUID(),this.name,true)}catch{/* unrecorded */}
+  return async(outcome,modelCalls)=>{if(run)await this.finish(run.run_id,outcome,modelCalls).catch(()=>undefined)}
  }
 
  #running:Promise<void>|undefined;#abort=new AbortController();#stopped=false

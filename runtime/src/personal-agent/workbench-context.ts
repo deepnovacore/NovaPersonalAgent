@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {FOREGROUND_RETRY_MS,type JobOutcome,type JobPort} from './background-job.js'
 import {z} from 'zod'
 import type {MemoryEntry} from '../memory/entry.js'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
@@ -36,7 +37,7 @@ const leaksRawField=(card:ContextCards['cards'][number])=>leaksRawText([card.tit
 export class WorkbenchContext{
  #deferGeneration=false
  #store:BoundedJsonStore<State>;#state:State=emptyState();#inputs:ContextInput[]=[];#candidates:ContextCandidate[]=[];#abort=new AbortController();#run:Promise<void>|undefined;#timer:ReturnType<typeof setTimeout>|undefined;#status='idle';#opened=false;#tail:Promise<unknown>=Promise.resolve();#firstChangeAt:number|null=null;#lastChangeAt=0;#pendingKey='';#manualPending=false;#digests:readonly ProjectDigest[]|undefined;#digestsPending=0
- constructor(path:string,readonly generate:ContextGenerator|undefined,readonly changed:()=>void){this.#store=new BoundedJsonStore(path,diskSchema)}
+ constructor(path:string,readonly generate:ContextGenerator|undefined,readonly changed:()=>void,readonly port:JobPort={}){this.#store=new BoundedJsonStore(path,diskSchema)}
  async open({deferGeneration=false}:{deferGeneration?:boolean}={}){this.#deferGeneration=deferGeneration;try{this.#state=await this.#store.read(emptyState())}catch(error){if(!(error instanceof z.ZodError))throw error;this.#state=emptyState()}this.#opened=true;this.#abort=new AbortController();this.#firstChangeAt=null;this.#pendingKey='';this.#manualPending=false}
  startGeneration(){if(!this.#opened)return;this.#deferGeneration=false;this.#schedule()}
  async close(){this.#opened=false;clearTimeout(this.#timer);this.#timer=undefined;this.#manualPending=false;this.#abort.abort();await this.#run;await this.#tail}
@@ -97,7 +98,9 @@ export class WorkbenchContext{
   const now=Date.now(),recent=this.#state.automatic_call_times.filter(at=>at>now-3_600_000),first=this.#state.automatic_call_times.length===0&&this.#state.key===''
   const due=Math.min(this.#firstChangeAt+(first?10_000:120_000),this.#lastChangeAt+(first?3_000:30_000))
   const eligible=Math.max(due,(recent.at(-1)??-Infinity)+120_000,recent.length>=6?recent[0]!+3_600_000:-Infinity,this.#state.retry_key===this.#key()?this.#state.retry_not_before:0)
-  this.#timer=setTimeout(()=>{this.#timer=undefined;if(this.#key()!==this.#state.key)void this.#generate(true)},Math.max(0,eligible-now));this.#timer.unref()
+  // An automatic run never starts while the user is in a conversation.
+  const fire=()=>{this.#timer=undefined;if(this.#key()===this.#state.key)return;if(this.port.foregroundBusy?.()){this.#timer=setTimeout(fire,this.port.foregroundRetryMs??FOREGROUND_RETRY_MS);this.#timer.unref();return}void this.#generate(true)}
+  this.#timer=setTimeout(fire,Math.max(0,eligible-now));this.#timer.unref()
  }
  async refresh():Promise<void>{if(this.#run){this.#manualPending=true;return this.#run}await this.#generate(false)}
  async #generate(automatic:boolean):Promise<void>{
@@ -106,14 +109,15 @@ export class WorkbenchContext{
   const candidates=structuredClone(this.#candidates),key=this.#key();if(key===this.#state.key){this.#status='ready';this.changed();return}
   this.#firstChangeAt=null;this.#pendingKey='';this.#status='working';this.changed()
   const signal=AbortSignal.any([this.#abort.signal,AbortSignal.timeout(120000)])
-  let failedAt=0
-  const run=(async()=>{try{
+  let failedAt=0,outcome:JobOutcome='completed'
+  // The record opens beside the work, not before it: the generator is called in the same step as without a job.
+  const run=(async()=>{const record=this.port.job?.().begin(key);try{
    if(automatic)await this.#write(next=>{next.automatic_call_times=[...next.automatic_call_times.filter(at=>at>Date.now()-3_600_000),Date.now()].slice(-6)})
    const result=contextCardsSchema.parse(await this.generate!(candidates,signal));signal.throwIfAborted()
    const seen=new Set<string>()
    const cards=result.cards.filter(card=>{if(seen.has(card.candidate_id)||leaksRawField(card)||!this.#candidate(card)||!card.refs.every(ref=>candidates.some(candidate=>candidate.candidate_id===card.candidate_id&&candidate.refs.some(allowed=>sameRef(ref,allowed)))))return false;seen.add(card.candidate_id);return true})
    const cardBasis=Object.fromEntries(cards.map(card=>{const candidate=candidates.find(c=>c.candidate_id===card.candidate_id)!;return [card.candidate_id,{root:candidate.root,entries:[...(candidate.sources??new Set(candidate.refs.map(ref=>ref.entry_id)))]}]}))
    await this.#write(next=>{next.card_sources=cardBasis;next.cards=cards;next.key=key;next.retry_key='';next.retry_not_before=0});this.#status='ready'
-  }catch(error){failedAt=Date.now();if(this.#opened&&!signal.aborted)await this.#write(next=>{next.retry_key=key;next.retry_not_before=failedAt+300000}).catch(()=>undefined);this.#status='failed';console.error('[workbench-context] generation_failed',error instanceof z.ZodError?JSON.stringify(error.issues.map(i=>({code:i.code,path:i.path}))):error instanceof Error?error.name:'unknown')}finally{this.#run=undefined;this.changed();if(this.#opened){if(this.#manualPending){this.#manualPending=false;void this.refresh()}else if(key!==this.#key())this.update(this.#inputs,this.#digests&&{items:this.#digests,pending:this.#digestsPending});else if(this.#status==='failed'){this.#firstChangeAt=failedAt;this.#lastChangeAt=failedAt;this.#pendingKey=key;this.#schedule()}}}})();this.#run=run;await run
+  }catch(error){failedAt=Date.now();outcome=this.#abort.signal.aborted?'cancelled':'failed';if(this.#opened&&!signal.aborted)await this.#write(next=>{next.retry_key=key;next.retry_not_before=failedAt+300000}).catch(()=>undefined);this.#status='failed';console.error('[workbench-context] generation_failed',error instanceof z.ZodError?JSON.stringify(error.issues.map(i=>({code:i.code,path:i.path}))):error instanceof Error?error.name:'unknown')}finally{if(record)await (await record)(outcome);this.#run=undefined;this.changed();if(this.#opened){if(this.#manualPending){this.#manualPending=false;void this.refresh()}else if(key!==this.#key())this.update(this.#inputs,this.#digests&&{items:this.#digests,pending:this.#digestsPending});else if(this.#status==='failed'){this.#firstChangeAt=failedAt;this.#lastChangeAt=failedAt;this.#pendingKey=key;this.#schedule()}}}})();this.#run=run;await run
  }
 }

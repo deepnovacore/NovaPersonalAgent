@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {FOREGROUND_RETRY_MS,type JobOutcome,type JobPort} from './background-job.js'
 import {z} from 'zod'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
 import {versionSchema} from './contracts.js'
@@ -45,7 +46,7 @@ export interface ProfileCompactionStats {entries_before:number;entries_after:num
  */
 export type ProfileGenerator=(entries:readonly ProfileInput[],signal:AbortSignal,observations?:readonly ProfileObservation[],previous?:ProfileDraft|null)=>Promise<z.input<typeof profileDraftSchema>>
 export interface ProfileOutcome {outcome:'ok'|'timeout'|'aborted'|'schema'|'evidence'|'consent'|'provider'|'persist';latency_ms:number;items:number}
-export interface ProfileWarmupOptions {participants?:boolean;report?:(outcome:ProfileOutcome)=>void;timeoutMs?:number;backoffMs?:readonly number[];minIntervalMs?:number}
+export interface ProfileWarmupOptions extends JobPort {participants?:boolean;report?:(outcome:ProfileOutcome)=>void;timeoutMs?:number;backoffMs?:readonly number[];minIntervalMs?:number}
 /** Raise this whenever the way a profile is generated changes: drafts written by an older pipeline are then replaced whole instead of being mixed into the new one. */
 export const PROFILE_GENERATION_VERSION='understanding-v11'
 const diskSchema=z.object({key:z.string(),generation_version:z.string().default(''),participants:z.boolean().default(false),news_cleanup_pending:z.boolean().default(false),draft:profileDraftSchema.nullable(),started_at:z.number().nonnegative().default(0),generated_at:z.number().nonnegative().default(0),last_attempt_at:z.string().nullable().default(null),stage:z.number().int().min(0).max(3).default(0),automatic_day:z.string().regex(/^$|^legacy$|^\d{4}-\d{2}-\d{2}$/).default('legacy')})
@@ -70,8 +71,9 @@ export class ProfileWarmup{
  #abort=new AbortController();#run:Promise<void>|undefined;#runEntries:ProfileInput[]=[];#writes:Promise<void>=Promise.resolve()
  #stale=false;#timer:ReturnType<typeof setTimeout>|undefined;#firstChangeAt=0;#lastRunAt=0;#failures=0;#failedKey='';#withdrawals=0;#withdrawnDuringRun=new Set<string>()
  readonly #participants:boolean;readonly #timeoutMs:number;readonly #minIntervalMs:number;readonly #report:((outcome:ProfileOutcome)=>void)|undefined
+ #port:JobPort
  constructor(path:string,readonly generate:ProfileGenerator|undefined,readonly changed:()=>void,options:ProfileWarmupOptions={}){
-  this.#store=new BoundedJsonStore(path,diskSchema);this.#report=options.report;this.#participants=options.participants===true
+  this.#store=new BoundedJsonStore(path,diskSchema);this.#report=options.report;this.#participants=options.participants===true;this.#port=options
   this.#timeoutMs=options.timeoutMs??180_000;this.#minIntervalMs=options.minIntervalMs??300_000
  }
  async open({deferGeneration=false}:{deferGeneration?:boolean}={}){this.#deferGeneration=deferGeneration;
@@ -160,8 +162,10 @@ export class ProfileWarmup{
   if(this.#stale)due=now
   // Count attempts, including failures; clock rollback and restart cannot grant another turn.
   if(this.#cache.automatic_day>=localDay(now))due=Math.max(due,nextDay(now))
+  // An automatic run never starts while the user is in a conversation.
+  if(this.#port.foregroundBusy?.())due=Math.max(due,now+(this.#port.foregroundRetryMs??FOREGROUND_RETRY_MS))
   if(due<=now){void this.refresh(false,true);return}
-  this.#timer=setTimeout(()=>{this.#timer=undefined;void this.refresh(false,true)},due-now)
+  this.#timer=setTimeout(()=>{this.#timer=undefined;if(this.#port.foregroundBusy?.())this.#schedule();else void this.refresh(false,true)},due-now)
   this.#timer.unref()
  }
  refresh(retry=false,automatic=false):Promise<void>{
@@ -181,9 +185,11 @@ export class ProfileWarmup{
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(this.#timeoutMs)])
   let outcome:ProfileOutcome={outcome:'ok',latency_ms:0,items:0}
   const run=(async()=>{
-   let cancel:()=>void=()=>{/* Assigned when the abort listener is installed. */}
+   let cancel:()=>void=()=>{/* Assigned when the abort listener is installed. */},record:Promise<(outcome:JobOutcome)=>Promise<void>>|undefined
    try{
     if(automatic&&!await this.claimAutomaticUpdate())return
+    // The record opens beside the work, not before it: the generator is called in the same step as without a job.
+    record=this.#port.job?.().begin(key)
     signal.throwIfAborted()
     // One compaction call: the stored draft is what it rewrites, never a source of new facts.
     const previousDraft=this.#cache.draft&&this.#cache.generation_version===PROFILE_GENERATION_VERSION?this.#cache.draft:null
@@ -213,7 +219,7 @@ export class ProfileWarmup{
     outcome={...outcome,outcome:classify(error,signal,controller)}
     if(this.#opened&&outcome.outcome!=='aborted'){this.#failures++;this.#failedKey=key}
    }
-   finally{signal.removeEventListener('abort',cancel);outcome.latency_ms=Date.now()-started}
+   finally{signal.removeEventListener('abort',cancel);outcome.latency_ms=Date.now()-started;if(record)await (await record)(outcome.outcome==='ok'?'completed':outcome.outcome==='aborted'||outcome.outcome==='consent'?'cancelled':'failed')}
   })()
   this.#run=run;this.changed()
   void run.finally(()=>{

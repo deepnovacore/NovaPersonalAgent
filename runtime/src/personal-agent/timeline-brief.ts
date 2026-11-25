@@ -9,7 +9,7 @@ import {abortable} from '../core/camera-session.js'
 import {sourceTagSchema,type SourceTag} from '../memory/provenance.js'
 import type {TimelineCachePort,TimelineRunOptions} from './timeline-cache.js'
 import {clusterCards} from './timeline-cluster.js'
-import type {BackgroundJob} from './background-job.js'
+import {FOREGROUND_RETRY_MS,type BackgroundJob,type JobOutcome} from './background-job.js'
 import {profileAddedAt,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema} from './display-contract.js'
 
 export interface TimelineAccess {scope:string;allowed:boolean;legacy_refs:readonly string[]}
@@ -30,8 +30,6 @@ const TIMELINE_BATCH_INPUTS=20
 const TIMELINE_BATCH_SPACING_MS=10*60_000
 const TIMELINE_DAY_SPACING_MS=30*60_000
 const TIMELINE_IDLE_SPACING_MS=4*3600_000
-/** A scheduled synthesis held back by foreground work looks again this often. */
-const TIMELINE_FOREGROUND_RETRY_MS=30_000
 const MESSAGE_KINDS=new Set(['im','mail','calendar'])
 export const TIMELINE_MAX_REFS=16
 const ref=z.string().min(1).max(600)
@@ -355,7 +353,7 @@ export class TimelineBrief {
   // A scheduled synthesis waits out the backoff after failed runs and never starts while the user is in a conversation;
   // one the user asked for does neither.
   if(!force&&this.#job&&!this.#job.ready()){this.#schedule();return}
-  if(!force&&this.#foregroundBusy?.()){this.#arm(TIMELINE_FOREGROUND_RETRY_MS);return}
+  if(!force&&this.#foregroundBusy?.()){this.#arm(FOREGROUND_RETRY_MS);return}
   const checkpointVersions=new Map(this.#state.checkpoint.input_versions.map(({id,version})=>[id,version]))
   const inputs=structuredClone(selectTimelineInputs(this.#inputs.filter(input=>!input.history_only)).map(source=>{const input={...source};delete input.account_scope;return input}))
   const newInputIds=inputs.filter(input=>checkpointVersions.get(input.id)!==input.version).map(input=>input.id)
@@ -419,18 +417,16 @@ export class TimelineBrief {
    this.#state={...rest,...(opening?{opening}:{}),perspective_revision:1,diagnostics,failure:null,key,local_date:context.local_date,timezone:context.timezone,basis,cards:retainedCards,updated_at:changed?now:this.#state.updated_at,checkpoint:{last_success_at:complete?now:this.#state.checkpoint.last_success_at,input_versions:covered,generation:complete?key:this.#state.checkpoint.generation}};this.#pruneDismissed();this.#dropDuplicates();await this.#save();this.#loadFailed=false;if(done)this.#status='ready';this.changed()
    return true
   }
-  const job=this.#job;let record:{run_id:string}|undefined,modelCalls=0,outcome:'completed'|'failed'|'cancelled'='cancelled'
+  let end:Awaited<ReturnType<BackgroundJob['begin']>>|undefined,modelCalls=0,outcome:JobOutcome='cancelled'
   const work=(async()=>{try{
    this.#state.last_attempt=Date.now();this.#state.failure=null;await this.#save();signal.throwIfAborted()
-   // The record is bookkeeping: a ledger that cannot take it never stops the synthesis.
-   // Only one synthesis runs at a time, so a run still open here lost its ending to a failed write; it is closed first.
-   try{for(const stale of job?.activeRuns()??[])await job!.finish(stale.run_id,'cancelled');record=await job?.start(key+':'+this.#state.last_attempt,'timeline',true)}catch{/* unrecorded */}
+   end=await this.#job?.begin(key)
    // Every refresh is cache-first, manual ones included; the generator re-authorizes through the host wrapper and only pays for changed input.
    const generated=await abortable(this.generate!(inputs,context,signal,async result=>{await publish(result,false)},{...(this.#cache?{cache:this.#cache}:{}),scope:this.#access?.scope??'local',force,onModelCall:()=>{modelCalls++}}),signal)
    signal.throwIfAborted()
    // Batches that failed leave their inputs uncovered: the run counts as failed, so the retry backs off instead of repeating at once.
    if(await publish(generated,true))outcome=this.#state.diagnostics?.failed_batches.length?'failed':'completed'
-  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{if(record)await job!.finish(record.run_id,outcome,modelCalls).catch(()=>undefined);this.#run=undefined;this.changed();this.#schedule()}})()
+  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#run=undefined;this.changed();this.#schedule()}})()
   this.#run=work;await work
  }
  async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])];await this.#save();this.#loadFailed=false;this.changed()}
