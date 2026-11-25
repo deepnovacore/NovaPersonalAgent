@@ -29,20 +29,22 @@ const searchSchema=z.object({total_count:z.number().int().nonnegative(),incomple
 export type GitHubSearch=z.infer<typeof searchSchema>
 export interface GitHubUser {id:string;login:string}
 export const SEARCH_PAGE=30
-/** Fixed-origin, GET-only client. The token never leaves this class, and no path is built from remote URLs. */
+/** Fixed-origin, GET-only client that never follows a redirect. The token never leaves this class, and no path is built from remote URLs. */
 export class GitHubClient {
  readonly #token:string
  constructor(token:string,readonly fetcher:typeof fetch=fetch){if(!token||token.length>4096)throw failure('key_required');this.#token=token}
- async #get(path:string,budget:GitHubBudget):Promise<unknown>{
+ async #get(path:string,budget:GitHubBudget):Promise<unknown>{return (await this.#read(path,budget)).value}
+ /** `last` is the last page GitHub announces, or 1 when everything fitted on this one. */
+ async #read(path:string,budget:GitHubBudget):Promise<{value:unknown;last:number}>{
   budget.signal.throwIfAborted()
   if(budget.requests>=REQUESTS||budget.bytes>=BYTES||Date.now()>=budget.deadline)throw failure('budget_exhausted')
   budget.requests++
   const signal=AbortSignal.any([budget.signal,AbortSignal.timeout(15000)])
   try{
-   const response=await abortable(this.fetcher('https://api.github.com'+path,{method:'GET',redirect:'error',signal,headers:{authorization:'Bearer '+this.#token,accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','user-agent':'nova-personal-agent'}}),signal)
+   const response=await abortable(this.fetcher('https://api.github.com'+path,{method:'GET',redirect:'manual',signal,headers:{authorization:'Bearer '+this.#token,accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','user-agent':'nova-personal-agent'}}),signal)
    if(!response.ok)throw await this.#statusFailure(response,signal)
    const bytes=await readBoundedResponse(response,{limit:RESPONSE,signal,failure,consume:n=>{budget.bytes+=n;if(budget.bytes>BYTES||Date.now()>=budget.deadline)throw failure('budget_exhausted')}})
-   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+   return {value:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)) as unknown,last:Number(/[?&]page=(\d{1,6})[^>]*>;\s*rel="last"/u.exec(response.headers.get('link')??'')?.[1]??1)}
   }catch(error){if(error instanceof ComposioFailure)throw error;throw failure(signal.aborted?'cancelled':'transport_failed')}
  }
  async #statusFailure(response:Response,signal:AbortSignal):Promise<ComposioFailure>{
@@ -72,14 +74,12 @@ export class GitHubClient {
   if(query.length>5000||!Number.isInteger(page)||page<1||page>33)throw failure('scope_denied')
   return parse(searchSchema,await this.#get(`/search/issues?q=${encodeURIComponent(query)}&sort=created&order=desc&per_page=${SEARCH_PAGE}&page=${page}`,budget))
  }
- /** Who assigned or asked whom. Two pages cover far more than an open item normally collects. */
+ /** Who assigned or asked whom. Listed oldest first, so a long history is read at its start and at its end. */
  async events(repo:string,number:number,budget:GitHubBudget):Promise<GitHubEvent[]>{
-  const rows:GitHubEvent[]=[]
-  for(let page=1;page<=2;page++){
-   const part=parse(z.array(eventSchema).max(100),await this.#get(`/repos/${parse(repoSchema,repo)}/issues/${parse(z.number().int().positive(),number)}/events?per_page=100&page=${page}`,budget))
-   rows.push(...part);if(part.length<100)break
-  }
-  return rows
+  const path=`/repos/${parse(repoSchema,repo)}/issues/${parse(z.number().int().positive(),number)}/events?per_page=100&page=`,rows=(value:unknown)=>parse(z.array(eventSchema).max(100),value)
+  const first=await this.#read(path+1,budget),events=rows(first.value)
+  for(let page=Math.max(2,first.last-1);page<=first.last;page++)events.push(...rows(await this.#get(path+page,budget)))
+  return events
  }
  /** Comments are listed oldest first, so the latest ones sit on the last page, topped up from the one before it. */
  async comments(repo:string,number:number,total:number,budget:GitHubBudget):Promise<GitHubComment[]>{

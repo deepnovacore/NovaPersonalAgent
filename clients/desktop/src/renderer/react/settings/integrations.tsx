@@ -30,7 +30,7 @@ const MAIL_TOOLKITS = ['gmail', 'macos_mail'];
 const CALENDAR_TOOLKITS = ['googlecalendar', 'macos_calendar'];
 export const GITHUB_TOOLKITS = ['github'];
 /** What each toolkit lets the user choose; `field` is the scope list the choices are saved under. */
-interface ScopeForm { kind: string; field: string; pastDays: number; maxPastDays: number; future?: boolean; legend: string; consent: string }
+interface ScopeForm { kind: string; field: string; pastDays: number; maxPastDays: number; future?: boolean; legend: string; consent: string; max?: number }
 const RANGE_LEGEND = '允许读取的标签、邮箱文件夹或日历';
 const MODEL_CONSENT = '允许将所选原文发送给已配置的模型服务，抽取记忆和生成向量';
 const CALENDAR_SCOPE: ScopeForm = { kind: 'calendar', field: 'calendars', pastDays: 30, maxPastDays: 365, future: true, legend: RANGE_LEGEND, consent: MODEL_CONSENT };
@@ -39,7 +39,7 @@ const SCOPE_FORMS: Record<string, ScopeForm> = {
     macos_mail: { kind: 'macos_mail', field: 'mailboxes', pastDays: 180, maxPastDays: 180, legend: RANGE_LEGEND, consent: MODEL_CONSENT },
     googlecalendar: CALENDAR_SCOPE,
     macos_calendar: CALENDAR_SCOPE,
-    github: { kind: 'github', field: 'repos', pastDays: 30, maxPastDays: 30, legend: '只同步这些仓库，最多 20 个（不选表示所有与我相关的仓库）', consent: '允许将同步的 issue 和 PR 发送给已配置的模型服务，用于对话检索、时间线、每日简报和画像' },
+    github: { kind: 'github', field: 'repos', pastDays: 30, maxPastDays: 30, max: 20, legend: '只同步这些仓库，最多 20 个（不选表示所有与我相关的仓库）', consent: '允许将同步的 issue 和 PR 发送给已配置的模型服务，用于对话检索、时间线、每日简报和画像' },
 };
 const CONNECTOR_ERRORS: Record<string, string> = {
     rate_limited: '请求过于频繁，稍后自动重试',
@@ -292,7 +292,7 @@ function Connector({ connection: c, call, busy, url, api }: any) {
             {edit && <>
                 <fieldset className="selection-list">
                     <legend>{t(form.legend)}</legend>
-                    {edit.choices.items.map((item: any) => <Field key={item.id} label={item.name} type="checkbox" value={edit.selected.includes(item.id)} onChange={(checked: boolean) => patch({ selected: checked ? [...edit.selected, item.id] : edit.selected.filter((selectedId: string) => selectedId !== item.id) })}/>)}
+                    {edit.choices.items.map((item: any) => <Field key={item.id} label={item.name} type="checkbox" value={edit.selected.includes(item.id)} disabled={!!form.max && edit.selected.length >= form.max && !edit.selected.includes(item.id)} onChange={(checked: boolean) => patch({ selected: checked ? [...edit.selected, item.id] : edit.selected.filter((selectedId: string) => selectedId !== item.id) })}/>)}
                 </fieldset>
                 {edit.choices.next && <Action disabled={busy} action={loadMore}>{t('加载更多')}</Action>}
                 <Field label="回溯天数" type="number" min={1} max={form.maxPastDays} value={past} onChange={(pastDays: number) => patch({ pastDays })}/>

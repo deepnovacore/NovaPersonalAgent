@@ -17,6 +17,7 @@ void main() {
         'https://user:synthetic-value@example.test/',
         '-----BEGIN PRIVATE KEY-----\nsynthetic-value\n-----END PRIVATE KEY-----',
         'sk-syntheticsecret12345',
+        'gho_syntheticsecret12345',
       ]) {
         final text = profileSafeText('推进项目\n$secret\n与同事核对设计');
         expect(text, contains('推进项目'));

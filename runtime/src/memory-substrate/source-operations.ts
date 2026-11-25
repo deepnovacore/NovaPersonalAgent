@@ -135,8 +135,15 @@ export function sourceOperation(db:LedgerDatabase,operation:string,input:unknown
    c.scope=q.scope;c.fence.epoch++;save(db,c);return c
   }
   if(v.action==='delete_begin'){
-   const q=z.object({action:z.literal('delete_begin'),id:sourceIdSchema,expected_epoch:revisionSchema}).strict().parse(v)
+   const q=z.object({action:z.literal('delete_begin'),id:sourceIdSchema,expected_epoch:revisionSchema,scope:z.json().optional()}).strict().parse(v)
    if(q.expected_epoch!==c.fence.epoch)throw Error('STORE_STALE_REVISION')
+   // A caller that reuses the row for a later connection resets the scope and its consent here, in the same transaction:
+   // recovery only resumes the deletion, so anything left for a second step would outlive a crash.
+   if(q.scope!==undefined){
+    c.scope=q.scope;c.fence.scope_revision++
+    const grant=readProcessingGrant(db,q.id)
+    if(grant)db.prepare('UPDATE source_grants SET payload_json=? WHERE source_id=?').run(canonicalJson({revision:grant.revision+1,scope_revision:c.fence.scope_revision,extraction_provider:null,embedding_provider:null,conversation_providers:[]}),q.id)
+   }
    c.deleting.push(c.fence.generation);c.fence.generation++;c.fence.epoch++;c.state='paused';c.pending_ids=[];c.continuation=null;c.checkpoint=null;c.completed_batch=c.batch
    save(db,c);withdrawObjects(db,c,run,c.fence.generation-1);advanceSourceRevision(db);return c
   }

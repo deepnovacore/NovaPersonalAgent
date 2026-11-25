@@ -174,7 +174,9 @@ export class SourceProcessingAgent{
    original.items.forEach((item,index)=>{entries[index]!.identity_key=item.source_key})
    const identities=(await this.operation({action:'identities',...owner,refs:processingRefs}) as {items:ProductGenerationContext['identities']}).items
    const previousProducts=await this.operation({action:'products',include_dismissed:true}) as UnderstandingSnapshot
-   const products=!batch?.profile_only&&memory?.sourceProcessingProducts?await memory.sourceProcessingProducts(entries,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:this.host.snapshot().settings.timezone??'UTC',todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall):undefined
+   // Anyone can write an issue that mentions the user, so GitHub informs Profile but never proposes Workbench items.
+   const offered=entries.filter((_,index)=>original.items[index]!.source_metadata?.provider!=='github')
+   const products=batch?.profile_only||!memory?.sourceProcessingProducts?undefined:entries.length&&!offered.length?{projects:[],suggestions:[]}:await memory.sourceProcessingProducts(offered,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:this.host.snapshot().settings.timezone??'UTC',todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall)
    let profileEntries=entries,observations:ProfileObservation[]|undefined,profileContextKey:string|undefined,profileRefs=processingRefs,deferProfile=false,unchangedProfile=false
    // Append between compactions: the observe call proposes new entries and the host appends them. A compaction runs on the
    // first generation, a rebuild, a manual refresh, an oversized kind, or once per new local day after appends.

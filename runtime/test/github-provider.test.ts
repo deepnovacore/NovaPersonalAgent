@@ -68,10 +68,17 @@ test('capped, incomplete or shifting results never count as a full snapshot',asy
  const partial=await scan(reader({},{search:()=>Promise.resolve({total_count:0,incomplete_results:true,items:[]})}));assert.equal(partial.snapshot,false)
  let call=0;const shifting=await scan(reader({},{search:(_,page)=>{call++;return Promise.resolve(call===1?{total_count:31,incomplete_results:false,items:many.slice(0,30)}:page===2?{total_count:30,incomplete_results:false,items:[]}:{total_count:0,incomplete_results:false,items:[]})}}));assert.equal(shifting.snapshot,false)
 })
+test('a short body leaves its room to the comments',()=>{
+ const comments=Array.from({length:6},(_,i)=>comment(other,`c${i} `+'x'.repeat(3000)))
+ const text=normalizeGitHubIssue(issue(1,{body:'short',comments:6}),'o/r','review',comments,[],me,scope.captureAfter).text
+ assert(text.length<=20000);assert.equal((text.match(/c\d x/gu)??[]).length,6)
+ assert(normalizeGitHubIssue(issue(1,{body:'y'.repeat(9000),comments:6}),'o/r','review',comments,[],me,scope.captureAfter).text.length<=20000)
+})
 test('another account stops the scan; one unreadable conversation does not',async()=>{
  await assert.rejects(scan(reader({},{user:()=>Promise.resolve({id:'8',login:'me'})})),/identity_mismatch/)
  const rows={4:[issue(1,{comments:1}),issue(2,{comments:1})]}
  const soft=await scan(reader(rows,{comments:(_,n)=>n===1?Promise.reject(new ComposioFailure('not_found')):Promise.resolve([comment(other,'ok')])}));assert.equal(soft.objects.length,2)
+ const moved=await scan(reader(rows,{events:(_,n)=>n===1?Promise.reject(new ComposioFailure('redirect_denied')):Promise.resolve([])}));assert.equal(moved.objects.length,2,'a renamed repository or a transferred issue')
  await assert.rejects(scan(reader(rows,{comments:()=>Promise.reject(new ComposioFailure('rate_limited',30))})),/rate_limited/)
  await assert.rejects(scan(reader({0:[issue(1,{repository_url:'https://elsewhere.example/repos/o/r'})]})),/invalid_contract/)
 })

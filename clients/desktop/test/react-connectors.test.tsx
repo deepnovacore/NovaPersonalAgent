@@ -426,6 +426,26 @@ test('retrying a pairing-code failure actually retries its request; unknown back
  try{await waitFor(()=>assert.ok(bad.getByText(/操作未完成/u)));assert.equal(bad.container.textContent?.includes('无法连接中继'),false)}finally{bad.unmount()}
 })
 
+test('GitHub 仓库最多选 20 个，选满后其余不可选', async () => {
+  const name = (n: number) => 'o/r' + n, items = Array.from({ length: 21 }, (_, n) => ({ id: name(n), name: name(n) }))
+  const row = { id: 'github-fixture', toolkit: 'github', identity: 'octo-fixture', state: 'connected', scope: { kind: 'github', repos: items.slice(0, 19).map(item => item.id), pastDays: 14, captureAfter: null } }
+  const b = bridge({ personal: personalState({ connectors: { available: false, memory_available: true, github_available: true, connections: [row] } }) }), command = b.api.personalCommand
+  b.api.personalCommand = async (method: string, params: any) => method === 'connector.scopes' ? { items, next: null } : command(method, params)
+  const v = render(<ConnectorsPage api={b.api}/>)
+  await waitFor(() => assert.equal(statusOf(v.container, 'github'), '已连接'))
+  fireEvent.click(cardById(v.container, 'github'))
+  fireEvent.click(await v.findByText('调整同步范围'))
+  const box = (n: number) => v.getByLabelText(name(n)) as HTMLInputElement
+  await v.findByLabelText(name(20))
+  assert.equal(box(20).disabled, false)
+  fireEvent.click(box(19))
+  assert.equal(box(20).disabled, true)
+  assert.equal(box(0).disabled, false)
+  fireEvent.click(box(0))
+  assert.equal(box(20).disabled, false)
+  v.unmount()
+})
+
 test('GitHub 卡片区分缺少凭据、可连接与出错，并可配置仓库范围', async () => {
   const row = { id: 'github-fixture', toolkit: 'github', identity: 'octo-fixture', state: 'connected', scope: { kind: 'github', repos: ['o/r'], pastDays: 14, captureAfter: '2026-11-18T00:00:00Z' }, processing_allowed: true, scan_limited: true }
   const withGitHub = (extra: any, connections: any[] = []) => personalState({ connectors: { available: false, memory_available: true, connections, ...extra } })

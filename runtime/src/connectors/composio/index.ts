@@ -1,7 +1,7 @@
 import {type MacMailClient,macMailScopeSchema} from '../macos/mail.js'
 import {hostname,userInfo} from 'node:os'
 import type {MacCalendarClient} from '../macos/calendar.js'
-import type {GitHubReader} from '../github/client.js'
+import {createGitHubBudget,type GitHubReader} from '../github/client.js'
 import {githubPage,githubScopeSchema,githubSelectionSchema,type GitHubObject} from '../github/provider.js'
 import {randomUUID,createHash} from 'node:crypto'
 import {z} from 'zod'
@@ -163,13 +163,8 @@ export class ComposioConnector {
    if(method==='connector.resume'&&(c.deleting.length>0||!config.selection||!config.identity))throw new ComposioFailure('scope_denied')
    if(method==='connector.resume'&&config.provider==='github')await this.#githubFor(config.accountId)
    if(method==='connector.delete'){
-    let current=c
-    // Reconnecting the same account finds this row again, so what was chosen and allowed must not outlive the data.
-    if(config.provider==='github'&&!c.deleting.length){
-     current=connectionSchema.parse(await m.options.client.memory('source_connection',{action:'scope',id:p.id,expected_scope_revision:c.fence.scope_revision,scope:{...config,selection:null}}))
-     await this.#setGrant(current,false)
-    }
-    if(!current.deleting.length)await m.options.client.memory('source_connection',{action:'delete_begin',id:p.id,expected_epoch:current.fence.epoch})
+    // Reconnecting the same GitHub account finds this row again, so what was chosen and allowed must not outlive the data.
+    if(!c.deleting.length)await m.options.client.memory('source_connection',{action:'delete_begin',id:p.id,expected_epoch:c.fence.epoch,...(config.provider==='github'?{scope:{...config,selection:null}}:{})})
     while((await m.options.client.memory('source_connection',{action:'delete_step',id:p.id,limit:200}) as {remaining:boolean}).remaining){ /* bounded worker transactions, old generation only */ }
    }else await m.options.client.memory('source_connection',{action:'fence',id:p.id,expected_epoch:c.fence.epoch,state:method==='connector.resume'?'connected':method==='connector.disconnect'?'disconnected':'paused'})
   }else throw new ComposioFailure('unsupported_command')
@@ -183,9 +178,9 @@ export class ComposioConnector {
   return kept??new Date().toISOString()
  }
  /** The client, only while its credential still belongs to the account this connection was made for. */
- async #githubFor(accountId:string):Promise<GitHubReader>{
+ async #githubFor(accountId:string,signal?:AbortSignal):Promise<GitHubReader>{
   const github=this.options.github;if(!github)throw new ComposioFailure('key_required')
-  if((await github.user()).id!==accountId)throw new ComposioFailure('identity_mismatch')
+  if((await github.user(createGitHubBudget(signal))).id!==accountId)throw new ComposioFailure('identity_mismatch')
   return github
  }
  /** A change the user just made should not wait out the polling interval, but a provider's own limit still holds. */
@@ -234,7 +229,7 @@ export class ComposioConnector {
   const batch=c.batch>c.completed_batch?c.batch:c.completed_batch+1,changes:ApplyPage['changes']=[]
   let complete=false
   if(state.reconciling){
-   if(config.provider==='github')await this.#githubFor(config.accountId)
+   if(config.provider==='github')await this.#githubFor(config.accountId,signal)
     // Search results can shift under a scan without changing their count, so one whole scan is not proof: an item goes
     // only after two in a row missed it. A limited or reset scan in between starts the count again.
     const previous=config.provider!=='github'?null:c.checkpoint===null?undefined:checkpointSchema.parse(c.checkpoint)

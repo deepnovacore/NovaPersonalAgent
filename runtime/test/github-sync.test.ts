@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
@@ -27,7 +27,7 @@ async function fixture(){
  const sync=async()=>{do await connector.syncOnce(id);while(row().has_pending&&!row().error);await memory.flush()}
  const brief=()=>memory.dailyBriefEvidence({localDate:iso().slice(0,10),timezone:'UTC'})
  const objects=async()=>(await memory.options.client.memory('source_pending',{id}) as {objects:{status:string;source_id:string}[]}).objects
- return {root,memory,connector,remote,id,row,sync,brief,objects,calls,scope:{kind:'github',repos:[] as string[],pastDays:30},close:async()=>{await connector.close();await memory.close();await rm(root,{recursive:true,force:true})}}
+ return {root,memory,connector,github,remote,id,row,sync,brief,objects,calls,scope:{kind:'github',repos:[] as string[],pastDays:30},close:async()=>{await connector.close();await memory.close();await rm(root,{recursive:true,force:true})}}
 }
 test('review requests reach timeline and brief, leave when merged, and never enter ordinary memory',async()=>{
  const f=await fixture()
@@ -83,6 +83,11 @@ test('allowing processing withdraws nothing, does not promote the backlog, and k
   await f.connector.command('connector.configure',{id:f.id,scope:{...f.scope,repos:['o/r']},processingConsent:true});assert.equal(captured(),after)
   await f.sync();await f.connector.command('connector.consent',{id:f.id,processingConsent:false});assert.equal(captured(),null);assert.deepEqual(await f.memory.timelineEvidence(),[]);assert.deepEqual((await f.objects()).map(o=>o.status),['current'])
   f.remote.review=[pull({updated_at:iso(1),title:'Changed while revoked'})];await f.sync();await f.connector.command('connector.consent',{id:f.id,processingConsent:true});assert.deepEqual(await f.brief(),[],'what changed while revoked is not promoted')
+  // Captured under the first consent, then revoked and allowed again with no sync in between.
+  await f.connector.command('connector.consent',{id:f.id,processingConsent:false});await f.connector.command('connector.consent',{id:f.id,processingConsent:true})
+  f.remote.review=[pull({updated_at:iso()})];await f.sync();assert.equal((await f.brief()).length,1);assert.equal((await f.memory.timelineEvidence()).length,1);const [seen]=await f.memory.timelineEvidence()
+  await f.connector.command('connector.consent',{id:f.id,processingConsent:false});await new Promise(done=>{setTimeout(done,2)});await f.connector.command('connector.consent',{id:f.id,processingConsent:true})
+  assert.deepEqual(await f.brief(),[],'an earlier consent does not carry over');assert.deepEqual(await f.memory.timelineEvidence(),[]);assert.deepEqual(await f.memory.timelineEvidence([seen!.id]),[],'nor through a card that cites it')
  }finally{await f.close()}
 })
 test('a different account pauses the connection and deletion removes the local copy',async()=>{
@@ -114,6 +119,36 @@ test('deleting forgets what was chosen and allowed, so reconnecting starts over'
   await f.connector.command('connector.delete',{id:f.id});assert.equal(f.row().scope,null);assert.equal(f.row().processing_allowed,false)
   assert.deepEqual(await f.connector.command('connector.github_connect'),{id:f.id});await assert.rejects(f.connector.command('connector.resume',{id:f.id}),/scope_denied/)
   await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:false});await f.sync();assert.equal(f.row().processing_allowed,false);assert.equal((await f.objects()).length,1);assert.deepEqual(await f.memory.timelineEvidence(),[])
+ }finally{await f.close()}
+})
+test('a deletion that stops early is finished on the next start, choice and consent included',async()=>{
+ const f=await fixture()
+ try{
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:true});await f.sync()
+  const memory=f.memory.options.client.memory.bind(f.memory.options.client)
+  let stopped=false
+  f.memory.options.client.memory=((operation,input,options)=>{
+   if(stopped)return Promise.reject(Error('stopped'))
+   stopped=operation==='source_connection'&&(input as {action?:string}).action==='delete_begin'
+   return memory(operation,input,options)
+  })
+  await assert.rejects(f.connector.command('connector.delete',{id:f.id}),/stopped/);await f.connector.close()
+  f.memory.options.client.memory=memory
+  const next=new ComposioConnector({memory:()=>f.memory,client:null,github:f.github,onChange:()=>{ /* snapshot only */ },automatic:false});await next.open()
+  const row=next.snapshot().connections.find(c=>c.id===f.id)!;assert.equal(row.scope,null);assert.equal(row.processing_allowed,false);assert.equal(row.state,'paused');assert.equal(row.has_pending,false)
+  const grant=await memory('source_grant',{source_id:f.id,action:'get'}) as {extraction_provider:unknown;conversation_providers:unknown};assert.equal(grant.extraction_provider,null);assert.deepEqual(grant.conversation_providers,[])
+  assert.deepEqual(await f.objects(),[]);await next.command('connector.github_connect');await assert.rejects(next.command('connector.resume',{id:f.id}),/scope_denied/);await next.close()
+ }finally{await f.close()}
+})
+test('consent can be withdrawn while the editable memory files need repair',async()=>{
+ const f=await fixture(),client=f.memory.options.client
+ try{
+  await f.connector.command('connector.configure',{id:f.id,scope:f.scope,processingConsent:true});await f.sync();await client.memory('enable_files',{})
+  const entries=join(f.root,'memory.sqlite.memory','entries');await mkdir(entries,{recursive:true});await writeFile(join(entries,'broken.md'),'not a memory document')
+  await assert.rejects(client.memory('list',{}))
+  await f.connector.command('connector.consent',{id:f.id,processingConsent:false})
+  assert.equal(f.row().processing_allowed,false);assert.equal(f.row().state,'connected');assert.equal((f.row().scope as {captureAfter:unknown}).captureAfter,null)
+  for(const object of await f.objects())assert.equal((await client.memory('source_grant',{source_id:object.source_id,action:'get'}) as {extraction_provider:unknown}).extraction_provider,null,'every item is withdrawn, not only the connection')
  }finally{await f.close()}
 })
 test('without a token the connector is unavailable, and the command is allowlisted',async()=>{

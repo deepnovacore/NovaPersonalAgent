@@ -1,5 +1,5 @@
 import {constants} from 'node:fs'
-import {access} from 'node:fs/promises'
+import {access, stat} from 'node:fs/promises'
 import {execFile} from 'node:child_process'
 import {delimiter, join} from 'node:path'
 import {promisify} from 'node:util'
@@ -21,11 +21,17 @@ export function ghCandidates(environment = process.env, platform = process.platf
 const AMBIENT_TOKENS = new Set(['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'])
 const loginEnvironment = environment => Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_TOKENS.has(name.toUpperCase())))
 
+/** A directory is also "executable", and one named gh must not end the search. */
+async function executableFile(path) {
+  await access(path, constants.X_OK)
+  if (!(await stat(path)).isFile()) throw new Error('not a file')
+}
+
 /**
  * Reads the token of the user's own `gh` login, only while the user selected that mode.
  * Any failure is an empty token: the output and the error are never logged or returned.
  */
-export async function readGhToken({environment = process.env, platform = process.platform, isExecutable = path => access(path, constants.X_OK), run = execute} = {}) {
+export async function readGhToken({environment = process.env, platform = process.platform, isExecutable = executableFile, run = execute} = {}) {
   for (const file of ghCandidates(environment, platform)) {
     try { await isExecutable(file) } catch { continue }
     try {

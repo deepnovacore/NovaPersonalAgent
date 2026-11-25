@@ -74,10 +74,10 @@ export function normalizeGitHubIssue(issue:GitHubIssue,repo:string,reason:GitHub
  const assignees=(issue.assignees??[]).flatMap(person=>person?[person.login]:[])
  const head=[`${pr?'Pull request':'Issue'} ${id} [${state}] ${issue.title}`,`Author: ${issue.user?.login??'ghost'}`,...(assignees.length?[`Assignees: ${assignees.join(', ')}`]:[]),...(direct&&reason==='review'?[`Review requested: ${me.login}`]:[])]
  // Comments are dropped oldest first when the item is long, because the newest one is what asks for something.
- const shown:string[]=[];let room=MAX_TEXT-head.join('\n').length-8100
+ const body=issue.body?clip(issue.body,8000):'',shown:string[]=[];let room=MAX_TEXT-head.join('\n').length-body.length-100
  // Without someone asking, the record stands for its author alone: other people's words must not be filed under their name.
  for(const comment of direct?[...comments].reverse():[]){const line=`[${comment.created_at}] ${comment.user?.login??'ghost'}: ${clip(comment.body??'',4000)}`;if(line.length>room)break;room-=line.length+1;shown.unshift(line)}
- const text=[...head,...(issue.body?[clip(issue.body,8000)]:[]),...(shown.length?['Comments:',...shown]:[])].join('\n')
+ const text=[...head,...(body?[body]:[]),...(shown.length?['Comments:',...shown]:[])].join('\n')
  const sender=asker??issue.user??GHOST
  const mention=direct?'direct' as const:'none' as const,auto=direct&&captureAfter!==null&&Date.parse(issue.updated_at)>=Date.parse(captureAfter)
  const im:ImMetadata={sender_type:sender.type==='Bot'?'app':'user',sender_id:String(sender.id),sender_name:sender.login.slice(0,120),account_id:me.id,recipient_id:me.id,provider:'github',message_id:issue.node_id,chat_id:id,source_url:url,mention,auto_capture:auto}
@@ -87,9 +87,9 @@ export function normalizeGitHubIssue(issue:GitHubIssue,repo:string,reason:GitHub
   metadata:{remote_id:issue.node_id,repo,number:issue.number,type:pr?'pull_request':'issue',state,reason},
   text,locator:url,observedAt:new Date(issue.updated_at).toISOString(),retentionUntil:new Date(Date.parse(issue.updated_at)+RETENTION_DAYS*DAY).toISOString(),kind:'im',status:'current',im}
 }
-/** One unreadable conversation (deleted, or an organisation that has not approved this token) must not stop the scan. */
+/** One unreadable conversation (deleted, moved, or an organisation that has not approved this token) must not stop the scan. */
 async function optional<T>(read:Promise<T[]>):Promise<T[]>{
- return read.catch((error:unknown)=>{if(error instanceof ComposioFailure&&['not_found','permission_denied'].includes(error.code))return [];throw error})
+ return read.catch((error:unknown)=>{if(error instanceof ComposioFailure&&['not_found','permission_denied','redirect_denied'].includes(error.code))return [];throw error})
 }
 export async function githubPage(client:GitHubReader,scope:GitHubScope,accountId:string,cursor:unknown,anchor:number,signal:AbortSignal):Promise<GitHubPage>{
  const at=cursor===null?{query:0,page:1,total:null,limited:false}:cursorSchema.parse(cursor),budget=createGitHubBudget(signal),me=await client.user(budget)

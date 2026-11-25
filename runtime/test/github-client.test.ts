@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import type {AddressInfo} from 'node:net'
 import {ComposioFailure} from '../src/connectors/composio/client.js'
 import {GitHubClient,createGitHubBudget} from '../src/connectors/github/client.js'
 const TOKEN='fixture-token'
@@ -10,7 +12,7 @@ test('reads go only to the fixed origin, as GET, without following redirects',as
  const client=new GitHubClient(TOKEN,(url,init)=>{seen.push([url as string,init!]);return (url as string).endsWith('/user')?json({id:7,login:'me',email:'ignored@example.test'}):json([])})
  assert.deepEqual(await client.user(),{id:'7',login:'me'})
  await client.repos();await client.comments('o/r',3,1,createGitHubBudget())
- for(const [url,init] of seen){assert(url.startsWith('https://api.github.com/'));assert.equal(init.method,'GET');assert.equal(init.redirect,'error');assert.equal((init.headers as Record<string,string>).authorization,'Bearer '+TOKEN);assert.equal(url.includes(TOKEN),false)}
+ for(const [url,init] of seen){assert(url.startsWith('https://api.github.com/'));assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');assert.equal((init.headers as Record<string,string>).authorization,'Bearer '+TOKEN);assert.equal(url.includes(TOKEN),false)}
  await assert.rejects(client.comments('../user',3,1,createGitHubBudget()),code('invalid_contract'))
  await assert.rejects(client.comments('o/..',3,1,createGitHubBudget()),code('invalid_contract'))
  await assert.rejects(client.repos('1&x=2'),code('invalid_contract'))
@@ -43,7 +45,20 @@ test('latest comments come from the last page, topped up to twenty',async()=>{
  assert.deepEqual(pages,['3','2']);assert.equal(rows.length,20);assert.equal(rows[0]!.body,'c22');assert.equal(rows.at(-1)!.body,'c41')
  assert.deepEqual(await client.comments('o/r',1,0,createGitHubBudget()),[])
 })
-test('events are bounded to two pages',async()=>{
- const pages:string[]=[],client=new GitHubClient(TOKEN,url=>{pages.push(new URL(url).searchParams.get('page')!);return json(Array.from({length:100},()=>({event:'labeled',actor:null,extra:1})))})
- assert.equal((await client.events('o/r',1,createGitHubBudget())).length,200);assert.deepEqual(pages,['1','2'])
+test('events come from the first page and the last two, oldest first',async()=>{
+ const run=async(last:number)=>{
+  const pages:number[]=[],client=new GitHubClient(TOKEN,url=>{const page=Number(new URL(url).searchParams.get('page'));pages.push(page);return json(Array.from({length:page===last?3:100},()=>({event:'e'+page,actor:null,extra:1})),200,last>1?{link:`<https://api.github.com/repositories/1/issues/1/events?per_page=100&page=2>; rel="next", <https://api.github.com/repositories/1/issues/1/events?per_page=100&page=${last}>; rel="last"`}:{})})
+  const rows=await client.events('o/r',1,createGitHubBudget());return {pages,kinds:[...new Set(rows.map(row=>row.event))],count:rows.length}
+ }
+ assert.deepEqual(await run(1),{pages:[1],kinds:['e1'],count:3})
+ assert.deepEqual(await run(2),{pages:[1,2],kinds:['e1','e2'],count:103})
+ assert.deepEqual(await run(9),{pages:[1,8,9],kinds:['e1','e8','e9'],count:203})
+})
+test('a real redirect is refused, and its target is never requested',async()=>{
+ const seen:string[]=[],server=createServer((request,response)=>{seen.push(request.url!);response.writeHead(301,{location:'/elsewhere'}).end()})
+ await new Promise<void>(done=>{server.listen(0,'127.0.0.1',done)})
+ try{
+  const origin='http://127.0.0.1:'+(server.address() as AddressInfo).port,client=new GitHubClient(TOKEN,(url,init)=>fetch((url as string).replace('https://api.github.com',origin),init))
+  await assert.rejects(client.comments('o/old-name',3,1,createGitHubBudget()),code('redirect_denied'));assert.equal(seen.length,1);assert(!seen.includes('/elsewhere'))
+ }finally{server.close()}
 })

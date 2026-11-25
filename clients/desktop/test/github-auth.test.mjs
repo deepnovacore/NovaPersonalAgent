@@ -5,7 +5,7 @@ import {capabilityEnvironment, resolveSecretConfiguration} from '../src/main/bac
 import {normalizeSettings, publicSettings} from '../src/main/settings-store.mjs'
 import {GITHUB_MCP_TOOLS, githubMcpPreset} from '../src/renderer/github-mcp-preset.mjs'
 import {assertEditorSafe, prepareCapabilityCommit} from '../src/main/capabilities-settings.mjs'
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {parseCapabilityRegistry} from '@nova-personal-agent/runtime'
@@ -27,6 +27,16 @@ test('gh token reading is a fixed argv and any failure is an empty token', async
   assert.equal(await read(async () => ({stdout: 'two tokens'})), '')
   assert.equal(await read(async () => ({stdout: 'bad\u0007'})), '')
   assert.equal(await readGhToken({environment: {PATH: ''}, platform: 'darwin', isExecutable: async () => { throw new Error('missing') }}), '')
+})
+
+test('a directory named gh is passed over', {skip: process.platform === 'win32'}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nova-gh-')), first = join(root, 'first'), second = join(root, 'second')
+  try {
+    await mkdir(join(first, 'gh'), {recursive: true}); await mkdir(second); await writeFile(join(second, 'gh'), ''); await chmod(join(second, 'gh'), 0o755)
+    const calls = []
+    assert.equal(await readGhToken({environment: {PATH: first + ':' + second}, run: async file => { calls.push(file); return {stdout: 'login'} }}), 'login')
+    assert.deepEqual(calls, [join(second, 'gh')])
+  } finally { await rm(root, {recursive: true, force: true}) }
 })
 
 test('gh never sees an ambient token, whatever its case, so the chosen login is the one that answers', async () => {
