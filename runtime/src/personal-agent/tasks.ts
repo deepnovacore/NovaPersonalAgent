@@ -658,6 +658,18 @@ export class TaskService {
     const task = this.get(taskId)
     return task.phase === 'waiting' && (Boolean(task.pending_delivery&&!this.#liveDeliveries.has(task.pending_delivery)&&task.waiting_reason==='task_delivery_uncertain') || this.hasUnknownWork(taskId) || this.pendingEffect(taskId) !== null || this.inputReceipts(taskId).some(receipt => receipt.status === 'unknown'))
   }
+  /** The task is waiting because its verifier decided so, not because the host recorded a recovery or failure state. */
+  verifierWaiting(taskId: string): boolean {
+    const task = this.#state.tasks.find(task => task.id === taskId)
+    if (task?.phase !== 'waiting')
+      return false
+    const last = this.#state.events.findLast(event => event.task_id === taskId && event.kind === 'verification')
+    try {
+      const decision = JSON.parse(last?.text ?? 'null') as { kind?: unknown, reason?: unknown, stage?: unknown } | null
+      return decision?.kind === 'wait' && decision.stage === 'verifier' && decision.reason === task.waiting_reason
+    }
+    catch { return false }
+  }
   wait(fence: TaskFence, reason: string, diag?: { readonly stage?: string; readonly code?: string }): Promise<TaskRecord> {
     return this.applyDecision(fence, { kind: 'wait', reason, evidence_refs: [] }, diag)
   }
@@ -733,7 +745,8 @@ export class TaskService {
       const code = typeof diag?.code === 'string' && /^[a-z_]{1,64}$/.test(diag.code) ? diag.code : undefined
       next.events.push({
         seq: ++next.event_seq, task_id: task.id, kind: 'verification',
-        text: JSON.stringify(stage || code ? { ...decision, ...(stage ? { stage } : {}), ...(code ? { code } : {}) } : decision),
+        // The diagnostic fields never cost the decision its record: a reason at the size limit is stored without them.
+        text: [JSON.stringify(stage || code ? { ...decision, ...(stage ? { stage } : {}), ...(code ? { code } : {}) } : decision), JSON.stringify(decision)].find(text => text.length <= 16000) ?? JSON.stringify(decision),
         refs: decision.evidence_refs
       })
       return structuredClone(task) as TaskRecord

@@ -361,10 +361,13 @@ class SpaceClientController with WidgetsBindingObserver {
               id: '${pending['op_id']}_e${transport.crypto.epoch}',
             );
             await state.transaction(() async {
+              // Discarded while it was being sealed: it must not be sent.
+              if (!state.pending.contains(pending)) return;
               pending['envelope'] = envelope;
               await state.save();
             });
           }
+          if (!state.pending.contains(pending)) continue;
           // Exact signed ciphertext is durable before send. Retries reuse it.
           // send() re-checks sealability just before writing; if rotation
           // evidence arrived, nothing is sent and the intent stays queued to

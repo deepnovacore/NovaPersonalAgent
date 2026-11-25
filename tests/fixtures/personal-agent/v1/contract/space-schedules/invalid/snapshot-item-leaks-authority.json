@@ -1,0 +1,135 @@
+{
+  "timezone": "Asia/Shanghai",
+  "items": [
+    {
+      "title": "Morning review",
+      "goal": "List the three things that matter most today.",
+      "acceptance": [
+        "At most three items, each with a next step."
+      ],
+      "rule": {
+        "kind": "daily",
+        "timezone": "Asia/Shanghai",
+        "time": "09:00"
+      },
+      "context": {
+        "todos": true,
+        "goals": true,
+        "tasks": true,
+        "memory": false,
+        "knowledge": false,
+        "search": false
+      },
+      "id": "sch-1",
+      "revision": 2,
+      "enabled": true,
+      "next_slot": {
+        "scheduled_at": "2026-11-25T01:00:00.000Z",
+        "local_date": "2026-11-25",
+        "local_time": "09:00",
+        "slot_key": "Asia/Shanghai:2026-11-25:09:00"
+      },
+      "missed_count": 0,
+      "dst_gap_count": 0,
+      "authority": {
+        "user_scope": "u",
+        "source": "ui",
+        "origin_ref": "ui:x",
+        "source_refs": [],
+        "allowed_context": {
+          "todos": true,
+          "goals": true,
+          "tasks": true,
+          "memory": false,
+          "knowledge": false,
+          "search": false
+        }
+      }
+    }
+  ],
+  "presets": [
+    {
+      "id": "daily-priorities",
+      "description": "Review today.",
+      "input": {
+        "title": "Morning review",
+        "goal": "List the three things that matter most today.",
+        "acceptance": [
+          "At most three items, each with a next step."
+        ],
+        "rule": {
+          "kind": "daily",
+          "timezone": "Asia/Shanghai",
+          "time": "09:00"
+        },
+        "context": {
+          "todos": true,
+          "goals": true,
+          "tasks": true,
+          "memory": false,
+          "knowledge": false,
+          "search": false
+        }
+      }
+    }
+  ],
+  "runs": {
+    "sch-1": [
+      {
+        "run_id": "run-2",
+        "schedule_id": "sch-1",
+        "definition_revision": 2,
+        "slot": null,
+        "trigger": "manual",
+        "claimed_at": "2026-11-24T05:00:00.000Z",
+        "stage": "claimed",
+        "task_id": null,
+        "summary": null
+      },
+      {
+        "run_id": "run-1",
+        "schedule_id": "sch-1",
+        "definition_revision": 2,
+        "slot": {
+          "scheduled_at": "2026-11-24T01:00:00.000Z",
+          "local_date": "2026-11-24",
+          "local_time": "09:00",
+          "slot_key": "Asia/Shanghai:2026-11-24:09:00"
+        },
+        "trigger": "scheduled",
+        "claimed_at": "2026-11-24T01:00:02.000Z",
+        "stage": "terminal",
+        "task_id": "task-1",
+        "summary": {
+          "outcome": "completed",
+          "text": "1. Ship the release notes.",
+          "published": true
+        }
+      }
+    ],
+    "sch-2": [],
+    "sch-3": [
+      {
+        "run_id": "run-0",
+        "schedule_id": "sch-3",
+        "definition_revision": 2,
+        "slot": {
+          "scheduled_at": "2026-11-24T01:00:00.000Z",
+          "local_date": "2026-11-24",
+          "local_time": "09:00",
+          "slot_key": "Asia/Shanghai:2026-11-24:09:00"
+        },
+        "trigger": "scheduled",
+        "claimed_at": "2026-11-24T01:00:02.000Z",
+        "stage": "terminal",
+        "task_id": "task-1",
+        "summary": {
+          "outcome": "failed",
+          "text": "Excerpt of a long report",
+          "published": false,
+          "truncated": true
+        }
+      }
+    ]
+  }
+}

@@ -86,7 +86,7 @@ import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, t
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
 import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
-const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
+const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
 import {ScheduledRunAuthority,type ScheduledRunGrant} from './scheduled-run-authority.js';
 import {SCHEDULE_CATCHUP_MS} from './scheduled-time.js';
 import {ScheduledAppContext,type AppContextSection} from './app-context.js';
@@ -523,7 +523,7 @@ export class PersonalAgentHost {
     async #announceScheduledOutcome(run:ScheduleRun):Promise<void>{
         const outcome=run.terminal_summary?.outcome
         if(outcome!=='failed'&&outcome!=='missed')return
-        const text=run.definition.title+'\n'+(outcome==='missed'?SCHEDULED_MISSED_TEXT:run.terminal_summary!.text===SCHEDULED_WITHHELD_TEXT?SCHEDULED_WITHHELD_TEXT:SCHEDULED_UNRESOLVED_TEXT)
+        const text=run.definition.title+'\n'+(outcome==='missed'?SCHEDULED_MISSED_TEXT:[SCHEDULED_WITHHELD_TEXT,SCHEDULED_FAILED_TEXT].includes(run.terminal_summary!.text)?run.terminal_summary!.text:SCHEDULED_UNRESOLVED_TEXT)
         await this.#serial(async()=>{
             const next=structuredClone(this.#state),key='scheduled-outcome:'+run.run_id,inbox=next.conversations.items.find(item=>item.id==='chat:main')
             if(!inbox||inbox.messages.some(item=>item.id===key))return
@@ -638,11 +638,12 @@ export class PersonalAgentHost {
             for(const run of this.schedules.activeRuns())try{
                 const task=run.task_id?this.tasks.get(run.task_id):null
                 // Host waits (recovery, model outage, uncertain delivery) carry a code and may still resolve within the catch-up
-                // window. A verifier wait is prose, or the correction limit: nobody can answer it in an unattended run.
-                const reason=task?.waiting_reason??'_',withheld=reason==='context_authorization_changed'
-                if(task?.phase==='waiting'&&(withheld||reason==='correction_limit'||!/^[a-z0-9_]+$/.test(reason)||this.#now().getTime()-Date.parse(run.claimed_at)>SCHEDULE_CATCHUP_MS)){
+                // window. A verifier wait, or the correction limit, asks for an answer nobody gives in an unattended run; an
+                // execution error (free text) will not resolve either, but it is a failure, not something the user must adjust.
+                const reason=task?.waiting_reason??'_',withheld=reason==='context_authorization_changed',unanswerable=reason==='correction_limit'||!!task&&this.tasks.verifierWaiting(task.id)
+                if(task?.phase==='waiting'&&(withheld||unanswerable||!/^[a-z0-9_]+$/.test(reason)||this.#now().getTime()-Date.parse(run.claimed_at)>SCHEDULE_CATCHUP_MS)){
                     // The outcome is durable first; publishing it stops the task, so an interruption in between is retried.
-                    await this.schedules.markFinished(run.run_id,{outcome:'failed',text:withheld?SCHEDULED_WITHHELD_TEXT:SCHEDULED_UNRESOLVED_TEXT,evidence_refs:[],published:false});continue
+                    await this.schedules.markFinished(run.run_id,{outcome:'failed',text:withheld?SCHEDULED_WITHHELD_TEXT:unanswerable?SCHEDULED_UNRESOLVED_TEXT:SCHEDULED_FAILED_TEXT,evidence_refs:[],published:false});continue
                 }
                 if(task&&(task.phase==='completed'||task.phase==='cancelled')&&!task.pending_delivery&&!this.tasks.hasUnresolvedExecution(task.id)){
                     if(task.phase==='completed'){try{await this.publishScheduledResult(run.run_id)}catch{/* this run retries without blocking unrelated work or startup */}try{await this.#conversationPool?.clear(task.conversation_id)}catch{/* completed execution must not block another run */}continue}
@@ -2480,7 +2481,7 @@ export class PersonalAgentHost {
         else if(command.method.startsWith('notifications.')||command.method.startsWith('space.')){/* Handled above; never forward these commands to source connectors. */}
         else if(taskCommand){
             if(command.method==='tasks.list'){z.object({}).strict().parse(p);data=this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-'))}
-            else if(command.method==='tasks.get'){const q=z.object({task_id:z.string().min(1).max(512),after:z.number().int().nonnegative().default(0),input_request_id:z.string().min(1).max(128).optional()}).strict().parse(p);const inputKey=q.input_request_id?hash({client,request:q.input_request_id}):undefined,commandReceipt=inputKey?this.#state.receipts[inputKey]?.result as {input_status?:string;input_task_id?:string}|undefined:undefined;const receipt=inputKey?this.tasks.inputReceipts(q.task_id).find(r=>r.request_id===inputKey)??(commandReceipt?.input_status==='failed'&&commandReceipt.input_task_id===q.task_id?{status:'failed'}:undefined):undefined;data={viewer:{client_id:client,can_takeover:context?.can_takeover!==false},...(receipt?{input_receipt:{request_id:q.input_request_id,status:receipt.status}}:{}),...this.tasks.get(q.task_id),events:this.tasks.events(q.task_id,q.after),approvals:this.taskApprovals(q.task_id),input_receipts:this.tasks.inputReceipts(q.task_id),capabilities:this.taskCapabilities(q.task_id)}}
+            else if(command.method==='tasks.get'){const q=z.object({task_id:z.string().min(1).max(512),after:z.number().int().nonnegative().default(0),input_request_id:z.string().min(1).max(128).optional()}).strict().parse(p);if(this.tasks.get(q.task_id).trigger?.schedule_id.startsWith('builtin-source-'))throw Error('task_not_found');const inputKey=q.input_request_id?hash({client,request:q.input_request_id}):undefined,commandReceipt=inputKey?this.#state.receipts[inputKey]?.result as {input_status?:string;input_task_id?:string}|undefined:undefined;const receipt=inputKey?this.tasks.inputReceipts(q.task_id).find(r=>r.request_id===inputKey)??(commandReceipt?.input_status==='failed'&&commandReceipt.input_task_id===q.task_id?{status:'failed'}:undefined):undefined;data={viewer:{client_id:client,can_takeover:context?.can_takeover!==false},...(receipt?{input_receipt:{request_id:q.input_request_id,status:receipt.status}}:{}),...this.tasks.get(q.task_id),events:this.tasks.events(q.task_id,q.after),approvals:this.taskApprovals(q.task_id),input_receipts:this.tasks.inputReceipts(q.task_id),capabilities:this.taskCapabilities(q.task_id)}}
             else if(command.method==='tasks.delegate'){const {todo_ref,...q}=taskInputSchema.parse(p);if(!this.#state.conversations.items.some(item=>item.id===q.conversation_id&&item.kind!=='schedule'))throw Error('conversation_not_found');data=await this.tasks.delegate(receiptId,{...q,conversation_generation:this.#state.conversations.items.find(item=>item.id===q.conversation_id)!.generation,...(todo_ref?{todo_ref}:{})});const task=data as TaskRecord;if(!q.execution_route)data=await this.tasks.wait({task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision},'execution_route_required');else{let port:TaskRuntimePort|undefined;try{port=this.taskRuntime(task.id)}catch{/* original runtime unavailable */}if(!port?.routes?.().includes(q.execution_route)){data=await this.tasks.wait({task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision},'task_executor_unavailable')}else void this.wakeTask(task.id);}}
             else if(command.method==='tasks.control'){
                 const q=taskFenceSchema.extend({action:z.enum(['takeover','return'])}).strict().parse(p);

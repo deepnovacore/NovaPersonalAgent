@@ -39,17 +39,26 @@ test('a run the verifier cannot accept ends and tells the user; a host wait keep
  const taskId=host.schedules.getRun(run.run_id).task_id!
  assert.equal(host.tasks.get(taskId).waiting_reason,'task_runtime_unavailable')
  await host.scheduledTaskTick();assert.equal(host.schedules.getRun(run.run_id).terminal_summary,null)
- await host.tasks.recoveryWait(taskId,'The goal asks to send a message, which this run cannot do.')
+ // A reason that looks like a code is still the verifier's when the verifier decided it.
+ const fenceOf=(id:string)=>{const task=host.tasks.get(id);return {task_id:id,goal_revision:task.goal_revision,control_revision:task.control_revision}}
+ await host.tasks.applyDecision(fenceOf(taskId),{kind:'wait',reason:'missing_info',evidence_refs:[]},{stage:'verifier'})
  await host.scheduledTaskTick();await host.scheduledTaskTick()
  const finished=host.schedules.getRun(run.run_id)
  assert.equal(finished.terminal_summary?.outcome,'failed');assert.equal(finished.terminal_summary?.published,true)
  assert.equal(host.tasks.get(taskId).phase,'cancelled')
  const notice=main(host).filter(message=>message.id==='scheduled-outcome:'+run.run_id)
  assert.equal(notice.length,1);assert.equal(notice[0]!.schedule_ref,undefined);assert.ok(notice[0]!.text.startsWith('Review\n'))
- assert.ok(!main(host).some(message=>message.text.includes('send a message')))
+ assert.match(notice[0]!.text,/只读取和整理信息/)
  // The rule is free again and the notice is not repeated.
  await host.schedules.runNow('run-again',schedule.id,1);await host.scheduledTaskTick()
  assert.equal(main(host).filter(message=>message.id==='scheduled-outcome:'+run.run_id).length,1)
+ // An execution error is free text too, but it is a failure: the run ends without telling the user to change the goal.
+ const again=host.schedules.activeRuns()[0]!,failing=again.task_id!
+ await host.tasks.wait(fenceOf(failing),'fetch failed: ECONNRESET')
+ await host.scheduledTaskTick();await host.scheduledTaskTick()
+ assert.equal(host.schedules.getRun(again.run_id).terminal_summary?.outcome,'failed')
+ const failure=main(host).find(message=>message.id==='scheduled-outcome:'+again.run_id)!
+ assert.match(failure.text,/没有完成/);assert.doesNotMatch(failure.text,/只读取和整理信息|ECONNRESET/)
 }))
 
 test('a run waiting on changed authorization ends at once with the withheld notice; an uncertain delivery ends after the window',async()=>{
