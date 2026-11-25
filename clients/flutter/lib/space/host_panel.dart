@@ -59,6 +59,26 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
   Future<void> _patch(String method, Map<String, dynamic> params) =>
       _send('settings.patch', {'method': method, 'params': params});
 
+  /// The Host's own name rules, checked before sending: it counts UTF-16 units, where an emoji is at least two,
+  /// and takes no control or format characters, the joiner inside a combined emoji included.
+  String? _nameError(String text, int? maxLength) {
+    if (maxLength == null) return null;
+    final name = text.trim();
+    if (RegExp(r'[\p{Cc}\p{Cf}]', unicode: true).hasMatch(name)) {
+      return t(
+        '不能包含换行、不可见字符或组合表情。',
+        'Line breaks, invisible characters and combined emoji are not allowed.',
+      );
+    }
+    if (name.length > maxLength) {
+      return t(
+        '太长了，请缩短一些（一个表情至少算两个字）。',
+        'Too long. Please shorten it (an emoji counts as two or more).',
+      );
+    }
+    return null;
+  }
+
   Future<String?> _ask(
     String title,
     String initial, {
@@ -72,27 +92,32 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
-        content: TextField(
-          controller: controller,
-          obscureText: secret,
-          autocorrect: !secret,
-          enableSuggestions: !secret,
-          minLines: lines,
-          maxLines: secret ? 1 : lines + 3,
-          maxLength: maxLength,
-          autofocus: true,
+        content: ValueListenableBuilder(
+          valueListenable: controller,
+          builder: (context, value, _) => TextField(
+            controller: controller,
+            obscureText: secret,
+            autocorrect: !secret,
+            enableSuggestions: !secret,
+            minLines: lines,
+            maxLines: lines == 1 ? 1 : lines + 3,
+            maxLength: maxLength,
+            autofocus: true,
+            decoration: InputDecoration(
+              errorText: _nameError(value.text, maxLength),
+              errorMaxLines: 3,
+            ),
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(t('取消', 'Cancel')),
           ),
-          // The field counts characters; the Host counts UTF-16 units, where an emoji is at least two.
           ValueListenableBuilder(
             valueListenable: controller,
             builder: (context, value, _) => TextButton(
-              onPressed:
-                  maxLength != null && value.text.trim().length > maxLength
+              onPressed: _nameError(value.text, maxLength) != null
                   ? null
                   : () => Navigator.pop(context, controller.text.trim()),
               child: Text(t('保存', 'Save')),

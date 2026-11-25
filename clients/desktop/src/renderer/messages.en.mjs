@@ -51,6 +51,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "个人记忆还没开启，开启后才能保存。": "Personal memory is off. Turn it on to save this.",
   "还没有可用的对话模型，配置后才能保存。": "No conversation model is available yet. Set one up to save this.",
   "当前的记忆服务不支持保存这项内容。": "The current memory service can't save this.",
+  "称呼最长 64 个字，不能换行或包含不可见字符。": "A name can be up to 64 characters, without line breaks or invisible characters.",
   "逐项确认": "Ask each time",
   "自动批准": "Auto-approve",
   "暂时无法读取系统权限。": "System permissions are temporarily unavailable.",

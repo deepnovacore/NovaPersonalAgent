@@ -84,13 +84,14 @@ for(const owned of [false,true])test(`returning to workbench ${owned?'keeps owne
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
-for(const provider of ['minicpm-o','personaplex'] as const)test(`${provider} orb reminders do not open a hidden voice session`,async()=>{
+for(const provider of ['minicpm-o','personaplex'] as const)test(`${provider} orb reminders do not open a hidden voice session, and the snapshot names the limit without one`,async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-native-announcement-')),pool=new SuggestionPool()
  const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool,evidence:()=>null})
  let starts=0
  try{
   await host.open()
   host.setConversationRuntime(conversationRuntimeFactory({host,memory:()=>undefined,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,pipeline_mode:'integrated',integrated_provider:provider}),createVoiceProvider:()=>{starts++;throw Error('unexpected_native_announcement')}}),()=>{ /* no renderer */ })
+  assert.equal(host.snapshot().capabilities.native_full_duplex,true);assert.equal(host.conversationSnapshot().voice_capabilities,undefined)
   await host.command({type:'personal.command',request_id:'orb',method:'presentation.set',params:{mode:'orb'}})
   const suggestion=pool.add({origin:'surrogate',kind:'notify',content:{summary:'Ready'},salience:40,expires_at:1e15})
   host.routePersonalSuggestion(suggestion,{kind:'suggestion_selected',priority:40,routing_class:'ambient',origin:null,selected_suggestion:suggestion.id})

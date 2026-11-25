@@ -223,14 +223,26 @@ void main() {
         tester.widget<TextField>(field).maxLength,
         key == 'host.user_name' ? 64 : 40,
       );
-      await tester.enterText(field, '😀' * (key == 'host.user_name' ? 33 : 21));
-      await tester.pump();
-      expect(
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, '保存'))
-            .onPressed,
-        isNull,
-      );
+      expect(tester.widget<TextField>(field).maxLines, 1);
+      for (final (text, error) in [
+        ('😀' * (key == 'host.user_name' ? 33 : 21), '太长了'),
+        ('👨\u200d👩', '组合表情'),
+        ('零\u200b宽', '不可见字符'),
+        ('制\t表', '换行'),
+      ]) {
+        await tester.enterText(field, text);
+        await tester.pump();
+        expect(find.textContaining(error), findsOneWidget);
+        expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, '保存'))
+              .onPressed,
+          isNull,
+        );
+      }
+      // A pasted line break never reaches the single-line field.
+      await tester.enterText(field, '两\n行');
+      expect(tester.widget<TextField>(field).controller!.text, '两行');
       await tester.enterText(field, '');
       await tester.pump();
       await tester.tap(find.text('保存'));

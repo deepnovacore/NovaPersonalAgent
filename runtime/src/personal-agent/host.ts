@@ -20,7 +20,7 @@ import {canonicalProject,projectResourceKey} from './local-tools.js'
 import {taskResourcesBusy,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
 import {localShellTreeState,type LocalShellProcess} from './local-shell.js'
 import {voiceModeSchema,type Conversation,type VoiceMode} from './conversations.js'
-import {explicitMemoryTurn,type ExplicitMemoryTurn} from '../memory/explicit-memory.js'
+import {explicitMemoryTurn,isPreferredNameEntry,preferredNameTextSchema,type ExplicitMemoryTurn} from '../memory/explicit-memory.js'
 import {DailyWorkbench} from './daily-workbench.js'
 import type {WorkbenchGenerator} from './workbench-evidence.js'
 import {timelineContextInputs} from './timeline-inputs.js'
@@ -83,7 +83,7 @@ import type { PersonalMemoryResource } from '../memory/personal-memory.js';
 import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
-import { DEFAULT_ASSISTANT_NAME } from '../composition/identity-context.js';
+import { DEFAULT_ASSISTANT_NAME, type PersonalIdentity } from '../composition/identity-context.js';
 import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
@@ -1980,19 +1980,32 @@ export class PersonalAgentHost {
         if (this.#overviewCache?.key !== key) this.#summarize();
     }
     readonly #preferredNameSync=createPreferredNameSync({
-        readMemory:async()=>{
-            const memory=this.options.memory();if(!memory?.lookupExplicit)return undefined;
-            const consumer=this.options.explicitMemoryConsumer?.();if(!consumer)return undefined;
-            try{const page=await memory.lookupExplicit({slot:'preferred_name'},consumer);return page.entries[0]?.text??(page.forgotten===true?null:undefined)}
-            catch(error){if(error instanceof Error&&error.message==='personal_memory_disabled')return undefined;throw error}
-        },
+        readMemory:()=>this.#readPreferredName(),
         readSettings:()=>this.#state.settings.user_name??'',
-        saveSettings:name=>this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.user_name=userNameSchema.parse(name);await this.#commit(next)}),
+        saveSettings:name=>this.#saveUserName(name),
     });
+    async #readPreferredName():Promise<string|null|undefined>{
+        const memory=this.options.memory();if(!memory?.lookupExplicit)return undefined;
+        const consumer=this.options.explicitMemoryConsumer?.();if(!consumer)return undefined;
+        try{
+            const page=await memory.lookupExplicit({slot:'preferred_name'},consumer),text=page.entries[0]?.text;
+            if(text===undefined)return page.forgotten===true?null:undefined;
+            // A memory file edited by hand can hold anything; text that is no name must not stop the host or a conversation.
+            return preferredNameTextSchema.safeParse(text).success?text:undefined;
+        }catch(error){if(error instanceof Error&&error.message==='personal_memory_disabled')return undefined;throw error}
+    }
+    #saveUserName(name:string):Promise<void>{return this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.user_name=userNameSchema.parse(name);if(next.settings.user_name===''&&this.#state.settings.user_name===undefined)return;await this.#commit(next)})}
+    /** Memory-board edits bypass the explicit tool, so the settings mirror follows them here. */
+    #mirrorPreferredName<T>(id:string,write:()=>Promise<T>,name:string):Promise<T>{
+        if(!isPreferredNameEntry(id))return write();
+        return this.#preferredNameSync.exclusive(async()=>{const result=await write();await this.#mirrorMemoryName(name);return result});
+    }
+    /** A newer name may have been saved meanwhile; current memory wins when it can be read. */
+    async #mirrorMemoryName(name:string):Promise<void>{await this.#saveUserName(await this.#readPreferredName().catch(()=>undefined)??name)}
     synchronizePreferredName():Promise<void>{return this.#preferredNameSync.synchronize()}
     async #configureIdentity(requestId:string,payload:string,patch:{assistant_name?:string|undefined;user_name?:string|undefined;if_default?:true|undefined}):Promise<void>{
         const memory=this.options.memory();
-        const saveAssistantName=()=>patch.assistant_name===undefined?Promise.resolve():this.#serial(async()=>{if(patch.if_default&&this.identity().assistant_name!==DEFAULT_ASSISTANT_NAME)return;const next=structuredClone(this.#state);next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
+        const saveAssistantName=()=>patch.assistant_name===undefined?Promise.resolve():this.#serial(async()=>{if(patch.if_default&&!this.#assistantNameUnset())return;if(patch.assistant_name===DEFAULT_ASSISTANT_NAME&&this.#assistantNameUnset())return;const next=structuredClone(this.#state);next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
         // An omitted name is left alone: it may have changed elsewhere since the caller last read it.
         if(patch.user_name===undefined)return saveAssistantName();
         const q={user_name:patch.user_name};
@@ -2026,10 +2039,13 @@ export class PersonalAgentHost {
                 }
             });
             await saveAssistantName();
-        }else await this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.user_name=q.user_name;if(patch.assistant_name!==undefined)next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
+        }else{await this.#saveUserName(q.user_name);await saveAssistantName()}
     }
-    /** The old default was stored as the lowercase product name. */
-    identity(){const name=this.#state.settings.assistant_name;return {assistant_name:name===undefined||name==='nova'?DEFAULT_ASSISTANT_NAME:name,user_name:this.#state.settings.user_name??''}}
+    /** The old default was stored as the lowercase product name; a stored `Nova` is a choice. */
+    #assistantNameUnset():boolean{const name=this.#state.settings.assistant_name;return name===undefined||name==='nova'}
+    identity(){return {assistant_name:this.#assistantNameUnset()?DEFAULT_ASSISTANT_NAME:this.#state.settings.assistant_name!,user_name:this.#state.settings.user_name??''}}
+    /** Names for a model. A name set back to its default is told apart from one never set, so it can end an earlier name's use. */
+    modelIdentity():PersonalIdentity{const s=this.#state.settings;return {...this.identity(),...(s.assistant_name===DEFAULT_ASSISTANT_NAME?{assistant_reset:true}:{}),...(s.user_name===''?{user_reset:true}:{})}}
     /** A read-only join of existing sources: the name, reply_style slot and contact settings are never copied into a second store. */
     #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s);return {available:this.options.memory()?.setSoul!==undefined&&this.#soul!==null,role:this.#soul?.role??'',version:this.#soul?.version??0,updated_at:this.#soul?.updated_at??null,assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
     async #timelineInputs(retainHistory=false):Promise<TimelineInput[]>{
@@ -2097,7 +2113,7 @@ export class PersonalAgentHost {
         for(const todo of life.todos)if(todo.context_source)todo.sources=this.workbenchContext.sourcesForRefs(todo.context_source.refs);
         return {...life,goals:life.goals.map(goal=>{const row=this.goalProgress(goal.id);return row?{...goal,derived_progress:{summary:row.summary,next_step:row.next_step,last_progress_at:row.last_progress_at,stale:row.stale}}:goal})};
     }
-    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().filter(item=>!item.processing).map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count}}),active_runs:this.schedules.activeRuns().filter(run=>!run.processing).map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger||!this.schedules.findRun(task.trigger.run_id)?.processing).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().filter(item=>!item.processing).map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count}}),active_runs:this.schedules.activeRuns().filter(run=>!run.processing).map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger||!this.schedules.findRun(task.trigger.run_id)?.processing).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
     #understandingSource(){
         const selected=this.#state.conversations.items.find(c=>c.id===this.#state.conversations.selected_id);
         // This synchronous observer never consumes app-derived reports; async model paths use productConversation.
@@ -2354,6 +2370,9 @@ export class PersonalAgentHost {
     }); }
     #voiceAnnouncementsEnabled=true;
     setVoiceAnnouncementsEnabled(enabled:boolean):void{this.#voiceAnnouncementsEnabled=enabled}
+    #nativeFullDuplex=false;
+    /** The configured voice model, known without a live voice session. */
+    setNativeFullDuplex(enabled:boolean):void{this.#nativeFullDuplex=enabled}
     routePersonalSuggestion(suggestion:Suggestion,reason:WakeReason):boolean{
         const feedId=suggestion.content.personal_feed_id;
         if(!this.localNotifications||!this.#voiceAnnouncementsEnabled)return true;
@@ -2655,7 +2674,14 @@ export class PersonalAgentHost {
             await this.profileWarmup.clear();
             await this.projectDigests.clear();
             await this.understanding.close();this.understanding.reopen();
-            let purged=await m.purgeEntry(q.id,q.expected_version,command.request_id);
+            const purgeEntry=m.purgeEntry.bind(m);
+            // The ledger deletion is final, so a settings write that fails is repeated with the cleanup below instead of skipping it.
+            let clearName=false;
+            let purged=await this.#preferredNameSync.exclusive(async()=>{
+                const value=await purgeEntry(q.id,q.expected_version,command.request_id);
+                if([q.id,...(value.removed_entry_ids??[])].some(isPreferredNameEntry))await this.#mirrorMemoryName('').catch(()=>{clearName=true});
+                return value;
+            });
             if(purged.index_evidence_ids?.length&&m.completePurgeIndex){
                 try{
                     if(!this.#retrieval)throw Error('knowledge_purge_unavailable');
@@ -2672,6 +2698,7 @@ export class PersonalAgentHost {
             await this.#serial(async()=>{
                 const next=structuredClone(this.#state);
                 const removed=removedFeeds;
+                if(clearName)next.settings.user_name='';
                 for(const item of next.feed)if(removed.has(item.id)&&item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);
                 next.feed=next.feed.filter(item=>!removed.has(item.id));
                 for(const conversation of next.conversations.items){if(affectedConversations.has(conversation.id)){conversation.prepared=null;conversation.generation++;if(next.conversations.voice_id===conversation.id)next.conversations.voice_id=null;}const selectedTurns=new Set(conversation.messages.filter(message=>message.references?.some(ref=>ref.kind==='feed'&&removed.has(ref.id))).map(message=>message.id));const firstAffected=conversation.messages.findIndex(message=>selectedTurns.has(message.id));conversation.messages=conversation.messages.filter((message,index)=>!removed.has(message.id.replace(/^feed:/u,''))&&!selectedTurns.has(message.id)&&!(firstAffected>=0&&index>=firstAffected&&message.role==='assistant'));conversation.feed_ids=conversation.feed_ids.filter(id=>!removed.has(id));}
@@ -2694,12 +2721,14 @@ export class PersonalAgentHost {
             if (command.method === 'memory.correct') {
                 if (!m?.correct || !q.content)
                     throw Error('unsupported');
-                data = await m.correct(q.id, q.expected_version, q.content, { type: 'conversation', ref: 'personal-command:' + command.request_id, observed_at: this.#now().toISOString() });
+                const content=q.content,correct=m.correct.bind(m);
+                data = await this.#mirrorPreferredName(q.id,()=>correct(q.id, q.expected_version, content, { type: 'conversation', ref: 'personal-command:' + command.request_id, observed_at: this.#now().toISOString() }),content);
             }
             else {
                 if (!m?.forgetEntry)
                     throw Error('unsupported');
-                data = await m.forgetEntry(q.id, q.expected_version);
+                const forgetEntry=m.forgetEntry.bind(m);
+                data = await this.#mirrorPreferredName(q.id,()=>forgetEntry(q.id, q.expected_version),'');
             }
             await this.revalidate();
             await this.refreshMemory();

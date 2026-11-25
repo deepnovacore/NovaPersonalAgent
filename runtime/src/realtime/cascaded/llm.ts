@@ -106,6 +106,8 @@ export interface CascadedLlmSession {
     readonly workspaceContext?: string | null
     /** Replaceable response guidance for this request; never committed to history. */
     readonly responseAdaptation?: string | null
+    /** The names part of it, for a narration that replaces the rest. */
+    readonly identity?: string | null
     readonly signal: AbortSignal
   }): AsyncIterable<CascadedLlmEvent>
   /** Discards only an unfinished response continuation, retaining completed history. */

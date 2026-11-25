@@ -446,7 +446,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       state.thoughts=thoughts.slice(-MAX_WORKBENCH_THOUGHTS)
      }
      try{
-      for await(const event of llm.stream({language:options.language,previewText:true,reasoning:reasoningMode,inputs,tools,workspaceContext:enabled.enabled&&options.localModel!==true?[workspace,computerUseSkill(enabled.direct)].filter(Boolean).join('\n'):workspace,responseAdaptation:identityContext(host.identity()),signal})){
+      for await(const event of llm.stream({language:options.language,previewText:true,reasoning:reasoningMode,inputs,tools,workspaceContext:enabled.enabled&&options.localModel!==true?[workspace,computerUseSkill(enabled.direct)].filter(Boolean).join('\n'):workspace,responseAdaptation:identityContext(host.modelIdentity()),signal})){
        if(event.kind==='reasoning_delta'){addThinking(event.text);signal.throwIfAborted();if(version!==runVersion)throw Error('build_stale');continue}
        signal.throwIfAborted();if(version!==runVersion)throw Error('build_stale')
        if(event.kind==='text_preview'||event.kind==='text_delta'){

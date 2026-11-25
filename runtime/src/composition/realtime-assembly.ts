@@ -5,7 +5,7 @@ export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerif
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
 import {readHostSpaceConfig,loadSpaceHostController} from '../space-host/config.js'
 import type {UsageContext} from '../usage/context.js'
-import {withIdentityContext} from './identity-context.js'
+import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
 import {acceptanceReadExistingOnly} from '../desktop/workbench-acceptance.js'
 import {resolveMemoryExtractionConnection, resolveEmbeddingConnection} from '../config/config.js'
@@ -911,8 +911,15 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
   const personalMemoryTurnTracker = new PersonalMemoryTurnTracker()
   let responseAdaptationRevision = 0
   let responseAdaptationSignature: string | undefined
+  // A graph outside the conversation pool answers under its own host's names.
+  const readIdentity = options.identityContext ?? (() => {
+    const host = options.sharedPersonal?.host ?? assemblyHolder.current?.personalAgent
+    return host ? identityContext(host.modelIdentity()) : null
+  })
+  let deliveredIdentity: string | null = null
   const providerSession = new RealtimeProviderSession(provider, {
     responseAdaptationRequired: () => provider.capabilities?.protocol.conversationItems !== false && !options.suppressMemoryAdaptation&&personalMemoryHolder.current?.prepareResponseAdaptation !== undefined,
+    responseAdaptationDue: () => provider.capabilities?.protocol.conversationItems !== false && readIdentity() !== deliveredIdentity,
     responseAdaptation: async signal => {
       if (provider.capabilities?.protocol.conversationItems === false) return undefined
       const preferences = options.suppressMemoryAdaptation?undefined:await responseAdaptationFor(personalMemoryHolder.current, options.memoryReadMode, options.memoryConsumerFingerprint, signal)
@@ -921,8 +928,10 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       const conversation = core.runtime.memory.channels.get('conversation')
       const sources = recentDispatchSources(conversation?.items ?? [])
       const recovery = provider.responseAdaptationMode === 'session_setup' ? undefined : sessionHolder.current?.deliveryRecoveryContext()
+      const identity = readIdentity()
       const context = {
-        content: withIdentityContext(options.identityContext?.(), [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n')) || null,
+        content: withIdentityContext(identity, [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n')) || null,
+        ...(identity === null ? {} : {identity}),
         ...(recovery?.content ? {delivery_version: recovery.version} : {}),
         ...(sources.length === 0 ? {} : {user_sources: sources}),
       }
@@ -934,6 +943,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       return {revision: responseAdaptationRevision, ...context}
     },
     onResponseAdaptationApplied: (context, epoch) => {
+      deliveredIdentity = context.identity ?? null
       if (context.delivery_version !== undefined) sessionHolder.current?.confirmDeliveryRecovery(context.delivery_version, epoch)
     },
     onDiagnostic: diagnostic => {
@@ -1536,6 +1546,7 @@ export function composeRealtime(
     ...(memoryConsumerFingerprint ? {memoryConsumerFingerprint} : {}),
     core,
     provider,
+    ...(options.identityContext === undefined ? {} : {identityContext: options.identityContext}),
     ...(options.memoryReadMode === undefined ? {} : {memoryReadMode: options.memoryReadMode}),
     ...(options.sharedPersonal===undefined?{}:{sharedPersonal:options.sharedPersonal}),
     ...(options.nextPlaybackGeneration?{nextPlaybackGeneration:options.nextPlaybackGeneration}:{}),

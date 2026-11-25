@@ -466,12 +466,15 @@ export const RESPONSE_ADAPTATION_MAX_CHARS = 16_000
 export interface ResponseAdaptationContext {
   readonly revision: number
   readonly content: string | null
+  /** The names part of `content`, for a response that receives nothing else of it. */
+  readonly identity?: string | undefined
   readonly delivery_version?: number | undefined
   readonly user_sources?: readonly {readonly ref: string; readonly text: string}[] | undefined
 }
 export const responseAdaptationContextSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   content: z.string().max(RESPONSE_ADAPTATION_MAX_CHARS).nullable(),
+  identity: z.string().max(RESPONSE_ADAPTATION_MAX_CHARS).optional(),
   delivery_version: z.number().int().nonnegative().optional(),
   user_sources: z.array(z.object({ref: z.string(), text: z.string()}).strict()).max(8)
     .refine(sources => JSON.stringify(sources).length <= 6000).optional(),

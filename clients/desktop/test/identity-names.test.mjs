@@ -10,6 +10,7 @@ test('runtime names replace the stored copy, and nothing crosses into an experie
  const stored=profile({assistantName:'副本'})
  assert.equal(withRuntimeNames(stored,controller('小星',{ordinarySpace:false})),stored)
  assert.equal(withRuntimeNames(stored,controller('小星',{snapshot:null})),stored)
+ for(const early of [null,undefined,{defaultAvatar:'D'}])assert.equal(withRuntimeNames(early,controller('小星')),early,'a snapshot before the profile never builds half an identity')
 })
 
 test('a desktop-only rename reaches a default runtime once; a runtime name always wins',async()=>{
@@ -31,6 +32,21 @@ test('migration yields to a name the runtime kept, and a name that arrives durin
  const c=controller('小星'),writes=[],mirror=createNameMirror({controller:c,save:async value=>{writes.push(value.userName);if(writes.length===1){c.snapshot={...c.snapshot,settings:{user_name:'老周'}};await mirror.sync(profile())}}})
  await mirror.sync(profile())
  assert.deepEqual(writes,['小林','老周'])
+})
+
+test('leaving the ordinary Space or losing the snapshot during a command writes only the kept ordinary names',async()=>{
+ for(const change of [c=>{c.ordinarySpace=false;c.snapshot={soul:{assistant_name:'体验'},settings:{user_name:'访客'}}},c=>{c.snapshot=null},c=>{c.snapshot={settings:{}}}]){
+  const saved=[],c=controller('Nova',{async command(){change(this);return {assistant_name:'小星',user_name:'小林'}}})
+  await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({assistantName:'小星'}))
+  assert.deepEqual(saved,[{assistantName:'小星',userName:'小林',namesMigrated:true}])
+ }
+})
+
+test('a failed save is not repeated for the same names but is tried again for new ones',async()=>{
+ let attempts=0,fail=true;const saved=[],c=controller('小星'),mirror=createNameMirror({controller:c,save:async value=>{attempts++;if(fail)throw Error('disk');saved.push(value)}})
+ await mirror.sync(profile());await mirror.sync(profile());assert.equal(attempts,1)
+ fail=false;c.snapshot={soul:{assistant_name:'小月'},settings:{user_name:'小林'}};await mirror.sync(profile())
+ assert.deepEqual(saved.map(value=>value.assistantName),['小月'])
 })
 
 test('migration is single flight, waits for a ready ordinary Space, and retries a failure only after reconnecting',async()=>{
