@@ -18,8 +18,27 @@ object CallLine {
     /** True once Telecom has bound the companion service during this call. */
     val watching: Boolean get() = service != null
 
+    @Volatile private var claim: CallClaim? = null
+
     internal fun attach(bound: NovaInCallService) { service = bound; changed() }
-    internal fun detach(bound: NovaInCallService) { if (service === bound) service = null; changed() }
+    internal fun detach(bound: NovaInCallService) {
+        if (service === bound) { service = null; claim?.takeIf { it.call != null }?.removed = true }
+        changed()
+    }
+
+    /** The next outgoing call Telecom reports is Nova's; other calls are never touched. */
+    fun claimNextOutgoing(): CallClaim = CallClaim().also { claim = it }
+    fun unclaim(released: CallClaim) { if (claim === released) claim = null }
+
+    internal fun added(call: Call) {
+        val open = claim ?: return
+        if (open.call == null && call.details.callDirection == Call.Details.DIRECTION_OUTGOING) open.call = call
+    }
+    internal fun ended(call: Call, removed: Boolean) {
+        val owned = claim?.takeIf { it.call === call } ?: return
+        runCatching { call.details.disconnectCause?.code }.getOrNull()?.let { owned.cause = it }
+        if (removed) owned.removed = true
+    }
     internal fun changed() {
         val bound = service
         _phase.value = when {
@@ -46,6 +65,23 @@ object CallLine {
         state == Call.STATE_DISCONNECTING -> CallPhase.ENDING
         else -> CallPhase.DIALING
     }
+}
+
+/** The call Nova placed, as Telecom last reported it. Read from any thread. */
+@RequiresApi(Build.VERSION_CODES.S)
+class CallClaim internal constructor() {
+    @Volatile var call: Call? = null
+        internal set
+    @Volatile var cause: Int? = null
+        internal set
+    @Volatile var removed = false
+        internal set
+
+    val state: Int? get() = if (removed) Call.STATE_DISCONNECTED else call?.details?.state
+
+    fun disconnect() { runCatching { call?.disconnect() } }
+    fun playDtmf(digit: Char) { runCatching { call?.playDtmfTone(digit) } }
+    fun stopDtmf() { runCatching { call?.stopDtmfTone() } }
 }
 
 /**

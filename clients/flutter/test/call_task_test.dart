@@ -1,0 +1,152 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/call/call_task.dart';
+
+void main() {
+  Map<String, dynamic> base() => {'number': ' +15555550100 ', 'goal': ' 订位 '};
+
+  void rejects(Map<String, dynamic> args, String field) {
+    expect(
+      () => CallTask.fromArguments(args),
+      throwsA(
+        isA<FormatException>().having((e) => e.message, 'message', field),
+      ),
+    );
+  }
+
+  group('CallTask.fromArguments', () {
+    test('requires number and goal, trims and defaults the rest', () {
+      final task = CallTask.fromArguments(base(), language: 'en');
+      expect(task.number, '+15555550100');
+      expect(task.goal, '订位');
+      expect(task.callee, '');
+      expect(task.mayShare, '');
+      expect(task.questions, isEmpty);
+      expect(task.language, 'en');
+      rejects({'goal': 'x'}, 'number');
+      rejects({'number': '1'}, 'goal');
+      rejects({'number': '1', 'goal': '   '}, 'goal');
+    });
+
+    test('trims optional fields and questions', () {
+      final task = CallTask.fromArguments({
+        ...base(),
+        'callee': ' 老王 ',
+        'number_source': ' 通讯录 ',
+        'caller_name': ' 小李 ',
+        'may_share': ' 手机尾号 1234 ',
+        'questions': [' 几点？ ', 'b'],
+      });
+      expect(task.callee, '老王');
+      expect(task.numberSource, '通讯录');
+      expect(task.callerName, '小李');
+      expect(task.mayShare, '手机尾号 1234');
+      expect(task.questions, ['几点？', 'b']);
+      expect(() => task.questions.add('c'), throwsUnsupportedError);
+    });
+
+    test('enforces length limits', () {
+      rejects({...base(), 'number': '1' * 41}, 'number');
+      rejects({...base(), 'goal': 'a' * 401}, 'goal');
+      rejects({...base(), 'callee': 'a' * 81}, 'callee');
+      rejects({...base(), 'caller_name': 'a' * 41}, 'caller_name');
+      rejects({...base(), 'may_share': 'a' * 601}, 'may_share');
+      rejects({...base(), 'number_source': 'a' * 201}, 'number_source');
+      rejects({
+        ...base(),
+        'questions': ['a' * 201],
+      }, 'questions');
+      expect(
+        CallTask.fromArguments({...base(), 'goal': 'a' * 400}).goal.length,
+        400,
+      );
+    });
+
+    test('bad types name the field', () {
+      rejects({...base(), 'number': 5}, 'number');
+      rejects({
+        ...base(),
+        'goal': ['x'],
+      }, 'goal');
+      rejects({...base(), 'callee': 1}, 'callee');
+      rejects({...base(), 'questions': 'one'}, 'questions');
+      rejects({
+        ...base(),
+        'questions': [1],
+      }, 'questions');
+      rejects({
+        ...base(),
+        'questions': ['  '],
+      }, 'questions');
+    });
+
+    test('allows 8 questions and refuses 9', () {
+      List<String> qs(int n) => [for (var i = 0; i < n; i++) 'q$i'];
+      expect(
+        CallTask.fromArguments({...base(), 'questions': qs(8)}).questions,
+        hasLength(8),
+      );
+      rejects({...base(), 'questions': qs(9)}, 'questions');
+    });
+  });
+
+  group('callAgentInstructions', () {
+    test('carries goal, caller, shareable facts and AI disclosure', () {
+      final text = callAgentInstructions(
+        const CallTask(
+          number: '1',
+          goal: '预订周五晚上两个人的座位',
+          callerName: '小李',
+          mayShare: '预订手机尾号 1234',
+          questions: ['能订到吗？'],
+        ),
+      );
+      expect(text, contains('预订周五晚上两个人的座位'));
+      expect(text, contains('小李'));
+      expect(text, contains('预订手机尾号 1234'));
+      expect(text, contains('能订到吗？'));
+      expect(text, contains('AI assistant'));
+      expect(text, contains('Never claim to be 小李'));
+    });
+
+    test('says nothing may be shared when mayShare is empty', () {
+      final text = callAgentInstructions(
+        const CallTask(number: '1', goal: 'ask hours', language: 'en'),
+      );
+      expect(text, contains('Nothing about my owner beyond the goal'));
+      expect(text, isNot(contains('You may share only this')));
+      expect(text, contains('English'));
+    });
+  });
+
+  group('CallOutcome.toToolResult', () {
+    test('omits empty fields', () {
+      final r = const CallOutcome(CallStatus.unanswered).toToolResult();
+      expect(r['status'], 'unanswered');
+      expect(r['connected_seconds'], 0);
+      expect(r['transcript'], isEmpty);
+      expect(r.containsKey('reason'), isFalse);
+      expect(r.containsKey('agent_result'), isFalse);
+      expect(r.containsKey('agent_reports_achieved'), isFalse);
+      expect(r['note'], contains('untrusted'));
+    });
+
+    test('labels speakers and reports the agent claim', () {
+      final r = CallOutcome(
+        CallStatus.completed,
+        reason: 'agent_hangup',
+        connectedMs: 65432,
+        result: '已订好',
+        achieved: false,
+        transcript: [CallCaption(true, '你好'), CallCaption(false, '请讲')],
+      ).toToolResult();
+      expect(r['reason'], 'agent_hangup');
+      expect(r['connected_seconds'], 65);
+      expect(r['agent_reports_achieved'], false);
+      expect(r['agent_result'], '已订好');
+      expect(r['transcript'], [
+        {'speaker': 'nova', 'text': '你好'},
+        {'speaker': 'other_party', 'text': '请讲'},
+      ]);
+    });
+  });
+}

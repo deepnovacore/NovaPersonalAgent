@@ -14,7 +14,10 @@ import androidx.annotation.RequiresApi
 @RequiresApi(Build.VERSION_CODES.S)
 class NovaInCallService : InCallService() {
     private val watcher = object : Call.Callback() {
-        override fun onStateChanged(call: Call, state: Int) = CallLine.changed()
+        override fun onStateChanged(call: Call, state: Int) {
+            if (state == Call.STATE_DISCONNECTED) CallLine.ended(call, removed = false)
+            CallLine.changed()
+        }
     }
 
     /** The one live call, or null when there is none or several (never guess between calls). */
@@ -26,11 +29,13 @@ class NovaInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         call.registerCallback(watcher)
+        CallLine.added(call)
         CallLine.attach(this)
     }
 
     override fun onCallRemoved(call: Call) {
         call.unregisterCallback(watcher)
+        CallLine.ended(call, removed = true)
         CallLine.changed()
     }
 

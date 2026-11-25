@@ -5,6 +5,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import com.nova.nova_mobile.calls.CallBridge
 import com.nova.nova_mobile.phone.PhoneBridge
 
 class MainActivity : FlutterActivity() {
@@ -43,6 +44,7 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(code, permissions, grantResults)
         spacePush?.onRequestPermissionsResult(code, grantResults)
         spaceTools?.onRequestPermissionsResult(code, grantResults)
+        CallBridge.onRequestPermissionsResult(code)
     }
     override fun onActivityResult(code: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(code, resultCode, data)
@@ -51,6 +53,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         PhoneBridge.register(this, flutterEngine)
+        CallBridge.register(this, flutterEngine)
         NovaScheduleBridge.install(this, flutterEngine)
         spacePush = runtime.attachPush(this)
         spaceTools = NovaSpaceTools(this, flutterEngine.dartExecutor.binaryMessenger)

@@ -1,0 +1,301 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import '../voice/providers/realtime_socket.dart' show StreamingPcm16Resampler;
+import '../voice/voice_provider.dart';
+import 'call_platform.dart';
+import 'call_task.dart';
+
+enum CallStage { connecting, dialing, talking, ended }
+
+/// One agent-driven outgoing call. Far-end audio goes to the voice model and
+/// its speech goes to the call; nothing the other party says can reach a tool
+/// other than hanging up or pressing keys.
+class CallSession extends ChangeNotifier {
+  CallSession({
+    required this.platform,
+    required this.provider,
+    required this.task,
+    this.maxSeconds = 600,
+    this.monitor = true,
+    this.silenceLimit = const Duration(seconds: 30),
+  });
+  final CallPlatform platform;
+  final VoiceProvider provider;
+  final CallTask task;
+  final int maxSeconds;
+  final bool monitor;
+  final Duration silenceLimit;
+
+  static const _epoch = 1;
+  static const closingLead = Duration(seconds: 15);
+
+  CallStage stage = CallStage.connecting;
+  final captions = <CallCaption>[];
+  bool monitorOn = false;
+  String? _callId;
+  final _done = Completer<CallOutcome>();
+  StreamSubscription<Map<String, Object?>>? _platformEvents;
+  StreamSubscription<VoiceEvent>? _providerEvents;
+  Timer? _silence, _closing;
+  final _resamplers = <int, StreamingPcm16Resampler>{};
+  final _agentLines = <String, CallCaption>{};
+  final _theirLines = <String, CallCaption>{};
+  final _muted = <String>{};
+  Future<void> _uplink = Future.value(), _capture = Future.value();
+  int _queuedCapture = 0;
+  bool _heardThem = false, _hangingUp = false, _drained = true;
+  Completer<void>? _drain;
+  String _result = '';
+  bool? _achieved;
+  String? _localReason;
+
+  /// Completes exactly once, when the call is over or never started.
+  Future<CallOutcome> run() async {
+    try {
+      _providerEvents = provider.events.listen(
+        _onProvider,
+        onError: (Object _) => _abort('voice_failed'),
+        onDone: () => _abort('voice_disconnected'),
+      );
+      await provider
+          .connect(
+            epoch: _epoch,
+            instructions: callAgentInstructions(task),
+            tools: provider.capabilities.voiceTools ? callAgentTools : const [],
+          )
+          .timeout(const Duration(seconds: 20));
+      if (_done.isCompleted) return _done.future;
+      _platformEvents = platform.events.listen(_onPlatform);
+      _callId = await platform.start(
+        task.number,
+        maxSeconds: maxSeconds,
+        monitor: monitor,
+      );
+      monitorOn = monitor;
+      _stage(CallStage.dialing);
+    } on PlatformException catch (e) {
+      _finish(CallOutcome(CallStatus.failed, reason: e.code));
+    } catch (_) {
+      _finish(const CallOutcome(CallStatus.failed, reason: 'voice_unavailable'));
+    }
+    return _done.future;
+  }
+
+  Future<void> hangup() => _end('local_hangup');
+
+  /// The owner speaks from here on; the agent leaves and does not return.
+  Future<void> takeover() async {
+    final id = _callId;
+    if (id == null || stage == CallStage.ended) return;
+    _localReason = 'takeover';
+    await _quietly(() => platform.takeover(id));
+  }
+
+  void _stage(CallStage next) {
+    if (stage == CallStage.ended) return;
+    stage = next;
+    notifyListeners();
+  }
+
+  void _onPlatform(Map<String, Object?> e) {
+    if (e['callId'] != _callId || stage == CallStage.ended) return;
+    switch (e['type']) {
+      case 'audio_ready':
+        _stage(CallStage.talking);
+        _silence = Timer(silenceLimit, () {
+          if (!_heardThem) unawaited(_end('no_voice'));
+        });
+        final lead = Duration(seconds: maxSeconds) - closingLead;
+        _closing = Timer(lead.isNegative ? Duration.zero : lead, _cue);
+        unawaited(_quietly(() => provider.submitText(callCueConnected)));
+      case 'pcm':
+        final pcm = e['pcm'];
+        if (pcm is Uint8List && stage == CallStage.talking) _sendCapture(pcm);
+      case 'played':
+        _drained = e['drained'] == true;
+        if (_drained && _drain?.isCompleted == false) _drain!.complete();
+      case 'monitor_off':
+        monitorOn = false;
+        notifyListeners();
+      case 'ended':
+        _finish(
+          _outcome(
+            _localReason ?? e['reason'] as String? ?? 'failed',
+            (e['connectedMs'] as num?)?.toInt() ?? 0,
+          ),
+        );
+    }
+  }
+
+  void _cue() {
+    if (stage == CallStage.talking) {
+      unawaited(_quietly(() => provider.submitText(callCueClosing)));
+    }
+  }
+
+  void _sendCapture(Uint8List pcm) {
+    // A stalled model connection must not turn into a backlog of old speech.
+    if (_queuedCapture > 32000) return;
+    _queuedCapture += pcm.length;
+    _capture = _capture
+        .then((_) => provider.sendAudio(pcm).timeout(const Duration(seconds: 1)))
+        .catchError((Object _) {})
+        .whenComplete(() => _queuedCapture -= pcm.length);
+  }
+
+  void _onProvider(VoiceEvent e) {
+    if (e.epoch != _epoch || stage == CallStage.ended) return;
+    final id = _callId;
+    switch (e.kind) {
+      case VoiceEventKind.error:
+        _abort(e.code ?? 'voice_failed');
+      case VoiceEventKind.speechStart:
+        _heardThem = true;
+        // Barge-in: whatever the agent was saying stops now.
+        _muted.addAll(_agentLines.keys);
+        _drained = true;
+        if (id != null) unawaited(_quietly(() => platform.interrupt(id)));
+      case VoiceEventKind.transcript:
+        final text = e.text ?? '';
+        if (text.trim().isEmpty || text.startsWith('[')) break;
+        _heardThem = true;
+        final key = e.itemId ?? 'turn';
+        final line = _theirLines[key];
+        if (line == null) {
+          captions.add(_theirLines[key] = CallCaption(false, text));
+        } else {
+          line.text = e.replace || e.isFinal ? text : line.text + text;
+        }
+        notifyListeners();
+      case VoiceEventKind.text:
+        final key = e.responseId ?? 'response';
+        final line = _agentLines[key];
+        if (line == null) {
+          captions.add(_agentLines[key] = CallCaption(true, e.text ?? ''));
+        } else {
+          line.text = e.replace ? e.text ?? '' : line.text + (e.text ?? '');
+        }
+        notifyListeners();
+      case VoiceEventKind.audio:
+        final pcm = e.pcm;
+        if (pcm == null || id == null || stage != CallStage.talking) break;
+        if (_muted.contains(e.responseId ?? 'response') || _hangingUp) break;
+        final out = e.sampleRate == 24000
+            ? pcm
+            : _resamplers
+                  .putIfAbsent(
+                    e.sampleRate,
+                    () => StreamingPcm16Resampler(e.sampleRate, 24000),
+                  )
+                  .convert(pcm);
+        _drained = false;
+        _uplink = _uplink
+            .then((_) => platform.write(id, out))
+            .catchError((Object _) {});
+      case VoiceEventKind.toolCall:
+        unawaited(_tool(e));
+      default:
+        break;
+    }
+  }
+
+  Future<void> _tool(VoiceEvent e) async {
+    final id = _callId, args = e.arguments ?? const {};
+    if (id == null) return;
+    if (e.name == 'end_call') {
+      final result = args['result'];
+      if (result is String) {
+        _result = result.length > 600 ? result.substring(0, 600) : result;
+      }
+      if (args['achieved'] is bool) _achieved = args['achieved'] as bool;
+      // Let the goodbye reach the other party before the line drops.
+      await _uplink;
+      if (!_drained) {
+        await (_drain = Completer<void>()).future.timeout(
+          const Duration(seconds: 6),
+          onTimeout: () {},
+        );
+      }
+      await _end('agent_hangup');
+    } else if (e.name == 'send_dtmf') {
+      final digits = args['digits'];
+      final ok = digits is String && RegExp(r'^[0-9*#]{1,32}$').hasMatch(digits);
+      if (ok) await _quietly(() => platform.dtmf(id, digits));
+      final call = e.callId;
+      if (call == null) return;
+      final item = 'dtmf:$call';
+      await _quietly(() async {
+        await provider.injectHostItem(
+          VoiceHostItem(
+            id: item,
+            callId: call,
+            text: ok ? 'Keys pressed.' : 'Invalid keys; nothing was pressed.',
+          ),
+        );
+        await provider.requestHostResponse(item);
+      });
+    }
+  }
+
+  Future<void> _end(String reason) async {
+    final id = _callId;
+    if (stage == CallStage.ended || _hangingUp) return;
+    _hangingUp = true;
+    _localReason = reason;
+    if (id == null) {
+      _finish(_outcome(reason, 0));
+      return;
+    }
+    await _quietly(() => platform.hangup(id));
+    // The native `ended` event completes the run; do not wait on it forever.
+    Timer(const Duration(seconds: 8), () => _finish(_outcome(reason, 0)));
+  }
+
+  void _abort(String reason) {
+    if (stage == CallStage.ended) return;
+    if (_callId == null) {
+      _finish(CallOutcome(CallStatus.failed, reason: reason));
+    } else {
+      unawaited(_end(reason));
+    }
+  }
+
+  CallOutcome _outcome(String reason, int connectedMs) => CallOutcome(
+    switch (reason) {
+      'agent_hangup' || 'remote_hangup' || 'local_hangup' =>
+        connectedMs > 0 || reason != 'remote_hangup'
+            ? CallStatus.completed
+            : CallStatus.unanswered,
+      'unanswered' || 'rejected' || 'canceled' => CallStatus.unanswered,
+      'busy' => CallStatus.busy,
+      'no_voice' => CallStatus.noVoice,
+      'takeover' => CallStatus.takenOver,
+      'time_limit' => CallStatus.timeLimit,
+      _ => CallStatus.failed,
+    },
+    reason: reason,
+    connectedMs: connectedMs,
+    result: _result,
+    achieved: _achieved,
+    transcript: List.unmodifiable(captions.where((c) => c.text.trim().isNotEmpty)),
+  );
+
+  void _finish(CallOutcome outcome) {
+    if (_done.isCompleted) return;
+    stage = CallStage.ended;
+    _silence?.cancel();
+    _closing?.cancel();
+    unawaited(_platformEvents?.cancel());
+    unawaited(_providerEvents?.cancel());
+    unawaited(_quietly(provider.close));
+    _done.complete(outcome);
+    notifyListeners();
+  }
+
+  static Future<void> _quietly(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (_) {}
+  }
+}

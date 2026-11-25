@@ -1,0 +1,7 @@
+<resources>
+    <string name="call_notify_channel">Nova 代打电话</string>
+    <string name="call_notify_title">Nova 正在通话</string>
+    <string name="call_notify_text">Nova 正在用你的手机号替你通话，你可以随时接管或挂断。</string>
+    <string name="call_notify_takeover">接管</string>
+    <string name="call_notify_hangup">挂断</string>
+</resources>

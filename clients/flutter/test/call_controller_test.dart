@@ -1,0 +1,175 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/call/call_controller.dart';
+import 'package:nova_mobile/call/call_platform.dart';
+import 'package:nova_mobile/call/call_task.dart';
+import 'package:nova_mobile/voice/voice_provider.dart';
+
+import 'fixtures/call_fakes.dart';
+
+const _args = {'number': '+1 555 555 0100', 'goal': '订位', 'callee': '小店'};
+
+void main() {
+  late FakeCallPlatform platform;
+  late FakeVoiceProvider provider;
+  late int presented, before;
+  late List<CallOutcome> after;
+  VoiceProvider? created;
+
+  CallController build({
+    Duration window = const Duration(minutes: 2),
+    bool withProvider = true,
+  }) {
+    created = withProvider ? provider : null;
+    return CallController(
+      platform: platform,
+      createProvider: () async => created,
+      present: () => presented++,
+      beforeCall: () async => before++,
+      afterCall: (o) async => after.add(o),
+      confirmWindow: window,
+    );
+  }
+
+  setUp(() {
+    platform = FakeCallPlatform();
+    provider = FakeVoiceProvider();
+    presented = before = 0;
+    after = [];
+  });
+
+  test('invalid arguments are refused before anything is shown', () async {
+    final calls = build();
+    final result = await calls.request({'goal': 'x'});
+    expect(result, {'status': 'refused', 'reason': 'invalid_number'});
+    expect(presented, 0);
+    expect(calls.proposal, isNull);
+  });
+
+  test('a platform refusal code is passed through', () async {
+    platform.validateError = PlatformException(code: 'emergency_number');
+    final result = await build().request(_args);
+    expect(result, {'status': 'refused', 'reason': 'emergency_number'});
+  });
+
+  test('unsupported devices are refused', () async {
+    platform.readiness = const CallReadiness(
+      supported: false,
+      helper: false,
+      granted: false,
+      phonePermission: false,
+      phase: 'none',
+    );
+    final result = await build().request(_args);
+    expect(result['reason'], 'unsupported');
+  });
+
+  test('a proposal is presented and decline cancels without dialing', () async {
+    final calls = build();
+    final pending = calls.request(_args);
+    await settle();
+    expect(presented, 1);
+    expect(calls.proposal!.task.number, '+15555550100');
+    expect(calls.proposal!.task.goal, '订位');
+    calls.decline();
+    final result = await pending;
+    expect(result['status'], 'declined');
+    expect(calls.proposal, isNull);
+    expect(calls.session, isNull);
+    expect(platform.calls('start'), isEmpty);
+    expect(before, 0);
+  });
+
+  test('confirming while not ready does nothing', () async {
+    platform.readiness = const CallReadiness(
+      supported: true,
+      helper: true,
+      granted: false,
+      phonePermission: false,
+      phase: 'none',
+    );
+    final calls = build();
+    final pending = calls.request(_args);
+    await settle();
+    calls.confirm(calls.proposal!.task);
+    await settle();
+    expect(calls.proposal, isNotNull);
+    expect(calls.proposal!.decision.isCompleted, isFalse);
+    expect(platform.calls('start'), isEmpty);
+
+    // Setting up makes it ready, after which confirming works.
+    platform.readiness = const CallReadiness(
+      supported: true,
+      helper: true,
+      granted: true,
+      phonePermission: true,
+      phase: 'ready',
+    );
+    expect(await calls.setUp(), isNull);
+    expect(calls.proposal!.readiness.ready, isTrue);
+    calls.decline();
+    await pending;
+  });
+
+  test('setUp reports why it failed', () async {
+    final calls = build();
+    platform.permissionGranted = false;
+    expect(await calls.setUp(), 'phone_permission_denied');
+    platform.prepareError = 'companion_not_granted';
+    expect(await calls.setUp(), 'companion_not_granted');
+  });
+
+  test('confirm runs the call and returns the outcome to the model', () async {
+    final calls = build();
+    final pending = calls.request(_args);
+    await settle();
+    expect(await calls.request(_args), {
+      'status': 'refused',
+      'reason': 'call_in_progress',
+    });
+
+    calls.confirm(calls.proposal!.task.copyWith(goal: '改成订三位'));
+    await settle();
+    expect(before, 1);
+    expect(calls.proposal, isNull);
+    expect(calls.session, isNotNull);
+    expect(provider.instructions, contains('改成订三位'));
+    expect(platform.calls('start'), ['start:+15555550100']);
+    // Still busy while the call runs.
+    expect((await calls.request(_args))['reason'], 'call_in_progress');
+
+    platform.push('ended', {'reason': 'remote_hangup', 'connectedMs': 3000});
+    final result = await pending;
+    expect(result['status'], 'completed');
+    expect(result['connected_seconds'], 3);
+    expect(after.single.status, CallStatus.completed);
+    expect(calls.session, isNull);
+    expect(calls.outcome, same(after.single));
+    expect(calls.idle, isTrue);
+
+    calls.dismissOutcome();
+    expect(calls.outcome, isNull);
+  });
+
+  test('an unanswered confirmation expires as declined', () async {
+    final calls = build(window: const Duration(milliseconds: 30));
+    final result = await calls.request(_args);
+    expect(result['status'], 'declined');
+    expect(calls.proposal, isNull);
+    expect(platform.calls('start'), isEmpty);
+    expect((await calls.request(_args))['status'], 'declined');
+  });
+
+  test('no configured voice service fails before touching the mic', () async {
+    final calls = build(withProvider: false);
+    final pending = calls.request(_args);
+    await settle();
+    calls.confirm(calls.proposal!.task);
+    final result = await pending;
+    expect(result['status'], 'failed');
+    expect(result['reason'], 'voice_not_configured');
+    expect(before, 0);
+    expect(platform.calls('start'), isEmpty);
+    expect(after.single.reason, 'voice_not_configured');
+  });
+}

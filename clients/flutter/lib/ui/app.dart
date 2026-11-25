@@ -23,6 +23,9 @@ import 'local_profile_results.dart';
 import 'local_schedules_page.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
+import '../call/call_controller.dart';
+import '../call/call_platform.dart';
+import '../call/call_sheet.dart';
 import '../voice/audio_owner.dart';
 import '../voice/voice_companion.dart';
 import '../voice/phone_task_pet.dart';
@@ -231,6 +234,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   final audioOwner = AudioOwner();
   late final OwnedAudioPort phoneAudio;
   PhoneVoiceSession? phoneVoice;
+  CallController? callController;
+  bool _callSheetOpen = false, _resumeVoiceAfterCall = false;
   VoiceDelegateBridge? voiceDelegates;
   (bool, bool, bool)? _voiceUiState;
   final voiceSettings = VoiceSettings();
@@ -288,6 +293,29 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     requestMicrophone =
         widget.requestMicrophone ?? nativeAudio.requestMicrophone;
     phoneAudio = OwnedAudioPort(audio, audioOwner);
+    if (nativePhoneBridgeAvailable &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      callController = CallController(
+        platform: ChannelCallPlatform(),
+        language: () => language,
+        present: _presentCall,
+        createProvider: () async {
+          final config = await voiceSettings.read();
+          return config == null ? null : createVoiceProvider(config);
+        },
+        // The carrier call and a live voice chat cannot share the audio path.
+        beforeCall: () async {
+          final voice = phoneVoice;
+          _resumeVoiceAfterCall =
+              voice != null && (voice.active || voice.connecting);
+          if (_resumeVoiceAfterCall) await voice!.stop();
+        },
+        afterCall: (_) async {
+          if (_resumeVoiceAfterCall && mounted) await _startPhoneVoice();
+          _resumeVoiceAfterCall = false;
+        },
+      );
+    }
     if (audio is ChannelAudio) _companion = NativeVoiceCompanion();
     final companion = _companion;
     if (phoneRun != null && companion != null && nativePhoneBridgeAvailable) {
@@ -507,6 +535,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     listDeviceApps: listDeviceApps,
                     readDeviceTasks: readDeviceTasks,
                     requestDeviceTask: requestDeviceTask,
+                    placeCall: callController?.request,
                   ),
           );
       host.deviceHeldByOther ??= () =>
@@ -1585,6 +1614,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       builder: (_) => DevicesPage(host: lifeHost, language: language),
     ),
   );
+
+  void _presentCall() {
+    final calls = callController;
+    if (!mounted || calls == null || _callSheetOpen) return;
+    _callSheetOpen = true;
+    unawaited(
+      showCallSheet(context, calls, language: language).whenComplete(() {
+        _callSheetOpen = false;
+        // Closing the sheet never leaves a proposal waiting unseen.
+        calls.decline();
+      }),
+    );
+  }
 
   Future<void> _messageDisplaySettings() async {
     final selected = await showModalBottomSheet<bool>(
