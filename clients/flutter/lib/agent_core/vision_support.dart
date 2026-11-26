@@ -81,7 +81,12 @@ final _textOnly = <RegExp>[
   RegExp(r'deepseek-(chat|reasoner|r1|v[23])'),
   RegExp(r'(^|[-_/])(o1|o3)-mini'),
   RegExp(r'gpt-3\.5'),
-  RegExp(r'^qwen(\d(\.\d)?)?-(turbo|plus|max|flash|coder|long|math)'),
+  // Measured against Bailian: the unnumbered plus, max and flash accept a
+  // picture and answer as if there were none; qwen3.5 to 3.7 plus and flash
+  // read it.
+  RegExp(
+    r'^qwen(?!3\.[5-9]-(plus|flash))(\d(\.\d)?)?-(turbo|plus|max|flash|coder|long|math)',
+  ),
   RegExp(r'^qwq'),
   RegExp(r'^glm-\d(\.\d)?(-(air|flash|plus|long|x))?$'),
   RegExp(r'^kimi-k\d'),
@@ -109,6 +114,7 @@ final _vision = <RegExp>[
   RegExp(r'^(pixtral|internvl)'),
   RegExp(r'^mistral-(medium|small)-3'),
   RegExp(r'^deepseek-flash$'),
+  RegExp(r'^qwen3\.[5-9]-(plus|flash)'),
 ];
 
 /// Best guess from the model id alone, used when no listing answered.

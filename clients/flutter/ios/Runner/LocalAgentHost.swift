@@ -268,7 +268,7 @@ import UIKit
   private func schema(_ scope: String) -> [String: Any] {
     let detail = scope == "nova"
       ? "Nova input: op create or update; kind todo or goal; title, note, importance normal/high, todo due YYYY-MM-DD or goal_id, goal success_criteria. Update requires observed id and integer expected_version; status todo open/doing/waiting/done/cancelled or goal active/paused/completed/archived."
-      : "Native input: op create or update; title, note. Create requires observed calendar_id. Update requires observed id and string expected_version; cannot move calendar or edit recurring/shared attendee events. Calendar create requires ISO8601 start and end with timezone. Reminders supports ISO8601 due and boolean completed."
+      : "Native input: op create or update; title, note. Create requires observed calendar_id. Update requires observed id and string expected_version; cannot move calendar or edit recurring/shared attendee events. Calendar create requires ISO8601 start and end with timezone. Calendar events also take location (the place name or address as text) and alarm_minutes (whole minutes before the start to alert, 0 to 10080); set them when the request names a place or asks to be reminded. Reminders supports ISO8601 due and boolean completed."
     return ["type": "object", "additionalProperties": false, "required": ["kind", "summary"], "properties": [
       "kind": ["type": "string", "enum": ["action", "complete", "wait"]], "summary": ["type": "string"],
       "action": ["type": "object", "additionalProperties": false, "required": ["tool", "input"], "properties": [

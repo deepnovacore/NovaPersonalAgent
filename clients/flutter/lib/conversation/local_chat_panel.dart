@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import '../agent_core/image_attachments.dart';
 import 'package:image_picker/image_picker.dart';
 import '../agent_core/model_client.dart' show ModelConfiguration;
 import '../agent_core/vision_support.dart';
@@ -584,7 +585,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             );
       for (final file in picked.take(room)) {
         try {
-          final saved = await workspace.importImage(await file.readAsBytes());
+          final saved = await workspace.importImage(
+            await sendableImage(await file.readAsBytes()),
+          );
           attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
         } catch (_) {
           failed = true;
@@ -614,6 +617,36 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     return workspace == null
         ? Future.error(StateError('no workspace'))
         : workspace.documentSnapshot(path);
+  }
+
+  /// Puts something shared from outside the app into this conversation and
+  /// sends it. While Nova is busy it waits in the composer as a draft the
+  /// user can see. Returns false, changing nothing, when the composer already
+  /// holds a draft of its own.
+  Future<bool> acceptShared(
+    String text,
+    List<Map<String, dynamic>> files,
+  ) async {
+    if (!mounted ||
+        pickingAttachment ||
+        input.text.trim().isNotEmpty ||
+        attachments.isNotEmpty) {
+      return false;
+    }
+    setState(() {
+      input.text = text;
+      attachments
+        ..addAll(files.where((f) => f['kind'] == 'image').take(_maxImages))
+        ..addAll(files.where((f) => f['kind'] != 'image').take(4));
+    });
+    if (!widget.host.busy &&
+        !widget.voiceBusy &&
+        !widget.externalTaskBusy &&
+        widget.onVoiceText == null &&
+        dictation?.busy != true) {
+      unawaited(_send());
+    }
+    return true;
   }
 
   Future<void> _pickAttachment() async {

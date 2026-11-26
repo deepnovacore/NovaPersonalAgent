@@ -37,6 +37,7 @@ xcodebuild build -workspace ios/Runner.xcworkspace -scheme Runner \
 app="$NOVA_CI_ROOT/derived/Build/Products/Debug-iphoneos/Runner.app"
 test -s "$app/Runner"
 test -s "$app/PlugIns/NovaNotificationService.appex/NovaNotificationService"
+test -s "$app/PlugIns/NovaShareExtension.appex/NovaShareExtension"
 test -s "$app/NovaAlpine/meta.db"
 test -d "$app/NovaAlpine/data"
 test -s "$app/Frameworks/App.framework/App"

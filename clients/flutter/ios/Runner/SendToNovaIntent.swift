@@ -1,0 +1,46 @@
+import AppIntents
+import Foundation
+import UniformTypeIdentifiers
+
+/// "Send to Nova" for Shortcuts, Spotlight, Back Tap and the Action Button.
+/// It puts the content in the shared inbox and opens the app, which takes it
+/// from there exactly like something shared from another app.
+@available(iOS 16.0, *)
+struct SendToNovaIntent: AppIntent {
+  static var title: LocalizedStringResource = "发给 Nova"
+  static var description = IntentDescription("把截屏、图片、文件或一段文字交给 Nova。")
+  static var openAppWhenRun = true
+
+  @Parameter(title: "内容") var files: [IntentFile]?
+  @Parameter(title: "说明") var note: String?
+
+  func perform() async throws -> some IntentResult {
+    var attachments: [(name: String, data: Data)] = []
+    var text: String?
+    for file in (files ?? []).prefix(NovaInbox.fileLimit) {
+      let type = file.type ?? UTType(filenameExtension: (file.filename as NSString).pathExtension)
+      if type?.conforms(to: .image) == true {
+        guard let picture = NovaInbox.jpeg(file.data) else { continue }
+        attachments.append((name: ((file.filename as NSString).deletingPathExtension) + ".jpg", data: picture))
+      } else if type?.conforms(to: .plainText) == true, text == nil {
+        text = String(data: file.data, encoding: .utf8)
+      } else {
+        attachments.append((name: file.filename, data: file.data))
+      }
+    }
+    try NovaInbox.add(note: note ?? "", text: text, url: nil, files: attachments)
+    return .result()
+  }
+}
+
+@available(iOS 16.4, *)
+struct NovaShortcuts: AppShortcutsProvider {
+  static var appShortcuts: [AppShortcut] {
+    AppShortcut(
+      intent: SendToNovaIntent(),
+      phrases: ["发给 \(.applicationName)", "Send to \(.applicationName)"],
+      shortTitle: "发给 Nova",
+      systemImageName: "paperplane"
+    )
+  }
+}

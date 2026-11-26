@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NovaPushKeychainGroup</key><string>$(AppIdentifierPrefix)$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
+	<key>NovaAppGroup</key><string>group.$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array><string>com.nova.mobile.schedule.refresh</string></array>
 	<key>UIBackgroundModes</key>
