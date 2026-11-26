@@ -502,6 +502,34 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
   }
 
+  /// Puts something shared from outside the app into this conversation and
+  /// sends it. While Nova is busy it waits in the composer as a draft the
+  /// user can see. Returns false, changing nothing, when the composer already
+  /// holds a draft of its own.
+  Future<bool> acceptShared(
+    String text,
+    List<Map<String, dynamic>> files,
+  ) async {
+    if (!mounted ||
+        pickingAttachment ||
+        input.text.trim().isNotEmpty ||
+        attachments.isNotEmpty) {
+      return false;
+    }
+    setState(() {
+      input.text = text;
+      attachments.addAll(files.take(4));
+    });
+    if (!widget.host.busy &&
+        !widget.voiceBusy &&
+        !widget.externalTaskBusy &&
+        widget.onVoiceText == null &&
+        dictation?.busy != true) {
+      unawaited(_send());
+    }
+    return true;
+  }
+
   Future<void> _chooseAttachment() async {
     final photo = await showModalBottomSheet<bool>(
       context: context,

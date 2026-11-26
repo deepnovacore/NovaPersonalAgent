@@ -100,6 +100,8 @@ import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
 import 'mcp_page.dart';
+import 'quick_entry_page.dart';
+import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
 import 'package:path_provider/path_provider.dart';
@@ -326,9 +328,41 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bailianKey: () async =>
         (await ProviderCredentials().resolve(McpHub.bailianEndpoint))?.key,
   );
+  late final _resumed = _ResumeObserver(_takeShared);
+  bool _takingShared = false;
+
+  /// Moves what was shared to Nova from outside the app into the main chat.
+  /// An item leaves the native inbox only once the chat has it.
+  Future<void> _takeShared() async {
+    final workspace = agentCore?.tools?.registry.workspace;
+    if (_takingShared || !mounted || workspace == null) return;
+    _takingShared = true;
+    try {
+      const inbox = ShareInbox();
+      for (final item in await inbox.list()) {
+        if (!mounted) return;
+        if (_tab != HomeTab.chat) setState(() => _tab = HomeTab.chat);
+        await WidgetsBinding.instance.endOfFrame;
+        final panel = localConversation.currentState;
+        if (panel == null ||
+            panel.widget.conversationId != ConversationStore.mainId) {
+          return;
+        }
+        final files = await importSharedFiles(item, workspace);
+        if (!await panel.acceptShared(item.message(language), files)) return;
+        await inbox.remove(item.id);
+        // One at a time: the next is taken the next time the app comes forward.
+        return;
+      }
+    } finally {
+      _takingShared = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(_resumed);
     unawaited(_mcp.reload());
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
@@ -673,6 +707,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
+        // Something shared while the app was closed is waiting for the chat.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _takeShared());
         _taskNotifier = TaskOutcomeNotifier(
           host,
           onForeground: _showTaskNotice,
@@ -1954,6 +1990,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             _t('网站登录', 'Website sign-ins'),
             LucideIcons.keyRound,
           ),
+        if (defaultTargetPlatform == TargetPlatform.iOS)
+          (
+            'quick_entry',
+            _t('更快交给 Nova', 'Send to Nova faster'),
+            LucideIcons.zap,
+          ),
         ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
       ]),
       SettingsSection(_t('数据', 'Data'), [
@@ -2008,6 +2050,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         );
         unawaited(_mcp.reload());
         if (mounted) setState(() => _modelRevision++);
+      case 'quick_entry':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => QuickEntryPage(language: language),
+          ),
+        );
       case 'mcp':
         await Navigator.of(context).push<void>(
           CupertinoPageRoute(
@@ -2378,6 +2426,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(_resumed);
     _mcp.dispose();
     _speechPlayer?.dispose();
     _closeDiary?.call();
@@ -3115,5 +3164,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ),
     );
     return page;
+  }
+}
+
+/// Runs [onResume] each time the app comes to the foreground, whatever state
+/// it comes from.
+class _ResumeObserver with WidgetsBindingObserver {
+  _ResumeObserver(this.onResume);
+  final VoidCallback onResume;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) onResume();
   }
 }
