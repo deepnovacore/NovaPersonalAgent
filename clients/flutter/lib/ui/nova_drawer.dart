@@ -264,7 +264,10 @@ class _Row extends StatelessWidget {
                 ),
                 if (subtitle case final text?) ...[
                   const SizedBox(width: 8),
-                  Flexible(
+                  // Not Flexible: that would split the row with the label
+                  // and leave the status mid-row.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 120),
                     child: Text(
                       text,
                       maxLines: 1,
