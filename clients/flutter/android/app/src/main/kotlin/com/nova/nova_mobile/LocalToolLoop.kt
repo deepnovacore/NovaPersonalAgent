@@ -276,6 +276,11 @@ class LocalToolLoop(
                     throw error
                 }
                 taps.observe(observation)
+                // Debug builds only: is a phone control on this screen at all?
+                if(lookup && BuildConfig.DEBUG) runCatching {
+                    val names = host.screenTexts(observation).filter { it.contains("电话") || it.contains("phone", true) || PhoneLookup.digits(it).length >= 7 }
+                    android.util.Log.i("NovaAgentStep", "lookup screen: phoneish=${names.size} ${names.take(4).map { it.take(24) }}")
+                }
                 if(!host.active()) return
                 val progressResult = progress.observe(observation, previousAction)
                 previousAction = null
@@ -283,6 +288,7 @@ class LocalToolLoop(
                 observation.put("progress_note", progressResult.note)
                 stage = "model"
                 var decision: ToolDecision? = null
+                var debugLabel: String? = null
                 var stepRepairs = 0
                 // Parsing and deterministic pre-dispatch refusals share one repair budget.
                 // Reuse the same frame/turn: repairs consume neither observations nor progress checks.
@@ -290,11 +296,14 @@ class LocalToolLoop(
                     if(!host.active()) return
                     try {
                         val proposed = model(observation, turn)
+                        // Debug builds only: which control a refused step aimed at. Labels are app UI text.
+                        debugLabel = if(BuildConfig.DEBUG) taps.target(proposed.action, observation)?.element?.let { "${it.optString("name")}|${it.optString("content_description")}".take(60) } else null
                         if(lookup) lookupCheck(proposed, observation, taps)
                         taps.check(taps.target(proposed.action, observation))
                         decision = proposed
                     } catch(error: Exception) {
                         val code = repairCode(rootCause(error))
+                        if(BuildConfig.DEBUG) runCatching { android.util.Log.i("NovaAgentStep", "refused code=$code lookup=$lookup target=$debugLabel") }
                         if(!host.active()) return
                         if(code == null || stepRepairs >= 2 || repairRetries >= 6) throw error
                         stepRepairs++
