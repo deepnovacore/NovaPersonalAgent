@@ -4,6 +4,9 @@ export 'space_language.dart' show spacePlatformLanguage;
 import '../experience/persona.dart';
 import '../generic/shared_ideas.dart';
 import '../generic/nova_opening.dart';
+import '../ui/home_header.dart';
+import '../ui/nova_drawer.dart';
+import '../ui/settings_page.dart';
 import '../ui/shared_idea_suggestions.dart';
 import '../services/preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1112,6 +1115,77 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     onPressed: widget.onSwitchSpace,
     icon: const Icon(LucideIcons.arrowLeftRight, size: 23),
   );
+
+  final _scaffold = GlobalKey<ScaffoldState>();
+  void _openDrawer() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _scaffold.currentState?.openDrawer();
+  }
+
+  /// The header's call key: starts a call, or shows the one running.
+  void _callFromHeader() {
+    if (voiceCall?.busy == true) {
+      _show(() {
+        tab = HomeTab.chat;
+        _callPanel = true;
+      });
+    } else {
+      unawaited(_startCall());
+    }
+  }
+
+  String _hostLine(SpaceClientState state) => state.waitingForApproval
+      ? t('等待电脑确认', 'Waiting for the computer')
+      : state.hostOnline
+      ? t('电脑在线', 'Computer online')
+      : t('电脑离线', 'Computer offline');
+
+  Widget _drawer(SpaceClientController c) => NovaDrawer(
+    avatar: petAvatar,
+    language: language,
+    title: widget.space.name,
+    subtitle: _hostLine(c.state),
+    headerActions: [
+      NovaDrawerItem(
+        id: 'refresh',
+        icon: LucideIcons.rotateCw,
+        label: t('刷新', 'Refresh'),
+        onTap: () => unawaited(c.sync()),
+      ),
+      NovaDrawerItem(
+        id: 'switch_space',
+        icon: LucideIcons.arrowLeftRight,
+        label: t('切换 Space', 'Switch Space'),
+        onTap: widget.onSwitchSpace,
+      ),
+    ],
+    items: [
+      NovaDrawerItem(
+        id: 'activity',
+        icon: LucideIcons.bell,
+        label: t('执行动态', 'Execution activity'),
+        onTap: () => unawaited(
+          _openPersonalPage(
+            t('执行动态', 'Execution activity'),
+            () => _executionActivity(c.state),
+          ),
+        ),
+      ),
+      NovaDrawerItem(
+        id: 'connectors',
+        icon: LucideIcons.link,
+        label: t('连接器', 'Connectors'),
+        onTap: () => unawaited(_openSetting(c, 'connectors')),
+      ),
+      NovaDrawerItem(
+        id: 'assistant',
+        icon: LucideIcons.userRound,
+        label: t('助手设置', 'Assistant settings'),
+        onTap: () => unawaited(_openSetting(c, 'assistant')),
+      ),
+    ],
+    onSettings: () => unawaited(_settings(c)),
+  );
   @override
   void initState() {
     super.initState();
@@ -1932,21 +2006,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
             children: _approvals(state),
           ),
         ),
-      if (state.cards('notifications').isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => _openPersonalPage(
-                t('执行动态', 'Execution activity'),
-                () => _executionActivity(state),
-              ),
-              icon: const Icon(LucideIcons.bell, size: 17),
-              label: Text(t('执行动态', 'Execution activity')),
-            ),
-          ),
-        ),
       Expanded(
         child: ConversationHome(
           changes: state,
@@ -2202,35 +2261,12 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                       child: ValueListenableBuilder<TextEditingValue>(
                         valueListenable: chat,
                         builder: (context, value, _) {
-                          // With nothing to send the key starts a call.
-                          final callKey =
-                              tab == HomeTab.chat &&
-                              _voiceAvailable(state) &&
-                              value.text.trim().isEmpty;
                           return IconButton.filled(
-                            key: callKey
-                                ? const ValueKey('space.call.start')
-                                : null,
-                            tooltip: callKey
-                                ? t('语音通话', 'Voice call')
-                                : t('发送', 'Send'),
-                            onPressed: callKey
-                                ? state.hostOnline &&
-                                          voiceCall?.busy != true &&
-                                          dictation?.busy != true
-                                      ? _startCall
-                                      : null
-                                : canSend
-                                ? send
-                                : null,
-                            icon: Icon(
-                              callKey ? LucideIcons.phone : LucideIcons.arrowUp,
-                              size: callKey ? 20 : 22,
-                            ),
+                            tooltip: t('发送', 'Send'),
+                            onPressed: canSend ? send : null,
+                            icon: const Icon(LucideIcons.arrowUp, size: 22),
                             style: IconButton.styleFrom(
-                              backgroundColor: callKey
-                                  ? Nova.voice
-                                  : Nova.accent,
+                              backgroundColor: Nova.accent,
                               foregroundColor: Nova.onAccent,
                               disabledBackgroundColor: Nova.separator,
                               disabledForegroundColor: Nova.tertiary,
@@ -2361,41 +2397,34 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     },
   );
 
-  Future<void> _settings(SpaceClientController c) async {
-    final choice = await showSettingsSheet(
-      context,
-      language: language,
-      builder: (context) => ListView(
-        padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
-        children: [
-          SettingsGroup(
-            title: t('对话', 'Conversation'),
-            rows: [
-              ...conversationSettingsRows(language),
-              if (_voiceMessages != null)
-                (
-                  'speech',
-                  t('语音播放', 'Voice playback'),
-                  LucideIcons.volume2,
-                ),
-              ('api_keys', t('API 密钥', 'API keys'), LucideIcons.lock),
-            ],
-          ),
-          SettingsGroup(
-            title: t('更多', 'More'),
-            rows: [
-              ('connectors', t('连接器', 'Connectors'), LucideIcons.link),
-              (
-                'assistant',
-                t('助手设置', 'Assistant settings'),
-                LucideIcons.userRound,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    if (!mounted || choice == null) return;
+  Future<void> _settings(SpaceClientController c) => showSettingsPage(
+    context,
+    language: () => language,
+    changes: c.state,
+    sections: () => [
+      SettingsSection(t('模型与密钥', 'Models and keys'), [
+        ('model_services', t('模型服务', 'Model services'), LucideIcons.server),
+        ('api_keys', t('API 密钥', 'API keys'), LucideIcons.lock),
+      ]),
+      SettingsSection(t('对话', 'Conversation'), [
+        if (_voiceMessages != null)
+          ('speech', t('语音播放', 'Voice playback'), LucideIcons.volume2),
+        (
+          'pet_avatar',
+          t('星核兽头像', 'Star Beast avatar'),
+          LucideIcons.circleUserRound,
+        ),
+      ]),
+      SettingsSection(t('Space 与电脑', 'Space and computer'), [
+        ('devices', t('设备', 'Devices'), LucideIcons.monitor),
+      ]),
+    ],
+    onOpen: (id) => _openSetting(c, id),
+  );
+
+  /// Opens one Settings or drawer destination by its row id.
+  Future<void> _openSetting(SpaceClientController c, String choice) async {
+    if (!mounted) return;
     switch (choice) {
       case 'devices':
         await _openPersonalPage(t('设备', 'Devices'), () => _devices(c));
@@ -2685,51 +2714,41 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         (tab == HomeTab.chat || tab == HomeTab.tasks) && !disconnected
         ? _notice(state)
         : null;
+    final openTask = tab == HomeTab.tasks && taskOpen;
     return Scaffold(
+      key: _scaffold,
       extendBody: true,
-      appBar: AppBar(
-        toolbarHeight: 64,
-        leading: tab == HomeTab.tasks && taskOpen
-            ? IconButton(
-                tooltip: t('返回任务', 'Back to tasks'),
-                icon: const Icon(LucideIcons.chevronLeft),
-                onPressed: () {
-                  _show(() => taskOpen = false);
-                },
-              )
-            : tab == HomeTab.me
-            ? null
-            : IconButton(
-                tooltip: t('刷新', 'Refresh'),
-                onPressed: () => c.sync(),
-                icon: const Icon(LucideIcons.rotateCw, size: 23),
+      drawer: _drawer(c),
+      drawerEnableOpenDragGesture: !openTask,
+      drawerEdgeDragWidth: 24,
+      appBar: tab == HomeTab.chat
+          ? NovaHomeHeader(
+              avatar: petAvatar,
+              language: language,
+              subtitle: _hostLine(state),
+              calling: voiceCall?.busy == true,
+              callVisible: _voiceAvailable(state),
+              callAvailable: state.hostOnline && dictation?.busy != true,
+              callUnavailableReason: t(
+                '电脑离线，暂时不能通话',
+                'The computer is offline, so calls are unavailable',
               ),
-        automaticallyImplyLeading: false,
-        centerTitle: true,
-        title: tab == HomeTab.chat
-            ? PetAvatarTitle(
-                store: petAvatar,
-                title: 'NovaCore',
-                language: language,
-              )
-            : Text(
-                tab.label(language),
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -.5,
-                ),
-              ),
-        actions: [
-          IconButton(
-            tooltip: t('设置', 'Settings'),
-            icon: const Icon(LucideIcons.settings2, size: 23),
-            onPressed: () => _settings(c),
-          ),
-          _switchSpaceButton(),
-          const SizedBox(width: 10),
-        ],
-      ),
+              onMenu: _openDrawer,
+              onCall: _callFromHeader,
+            )
+          : NovaPageBar(
+              language: language,
+              onMenu: openTask ? null : _openDrawer,
+              leading: openTask
+                  ? IconButton(
+                      tooltip: t('返回任务', 'Back to tasks'),
+                      icon: const Icon(LucideIcons.chevronLeft),
+                      onPressed: () {
+                        _show(() => taskOpen = false);
+                      },
+                    )
+                  : null,
+            ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2756,9 +2775,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           ? null
           : BottomAppBarTabs(
               tab: tab,
-              avatar: petAvatar,
               language: language,
-              calling: voiceCall?.busy == true,
               onTap: (next) {
                 FocusManager.instance.primaryFocus?.unfocus();
                 if (next != tab) _show(() => tab = next);

@@ -576,7 +576,6 @@ void main() {
             body: LocalChatPanel(
               host: host,
               conversationId: chat,
-              onVoice: () {},
               externalTaskBusy: true,
               onCancelExternalTask: () {},
               onVoiceText: inCall ? (_) async {} : null,
@@ -585,7 +584,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byTooltip('实时语音'), inCall ? findsNothing : findsOneWidget);
+      expect(find.byTooltip('实时语音'), findsNothing);
       expect(find.byTooltip('停止任务'), findsOneWidget);
     }
     await tester.pumpWidget(const SizedBox());

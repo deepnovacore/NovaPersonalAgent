@@ -26,8 +26,9 @@ import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
 import '../call/call_answering.dart';
 import '../call/call_controller.dart';
-import 'call_answering_settings.dart';
+import 'calls_page.dart';
 import '../call/call_platform.dart';
+import '../call/call_records.dart';
 import '../call/call_sheet.dart';
 import '../call/number_lookup.dart';
 import '../voice/audio_owner.dart';
@@ -76,6 +77,9 @@ import 'workbench_page.dart';
 import 'components.dart';
 import 'connectors_page.dart';
 import 'settings_sheet.dart';
+import 'settings_page.dart';
+import 'home_header.dart';
+import 'nova_drawer.dart';
 import 'pet_avatar.dart';
 import 'provider_credentials_sheet.dart';
 import 'theme.dart';
@@ -261,6 +265,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
   PhoneVoiceSession? phoneVoice;
   CallController? callController;
+  CallRecordStore? callRecords;
   bool _callSheetOpen = false, _resumeVoiceAfterCall = false;
   VoiceDelegateBridge? voiceDelegates;
   (bool, bool, bool)? _voiceUiState;
@@ -332,8 +337,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     phoneAudio = OwnedAudioPort(audio, audioOwner);
     if (nativePhoneBridgeAvailable &&
         defaultTargetPlatform == TargetPlatform.android) {
+      // Text only, encrypted on this phone; never recordings.
+      final records = callRecords = CallRecordStore(
+        SecureContextPersistence('nova.call.records.v1'),
+      );
       callController = CallController(
         platform: ChannelCallPlatform(),
+        records: records,
         language: () => language,
         present: _presentCall,
         voiceReady: () async => await voiceSettings.read() != null,
@@ -1238,7 +1248,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       onPetAvatar: () => unawaited(
         showPetAvatarSettings(context, petAvatarStore, language: language),
       ),
-      onSettings: widget.space == null ? _settings : null,
       life: lifeHost.store?.snapshot?.object('life') ?? {},
       draft:
           (lifeHost.store?.snapshot?.object('profile_preparation')['draft']
@@ -1660,105 +1669,84 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _settings() async {
-    await callController?.ensureMonitorLoaded();
     if (!mounted) return;
-    final choice = await showSettingsSheet(
+    await showSettingsPage(
       context,
-      language: language,
-      builder: (context) => ListView(
-        padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
-        children: [
-          if (_canUseExperience)
-            _settingGroup(
-              context,
-              _t('体验与额度', 'Trial access'),
-              [
-                (
-                  'experience_code',
-                  _t('体验码', 'Experience code'),
-                  LucideIcons.ticket,
-                ),
-              ],
-              subtitles: {
-                'experience_code': _t(
-                  '没有自己的模型密钥时使用；兑换后本机所有 Space 共用',
-                  'Use it until you add your own model key; shared by every Space on this device',
-                ),
-              },
-            ),
-          _settingGroup(context, _t('对话', 'Conversation'), [
-            if (_canUseExperience)
-              (
-                'chat_model',
-                _t('对话模型', 'Conversation model'),
-                LucideIcons.botMessageSquare,
-              ),
-            ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
-            ...conversationSettingsRows(language),
-          ]),
-          _settingGroup(
-            context,
-            _t('更多', 'More'),
-            [
-              ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
-              (
-                'message_display',
-                _t('消息显示', 'Message display'),
-                LucideIcons.messageSquareText,
-              ),
-              if (_diary != null)
-                (
-                  'diary',
-                  _t('每日日记', 'Daily diary'),
-                  LucideIcons.notebookPen,
-                ),
-              ('language', _t('语言', 'Language'), LucideIcons.globe),
-              if (browser != null)
-                (
-                  'browser_logins',
-                  _t('网站登录', 'Website sign-ins'),
-                  LucideIcons.keyRound,
-                ),
-              if (callController != null)
-                (
-                  'call_monitor',
-                  _t('通话旁听', 'Call listening'),
-                  LucideIcons.headphones,
-                ),
-              if (callController != null)
-                (
-                  'call_answering',
-                  _t('代接来电', 'Answer calls'),
-                  LucideIcons.phoneIncoming,
-                ),
-              ...phoneControlSettingsRows(
-                language,
-                available: phoneChannel != null,
-              ),
-              (
-                'local_schedules',
-                _t('手机定时任务', 'Phone schedules'),
-                LucideIcons.calendar,
-              ),
-              ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
-              ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-            ],
-            subtitles: {
-              if (callController != null)
-                'call_monitor':
-                    callController!.monitorMode == CallMonitorMode.agent
-                    ? _t('听 Nova', 'Hear Nova')
-                    : _t('听对方', 'Hear the other party'),
-              if (callController != null)
-                'call_answering': callController!.answering.enabled
-                    ? _t('已开启', 'On')
-                    : _t('未开启', 'Off'),
-            },
-          ),
-        ],
-      ),
+      language: () => language,
+      sections: _settingsSections,
+      onOpen: _openSetting,
+      changes: Listenable.merge([?agentCore, ?callController]),
     );
-    if (!mounted || choice == null) return;
+  }
+
+  List<SettingsSection> _settingsSections() {
+    final busy = agentCore?.busy == true;
+    final locked = {
+      if (busy) ...{'chat_model', 'experience_code', 'credentials'},
+    };
+    return [
+      if (_canUseExperience)
+        SettingsSection(
+          _t('体验与额度', 'Trial access'),
+          [
+            (
+              'experience_code',
+              _t('体验码', 'Experience code'),
+              LucideIcons.ticket,
+            ),
+          ],
+          subtitles: {
+            'experience_code': _t(
+              '没有自己的模型密钥时使用；兑换后本机所有 Space 共用',
+              'Use it until you add your own model key; shared by every Space on this device',
+            ),
+          },
+          disabled: locked,
+        ),
+      SettingsSection(_t('模型与密钥', 'Models and keys'), [
+        if (_canUseExperience)
+          (
+            'chat_model',
+            _t('对话模型', 'Conversation model'),
+            LucideIcons.botMessageSquare,
+          ),
+        ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
+        ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+      ], disabled: locked),
+      SettingsSection(_t('对话', 'Conversation'), [
+        (
+          'message_display',
+          _t('消息显示', 'Message display'),
+          LucideIcons.messageSquareText,
+        ),
+        if (_diary != null)
+          ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
+        ('language', _t('语言', 'Language'), LucideIcons.globe),
+        (
+          'pet_avatar',
+          _t('星核兽头像', 'Star Beast avatar'),
+          LucideIcons.circleUserRound,
+        ),
+      ]),
+      SettingsSection(_t('手机与设备', 'Phone and devices'), [
+        ...phoneControlSettingsRows(language, available: phoneChannel != null),
+        if (browser != null)
+          (
+            'browser_logins',
+            _t('网站登录', 'Website sign-ins'),
+            LucideIcons.keyRound,
+          ),
+        ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
+      ]),
+      SettingsSection(_t('数据', 'Data'), [
+        ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
+      ]),
+    ];
+  }
+
+  /// Opens one Settings or drawer destination by its row id.
+  Future<void> _openSetting(String choice) async {
+    if (!mounted) return;
     switch (choice) {
       case 'local_schedules':
         final runner = localSchedules;
@@ -1815,14 +1803,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         await _messageDisplaySettings();
       case 'language':
         await _languageSettings();
-      case 'call_monitor':
-        await _callMonitorSettings();
-      case 'call_answering':
-        await showCallAnsweringSettings(
-          context,
-          callController!,
-          language: language,
-        );
+      case 'calls':
+        final calls = callController;
+        if (calls != null) await _openCalls(calls);
       case 'tasks':
         if (!mounted) return;
         await Navigator.of(context).push<void>(
@@ -1993,6 +1976,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
+  Future<void> _openCalls(CallController calls) {
+    final channel = phoneChannel;
+    return showCallsPage(
+      context,
+      calls,
+      language: language,
+      records: callRecords,
+      openPhoneControl: channel == null
+          ? null
+          : () => openPhoneControlPage(context, channel, language: language),
+    );
+  }
+
   Future<void> _devices() => Navigator.of(context).push<void>(
     CupertinoPageRoute(
       builder: (_) => DevicesPage(host: lifeHost, language: language),
@@ -2063,46 +2059,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         );
       }
     }
-  }
-
-  Future<void> _callMonitorSettings() async {
-    final calls = callController;
-    if (calls == null) return;
-    final selected = await showModalBottomSheet<CallMonitorMode>(
-      context: context,
-      useSafeArea: true,
-      builder: (context) => SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 16),
-            _settingGroup(
-              context,
-              _t(
-                '通话时这台手机只能播放一边的声音。',
-                'During a call this phone can play only one side.',
-              ),
-              [
-                (
-                  CallMonitorMode.farEnd.wire,
-                  _t('听对方', 'Hear the other party'),
-                  LucideIcons.phone,
-                ),
-                (
-                  CallMonitorMode.agent.wire,
-                  _t('听 Nova', 'Hear Nova'),
-                  LucideIcons.bot,
-                ),
-              ],
-              selected: calls.monitorMode.wire,
-              onSelected: (wire) =>
-                  Navigator.pop(context, CallMonitorMode.parse(wire)),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (selected != null) await calls.setMonitor(selected);
   }
 
   Future<void> _languageSettings() async {
@@ -2325,40 +2281,147 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
-  /// The Nova home is the only tab with a branded title; every other tab is
-  /// already named by the bottom bar, so it gets no duplicate page title.
-  ///
-  /// Inside a Space this bar also carries the Space line (name, where it runs,
-  /// the switch), so the chat has one header instead of two stacked bars.
-  PreferredSizeWidget _novaBar() {
+  final _scaffold = GlobalKey<ScaffoldState>();
+  void _openDrawer() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _scaffold.currentState?.openDrawer();
+  }
+
+  bool get _voiceLive =>
+      phoneVoice?.active == true || phoneVoice?.connecting == true;
+
+  /// The Nova chat's header: drawer, the pet, and a call to Nova. Inside a
+  /// Space the name pill also says which Space this is.
+  PreferredSizeWidget _novaBar() => NovaHomeHeader(
+    avatar: petAvatarStore,
+    language: language,
+    subtitle: widget.space?.name,
+    calling: _voiceLive,
+    onMenu: _openDrawer,
+    onCall: _openVoice,
+  );
+
+  /// Every other root page: the bottom bar names it, so only the drawer key.
+  PreferredSizeWidget _pageBar() =>
+      NovaPageBar(onMenu: _openDrawer, language: language);
+
+  Widget _drawer() {
+    final host = agentCore;
     final space = widget.space;
-    return AppBar(
-      toolbarHeight: 64,
-      centerTitle: space == null,
-      leadingWidth: 64,
-      titleSpacing: space == null ? null : 12,
-      automaticallyImplyLeading: false,
-      title: PetAvatarTitle(
-        store: petAvatarStore,
-        language: language,
-        title: 'NovaCore',
-        subtitle: space == null
-            ? null
-            : '${space.name} · ${_t('独立运行', 'On this device')}',
-      ),
-      actions: [
-        _clearButton(),
-        _settingsButton(),
+    final calls = callController;
+    final blocked = host == null || _mainClearBlocked(host);
+    final empty =
+        host == null ||
+        emptyIdeaOpening(
+          host.store.conversation(ConversationStore.mainId)['messages'] as List,
+        );
+    return NovaDrawer(
+      avatar: petAvatarStore,
+      language: language,
+      title: space?.name ?? 'NovaCore',
+      subtitle: space == null
+          ? _t('在这台手机上', 'On this phone')
+          : _t('独立运行', 'On this device'),
+      headerActions: [
         if (space != null && widget.onSwitchSpace != null)
-          IconButton(
-            key: const ValueKey('space.switch'),
-            tooltip: _t('切换 Space', 'Switch Space'),
-            icon: const Icon(LucideIcons.arrowLeftRight, size: 21),
-            onPressed: widget.onSwitchSpace,
+          NovaDrawerItem(
+            id: 'switch_space',
+            icon: LucideIcons.arrowLeftRight,
+            label: _t('切换 Space', 'Switch Space'),
+            onTap: widget.onSwitchSpace,
           ),
-        const SizedBox(width: 6),
       ],
+      items: [
+        NovaDrawerItem(
+          id: 'new_task',
+          icon: LucideIcons.squarePen,
+          label: _t('新任务', 'New task'),
+          onTap: host == null ? null : () => unawaited(_newChat()),
+        ),
+        if (calls != null)
+          NovaDrawerItem(
+            id: 'calls',
+            icon: LucideIcons.phoneCall,
+            label: _t('AI 接打电话', 'AI phone calls'),
+            subtitle: calls.answering.enabled
+                ? _t('待命中', 'Standing by')
+                : _t('未开启', 'Off'),
+            onTap: () => unawaited(_openSetting('calls')),
+          ),
+        NovaDrawerItem(
+          id: 'connectors',
+          icon: LucideIcons.link,
+          label: _t('连接器', 'Connectors'),
+          onTap: () => unawaited(_openSetting('connectors')),
+        ),
+        NovaDrawerItem(
+          id: 'local_schedules',
+          icon: LucideIcons.calendar,
+          label: _t('手机定时任务', 'Phone schedules'),
+          onTap: () => unawaited(_openSetting('local_schedules')),
+        ),
+        NovaDrawerItem(
+          id: 'tasks',
+          icon: LucideIcons.clock,
+          label: _t('执行记录', 'Activity'),
+          onTap: () => unawaited(_openSetting('tasks')),
+        ),
+      ],
+      recent: host == null ? const [] : _recentTasks(host),
+      onRecent: (id) => setState(() {
+        taskChatId = id;
+        _taskOpen = true;
+        _tab = HomeTab.tasks;
+      }),
+      trailingItems: [
+        if (host != null)
+          NovaDrawerItem(
+            id: 'clear',
+            icon: LucideIcons.trash2,
+            label: _t('清空当前对话', 'Clear this conversation'),
+            subtitle: blocked && !empty
+                ? _t('任务进行中', 'A task is running')
+                : null,
+            destructive: true,
+            onTap: blocked || empty ? null : () => unawaited(_clearMain()),
+          ),
+      ],
+      onSettings: () => unawaited(_settings()),
     );
+  }
+
+  /// The five most recently active tasks that have something in them.
+  List<NovaDrawerRecent> _recentTasks(AgentCoreHost host) {
+    String latest(Map<String, dynamic> row) {
+      final messages = row['messages'] as List? ?? [];
+      return row['updated_at'] as String? ??
+          (messages.isEmpty ? '' : messages.last['time'] as String? ?? '');
+    }
+
+    final rows =
+        host.store.conversations
+            .where(
+              (c) =>
+                  c['id'] != ConversationStore.mainId &&
+                  (c['messages'] as List? ?? []).isNotEmpty,
+            )
+            .toList()
+          ..sort((a, b) => latest(b).compareTo(latest(a)));
+    return [
+      for (final row in rows.take(5))
+        (
+          id: row['id'] as String,
+          title:
+              (row['title'] as String?) ??
+              ((row['messages'] as List)
+                          .where((m) => m['role'] == 'user')
+                          .firstOrNull?['content']
+                      as String?)
+                  ?.split('\n')
+                  .first ??
+              _t('新任务', 'New task'),
+        ),
+    ];
   }
 
   bool _mainClearBlocked(AgentCoreHost host) =>
@@ -2367,29 +2430,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       voiceDelegates?.busy == true ||
       phoneVoice?.active == true ||
       phoneVoice?.connecting == true;
-
-  Widget _clearButton() {
-    final host = agentCore;
-    if (host == null) return const SizedBox.shrink();
-    return ListenableBuilder(
-      listenable: Listenable.merge([host, ?voiceDelegates, ?phoneVoice]),
-      builder: (context, _) {
-        final blocked = _mainClearBlocked(host);
-        // Nova's own opening is not something the user would clear.
-        final empty = emptyIdeaOpening(
-          host.store.conversation(ConversationStore.mainId)['messages'] as List,
-        );
-        return IconButton(
-          key: const ValueKey('global.clear'),
-          tooltip: blocked
-              ? _t('任务进行中，结束后再清空', 'A task is running. Clear after it ends.')
-              : _t('清空对话', 'Clear conversation'),
-          icon: const Icon(LucideIcons.trash2, size: 21),
-          onPressed: blocked || empty ? null : () => unawaited(_clearMain()),
-        );
-      },
-    );
-  }
 
   Future<void> _clearMain() async {
     final host = agentCore;
@@ -2459,10 +2499,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         });
       },
     ),
-    actions: [
-      if (widget.space == null) _settingsButton(),
-      const SizedBox(width: 10),
-    ],
   );
 
   Widget _compactCallPanel() => PhoneVoicePanel(
@@ -2502,18 +2538,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     ),
   );
 
-  Widget _settingsButton() => IconButton(
-    key: const ValueKey('global.settings'),
-    tooltip: _t('设置', 'Settings'),
-    icon: const Icon(LucideIcons.settings2, size: 23),
-    onPressed: _settings,
-  );
-  PreferredSizeWidget _pageBar() => AppBar(
-    automaticallyImplyLeading: false,
-    toolbarHeight: 44,
-    actions: [_settingsButton(), const SizedBox(width: 10)],
-  );
-
   @override
   Widget build(BuildContext context) {
     final host = agentCore;
@@ -2545,12 +2569,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ? _novaBar()
         : taskChat
         ? _taskBar()
-        : widget.space == null
-        ? _pageBar()
-        : null;
+        : _pageBar();
     final page = PopScope(
       canPop: !fullCall && (_tab == HomeTab.chat || host == null),
       onPopInvokedWithResult: (didPop, _) {
+        // Back closes an open drawer and nothing else.
+        final scaffold = _scaffold.currentState;
+        if (!didPop && scaffold != null && scaffold.isDrawerOpen) {
+          scaffold.closeDrawer();
+          return;
+        }
         if (!didPop) {
           setState(() {
             if (fullCall) {
@@ -2571,27 +2599,37 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             child: TickerMode(
               enabled: !fullCall,
               child: Scaffold(
+                key: _scaffold,
                 backgroundColor: Nova.page,
                 extendBody: true,
                 appBar: appBar,
+                // Rebuilt while open: a task starting greys out Clear.
+                drawer: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    ?agentCore,
+                    ?voiceDelegates,
+                    ?phoneVoice,
+                    ?callController,
+                  ]),
+                  builder: (_, _) => _drawer(),
+                ),
+                // Only the root pages open it from the edge; an open task
+                // keeps the edge for going back.
+                drawerEnableOpenDragGesture: !taskChat,
+                drawerEdgeDragWidth: 24,
                 bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
                     ? null
                     : BottomAppBarTabs(
                         tab: _tab,
-                        avatar: petAvatarStore,
                         language: language,
-                        calling:
-                            phoneVoice?.active == true ||
-                            phoneVoice?.connecting == true,
                         onTap: (tab) {
                           FocusManager.instance.primaryFocus?.unfocus();
                           setState(() => _tab = tab);
                         },
                       ),
                 body: SafeArea(
-                  // A tab without a top bar owns the status-bar inset itself;
-                  // in standalone mode the Space strip already consumed it.
-                  top: appBar == null,
+                  // Every page has a top bar, which owns the status-bar inset.
+                  top: false,
                   bottom: false,
                   child: Stack(
                     fit: StackFit.expand,
@@ -2663,7 +2701,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     onExperienceCode: _canUseExperience
                                         ? _openExperienceCode
                                         : null,
-                                    onVoice: _openVoice,
                                     voiceBusy:
                                         phoneVoice?.active == true ||
                                         phoneVoice?.connecting == true,
@@ -2823,29 +2860,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ],
       ),
     );
-    // The Nova bar already shows the Space line; other bars sit under it.
-    if (widget.space == null ||
-        fullCall ||
-        (_tab == HomeTab.chat && !callInHeader)) {
-      return page;
-    }
-    return Column(
-      children: [
-        StandaloneSpaceBar(
-          space: widget.space!,
-          onSwitch: widget.onSwitchSpace!,
-          onSettings: _settings,
-          settingsLabel: _t('设置', 'Settings'),
-          language: language,
-        ),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: true,
-            child: page,
-          ),
-        ),
-      ],
-    );
+    return page;
   }
 }

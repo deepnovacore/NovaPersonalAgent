@@ -1,0 +1,285 @@
+import 'dart:math' as math;
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import 'pet_avatar.dart';
+import 'theme.dart';
+
+/// One row of [NovaDrawer]. A null [onTap] shows the row disabled, with
+/// [subtitle] saying why when it is given.
+class NovaDrawerItem {
+  const NovaDrawerItem({
+    required this.id,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.subtitle,
+    this.destructive = false,
+  });
+  final String id;
+  final IconData icon;
+  final String label;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final bool destructive;
+}
+
+/// A recent task in the drawer.
+typedef NovaDrawerRecent = ({String id, String title});
+
+/// Width of the drawer on a screen [width] wide.
+double novaDrawerWidth(double width) => math.min(320, width * .84);
+
+/// The left drawer of both shells: where this Space is, the things reached
+/// less often than the five pages, recent tasks, and Settings at the foot.
+/// Every tap closes the drawer first, then acts.
+class NovaDrawer extends StatelessWidget {
+  const NovaDrawer({
+    super.key,
+    required this.avatar,
+    required this.title,
+    required this.items,
+    required this.onSettings,
+    this.subtitle,
+    this.headerActions = const [],
+    this.recent = const [],
+    this.onRecent,
+    this.trailingItems = const [],
+    this.language = 'zh',
+  });
+  final PetAvatarStore avatar;
+  final String title;
+  final String? subtitle;
+
+  /// Keys beside the header, such as switching Space.
+  final List<NovaDrawerItem> headerActions;
+  final List<NovaDrawerItem> items;
+  final List<NovaDrawerRecent> recent;
+  final ValueChanged<String>? onRecent;
+
+  /// Rows under the recent tasks, such as clearing the conversation.
+  final List<NovaDrawerItem> trailingItems;
+  final VoidCallback onSettings;
+  final String language;
+
+  String _t(String zh, String en) => language == 'zh' ? zh : en;
+
+  /// Closes the drawer, then runs [action] once the route has settled.
+  static void _closeThen(BuildContext context, VoidCallback action) {
+    Navigator.of(context).pop();
+    action();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return Drawer(
+      key: const ValueKey('nova.drawer'),
+      width: novaDrawerWidth(media.size.width),
+      backgroundColor: Nova.sheet,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        right: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+              child: _header(context),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                children: [
+                  _group(context, items),
+                  if (recent.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
+                      child: Text(
+                        _t('最近任务', 'Recent tasks'),
+                        style: TextStyle(
+                          color: Nova.secondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    for (final task in recent)
+                      _Row(
+                        key: ValueKey('drawer.recent.${task.id}'),
+                        label: task.title,
+                        onTap: onRecent == null
+                            ? null
+                            : () =>
+                                  _closeThen(context, () => onRecent!(task.id)),
+                      ),
+                  ],
+                  if (trailingItems.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    _group(context, trailingItems),
+                  ],
+                ],
+              ),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: Nova.separator, width: .5),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                child: _Row(
+                  key: const ValueKey('drawer.settings'),
+                  icon: LucideIcons.settings2,
+                  label: _t('设置', 'Settings'),
+                  chevron: true,
+                  onTap: () => _closeThen(context, onSettings),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context) => Row(
+    children: [
+      PetAvatar(
+        store: avatar,
+        size: 42,
+        borderRadius: BorderRadius.circular(21),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Nova.text,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (subtitle case final line?)
+              Text(
+                line,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
+              ),
+          ],
+        ),
+      ),
+      for (final action in headerActions)
+        IconButton(
+          key: ValueKey('drawer.${action.id}'),
+          tooltip: action.label,
+          icon: Icon(action.icon, size: 20),
+          onPressed: action.onTap == null
+              ? null
+              : () => _closeThen(context, action.onTap!),
+        ),
+    ],
+  );
+
+  Widget _group(BuildContext context, List<NovaDrawerItem> rows) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final item in rows)
+        _Row(
+          key: ValueKey('drawer.${item.id}'),
+          icon: item.icon,
+          label: item.label,
+          subtitle: item.subtitle,
+          destructive: item.destructive,
+          onTap: item.onTap == null
+              ? null
+              : () => _closeThen(context, item.onTap!),
+        ),
+    ],
+  );
+}
+
+class _Row extends StatelessWidget {
+  const _Row({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.subtitle,
+    this.chevron = false,
+    this.destructive = false,
+  });
+  final IconData? icon;
+  final String label;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final bool chevron, destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final color = !enabled
+        ? Nova.tertiary
+        : destructive
+        ? Nova.red
+        : Nova.text;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 20, color: color),
+                  const SizedBox(width: 14),
+                ],
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: icon == null && enabled ? Nova.secondary : color,
+                      fontSize: icon == null ? 15 : 16,
+                    ),
+                  ),
+                ),
+                if (subtitle case final text?) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                    ),
+                  ),
+                ],
+                if (chevron) const CupertinoListTileChevron(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -11,7 +11,8 @@ import 'space_call_controller_test.dart'
 import 'space_client_ui_test.dart' show ScriptedDictation;
 import 'support/space_client_fixture.dart';
 
-const _start = ValueKey('space.call.start');
+// The call key sits at the header's top right.
+const _start = ValueKey('home.call');
 const _panel = ValueKey('space.call.panel');
 const _retry = ValueKey('space.call.retry');
 
@@ -149,7 +150,17 @@ void main() {
       capabilities: ['voice.v1'],
       online: false,
     );
-    expect(tester.widget<IconButton>(find.byKey(_start)).onPressed, isNull);
+    expect(
+      tester
+          .widget<InkWell>(
+            find.descendant(
+              of: find.byKey(_start),
+              matching: find.byType(InkWell),
+            ),
+          )
+          .onTap,
+      isNull,
+    );
   });
 
   testWidgets(

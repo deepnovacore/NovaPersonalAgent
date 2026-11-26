@@ -4,7 +4,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/ui/home_tab_bar.dart';
+import 'package:nova_mobile/ui/settings_page.dart';
 import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'support/space_client_fixture.dart';
@@ -67,6 +69,14 @@ class ScriptedDictation extends PhoneDictation {
     onText(text);
     notifyListeners();
   }
+}
+
+/// Settings, through the drawer.
+Future<void> openClientSettings(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('home.menu')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -145,7 +155,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ConversationHome), findsOneWidget);
       expect(find.text('来自 Host 的真实执行回执'), findsNothing);
-      await tester.tap(find.text('执行动态'));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.activity')));
       await tester.pumpAndSettle();
       expect(find.text('任务处理完成'), findsOneWidget);
       expect(find.text('来自 Host 的真实执行回执'), findsOneWidget);
@@ -290,7 +302,7 @@ void main() {
       expect(state.pending, hasLength(1));
     },
   );
-  testWidgets('phone-width title stays centered with refresh on the left', (
+  testWidgets('phone-width header: drawer left, pet centred, call right', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -298,13 +310,19 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await pumpClient(tester, seededState());
-    final title = find.byType(PetAvatarTitle);
-    expect(tester.getCenter(title).dx, closeTo(195, 1));
-    expect(tester.getCenter(find.byTooltip('刷新')).dx, lessThan(100));
+    expect(find.byType(NovaHomeHeader), findsOneWidget);
+    final pet = find.byKey(const ValueKey('home-pet'));
+    expect(tester.getCenter(pet).dx, closeTo(195, 1));
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('Space')),
-      findsNothing,
+      tester.getCenter(find.byKey(const ValueKey('home.menu'))).dx,
+      lessThan(100),
     );
+    expect(find.textContaining('电脑在线'), findsOneWidget);
+    // Refresh moved into the drawer, beside switching Space.
+    expect(find.byTooltip('刷新'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawer.refresh')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('every Client tab offers the same quick Space switch', (
@@ -315,13 +333,15 @@ void main() {
     for (final label in ['Nova', '任务', '时间线', '目标', '我的']) {
       await tester.tap(homeTab(label));
       await tester.pump();
-      expect(find.byTooltip('切换 Space'), findsOneWidget);
-      await tester.tap(find.byTooltip('切换 Space'));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.switch_space')));
+      await tester.pumpAndSettle();
     }
     expect(switched, 5);
   });
 
-  testWidgets('bottom tabs match the local app, with the pet in the middle', (
+  testWidgets('bottom tabs match the local app: five equal keys', (
     tester,
   ) async {
     await pumpClient(tester, seededState());
@@ -330,10 +350,11 @@ void main() {
     final labels = tester
         .widgetList<Text>(find.descendant(of: bar, matching: find.byType(Text)))
         .map((text) => text.data);
-    expect(labels, ['时间线', '任务', '目标', '我的']);
+    expect(labels, ['时间线', '任务', 'Nova', '目标', '我的']);
+    // The pet sits in the header now.
     expect(
       find.descendant(of: bar, matching: find.byType(PetAvatar)),
-      findsOneWidget,
+      findsNothing,
     );
     expect(tester.widget<BottomAppBarTabs>(bar).tab, HomeTab.chat);
   });
@@ -408,21 +429,17 @@ void main() {
     expect(find.text('你累坏了。'), findsNothing);
   });
 
-  testWidgets('single centered title follows the selected tab', (tester) async {
+  testWidgets('the pet header is Nova\'s; other tabs get the slim bar', (
+    tester,
+  ) async {
     await pumpClient(tester, seededState());
-    for (final (label, title) in [
-      ('任务', '任务'),
-      ('时间线', '时间线'),
-      ('目标', '目标'),
-      ('我的', '我的'),
-      ('Nova', 'NovaCore'),
-    ]) {
+    for (final label in ['任务', '时间线', '目标', '我的', 'Nova']) {
       await tester.tap(homeTab(label));
       await tester.pump();
-      expect(
-        find.descendant(of: find.byType(AppBar), matching: find.text(title)),
-        findsOneWidget,
-      );
+      final home = label == 'Nova';
+      expect(find.byType(NovaHomeHeader), home ? findsOneWidget : findsNothing);
+      expect(find.byType(NovaPageBar), home ? findsNothing : findsOneWidget);
+      expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
     }
   });
 
@@ -564,14 +581,20 @@ void main() {
       await pumpClient(tester, seededState(), onSwitchSpace: () => switched++);
       await tester.tap(find.text('我的'));
       await tester.pump();
-      await tester.tap(find.byTooltip('设置'));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      // Reached less often than settings: right in the drawer.
+      for (final id in ['activity', 'connectors', 'assistant']) {
+        expect(find.byKey(ValueKey('drawer.$id')), findsOneWidget);
+      }
+      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsGroup), findsAtLeastNWidgets(2));
-      for (final title in ['模型服务', 'API 密钥', '设备', '星核兽头像', '连接器', '助手设置']) {
-        // 「我的」, behind the sheet, has its own avatar row.
+      for (final title in ['模型服务', 'API 密钥', '设备', '星核兽头像']) {
+        // 「我的」, behind the page, has its own avatar row.
         expect(
           find.descendant(
-            of: find.byType(BottomSheet),
+            of: find.byType(SettingsPage),
             matching: find.text(title),
           ),
           findsOneWidget,
@@ -601,7 +624,6 @@ void main() {
       await tester.tap(find.text('切换或新建 Space'));
       await tester.pumpAndSettle();
       expect(switched, 1);
-      expect(find.byTooltip('设置'), findsOneWidget);
     },
   );
 
@@ -609,9 +631,9 @@ void main() {
     'Client connectors reuse the shared cards and keep phone consent separate',
     (tester) async {
       await pumpClient(tester, seededState());
-      await tester.tap(find.byTooltip('设置'));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('连接器'));
+      await tester.tap(find.byKey(const ValueKey('drawer.connectors')));
       await tester.pumpAndSettle();
       expect(find.text('飞书'), findsOneWidget);
       expect(find.text('日历与提醒事项'), findsNothing);
@@ -674,8 +696,7 @@ void main() {
         ],
       };
       await pumpClient(tester, state);
-      await tester.tap(find.byTooltip('设置'));
-      await tester.pumpAndSettle();
+      await openClientSettings(tester);
       await tester.tap(find.text('API 密钥'));
       await tester.pumpAndSettle();
       expect(find.text('DeepSeek'), findsOneWidget);
@@ -705,8 +726,7 @@ void main() {
       final state = seededState();
       state.snapshot.addAll(fixture().snapshot);
       await pumpClient(tester, state);
-      await tester.tap(find.byTooltip('设置'));
-      await tester.pumpAndSettle();
+      await openClientSettings(tester);
       await tester.tap(find.text('模型服务'));
       await tester.pumpAndSettle();
       expect(find.text('DeepSeek · current'), findsOneWidget);
@@ -746,9 +766,8 @@ void main() {
     tester,
   ) async {
     await pumpClient(tester, seededState());
-    expect(find.byType(PetAvatarTitle), findsOneWidget);
-    await tester.tap(find.byTooltip('设置'));
-    await tester.pumpAndSettle();
+    expect(find.byType(NovaHomeHeader), findsOneWidget);
+    await openClientSettings(tester);
     await tester.tap(find.text('星核兽头像'));
     await tester.pumpAndSettle();
     expect(find.text('仅保存在本机'), findsOneWidget);

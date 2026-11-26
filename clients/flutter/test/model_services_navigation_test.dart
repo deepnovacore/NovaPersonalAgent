@@ -44,7 +44,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
       await tester.pumpAndSettle();
       expect(find.text('Background model'), findsNothing);
       expect(find.text('Voice settings'), findsNothing);
@@ -74,9 +76,8 @@ void main() {
       expect(find.text('hidden-key'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Me'), findsOneWidget);
-      await tester.tap(find.byTooltip('Settings'));
-      await tester.pumpAndSettle();
+      // Back lands on settings, not on the page beneath it.
+      expect(find.text('Settings'), findsOneWidget);
       await tester.tap(find.text('Configure keys'));
       await tester.pumpAndSettle();
       expect(find.text('Configure keys'), findsOneWidget);

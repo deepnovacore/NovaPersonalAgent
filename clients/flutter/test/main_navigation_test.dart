@@ -4,6 +4,8 @@ import 'package:nova_mobile/personal/life_host.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
+import 'package:nova_mobile/ui/home_header.dart';
+import 'package:nova_mobile/ui/home_tab_bar.dart';
 import 'phone_voice_app_test.dart' show openChat;
 import 'support/mobile_navigation.dart';
 
@@ -86,38 +88,55 @@ void main() {
       expect(find.text('Tasks'), findsOneWidget);
       expect(find.text('All'), findsOneWidget);
       expect(find.text('Scheduled'), findsOneWidget);
-      expect(find.byType(AppBar), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsOneWidget);
-      expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
+      // The slim bar carries only the drawer key; the bottom bar names the page.
+      expect(find.byType(AppBar), findsNothing);
+      expect(find.byType(NovaPageBar), findsOneWidget);
+      expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
       await tab(tester, 'Timeline');
       expect(find.text('Timeline'), findsOneWidget);
-      expect(find.byType(AppBar), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsOneWidget);
-      expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
+      expect(find.byType(NovaPageBar), findsOneWidget);
       await tab(tester, 'Me');
       expect(find.text('Me'), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsOneWidget);
-      expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
+      expect(find.byType(NovaPageBar), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsNothing);
+      await tab(tester, 'Nova');
+      expect(find.byType(NovaHomeHeader), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );
 
-  testWidgets('settings opens the connectors page with Feishu grouped there', (
-    tester,
-  ) async {
+  testWidgets('back closes the drawer and keeps the page', (tester) async {
     await openChat(tester);
-    await tab(tester, 'Me');
-    await tester.tap(find.byTooltip('Settings'));
+    await tab(tester, 'Timeline');
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
     await tester.pumpAndSettle();
-    expect(find.text('Connectors'), findsOneWidget);
-    await tester.tap(find.text('Connectors'));
+    expect(find.byKey(const ValueKey('nova.drawer')), findsOneWidget);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Feishu'), findsOneWidget);
-    expect(find.text('Calendar & reminders'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('nova.drawer')), findsNothing);
+    expect(
+      tester.widget<BottomAppBarTabs>(find.byType(BottomAppBarTabs)).tab,
+      HomeTab.timeline,
+    );
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'the drawer opens the connectors page with Feishu grouped there',
+    (tester) async {
+      await openChat(tester);
+      await tab(tester, 'Me');
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.connectors')));
+      await tester.pumpAndSettle();
+      expect(find.text('Feishu'), findsOneWidget);
+      expect(find.text('Calendar & reminders'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'Nova is durable home; task drafts and Me destinations stay separate',
@@ -156,7 +175,7 @@ void main() {
       await tab(tester, 'Me');
       expect(find.text('What Nova knows about you'), findsOneWidget);
       expect(find.text('Feeds'), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

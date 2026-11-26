@@ -100,7 +100,6 @@ class LocalChatPanel extends StatefulWidget {
     required this.conversationId,
     this.language = 'zh',
     this.showProcess = true,
-    this.onVoice,
     this.voiceBusy = false,
     this.active = true,
     this.onModelSettings,
@@ -142,7 +141,7 @@ class LocalChatPanel extends StatefulWidget {
   final VoidCallback? onCancelExternalTask;
   final String conversationId;
   final String language;
-  final VoidCallback? onModelSettings, onVoice, onChooseModel;
+  final VoidCallback? onModelSettings, onChooseModel;
   final int modelRevision;
   final bool voiceBusy, active, showProcess;
   @override
@@ -255,11 +254,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     FocusManager.instance.primaryFocus?.unfocus();
     _dictationBase = input.text;
     unawaited(dictation?.begin(widget.language));
-  }
-
-  Future<void> _startLiveVoice() async {
-    await dictation?.cancel();
-    if (mounted) widget.onVoice?.call();
   }
 
   Future<void> _dictationSettings() async {
@@ -1879,38 +1873,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                         widget.onCancelExternalTask != null &&
                                         empty;
                                     final stop = runningHere || stopTask;
-                                    // In a call the call bar already holds the voice
-                                    // controls; keep the row to attach and send.
-                                    final live =
-                                        widget.onVoice != null &&
-                                        widget.onVoiceText == null;
-                                    // With nothing to send the key starts live voice.
-                                    final liveKey = live && !stop && empty;
+                                    // Live voice starts from the header's
+                                    // call key, so this key only sends or
+                                    // stops.
                                     return Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        if (live && stop)
-                                          IconButton(
-                                            tooltip: t('实时语音', 'Live voice'),
-                                            onPressed: _startLiveVoice,
-                                            icon: Icon(
-                                              LucideIcons.audioLines,
-                                              size: 22,
-                                              color: Nova.voice,
-                                            ),
-                                          ),
                                         IconButton.filled(
                                           tooltip: runningHere
                                               ? t('停止', 'Stop')
                                               : stopTask
                                               ? t('停止任务', 'Stop task')
-                                              : liveKey
-                                              ? t('实时语音', 'Live voice')
                                               : t('发送', 'Send'),
                                           style: IconButton.styleFrom(
-                                            backgroundColor: liveKey
-                                                ? Nova.voice
-                                                : Nova.accent,
+                                            backgroundColor: Nova.accent,
                                             foregroundColor: Nova.onAccent,
                                             disabledBackgroundColor:
                                                 Nova.separator,
@@ -1919,8 +1895,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                           ),
                                           onPressed: stopTask
                                               ? widget.onCancelExternalTask
-                                              : liveKey
-                                              ? _startLiveVoice
                                               : dictation?.busy == true ||
                                                     pickingAttachment ||
                                                     (!runningHere && empty)
@@ -1929,8 +1903,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                           icon: Icon(
                                             stop
                                                 ? LucideIcons.square
-                                                : liveKey
-                                                ? LucideIcons.audioLines
                                                 : LucideIcons.arrowUp,
                                             size: 22,
                                           ),

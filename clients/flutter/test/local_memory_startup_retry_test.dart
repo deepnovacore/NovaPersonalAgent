@@ -71,7 +71,7 @@ void main() {
   }
 
   Future<PhoneVoiceSession> voice(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('Live voice'));
+    await tester.tap(find.byKey(const ValueKey('home.call')));
     await tester.pumpAndSettle();
     // Unconfigured voice opens its full-page settings over the call panel.
     return tester

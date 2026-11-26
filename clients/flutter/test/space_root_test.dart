@@ -774,7 +774,10 @@ void main() {
       expectNoCjk(screen);
     }
     expect(find.text('Me'), findsWidgets);
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    expectNoCjk('drawer');
+    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     expectNoCjk('settings');
     await tester.tap(find.text('Devices'));

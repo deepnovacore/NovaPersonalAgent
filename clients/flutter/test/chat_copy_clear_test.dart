@@ -817,7 +817,9 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 10));
       }
-      await tester.tap(find.byKey(const ValueKey('global.clear')));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.clear')));
       await tester.pumpAndSettle();
       expect(find.text('Clear this conversation?'), findsOneWidget);
       expect(
@@ -886,11 +888,21 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(host.busy, isTrue);
-    final blocked = tester.widget<IconButton>(
-      find.byKey(const ValueKey('global.clear')),
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('drawer.clear')),
+        matching: find.text('A task is running'),
+      ),
+      findsOneWidget,
     );
-    expect(blocked.onPressed, isNull);
-    expect(blocked.tooltip, 'A task is running. Clear after it ends.');
+    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
+    await tester.pump();
+    expect(find.text('Clear this conversation?'), findsNothing);
+    tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(await host.clearConversation(main), isFalse);
     model.gate!.complete();
     await running;
@@ -898,14 +910,18 @@ void main() {
     model.gate = null;
     model.requests.clear();
 
-    await tester.tap(find.byKey(const ValueKey('global.clear')));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
     await tester.pumpAndSettle();
     expect(find.text('Clear this conversation?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.text('old reply'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('global.clear')));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear'));
     await tester.pumpAndSettle();
