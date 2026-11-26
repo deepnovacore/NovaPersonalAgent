@@ -2890,16 +2890,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
-          ? null
-          : BottomAppBarTabs(
-              tab: tab,
-              language: language,
-              onTap: (next) {
-                FocusManager.instance.primaryFocus?.unfocus();
-                if (next != tab) _show(() => tab = next);
-              },
-            ),
+      bottomNavigationBar: HomeTabBarSlot(
+        tab: tab,
+        language: language,
+        onTap: (next) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          if (next != tab) _show(() => tab = next);
+        },
+      ),
     );
   }
 

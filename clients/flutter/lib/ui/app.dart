@@ -2850,16 +2850,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 // keeps the edge for going back.
                 drawerEnableOpenDragGesture: !taskChat,
                 drawerEdgeDragWidth: 24,
-                bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
-                    ? null
-                    : BottomAppBarTabs(
-                        tab: _tab,
-                        language: language,
-                        onTap: (tab) {
-                          FocusManager.instance.primaryFocus?.unfocus();
-                          setState(() => _tab = tab);
-                        },
-                      ),
+                bottomNavigationBar: HomeTabBarSlot(
+                  tab: _tab,
+                  language: language,
+                  onTap: (tab) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    setState(() => _tab = tab);
+                  },
+                ),
                 body: SafeArea(
                   // Every page has a top bar, which owns the status-bar inset.
                   top: false,

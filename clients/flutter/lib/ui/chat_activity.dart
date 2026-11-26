@@ -74,6 +74,12 @@ class _ChatActivityState extends State<ChatActivity>
       ),
     );
     final animate = !MediaQuery.disableAnimationsOf(context);
+    final details = expanded && widget.details != null
+        ? Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: widget.details,
+          )
+        : const SizedBox(width: 0);
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
@@ -105,24 +111,31 @@ class _ChatActivityState extends State<ChatActivity>
                       Icon(LucideIcons.sparkles, size: 16, color: Nova.accent),
                       const SizedBox(width: 8),
                       Flexible(
+                        // The shimmer runs every frame; keep its repaint
+                        // to the label.
                         child: animate
-                            ? AnimatedBuilder(
-                                animation: shimmer,
-                                builder: (context, child) => ShaderMask(
-                                  blendMode: BlendMode.srcIn,
-                                  shaderCallback: (rect) => LinearGradient(
-                                    begin: Alignment(-3 + 6 * shimmer.value, 0),
-                                    end: Alignment(-1 + 6 * shimmer.value, 0),
-                                    colors: [
-                                      Nova.secondary,
-                                      Nova.accent,
-                                      Nova.secondary,
-                                    ],
-                                    stops: const [0, .5, 1],
-                                  ).createShader(rect),
-                                  child: child,
+                            ? RepaintBoundary(
+                                child: AnimatedBuilder(
+                                  animation: shimmer,
+                                  builder: (context, child) => ShaderMask(
+                                    blendMode: BlendMode.srcIn,
+                                    shaderCallback: (rect) => LinearGradient(
+                                      begin: Alignment(
+                                        -3 + 6 * shimmer.value,
+                                        0,
+                                      ),
+                                      end: Alignment(-1 + 6 * shimmer.value, 0),
+                                      colors: [
+                                        Nova.secondary,
+                                        Nova.accent,
+                                        Nova.secondary,
+                                      ],
+                                      stops: const [0, .5, 1],
+                                    ).createShader(rect),
+                                    child: child,
+                                  ),
+                                  child: label,
                                 ),
-                                child: label,
                               )
                             : label,
                       ),
@@ -144,7 +157,9 @@ class _ChatActivityState extends State<ChatActivity>
                         Padding(
                           padding: EdgeInsets.only(left: 8),
                           child: Icon(
-                            LucideIcons.chevronDown,
+                            expanded
+                                ? LucideIcons.chevronUp
+                                : LucideIcons.chevronDown,
                             size: 12,
                             color: Nova.tertiary,
                           ),
@@ -158,11 +173,16 @@ class _ChatActivityState extends State<ChatActivity>
                   ),
                 ),
               ),
-              if (expanded && widget.details != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: widget.details,
-                ),
+              // A zero-length AnimatedSize asserts when its size changes, so
+              // reduced motion drops the animation instead of shortening it.
+              if (animate)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  alignment: Alignment.topLeft,
+                  child: details,
+                )
+              else
+                details,
             ],
           ),
         ),

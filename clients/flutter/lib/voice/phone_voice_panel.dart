@@ -801,17 +801,20 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   Widget build(BuildContext context) => Center(
     child: FittedBox(
       // The portrait or clip is built once per avatar change; the pulse only
-      // repaints the aura and rings around it.
-      child: ListenableBuilder(
-        listenable: widget.petAvatar,
-        builder: (context, _) => AnimatedBuilder(
-          animation: Listenable.merge([_pulse, _rings]),
-          builder: _aura,
-          child: _pet(
-            PetAvatar(
-              store: widget.petAvatar,
-              size: 148,
-              borderRadius: BorderRadius.circular(74),
+      // repaints the aura and rings around it, and the boundary keeps that
+      // repaint off the rest of the call screen.
+      child: RepaintBoundary(
+        child: ListenableBuilder(
+          listenable: widget.petAvatar,
+          builder: (context, _) => AnimatedBuilder(
+            animation: Listenable.merge([_pulse, _rings]),
+            builder: _aura,
+            child: _pet(
+              PetAvatar(
+                store: widget.petAvatar,
+                size: 148,
+                borderRadius: BorderRadius.circular(74),
+              ),
             ),
           ),
         ),
@@ -819,10 +822,15 @@ class _VoicePetVisualState extends State<VoicePetVisual>
     ),
   );
 
+  /// The microphone level arrives ten times a second; easing toward it on
+  /// every painted frame keeps the aura from stepping.
+  double _level = 0;
+
   Widget _aura(BuildContext context, Widget? shown) {
-    final level = widget.isUserSpeaking && widget.inputLevel.isFinite
+    final heard = widget.isUserSpeaking && widget.inputLevel.isFinite
         ? widget.inputLevel.clamp(0.0, 1.0)
         : 0.0;
+    final level = _level = _reduced ? heard : _level + (heard - _level) * .2;
     final scale = _reduced ? 1.0 : 1 + _pulse.value * .012 + level * .025;
     final pet = Transform.scale(
       scale: scale,

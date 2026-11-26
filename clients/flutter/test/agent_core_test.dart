@@ -34,9 +34,16 @@ void main() {
     await restored.open();
     expect(restored.conversation(id)['backend'], 'local');
     expect(restored.conversation(id)['messages'], hasLength(2));
-    final copy = restored.conversation(id);
-    (copy['messages'] as List).clear();
+    // Reads share the store's snapshot, so a caller cannot edit it.
+    final shared = restored.conversation(id);
+    expect(identical(shared, restored.conversation(id)), isTrue);
+    expect(identical(restored.conversations, restored.conversations), isTrue);
+    expect(() => (shared['messages'] as List).clear(), throwsUnsupportedError);
+    expect(() => shared['backend'] = 'x', throwsUnsupportedError);
     expect(restored.conversation(id)['messages'], hasLength(2));
+    await restored.append(id, {'role': 'user', 'content': 'again'});
+    expect(shared['messages'], hasLength(2));
+    expect(restored.conversation(id)['messages'], hasLength(3));
   });
   test('unknown schema preserves original and cannot be overwritten', () async {
     final persistence = MemoryPersistence()

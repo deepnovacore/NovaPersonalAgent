@@ -255,9 +255,19 @@ class AgentCoreHost extends ChangeNotifier {
     );
   }
 
+  Timer? _streamNotice;
+
   void _changed() {
+    _streamNotice?.cancel();
+    _streamNotice = null;
     if (!_disposed) notifyListeners();
   }
+
+  /// Stream deltas arrive many times per frame; listeners rebuild the chat
+  /// for each notice, so those are merged. Every other change still goes out
+  /// at once through [_changed], which also covers anything waiting here.
+  void _changedSoon() =>
+      _streamNotice ??= Timer(const Duration(milliseconds: 32), _changed);
 
   void cancel() {
     _cancelRequested = true;
@@ -480,8 +490,13 @@ class AgentCoreHost extends ChangeNotifier {
         if (!allowLocalMemory) 'memory_recall',
       };
       for (var round = 0; round < 128; round++) {
+        // Redaction and the round below edit the history; the store's own
+        // snapshot is shared and must stay as it is.
         final storedMessages =
-            store.conversation(conversationId)['messages'] as List;
+            jsonDecode(
+                  jsonEncode(store.conversation(conversationId)['messages']),
+                )
+                as List;
         redactMemoryToolHistory(storedMessages);
         final readiness = textOnly
             ? null
@@ -673,7 +688,7 @@ class AgentCoreHost extends ChangeNotifier {
                     .length;
           }
           await saveProgress();
-          _changed();
+          _changedSoon();
         }
         if (_cancelRequested) {
           throw AgentFailure(
@@ -970,6 +985,7 @@ class AgentCoreHost extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _streamNotice?.cancel();
     cancel();
     super.dispose();
   }

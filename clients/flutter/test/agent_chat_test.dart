@@ -53,6 +53,19 @@ class FakeModel extends ModelClient {
   }
 }
 
+class BurstModel extends ModelClient {
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration configuration,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) async* {
+    for (var index = 0; index < 200; index++) {
+      yield {'content': 'a'};
+    }
+  }
+}
+
 class InjectedWebModel extends ModelClient {
   int calls = 0;
   @override
@@ -130,6 +143,38 @@ class HeldAfterTool extends ModelClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('a burst of stream deltas is not one notice each', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final settings = ModelSettings(native: FakeNative());
+    await settings.save(
+      endpoint: 'https://example.com',
+      model: 'm',
+      key: 'secret',
+    );
+    final host = AgentCoreHost(
+      store: store,
+      settings: settings,
+      clientFactory: BurstModel.new,
+    );
+    addTearDown(host.dispose);
+    final id = await store.create();
+    var notices = 0, longest = 0;
+    host.addListener(() {
+      notices++;
+      if (host.draft.length > longest) longest = host.draft.length;
+    });
+    await host.send(id, 'hello');
+    // Far fewer than the 200 deltas, and the turn's end is never held back.
+    expect(notices, lessThan(40));
+    expect(host.busy, isFalse);
+    final reply = (store.conversation(id)['messages'] as List).last;
+    expect(reply['content'], 'a' * 200);
+    final settled = notices;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(notices, settled);
+  });
   test(
     'completed tools notify while the next model response is stalled',
     () async {

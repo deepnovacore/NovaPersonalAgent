@@ -30,6 +30,31 @@ double _below(double safe) => math.max(10, safe - 14);
 /// middle. The pet lives in the chat header instead. Use it with
 /// `Scaffold.extendBody`, so pages scroll beneath it and find its height in
 /// their bottom padding.
+/// [BottomAppBarTabs] that steps aside for the keyboard. The inset changes on
+/// every frame of the keyboard's slide and whoever reads it is rebuilt each
+/// time, so this small widget reads it instead of the page that owns the bar.
+class HomeTabBarSlot extends StatelessWidget {
+  const HomeTabBarSlot({
+    super.key,
+    required this.tab,
+    required this.onTap,
+    this.language = 'zh',
+  });
+  final HomeTab tab;
+  final ValueChanged<HomeTab> onTap;
+  final String language;
+
+  @override
+  Widget build(BuildContext context) =>
+      MediaQuery.viewInsetsOf(context).bottom > 0
+      ? const SizedBox.shrink()
+      // Its own layer: a page scrolling beneath does not repaint the bar,
+      // and the bar's key animation does not repaint the page.
+      : RepaintBoundary(
+          child: BottomAppBarTabs(tab: tab, onTap: onTap, language: language),
+        );
+}
+
 class BottomAppBarTabs extends StatelessWidget {
   const BottomAppBarTabs({
     super.key,
@@ -43,18 +68,19 @@ class BottomAppBarTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context), contrast = media.highContrast;
+    final padding = MediaQuery.paddingOf(context);
+    final contrast = MediaQuery.highContrastOf(context);
     const shape = BorderRadius.all(Radius.circular(_capsule / 2));
     // iOS tab bar labels keep a fixed size; Dynamic Type applies to content.
     return MediaQuery.withNoTextScaling(
       child: SizedBox(
-        height: homeTabBarExtent(media.padding.bottom),
+        height: homeTabBarExtent(padding.bottom),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            math.max(_side, media.padding.left),
+            math.max(_side, padding.left),
             0,
-            math.max(_side, media.padding.right),
-            _below(media.padding.bottom),
+            math.max(_side, padding.right),
+            _below(padding.bottom),
           ),
           child: Center(
             child: ConstrainedBox(

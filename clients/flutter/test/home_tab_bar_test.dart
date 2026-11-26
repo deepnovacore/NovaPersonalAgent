@@ -176,4 +176,39 @@ void main() {
     expect(await outline(false), lessThan(1));
     expect(await outline(true), 1);
   });
+
+  testWidgets('the keyboard hides the bar without rebuilding its owner', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    var builds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            builds++;
+            return Scaffold(
+              extendBody: true,
+              body: const TextField(),
+              bottomNavigationBar: HomeTabBarSlot(
+                tab: HomeTab.chat,
+                onTap: (_) {},
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    expect(find.byType(BottomAppBarTabs), findsOneWidget);
+    final before = builds;
+    for (final inset in [80.0, 200.0, 320.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump();
+      expect(find.byType(BottomAppBarTabs), findsNothing);
+    }
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    expect(find.byType(BottomAppBarTabs), findsOneWidget);
+    expect(builds, before);
+  });
 }

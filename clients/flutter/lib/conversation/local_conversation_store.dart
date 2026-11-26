@@ -1,4 +1,5 @@
 import '../memory/memory_tool_history.dart';
+import 'dart:collection';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../generic/nova_opening.dart';
@@ -28,10 +29,51 @@ class ConversationStore extends ChangeNotifier {
   Future<void> _tail = Future.value();
   bool _ready = false;
 
-  List<Map<String, dynamic>> get conversations =>
-      (jsonDecode(jsonEncode(_data['conversations'])) as List)
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+  // Reads share the current snapshot. A write replaces [_data] whole and
+  // never touches the old one, so nothing is copied per read. Callers must
+  // not modify what they get; debug builds hand out a frozen view so a stray
+  // write throws in tests instead of corrupting the store.
+  List<Map<String, dynamic>>? _rows;
+  Map<String, Map<String, dynamic>>? _byId;
+
+  List<Map<String, dynamic>> get conversations {
+    final cached = _rows;
+    if (cached != null) return cached;
+    var rows = List<Map<String, dynamic>>.unmodifiable(
+      (_data['conversations'] as List).cast<Map<String, dynamic>>(),
+    );
+    assert(() {
+      rows = List.unmodifiable(
+        rows.map((row) => _frozen(row)! as Map<String, dynamic>),
+      );
+      return true;
+    }());
+    return _rows = rows;
+  }
+
+  static Object? _frozen(Object? value) => switch (value) {
+    Map() => UnmodifiableMapView<String, dynamic>({
+      for (final entry in value.entries)
+        entry.key as String: _frozen(entry.value),
+    }),
+    List() => List<dynamic>.unmodifiable(value.map(_frozen)),
+    _ => value,
+  };
+
+  static Object? _copy(Object? value) => switch (value) {
+    Map() => <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key as String: _copy(entry.value),
+    },
+    List() => <dynamic>[for (final item in value) _copy(item)],
+    _ => value,
+  };
+
+  void _replace(Map<String, dynamic> data) {
+    _data = data;
+    _rows = null;
+    _byId = null;
+  }
 
   /// Every stored message as `conversation:time`, without copying the history.
   Set<String> get messageKeys => {
@@ -70,7 +112,7 @@ class ConversationStore extends ChangeNotifier {
       if (repaired || jsonEncode(data) != before) {
         await persistence.write(jsonEncode(data));
       }
-      _data = data;
+      _replace(data);
     }
     _ready = true;
   }
@@ -167,11 +209,11 @@ class ConversationStore extends ChangeNotifier {
   Future<T> _write<T>(T Function(Map<String, dynamic>) change) {
     final result = _tail.then((_) async {
       if (!_ready) throw StateError('conversation_store_not_open');
-      final next = jsonDecode(jsonEncode(_data)) as Map<String, dynamic>;
+      final next = _copy(_data)! as Map<String, dynamic>;
       final value = change(next);
       _redactMemory(next);
       await persistence.write(jsonEncode(next));
-      _data = next;
+      _replace(next);
       notifyListeners();
       return value;
     });
@@ -361,8 +403,13 @@ class ConversationStore extends ChangeNotifier {
     rows.add(row);
   });
 
-  Map<String, dynamic> conversation(String id) =>
-      conversations.firstWhere((e) => e['id'] == id);
+  Map<String, dynamic> conversation(String id) {
+    final rows = _byId ??= {
+      // The first row wins, as a scan from the front would.
+      for (final row in conversations.reversed) row['id'] as String: row,
+    };
+    return rows[id] ?? (throw StateError('No element'));
+  }
 
   Future<void> checkpointTurn(String id, Map<String, dynamic> progress) =>
       _write((data) {
