@@ -2059,7 +2059,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       case 'mcp':
         await Navigator.of(context).push<void>(
           CupertinoPageRoute(
-            builder: (_) => McpPage(hub: _mcp, language: language),
+            builder: (_) => McpPage(
+              hub: _mcp,
+              language: language,
+              onAddBailianKey: () async {
+                final settings = agentCore?.settings ?? ModelSettings();
+                await showProviderCredentials(
+                  context,
+                  settings.credentials,
+                  endpoint: McpHub.bailianEndpoint,
+                  modelSettings: settings,
+                  language: language,
+                  onChanged: settings.refreshApiKeyProjection,
+                );
+                await _mcp.reload();
+                if (mounted) setState(() => _modelRevision++);
+              },
+            ),
           ),
         );
       case 'experience_code':
