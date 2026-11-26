@@ -89,9 +89,6 @@ class AgentWorkspace {
   );
   static const documentBytes = 25 * 1024 * 1024;
   static const documentExtensions = {'pdf', 'xlsx', 'csv', 'txt', 'md', 'json'};
-
-  /// Pictures a vision model can be shown; imported like documents.
-  static const imageExtensions = {'jpg', 'jpeg', 'png', 'webp'};
   static const channel = MethodChannel('nova/artifacts/v1');
   static const readBytes = 65536;
   Future<void> _tail = Future.value();
@@ -230,8 +227,7 @@ class AgentWorkspace {
         RegExp(r'[\x00-\x1f\x7f/\\]').hasMatch(name) ||
         name == '.' ||
         name == '..' ||
-        !(documentExtensions.contains(name.split('.').last.toLowerCase()) ||
-            imageExtensions.contains(name.split('.').last.toLowerCase()))) {
+        !documentExtensions.contains(name.split('.').last.toLowerCase())) {
       throw const AgentFailure('unsupported_document_name');
     }
     // Walk from / to reject links in the source's ancestors as well as leaf.
@@ -274,6 +270,54 @@ class AgentWorkspace {
     );
     return _metadata(path, bytes.length);
   });
+
+  static const imageBytes = 10 * 1024 * 1024;
+
+  /// The image type its first bytes declare, or null for anything else.
+  static String? sniffImage(Uint8List bytes) {
+    bool starts(List<int> magic, [int at = 0]) {
+      if (bytes.length < at + magic.length) return false;
+      for (var i = 0; i < magic.length; i++) {
+        if (bytes[at + i] != magic[i]) return false;
+      }
+      return true;
+    }
+
+    if (starts([0xff, 0xd8, 0xff])) return 'image/jpeg';
+    if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+      return 'image/png';
+    }
+    if (starts([0x52, 0x49, 0x46, 0x46]) &&
+        starts([0x57, 0x45, 0x42, 0x50], 8)) {
+      return 'image/webp';
+    }
+    if (starts([0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+    return null;
+  }
+
+  /// Stores a picked photo in the inbox. Only the bytes are trusted, never
+  /// the picker's name or claimed type.
+  Future<Map<String, dynamic>> importImage(Uint8List bytes) =>
+      _serial(() async {
+        final mediaType = sniffImage(bytes);
+        if (mediaType == null) throw const AgentFailure('unsupported_image');
+        if (bytes.length > imageBytes) {
+          throw const AgentFailure('image_too_large');
+        }
+        final extension = mediaType.split('/').last.replaceAll('jpeg', 'jpg');
+        final path = '/workspace/inbox/${requestId()}/photo.$extension';
+        await resolve(path);
+        _at(
+          path,
+          (directory, name) => directory.atomicWrite(name!, bytes),
+          create: true,
+        );
+        return {
+          ..._metadata(path, bytes.length),
+          'kind': 'image',
+          'media_type': mediaType,
+        };
+      });
 
   /// Snapshot for sharing: the descriptor remains authoritative if a guest
   /// renames a directory or replaces a leaf while this read is in progress.

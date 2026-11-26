@@ -13,11 +13,46 @@ import '../space/space_storage.dart';
 import '../conversation/local_conversation_store.dart';
 import '../personal/local_life.dart';
 import 'model_client.dart';
-import 'image_attachments.dart';
 import 'background_execution.dart';
 import 'model_settings.dart';
+import 'vision_support.dart';
 
 /// Application-owned, not recreated when the chat tab changes.
+/// Base64 bytes of photos sent with one request. iOS hands the whole body to
+/// a background transfer capped at 2 MiB, so photos share well under that.
+const _imageBudget = 1400 * 1024;
+
+/// How many recent user turns keep their photos in the model's view.
+const _imageTurns = 3;
+
+class _InlinedImages {
+  const _InlinedImages(this.parts, this.omitted);
+  final List<Map<String, dynamic>> parts;
+  final int omitted;
+}
+
+/// Photos stored on a user message: workspace paths and their types.
+List<Map<String, dynamic>> storedImages(Object? message) {
+  final images = message is Map ? message['images'] : null;
+  if (images is! List) return const [];
+  return [
+    for (final image in images)
+      if (image is Map &&
+          image['path'] is String &&
+          image['media_type'] is String)
+        {'path': image['path'], 'media_type': image['media_type']},
+  ];
+}
+
+String _withImageNote(Object? content, int omitted) {
+  final text = content is String ? content : '';
+  if (omitted == 0) return text;
+  final note =
+      '[$omitted earlier image${omitted == 1 ? '' : 's'} from this message '
+      'are no longer attached]';
+  return text.isEmpty ? note : '$text\n\n$note';
+}
+
 List<Map<String, dynamic>> _authorHistory(Iterable<dynamic> messages) {
   final recent = <Map<String, dynamic>>[];
   var bytes = 0;
@@ -309,18 +344,69 @@ class AgentCoreHost extends ChangeNotifier {
     }
   }
 
+  /// Newest photos first, within [_imageBudget] and the last [_imageTurns]
+  /// user turns; older ones become a note so the model knows they existed.
+  Future<Map<Object, _InlinedImages>> _inlineImages(
+    Iterable<dynamic> messages,
+    Map<String, String?> cache,
+  ) async {
+    final result = Map<Object, _InlinedImages>.identity();
+    final workspace = tools?.registry.workspace;
+    var budget = _imageBudget;
+    var turns = 0;
+    for (final message in messages.toList().reversed) {
+      if (message is! Map || message['role'] != 'user') continue;
+      final images = storedImages(message);
+      if (images.isEmpty) continue;
+      final newest = turns == 0;
+      final parts = <Map<String, dynamic>>[];
+      var omitted = 0;
+      for (final image in images) {
+        if (turns >= _imageTurns) {
+          omitted++;
+          continue;
+        }
+        final path = image['path'] as String;
+        if (!cache.containsKey(path)) {
+          String? data;
+          try {
+            if (workspace != null) {
+              data = base64Encode(await workspace.documentSnapshot(path));
+            }
+          } catch (_) {}
+          cache[path] = data;
+        }
+        final data = cache[path];
+        if (data != null && data.length > budget && newest) {
+          throw const AgentFailure('images_too_large');
+        }
+        if (data == null || data.length > budget) {
+          omitted++;
+          continue;
+        }
+        budget -= data.length;
+        parts.add({'media_type': image['media_type'], 'data': data});
+      }
+      turns++;
+      result[message] = _InlinedImages(parts, omitted);
+    }
+    return result;
+  }
+
   Future<void> send(
     String conversationId,
     String text, {
     ToolApproval? approve,
     String? language,
     bool userAuthored = true,
+    List<Map<String, dynamic>> images = const [],
   }) => _send(
     conversationId,
     text,
     approve: approve,
     language: language,
     userAuthored: userAuthored,
+    images: images,
   );
 
   Future<void> regenerate(
@@ -339,6 +425,7 @@ class AgentCoreHost extends ChangeNotifier {
       messages[user]['content'] as String,
       approve: approve,
       language: language,
+      images: storedImages(messages[user]),
       prepare: () => store.truncateForRegeneration(conversationId, replyTime),
     );
   }
@@ -362,9 +449,10 @@ class AgentCoreHost extends ChangeNotifier {
     ToolApproval? approve,
     String? language,
     bool userAuthored = true,
+    List<Map<String, dynamic>> images = const [],
     Future<void> Function()? prepare,
   }) async {
-    if (busy || _disposed || text.trim().isEmpty) return;
+    if (busy || _disposed || (text.trim().isEmpty && images.isEmpty)) return;
     if (store.conversation(conversationId)['backend'] != 'local') {
       throw const AgentFailure('computer_backend_selected');
     }
@@ -431,6 +519,8 @@ class AgentCoreHost extends ChangeNotifier {
     profileAccessChanged?.addListener(fenceProfile);
 
     var explaining = false;
+    var sentImages = false;
+    ModelConfiguration? turnConfig;
     var unknownToolCorrections = 0;
     String? stoppedError, stoppedDetail;
     final client = _active = clientFactory();
@@ -438,14 +528,13 @@ class AgentCoreHost extends ChangeNotifier {
       final selected = await settings.read();
       experience = selected == null && userAuthored ? experienceModel : null;
       textOnly = experience != null && !experiencePersona;
-      if (textOnly && text.contains(localAttachmentHeader)) {
+      if (textOnly &&
+          (text.contains(localAttachmentHeader) || images.isNotEmpty)) {
         throw const AgentFailure('experience_attachments_unsupported');
       }
       final config = selected ?? await experience?.call();
       if (config == null) throw const AgentFailure('model_settings_required');
-      if (attachedImagePaths(text).isNotEmpty && !modelSeesImages(config)) {
-        throw const AgentFailure('model_vision_required');
-      }
+      turnConfig = config;
       if (textOnly &&
           _authorHistory([
             {'role': 'user', 'content': text.trim()},
@@ -465,6 +554,11 @@ class AgentCoreHost extends ChangeNotifier {
       await store.append(conversationId, {
         'role': 'user',
         'content': text.trim(),
+        if (images.isNotEmpty)
+          'images': [
+            for (final image in images)
+              {'path': image['path'], 'media_type': image['media_type']},
+          ],
         if (textOnly) 'experience_pending': turnId,
       });
       userWritten = true;
@@ -493,6 +587,7 @@ class AgentCoreHost extends ChangeNotifier {
         'profile_read',
         if (!allowLocalMemory) 'memory_recall',
       };
+      final imageCache = <String, String?>{};
       for (var round = 0; round < 128; round++) {
         // Redaction and the round below edit the history; the store's own
         // snapshot is shared and must stay as it is.
@@ -528,6 +623,10 @@ class AgentCoreHost extends ChangeNotifier {
               e['nova_welcome'] != true &&
               !unconfirmedVoiceTurns.contains(e['voice_turn']),
         );
+        final inlined = textOnly
+            ? const <Object, _InlinedImages>{}
+            : await _inlineImages(visibleMessages, imageCache);
+        sentImages = inlined.values.any((v) => v.parts.isNotEmpty);
         final messages = <Map<String, dynamic>>[
           {
             'role': 'system',
@@ -568,7 +667,11 @@ class AgentCoreHost extends ChangeNotifier {
             ...visibleMessages.map(
               (e) => <String, dynamic>{
                 'role': e['role'],
-                'content': e['content'],
+                'content': inlined.containsKey(e)
+                    ? _withImageNote(e['content'], inlined[e]!.omitted)
+                    : e['content'],
+                if (inlined[e]?.parts case final parts? when parts.isNotEmpty)
+                  '_nova_images': parts,
                 if (e['_nova_response_items'] != null)
                   '_nova_response_items': e['_nova_response_items'],
                 if (e['tool_calls'] != null) 'tool_calls': e['tool_calls'],
@@ -622,12 +725,9 @@ class AgentCoreHost extends ChangeNotifier {
         final requestTools = explaining
             ? const <Map<String, dynamic>>[]
             : advertised;
-        final workspace = tools?.registry.workspace;
         await for (final delta in client.stream(
           requestConfig,
-          workspace == null || !modelSeesImages(requestConfig)
-              ? messages
-              : await withAttachedImages(messages, workspace.documentSnapshot),
+          messages,
           tools: requestTools,
         )) {
           if (_cancelRequested || _disposed) {
@@ -929,6 +1029,18 @@ class AgentCoreHost extends ChangeNotifier {
           failure is ModelRequestFailure &&
           (failure.status == 401 || failure.status == 403)) {
         error = 'model_http_${failure.status}';
+      }
+      if (!backgroundExpired &&
+          sentImages &&
+          failure is ModelRequestFailure &&
+          isVisionRefusal(failure)) {
+        error = 'model_vision_unsupported';
+        final refused = turnConfig;
+        if (refused != null) {
+          unawaited(
+            VisionCapabilityCache.mark(refused.endpoint, refused.model, false),
+          );
+        }
       }
       if (experience != null &&
           const {

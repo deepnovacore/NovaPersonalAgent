@@ -79,37 +79,29 @@ final class ShareInbox {
   }
 }
 
-/// Copies an item's files into the workspace as attachments. A file the
-/// workspace cannot take (an unknown type, a broken picture) is left out.
+/// Copies an item's files into the workspace as attachments: pictures as
+/// photos, anything else as a document. A file the workspace cannot take (an
+/// unknown type, a broken picture) is left out.
 Future<List<Map<String, dynamic>>> importSharedFiles(
   SharedItem item,
   AgentWorkspace workspace,
 ) async {
   final saved = <Map<String, dynamic>>[];
   for (final file in item.files.take(4)) {
-    File? staged;
     try {
-      var source = File(file.path);
-      var name = file.name;
-      final extension = name.split('.').last.toLowerCase();
-      if (AgentWorkspace.imageExtensions.contains(extension)) {
-        final image = await sendableImage(await source.readAsBytes(), name);
-        if (image.extension != extension) {
-          name =
-              '${name.substring(0, name.lastIndexOf('.'))}.${image.extension}';
-        }
-        staged = source = File(
-          '${Directory.systemTemp.path}/nova-shared-${DateTime.now().microsecondsSinceEpoch}.${image.extension}',
+      final source = File(file.path);
+      final extension = file.name.split('.').last.toLowerCase();
+      if (AgentWorkspace.documentExtensions.contains(extension)) {
+        saved.add(await workspace.importDocument(source, file.name));
+      } else {
+        saved.add(
+          await workspace.importImage(
+            await sendableImage(await source.readAsBytes()),
+          ),
         );
-        await staged.writeAsBytes(image.bytes, flush: true);
       }
-      saved.add(await workspace.importDocument(source, name));
     } catch (_) {
       continue;
-    } finally {
-      try {
-        await staged?.delete();
-      } catch (_) {}
     }
   }
   return saved;

@@ -431,7 +431,10 @@ Map<String, dynamic> _chatMessage(
   final deepseek = config.requestUri.host == 'api.deepseek.com';
   final value = Map<String, dynamic>.from(message)
     ..remove('_nova_response_items')
+    ..remove('_nova_images')
     ..remove('reasoning');
+  final images = imageContentParts(message, ModelProtocol.chatCompletions);
+  if (images != null) value['content'] = images;
   if (!deepseek) {
     value.remove('reasoning_content');
   } else if (value['role'] == 'assistant' &&
@@ -442,21 +445,41 @@ Map<String, dynamic> _chatMessage(
   return value;
 }
 
-/// Chat Completions content parts (text and image_url) in Responses form.
-Object? _responsesContent(Object? content) => content is! List
-    ? content
-    : [
-        for (final part in content)
-          if (part is Map && part['type'] == 'image_url')
-            {
-              'type': 'input_image',
-              'image_url': (part['image_url'] as Map)['url'],
-            }
-          else if (part is Map && part['type'] == 'text')
-            {'type': 'input_text', 'text': part['text']}
-          else
-            part,
-      ];
+/// A user turn's photos as content parts, or null when it has none. Each
+/// image is preceded by a label so the model can tell several apart, as the
+/// runtime's model gateway does.
+List<Map<String, dynamic>>? imageContentParts(
+  Map<String, dynamic> message,
+  ModelProtocol protocol,
+) {
+  final images = message['_nova_images'];
+  if (message['role'] != 'user' || images is! List || images.isEmpty) {
+    return null;
+  }
+  final chat = protocol == ModelProtocol.chatCompletions;
+  final text = message['content'] is String ? message['content'] as String : '';
+  Map<String, dynamic> label(String value) => chat
+      ? {'type': 'text', 'text': value}
+      : {'type': 'input_text', 'text': value};
+  return [
+    if (text.trim().isNotEmpty) label(text),
+    for (final (index, image) in images.indexed) ...[
+      if (images.length > 1) label('[image ${index + 1}]'),
+      if (chat)
+        {
+          'type': 'image_url',
+          'image_url': {
+            'url': 'data:${image['media_type']};base64,${image['data']}',
+          },
+        }
+      else
+        {
+          'type': 'input_image',
+          'image_url': 'data:${image['media_type']};base64,${image['data']}',
+        },
+    ],
+  ];
+}
 
 Map<String, dynamic> modelRequestBody(
   ModelConfiguration config,
@@ -513,14 +536,15 @@ Map<String, dynamic> modelRequestBody(
         ),
       );
     } else {
-      if (m['content'] != null && m['content'] != '') {
+      final images = imageContentParts(m, config.protocol);
+      if (images != null || (m['content'] != null && m['content'] != '')) {
         input.add({
           'role':
               config.protocol == ModelProtocol.chatgptResponses &&
                   m['role'] == 'system'
               ? 'developer'
               : m['role'],
-          'content': _responsesContent(m['content']),
+          'content': images ?? m['content'],
         });
       }
       for (final c in m['tool_calls'] as List? ?? []) {

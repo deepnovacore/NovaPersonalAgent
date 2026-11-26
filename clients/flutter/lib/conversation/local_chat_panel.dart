@@ -5,9 +5,13 @@ import '../ui/shared_idea_suggestions.dart';
 import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
 import '../agent_core/image_attachments.dart';
+import 'package:image_picker/image_picker.dart';
+import '../agent_core/model_client.dart' show ModelConfiguration;
+import '../agent_core/vision_support.dart';
+import 'message_images.dart';
 import '../ui/components.dart';
 import '../ui/theme.dart';
 import '../ui/chat_activity.dart';
@@ -157,6 +161,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   bool pickingAttachment = false;
   List<Map<String, dynamic>> get attachments =>
       attachmentDrafts.putIfAbsent(widget.conversationId, () => []);
+  List<Map<String, dynamic>> get _draftImages =>
+      attachments.where((a) => a['kind'] == 'image').toList();
+  List<Map<String, dynamic>> get _draftFiles =>
+      attachments.where((a) => a['kind'] != 'image').toList();
+  static const _maxImages = 4, _maxFiles = 4;
+  final _picker = ImagePicker();
+  final _unknownVisionShown = <String>{};
   bool? hasCustomModel;
   bool get _experienceDefault =>
       widget.host.experienceModel != null && hasCustomModel == false;
@@ -419,6 +430,225 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   bool get dictating => dictation?.busy == true;
   Future<void> cancelDictation() async => dictation?.cancel();
 
+  /// Photos are offered only where the reply runs on this phone's model.
+  bool get _imagesOffered => widget.onTaskText == null;
+
+  Future<void> _openAttachMenu() async {
+    final images = _imagesOffered;
+    final imageRoom = _draftImages.length < _maxImages;
+    final fileRoom = _draftFiles.length < _maxFiles;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (images) ...[
+                ListTile(
+                  key: const ValueKey('attach-camera'),
+                  enabled: imageRoom,
+                  leading: const Icon(LucideIcons.camera),
+                  title: Text(t('拍照', 'Take photo')),
+                  onTap: () => Navigator.pop(context, 'camera'),
+                ),
+                ListTile(
+                  key: const ValueKey('attach-photos'),
+                  enabled: imageRoom,
+                  leading: const Icon(LucideIcons.image),
+                  title: Text(t('相册', 'Photos')),
+                  subtitle: Text(
+                    t('每条最多 $_maxImages 张', 'Up to $_maxImages per message'),
+                  ),
+                  onTap: () => Navigator.pop(context, 'photos'),
+                ),
+              ],
+              ListTile(
+                key: const ValueKey('attach-file'),
+                enabled: fileRoom,
+                leading: const Icon(LucideIcons.fileText),
+                title: Text(t('文件', 'File')),
+                subtitle: Text(
+                  t(
+                    'PDF、表格、文本，每个不超过 25 MiB',
+                    'PDF, sheets or text, up to 25 MiB each',
+                  ),
+                ),
+                onTap: () => Navigator.pop(context, 'file'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'camera':
+        await _pickImages(ImageSource.camera);
+      case 'photos':
+        await _pickImages(ImageSource.gallery);
+      case 'file':
+        await _pickAttachment();
+    }
+  }
+
+  /// Whether the chosen model can take photos. A clear no stops here with a
+  /// way to change models; an unknown model is let through with one notice.
+  Future<bool> _visionAllowed() async {
+    ModelConfiguration? config;
+    try {
+      config = await widget.host.settings.read();
+    } catch (_) {}
+    final support = await visionSupportFor(config);
+    if (!mounted) return false;
+    if (support == VisionSupport.supported) return true;
+    final model = config?.model;
+    if (support == VisionSupport.unknown && model != null) {
+      if (_unknownVisionShown.add(model)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              t(
+                '还不确定「$model」能不能看图。如果回复和图片对不上，换一个支持看图的模型。',
+                'I’m not sure “$model” can read images. If the reply misses the picture, switch to a model with vision.',
+              ),
+            ),
+          ),
+        );
+      }
+      return true;
+    }
+    final change = await showLocalDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('vision-unsupported'),
+        title: Text(t('当前模型看不了图片', 'This model can’t read images')),
+        content: Text(
+          model == null
+              ? t(
+                  '现在用的是体验服务，只支持文字。配置一个支持「看图」的模型后就能发图片了。',
+                  'The trial service is text only. Set up a model with vision to send images.',
+                )
+              : t(
+                  '「$model」不支持识别图片。换一个支持「看图」的模型就能发图片了。',
+                  '“$model” can’t read images. Switch to a model with vision to send them.',
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(t('知道了', 'OK')),
+          ),
+          if (widget.onChooseModel != null)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(t('换模型', 'Change model')),
+            ),
+        ],
+      ),
+    );
+    if (change == true && mounted) widget.onChooseModel?.call();
+    return false;
+  }
+
+  Future<void> _pickImages(ImageSource source) async {
+    final workspace = widget.host.tools?.registry.workspace;
+    if (workspace == null || pickingAttachment) return;
+    if (!await _visionAllowed() || !mounted) return;
+    final origin = widget.conversationId;
+    final room = _maxImages - _draftImages.length;
+    if (room <= 0) return;
+    setState(() => pickingAttachment = true);
+    var failed = false;
+    try {
+      // The system picker resizes and re-encodes, which also turns HEIC into
+      // JPEG; 1280 px keeps a few photos well within one request.
+      const side = 1280.0, quality = 75;
+      final picked = source == ImageSource.camera || room == 1
+          ? [
+              ?await _picker.pickImage(
+                source: source,
+                maxWidth: side,
+                maxHeight: side,
+                imageQuality: quality,
+                requestFullMetadata: false,
+              ),
+            ]
+          : await _picker.pickMultiImage(
+              maxWidth: side,
+              maxHeight: side,
+              imageQuality: quality,
+              limit: room,
+              requestFullMetadata: false,
+            );
+      for (final file in picked.take(room)) {
+        try {
+          final saved = await workspace.importImage(
+            await sendableImage(await file.readAsBytes()),
+          );
+          attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
+        } catch (_) {
+          failed = true;
+        }
+      }
+    } catch (_) {
+      failed = true;
+    } finally {
+      if (mounted) setState(() => pickingAttachment = false);
+    }
+    if (failed && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            t(
+              '有图片没能读取。可以发 JPG、PNG、WebP、GIF，每张不超过 10 MiB。',
+              'Some images couldn’t be read. Send JPG, PNG, WebP or GIF, up to 10 MiB each.',
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<Uint8List> _loadImage(String path) {
+    final workspace = widget.host.tools?.registry.workspace;
+    return workspace == null
+        ? Future.error(StateError('no workspace'))
+        : workspace.documentSnapshot(path);
+  }
+
+  /// Puts something shared from outside the app into this conversation and
+  /// sends it. While Nova is busy it waits in the composer as a draft the
+  /// user can see. Returns false, changing nothing, when the composer already
+  /// holds a draft of its own.
+  Future<bool> acceptShared(
+    String text,
+    List<Map<String, dynamic>> files,
+  ) async {
+    if (!mounted ||
+        pickingAttachment ||
+        input.text.trim().isNotEmpty ||
+        attachments.isNotEmpty) {
+      return false;
+    }
+    setState(() {
+      input.text = text;
+      attachments
+        ..addAll(files.where((f) => f['kind'] == 'image').take(_maxImages))
+        ..addAll(files.where((f) => f['kind'] != 'image').take(4));
+    });
+    if (!widget.host.busy &&
+        !widget.voiceBusy &&
+        !widget.externalTaskBusy &&
+        widget.onVoiceText == null &&
+        dictation?.busy != true) {
+      unawaited(_send());
+    }
+    return true;
+  }
+
   Future<void> _pickAttachment() async {
     final workspace = widget.host.tools?.registry.workspace;
     if (workspace == null || pickingAttachment) return;
@@ -451,109 +681,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     } finally {
       if (mounted) setState(() => pickingAttachment = false);
     }
-  }
-
-  Future<void> _pickPhoto() async {
-    final workspace = widget.host.tools?.registry.workspace;
-    if (workspace == null || pickingAttachment) return;
-    final origin = widget.conversationId;
-    setState(() => pickingAttachment = true);
-    File? staged;
-    try {
-      final picked = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1280,
-        maxHeight: 1280,
-        imageQuality: 75,
-      );
-      if (picked == null) return;
-      final image = await sendableImage(
-        await picked.readAsBytes(),
-        picked.name,
-      );
-      final stem = picked.name.contains('.')
-          ? picked.name.substring(0, picked.name.lastIndexOf('.'))
-          : picked.name;
-      final name = '${stem.isEmpty ? 'photo' : stem}.${image.extension}';
-      staged = File(
-        '${Directory.systemTemp.path}/nova-photo-${DateTime.now().microsecondsSinceEpoch}.${image.extension}',
-      );
-      await staged.writeAsBytes(image.bytes, flush: true);
-      final saved = await workspace.importDocument(staged, name);
-      attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                '这张图片我打不开，换一张试试。',
-                'I can’t open that picture. Try another one.',
-              ),
-            ),
-          ),
-        );
-      }
-    } finally {
-      try {
-        await staged?.delete();
-      } catch (_) {}
-      if (mounted) setState(() => pickingAttachment = false);
-    }
-  }
-
-  /// Puts something shared from outside the app into this conversation and
-  /// sends it. While Nova is busy it waits in the composer as a draft the
-  /// user can see. Returns false, changing nothing, when the composer already
-  /// holds a draft of its own.
-  Future<bool> acceptShared(
-    String text,
-    List<Map<String, dynamic>> files,
-  ) async {
-    if (!mounted ||
-        pickingAttachment ||
-        input.text.trim().isNotEmpty ||
-        attachments.isNotEmpty) {
-      return false;
-    }
-    setState(() {
-      input.text = text;
-      attachments.addAll(files.take(4));
-    });
-    if (!widget.host.busy &&
-        !widget.voiceBusy &&
-        !widget.externalTaskBusy &&
-        widget.onVoiceText == null &&
-        dictation?.busy != true) {
-      unawaited(_send());
-    }
-    return true;
-  }
-
-  Future<void> _chooseAttachment() async {
-    final photo = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(LucideIcons.image),
-              title: Text(t('照片', 'Photo')),
-              onTap: () => Navigator.pop(context, true),
-            ),
-            ListTile(
-              leading: const Icon(LucideIcons.fileText),
-              title: Text(t('文件', 'File')),
-              onTap: () => Navigator.pop(context, false),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (photo == null || !mounted) return;
-    await (photo ? _pickPhoto() : _pickAttachment());
   }
 
   bool get canSendSharedIdea =>
@@ -662,23 +789,41 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    final images = files.where((file) => file['kind'] == 'image').toList();
+    final documents = files.where((file) => file['kind'] != 'image').toList();
+    // The model may have changed since the photos were picked.
+    if (images.isNotEmpty && !await _visionAllowed()) return;
+    if (!mounted) return;
     final text = [
       if (draft.isNotEmpty) draft,
-      if (files.isNotEmpty)
-        '$localAttachmentHeader${files.map((file) => file['path']).join('\n')}',
+      if (documents.isNotEmpty)
+        '$localAttachmentHeader${documents.map((file) => file['path']).join('\n')}',
     ].join('\n\n');
     atBottom = true;
     final before = (host.store.conversation(origin)['messages'] as List).length;
     input.clear();
     _mode.sent();
+    // Like the text, attachments leave the composer the moment they are sent
+    // and come back only if the message never reached the conversation.
+    attachmentDrafts[origin]?.removeWhere(files.contains);
+    setState(() {});
+    void restoreAttachments() {
+      final kept = attachmentDrafts.putIfAbsent(origin, () => []);
+      for (final file in files) {
+        if (!kept.contains(file)) kept.add(file);
+      }
+      if (mounted) setState(() {});
+    }
+
     try {
       final sendTask = widget.onTaskText;
       if (sendTask == null) {
-        await host.send(origin, text, approve: _approve);
+        await host.send(origin, text, approve: _approve, images: images);
       } else {
         await sendTask(text, _approve);
       }
     } catch (_) {
+      restoreAttachments();
       if (!mounted) return;
       if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
       if (mounted) {
@@ -700,10 +845,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final stored = messages
         .skip(before)
         .any((m) => m['role'] == 'user' && m['content'] == text);
-    if (stored) {
-      attachmentDrafts[origin]?.removeWhere(files.contains);
-      if (mounted) setState(() {});
-    } else if (mounted && host.error != null) {
+    if (!stored) restoreAttachments();
+    if (!stored && mounted && host.error != null) {
       if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
     }
   }
@@ -723,8 +866,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         'model_http_401',
         'model_http_403',
         'experience_attachments_unsupported',
-        'model_vision_required',
         'experience_quota_exceeded',
+        'model_vision_unsupported',
       }.contains(code);
 
   String _error(String code) => switch (code) {
@@ -740,9 +883,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       '体验服务仅支持文字。请移除附件，或配置自己的模型。',
       'Experience chat is text only. Remove attachments or set up your own model.',
     ),
-    'model_vision_required' => t(
-      '当前模型看不了图片。换一个能看图的模型再发。',
-      'This model can’t see pictures. Switch to one that can, then send again.',
+    'model_vision_unsupported' => t(
+      '这个模型看不了图片。换一个支持「看图」的模型再发。',
+      'This model can’t read images. Switch to a model with vision and send again.',
+    ),
+    'images_too_large' => t(
+      '这条的图片太大了，少选几张再发。',
+      'These images are too large together. Send fewer at a time.',
     ),
     'experience_quota_exceeded' => t(
       '体验额度已用完。',
@@ -1132,10 +1279,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 is String
         ? delegateRequestLabel(rawText)
         : rawText;
-    if (text.isEmpty && reasoning.isEmpty && message['interrupted'] != true) {
+    final user = message['role'] == 'user';
+    final photos = user
+        ? [for (final image in storedImages(message)) image['path'] as String]
+        : const <String>[];
+    if (text.isEmpty &&
+        reasoning.isEmpty &&
+        photos.isEmpty &&
+        message['interrupted'] != true) {
       return const SizedBox.shrink();
     }
-    final user = message['role'] == 'user';
     final process =
         !user &&
         message['interrupted'] != true &&
@@ -1153,7 +1306,26 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               : '')
         : actions?.copy ?? (process || message['time'] is! String ? '' : text);
     final regenerate = actions?.regenerate == true && _canRegenerate;
-    final body = _messageBody(message, text, reasoning, user, process);
+    final bubble = _messageBody(message, text, reasoning, user, process);
+    final body = photos.isEmpty
+        ? bubble
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 300),
+                child: MessageImages(
+                  paths: photos,
+                  load: _loadImage,
+                  language: widget.language,
+                ),
+              ),
+              if (text.isNotEmpty || message['interrupted'] == true) ...[
+                const SizedBox(height: 6),
+                bubble,
+              ],
+            ],
+          );
     return Padding(
       padding: EdgeInsets.only(bottom: process ? 8 : 24),
       // No row of keys under each message: holding it offers copy, and
@@ -1732,13 +1904,33 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       ],
                     ),
                   ),
-                if (attachments.isNotEmpty)
+                if (_draftImages.isNotEmpty)
+                  Container(
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final image in _draftImages)
+                          _DraftImage(
+                            key: ValueKey('draft-image:${image['path']}'),
+                            path: image['path'] as String,
+                            load: _loadImage,
+                            removeLabel: t('移除图片', 'Remove image'),
+                            onRemove: () =>
+                                setState(() => attachments.remove(image)),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (_draftFiles.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Wrap(
                       spacing: 8,
                       children: [
-                        for (final file in attachments)
+                        for (final file in _draftFiles)
                           InputChip(
                             avatar: const Icon(LucideIcons.paperclip, size: 16),
                             label: Text(
@@ -1866,25 +2058,30 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                 ),
                                               ),
                                           icon: Icon(
-                                            LucideIcons.paperclip,
+                                            LucideIcons.plus,
                                             size: 22,
                                             color: Nova.secondary,
                                           ),
                                         )
                                       : IconButton(
+                                          key: const ValueKey('attach-menu'),
                                           tooltip: t(
-                                            '添加照片或文件',
-                                            'Attach a photo or file',
+                                            '添加图片或文件',
+                                            'Add images or files',
                                           ),
                                           onPressed:
                                               pickingAttachment ||
                                                   host.busy ||
-                                                  attachments.length >= 4
+                                                  (_draftFiles.length >=
+                                                          _maxFiles &&
+                                                      (!_imagesOffered ||
+                                                          _draftImages.length >=
+                                                              _maxImages))
                                               ? null
-                                              : _chooseAttachment,
+                                              : _openAttachMenu,
                                           color: Nova.secondary,
                                           icon: const Icon(
-                                            LucideIcons.paperclip,
+                                            LucideIcons.plus,
                                             size: 22,
                                           ),
                                         ),
@@ -1952,5 +2149,62 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         },
       );
     },
+  );
+}
+
+/// A picked photo waiting in the composer, with a corner key to drop it.
+class _DraftImage extends StatelessWidget {
+  const _DraftImage({
+    super.key,
+    required this.path,
+    required this.load,
+    required this.onRemove,
+    required this.removeLabel,
+  });
+  final String path;
+  final ImageLoader load;
+  final VoidCallback onRemove;
+  final String removeLabel;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 68,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          top: 4,
+          right: 4,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: WorkspaceImage(
+              path: path,
+              load: load,
+              cacheWidth: (64 * MediaQuery.devicePixelRatioOf(context)).round(),
+            ),
+          ),
+        ),
+        Positioned(
+          top: -6,
+          right: -6,
+          child: IconButton(
+            tooltip: removeLabel,
+            onPressed: onRemove,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            icon: Container(
+              width: 20,
+              height: 20,
+              decoration: const BoxDecoration(
+                color: Colors.black87,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(LucideIcons.x, size: 12, color: Colors.white),
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }
