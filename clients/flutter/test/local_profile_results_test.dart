@@ -8,10 +8,7 @@ import 'package:nova_mobile/context/profile_generation_coordinator.dart';
 import 'package:nova_mobile/ui/profile_generation_status.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/context/local_publication.dart';
-import 'package:nova_mobile/personal/models.dart';
-import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/local_profile_results.dart';
-import 'package:nova_mobile/ui/workbench_page.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
 class ReadyHost extends FeishuHost {
@@ -972,64 +969,4 @@ void main() {
     unrestored.dispose();
     publication.dispose();
   });
-
-  // Manual editing is gone, so nothing can lift a once-edited state: only a
-  // typed introduction that is still the one shown excludes the local about.
-  for (final (about, draft, shown, label) in [
-    ('', const <String, dynamic>{}, 'inferred about', 'cleared, no profile'),
-    ('Typed long ago', const <String, dynamic>{}, 'typed wins', 'typed'),
-    (
-      'Typed long ago',
-      const <String, dynamic>{
-        'about': 'Generated intro',
-        'work': [
-          {'title': 'Report', 'text': 'Drafting the report'},
-        ],
-      },
-      'inferred about',
-      'generated profile',
-    ),
-  ]) {
-    testWidgets('a once-edited profile ($label) shows what exists now', (
-      tester,
-    ) async {
-      final store = PersonalStore(send: (_) => false)
-        ..restore(
-          PersonalSnapshot({
-            'revision': 1,
-            'life': {
-              'profile': {'version': 2, 'about': about},
-            },
-            'profile_preparation': {'draft': draft},
-          }),
-        );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: WorkbenchPage(
-              store: store,
-              page: 5,
-              onSettings: () {},
-              localProfile: (excludeAbout) =>
-                  Text(excludeAbout ? 'typed wins' : 'inferred about'),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text(shown), findsOneWidget);
-      final generated = draft.isNotEmpty;
-      expect(
-        find.text('Generated intro'),
-        generated ? findsOneWidget : findsNothing,
-      );
-      expect(find.text('Report'), generated ? findsOneWidget : findsNothing);
-      expect(
-        find.text('Typed long ago'),
-        about.isNotEmpty && !generated ? findsOneWidget : findsNothing,
-      );
-      await tester.pumpWidget(const SizedBox());
-      store.dispose();
-    });
-  }
 }

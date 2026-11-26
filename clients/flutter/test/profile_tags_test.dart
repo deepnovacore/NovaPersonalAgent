@@ -7,10 +7,10 @@ import 'package:nova_mobile/context/display_contract.dart';
 import 'package:nova_mobile/context/local_publication.dart';
 import 'package:nova_mobile/context/profile_repository.dart';
 import 'package:nova_mobile/context/source_store.dart';
-import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/local_profile_results.dart';
-import 'package:nova_mobile/ui/workbench_page.dart';
 import 'package:nova_mobile/ui/profile_tags.dart';
+import 'package:nova_mobile/ui/profile/profile_page.dart';
+import 'package:nova_mobile/ui/profile/profile_view.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
@@ -241,48 +241,36 @@ void main() {
   ) async {
     final file = File('$_contract/profile-full.json');
     final presentation = jsonDecode(file.readAsStringSync()) as Map;
-    final store = PersonalStore(send: (_) => false);
-    addTearDown(store.dispose);
-    store.receive({
-      'type': 'personal.state',
-      'revision': 1,
-      'life': {
-        'profile': {'about': '', 'version': 0},
-      },
-      // personal_adapter maps the Space profile_presentation here.
-      'profile_preparation': {
-        'draft': {
-          ...presentation,
-          'interests': ['Note taking：Keeps structured notes for each meeting.'],
-          'interest_items': presentation['interests'],
-        },
-      },
-    });
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: WorkbenchPage(
-            store: store,
-            page: 5,
-            language: 'zh',
-            onSettings: () {},
-          ),
+        home: ProfilePage(
+          // personal_adapter maps the Space profile_presentation to this.
+          view: ProfileView.space({
+            ...presentation.cast<String, dynamic>(),
+            'interests': [
+              'Note taking：Keeps structured notes for each meeting.',
+            ],
+            'interest_items': presentation['interests'],
+          }),
+          language: 'zh',
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('关键词'), findsOneWidget);
-    expect(find.text('关注'), findsOneWidget);
+    expect(find.text('兴趣'), findsOneWidget);
+    expect(find.text('Note taking'), findsOneWidget);
+    expect(find.text('Planning'), findsOneWidget);
+    // Keywords are the hero's tags, newest first.
+    expect(find.text('B2B'), findsOneWidget);
+    expect(find.text('Reports'), findsOneWidget);
+    await tester.tap(find.text('Note taking'));
+    await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('profile-keyword-k_sample02')),
+      find.textContaining('Keeps structured notes for each meeting.'),
       findsOneWidget,
     );
-    expect(
-      find.byKey(const ValueKey('profile-interest-i_sample02')),
-      findsOneWidget,
-    );
-    expect(find.text('编辑'), findsNothing);
-    expect(find.text('纠正'), findsNothing);
+    expect(find.text('改一下'), findsNothing);
+    expect(find.text('忘掉这段'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -444,32 +432,16 @@ void main() {
   testWidgets('the paired Profile keys its visit time by Space', (
     tester,
   ) async {
-    final store = PersonalStore(send: (_) => false);
-    addTearDown(store.dispose);
-    store.receive({
-      'type': 'personal.state',
-      'revision': 1,
-      'life': {
-        'profile': {'about': '', 'version': 0},
-      },
-      'profile_preparation': {
-        'draft': {
-          'keywords': [
-            {'id': 'k1', 'text': 'Reports'},
-          ],
-        },
-      },
-    });
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: WorkbenchPage(
-            store: store,
-            page: 5,
-            language: 'en',
-            profileScope: 'host.space-1',
-            onSettings: () {},
-          ),
+        home: ProfilePage(
+          view: ProfileView.space(const {
+            'keywords': [
+              {'id': 'k1', 'text': 'Reports'},
+            ],
+          }),
+          language: 'en',
+          seenScope: 'host.space-1',
         ),
       ),
     );

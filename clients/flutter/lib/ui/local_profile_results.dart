@@ -13,6 +13,52 @@ import '../context/secure_persistence.dart';
 import '../context/source_store.dart' show sourceAccessExpiry;
 import '../context/local_publication.dart';
 import '../context/profile_entries.dart';
+import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
+import 'profile/profile_view.dart' show ProfileItem;
+
+/// Readable source messages behind a local profile [item], oldest first.
+/// Only references the repository still vouches for are opened.
+List<ProfileSourceRow> localProfileSources(
+  FeishuHost host,
+  Map<String, dynamic>? value,
+  ProfileItem item, {
+  String language = 'zh',
+}) {
+  if (value == null || item.refs.isEmpty) return const [];
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final refs = item.refs.toSet().intersection(
+    (value['available_evidence_ids'] as List? ?? const []).toSet(),
+  );
+  final messages = host.sources.messagesByEvidenceIds(
+    refs,
+  )..sort((a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int));
+  return [
+    for (final m in messages)
+      if (m['text'] is String && (m['text'] as String).trim().isNotEmpty)
+        (
+          meta: [
+            t('飞书', 'Feishu'),
+            () {
+              final at = DateTime.fromMillisecondsSinceEpoch(
+                m['created_at'] as int,
+              );
+              return t(
+                '${at.month}月${at.day}日',
+                '${at.year}-${at.month}-${at.day}',
+              );
+            }(),
+            switch (m['relation']) {
+              'self' => t('我', 'You'),
+              'addressed' => t('直接@你', 'Mentions you'),
+              'participant' => t('其他参与者', 'Another participant'),
+              'app' => t('应用或机器人', 'App or bot'),
+              _ => t('未知', 'Unknown'),
+            },
+          ].join(' · '),
+          text: (m['text'] as String).trim(),
+        ),
+  ];
+}
 
 /// Local projection; only individually confirmed candidates enter the Life path.
 class LocalProfileResults extends StatelessWidget
@@ -99,7 +145,7 @@ class LocalProfileResults extends StatelessWidget
   adoptTodo;
 
   @override
-  Widget build(BuildContext context) => _ProfileScope(
+  Widget build(BuildContext context) => LocalProfileScope(
     host: host,
     publication: publication,
     repository: repository,
@@ -753,7 +799,7 @@ class LocalProfileResults extends StatelessWidget
     Map entry,
   ) => showDialog<void>(
     context: context,
-    builder: (_) => _ProfileScope(
+    builder: (_) => LocalProfileScope(
       host: host,
       publication: publication,
       repository: profile,
@@ -823,8 +869,11 @@ class LocalProfileResults extends StatelessWidget
   );
 }
 
-class _ProfileScope extends StatefulWidget {
-  const _ProfileScope({
+/// Opens the local profile repository and rebuilds when its owner, sources,
+/// consent or the generator change; shared by every local profile view.
+class LocalProfileScope extends StatefulWidget {
+  const LocalProfileScope({
+    super.key,
     required this.host,
     required this.publication,
     required this.builder,
@@ -847,10 +896,10 @@ class _ProfileScope extends StatefulWidget {
   )
   builder;
   @override
-  State<_ProfileScope> createState() => _ProfileScopeState();
+  State<LocalProfileScope> createState() => _LocalProfileScopeState();
 }
 
-class _ProfileScopeState extends State<_ProfileScope> {
+class _LocalProfileScopeState extends State<LocalProfileScope> {
   late ProfileRepository profile = _repository();
   ProfileRepository _repository() =>
       widget.repository ??
@@ -911,7 +960,7 @@ class _ProfileScopeState extends State<_ProfileScope> {
   }
 
   @override
-  void didUpdateWidget(covariant _ProfileScope oldWidget) {
+  void didUpdateWidget(covariant LocalProfileScope oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.changes != oldWidget.changes) {
       oldWidget.changes?.removeListener(_changed);

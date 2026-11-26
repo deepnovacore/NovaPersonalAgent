@@ -56,7 +56,10 @@ import '../agent_core/model_client.dart';
 import '../personal/diary_material.dart';
 import '../personal/local_diary.dart';
 import 'diary_page.dart';
+import '../personal/commands.dart';
 import 'my_overview.dart';
+import 'profile/profile_page.dart';
+import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
 import 'permission_primer.dart';
@@ -1237,7 +1240,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   Widget _overview(LocalDiary? diary) {
     final connector = feishu;
-    final hint = _profileHint();
     return MyOverview(
       avatar: PetAvatar(
         store: petAvatarStore,
@@ -1250,12 +1252,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       onPetAvatar: () => unawaited(
         showPetAvatarSettings(context, petAvatarStore, language: language),
       ),
-      life: lifeHost.store?.snapshot?.object('life') ?? {},
-      draft:
-          (lifeHost.store?.snapshot?.object('profile_preparation')['draft']
-                  as Map?)
-              ?.cast<String, dynamic>() ??
-          {},
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
@@ -1263,23 +1259,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           : diaryEmptyText(diary.state, language, enabled: diary.enabled),
       onDiary: diary == null ? null : () => _openDiaryPage(diary),
       onOpen: _workspace,
-      generatedProfile: _experience
+      profile: _experience
           ? _personaProfile()
           : connector == null
-          ? null
-          : LocalProfileResults(
+          ? ProfileSummary(view: _localProfileView(null), language: language)
+          : LocalProfileScope(
               host: connector,
               publication: lifeHost.publication,
-              kind: 'profile',
-              compact: true,
               repository: profileAgent?.repository,
-              generation: profileGeneration,
               revision: _profileRevision,
-              language: language,
-              emptyHint: hint.hint,
-              onOpenConnectors: hint.connect
-                  ? () => unawaited(_openConnectors())
-                  : null,
+              changes: profileGeneration,
+              builder: (context, repository, value, loading, failed, retry) =>
+                  ProfileSummary(
+                    view: _localProfileView(value),
+                    language: language,
+                  ),
             ),
     );
   }
@@ -1468,8 +1462,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     listenable: Listenable.merge([lifeHost, _profileChanges]),
     builder: (context, _) {
       final store = lifeHost.store;
-      final connector = feishu;
-      final hint = _profileHint();
       if (store == null) {
         // The Goals tab stays mounted behind the others; only a page in view
         // may animate.
@@ -1482,7 +1474,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         key: ValueKey('workbench-$page'),
         store: store,
         page: page,
-        profileScope: 'host.${widget.space?.id ?? ''}',
         language: language,
         showHeading: false,
         emptyGlyph: PetAvatar(
@@ -1490,24 +1481,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           size: 72,
           borderRadius: BorderRadius.circular(36),
         ),
-        localProfile: _experience && page == 5
-            ? (_) => _personaProfile()
-            : page != 5 || connector == null
-            ? null
-            : (excludeAbout) => LocalProfileResults(
-                host: connector,
-                publication: lifeHost.publication,
-                kind: 'profile',
-                language: language,
-                repository: profileAgent?.repository,
-                generation: profileGeneration,
-                revision: _profileRevision,
-                excludeAbout: excludeAbout,
-                emptyHint: hint.hint,
-                onOpenConnectors: hint.connect
-                    ? () => unawaited(_openConnectors())
-                    : null,
-              ),
         onSettings: _settings,
         onDelegate: _delegate,
         onSharedIdea: (text) => unawaited(_sendIdeaFromPage(text)),
@@ -1523,6 +1496,143 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     },
   );
 
+  /// 「关于你」 in local mode: the device's profile result, the user's own
+  /// introduction and what Nova remembers.
+  Widget _profilePage() => ListenableBuilder(
+    listenable: Listenable.merge([lifeHost, _profileChanges]),
+    builder: (context, _) {
+      final connector = feishu;
+      if (connector == null) return _profileView(null, null);
+      return LocalProfileScope(
+        host: connector,
+        publication: lifeHost.publication,
+        repository: profileAgent?.repository,
+        revision: _profileRevision,
+        changes: profileGeneration,
+        builder: (context, repository, value, loading, failed, retry) =>
+            _profileView(value, repository),
+      );
+    },
+  );
+
+  /// The user has to act only for these; the generator retries the rest.
+  ProfileView _localProfileView(Map<String, dynamic>? value) {
+    final connector = feishu;
+    final generation = profileGeneration;
+    final life = lifeHost.store?.snapshot?.object('life') ?? const {};
+    final ready =
+        connector != null &&
+        connector.restored &&
+        connector.auth.configured &&
+        connector.auth.authorized;
+    return ProfileView.local(
+      value: value,
+      written: '${(life['profile'] as Map?)?['about'] ?? ''}',
+      memory: _localMemory?.active ?? const [],
+      organizing:
+          (connector != null && !connector.restored) ||
+          ready &&
+              generation != null &&
+              const {
+                ProfileGenerationPhase.waiting,
+                ProfileGenerationPhase.working,
+                ProfileGenerationPhase.continuing,
+              }.contains(generation.phase),
+      code:
+          const {
+            ProfileGenerationPhase.blocked,
+            ProfileGenerationPhase.failed,
+          }.contains(generation?.phase)
+          ? generation!.code
+          : null,
+      // An expired connection; a source never connected is the empty state.
+      reconnect:
+          connector != null &&
+          connector.restored &&
+          connector.auth.configured &&
+          !connector.auth.authorized,
+    );
+  }
+
+  Widget _profileView(
+    Map<String, dynamic>? value,
+    ProfileRepository? repository,
+  ) {
+    final connector = feishu;
+    String space;
+    try {
+      space = lifeHost.publication.spaceId;
+    } catch (_) {
+      space = '';
+    }
+    return ProfilePage(
+      view: _localProfileView(value),
+      language: language,
+      avatar: PetAvatar(
+        store: petAvatarStore,
+        size: 52,
+        borderRadius: BorderRadius.circular(26),
+      ),
+      seenScope: connector == null
+          ? null
+          : 'local.$space.${connector.sources.identity ?? ''}',
+      sourcesFor: connector == null
+          ? null
+          : (item) =>
+                localProfileSources(connector, value, item, language: language),
+      onForget: (item) async {
+        if (item.memoryId case final id?) {
+          final memory = _localMemory;
+          if (memory == null) throw StateError('memory_unavailable');
+          await memory.forget(id);
+        } else {
+          if (repository == null) throw StateError('profile_unavailable');
+          await repository.suppress(item.section, item.names);
+        }
+        if (!mounted) return;
+        _profileChanges.value++;
+        setState(() => _profileRevision++);
+      },
+      onEditAbout: (text) async {
+        final store = lifeHost.store;
+        if (store == null) throw StateError('life_unavailable');
+        final profile =
+            store.snapshot?.object('life')['profile'] as Map? ?? const {};
+        await store.mutate({
+          'op': 'profile',
+          'about': text,
+          'expected_version': profile['version'] as int? ?? 0,
+        });
+      },
+      onAction: (action) => unawaited(switch (action) {
+        ProfileAction.authorize => _openFeishu(),
+        ProfileAction.model => _modelServices(),
+        ProfileAction.connectors => _openConnectors(),
+        ProfileAction.settings => _settings(),
+      }),
+      onChat: () => unawaited(_chatAboutYou()),
+      onSources: () => unawaited(_openConnectors()),
+    );
+  }
+
+  /// The empty profile's way in: Nova opens the conversation in the main
+  /// chat, so the user answers a question instead of writing an essay.
+  Future<void> _chatAboutYou() async {
+    final shell = ModalRoute.of(context);
+    Navigator.of(context).popUntil((route) => route == shell || route.isFirst);
+    setState(() => _tab = HomeTab.chat);
+    try {
+      await agentCore?.store.appendProfileOpener(
+        _t(
+          '想多认识你一点：你平时主要在忙些什么？最近有没有特别上心的事？',
+          'I’d like to get to know you better. What keeps you busy these days, and is there anything you’ve been especially into lately?',
+        ),
+      );
+    } catch (_) {
+      // The chat is open either way; the user can still start talking.
+    }
+  }
+
   Widget _goalsPage() => GoalsPage(
     section: _goalsSection,
     onSection: (section) => setState(() => _goalsSection = section),
@@ -1531,6 +1641,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
 
   Future<void> _workspace(int page) async {
+    if (page == 5) {
+      await Navigator.of(context).push<void>(
+        CupertinoPageRoute(
+          builder: (_) => _experience
+              ? Scaffold(
+                  backgroundColor: Nova.page,
+                  appBar: AppBar(title: Text(_t('关于你', 'About you'))),
+                  body: ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+                    children: [_personaProfile()],
+                  ),
+                )
+              : _profilePage(),
+        ),
+      );
+      return;
+    }
     await Navigator.of(context).push<void>(
       CupertinoPageRoute(
         builder: (_) => Scaffold(

@@ -21,6 +21,7 @@ import 'package:nova_mobile/ui/conversation_home.dart';
 import 'package:nova_mobile/ui/timeline_page.dart';
 import 'package:nova_mobile/ui/timeline_briefs.dart';
 import 'package:nova_mobile/ui/workbench_page.dart';
+import 'package:nova_mobile/ui/profile/profile_page.dart';
 import 'remote_model_settings_backend_test.dart' show fixture;
 import 'support/mobile_navigation.dart';
 
@@ -202,10 +203,16 @@ void main() {
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
       expect(find.text('电脑整理的介绍'), findsOneWidget);
-      await tester.tap(find.text('查看完整资料'));
+      await tester.tap(find.text('Nova 对你的了解'));
       await tester.pumpAndSettle();
-      expect(find.text('项目进展'), findsOneWidget);
+      expect(find.text('当前项目：项目进展'), findsOneWidget);
       expect(find.text('天文摄影'), findsOneWidget);
+      // Read-only on a paired phone: the sheet shows the text, nothing else.
+      await tester.tap(find.text('电脑整理的介绍'));
+      await tester.pumpAndSettle();
+      expect(find.text('改一下'), findsNothing);
+      expect(find.text('忘掉这段'), findsNothing);
+      expect(find.text('来源'), findsNothing);
       expect(state.snapshot['profile'], {'about': '', 'version': 0});
     },
   );
@@ -246,15 +253,15 @@ void main() {
       await pumpClient(tester, state);
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('查看完整资料'));
+      await tester.tap(find.text('Nova 对你的了解'));
       await tester.pumpAndSettle();
-      expect(find.text('项目进展'), findsOneWidget);
+      expect(find.text('当前项目：项目进展'), findsOneWidget);
       expect(find.text('天文摄影'), findsOneWidget);
       expect(find.text('读书'), findsOneWidget);
       expect(find.text('摄影'), findsOneWidget);
       await tester.tap(find.text('读书'));
       await tester.pumpAndSettle();
-      expect(find.text('每周记笔记'), findsOneWidget);
+      expect(find.textContaining('每周记笔记'), findsOneWidget);
       expect(state.snapshot['timeline_opening'], '这周整体平稳。');
     },
   );
@@ -677,12 +684,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
       expect(find.text('Host 连接'), findsNothing);
-      await tester.tap(find.text('查看完整资料'));
+      await tester.tap(find.text('Nova 对你的了解'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
-      // The generated profile has no manual edit entry.
-      expect(find.text('编辑'), findsNothing);
-      expect(find.byType(WorkbenchPage), findsOneWidget);
+      expect(find.byType(ProfilePage), findsOneWidget);
+      // A paired phone cannot edit the profile.
+      await tester.tap(find.text('我喜欢徒步'));
+      await tester.pumpAndSettle();
+      expect(find.text('改一下'), findsNothing);
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pumpAndSettle();
       state.snapshot['profile'] = {'about': 'Host 更新后的介绍', 'version': 3};
       state.notifyListeners();
       await tester.pump();
