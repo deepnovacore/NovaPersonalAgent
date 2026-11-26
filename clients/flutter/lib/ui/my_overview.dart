@@ -10,22 +10,21 @@ import 'theme.dart';
 class MyOverview extends StatelessWidget {
   const MyOverview({
     super.key,
-    required this.life,
-    required this.draft,
     this.diary,
     this.diaryHint,
     this.onDiary,
     required this.onOpen,
-    this.generatedProfile,
+    this.profile,
     this.avatar,
     this.onExperienceCode,
     this.onPetAvatar,
     this.onSettings,
     this.language = 'zh',
   });
-  final Map<String, dynamic> life, draft;
   final void Function(int) onOpen;
-  final Widget? generatedProfile;
+
+  /// What Nova knows, in a few lines (usually a `ProfileSummary`).
+  final Widget? profile;
 
   /// The newest diary entry, and what to say while there is none.
   final DiaryEntry? diary;
@@ -40,41 +39,6 @@ class MyOverview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final profile = life['profile'] as Map? ?? {};
-    // The profile is written only by source processing. An introduction the
-    // user once typed is shown until a generated profile exists (the desktop
-    // profile page follows the same rule).
-    final written = profile['about'] as String? ?? '';
-    final generated =
-        draft['source'] != 'empty' &&
-        [
-          draft['about'],
-          draft['work'],
-          draft['interests'],
-          draft['keywords'],
-        ].any(
-          (value) => value is String
-              ? value.isNotEmpty
-              : value is List && value.isNotEmpty,
-        );
-    // A profile without an introduction still says what it holds. The Host
-    // sends interests as display lines plus structured `interest_items`.
-    final topics = !generated
-        ? const <String>[]
-        : [
-            for (final section in [
-              draft['keywords'],
-              draft['interest_items'] ?? draft['interests'],
-              draft['work'],
-            ])
-              for (final item in section is List ? section : const [])
-                (item is Map
-                        ? '${item['label'] ?? item['title'] ?? item['text'] ?? ''}'
-                        : '$item')
-                    .trim(),
-          ].where((text) => text.isNotEmpty).take(6).toList();
-    final about = generated ? draft['about'] as String? ?? '' : written;
-    final confirmed = !generated && written.isNotEmpty;
     final links = [
       (LucideIcons.newspaper, t('资讯', 'Feeds'), () => onOpen(1)),
       if (onExperienceCode != null)
@@ -94,13 +58,7 @@ class MyOverview extends StatelessWidget {
           28 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          _knowledge(
-            context,
-            about.isEmpty && generatedProfile == null
-                ? topics.join(' · ')
-                : about,
-            confirmed,
-          ),
+          _knowledge(context),
           const SizedBox(height: 14),
           if (onDiary != null) ...[_diary(), const SizedBox(height: 18)],
           NovaSection(
@@ -120,15 +78,18 @@ class MyOverview extends StatelessWidget {
     );
   }
 
-  Widget _knowledge(BuildContext context, String about, bool confirmed) {
-    return Material(
+  /// The whole card is one button into 「关于你」.
+  Widget _knowledge(BuildContext context) => Semantics(
+    button: true,
+    child: Material(
       color: Nova.cell,
       borderRadius: BorderRadius.circular(NovaRadius.panel),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
+        key: const ValueKey('my-overview-profile'),
         onTap: () => onOpen(5),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -144,60 +105,32 @@ class MyOverview extends StatelessWidget {
                       style: NovaText.heading,
                     ),
                   ),
+                  Icon(
+                    LucideIcons.chevronRight,
+                    size: 18,
+                    color: Nova.tertiary,
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
-              if (about.isNotEmpty)
-                Text(
-                  about,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),
-                )
-              else if (generatedProfile != null)
-                generatedProfile!
-              else
-                Text(
-                  t(
-                    '我还在认识你。多聊几次，我会把记住的你写在这里。',
-                    'I’m still getting to know you. Chat a little more and I’ll write down what I learn here.',
-                  ),
-                  style: TextStyle(
-                    color: Nova.secondary,
-                    fontSize: 14,
-                    height: 1.5,
-                  ),
-                ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      about.isEmpty
-                          ? ''
-                          : confirmed
-                          ? t('由你填写', 'Written by you')
-                          : t('Nova 整理', 'Drafted by Nova'),
-                      style: TextStyle(color: Nova.tertiary, fontSize: 12),
-                    ),
-                  ),
+              profile ??
                   Text(
-                    t('查看完整资料', 'View full profile'),
+                    t(
+                      '我还在认识你。多聊几次，我会把记住的你写在这里。',
+                      'I’m still getting to know you. Chat a little more and I’ll write down what I learn here.',
+                    ),
                     style: TextStyle(
-                      color: Nova.accent,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                      color: Nova.secondary,
+                      fontSize: 14,
+                      height: 1.5,
                     ),
                   ),
-                  Icon(LucideIcons.chevronRight, size: 15, color: Nova.accent),
-                ],
-              ),
             ],
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 
   Widget _diary() => Material(
     color: Nova.cell,

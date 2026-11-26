@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'shared_idea_suggestions.dart';
 import 'scheduled_tasks_page.dart';
-import 'profile_tags.dart';
 import 'news_interests.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -66,8 +65,6 @@ class WorkbenchPage extends StatefulWidget {
     this.onSharedIdea,
     this.showHeading = true,
     this.language = 'en',
-    this.localProfile,
-    this.profileScope = 'host',
     this.emptyGlyph,
   });
   final PersonalStore store;
@@ -75,12 +72,8 @@ class WorkbenchPage extends StatefulWidget {
   /// Drawn over an empty to-do, idea or goal list, such as the user's avatar.
   final Widget? emptyGlyph;
 
-  /// Keys the Profile's "last visit" time; one per Space so profiles never
-  /// borrow each other's visits.
-  final String profileScope;
-  final Widget Function(bool excludeAbout)? localProfile;
-
-  /// 0 reminders, 1 feeds, 2 todos, 3 ideas, 4 goals, 5 profile.
+  /// 0 reminders, 1 feeds, 2 todos, 3 ideas, 4 goals. The profile has its
+  /// own page (`ProfilePage`).
   final int page;
   final bool showHeading;
   final String language;
@@ -989,188 +982,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         ),
       );
 
-  List<Widget> _profile(Map<String, dynamic> life) {
-    final snapshot = store.snapshot;
-    final profile = life['profile'] as Map? ?? {};
-    final draft =
-        snapshot?.object('profile_preparation')['draft'] as Map? ?? {};
-    // The profile is written only by source processing. An introduction the
-    // user once typed is shown until a generated profile exists (the desktop
-    // profile page follows the same rule); `profile.version` no longer hides
-    // anything.
-    final written = profile['about'] as String? ?? '';
-    final generated =
-        draft['source'] != 'empty' &&
-        [
-          draft['about'],
-          draft['work'],
-          draft['interest_items'],
-          draft['interests'],
-          draft['keywords'],
-        ].any(
-          (value) => value is String
-              ? value.isNotEmpty
-              : value is List && value.isNotEmpty,
-        );
-    final legacy = !generated && written.isNotEmpty;
-    final work = _rows(draft['work']);
-    final about = generated ? draft['about'] as String? ?? '' : written;
-    // Structured items first; older hosts send "label：detail" strings.
-    final interests = profileInterestItems(
-      draft['interest_items'] is List &&
-              (draft['interest_items'] as List).isNotEmpty
-          ? draft['interest_items']
-          : draft['interests'],
-    );
-    final keywords = profileKeywordItems(draft['keywords']);
-    final memory = snapshot?.object('memory') ?? {};
-    final overview = memory['overview'] as Map?;
-    final entries = _rows(
-      memory['entries'],
-    ).where((e) => '${e['content'] ?? ''}'.trim().isNotEmpty).toList();
-    return [
-      NovaSection(
-        header: t('About me'),
-        footer: t(
-          legacy
-              ? 'Written by you'
-              : about.isNotEmpty || work.isNotEmpty
-              ? 'Drafted by Nova from your recent work.'
-              : 'Nova will draft one after reading your sources.',
-        ),
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-            child: Text(
-              about.isEmpty ? t('Tell Nova about yourself') : about,
-              style: TextStyle(
-                fontSize: 15,
-                height: 1.5,
-                color: about.isEmpty ? Nova.tertiary : Nova.text,
-              ),
-            ),
-          ),
-        ],
-      ),
-      if (widget.localProfile != null)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: widget.localProfile!(legacy),
-        ),
-      if (work.isNotEmpty)
-        NovaSection(
-          header: t('Recently working on'),
-          children: [
-            for (final item in work)
-              NovaTile(
-                title: '${item['title'] ?? ''}',
-                titleLines: 1,
-                subtitle: Text('${item['text'] ?? ''}'),
-              ),
-          ],
-        ),
-      if (interests.isNotEmpty || keywords.isNotEmpty)
-        NovaSection(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ProfileTags(
-                  scope: widget.profileScope,
-                  keywords: keywords,
-                  interests: interests,
-                  language: widget.language,
-                ),
-              ),
-            ),
-          ],
-        ),
-      if (overview != null && '${overview['summary'] ?? ''}'.isNotEmpty)
-        NovaSection(
-          header: t('Memory'),
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-              child: Text(
-                '${overview['summary']}',
-                style: const TextStyle(fontSize: 15, height: 1.5),
-              ),
-            ),
-          ],
-        ),
-      NovaSection(
-        header: overview == null ? t('Memory') : null,
-        children: [
-          if (entries.isEmpty)
-            NovaTile(title: t('Nothing remembered yet'))
-          else
-            for (final entry in entries)
-              NovaTile(
-                title: entry['content'] as String,
-                subtitle: MetaLine([
-                  _label('kind', entry['kind']),
-                  _label('origin', entry['origin']),
-                  relativeTime(
-                    entry['observed_at'] as String?,
-                    widget.language,
-                  ),
-                  if ((entry['evidence_refs'] as List? ?? []).isNotEmpty)
-                    t('{0} evidence').replaceFirst(
-                      '{0}',
-                      '${(entry['evidence_refs'] as List).length}',
-                    ),
-                ]),
-                onTap:
-                    store.connected &&
-                        entry['version'] != null &&
-                        entry['editable'] != false
-                    ? () => _memoryActions(entry)
-                    : null,
-              ),
-          if (memory['cursor'] != null)
-            NovaTile(
-              title: t('More memories'),
-              trailing: const CupertinoListTileChevron(),
-              onTap: store.connected
-                  ? () => _run(
-                      () => store.command('memory.list', {
-                        'cursor': memory['cursor'],
-                      }),
-                    )
-                  : null,
-            ),
-        ],
-      ),
-    ];
-  }
-
-  Future<void> _memoryActions(Map<String, dynamic> entry) async {
-    final action = await showNovaActions(
-      context,
-      language: widget.language,
-      title: entry['content'] as String?,
-      actions: [
-        (value: 'correct', label: t('Correct'), destructive: false),
-        (value: 'forget', label: t('Forget'), destructive: true),
-      ],
-    );
-    if (!mounted || action == null) return;
-    final content = action == 'correct'
-        ? await _edit('Memory', entry['content'] as String? ?? '', limit: 500)
-        : null;
-    if (action == 'correct' && content == null) return;
-    await _run(
-      () => store.command('memory.$action', {
-        'id': entry['id'],
-        'expected_version': entry['version'],
-        'content': ?content,
-      }),
-    );
-  }
-
   Widget _notice(String text, {IconData icon = LucideIcons.wifiOff}) => Padding(
     padding: const EdgeInsets.fromLTRB(32, 0, 32, 12),
     child: Row(
@@ -1528,7 +1339,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     ),
                   ..._suggestions('goals', rows.isNotEmpty),
                 ],
-                if (widget.page == 5) ..._profile(life),
               ],
             ),
           ),

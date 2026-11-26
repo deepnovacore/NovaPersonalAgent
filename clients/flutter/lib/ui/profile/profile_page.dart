@@ -1,0 +1,1062 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../components.dart';
+import '../theme.dart';
+import 'pending_forget.dart';
+import 'profile_detail_sheet.dart';
+import 'profile_export.dart';
+import 'profile_view.dart';
+
+/// 「关于你」: what Nova knows about the user, in one layout for both modes.
+///
+/// Every tappable part opens the same detail sheet. Forgetting takes effect
+/// at once with an undo window; nothing asks for confirmation. Status shows
+/// only when the user has to act.
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({
+    super.key,
+    required this.view,
+    this.language = 'zh',
+    this.avatar,
+    this.sourcesFor,
+    this.onForget,
+    this.onEditAbout,
+    this.onAction,
+    this.onChat,
+    this.onSources,
+    this.seenScope,
+    this.now,
+  });
+
+  final ProfileView view;
+  final String language;
+
+  /// The pet portrait shown in the hero and the empty state.
+  final Widget? avatar;
+
+  /// Readable source lines of an item; null where sources cannot be read.
+  final List<ProfileSourceRow> Function(ProfileItem item)? sourcesFor;
+
+  /// Writes a forget for good; called once the undo window has passed.
+  final Future<void> Function(ProfileItem item)? onForget;
+
+  /// Saves the user's own introduction ('' clears it).
+  final Future<void> Function(String text)? onEditAbout;
+  final void Function(ProfileAction action)? onAction;
+
+  /// Empty state: start a conversation so Nova can get to know the user.
+  final VoidCallback? onChat;
+
+  /// The data sources Nova reads (connectors).
+  final VoidCallback? onSources;
+
+  /// Keeps the "new" marks per profile; null marks nothing new.
+  final String? seenScope;
+  final DateTime Function()? now;
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  late final _pending = PendingForget(onError: (_) => _toast(_failedText));
+  ScaffoldMessengerState? _messenger;
+  int? _seenBefore;
+  bool _visited = false;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  String get _failedText => t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?');
+
+  @override
+  void initState() {
+    super.initState();
+    _pending.addListener(_changed);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _pending.removeListener(_changed);
+    _messenger?.hideCurrentSnackBar();
+    _pending.dispose();
+    super.dispose();
+  }
+
+  /// Items added since the previous visit carry a "new" mark; the first
+  /// visit marks nothing. Shares the visit time with the old tag view.
+  void _visit() {
+    final scope = widget.seenScope;
+    final items = [...widget.view.interests, ...widget.view.keywords];
+    if (_visited || scope == null || items.isEmpty) return;
+    _visited = true;
+    unawaited(() async {
+      try {
+        final storage = await SharedPreferences.getInstance();
+        final key = 'profile_seen_at.$scope';
+        final previous = storage.getInt(key);
+        final now =
+            (widget.now?.call() ?? DateTime.now()).millisecondsSinceEpoch;
+        final latest = [
+          now,
+          for (final item in items) ?_at(item),
+        ].reduce((a, b) => a > b ? a : b);
+        await storage.setInt(key, latest);
+        if (mounted && previous != null) setState(() => _seenBefore = previous);
+      } catch (_) {
+        // Without storage nothing is marked new.
+      }
+    }());
+  }
+
+  static int? _at(ProfileItem item) =>
+      DateTime.tryParse(item.addedAt ?? '')?.millisecondsSinceEpoch;
+
+  bool _isNew(ProfileItem item) {
+    final at = _at(item), seen = _seenBefore;
+    return seen != null && at != null && at > seen;
+  }
+
+  ProfileView get _view => widget.view.without(_pending.hidden);
+
+  void _toast(String text, {SnackBarAction? action}) {
+    final messenger = _messenger;
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          action: action,
+          persist: false,
+          duration: _pending.window,
+        ),
+      );
+  }
+
+  String _title(ProfileItem item) => switch (item.section) {
+    'about' => t('Nova 眼中的你', 'You, as Nova sees you'),
+    'work' => t('工作', 'Work'),
+    'memory' =>
+      item.kind == 'preference' ? t('偏好', 'Preference') : t('事实', 'Fact'),
+    _ => item.title,
+  };
+
+  Future<void> _open(ProfileItem? item) async {
+    final view = _view;
+    final about =
+        item ?? const ProfileItem(section: 'about', title: '', text: '');
+    final ownAbout =
+        about.section == 'about' && about.author == ProfileAuthor.you;
+    final sources = !view.canSeeSources
+        ? null
+        : about.section == 'memory'
+        ? [
+            if ((about.quote ?? '').trim().isNotEmpty)
+              (meta: t('你说过', 'You said'), text: about.quote!.trim()),
+          ]
+        : widget.sourcesFor?.call(about);
+    final action = await showProfileDetail(
+      context,
+      item: about,
+      title: _title(about),
+      language: widget.language,
+      sources: sources,
+      canEdit:
+          about.section == 'about' &&
+          view.canEditAbout &&
+          widget.onEditAbout != null,
+      canForget:
+          item != null &&
+          !ownAbout &&
+          view.canForget &&
+          (about.section == 'memory' ? true : about.names.isNotEmpty) &&
+          widget.onForget != null,
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case ProfileDetailAction.edit:
+        await _editAbout(about);
+      case ProfileDetailAction.forget:
+        _forget(about);
+    }
+  }
+
+  void _forget(ProfileItem item) {
+    final commit = widget.onForget;
+    if (commit == null) return;
+    _pending.forget(item.key, () => commit(item));
+    final label = item.section == 'interests' || item.section == 'keywords'
+        ? item.title
+        : item.text.split('\n').first;
+    final short = label.length > 18 ? '${label.substring(0, 18)}…' : label;
+    _toast(
+      t('已忘掉“$short”', 'Forgot “$short”'),
+      action: SnackBarAction(
+        label: t('撤销', 'Undo'),
+        onPressed: () => _pending.undo(item.key),
+      ),
+    );
+  }
+
+  Future<void> _editAbout(ProfileItem about) async {
+    final save = widget.onEditAbout;
+    if (save == null) return;
+    final previous = about.author == ProfileAuthor.you ? about.text : '';
+    final text = await editTextSheet(
+      context,
+      language: widget.language,
+      title: t('介绍', 'Introduction'),
+      value: about.text,
+      limit: 500,
+      lines: 4,
+    );
+    if (!mounted || text == null || text == previous) return;
+    try {
+      await save(text);
+    } catch (_) {
+      _toast(t('没能保存，再试一次？', 'Couldn’t save. Try again?'));
+      return;
+    }
+    _toast(
+      t('已更新', 'Updated'),
+      action: SnackBarAction(
+        label: t('撤销', 'Undo'),
+        onPressed: () => unawaited(
+          save(
+            previous,
+          ).catchError((Object _) => _toast(t('没能撤销', 'Couldn’t undo'))),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    _toast(t('已复制', 'Copied'));
+  }
+
+  Future<void> _showAll(String title, List<ProfileItem> Function() items) =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ListenableBuilder(
+            listenable: _pending,
+            builder: (context, _) => _ProfileListPage(
+              title: title,
+              items: items(),
+              isNew: _isNew,
+              language: widget.language,
+              onOpen: _open,
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    _visit();
+    final view = _view;
+    return Scaffold(
+      backgroundColor: Nova.page,
+      appBar: AppBar(
+        backgroundColor: Nova.page,
+        surfaceTintColor: Colors.transparent,
+        centerTitle: true,
+        title: Text(t('关于你', 'About you')),
+        actions: [_menu(view)],
+      ),
+      body: view.isEmpty ? _empty() : _content(view),
+    );
+  }
+
+  Widget _menu(ProfileView view) {
+    final items = [
+      if (view.hasContent) ...[
+        (
+          'markdown',
+          LucideIcons.fileText,
+          t('复制为 Markdown', 'Copy as Markdown'),
+        ),
+        ('json', LucideIcons.braces, t('复制为 JSON', 'Copy as JSON')),
+      ],
+      if (widget.onSources != null)
+        (
+          'sources',
+          LucideIcons.database,
+          t('Nova 读过的数据源', 'Sources Nova reads'),
+        ),
+    ];
+    if (items.isEmpty) return const SizedBox(width: 48);
+    return PopupMenuButton<String>(
+      key: const ValueKey('profile-menu'),
+      tooltip: t('更多', 'More'),
+      icon: const Icon(LucideIcons.ellipsis),
+      color: Nova.page,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Nova.separator, width: .6),
+      ),
+      onSelected: (value) {
+        final current = _view;
+        switch (value) {
+          case 'markdown':
+            unawaited(
+              _copy(profileMarkdown(current, language: widget.language)),
+            );
+          case 'json':
+            unawaited(_copy(profileJson(current)));
+          case 'sources':
+            widget.onSources?.call();
+        }
+      },
+      itemBuilder: (_) => [
+        for (final (value, icon, label) in items)
+          PopupMenuItem(
+            value: value,
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: Nova.text),
+                const SizedBox(width: 12),
+                Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _empty() => Center(
+    child: SingleChildScrollView(
+      child: EmptyNote(
+        t(
+          '我们聊几句，我会把听到的整理在这里。',
+          'Chat with me a little and I’ll keep what I learn here.',
+        ),
+        key: const ValueKey('profile-empty'),
+        title: t('我还不太了解你', 'I don’t know you well yet'),
+        glyph: widget.avatar == null
+            ? null
+            : SizedBox.square(dimension: 64, child: widget.avatar),
+        icon: widget.avatar == null ? LucideIcons.messageCircle : null,
+        actions: [
+          if (widget.onChat != null)
+            (label: t('和 Nova 聊聊', 'Chat with Nova'), onPressed: widget.onChat),
+          if (widget.onSources != null)
+            (
+              label: t('或者连接数据源', 'Or connect a data source'),
+              onPressed: widget.onSources,
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _content(ProfileView view) {
+    final memory = view.memory.take(ProfileView.shownMemory).toList();
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        0,
+        6,
+        0,
+        32 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        if (view.action case final action?) _actionCard(action),
+        _hero(view),
+        if (view.work case final work?)
+          _card(
+            icon: LucideIcons.briefcase,
+            tint: Nova.accent,
+            title: t('工作', 'Work'),
+            onTap: () => _open(work),
+            child: Text(
+              work.text,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),
+            ),
+          )
+        else if (view.organizing)
+          const ProfileSkeleton(lines: 2),
+        if (view.interests.isNotEmpty)
+          _interests(view)
+        else if (view.organizing)
+          const ProfileSkeleton(chips: true),
+        if (memory.isNotEmpty) _memory(view, memory),
+      ],
+    );
+  }
+
+  Widget _actionCard(ProfileAction action) {
+    final (title, body, label) = switch (action) {
+      ProfileAction.authorize => (
+        t('需要你的授权', 'Nova needs your permission'),
+        t('授权后，工作和兴趣会继续更新', 'Allow it and your profile keeps updating'),
+        t('去授权', 'Allow'),
+      ),
+      ProfileAction.model => (
+        t('还没有可用的模型', 'No model is set up'),
+        t('设置模型后，工作和兴趣会继续更新', 'Set one up and your profile keeps updating'),
+        t('去设置模型', 'Set up model'),
+      ),
+      ProfileAction.connectors => (
+        t('数据源连接断开了', 'A source got disconnected'),
+        t('重新连接后，工作和兴趣会继续更新', 'Reconnect and your profile keeps updating'),
+        t('去连接器', 'Reconnect'),
+      ),
+      ProfileAction.settings => (
+        t('手机存储空间不足', 'Phone storage is full'),
+        t(
+          '腾出一些空间后，资料会继续更新',
+          'Free up some space and your profile keeps updating',
+        ),
+        t('去设置', 'Open settings'),
+      ),
+    };
+    return Container(
+      key: const ValueKey('profile-action'),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      decoration: BoxDecoration(
+        color: Nova.amber.withValues(alpha: Nova.dark ? .14 : .12),
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: Nova.text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    body,
+                    style: TextStyle(
+                      color: Nova.secondary,
+                      fontSize: 13,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Nova.text,
+              foregroundColor: Nova.page,
+              minimumSize: const Size(0, 40),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: widget.onAction == null
+                ? null
+                : () => widget.onAction!(action),
+            child: Text(label),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _hero(ProfileView view) {
+    final about = view.about;
+    // Nothing to read and nothing to write: the hero is not a button.
+    final opens =
+        about != null || view.canEditAbout && widget.onEditAbout != null;
+    return _tappable(
+      key: const ValueKey('profile-hero'),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+      radius: 16,
+      label: t('Nova 眼中的你', 'You, as Nova sees you'),
+      onTap: opens ? () => _open(about) : null,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 20, 14, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                ClipOval(
+                  child: SizedBox.square(
+                    dimension: 52,
+                    child:
+                        widget.avatar ??
+                        ColoredBox(
+                          color: Nova.voice.withValues(alpha: .14),
+                          child: Icon(
+                            LucideIcons.userRound,
+                            color: Nova.voice,
+                            size: 26,
+                          ),
+                        ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    t('Nova 眼中的你', 'You, as Nova sees you'),
+                    style: TextStyle(color: Nova.secondary, fontSize: 13),
+                  ),
+                ),
+                if (opens)
+                  Icon(
+                    LucideIcons.chevronRight,
+                    size: 18,
+                    color: Nova.tertiary,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (about != null)
+              Text(
+                about.text,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Nova.text, fontSize: 15, height: 1.65),
+              )
+            else if (view.organizing)
+              const _Bars(widths: [1, .8, .55])
+            else
+              Text(
+                opens
+                    ? t('还没有介绍，点一下写一段', 'No introduction yet. Tap to write one')
+                    : t('还没有介绍', 'No introduction yet'),
+                style: TextStyle(
+                  color: Nova.tertiary,
+                  fontSize: 15,
+                  height: 1.65,
+                ),
+              ),
+            if (view.coreTags.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final tag in view.coreTags)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Nova.wash,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Text(
+                          tag.title,
+                          style: TextStyle(
+                            color: Nova.accentInk,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _interests(ProfileView view) {
+    final shown = view.interests.take(ProfileView.shownInterests);
+    return _section(
+      icon: LucideIcons.sparkles,
+      tint: Nova.voice,
+      title: t('兴趣', 'Interests'),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final item in shown)
+            _chip(
+              label: item.title,
+              fresh: _isNew(item),
+              onTap: () => _open(item),
+            ),
+          if (view.interests.length > ProfileView.shownInterests)
+            _chip(
+              key: const ValueKey('profile-interests-all'),
+              label: t('全部', 'All'),
+              link: true,
+              onTap: () =>
+                  _showAll(t('兴趣', 'Interests'), () => _view.interests),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _memory(ProfileView view, List<ProfileItem> shown) {
+    final groups = [
+      ('preference', t('偏好', 'Preferences')),
+      ('fact', t('事实', 'Facts')),
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      decoration: BoxDecoration(
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: _heading(
+              LucideIcons.bookmark,
+              Nova.amber,
+              t('Nova 记得的事', 'What Nova remembers'),
+            ),
+          ),
+          for (final (kind, label) in groups)
+            if (shown.any((item) => item.kind == kind)) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: Nova.secondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              for (final (index, item)
+                  in shown.where((item) => item.kind == kind).indexed) ...[
+                if (index > 0)
+                  Divider(
+                    height: .6,
+                    thickness: .6,
+                    indent: 16,
+                    color: Nova.separator,
+                  ),
+                _row(item),
+              ],
+            ],
+          if (view.memory.length > ProfileView.shownMemory) ...[
+            Divider(height: .6, thickness: .6, color: Nova.separator),
+            InkWell(
+              key: const ValueKey('profile-memory-all'),
+              onTap: () => _showAll(
+                t('Nova 记得的事', 'What Nova remembers'),
+                () => _view.memory,
+              ),
+              child: SizedBox(
+                height: 48,
+                child: Center(
+                  child: Text(
+                    t('全部', 'All'),
+                    style: TextStyle(color: Nova.accent, fontSize: 14),
+                  ),
+                ),
+              ),
+            ),
+          ] else
+            const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(ProfileItem item) => Semantics(
+    button: true,
+    child: InkWell(
+      onTap: () => _open(item),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  item.text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Nova.text, fontSize: 15, height: 1.5),
+                ),
+              ),
+              Icon(LucideIcons.chevronRight, size: 16, color: Nova.tertiary),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _heading(
+    IconData icon,
+    Color tint,
+    String title, {
+    bool chevron = false,
+  }) => Row(
+    children: [
+      NovaIconTile(icon, color: tint),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(
+          title,
+          style: TextStyle(
+            color: Nova.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      if (chevron)
+        Icon(LucideIcons.chevronRight, size: 18, color: Nova.tertiary),
+    ],
+  );
+
+  /// A whole card that opens the detail sheet.
+  Widget _card({
+    required IconData icon,
+    required Color tint,
+    required String title,
+    required VoidCallback onTap,
+    required Widget child,
+  }) => _tappable(
+    margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    label: title,
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _heading(icon, tint, title, chevron: true),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    ),
+  );
+
+  /// A card whose parts are tappable on their own.
+  Widget _section({
+    required IconData icon,
+    required Color tint,
+    required String title,
+    required Widget child,
+  }) => Container(
+    margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Nova.cell,
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _heading(icon, tint, title),
+        const SizedBox(height: 12),
+        child,
+      ],
+    ),
+  );
+
+  Widget _tappable({
+    Key? key,
+    required EdgeInsets margin,
+    required String label,
+    required VoidCallback? onTap,
+    required Widget child,
+    double radius = NovaRadius.panel,
+  }) => Padding(
+    key: key,
+    padding: margin,
+    child: Semantics(
+      button: onTap != null,
+      label: label,
+      child: Material(
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(radius),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onTap, child: child),
+      ),
+    ),
+  );
+
+  Widget _chip({
+    Key? key,
+    required String label,
+    required VoidCallback onTap,
+    bool fresh = false,
+    bool link = false,
+  }) => Semantics(
+    key: key,
+    button: true,
+    child: Material(
+      color: link ? Colors.transparent : Nova.page,
+      borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  color: link ? Nova.accent : Nova.text,
+                  fontSize: 14,
+                ),
+              ),
+              if (fresh) ...[
+                const SizedBox(width: 6),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Nova.voice.withValues(alpha: .14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1,
+                    ),
+                    child: Text(
+                      t('新', 'New'),
+                      style: TextStyle(
+                        color: Nova.voice,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The profile in a few lines, for the 「我的」 card: the introduction, or
+/// what the profile holds when there is none yet.
+class ProfileSummary extends StatelessWidget {
+  const ProfileSummary({super.key, required this.view, this.language = 'zh'});
+  final ProfileView view;
+  final String language;
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => language == 'zh' ? zh : en;
+    final about = view.about?.text ?? '';
+    final topics = [
+      for (final item in [...view.coreTags, ...view.interests]) item.title,
+      if (view.work case final work?) work.text.split('\n').first,
+    ].where((text) => text.trim().isNotEmpty).take(6).join(' · ');
+    if (about.isEmpty && topics.isEmpty && view.organizing) {
+      return const _Bars(widths: [1, .8, .55]);
+    }
+    final empty = about.isEmpty && topics.isEmpty;
+    return Text(
+      about.isNotEmpty
+          ? about
+          : topics.isNotEmpty
+          ? topics
+          : t(
+              '我还在认识你。多聊几次，我会把记住的你写在这里。',
+              'I’m still getting to know you. Chat a little more and I’ll write down what I learn here.',
+            ),
+      maxLines: 4,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: empty ? Nova.secondary : Nova.text,
+        fontSize: empty ? 14 : 15,
+        height: empty ? 1.5 : 1.6,
+      ),
+    );
+  }
+}
+
+/// Static placeholder for a section Nova has not written yet: grey blocks,
+/// no shimmer, so it never animates forever and tests stay deterministic.
+class ProfileSkeleton extends StatelessWidget {
+  const ProfileSkeleton({super.key, this.lines = 3, this.chips = false});
+  final int lines;
+  final bool chips;
+  @override
+  Widget build(BuildContext context) {
+    final fill = Nova.cellPressed;
+    return ExcludeSemantics(
+      child: Container(
+        key: const ValueKey('profile-skeleton'),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Nova.cell,
+          borderRadius: BorderRadius.circular(NovaRadius.panel),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _block(fill, 30, 30, 8),
+                const SizedBox(width: 10),
+                _block(fill, 64, 14, 7),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (chips)
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final width in const [88.0, 72.0, 80.0])
+                    _block(fill, width, 36, 18),
+                ],
+              )
+            else
+              _Bars(
+                widths: [for (var i = 0; i < lines; i++) i.isEven ? 1 : .7],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _block(Color color, double width, double height, double r) =>
+      Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(r),
+        ),
+      );
+}
+
+class _Bars extends StatelessWidget {
+  const _Bars({required this.widths});
+  final List<double> widths;
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (index, width) in widths.indexed) ...[
+          if (index > 0) const SizedBox(height: 10),
+          FractionallySizedBox(
+            widthFactor: width,
+            child: Container(
+              height: 12,
+              decoration: BoxDecoration(
+                color: Nova.cellPressed,
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// 「全部」: every interest or memory, each row opening the same sheet.
+class _ProfileListPage extends StatelessWidget {
+  const _ProfileListPage({
+    required this.title,
+    required this.items,
+    required this.isNew,
+    required this.language,
+    required this.onOpen,
+  });
+  final String title, language;
+  final List<ProfileItem> items;
+  final bool Function(ProfileItem) isNew;
+  final void Function(ProfileItem) onOpen;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Nova.page,
+    appBar: AppBar(
+      backgroundColor: Nova.page,
+      surfaceTintColor: Colors.transparent,
+      centerTitle: true,
+      title: Text(title),
+    ),
+    body: ListView(
+      padding: EdgeInsets.fromLTRB(
+        0,
+        6,
+        0,
+        32 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        NovaSection(
+          children: [
+            for (final item in items)
+              NovaTile(
+                title: item.section == 'memory' ? item.text : item.title,
+                titleLines: 2,
+                subtitle: item.section == 'interests' && item.text.isNotEmpty
+                    ? Text(item.text)
+                    : null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isNew(item))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Text(
+                          language == 'zh' ? '新' : 'New',
+                          style: TextStyle(
+                            color: Nova.voice,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: Nova.tertiary,
+                    ),
+                  ],
+                ),
+                onTap: () => onOpen(item),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+}

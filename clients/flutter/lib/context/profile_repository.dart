@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../context/local_publication.dart';
 import '../personal/local_life.dart';
 import '../personal/life_reducer.dart';
+import 'display_contract.dart' show profileEntryKey;
 import 'source_store.dart';
 import 'profile_entries.dart';
 import 'timeline_brief.dart';
@@ -508,7 +509,92 @@ class ProfileRepository {
                 !(entry['evidence_ids'] as List).every(availableSet.contains)))
           entry['key'],
     ];
+    return _withoutSuppressed(result, suppressedNames);
+  }
+
+  /// Profile text the user asked Nova to forget, as `section|normalized name`
+  /// (the about text for `about`). Hidden on read and never appended again.
+  Set<String> get suppressedNames => {
+    for (final row in _value?['suppressed'] as List? ?? const [])
+      if (row is Map && row['key'] is String && row['text_norm'] is String)
+        '${row['key']}|${row['text_norm']}',
+  };
+
+  static const maxSuppressed = 500;
+
+  /// Forgets profile items for good: [names] are item names of [section]
+  /// (work titles, interest labels, keyword texts) or the about text.
+  Future<void> suppress(String section, Iterable<String> names) {
+    final result = _tail.then((_) async {
+      final current = _value;
+      if (current == null || value == null) return;
+      final known = suppressedNames;
+      final at = sources.now().toUtc().toIso8601String();
+      final rows = [
+        ...current['suppressed'] as List? ?? const [],
+        for (final name in names.map(profileEntryKey).toSet())
+          if (name.isNotEmpty && !known.contains('$section|$name'))
+            {'key': section, 'text_norm': name, 'at': at},
+      ];
+      final next = {
+        ...current,
+        'suppressed': rows.length > maxSuppressed
+            ? rows.sublist(rows.length - maxSuppressed)
+            : rows,
+      };
+      await persistence.write(jsonEncode(next));
+      _replace(next);
+    });
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
+  }
+
+  static Map<String, dynamic> _withoutSuppressed(
+    Map<String, dynamic> result,
+    Set<String> suppressed,
+  ) {
+    if (suppressed.isEmpty) return result;
+    bool hidden(String section, String name) =>
+        suppressed.contains('$section|${profileEntryKey(name)}');
+    final entries = <dynamic>[];
+    for (final entry in result['entries'] as List) {
+      if (entry is! Map || (entry['kind'] ?? 'profile') != 'profile') {
+        entries.add(entry);
+        continue;
+      }
+      final key = entry['key'];
+      if (key is! String) {
+        entries.add(entry);
+        continue;
+      }
+      if (entry['items'] is List && profileItemSections.containsKey(key)) {
+        final all = (entry['items'] as List).whereType<Map>().toList();
+        final kept = [
+          for (final item in all)
+            if (!hidden(key, profileItemName(key, item)))
+              Map<String, dynamic>.from(item),
+        ];
+        if (kept.length == all.length) {
+          entries.add(entry);
+        } else if (kept.isNotEmpty) {
+          final refs = kept.every((item) => item['refs'] is List)
+              ? {for (final item in kept) ...item['refs'] as List}.toList()
+              : entry['evidence_ids'];
+          entries.add({
+            ...entry,
+            'items': kept,
+            'text': profileSectionText(key, kept),
+            'evidence_ids': refs,
+          });
+        }
+        continue;
+      }
+      if (entry['text'] is String && hidden(key, entry['text'] as String)) {
+        continue;
+      }
+      entries.add(entry);
+    }
+    return {...result, 'entries': entries};
   }
 
   /// Whether this device holds a stored projection at all, even when [value]
@@ -824,6 +910,10 @@ class ProfileRepository {
           'profile_state': copyJson(profileState)
         else if (_value?['profile_state'] is Map)
           'profile_state': _value!['profile_state'],
+        // What the user forgot stays forgotten across every publication of
+        // the same owner.
+        if (retained != null && _value?['suppressed'] is List)
+          'suppressed': _value!['suppressed'],
       };
       await persistence.write(jsonEncode(next));
       try {

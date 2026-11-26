@@ -272,6 +272,7 @@ class ProfileWriter {
     List<Map<String, dynamic>> priorProfile = const [],
     Map<String, dynamic>? priorProfileState,
     bool forceCompaction = false,
+    Set<String> suppressedNames = const {},
   }) async {
     if (maxNewBatches != null && maxNewBatches < 0) {
       throw ArgumentError.value(maxNewBatches, 'maxNewBatches');
@@ -417,6 +418,7 @@ class ProfileWriter {
         prior,
         priorProfileState,
         forceCompaction: forceCompaction,
+        suppressedNames: suppressedNames,
       );
       // Nothing to show yet is a finished profile step, not pending work;
       // unobserved batches are reported through evidence coverage.
@@ -603,7 +605,11 @@ class ProfileWriter {
     prior,
     Map<String, dynamic>? priorState, {
     required bool forceCompaction,
+    Set<String> suppressedNames = const {},
   }) async {
+    // Forgotten by the user: never appended again, never kept by compaction.
+    bool suppressed(String section, String name) =>
+        suppressedNames.contains('$section|${profileEntryKey(name)}');
     final originals = _validationOriginals(records);
     final localNow = now().toLocal();
     final today = localNow.toIso8601String().substring(0, 10);
@@ -649,6 +655,7 @@ class ProfileWriter {
       replayable.add(base);
       final refs = (item['refs'] as List).cast<String>();
       if (knownNames[section]!.contains(profileEntryKey(name)) ||
+          suppressed(section, name) ||
           seenIds.contains(base) ||
           !grounded(refs) ||
           !_itemDisplayable(section, item, originals)) {
@@ -690,7 +697,14 @@ class ProfileWriter {
       if (compacted != null) {
         items
           ..clear()
-          ..addAll(compacted.items);
+          ..addAll({
+            for (final section in compacted.items.keys)
+              section: [
+                for (final item in compacted.items[section]!)
+                  if (!suppressed(section, profileItemName(section, item)))
+                    item,
+              ],
+          });
         if (compacted.about != null) {
           about = compacted.about!;
           // The rewritten about is derived from the kept items.

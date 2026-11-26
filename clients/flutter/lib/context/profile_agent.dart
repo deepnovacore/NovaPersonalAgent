@@ -898,6 +898,7 @@ class ProfileAgent extends ChangeNotifier {
         priorProfile: priorProfile,
         priorProfileState: priorProfileState,
         forceCompaction: forceCompaction,
+        suppressedNames: repository.suppressedNames,
       );
       await validate();
       checkRun();

@@ -1,0 +1,378 @@
+import '../../context/display_contract.dart' show profileEntryKey;
+import '../../context/profile_entries.dart';
+import '../../memory/local_memory_store.dart';
+import '../profile_tags.dart' show profileInterestItems, profileKeywordItems;
+
+/// The one thing the user can do to let the profile move on again.
+enum ProfileAction { authorize, model, connectors, settings }
+
+/// Who wrote what the profile shows.
+enum ProfileAuthor { you, nova }
+
+/// Coordinator codes that only the user can clear, and the one action for
+/// each. Every other code is retried by the system and never shown.
+const profileActionCodes = {
+  'processing_not_allowed': ProfileAction.authorize,
+  'processing_consent_required': ProfileAction.authorize,
+  'model_required': ProfileAction.model,
+  'provider_changed': ProfileAction.model,
+  'connector_unavailable': ProfileAction.connectors,
+  'source_expired': ProfileAction.connectors,
+  'authorization_changed': ProfileAction.connectors,
+  'profile_checkpoint_storage_full': ProfileAction.settings,
+};
+
+/// One thing the page can show and open: the introduction, the work
+/// section, an interest, a keyword or a memory.
+class ProfileItem {
+  const ProfileItem({
+    required this.section,
+    required this.title,
+    required this.text,
+    this.names = const [],
+    this.refs = const [],
+    this.memoryId,
+    this.kind,
+    this.addedAt,
+    this.quote,
+    this.author = ProfileAuthor.nova,
+  });
+
+  /// `about`, `work`, `interests`, `keywords` or `memory`.
+  final String section;
+  final String title, text;
+
+  /// The stored names this item stands for, which forgetting suppresses
+  /// (several for the work section, the about text for the introduction).
+  final List<String> names;
+
+  /// Durable evidence ids (local mode only).
+  final List<String> refs;
+  final String? memoryId, kind, addedAt, quote;
+  final ProfileAuthor author;
+
+  /// Stable within one profile: what the page hides while a forget waits.
+  String get key => memoryId != null
+      ? 'memory:$memoryId'
+      : '$section:${names.map(profileEntryKey).join('|')}';
+}
+
+/// What the profile page shows, built the same way for both modes.
+class ProfileView {
+  const ProfileView({
+    this.about,
+    this.coreTags = const [],
+    this.work,
+    this.interests = const [],
+    this.keywords = const [],
+    this.memory = const [],
+    this.organizing = false,
+    this.action,
+    this.local = false,
+  });
+
+  /// The introduction; what the user wrote wins over what Nova drafted.
+  final ProfileItem? about;
+
+  /// The three newest keywords that are not already an interest.
+  final List<ProfileItem> coreTags;
+  final ProfileItem? work;
+
+  /// Every interest, newest first; the page shows the first [shownInterests].
+  final List<ProfileItem> interests;
+
+  /// Every keyword, newest first (exported; the page shows [coreTags]).
+  final List<ProfileItem> keywords;
+
+  /// Remembered facts and preferences, newest first (local mode only).
+  final List<ProfileItem> memory;
+
+  /// Nothing to show yet, but Nova is reading: sections fill in place.
+  final bool organizing;
+
+  /// Set only when the user has to act for the profile to move on.
+  final ProfileAction? action;
+
+  /// Local mode: sources, forgetting and editing the introduction work.
+  final bool local;
+
+  static const shownInterests = 5, shownMemory = 5, shownTags = 3;
+
+  bool get hasContent =>
+      about != null ||
+      work != null ||
+      interests.isNotEmpty ||
+      coreTags.isNotEmpty ||
+      memory.isNotEmpty;
+
+  /// Truly nothing: no content, nothing being read and nothing to fix.
+  bool get isEmpty => !hasContent && !organizing && action == null;
+
+  bool get canSeeSources => local;
+  bool get canForget => local;
+  bool get canEditAbout => local;
+
+  /// The same view without what is waiting to be forgotten.
+  ProfileView without(Set<String> hidden) {
+    if (hidden.isEmpty) return this;
+    bool keep(ProfileItem item) => !hidden.contains(item.key);
+    List<ProfileItem> list(List<ProfileItem> items) =>
+        items.where(keep).toList();
+    return ProfileView(
+      about: about != null && keep(about!) ? about : null,
+      coreTags: list(coreTags),
+      work: work != null && keep(work!) ? work : null,
+      interests: list(interests),
+      keywords: list(keywords),
+      memory: list(memory),
+      organizing: organizing,
+      action: action,
+      local: local,
+    );
+  }
+
+  /// Local mode: the device's own profile result, the user's introduction
+  /// and remembered entries, plus the generator's state.
+  factory ProfileView.local({
+    Map<String, dynamic>? value,
+    String written = '',
+    List<LocalMemoryEntry> memory = const [],
+    bool organizing = false,
+    String? code,
+    bool reconnect = false,
+  }) {
+    final entries = [
+      for (final entry in value?['entries'] as List? ?? const [])
+        if (entry is Map && (entry['kind'] ?? 'profile') == 'profile') entry,
+    ];
+    Map? entry(String key) => entries.where((e) => e['key'] == key).firstOrNull;
+    List<Map<String, dynamic>> items(String key) {
+      final found = entry(key);
+      if (found == null) return const [];
+      if (found['items'] is List) {
+        return newestProfileItems([
+          for (final item in found['items'] as List)
+            if (item is Map) Map<String, dynamic>.from(item),
+        ]);
+      }
+      // A legacy single-text section reads as one item.
+      final text = '${found['text'] ?? ''}'.trim();
+      if (text.isEmpty) return const [];
+      return [
+        {
+          'title': text,
+          'text': '',
+          'label': text,
+          'refs': found['evidence_ids'],
+        },
+      ];
+    }
+
+    List<String> refs(Object? value) =>
+        value is List ? value.whereType<String>().toList() : const [];
+
+    final novaAbout = '${entry('about')?['text'] ?? ''}'.trim();
+    final about = written.trim().isNotEmpty
+        ? ProfileItem(
+            section: 'about',
+            title: '',
+            text: written.trim(),
+            author: ProfileAuthor.you,
+          )
+        : novaAbout.isEmpty
+        ? null
+        : ProfileItem(
+            section: 'about',
+            title: '',
+            text: novaAbout,
+            names: [novaAbout],
+            refs: refs(entry('about')?['evidence_ids']),
+          );
+    final work = items('work');
+    final interests = profileInterestItems(items('interests'));
+    final keywords = profileKeywordItems(items('keywords'));
+    return ProfileView._assemble(
+      about: about,
+      work: work.isEmpty
+          ? null
+          : ProfileItem(
+              section: 'work',
+              title: '工作',
+              text: [for (final item in work) _workLine(item)].join('\n'),
+              names: [for (final item in work) '${item['title'] ?? ''}'],
+              refs: {for (final item in work) ...refs(item['refs'])}.toList(),
+              addedAt: work.first['added_at'] as String?,
+            ),
+      interests: [
+        for (final item in interests)
+          ProfileItem(
+            section: 'interests',
+            title: item['label'] as String,
+            text: item['detail'] as String? ?? '',
+            names: [item['label'] as String],
+            refs: refs(item['refs']),
+            addedAt: item['added_at'] as String?,
+          ),
+      ],
+      keywords: [
+        for (final item in keywords)
+          ProfileItem(
+            section: 'keywords',
+            title: item['text'] as String,
+            text: '',
+            names: [item['text'] as String],
+            refs: refs(item['refs']),
+            addedAt: item['added_at'] as String?,
+          ),
+      ],
+      memory: [
+        for (final entry in memory.reversed)
+          ProfileItem(
+            section: 'memory',
+            title: entry.text,
+            text: entry.text,
+            memoryId: entry.id,
+            kind: entry.kind,
+            quote: entry.quote,
+            addedAt: entry.createdAt.toUtc().toIso8601String(),
+          ),
+      ],
+      organizing: organizing,
+      action:
+          profileActionCodes[code] ??
+          (reconnect ? ProfileAction.connectors : null),
+      local: true,
+    );
+  }
+
+  /// Space mode: the Host's profile presentation. Read-only in this phase.
+  factory ProfileView.space(Map<String, dynamic> draft, {String written = ''}) {
+    final generated =
+        draft['source'] != 'empty' &&
+        [
+          draft['about'],
+          draft['work'],
+          draft['interest_items'],
+          draft['interests'],
+          draft['keywords'],
+        ].any(
+          (value) => value is String
+              ? value.trim().isNotEmpty
+              : value is List && value.isNotEmpty,
+        );
+    // A generated profile replaces the introduction typed before manual
+    // editing was removed; before one exists the Host projects that text.
+    final typed = '${draft['about'] ?? ''}'.trim().isNotEmpty
+        ? '${draft['about']}'.trim()
+        : written.trim();
+    final novaAbout = generated ? '${draft['about'] ?? ''}'.trim() : '';
+    final about = generated
+        ? novaAbout.isEmpty
+              ? null
+              : ProfileItem(section: 'about', title: '', text: novaAbout)
+        : typed.isEmpty
+        ? null
+        : ProfileItem(
+            section: 'about',
+            title: '',
+            text: typed,
+            author: ProfileAuthor.you,
+          );
+    final work = generated
+        ? [
+            for (final item in draft['work'] as List? ?? const [])
+              if (item is Map) Map<String, dynamic>.from(item),
+          ]
+        : const <Map<String, dynamic>>[];
+    // Structured items first; older hosts send "label：detail" strings.
+    final interests = !generated
+        ? const <Map<String, dynamic>>[]
+        : profileInterestItems(
+            draft['interest_items'] is List &&
+                    (draft['interest_items'] as List).isNotEmpty
+                ? draft['interest_items']
+                : draft['interests'],
+          );
+    final keywords = generated
+        ? profileKeywordItems(draft['keywords'])
+        : const <Map<String, dynamic>>[];
+    return ProfileView._assemble(
+      about: about,
+      work: work.isEmpty
+          ? null
+          : ProfileItem(
+              section: 'work',
+              title: '工作',
+              text: [for (final item in work) _workLine(item)].join('\n'),
+            ),
+      interests: [
+        for (final item in interests)
+          ProfileItem(
+            section: 'interests',
+            title: item['label'] as String,
+            text: item['detail'] as String? ?? '',
+            names: [item['label'] as String],
+            addedAt: item['added_at'] as String?,
+          ),
+      ],
+      keywords: [
+        for (final item in keywords)
+          ProfileItem(
+            section: 'keywords',
+            title: item['text'] as String,
+            text: '',
+            names: [item['text'] as String],
+            addedAt: item['added_at'] as String?,
+          ),
+      ],
+    );
+  }
+
+  /// Shared by both modes: a keyword that names an interest shows once, as
+  /// the interest, and the hero carries the newest three that are left.
+  factory ProfileView._assemble({
+    ProfileItem? about,
+    ProfileItem? work,
+    List<ProfileItem> interests = const [],
+    List<ProfileItem> keywords = const [],
+    List<ProfileItem> memory = const [],
+    bool organizing = false,
+    ProfileAction? action,
+    bool local = false,
+  }) {
+    final interestNames = {
+      for (final item in interests) profileEntryKey(item.title),
+    };
+    final seen = <String>{};
+    final tags = [
+      for (final item in keywords)
+        if (!interestNames.contains(profileEntryKey(item.title)) &&
+            seen.add(profileEntryKey(item.title)))
+          item,
+    ];
+    return ProfileView(
+      about: about,
+      coreTags: tags.take(shownTags).toList(),
+      work: work,
+      interests: interests,
+      keywords: keywords,
+      memory: memory,
+      // Skeletons only stand in for a profile that has never been written.
+      organizing:
+          organizing &&
+          about == null &&
+          work == null &&
+          interests.isEmpty &&
+          keywords.isEmpty,
+      action: action,
+      local: local,
+    );
+  }
+
+  static String _workLine(Map item) {
+    final title = '${item['title'] ?? ''}'.trim();
+    final text = '${item['text'] ?? ''}'.trim();
+    if (title.isEmpty) return text;
+    return text.isEmpty ? title : '$title：$text';
+  }
+}

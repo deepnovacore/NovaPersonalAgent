@@ -35,6 +35,8 @@ import '../ui/home_tab_bar.dart';
 import '../ui/components.dart';
 import '../ui/theme.dart';
 import '../ui/my_overview.dart';
+import '../ui/profile/profile_page.dart';
+import '../ui/profile/profile_view.dart';
 import '../ui/settings_sheet.dart';
 import '../ui/pet_avatar.dart';
 import '../ui/connectors_page.dart';
@@ -1199,12 +1201,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         id: 'about_you',
         icon: LucideIcons.userRound,
         label: t('关于你', 'About you'),
-        onTap: () => unawaited(
-          _openPersonalPage(
-            t('关于你', 'About you'),
-            () => _profileDetails(c.state),
-          ),
-        ),
+        onTap: () => unawaited(_openProfile(c)),
       ),
       NovaDrawerItem(
         id: 'news',
@@ -2074,7 +2071,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           key: ValueKey('workbench-$page'),
           store: personal!.store,
           page: page,
-          profileScope: 'host.${widget.space.id}',
           showHeading: false,
           language: language,
           emptyGlyph: PetAvatar(
@@ -2423,7 +2419,47 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     );
   }
 
-  Widget _profileDetails(SpaceClientState state) => _workbench(5);
+  /// The Host's profile presentation; [personal] is the projection of it.
+  ProfileView _profileView() {
+    final snapshot = personal?.store.snapshot;
+    return ProfileView.space(
+      (snapshot?.object('profile_preparation')['draft'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const {},
+      written:
+          '${((snapshot?.object('life') ?? const {})['profile'] as Map?)?['about'] ?? ''}',
+    );
+  }
+
+  /// 「关于你」 on a paired phone: read-only in this phase (no sources,
+  /// editing or forgetting), with the same layout as local mode.
+  Future<void> _openProfile(SpaceClientController c) {
+    final shell = ModalRoute.of(context);
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ListenableBuilder(
+          listenable: Listenable.merge([c.state, ?personal?.store]),
+          builder: (context, _) => ProfilePage(
+            view: _profileView(),
+            language: language,
+            seenScope: 'host.${widget.space.id}',
+            avatar: PetAvatar(
+              store: petAvatar,
+              size: 52,
+              borderRadius: BorderRadius.circular(26),
+            ),
+            onChat: () {
+              Navigator.of(
+                context,
+              ).popUntil((route) => route == shell || route.isFirst);
+              _discuss(t('跟你说说我自己：', 'A bit about me: '));
+            },
+            onSources: () => unawaited(_openSetting(c, 'connectors')),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _feeds(SpaceClientState state) {
     final cards = state
@@ -2471,18 +2507,13 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       showPetAvatarSettings(context, petAvatar, language: language),
     ),
     language: language,
-    life: c.state.snapshot,
-    // The whole presentation: `source` tells a generated profile from the
-    // typed introduction the Host still projects before one exists.
-    draft: Map<String, dynamic>.from(
-      c.state.snapshot['profile_presentation'] as Map? ?? const {},
-    ),
+    profile: ProfileSummary(view: _profileView(), language: language),
     diary: _diaries(c.state)?.firstOrNull,
     diaryHint: _diaryHint,
     onDiary: _diaries(c.state) == null ? null : () => _openDiary(c),
     onOpen: (page) {
       if (page == 5) {
-        _openPersonalPage(t('个人资料', 'Profile'), () => _profileDetails(c.state));
+        unawaited(_openProfile(c));
       } else {
         _openPersonalPage(t('资讯', 'News'), () => _feeds(c.state));
       }

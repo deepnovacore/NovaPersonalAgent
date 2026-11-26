@@ -423,6 +423,27 @@ class ConversationStore extends ChangeNotifier {
     return true;
   });
 
+  /// Nova's question that starts getting to know the user, asked from the
+  /// empty profile. Unlike the opening it is a real assistant turn, so the
+  /// model knows it asked. Not repeated while the last one is unanswered.
+  Future<bool> appendProfileOpener(String text) => _write((data) {
+    final item = (data['conversations'] as List)
+        .where((e) => e['id'] == mainId)
+        .firstOrNull;
+    if (item == null || item['active_turn'] != null) return false;
+    final messages = item['messages'] as List;
+    if (messages.isNotEmpty && messages.last['nova_profile_opener'] == true) {
+      return false;
+    }
+    messages.add({
+      'role': 'assistant',
+      'content': text,
+      'nova_profile_opener': true,
+      'time': DateTime.now().toUtc().toIso8601String(),
+    });
+    return true;
+  });
+
   /// Swaps the topic of an opening nobody has answered yet.
   Future<bool> setOpeningIndex(int index) => _write((data) {
     final item = (data['conversations'] as List)
