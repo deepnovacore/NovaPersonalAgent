@@ -16,9 +16,9 @@ import Network
   private var workspace: NovaWorkspaceBridge?
   private var artifactHost: ArtifactWebHost?
   private var browserHost: BrowserWebHost?
+  private var scheduleOpened: FlutterMethodChannel?
   #if NOVA_WORKSPACE_ACCEPTANCE
   private var acceptanceNetwork: FlutterMethodChannel?
-  private var scheduleOpened: FlutterMethodChannel?
   #endif
   func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
     chatGptBrowser = nil
