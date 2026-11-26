@@ -7,6 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StuckDetectorTest {
+    /** A screen of ten elements named after [name]. */
+    private fun screen(name: String, extra: String? = null): Set<String> = ((1..10).map { "$name-$it" } + listOfNotNull(extra)).toSet()
+    private fun StuckDetector.observe(name: String?, effect: Kind) = observe(name?.let { screen(it) }, effect)
+
     @Test fun repeatingAnActionThatKeepsHavingAnEffectIsNeverStuck() {
         val stuck = StuckDetector()
         // Paging a list: the same scroll, a new screen every time.
@@ -24,16 +28,35 @@ class StuckDetectorTest {
         assertEquals("silent", results[3].reason)
     }
 
-    @Test fun aNewScreenClearsTheWarnings() {
+    @Test fun oneNewScreenDoesNotClearTheWarnings() {
         val stuck = StuckDetector()
         stuck.observe("list", Kind.CHANGED)
         repeat(4) { stuck.observe("list", Kind.NONE) }
         assertEquals(StuckDetector.Result(), stuck.observe("details", Kind.CHANGED))
         stuck.observe("details", Kind.NONE)
-        // Counting starts over: again a first warning, not an interruption.
-        val again = stuck.observe("details", Kind.NONE)
+        // One new screen is not yet progress (a loop can pass through one): the count goes on.
+        assertTrue(stuck.observe("details", Kind.NONE).interrupt)
+    }
+
+    @Test fun severalNewScreensInARowClearTheWarnings() {
+        val stuck = StuckDetector()
+        stuck.observe("list", Kind.CHANGED)
+        repeat(4) { stuck.observe("list", Kind.NONE) }
+        listOf("details", "menu", "cart").forEach { assertEquals(StuckDetector.Result(), stuck.observe(it, Kind.CHANGED)) }
+        stuck.observe("cart", Kind.NONE)
+        val again = stuck.observe("cart", Kind.NONE)
         assertTrue(again.note.contains("Stuck warning 1 of 3"))
         assertFalse(again.interrupt)
+    }
+
+    @Test fun aPageThatComesBackWithABannerOrCounterChangedIsTheSameScreen() {
+        val stuck = StuckDetector()
+        // A-B-C again and again; each visit of every page differs in one element.
+        val seen = (0 until 9).map { i -> stuck.observe(screen(listOf("login", "home", "results")[i % 3], extra = "banner-$i"), Kind.CHANGED) }
+        assertTrue(seen.take(5).all { it.reason == null })
+        assertEquals("cycle", seen[5].reason)
+        assertTrue(seen.drop(5).all { it.reason == "cycle" })
+        assertEquals(listOf(false, false, false, true), seen.drop(5).map { it.interrupt })
     }
 
     @Test fun aTwoScreenCycleIsDetected() {

@@ -88,5 +88,6 @@ class ActionEffectTest {
         assertNull(ActionEffect.signature(screen(element("Home")).put("changed_during_read", true)))
         assertNull(ActionEffect.signature(screen()))
         assertTrue(ActionEffect.signature(JSONObject().put("package", "p").put("tree", "t")) != null)
+        assertNotEquals(ActionEffect.signature(JSONObject().put("package", "p").put("tree", "t")), ActionEffect.signature(JSONObject().put("package", "p").put("tree", "u")))
     }
 }

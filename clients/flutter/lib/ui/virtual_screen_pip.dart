@@ -29,6 +29,36 @@ String _takeoverPrompt(PhoneRun run, String language) {
   return '$reason${zh ? '。点“我来”接管到主屏。' : '. Tap Take over to open it on your screen.'}';
 }
 
+/// The live frame; while the run waits for the user, [prompt] says why over
+/// its lower edge instead of replacing the picture.
+Widget _previewFrame(Uint8List frame, String? prompt) => Stack(
+  fit: StackFit.expand,
+  children: [
+    Image.memory(
+      frame,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      excludeFromSemantics: true,
+    ),
+    if (prompt != null)
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: ColoredBox(
+          key: const ValueKey('pip-takeover-prompt'),
+          color: const Color(0xd91d2226),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(
+              prompt,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 12),
+            ),
+          ),
+        ),
+      ),
+  ],
+);
+
 enum PipCorner { topLeft, topRight, bottomLeft, bottomRight }
 
 /// Holds [PhonePreview] open while something on screen wants the frames and
@@ -379,13 +409,15 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
     children: [
       ValueListenableBuilder<Uint8List?>(
         valueListenable: tracker.preview.frame,
-        builder: (context, frame, _) => frame == null || run.needsUser
+        // A requested takeover leaves the app on its virtual display: keep
+        // showing it, so the user sees what they are asked to handle.
+        builder: (context, frame, _) => frame == null || run.takeoverActive
             ? _placeholder(run)
-            : Image.memory(
+            : _previewFrame(
                 frame,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                excludeFromSemantics: true,
+                expanded && run.needsUser
+                    ? _takeoverPrompt(run, widget.language)
+                    : null,
               ),
       ),
       if (expanded)
@@ -614,7 +646,7 @@ class _VirtualScreenViewState extends State<VirtualScreenView>
                     child: ValueListenableBuilder<Uint8List?>(
                       valueListenable: tracker.preview.frame,
                       builder: (context, frame, _) =>
-                          frame == null || run.needsUser
+                          frame == null || run.takeoverActive
                           ? ColoredBox(
                               color: const Color(0xff1d2226),
                               child: Center(
@@ -645,11 +677,11 @@ class _VirtualScreenViewState extends State<VirtualScreenView>
                                       ),
                               ),
                             )
-                          : Image.memory(
+                          : _previewFrame(
                               frame,
-                              fit: BoxFit.cover,
-                              gaplessPlayback: true,
-                              excludeFromSemantics: true,
+                              run.needsUser
+                                  ? _takeoverPrompt(run, widget.language)
+                                  : null,
                             ),
                     ),
                   ),

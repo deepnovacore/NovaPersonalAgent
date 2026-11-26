@@ -11,6 +11,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import androidx.annotation.RequiresApi
 import com.nova.nova_mobile.phone.DoneOutcome
+import com.nova.nova_mobile.phone.HandoverNotice
 import com.nova.nova_mobile.phone.PhoneActionErrors
 import com.nova.nova_mobile.phone.PhoneDoneEvent
 import com.nova.nova_mobile.phone.PhoneEventSink
@@ -216,7 +217,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
             AgentDisplay(provider.shell?:throw IllegalStateException(PhoneActionErrors.HELPER_UNAVAILABLE),width,height,metrics.densityDpi,events)
         }
         val screen=VirtualScreen(service,provider,display,scope) { active===run && run.fence.allowsAfterClaim(run.fence.token(),SystemClock.elapsedRealtime()) }
-        val takeover=RunTakeover(run.id,screen.takeoverPort(),{ event -> events?.emit(event.toJson()) },SystemClock::elapsedRealtime,onMainLooper)
+        val takeover=RunTakeover(run.id,screen.takeoverPort(),{ event -> events?.emit(event.toJson()); HandoverNotice.update(app,event) },SystemClock::elapsedRealtime,onMainLooper)
         val host=VirtualRunHost(run.id,scope,screen,takeover,virtualGate(run),events?.let { sink -> { event:JSONObject -> sink.emit(event) } })
         // Owned by the run before anything is acquired, so the run's end releases whatever was set up.
         val virtual=VirtualRun(screen,takeover,host)
@@ -360,6 +361,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         LocalGuiService.current?.hideStop()
         // Release the display off the caller's thread: it may wait for a display being created.
         run.virtual?.let { virtual -> Thread { virtual.close() }.apply { isDaemon=true;start() } }
+        if(run.tier==PhoneTier.VIRTUAL) HandoverNotice.cancel(app)
         if(run.tier==PhoneTier.VIRTUAL) runCatching {
             val event=PhoneDoneEvent(run.id,outcome,reason,summary,run.virtual?.host?.steps?:0,SystemClock.elapsedRealtime()-run.startedAt).toJson()
             run.lifecycle?.let { details -> details.keys().forEach { key -> event.put(key,details.get(key)) } }
@@ -452,6 +454,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
 
 internal fun interruptedSummary(reason:String,actionInFlight:Boolean=false):String = (when {
     reason=="model_repeat_tap_same_element" -> "已暂停：同一个按钮刚点过，为避免反复切换没有再点。请先在 App 里核对。"
+    reason=="model_login_wall_needs_user" -> "已暂停：这个 App 要先登录才能继续这一步。请在 App 里登录后再试。"
     reason=="no_progress" -> "已暂停：反复回到同一页面，未能继续推进。已经做过的步骤请先在 App 里核对，再决定是否继续。"
     reason=="accessibility_unavailable" || reason.startsWith("a11y_") -> "已暂停：系统的无障碍服务断开了。已经做过的步骤请先在 App 里核对，再决定要不要重新开始。"
     reason=="step_limit" -> "已暂停：这次执行的步骤用完了。请核对已完成的内容，再决定是否继续。"

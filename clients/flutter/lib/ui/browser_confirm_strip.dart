@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../agent/phone_run.dart';
 import '../browser/browser_view_state.dart';
 import 'reason_copy.dart';
 import 'theme.dart';
@@ -235,6 +236,70 @@ class BrowserAttentionStrip extends StatelessWidget {
           switchOutCurve: Curves.easeOutCubic,
           child: child,
         ),
+      );
+    },
+  );
+}
+
+/// The sentence the phone banner shows while a virtual run waits for the user.
+/// Host reason codes get their copy; a model's own reason is shown as given.
+String phoneHandoverLine(PhoneRun run, String language) {
+  final zh = language == 'zh';
+  if (run.takeoverActive) {
+    return zh
+        ? '这个 App 现在在你的屏幕上。处理完点“处理好了”，Nova 接着做。'
+        : 'The app is on your screen now. Tap Done when you have handled it.';
+  }
+  final reason = run.takeoverReason?.trim() ?? '';
+  final why = hasReasonCopy(reason)
+      ? reasonCopy(reason, language: language)
+      // A code without copy (a future reason) is never shown raw.
+      : reason.isEmpty || RegExp(r'^[a-z0-9_]+$').hasMatch(reason)
+      ? (zh ? '有一步需要你来处理' : 'a step needs you')
+      : reason;
+  return zh ? 'Nova 在等你：$why' : 'Nova is waiting for you: $why';
+}
+
+/// Banner for a phone run that needs the user: says why and offers the next
+/// command (take over, then hand back). Nothing while no run waits.
+class PhoneHandoverStrip extends StatelessWidget {
+  const PhoneHandoverStrip({
+    super.key,
+    required this.tracker,
+    this.language = 'zh',
+    this.margin = const EdgeInsets.fromLTRB(16, 8, 16, 0),
+  });
+  final PhoneRunTracker tracker;
+  final String language;
+  final EdgeInsetsGeometry margin;
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: tracker,
+    builder: (context, _) {
+      final run = tracker.activeVirtual;
+      if (run == null || !run.needsUser) {
+        return const SizedBox.shrink(key: ValueKey('phone-no-strip'));
+      }
+      return _Strip(
+        key: const ValueKey('phone-handover-strip'),
+        icon: LucideIcons.hand,
+        text: phoneHandoverLine(run, language),
+        margin: margin,
+        secondary: const SizedBox.shrink(),
+        primary: run.takeoverActive
+            ? FilledButton(
+                key: const ValueKey('phone-handover-done'),
+                onPressed: () => tracker.handBack(run.taskId),
+                style: _filled,
+                child: Text(t('处理好了', 'Done')),
+              )
+            : FilledButton(
+                key: const ValueKey('phone-handover-take-over'),
+                onPressed: () => tracker.takeover(run.taskId),
+                style: _filled,
+                child: Text(t('我来', 'Take over')),
+              ),
       );
     },
   );

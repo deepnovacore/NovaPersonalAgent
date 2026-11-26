@@ -43,6 +43,7 @@ internal object ActionEffect {
         val now = elements(after)
         if (old == null || now == null) {
             // Main tier: one opaque tree text and no frame comparison. An equal tree proves nothing on a canvas.
+            if (before.optString("tree").isBlank() && after.optString("tree").isBlank()) return null
             val same = before.optString("tree") == after.optString("tree")
             val kind = if (!same) Kind.CHANGED else when (frameChanged) { true -> Kind.MINOR; false -> Kind.NONE; null -> return null }
             return Result(kind, emptyList(), emptyList(), emptyList())
@@ -69,15 +70,17 @@ internal object ActionEffect {
     }
 
     /**
-     * Identity of a screen for loop detection: its package and the set of its elements' roles, ids and names without
-     * digits. Null when the observation cannot be trusted as a state (read while changing, or empty).
+     * Identity of a screen for loop detection: its package and its elements' roles, ids, names without digits and
+     * states, as a set, so two visits of a page that differ in a banner or a counter still compare as the same screen
+     * ([StuckDetector]). Null when the observation cannot be trusted as a state (read while changing, or empty).
      */
-    fun signature(observation: JSONObject): String? {
+    fun signature(observation: JSONObject): Set<String>? {
         if (observation.optBoolean("changed_during_read")) return null
+        val pkg = "package\u001f" + observation.optString("package")
         val list = elements(observation)
-        if (list == null) return observation.optString("tree").takeIf { it.isNotBlank() }?.let { observation.optString("package") + "\n" + it.hashCode() }
+        if (list == null) return observation.optString("tree").takeIf { it.isNotBlank() }?.let { setOf(pkg, "tree\u001f" + it.hashCode()) }
         if (list.isEmpty()) return null
-        return observation.optString("package") + "\n" + list.map { key(it) + stateOf(it) }.toSortedSet().joinToString("\u001e").hashCode()
+        return list.mapTo(HashSet()) { key(it) + "\u001f" + stateOf(it) }.apply { add(pkg) }
     }
 
     private fun elements(o: JSONObject): List<JSONObject>? = o.optJSONArray("elements")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
@@ -97,33 +100,55 @@ internal object ActionEffect {
 /**
  * Decides that a run is stuck from what its actions did, not from which action it chose: repeating an action is normal
  * (paging a list repeats the same scroll). Stuck is: consecutive actions without any effect, a screen that keeps coming
- * back, or a cycle through two or three screens (A-B-A-B, A-B-C-A-B-C). The first detections only return a note that
- * tells the model to take another route; the run is interrupted when it stays stuck after [limit] of them. A screen
- * never seen before is progress and clears the count.
+ * back, or a cycle through two or three screens (A-B-A-B, A-B-C-A-B-C). Two observations are the same screen when
+ * their element sets mostly overlap ([SAME_SCREEN]): pages rarely come back identical (banners, counters, one more
+ * row). The first detections only return a note that tells the model to take another route; the run is interrupted
+ * when it stays stuck after [limit] of them. Only several new screens in a row count as progress and clear the count,
+ * since a loop can pass through a page that looks new once.
  */
 internal class StuckDetector(private val limit: Int = 4) {
     data class Result(val note: String = "", val interrupt: Boolean = false, val reason: String? = null)
-    private val seen = ArrayDeque<String>()
+    /** Distinct screens met so far, oldest dropped first; a screen's index in [visits] is its position here plus [dropped]. */
+    private val screens = ArrayDeque<Set<String>>()
+    private var dropped = 0
+    private val visits = ArrayDeque<Int>()
     private var silent = 0
     private var strikes = 0
+    private var fresh = 0
 
-    /** [signature] of the screen after an action with [effect]; null signature (unstable read) is ignored. */
-    fun observe(signature: String?, effect: ActionEffect.Kind): Result {
+    /** [signature] of the screen after an action with [effect] ([ActionEffect.signature]); null (unstable read) is ignored. */
+    fun observe(signature: Set<String>?, effect: ActionEffect.Kind): Result {
         if (effect == ActionEffect.Kind.NONE) silent++ else silent = 0
         if (signature == null) return judge(if (silent >= SILENT_ACTIONS) "silent" else null)
-        val known = signature in seen
-        seen.addLast(signature)
-        if (seen.size > HISTORY) seen.removeFirst()
-        if (!known) { strikes = 0; return Result() }
-        val recent = seen.toList()
+        var id = screens.indexOfFirst { same(it, signature) }
+        val known = id >= 0
+        if (known) id += dropped else {
+            screens.addLast(signature)
+            if (screens.size > SCREENS) { screens.removeFirst(); dropped++ }
+            id = dropped + screens.size - 1
+        }
+        visits.addLast(id)
+        if (visits.size > HISTORY) visits.removeFirst()
+        if (!known) {
+            if (++fresh >= FRESH_TO_CLEAR) strikes = 0
+            return Result()
+        }
+        fresh = 0
+        val recent = visits.toList()
         val reason = when {
             silent >= SILENT_ACTIONS -> "silent"
             cycle(recent, 2) || cycle(recent, 3) -> "cycle"
             // The same screen for the third time among the last few, however it was reached.
-            silent == 0 && recent.takeLast(REVISIT_WINDOW).count { it == signature } >= 3 -> "revisit"
+            silent == 0 && recent.takeLast(REVISIT_WINDOW).count { it == id } >= 3 -> "revisit"
             else -> null
         }
         return judge(reason)
+    }
+
+    private fun same(a: Set<String>, b: Set<String>): Boolean {
+        if (a == b) return true
+        val shared = a.count { it in b }
+        return shared.toDouble() / (a.size + b.size - shared) >= SAME_SCREEN
     }
 
     private fun judge(reason: String?): Result {
@@ -138,7 +163,7 @@ internal class StuckDetector(private val limit: Int = 4) {
     }
 
     /** The last 2*[period] screens repeat with [period] and are not all the same screen. */
-    private fun cycle(recent: List<String>, period: Int): Boolean {
+    private fun cycle(recent: List<Int>, period: Int): Boolean {
         if (recent.size < period * 2) return false
         val tail = recent.takeLast(period * 2)
         return tail.take(period) == tail.drop(period) && tail.take(period).toSet().size == period
@@ -146,7 +171,11 @@ internal class StuckDetector(private val limit: Int = 4) {
 
     private companion object {
         const val HISTORY = 12
+        const val SCREENS = 24
         const val SILENT_ACTIONS = 2
         const val REVISIT_WINDOW = 8
+        const val FRESH_TO_CLEAR = 3
+        /** Jaccard overlap of two element sets from which they are the same screen. */
+        const val SAME_SCREEN = 0.8
     }
 }

@@ -157,9 +157,22 @@ note?}`. `effect` is `changed`, `minor` (few elements, a state flip, or only the
 frame evidence). `note` is a fixed host sentence (a page was moved back from the main display).
 
 `StuckDetector` judges effects, not the choice of action: two consecutive actions with `none`, the same screen for the
-third time among the last eight, or a cycle through two or three screens (A-B-A-B, A-B-C-A-B-C). Each detection puts a
-"take another route" warning into `progress_note`; the fourth detection without a never-seen screen in between ends the
-run `interrupted`/`no_progress`. Repeating an action that keeps having an effect is never stuck. `TapGuard`
+third time among the last eight, or a cycle through two or three screens (A-B-A-B, A-B-C-A-B-C). Two observations are
+the same screen when their element sets overlap by at least 80 % (pages come back with another banner or counter). Each
+detection puts a "take another route" warning into `progress_note`; the fourth detection without three new screens in a
+row in between ends the run `interrupted`/`no_progress`.
+
+`LoginWall`: a small page with sign-in phrases that comes back after being dismissed means the step needs the user's
+account. Its second arrival adds a note; from the third on any action except `hand_to_user` is rejected with
+`login_wall_needs_user` (repaired like other rejected decisions; `model_login_wall_needs_user` when the budget runs out).
+
+An `observe` decision waits once. When the next observation is unchanged, the model is told so and a further `observe`
+on it is rejected with `observe_unchanged_screen` (same repair path).
+
+`HandoverNotice`: while a takeover is `requested` by the model, a high-importance notification (channel
+`phone_handover`, private on the lock screen) says why; tapping it opens Nova, its action runs `takeover`. It is removed
+when the takeover leaves `requested` or the run ends. In the app, `PhoneHandoverStrip` shows the same above the chat,
+and the picture-in-picture keeps the live frame until the takeover is `active`. Repeating an action that keeps having an effect is never stuck. `TapGuard`
 (`repeat_tap_same_element`) now applies only to consequential controls (`ConsequentialControl`: send, pay, confirm,
 follow, save, like, or checkable), where a second activation could repeat or undo the effect.
 

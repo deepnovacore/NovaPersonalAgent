@@ -12,6 +12,7 @@ import '../ui/thinking_block.dart';
 import '../ui/phone_tool_steps.dart';
 import '../ui/tool_step.dart';
 import '../ui/reason_copy.dart';
+import '../ui/browser_confirm_strip.dart';
 import '../ui/tool_timeline.dart';
 import '../agent/phone_run.dart';
 import 'composer_drafts.dart';
@@ -1494,6 +1495,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           return Column(
             children: [
               ?widget.header,
+              if (widget.phoneRun != null)
+                PhoneHandoverStrip(
+                  tracker: widget.phoneRun!,
+                  language: widget.language,
+                ),
               ...[
                 Expanded(
                   child: _floatOver(

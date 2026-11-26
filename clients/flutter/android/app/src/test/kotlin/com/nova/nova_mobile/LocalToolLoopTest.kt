@@ -51,7 +51,7 @@ class LocalToolLoopTest {
             .put("elements", org.json.JSONArray().put(JSONObject().put("name", "private text").put("bounds", org.json.JSONArray(listOf(0, 0, 10, 10))))) }
         val lines = mutableListOf<String>()
         LocalToolLoop(host, { _, _ -> action() }, maxTurns = 1) { lines.add(it) }.run()
-        assertEquals(listOf("step=0 kind=action action=tap elements=1 secure_frame=true dark_region=false progress_warned=false repairs=0 last_effect=none stuck=none"), lines)
+        assertEquals(listOf("step=0 kind=action action=tap elements=1 secure_frame=true dark_region=false progress_warned=false repairs=0 last_effect=none stuck=none login_wall=false"), lines)
     }
 
     @Test fun repairUsesSameObservationAndTurnWithoutExtraDispatchOrBudget() {
@@ -221,6 +221,34 @@ class LocalToolLoopTest {
         LocalToolLoop(paging, { observation, _ -> assertEquals("", observation.getString("progress_note")); action() }, maxTurns = 12).run()
         assertEquals("step_limit", paging.interruption)
         assertEquals(12, paging.writes)
+    }
+    @Test fun waitingOnAScreenThatDoesNotChangeIsToldToTheModel() {
+        val host = Host().apply { screenForObservation = { n -> if (n <= 2) elementsScreen("Results", "First") else elementsScreen("Details", "Address") } }
+        val notes = mutableListOf<String>()
+        LocalToolLoop(host, { observation, turn ->
+            notes += observation.getString("progress_note")
+            if (turn < 2) observeAgain() else ToolDecision.parse(JSONObject("""{"kind":"complete","summary":"Details are shown"}"""))
+        }).run()
+        // Same screen after the first wait: a second observe is rejected and repaired on that observation.
+        assertEquals(listOf(false, true, true, true), notes.map { it.contains("Do not observe again") })
+        assertEquals("model_observe_unchanged_screen", host.interruption)
+        assertEquals(0, host.writes)
+    }
+    @Test fun aRejectedSecondWaitIsRepairedIntoAnAction() {
+        val host = Host().apply { screenForObservation = { n -> if (n <= 2) elementsScreen("Results", "First") else elementsScreen("Details", "Address") } }
+        val errors = mutableListOf<String>()
+        LocalToolLoop(host, { observation, turn ->
+            val error = observation.optString("previous_error")
+            if (error.isNotEmpty()) errors += error
+            when {
+                error.contains("observe_unchanged_screen") -> action()
+                turn < 2 -> observeAgain()
+                else -> ToolDecision.parse(JSONObject("""{"kind":"complete","summary":"Details are shown"}"""))
+            }
+        }).run()
+        assertEquals(1, errors.size)
+        assertEquals(1, host.writes)
+        assertTrue(host.verified)
     }
     private fun observeAgain() = ToolDecision.parse(JSONObject("""{"kind":"observe","summary":"Results are still loading"}"""))
     @Test fun loadingReobservesWithoutRepeatingTheSubmittedAction() {

@@ -112,6 +112,8 @@ class VirtualScreen(
         if (r.missingRoot) throw IllegalStateException(SCREEN_UNAVAILABLE)
         // A readable root without a package (or no windows yet) retains the host's launch grace.
         val after = SnapshotReader.hash(windows(d))
+        // Debug builds only: the labels of a small page (dialogs, sign-in walls), shortened and with digits masked.
+        if (r.entries.size in 1..SMALL_PAGE) debug("small page: " + r.entries.joinToString("|") { "${it.element.role}:${it.element.name.take(14).replace(Regex("\\d"), "#")}" })
         val snap = NodeSnapshot(snapshotId(), r.entries)
         ids.put(snap)
         previousSecureFrame = isSecureFrame(image.black, r.appWindowElements)
@@ -177,6 +179,8 @@ class VirtualScreen(
             is PhoneAction.TapRef -> {
                 val d = requireDisplay()
                 val target = resolve(d, action.ref, action.snapshotId)
+                // App UI labels, shortened and with digits masked; debug builds only.
+                debug("tap role=${target.element.role} id=${target.element.resourceId?.substringAfterLast('/')} label=${target.element.name.take(16).replace(Regex("\\d"), "#")}")
                 Prepared("tap", action.ref, target.element.name, CHANGE_WAIT_MS, { shown, effects -> click(shown, target, effects) })
             }
             is PhoneAction.TapPoint -> {
@@ -458,6 +462,7 @@ class VirtualScreen(
         private const val SETTLE_CAP_MS = 1_500L
         private const val QUIET_MS = 300L
         private const val POLL_MS = 100L
+        private const val SMALL_PAGE = 12
         private const val SILENCE_POLL_MS = 50L
         private const val RECLAIM_WAIT_MS = 2_000L
         /** Told to the model after a page was moved back from the main display. */
