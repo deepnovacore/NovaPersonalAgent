@@ -54,4 +54,3 @@ NovaCore returns one JPEG, scaled to at most 640 px and under 64 KiB, with the p
 - Client Space realtime voice needs the Host online and a relay that serves media, and only the owner can call by default. Without the call button, use dictation. See [Space / Host / Client setup and deployment](space-host-client.md#realtime-voice-optional).
 - There is no continuous phone camera, screen sharing or background wake word.
 - Host loss means Client Space loss (there is no cloud backup or automatic failover).
-- Legacy native iOS client sources remain in `clients/ios/Nova`; active cross-platform development targets `clients/flutter`.
