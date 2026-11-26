@@ -23,6 +23,7 @@ object HandoverNotice {
     private const val REASON_MAX = 120
     /** A reason code without copy (a future one) is never shown raw. */
     private val CODE = Regex("^[a-z0-9_]+$")
+    private val DIGITS = Regex("\\d[\\d *\\-]{1,}\\d")
 
     /** Only the model's request waits for the user without their knowing; their own takeover needs no notice. */
     fun shows(event: PhoneTakeoverEvent): Boolean = event.state == TakeoverState.REQUESTED && event.byModel
@@ -35,7 +36,8 @@ object HandoverNotice {
             "" -> if (chinese) "手机操作停在了需要你处理的一步。" else "The phone task is waiting at a step only you can do."
             "outside_target_app" -> if (chinese) "任务跳到了别的 App，需要你看一下。" else "The task ended up in another app."
             "secure_page" -> if (chinese) "这是受保护的页面（登录、支付等），需要你亲自操作。" else "This is a protected page (sign-in, payment); it needs you."
-            else -> reason!!.trim().replace(Regex("\\s+"), " ").take(REASON_MAX)
+            // A model's reason can quote the screen: digit runs (phone numbers, codes, amounts) never reach the shade.
+            else -> reason!!.trim().replace(Regex("\\s+"), " ").replace(DIGITS, "***").take(REASON_MAX)
         }
         return title to why
     }

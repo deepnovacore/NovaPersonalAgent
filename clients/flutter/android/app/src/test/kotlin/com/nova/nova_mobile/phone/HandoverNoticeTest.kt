@@ -21,6 +21,9 @@ class HandoverNoticeTest {
         assertTrue(HandoverNotice.copy("outside_target_app", chinese = false).second.contains("another app"))
         assertEquals("需要 登录 后继续", HandoverNotice.copy("  需要\n登录   后继续 ", chinese = true).second)
         assertEquals(120, HandoverNotice.copy("x y ".repeat(100), chinese = false).second.length)
+        // Numbers quoted from the screen are masked.
+        assertEquals("登录页显示 *** 需要验证码", HandoverNotice.copy("登录页显示 155 **** 0100 需要验证码", chinese = true).second)
+        assertEquals("Call *** to confirm", HandoverNotice.copy("Call 010-5555-0100 to confirm", chinese = false).second)
         // A code without copy is never shown raw.
         assertFalse(HandoverNotice.copy("some_future_code", chinese = false).second.contains("some_future_code"))
         assertEquals(HandoverNotice.copy("", chinese = true), HandoverNotice.copy("some_future_code", chinese = true))
