@@ -27,6 +27,8 @@ export function createPreferredNameSync(options: {
   }
   return {
     synchronize: () => serial(synchronize),
+    /** Keeps a read that began before this operation from restoring the older name afterwards. */
+    exclusive: serial,
     commitMemory: <T>(write: () => Promise<T>): Promise<T> => serial(async () => {
       const result = await write()
       await synchronize()

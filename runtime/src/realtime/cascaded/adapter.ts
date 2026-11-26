@@ -1171,12 +1171,13 @@ export class CascadedRealtimeAdapter implements RealtimeProvider {
         inputs: visualInputs.map(item => structuredClone(item)),
         tools: allowTools ? owner.tools.map(tool => structuredClone(tool)) : [],
         workspaceContext: allowTools ? owner.workspaceContext?.item.content ?? null : null,
-        responseAdaptation: [allowTools ? owner.responseAdaptation?.content : null, allowTools ? memoryContext : null,
+        responseAdaptation: [allowTools ? owner.responseAdaptation?.content : owner.responseAdaptation?.identity, allowTools ? memoryContext : null,
           allowTools ? [...owner.pending.values()].filter(pending => pending.item.speech_content !== undefined)
             .map(pending => pending.item.content).join('\n') : null,
           allowTools ? dispatchSourceContext(owner.responseAdaptation?.user_sources) : null,
           taskContinuation==='content'?TASK_CONTINUATION_INSTRUCTIONS:taskContinuation==='scheduled'||this.#scheduledTask?SCHEDULED_TASK_INSTRUCTIONS:cascadedResponseGuidance(allowTools, language),
         ].filter(Boolean).join('\n'),
+        ...(owner.responseAdaptation?.identity === undefined ? {} : {identity: owner.responseAdaptation.identity}),
         signal,
       })) {
         throwIfAborted(signal)

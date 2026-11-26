@@ -8,6 +8,7 @@ import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import type {Conversation,ConversationRuntime,ConversationTurnContext} from './conversations.js'
 import type {PersonalAgentHost} from './host.js'
+import {identityContext} from '../composition/identity-context.js'
 import {mergeTurnText,type CascadedLlmFactory,type CascadedLlmSession,type CascadedLlmTool,type CascadedLlmInput} from '../realtime/cascaded/llm.js'
 import {LOCAL_TOOLS,executeLocalTool,isLocalTool,localPathEscapesProject,localToolArguments,projectResourceKey} from './local-tools.js'
 import {acquireTaskResources,taskResourcesBusy,taskResourcesUncertain,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
@@ -445,7 +446,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       state.thoughts=thoughts.slice(-MAX_WORKBENCH_THOUGHTS)
      }
      try{
-      for await(const event of llm.stream({language:options.language,previewText:true,reasoning:reasoningMode,inputs,tools,workspaceContext:enabled.enabled&&options.localModel!==true?[workspace,computerUseSkill(enabled.direct)].filter(Boolean).join('\n'):workspace,signal})){
+      for await(const event of llm.stream({language:options.language,previewText:true,reasoning:reasoningMode,inputs,tools,workspaceContext:enabled.enabled&&options.localModel!==true?[workspace,computerUseSkill(enabled.direct)].filter(Boolean).join('\n'):workspace,responseAdaptation:identityContext(host.modelIdentity()),signal})){
        if(event.kind==='reasoning_delta'){addThinking(event.text);signal.throwIfAborted();if(version!==runVersion)throw Error('build_stale');continue}
        signal.throwIfAborted();if(version!==runVersion)throw Error('build_stale')
        if(event.kind==='text_preview'||event.kind==='text_delta'){

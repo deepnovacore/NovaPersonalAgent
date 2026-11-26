@@ -22,6 +22,7 @@ class ProfilePage extends StatefulWidget {
     super.key,
     required this.view,
     this.language = 'zh',
+    this.assistantName = 'Nova',
     this.avatar,
     this.sourcesFor,
     this.onForget,
@@ -35,6 +36,7 @@ class ProfilePage extends StatefulWidget {
 
   final ProfileView view;
   final String language;
+  final String assistantName;
 
   /// The pet portrait shown in the hero and the empty state.
   final Widget? avatar;
@@ -148,7 +150,10 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   String _title(ProfileItem item) => switch (item.section) {
-    'about' => t('Nova 眼中的你', 'You, as Nova sees you'),
+    'about' => t(
+      '${widget.assistantName} 眼中的你',
+      'You, as ${widget.assistantName} sees you',
+    ),
     'work' => t('工作', 'Work'),
     'memory' =>
       item.kind == 'preference' ? t('偏好', 'Preference') : t('事实', 'Fact'),
@@ -174,6 +179,7 @@ class _ProfilePageState extends State<ProfilePage> {
       item: about,
       title: _title(about),
       language: widget.language,
+      assistantName: widget.assistantName,
       sources: sources,
       canEdit:
           about.section == 'about' &&
@@ -296,7 +302,10 @@ class _ProfilePageState extends State<ProfilePage> {
         (
           'sources',
           LucideIcons.database,
-          t('Nova 读过的数据源', 'Sources Nova reads'),
+          t(
+            '${widget.assistantName} 读过的数据源',
+            'Sources ${widget.assistantName} reads',
+          ),
         ),
     ];
     if (items.isEmpty) return const SizedBox(width: 48);
@@ -353,7 +362,13 @@ class _ProfilePageState extends State<ProfilePage> {
         icon: widget.avatar == null ? LucideIcons.messageCircle : null,
         actions: [
           if (widget.onChat != null)
-            (label: t('和 Nova 聊聊', 'Chat with Nova'), onPressed: widget.onChat),
+            (
+              label: t(
+                '和 ${widget.assistantName} 聊聊',
+                'Chat with ${widget.assistantName}',
+              ),
+              onPressed: widget.onChat,
+            ),
           if (widget.onSources != null)
             (
               label: t('或者连接数据源', 'Or connect a data source'),
@@ -492,7 +507,10 @@ class _ProfilePageState extends State<ProfilePage> {
       key: const ValueKey('profile-hero'),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 18),
       radius: 16,
-      label: t('Nova 眼中的你', 'You, as Nova sees you'),
+      label: t(
+        '${widget.assistantName} 眼中的你',
+        'You, as ${widget.assistantName} sees you',
+      ),
       onTap: opens ? () => _open(about) : null,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 20, 14, 20),
@@ -519,7 +537,10 @@ class _ProfilePageState extends State<ProfilePage> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    t('Nova 眼中的你', 'You, as Nova sees you'),
+                    t(
+                      '${widget.assistantName} 眼中的你',
+                      'You, as ${widget.assistantName} sees you',
+                    ),
                     style: TextStyle(color: Nova.secondary, fontSize: 13),
                   ),
                 ),
@@ -532,6 +553,19 @@ class _ProfilePageState extends State<ProfilePage> {
               ],
             ),
             const SizedBox(height: 14),
+            if (view.remark case final remark?) ...[
+              Text(
+                remark,
+                key: const ValueKey('profile-remark'),
+                style: TextStyle(
+                  color: Nova.text,
+                  fontSize: 16,
+                  height: 1.45,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             if (about != null)
               Text(
                 about.text,
@@ -637,7 +671,10 @@ class _ProfilePageState extends State<ProfilePage> {
             child: _heading(
               LucideIcons.bookmark,
               Nova.amber,
-              t('Nova 记得的事', 'What Nova remembers'),
+              t(
+                '${widget.assistantName} 记得的事',
+                'What ${widget.assistantName} remembers',
+              ),
             ),
           ),
           for (final (kind, label) in groups)
@@ -670,7 +707,10 @@ class _ProfilePageState extends State<ProfilePage> {
             InkWell(
               key: const ValueKey('profile-memory-all'),
               onTap: () => _showAll(
-                t('Nova 记得的事', 'What Nova remembers'),
+                t(
+                  '${widget.assistantName} 记得的事',
+                  'What ${widget.assistantName} remembers',
+                ),
                 () => _view.memory,
               ),
               child: SizedBox(

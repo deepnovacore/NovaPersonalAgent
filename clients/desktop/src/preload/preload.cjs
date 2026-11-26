@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     get:()=>ipcRenderer.invoke('nova:welcome:get'),
     save:patch=>ipcRenderer.invoke('nova:welcome:save',patch),
     avatar:(reset=false)=>ipcRenderer.invoke('nova:welcome:avatar',reset),
+    adoptAvatar:image=>ipcRenderer.invoke('nova:welcome:adopt-avatar',image),
     permission:kind=>ipcRenderer.invoke('nova:welcome:permission',kind),
     onChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('nova:welcome:changed',listener);return()=>ipcRenderer.removeListener('nova:welcome:changed',listener)},
   }),

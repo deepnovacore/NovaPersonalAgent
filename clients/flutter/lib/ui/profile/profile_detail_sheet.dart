@@ -18,6 +18,7 @@ Future<ProfileDetailAction?> showProfileDetail(
   required ProfileItem item,
   required String title,
   required String language,
+  String assistantName = 'Nova',
   List<ProfileSourceRow>? sources,
   bool canEdit = false,
   bool canForget = false,
@@ -34,6 +35,7 @@ Future<ProfileDetailAction?> showProfileDetail(
     item: item,
     title: title,
     language: language,
+    assistantName: assistantName,
     sources: sources,
     canEdit: canEdit,
     canForget: canForget,
@@ -46,6 +48,7 @@ class ProfileDetailSheet extends StatelessWidget {
     required this.item,
     required this.title,
     required this.language,
+    this.assistantName = 'Nova',
     this.sources,
     this.canEdit = false,
     this.canForget = false,
@@ -57,6 +60,7 @@ class ProfileDetailSheet extends StatelessWidget {
   /// readable any more.
   final List<ProfileSourceRow>? sources;
   final bool canEdit, canForget;
+  final String assistantName;
 
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
@@ -64,15 +68,15 @@ class ProfileDetailSheet extends StatelessWidget {
     if (item.section == 'memory') {
       final at = DateTime.tryParse(item.addedAt ?? '')?.toLocal();
       return at == null
-          ? t('Nova 记下的', 'Remembered by Nova')
+          ? t('$assistantName 记下的', 'Remembered by $assistantName')
           : t(
-              'Nova 在 ${at.month} 月 ${at.day} 日记下',
-              'Remembered by Nova on ${at.year}-${at.month}-${at.day}',
+              '$assistantName 在 ${at.month} 月 ${at.day} 日记下',
+              'Remembered by $assistantName on ${at.year}-${at.month}-${at.day}',
             );
     }
     return item.author == ProfileAuthor.you
         ? t('你写的', 'Written by you')
-        : t('Nova 整理', 'Organized by Nova');
+        : t('$assistantName 整理', 'Organized by $assistantName');
   }
 
   @override
@@ -107,8 +111,8 @@ class ProfileDetailSheet extends StatelessWidget {
             child: SelectableText(
               body.isEmpty
                   ? t(
-                      '还没有介绍。写一段，Nova 会照着认识你。',
-                      'No introduction yet. Write one and Nova will go by it.',
+                      '还没有介绍。写一段，$assistantName 会照着认识你。',
+                      'No introduction yet. Write one and $assistantName will go by it.',
                     )
                   : body,
               style: TextStyle(

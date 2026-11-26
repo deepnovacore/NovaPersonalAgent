@@ -5,8 +5,8 @@ import {displaySnapshot} from '../src/space-host/projection.js';
 import {profileContract,profileEntryIds,timelineCardContract,timelineFeedContract} from '../src/personal-agent/display-contract.js';
 
 const portrait=(text:string)=>({about:{text,refs:[{entry_id:'private-source',version:1}]},work:[{title:'Current work',text:'Work summary',refs:[{entry_id:'private-work',version:1}]}],interests:[{text:'Interest',refs:[{entry_id:'private-interest',version:1}]}]});
-function project(profile:{about:string;version:number},preparation:Record<string,unknown>){
- const host={options:{memory:()=>undefined},snapshot:()=>({revision:1,profile_preparation:{status:'ready',...preparation},timeline:{cards:[]},feed:[]}),life:{snapshot:()=>({profile,goals:[],todos:[],ideas:[]})},notifications:{display:()=>[]},spaceChatMessages:()=>[]} as unknown as PersonalAgentHost;
+function project(profile:{about:string;version:number},preparation:Record<string,unknown>,extra:Record<string,unknown>={}){
+ const host={options:{memory:()=>undefined},snapshot:()=>({revision:1,profile_preparation:{status:'ready',...preparation},timeline:{cards:[]},feed:[],...extra}),life:{snapshot:()=>({profile,goals:[],todos:[],ideas:[]})},notifications:{display:()=>[]},spaceChatMessages:()=>[]} as unknown as PersonalAgentHost;
  return displaySnapshot(host);
 }
 /** The structured profile as the display contract defines it: `interest_items` in the contract's `interests` slot. */
@@ -135,3 +135,7 @@ test('card observed_at prefers the stored generation time, validates each fallba
  assert.deepEqual(run({updated_at:7,cards:[{...base,id:'date-only'}]}),['2026-03-11T00:00:00Z'],'a date-only as_of becomes an explicit midnight UTC time')
  for(const at of run({cards:[{...base,id:'date-only'}]}))assert.ok(timelineCardContract.shape.observed_at.safeParse(at).success)
 })
+test('the persona remark reaches paired devices only once it is written',()=>{
+ assert.equal('profile_remark' in project({about:'',version:0},{},{profile_remark:null}),false);
+ assert.equal(project({about:'',version:0},{},{profile_remark:'你把周报当作品打磨。'}).profile_remark,'你把周报当作品打磨。');
+});

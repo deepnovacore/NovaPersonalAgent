@@ -50,6 +50,17 @@ export const WIRE_FRAME_TYPES = Object.freeze([
 export const [PLAYBACK_CLEAR, PLAYBACK_ALERT, PLAYBACK_TERMINAL, EXECUTOR_STATE, PROJECT_STATE, EXECUTOR_APPROVAL, CAPTION, EXECUTOR_PROGRESS, EXECUTOR_RESULTS_RESET, EXECUTOR_RESULT, DESKTOP_ACTIVITY, CLOCK_PING, DESKTOP_READY, CAMERA_CAPTURE, CAMERA_PERMISSION, EXECUTOR_TASKS, EXECUTOR_TASK_ACTION_RESULT] = WIRE_FRAME_TYPES
 
 export const MAX_DESKTOP_JSON_BYTES = 16 * 1_024
+/**
+ * A portrait upload is the one control frame above the JSON cap: an authenticated `persona.avatar.set` command, admitted
+ * up to the avatar store's 1.5 MB image once base64-encoded (about 2,000,200 bytes with its envelope), and nothing else.
+ * It stays below the socket's camera-frame payload ceiling, so the transport never refuses a frame this parser admits.
+ */
+export const MAX_DESKTOP_AVATAR_COMMAND_BYTES = 2_090_000
+export function isLargeControlAllowed(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && (value as Record<string, unknown>).type === 'personal.command'
+    && (value as Record<string, unknown>).method === 'persona.avatar.set'
+}
 export const MAX_DESKTOP_PCM_BYTES = 64 * 1_024
 /** Bounded so a malformed length prefix cannot make a reader allocate arbitrarily. */
 export const MAX_AUDIO_HEADER_BYTES = 2_048

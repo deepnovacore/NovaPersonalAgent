@@ -53,7 +53,7 @@ String profileSafeText(String value) {
     r'''(?:\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b|["'](?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)["'])\s*(?:=|:)\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)''',
     r'''["']?(?:密码|口令|密钥|私钥|访问令牌|CVC|CVV|PIN|安全码)["']?\s*(?:是|为|=|:|：)\s*(?:`[^`]*`|"[^"]*"|'[^']*'|[^\s,;]+)''',
     r'''(?:密码|口令|密钥|私钥|访问令牌|CVC|CVV|安全码)[ \t]+[`"']?[A-Za-z0-9!@#$%^&*_.+=/-]{3,}[`"']?''',
-    r'\b(?:sk|rk|pk|ak|xox[baprs]|gh[opusr]|github_pat)[_-][A-Za-z0-9][A-Za-z0-9_-]{11,}\b',
+    r'\b(?:sk|rk|pk|ak|tskey|xox[baprs]|gh[opusr]|github_pat)[_-][A-Za-z0-9][A-Za-z0-9_-]{11,}\b',
     r'(?:银行卡号|信用卡号|卡号)\s*\d{0,2}\s*[:：=]?\s*(?:\d[ -]?){12,19}',
     r'\bBearer\s+[A-Za-z0-9._~+/-]{8,}\b',
     r'\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b',

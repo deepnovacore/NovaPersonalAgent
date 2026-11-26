@@ -31,6 +31,8 @@ export function installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferen
   const resized=image.resize(size.width>=size.height?{width:512}:{height:512})
   await store.update({avatar:'data:image/png;base64,'+resized.toPNG().toString('base64')});return publish()
  })
+ // The runtime's portrait, copied here for the startup screen; validated like a picked one.
+ ipcMain.handle('nova:welcome:adopt-avatar',async(event,image)=>{authorize(event);await store.update(validateWelcomePatch({avatar:image,avatarMigrated:true}));return publish()})
  ipcMain.handle('nova:welcome:permission',async(event,kind)=>{authorize(event);await requestDesktopPermission(kind,{platform:process.platform,systemPreferences,shell,desktopCapturer});return view()})
  return {get:()=>store.get()}
 }

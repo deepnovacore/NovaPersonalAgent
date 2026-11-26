@@ -122,10 +122,10 @@ function assertCurrentBefore(sent:Record<string,unknown>[],receipt:Record<string
  assert.equal('snapshot' in receipt,false);assert.match(String(sent[sent.lastIndexOf(receipt)-1]?.type),/^snapshot/u);
 }
 test('a conflict stays deliverable however large the owner projection is, and replays unchanged',async()=>{
- const f=await fixture({owner:'phone',memory:{setSoul:()=>Promise.reject(Error('stale'))}});
+ const f=await fixture({owner:'phone'});
  try{
   f.host.diaries=()=>Array.from({length:14},(_,index)=>({id:'d'+index,version:1,day:'2026-10-'+String(30-index).padStart(2,'0'),text:'日'.repeat(4000)}));
-  const run=()=>f.send('phone','soul','settings.patch',{method:'soul.set',params:{role:'x',expected_version:0}});
+  const run=()=>f.send('phone','soul','settings.patch',{method:'soul.set',params:{role:'x',expected_version:5}});
   const first=await run();assert.equal(first.status,'conflict');assertCurrentBefore(f.sent,first);
   const count=f.sent.length,again=await run();
   assert.deepEqual(again,first);assert.ok(f.sent.length>count);assertCurrentBefore(f.sent,again);
@@ -137,8 +137,8 @@ test('a conflict stays deliverable however large the owner projection is, and re
 });
 
 test('a stale role edit returns a conflict receipt so the phone can retry it',async()=>{
- const f=await fixture({owner:'phone',memory:{setSoul:()=>Promise.reject(Error('stale'))}});
- try{const r=await f.send('phone','soul','settings.patch',{method:'soul.set',params:{role:'x',expected_version:0}});assert.deepEqual([r.status,r.error],['conflict','version_conflict']);assertCurrentBefore(f.sent,r)}finally{await f.close()}
+ const f=await fixture({owner:'phone'});
+ try{const r=await f.send('phone','soul','settings.patch',{method:'soul.set',params:{role:'x',expected_version:5}});assert.deepEqual([r.status,r.error],['conflict','version_conflict']);assertCurrentBefore(f.sent,r)}finally{await f.close()}
 });
 
 test('an untouched secrets file does not block the next Host start',async()=>{

@@ -63,6 +63,7 @@
     "smoke:search:mcp": "npm run build && node scripts/live-smoke.mjs --target=search-mcp",
     "smoke:knowledge": "npm run build && node scripts/live-smoke.mjs --target=knowledge",
     "test:live": "npm run build && node scripts/live-smoke.mjs",
+    "eval:persona": "npm run build && node scripts/persona-eval.mjs",
     "test:live:contract": "npm run build && node --test scripts/live/*contract.test.mjs",
     "test:win:platform": "npm run build && npm run test:win:platform:run",
     "test:win:platform:run": "node scripts/test-windows.mjs --platform-only",

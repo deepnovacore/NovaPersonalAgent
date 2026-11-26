@@ -69,6 +69,7 @@ class ProfileView {
     this.organizing = false,
     this.action,
     this.local = false,
+    this.remark,
   });
 
   /// The introduction; what the user wrote wins over what Nova drafted.
@@ -95,6 +96,31 @@ class ProfileView {
 
   /// Local mode: sources, forgetting and editing the introduction work.
   final bool local;
+
+  /// The persona's one line about the user; display only, never a fact.
+  final String? remark;
+
+  /// The neutral profile a remark may draw on: introduction, work and
+  /// interests.
+  Iterable<String> get remarkSource => [
+    ?about?.text,
+    if (work case final work?) '${work.title}：${work.text}',
+    for (final item in interests)
+      item.text.isEmpty ? item.title : '${item.title}：${item.text}',
+  ];
+
+  ProfileView withRemark(String? value) => ProfileView(
+    about: about,
+    coreTags: coreTags,
+    work: work,
+    interests: interests,
+    keywords: keywords,
+    memory: memory,
+    organizing: organizing,
+    action: action,
+    local: local,
+    remark: value == null || value.trim().isEmpty ? null : value.trim(),
+  );
 
   static const shownInterests = 5, shownMemory = 5, shownTags = 3;
 
@@ -128,6 +154,7 @@ class ProfileView {
       organizing: organizing,
       action: action,
       local: local,
+      remark: remark,
     );
   }
 
