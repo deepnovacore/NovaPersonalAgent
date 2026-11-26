@@ -25,6 +25,8 @@ import '../ui/open_artifact.dart';
 import 'package:flutter/material.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
+import '../agent_core/schedule_wake.dart';
+import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
 import '../ui/chatgpt_settings.dart';
 import '../ui/provider_credentials_sheet.dart';
@@ -388,6 +390,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   Future<bool> _approve(ApprovalOffer offer) async {
     if (!mounted) return false;
+    // The dialog waits in the app; outside it nobody would see the request.
+    if (!appInForeground()) {
+      final notice = TaskOutcomeNotifier.approvalNotice(
+        widget.host.activeConversationId ?? 'approval',
+        offer.tool,
+        widget.language,
+      );
+      unawaited(ScheduleWake.notify(notice.id, notice.title, notice.body));
+    }
     return await showLocalDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(

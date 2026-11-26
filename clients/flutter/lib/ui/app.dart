@@ -88,6 +88,7 @@ import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
+import 'task_notifications.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -277,6 +278,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   HomeTab _tab = HomeTab.chat;
   GoalsSection _goalsSection = GoalsSection.goals;
   AgentCoreHost? agentCore;
+  TaskOutcomeNotifier? _taskNotifier;
   LocalMemoryStore? _localMemory;
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
@@ -570,6 +572,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
+        _taskNotifier = TaskOutcomeNotifier(
+          host,
+          onForeground: _showTaskNotice,
+          language: () => language,
+        );
         phoneVoice = call;
         _localMemory = localMemory;
         memoryAdopted = true;
@@ -1227,6 +1234,36 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _taskOpen = true;
       }
     });
+  }
+
+  /// A task ended while Nova is open: say so unless that task is on screen.
+  void _showTaskNotice(TaskNotice notice) {
+    if (!mounted ||
+        (_tab == HomeTab.tasks && _taskOpen && taskChatId == notice.id)) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(notice.title),
+        action: SnackBarAction(
+          label: _t('查看', 'View'),
+          onPressed: () {
+            if (!mounted ||
+                !(agentCore?.store.conversations.any(
+                      (c) => c['id'] == notice.id,
+                    ) ??
+                    false)) {
+              return;
+            }
+            setState(() {
+              taskChatId = notice.id;
+              _taskOpen = true;
+              _tab = HomeTab.tasks;
+            });
+          },
+        ),
+      ),
+    );
   }
 
   void _minimizePhoneVoice() {
@@ -2009,6 +2046,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     feishu?.dispose();
     localSchedules?.dispose();
     _petAvatarStore?.dispose();
+    _taskNotifier?.dispose();
     if (widget.agentCore == null) agentCore?.dispose();
     unawaited(_localMemory?.close());
     emptyStore.dispose();

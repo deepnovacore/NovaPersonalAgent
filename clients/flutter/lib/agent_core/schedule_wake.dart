@@ -43,6 +43,26 @@ class ScheduleWake {
     if (available) await channel.invokeMethod<void>('notifyWaiting');
   }
 
+  /// Scheduled run outcome; same native call as [notify].
+  Future<void> notifyResult(String id, String title, String body) =>
+      notify(id, title, body);
+
+  /// Posts or replaces the system notification for task [id]. Unlike the
+  /// scheduler calls this needs no ownership, and it never throws.
+  static Future<void> notify(String id, String title, String body) async {
+    try {
+      await channel.invokeMethod<void>('notify', {
+        'id': id,
+        'title': title,
+        'body': body,
+      });
+    } on MissingPluginException {
+      /* Foreground-only test hosts. */
+    } on PlatformException {
+      /* Notifications are best effort; the task row keeps the outcome. */
+    }
+  }
+
   static Future<void> requestNotifications() async {
     try {
       await channel.invokeMethod<void>('requestNotifications');
