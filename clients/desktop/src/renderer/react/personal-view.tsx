@@ -45,7 +45,16 @@ export class WorkbenchRuntime{
   return next
  }
  set identityValue(value:any){this.storedIdentity=value}
- refresh=()=>{if(this.disposed)return;this.revision++;void this.names?.sync(this.storedIdentity);void this.avatar?.sync(this.storedIdentity);for(const listener of this.listeners)listener();this.options.onChange?.()}
+ receiving=false
+ frame:number|null=null
+ timer:ReturnType<typeof setTimeout>|null=null
+ flush=()=>{if(this.frame!==null)cancelAnimationFrame(this.frame);if(this.timer!==null)clearTimeout(this.timer);this.frame=this.timer=null;this.notify()}
+ notify(){if(this.disposed)return;this.revision++;void this.names?.sync(this.storedIdentity);void this.avatar?.sync(this.storedIdentity);for(const listener of this.listeners)listener();this.options.onChange?.()}
+ // Reply text and tool progress arrive faster than the display refreshes; their state lands at once and the render
+ // follows once per frame. Every other frame renders immediately: a conversation switch, a first snapshot or an
+ // executor revision must be on screen before the next input or frame is judged against it.
+ // The timer covers a window whose animation frames are paused.
+ refresh=()=>{if(this.disposed)return;if(!this.receiving)return this.flush();if(this.frame!==null||this.timer!==null)return;if(typeof requestAnimationFrame==='function')this.frame=requestAnimationFrame(this.flush);this.timer=setTimeout(this.flush,50)}
  confirm=(answer:boolean)=>{const pending=this.confirmation;this.confirmation=null;pending?.resolve(answer);this.refresh()}
  run=async(action:()=>any)=>{
   const c=this.controller
@@ -59,13 +68,16 @@ export class WorkbenchRuntime{
  }
  receive=(frame:any)=>{
   if(!this.experience.acceptBackend(frame))return
-  this.chat.current?.receive(frame)
-  if(frame.type==='client.ready'){this.names.reconnected();this.avatar.reconnected();this.executorFrame=null;this.executorFloat.current?.reset()}
-  if(frame.type==='executor.tasks')this.executorFrame=frame
-  this.controller.receive(frame)
-  if(frame.type==='computer_use')document.getElementById('personal-root')?.dispatchEvent(new CustomEvent('nova-computer-frame',{detail:frame}))
-  this.detail.current?.receive(frame)
-  this.refresh()
+  this.receiving=frame.type==='caption'||frame.type==='conversation.tool'
+  try{
+   this.chat.current?.receive(frame,false)
+   if(frame.type==='client.ready'){this.names.reconnected();this.avatar.reconnected();this.executorFrame=null;this.executorFloat.current?.reset()}
+   if(frame.type==='executor.tasks')this.executorFrame=frame
+   this.controller.receive(frame)
+   if(frame.type==='computer_use')document.getElementById('personal-root')?.dispatchEvent(new CustomEvent('nova-computer-frame',{detail:frame}))
+   this.detail.current?.receive(frame)
+   this.refresh()
+  }finally{this.receiving=false}
  }
 }
 
@@ -85,6 +97,6 @@ export function mountPersonalView(options:WorkbenchOptions){
   expand:()=>runtime.run(async()=>{await runtime.controller.setPresentation('workbench');if(runtime.controller.snapshot?.conversations?.items?.some((item:any)=>item.id==='chat:main'))await runtime.controller.home();runtime.chat.current?.reveal()}),
   openTask:(id:string)=>invoke('open-task',id),
   startup:(value:any)=>{runtime.startupValue=value;runtime.refresh()},
-  dispose:()=>{runtime.disposed=true;runtime.experience.dispose();runtime.confirm(false);root.unmount();runtime.controller.disconnect();runtime.listeners.clear()},
+  dispose:()=>{if(runtime.frame!==null)cancelAnimationFrame(runtime.frame);if(runtime.timer!==null)clearTimeout(runtime.timer);runtime.disposed=true;runtime.experience.dispose();runtime.confirm(false);root.unmount();runtime.controller.disconnect();runtime.listeners.clear()},
  }
 }

@@ -43,6 +43,12 @@
 		C10000000000000000000004 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000004 /* NotificationService.swift */; };
 		C10000000000000000000005 /* NovaPushCrypto.swift in Extension */ = {isa = PBXBuildFile; fileRef = C00000000000000000000002; };
 		C10000000000000000000006 /* NovaNotificationService.appex in Embed */ = {isa = PBXBuildFile; fileRef = C00000000000000000000006; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F10000000000000000000001 /* NovaInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* NovaInbox.swift */; };
+		F10000000000000000000002 /* NovaInboxBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002 /* NovaInboxBridge.swift */; };
+		F10000000000000000000003 /* SendToNovaIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000003 /* SendToNovaIntent.swift */; };
+		F10000000000000000000004 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000004 /* ShareViewController.swift */; };
+		F10000000000000000000005 /* NovaInbox.swift in Extension */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001; };
+		F10000000000000000000006 /* NovaShareExtension.appex in Embed */ = {isa = PBXBuildFile; fileRef = F00000000000000000000005; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D10000000000000000000001 = {isa = PBXBuildFile; fileRef = D00000000000000000000001; };
 		E10000000000000000000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
@@ -56,6 +62,7 @@
 			remoteInfo = Runner;
 		};
 		C20000000000000000000001 = {isa = PBXContainerItemProxy; containerPortal = 97C146E61CF9000F007C117D; proxyType = 1; remoteGlobalIDString = C30000000000000000000001; remoteInfo = NovaNotificationService; };
+		F20000000000000000000001 = {isa = PBXContainerItemProxy; containerPortal = 97C146E61CF9000F007C117D; proxyType = 1; remoteGlobalIDString = F30000000000000000000001; remoteInfo = NovaShareExtension; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -69,7 +76,7 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		C40000000000000000000001 /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (C10000000000000000000006, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+		C40000000000000000000001 /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (C10000000000000000000006, F10000000000000000000006, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -116,6 +123,11 @@
 		C00000000000000000000007 /* NovaSpaceDate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NovaSpaceDate.swift"; sourceTree = "<group>"; };
 		C00000000000000000000004 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NovaNotificationService/NotificationService.swift"; sourceTree = "<group>"; };
 		C00000000000000000000006 /* NovaNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = NovaNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F00000000000000000000001 /* NovaInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaInbox.swift; sourceTree = "<group>"; };
+		F00000000000000000000002 /* NovaInboxBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaInboxBridge.swift; sourceTree = "<group>"; };
+		F00000000000000000000003 /* SendToNovaIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendToNovaIntent.swift; sourceTree = "<group>"; };
+		F00000000000000000000004 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NovaShareExtension/ShareViewController.swift"; sourceTree = "<group>"; };
+		F00000000000000000000005 /* NovaShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = NovaShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaSpaceScope.swift; sourceTree = "<group>"; };
 		E10000000000000000000003 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		E10000000000000000000004 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
@@ -157,6 +169,7 @@
 			isa = PBXGroup;
 			children = (
 				C00000000000000000000004 /* NotificationService.swift */,
+				F00000000000000000000004 /* ShareViewController.swift */,
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
 				97C146EF1CF9000F007C117D /* Products */,
@@ -168,6 +181,7 @@
 			isa = PBXGroup;
 			children = (
 				C00000000000000000000006 /* NovaNotificationService.appex */,
+				F00000000000000000000005 /* NovaShareExtension.appex */,
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 			);
@@ -205,6 +219,9 @@
 				A01234567890ABCDEF000004 /* ArtifactWebHost.swift */,
 				A01234567890ABCDEF000020 /* BrowserWebHost.swift */,
 				A01234567890ABCDEF000008 /* NovaScheduleBridge.swift */,
+				F00000000000000000000001 /* NovaInbox.swift */,
+				F00000000000000000000002 /* NovaInboxBridge.swift */,
+				F00000000000000000000003 /* SendToNovaIntent.swift */,
 				A01234567890ABCDEF000009 /* NovaScheduleCalendar.swift */,
 				A01234567890ABCDEF000003 /* LocalAgentHost.swift */,
 				A01234567890ABCDEF000002 /* LocalEventTools.swift */,
@@ -253,6 +270,7 @@
 			);
 			dependencies = (
 				C20000000000000000000002,
+				F20000000000000000000002,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -263,6 +281,7 @@
 			productType = "com.apple.product-type.application";
 		};
 		C30000000000000000000001 /* NovaNotificationService */ = {isa = PBXNativeTarget; buildConfigurationList = C50000000000000000000001; buildPhases = (C40000000000000000000002, ); buildRules = (); dependencies = (); name = NovaNotificationService; productName = NovaNotificationService; productReference = C00000000000000000000006; productType = "com.apple.product-type.app-extension"; };
+		F30000000000000000000001 /* NovaShareExtension */ = {isa = PBXNativeTarget; buildConfigurationList = F50000000000000000000001; buildPhases = (F40000000000000000000002, ); buildRules = (); dependencies = (); name = NovaShareExtension; productName = NovaShareExtension; productReference = F00000000000000000000005; productType = "com.apple.product-type.app-extension"; };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -301,6 +320,7 @@
 			projectRoot = "";
 			targets = (
 				C30000000000000000000001 /* NovaNotificationService */,
+				F30000000000000000000001 /* NovaShareExtension */,
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 			);
@@ -409,6 +429,9 @@
 				A11234567890ABCDEF000004 /* ArtifactWebHost.swift in Sources */,
 				A11234567890ABCDEF000020 /* BrowserWebHost.swift in Sources */,
 				A11234567890ABCDEF000008 /* NovaScheduleBridge.swift in Sources */,
+				F10000000000000000000001 /* NovaInbox.swift in Sources */,
+				F10000000000000000000002 /* NovaInboxBridge.swift in Sources */,
+				F10000000000000000000003 /* SendToNovaIntent.swift in Sources */,
 				A11234567890ABCDEF000009 /* NovaScheduleCalendar.swift in Sources */,
 				A11234567890ABCDEF000003 /* LocalAgentHost.swift in Sources */,
 				A11234567890ABCDEF000002 /* LocalEventTools.swift in Sources */,
@@ -420,6 +443,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C40000000000000000000002 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000004, C10000000000000000000005, ); runOnlyForDeploymentPostprocessing = 0; };
+		F40000000000000000000002 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F10000000000000000000004, F10000000000000000000005, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -429,6 +453,7 @@
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
 		};
 		C20000000000000000000002 = {isa = PBXTargetDependency; target = C30000000000000000000001; targetProxy = C20000000000000000000001; };
+		F20000000000000000000002 = {isa = PBXTargetDependency; target = F30000000000000000000001; targetProxy = F20000000000000000000001; };
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
@@ -465,6 +490,7 @@
 			buildSettings = {
 				NOVA_PUSH_SHARED_IDENTIFIER = com.nova.novaMobile.push.shared;
 				NOVA_PUSH_EXTENSION_IDENTIFIER = com.nova.novaMobile.NotificationService;
+				NOVA_SHARE_EXTENSION_IDENTIFIER = com.nova.novaMobile.ShareExtension;
 				NOVA_APNS_ENVIRONMENT = production;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -589,6 +615,7 @@
 			buildSettings = {
 				NOVA_PUSH_SHARED_IDENTIFIER = com.nova.novaMobile.push.shared;
 				NOVA_PUSH_EXTENSION_IDENTIFIER = com.nova.novaMobile.NotificationService;
+				NOVA_SHARE_EXTENSION_IDENTIFIER = com.nova.novaMobile.ShareExtension;
 				NOVA_APNS_ENVIRONMENT = development;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -649,6 +676,7 @@
 			buildSettings = {
 				NOVA_PUSH_SHARED_IDENTIFIER = com.nova.novaMobile.push.shared;
 				NOVA_PUSH_EXTENSION_IDENTIFIER = com.nova.novaMobile.NotificationService;
+				NOVA_SHARE_EXTENSION_IDENTIFIER = com.nova.novaMobile.ShareExtension;
 				NOVA_APNS_ENVIRONMENT = production;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -747,8 +775,11 @@
 			name = Release;
 		};
 		C60000000000000000000001 = {isa = XCBuildConfiguration; baseConfigurationReference = 9740EEB21CF90195004384FC; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = NovaNotificationService/NovaNotificationService.entitlements; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = NovaNotificationService/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_PUSH_EXTENSION_IDENTIFIER)"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		F60000000000000000000001 = {isa = XCBuildConfiguration; baseConfigurationReference = 9740EEB21CF90195004384FC; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = NovaShareExtension/NovaShareExtension.entitlements; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = NovaShareExtension/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_SHARE_EXTENSION_IDENTIFIER)"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
 		C60000000000000000000002 = {isa = XCBuildConfiguration; baseConfigurationReference = 7AFA3C8E1D35360C0083082E; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = NovaNotificationService/NovaNotificationService.entitlements; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = NovaNotificationService/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_PUSH_EXTENSION_IDENTIFIER)"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		F60000000000000000000002 = {isa = XCBuildConfiguration; baseConfigurationReference = 7AFA3C8E1D35360C0083082E; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = NovaShareExtension/NovaShareExtension.entitlements; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = NovaShareExtension/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_SHARE_EXTENSION_IDENTIFIER)"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
 		C60000000000000000000003 = {isa = XCBuildConfiguration; baseConfigurationReference = 7AFA3C8E1D35360C0083082E; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = NovaNotificationService/NovaNotificationService.entitlements; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = NovaNotificationService/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_PUSH_EXTENSION_IDENTIFIER)"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Profile; };
+		F60000000000000000000003 = {isa = XCBuildConfiguration; baseConfigurationReference = 7AFA3C8E1D35360C0083082E; buildSettings = {APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_ENTITLEMENTS = NovaShareExtension/NovaShareExtension.entitlements; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = NovaShareExtension/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_SHARE_EXTENSION_IDENTIFIER)"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Profile; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -783,6 +814,7 @@
 			defaultConfigurationName = Release;
 		};
 		C50000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (C60000000000000000000001, C60000000000000000000002, C60000000000000000000003, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		F50000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (F60000000000000000000001, F60000000000000000000002, F60000000000000000000003, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */

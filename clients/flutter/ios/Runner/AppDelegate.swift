@@ -123,6 +123,7 @@ import Network
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaExecution") {
       NovaScheduleBridge.install(messenger: registrar.messenger())
+      NovaInboxBridge.install(messenger: registrar.messenger())
       NovaBackgroundExecution.install(with: registrar.messenger())
       NativeModelTransfer.shared.install(messenger: registrar.messenger())
     }

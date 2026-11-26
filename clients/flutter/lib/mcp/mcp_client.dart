@@ -1,0 +1,257 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+final class McpFailure implements Exception {
+  const McpFailure(this.code);
+
+  /// `mcp_unauthorized`, `mcp_not_found`, `mcp_unreachable`,
+  /// `mcp_invalid_response`,
+  /// `mcp_too_large`, `mcp_error` or `mcp_invalid_endpoint`.
+  final String code;
+  @override
+  String toString() => 'McpFailure($code)';
+}
+
+/// The part of remote MCP that Nova uses: tools over Streamable HTTP. One
+/// request per POST; the answer is read whether the server replies with JSON
+/// or with an event stream. No server-initiated messages, no resumption.
+final class McpClient {
+  McpClient(
+    this.endpoint, {
+    Map<String, String> headers = const {},
+    this.timeout = const Duration(seconds: 30),
+    this.responseBytes = 1024 * 1024,
+  }) : _headers = Map.unmodifiable(headers) {
+    final host = endpoint.host.replaceAll('[', '').replaceAll(']', '');
+    final loopback =
+        host == 'localhost' ||
+        (InternetAddress.tryParse(host)?.isLoopback ?? false);
+    if (endpoint.host.isEmpty ||
+        endpoint.userInfo.isNotEmpty ||
+        endpoint.hasFragment ||
+        !(endpoint.scheme == 'https' ||
+            (endpoint.scheme == 'http' && loopback))) {
+      throw const McpFailure('mcp_invalid_endpoint');
+    }
+  }
+
+  static const protocolVersion = '2025-06-18';
+  final Uri endpoint;
+  final Duration timeout;
+  final int responseBytes;
+  final Map<String, String> _headers;
+  final _http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  String? _session, _version;
+  Future<void>? _ready;
+  var _id = 0;
+
+  Future<List<Map<String, dynamic>>> listTools() async {
+    final tools = <Map<String, dynamic>>[];
+    String? cursor;
+    // A server that never ends its paging is cut off, not followed forever.
+    for (var page = 0; page < 8; page++) {
+      final result = await _call('tools/list', {'cursor': ?cursor});
+      final listed = result['tools'];
+      if (listed is! List) throw const McpFailure('mcp_invalid_response');
+      tools.addAll(
+        listed.whereType<Map>().map((e) => Map<String, dynamic>.from(e)),
+      );
+      final next = result['nextCursor'];
+      if (next is! String || next.isEmpty) break;
+      cursor = next;
+    }
+    return tools;
+  }
+
+  /// The tool's text output and whether the tool itself reported a failure.
+  Future<({String text, bool failed})> callTool(
+    String name,
+    Map<String, dynamic> arguments,
+  ) async {
+    final result = await _call('tools/call', {
+      'name': name,
+      'arguments': arguments,
+    });
+    final content = result['content'];
+    final text = [
+      if (content is List)
+        for (final part in content)
+          if (part is Map && part['type'] == 'text' && part['text'] is String)
+            part['text'] as String,
+      if (content is! List || content.isEmpty)
+        if (result['structuredContent'] != null)
+          jsonEncode(result['structuredContent']),
+    ].join('\n');
+    return (text: text, failed: result['isError'] == true);
+  }
+
+  Future<Map<String, dynamic>> _call(
+    String method,
+    Map<String, dynamic> params,
+  ) async {
+    await (_ready ??= _initialize());
+    try {
+      return await _request(method, params);
+    } on _SessionExpired {
+      // The server forgot the session: start one more and ask once again.
+      _session = null;
+      await (_ready = _initialize());
+      try {
+        return await _request(method, params);
+      } on _SessionExpired {
+        throw const McpFailure('mcp_unreachable');
+      }
+    }
+  }
+
+  Future<void> _initialize() async {
+    try {
+      final result = await _request('initialize', {
+        'protocolVersion': protocolVersion,
+        'capabilities': <String, dynamic>{},
+        'clientInfo': {'name': 'nova', 'version': '1'},
+      });
+      final version = result['protocolVersion'];
+      if (version is! String) throw const McpFailure('mcp_invalid_response');
+      _version = version;
+      await _post({'jsonrpc': '2.0', 'method': 'notifications/initialized'});
+    } on _SessionExpired {
+      _ready = null;
+      throw const McpFailure('mcp_unreachable');
+    } catch (_) {
+      _ready = null;
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    Map<String, dynamic> params,
+  ) async {
+    final id = ++_id;
+    final message = await _post({
+      'jsonrpc': '2.0',
+      'id': id,
+      'method': method,
+      'params': params,
+    }, id: id);
+    if (message == null) throw const McpFailure('mcp_invalid_response');
+    if (message['error'] != null) throw const McpFailure('mcp_error');
+    final result = message['result'];
+    if (result is! Map) throw const McpFailure('mcp_invalid_response');
+    return Map<String, dynamic>.from(result);
+  }
+
+  /// Sends one message. With [id], returns the response carrying that id.
+  Future<Map<String, dynamic>?> _post(
+    Map<String, dynamic> body, {
+    int? id,
+  }) async {
+    try {
+      return await (() async {
+        final request = await _http.postUrl(endpoint);
+        request.followRedirects = false;
+        request.headers
+          ..contentType = ContentType.json
+          ..set(
+            HttpHeaders.acceptHeader,
+            'application/json, text/event-stream',
+          );
+        _headers.forEach(request.headers.set);
+        if (_session != null) request.headers.set('Mcp-Session-Id', _session!);
+        if (_version != null) {
+          request.headers.set('MCP-Protocol-Version', _version!);
+        }
+        request.add(utf8.encode(jsonEncode(body)));
+        final response = await request.close();
+        final status = response.statusCode;
+        if (status == 401 || status == 403) {
+          await response.drain<void>();
+          throw const McpFailure('mcp_unauthorized');
+        }
+        if (status == 404 && _session != null) {
+          await response.drain<void>();
+          throw const _SessionExpired();
+        }
+        if (status < 200 || status >= 300) {
+          await response.drain<void>();
+          throw McpFailure(status == 404 ? 'mcp_not_found' : 'mcp_unreachable');
+        }
+        final session = response.headers.value('mcp-session-id');
+        if (session != null && session.isNotEmpty && session.length <= 512) {
+          _session = session;
+        }
+        if (id == null) {
+          await response.drain<void>();
+          return null;
+        }
+        final stream =
+            response.headers.contentType?.mimeType == 'text/event-stream';
+        var size = 0;
+        final text = StringBuffer();
+        await for (final chunk in response.transform(utf8.decoder)) {
+          size += chunk.length;
+          if (size > responseBytes) throw const McpFailure('mcp_too_large');
+          text.write(chunk);
+          if (stream) {
+            // Stop at the answer; the server may keep the stream open.
+            final found = _streamed(text.toString(), id, complete: false);
+            if (found != null) return found;
+          }
+        }
+        if (stream) return _streamed(text.toString(), id, complete: true);
+        final decoded = jsonDecode(text.toString());
+        return _matching(decoded, id);
+      })().timeout(timeout);
+    } on McpFailure {
+      rethrow;
+    } on _SessionExpired {
+      rethrow;
+    } on FormatException {
+      throw const McpFailure('mcp_invalid_response');
+    } catch (_) {
+      throw const McpFailure('mcp_unreachable');
+    }
+  }
+
+  static Map<String, dynamic>? _matching(Object? decoded, int id) {
+    for (final message in decoded is List ? decoded : [decoded]) {
+      if (message is Map && message['id'] == id) {
+        return Map<String, dynamic>.from(message);
+      }
+    }
+    return null;
+  }
+
+  static Map<String, dynamic>? _streamed(
+    String text,
+    int id, {
+    required bool complete,
+  }) {
+    final events = text.replaceAll('\r\n', '\n').split('\n\n');
+    // The last piece is unfinished until the stream ends.
+    for (final event in complete ? events : events.take(events.length - 1)) {
+      final data = [
+        for (final line in event.split('\n'))
+          if (line.startsWith('data:')) line.substring(5).trimLeft(),
+      ].join('\n');
+      if (data.isEmpty) continue;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(data);
+      } on FormatException {
+        continue;
+      }
+      final found = _matching(decoded, id);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  void close() => _http.close(force: true);
+}
+
+final class _SessionExpired implements Exception {
+  const _SessionExpired();
+}

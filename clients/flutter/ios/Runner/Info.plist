@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NovaPushKeychainGroup</key><string>$(AppIdentifierPrefix)$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
+	<key>NovaAppGroup</key><string>group.$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array><string>com.nova.mobile.schedule.refresh</string></array>
 	<key>UIBackgroundModes</key>
@@ -18,7 +19,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nova uses the microphone only after you start a call or dictation.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>The photo you pick becomes your Star Beast avatar. It stays on this device.</string>
+	<string>Photos you pick become your Star Beast avatar, or are sent with a chat message to the model you chose.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -84,6 +85,6 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a Nova host pairing code.</string>
+	<string>Take a photo to send in chat, or scan a Nova host pairing code.</string>
 </dict>
 </plist>
