@@ -554,6 +554,33 @@ class ConversationStore extends ChangeNotifier {
         item.remove('active_turn');
       });
 
+  /// Takes back the newest turn, whose user message was stored at
+  /// [userTime]: that message and what the turn wrote after it. Rows that
+  /// arrived from outside meanwhile (task results, call transcripts) stay.
+  /// Returns false, changing nothing, unless that message is still the last
+  /// one the user sent.
+  Future<bool> retractTurn(String id, String userTime) => _write((data) {
+    final item = (data['conversations'] as List).firstWhere(
+      (e) => e['id'] == id,
+    );
+    final messages = item['messages'] as List;
+    final user = messages.lastIndexWhere(
+      (m) => m['role'] == 'user' && !_outside(m),
+    );
+    if (user < 0 || messages[user]['time'] != userTime) return false;
+    final kept = messages.skip(user + 1).where(_outside).toList();
+    messages
+      ..removeRange(user, messages.length)
+      ..addAll(kept);
+    item.remove('active_turn');
+    return true;
+  });
+
+  static bool _outside(dynamic message) =>
+      message['external'] == true ||
+      message['delegate_id'] != null ||
+      message['voice_item'] != null;
+
   /// Voice projections never enter a backbrain's tool call wire history.
   /// A late ASR final is inserted before the assistant response for its turn.
   Future<void> upsertVoiceMessage(
@@ -677,6 +704,8 @@ class ConversationStore extends ChangeNotifier {
     }
     final saved = {
       ...Map<String, dynamic>.from(jsonDecode(jsonEncode(message)) as Map),
+      // Not part of whichever turn runs now, so retracting that turn keeps it.
+      if (external) 'external': true,
       'time': DateTime.now().toUtc().toIso8601String(),
     };
     messages.insert(

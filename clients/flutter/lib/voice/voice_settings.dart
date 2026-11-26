@@ -2,6 +2,7 @@ import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/model_client.dart';
@@ -498,6 +499,9 @@ class VoiceSettings {
   final String _scopedKey = SpaceStorage.secureKey(storageKey);
   static const storageKey = 'nova.voice.v1';
 
+  /// Bumped after every save, so composers re-check whether they can dictate.
+  static final saved = ValueNotifier<int>(0);
+
   Future<VoiceConfiguration?> read() async {
     try {
       final draft = await readDraft();
@@ -853,5 +857,6 @@ class VoiceSettings {
     } catch (_) {
       throw const AgentFailure('voice_settings_save_failed');
     }
+    saved.value++;
   }
 }

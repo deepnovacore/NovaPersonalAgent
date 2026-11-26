@@ -173,6 +173,17 @@ String stripToolCallMarkup(String text) {
   return removed ? kept.join('\n').trim() : text;
 }
 
+/// The newest turn a host started, for [AgentCoreHost.retract].
+class _Turn {
+  _Turn(this.conversationId, this.text, {required this.retractable});
+  final String conversationId, text;
+  final bool retractable;
+
+  /// Set once the user message is stored.
+  bool written = false;
+  String? userTime;
+}
+
 class AgentCoreHost extends ChangeNotifier {
   AgentCoreHost({
     required this.store,
@@ -344,6 +355,89 @@ class AgentCoreHost extends ChangeNotifier {
     }
   }
 
+  _Turn? _turn;
+
+  /// Takes back the newest turn when it was started by sending [text] to
+  /// [conversationId]: stops it if it still runs, waits (bounded) for the lane
+  /// to come free, then removes its user message and everything it wrote
+  /// after it. Refused while another conversation owns the lane, after any
+  /// later turn, for a regeneration, or once the user message is no longer
+  /// the newest one. Like [clearConversation] it leaves the tool journal and
+  /// long-term memory alone: what a tool already did stays done.
+  /// Returns whether the turn is now absent from the conversation.
+  Future<bool> retract(String conversationId, String text) async {
+    final turn = _turn;
+    if (_disposed ||
+        turn == null ||
+        !turn.retractable ||
+        turn.conversationId != conversationId ||
+        turn.text != text.trim()) {
+      return false;
+    }
+    if (busy) {
+      if (activeConversationId != conversationId || !identical(_turn, turn)) {
+        return false;
+      }
+      // The lane is this turn's own; only now may it be stopped.
+      cancel();
+      if (!await _idle(const Duration(seconds: 10))) return false;
+    }
+    if (busy || _disposed || !identical(_turn, turn)) return false;
+    final time = turn.userTime;
+    // Still this turn's start: nothing has been sent since.
+    final since = turnStartedAt;
+    if (!turn.written) {
+      // Stopped before its message was stored: nothing reached the chat.
+      if (error == 'cancelled') error = null;
+      return true;
+    }
+    if (time == null) return false;
+    // Reserved before the first await, as send and clearConversation do.
+    busy = true;
+    _changed();
+    try {
+      final removed = await store.retractTurn(conversationId, time);
+      if (removed) {
+        if (errorConversationId == conversationId) {
+          error = null;
+          errorDetail = null;
+        }
+        lastTurnCompleted = false;
+        _turn = null;
+        // memory_remember asks nobody, so a misheard sentence may already
+        // be remembered; what this turn remembered goes with it.
+        final memory = tools?.registry.standaloneMemory;
+        if (memory != null && since != null) {
+          for (final entry in memory.active) {
+            if (entry.createdAt.isBefore(since.toUtc())) continue;
+            try {
+              await memory.forget(entry.id);
+            } catch (_) {}
+          }
+        }
+      }
+      return removed;
+    } catch (_) {
+      return false;
+    } finally {
+      busy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> _idle(Duration limit) {
+    final done = Completer<bool>();
+    void check() {
+      if (!busy && !done.isCompleted) done.complete(true);
+    }
+
+    addListener(check);
+    check();
+    return done.future
+        .timeout(limit, onTimeout: () => false)
+        .whenComplete(() => removeListener(check));
+  }
+
   /// Newest photos first, within [_imageBudget] and the last [_imageTurns]
   /// user turns; older ones become a note so the model knows they existed.
   Future<void> _checkImageBudget(List<Map<String, dynamic>> images) async {
@@ -477,6 +571,11 @@ class AgentCoreHost extends ChangeNotifier {
         : null;
     var memoryListening = false;
     busy = true;
+    final turn = _turn = _Turn(
+      conversationId,
+      text.trim(),
+      retractable: userAuthored && prepare == null,
+    );
     pendingUserText = text.trim();
     activeConversationId = conversationId;
     turnStartedAt = DateTime.now();
@@ -577,7 +676,14 @@ class AgentCoreHost extends ChangeNotifier {
           ],
         if (textOnly) 'experience_pending': turnId,
       });
-      userWritten = true;
+      userWritten = turn.written = true;
+      turn.userTime =
+          (store.conversation(conversationId)['messages'] as List)
+                  .where(
+                    (m) => m['role'] == 'user' && m['content'] == text.trim(),
+                  )
+                  .lastOrNull?['time']
+              as String?;
       pendingUserText = '';
       _changed();
       await saveProgress(force: true);
