@@ -51,6 +51,21 @@ class AssistantText extends StatelessWidget {
     }
   }
 
+  /// Amap links in the reply, each offered as one tap into the Amap app: its
+  /// web links (which fall back to a web page without the app) and the
+  /// `amapuri://` links Amap's own navigation tool returns.
+  List<Uri> get mapLinks {
+    final links = <String, Uri>{};
+    for (final match in RegExp(
+      // Only Amap's map actions: never its web view or mini programs.
+      r'''(https://uri\.amap\.com/(navigation|marker)|amapuri://(route/plan|route|navi|poi/detail|viewMap)/?)\?[^\s`<>"\[\]，。；！？、（）)]+''',
+    ).allMatches(text)) {
+      final uri = Uri.tryParse(match[0]!);
+      if (uri != null) links.putIfAbsent(match[0]!, () => uri);
+    }
+    return links.values.take(3).toList();
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -84,6 +99,23 @@ class AssistantText extends StatelessWidget {
             }
           },
         ),
+      for (final uri in mapLinks)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButton.tonalIcon(
+            onPressed: () => _openMap(context, uri),
+            icon: const Icon(LucideIcons.navigation, size: 18),
+            label: Text(
+              uri.path == '/navigation' || uri.host == 'navi'
+                  ? (Localizations.localeOf(context).languageCode == 'zh'
+                        ? '用高德导航'
+                        : 'Navigate with Amap')
+                  : (Localizations.localeOf(context).languageCode == 'zh'
+                        ? '在高德地图中查看'
+                        : 'Open in Amap'),
+            ),
+          ),
+        ),
       if (onArtifactLink != null)
         for (final uri in _previewLinks)
           TextButton.icon(
@@ -97,5 +129,24 @@ class AssistantText extends StatelessWidget {
             label: Text(uri.pathSegments.last),
           ),
     ],
+  );
+}
+
+/// Opens a map link; says so when nothing on the phone could open it.
+Future<void> _openMap(BuildContext context, Uri uri) async {
+  var opened = false;
+  try {
+    opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  if (opened || !context.mounted) return;
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    SnackBar(
+      content: Text(
+        zh
+            ? '没能打开高德地图。装好高德后再点一次。'
+            : 'Couldn’t open Amap. Install it and tap again.',
+      ),
+    ),
   );
 }

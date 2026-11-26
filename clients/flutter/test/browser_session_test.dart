@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/browser/browser_session.dart';
 import 'package:nova_mobile/browser/browser_view_state.dart';
-import 'package:nova_mobile/browser/fake_browser_port.dart';
+import 'support/fake_browser_port.dart';
 
 /// A port whose page script answers from a fixed element list.
 class _Page extends FakeBrowserPort {

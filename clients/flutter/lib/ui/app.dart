@@ -1,3 +1,5 @@
+import '../persona/persona.dart';
+import '../persona/profile_remark.dart';
 import '../space/space_root.dart';
 import '../experience/persona.dart';
 import '../experience/persona_sources.dart';
@@ -99,6 +101,12 @@ import '../browser/browser_overlay.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
+import 'mcp_page.dart';
+import 'quick_entry_page.dart';
+import '../conversation/share_inbox.dart';
+import '../mcp/mcp_hub.dart';
+import '../agent_core/provider_credentials.dart';
+import 'package:path_provider/path_provider.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
@@ -206,8 +214,6 @@ class NovaApp extends StatelessWidget {
             // native audio port, since one ChannelAudio owns the channel.
             audio: audio,
             requestMicrophone: requestMicrophone,
-            standaloneBuilder: (_) =>
-                _WorkbenchShell(phoneChannel: phoneChannel),
             standalonePageBuilder: (space, onSwitch) => _WorkbenchShell(
               space: space,
               onSwitchSpace: onSwitch,
@@ -242,6 +248,18 @@ class _WorkbenchShell extends StatefulWidget {
 
 class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool get _experience => widget.space?.personaId != null;
+
+  /// The persona the user edits here; an experience brings its own.
+  PersonaStore? get _ownPersona => _experience ? null : PersonaStore.shared;
+
+  /// What the copy calls the assistant.
+  String get _assistantName =>
+      _ownPersona?.persona.name ?? defaultAssistantName;
+
+  void _personaChanged() {
+    if (mounted) setState(() {});
+  }
+
   final _experienceSession = ExperienceSession();
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
@@ -314,9 +332,127 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ? taskChatId
             : ConversationStore.mainId);
   int _modelRevision = 0;
+
+  /// Remote lookups for the local agent; keyed by the device-wide Bailian key.
+  late final McpHub _mcp = McpHub(
+    directory: () async =>
+        Directory('${(await getApplicationSupportDirectory()).path}/mcp'),
+    bailianKey: () async =>
+        (await ProviderCredentials().resolve(McpHub.bailianEndpoint))?.key,
+  );
+
+  /// The Bailian key the remote lookups last loaded with: a key saved from
+  /// any screen (models, voice, settings) reconnects search and maps.
+  StreamSubscription<void>? _credentialChanges;
+  String? _mcpKey;
+  Future<void> _mcpKeyChanged() async {
+    final key = (await ProviderCredentials().resolve(
+      McpHub.bailianEndpoint,
+    ))?.key;
+    if (!mounted || key == _mcpKey) return;
+    _mcpKey = key;
+    await _mcp.reload();
+  }
+
+  late final _resumed = _ResumeObserver(() {
+    unawaited(_takeShared());
+    unawaited(_takeOpenedTask());
+    // Setup may have been finished in system settings meanwhile.
+    unawaited(callController?.refreshStanding());
+  });
+  bool _takingShared = false;
+
+  /// More was shared than one message: the next goes once this one is sent.
+  bool _moreShared = false;
+
+  /// The "comes in once sent" note is shown once per wait.
+  bool _sharedWaitShown = false;
+
+  /// A task notification the user tapped opens that task.
+  Future<void> _takeOpenedTask() async {
+    // The tap is kept natively until there is a chat to open it in.
+    if (agentCore == null) return;
+    final id = await ScheduleWake.takeOpened();
+    final host = agentCore;
+    if (id == null || !mounted || host == null) return;
+    if (id == ConversationStore.mainId) {
+      setState(() => _tab = HomeTab.chat);
+      return;
+    }
+    if (!host.store.conversations.any((c) => c['id'] == id)) return;
+    setState(() {
+      taskChatId = id;
+      _taskOpen = true;
+      _tab = HomeTab.tasks;
+    });
+  }
+
+  /// Moves what was shared to Nova from outside the app into the main chat.
+  /// An item leaves the native inbox only once the chat has it.
+  Future<void> _takeShared() async {
+    final workspace = agentCore?.tools?.registry.workspace;
+    if (_takingShared || !mounted || workspace == null) return;
+    _takingShared = true;
+    try {
+      const inbox = ShareInbox();
+      final items = await inbox.list();
+      _moreShared = false;
+      for (final item in items) {
+        if (!mounted) return;
+        if (_tab != HomeTab.chat) setState(() => _tab = HomeTab.chat);
+        await WidgetsBinding.instance.endOfFrame;
+        final panel = localConversation.currentState;
+        if (panel == null ||
+            panel.widget.conversationId != ConversationStore.mainId) {
+          return;
+        }
+        // A draft of the user's own is never replaced, and nothing is copied
+        // into the workspace for a share that cannot be taken now.
+        if (!panel.canAcceptShared) {
+          if (!mounted) return;
+          // Tried again when the chat next settles, e.g. once this draft is sent.
+          _moreShared = true;
+          if (_sharedWaitShown) return;
+          _sharedWaitShown = true;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _t(
+                  '有分享给 Nova 的内容，发完当前输入后再回来就会放进来',
+                  'Something was shared to Nova; it comes in once what you are typing is sent',
+                ),
+              ),
+            ),
+          );
+          return;
+        }
+        final files = await importSharedFiles(item, workspace);
+        if (!await panel.acceptShared(item.message(language), files)) return;
+        await inbox.remove(item.id);
+        _sharedWaitShown = false;
+        // One message at a time: the next follows once this one is sent.
+        _moreShared = items.length > 1;
+        return;
+      }
+    } finally {
+      _takingShared = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(_resumed);
+    ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
+    unawaited(_mcp.reload());
+    unawaited(
+      ProviderCredentials()
+          .resolve(McpHub.bailianEndpoint)
+          .then((c) => _mcpKey = c?.key, onError: (Object _) => null),
+    );
+    _credentialChanges = ProviderCredentials.changes.listen(
+      (_) => unawaited(_mcpKeyChanged().catchError((Object _) {})),
+    );
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
   }
@@ -334,6 +470,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
+    PersonaStore.shared.addListener(_personaChanged);
     unawaited(lifeHost.open().catchError((Object _) {}));
     final nativeAudio = ChannelAudio();
     audio = widget.audio ?? nativeAudio;
@@ -569,7 +706,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             profileAccessChanged: _profileAccessChanged,
             additionalContext: (model) async {
               if (_experience) return _personaContext;
-              return '';
+              return personaContext(PersonaStore.shared.persona) ?? '';
             },
             backgroundExecution: iosTasks == null
                 ? null
@@ -607,6 +744,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     fetch: SafeWebFetch().fetch,
                     readProfile: _readProfileForModel,
                     automaticExecution: true,
+                    external: [_mcp],
                     browser: browser == null
                         ? null
                         : (tool, args, utterance, turnId) => browser!.run(
@@ -659,6 +797,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
+        // Something shared while the app was closed is waiting for the chat.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(_takeShared());
+          unawaited(_takeOpenedTask());
+        });
         _taskNotifier = TaskOutcomeNotifier(
           host,
           onForeground: _showTaskNotice,
@@ -1098,6 +1241,32 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _openDiary(AgentCoreHost host, LocalMemoryStore? memory) async {
     final directory = await SpaceStorage.directory();
     if (!mounted) return;
+    Future<String> complete(
+      List<Map<String, dynamic>> messages,
+      Future<void> cancelled,
+    ) async {
+      var withdrawn = false;
+      unawaited(cancelled.then((_) => withdrawn = true));
+      final model = await host.settings.read();
+      if (withdrawn) throw StateError('stale');
+      if (model == null) throw StateError('no_model');
+      final client = ModelClient(
+        disableThinking: true,
+        jsonObject: model.supportsJsonObject,
+      );
+      unawaited(cancelled.then((_) => client.cancel()));
+      try {
+        var text = '';
+        await for (final delta in client.stream(model, messages)) {
+          if (delta['_nova_replace'] == true) text = '';
+          text += delta['content'] as String? ?? '';
+        }
+        return text;
+      } finally {
+        client.cancel();
+      }
+    }
+
     final diary = LocalDiary(
       persistence: FileLifePersistence(
         File('${directory.path}/local-diary.json'),
@@ -1111,28 +1280,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               life: lifeHost.snapshot(),
               memory: memory,
             ),
-      model: (messages, cancelled) async {
-        var withdrawn = false;
-        unawaited(cancelled.then((_) => withdrawn = true));
-        final model = await host.settings.read();
-        if (withdrawn) throw StateError('stale');
-        if (model == null) throw StateError('no_model');
-        final client = ModelClient(
-          disableThinking: true,
-          jsonObject: model.supportsJsonObject,
-        );
-        unawaited(cancelled.then((_) => client.cancel()));
-        try {
-          var text = '';
-          await for (final delta in client.stream(model, messages)) {
-            if (delta['_nova_replace'] == true) text = '';
-            text += delta['content'] as String? ?? '';
-          }
-          return text;
-        } finally {
-          client.cancel();
-        }
-      },
+      model: complete,
     );
     try {
       await lifeHost.open();
@@ -1149,7 +1297,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     host.store.addListener(reconcile);
     lifeHost.addListener(reconcile);
     memory?.addForgetListener(diary.reconcile);
+    final remark = ProfileRemark(model: complete)..addListener(_personaChanged);
+    unawaited(remark.open());
+    _remark = remark;
     _closeDiary = () {
+      _remark = null;
+      remark.dispose();
       host.store.removeListener(reconcile);
       lifeHost.removeListener(reconcile);
       memory?.removeForgetListener(diary.reconcile);
@@ -1164,6 +1317,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   VoidCallback? _closeDiary;
+
+  /// The persona's line above the profile; lives and dies with the diary.
+  ProfileRemark? _remark;
 
   Future<void> _diarySettings() async {
     final diary = _diary;
@@ -1226,9 +1382,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         builder: (_) => DiaryPage(
           changes: diary,
           language: language,
+          assistantName: _assistantName,
           entries: () => diary.entries,
-          emptyText: () =>
-              diaryEmptyText(diary.state, language, enabled: diary.enabled),
+          emptyText: () => diaryEmptyText(
+            diary.state,
+            language,
+            enabled: diary.enabled,
+            assistantName: _assistantName,
+          ),
           onDelete: diary.delete,
         ),
       ),
@@ -1248,6 +1409,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Widget _overview(LocalDiary? diary) {
     final connector = feishu;
     return MyOverview(
+      onSettings: () => unawaited(_settings()),
+      assistantName: _assistantName,
+      personaEditable: _ownPersona != null,
       avatar: PetAvatar(
         store: petAvatarStore,
         size: 44,
@@ -1257,13 +1421,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? () => unawaited(_openExperienceCode())
           : null,
       onPetAvatar: () => unawaited(
-        showPetAvatarSettings(context, petAvatarStore, language: language),
+        showPetAvatarSettings(
+          context,
+          petAvatarStore,
+          language: language,
+          persona: _ownPersona,
+        ),
       ),
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
           ? null
-          : diaryEmptyText(diary.state, language, enabled: diary.enabled),
+          : diaryEmptyText(
+              diary.state,
+              language,
+              enabled: diary.enabled,
+              assistantName: _assistantName,
+            ),
       onDiary: diary == null ? null : () => _openDiaryPage(diary),
       onOpen: _workspace,
       profile: _experience
@@ -1562,33 +1736,51 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         connector.restored &&
         connector.auth.configured &&
         connector.auth.authorized;
-    return ProfileView.local(
-      value: value,
-      written: '${(life['profile'] as Map?)?['about'] ?? ''}',
-      memory: _localMemory?.active ?? const [],
-      organizing:
-          (connector != null && !connector.restored) ||
-          ready &&
-              generation != null &&
-              const {
-                ProfileGenerationPhase.waiting,
-                ProfileGenerationPhase.working,
-                ProfileGenerationPhase.continuing,
-              }.contains(generation.phase),
-      code:
-          const {
-            ProfileGenerationPhase.blocked,
-            ProfileGenerationPhase.failed,
-          }.contains(generation?.phase)
-          ? generation!.code
-          : null,
-      // An expired connection; a source never connected is the empty state.
-      reconnect:
-          connector != null &&
-          connector.restored &&
-          connector.auth.configured &&
-          !connector.auth.authorized,
+    return _withRemark(
+      ProfileView.local(
+        value: value,
+        written: '${(life['profile'] as Map?)?['about'] ?? ''}',
+        memory: _localMemory?.active ?? const [],
+        organizing:
+            (connector != null && !connector.restored) ||
+            ready &&
+                generation != null &&
+                const {
+                  ProfileGenerationPhase.waiting,
+                  ProfileGenerationPhase.working,
+                  ProfileGenerationPhase.continuing,
+                }.contains(generation.phase),
+        code:
+            const {
+              ProfileGenerationPhase.blocked,
+              ProfileGenerationPhase.failed,
+            }.contains(generation?.phase)
+            ? generation!.code
+            : null,
+        // An expired connection; a source never connected is the empty state.
+        reconnect:
+            connector != null &&
+            connector.restored &&
+            connector.auth.configured &&
+            !connector.auth.authorized,
+      ),
     );
+  }
+
+  /// The cached remark for this persona and profile; a missing one is
+  /// written in the background and simply not shown until then.
+  ProfileView _withRemark(ProfileView view) {
+    final remark = _remark, persona = _ownPersona?.persona;
+    if (remark == null || persona == null) return view;
+    final input = (
+      name: persona.name,
+      style: persona.style,
+      profile: profileRemarkText(view.remarkSource),
+    );
+    if (input.profile.isNotEmpty) {
+      scheduleMicrotask(() => remark.refresh(input));
+    }
+    return view.withRemark(remark.current(input));
   }
 
   Widget _profileView(
@@ -1605,6 +1797,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return ProfilePage(
       view: _localProfileView(value),
       language: language,
+      assistantName: _assistantName,
       avatar: PetAvatar(
         store: petAvatarStore,
         size: 52,
@@ -1630,6 +1823,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _profileChanges.value++;
         setState(() => _profileRevision++);
       },
+      forgotten: repository?.suppressedRows ?? const [],
+      onRestore: repository == null
+          ? null
+          : (section, name) async {
+              await repository.unsuppress(section, name);
+              if (!mounted) return;
+              _profileChanges.value++;
+              setState(() => _profileRevision++);
+            },
       onEditAbout: (text) async {
         final store = lifeHost.store;
         if (store == null) throw StateError('life_unavailable');
@@ -1727,6 +1929,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             publication: lifeHost.publication,
             adoptTodo: (input, operation) =>
                 lifeHost.mutate(input, operationId: operation),
+            profilePage: _profilePage,
           ),
         ),
       );
@@ -1865,9 +2068,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ],
           subtitles: {
             if (calls != null)
-              'calls': calls.answering.enabled
-                  ? _t('待命中', 'Standing by')
-                  : _t('未开启', 'Off'),
+              'calls': !calls.answering.enabled
+                  ? _t('未开启', 'Off')
+                  : calls.standingBy == false
+                  ? _t('还差准备', 'Setup unfinished')
+                  : _t('待命中', 'Standing by'),
           },
         ),
       ],
@@ -1919,6 +2124,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
         ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
         ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+        ('mcp', _t('联网工具', 'Online tools'), LucideIcons.plug),
       ], disabled: locked),
       SettingsSection(_t('对话', 'Conversation'), [
         (
@@ -1938,6 +2144,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             'browser_logins',
             _t('网站登录', 'Website sign-ins'),
             LucideIcons.keyRound,
+          ),
+        if (defaultTargetPlatform == TargetPlatform.iOS)
+          (
+            'quick_entry',
+            _t('更快交给 Nova', 'Send to Nova faster'),
+            LucideIcons.zap,
           ),
         ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
       ]),
@@ -1991,7 +2203,36 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           language: language,
           onChanged: settings.refreshApiKeyProjection,
         );
+        unawaited(_mcp.reload());
         if (mounted) setState(() => _modelRevision++);
+      case 'quick_entry':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => QuickEntryPage(language: language),
+          ),
+        );
+      case 'mcp':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => McpPage(
+              hub: _mcp,
+              language: language,
+              onAddBailianKey: () async {
+                final settings = agentCore?.settings ?? ModelSettings();
+                await showProviderCredentials(
+                  context,
+                  settings.credentials,
+                  endpoint: McpHub.bailianEndpoint,
+                  modelSettings: settings,
+                  language: language,
+                  onChanged: settings.refreshApiKeyProjection,
+                );
+                await _mcp.reload();
+                if (mounted) setState(() => _modelRevision++);
+              },
+            ),
+          ),
+        );
       case 'experience_code':
         await _openExperienceCode();
       case 'chat_model':
@@ -2005,6 +2246,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           context,
           petAvatarStore,
           language: language,
+          persona: _ownPersona,
         );
       case 'phone_control':
         final channel = phoneChannel;
@@ -2193,9 +2435,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
-  Future<void> _openCalls(CallController calls) {
+  Future<void> _openCalls(CallController calls) async {
     final channel = phoneChannel;
-    return showCallsPage(
+    await showCallsPage(
       context,
       calls,
       language: language,
@@ -2204,6 +2446,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? null
           : () => openPhoneControlPage(context, channel, language: language),
     );
+    await calls.refreshStanding();
   }
 
   Future<void> _devices() => Navigator.of(context).push<void>(
@@ -2346,7 +2589,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
 
   String? _leaveLoss() =>
-      phoneVoice?.active == true || phoneVoice?.connecting == true
+      phoneVoice?.active == true ||
+          phoneVoice?.connecting == true ||
+          callController?.idle == false
       ? _t('正在进行的通话会挂断。', 'The call in progress will end.')
       : agentCore?.busy == true || voiceDelegates?.busy == true
       ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
@@ -2356,6 +2601,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(_resumed);
+    unawaited(_credentialChanges?.cancel());
+    ScheduleWake.onOpened(null);
+    _mcp.dispose();
+    // The call channel is app-wide; a space left behind must stop listening.
+    callController?.dispose();
+    callRecords?.dispose();
     _speechPlayer?.dispose();
     _closeDiary?.call();
     _spaceLeave?.remove(_leaveLoss);
@@ -2374,6 +2626,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     voiceDelegates?.dispose();
     unawaited(phoneAudio.dispose());
     lifeHost.removeListener(_lifeChanged);
+    PersonaStore.shared.removeListener(_personaChanged);
     profileGeneration?.removeListener(_profileChanged);
     profileGeneration?.dispose();
     profileAgent?.dispose();
@@ -2399,6 +2652,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// first, then the text lane.
   final _agentActivity = ValueNotifier<AgentActivity?>(null);
   void _agentChanged() {
+    if (_moreShared && agentCore?.busy == false) {
+      _moreShared = false;
+      unawaited(_takeShared());
+    }
     final delegate = voiceDelegates;
     final text = agentCore;
     String label(String? tool) => tool == null
@@ -2512,6 +2769,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Space this is shows in the drawer.
   PreferredSizeWidget _novaBar() => NovaHomeHeader(
     avatar: petAvatarStore,
+    persona: _ownPersona,
     compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
     language: language,
     calling: _voiceLive,
@@ -2553,8 +2811,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       items: [
         NovaDrawerItem(
           id: 'call',
-          icon: LucideIcons.phone,
-          label: _t('打个电话', 'Call'),
+          // A voice chat with Nova in the app, not the AI phone calls.
+          icon: LucideIcons.audioLines,
+          label: _t('语音聊天', 'Voice chat'),
           subtitle: _voiceLive ? _t('通话中', 'On a call') : null,
           // Nothing to call until the voice session and the chat are up.
           onTap: _voiceLive || phoneVoice != null && chatId != null
@@ -2568,7 +2827,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             label: _t('日记', 'Diary'),
             subtitle: switch (diary.entries.firstOrNull) {
               final entry? => diaryDate(entry.day, language),
-              null => _t('今晚写第一篇', 'First one tonight'),
+              // The real reason there is none yet (off, no model, a failure).
+              null => diaryEmptyText(
+                diary.state,
+                language,
+                enabled: diary.enabled,
+                assistantName: _assistantName,
+              ),
             },
             onTap: () => _openDiaryPage(diary),
           ),
@@ -2588,7 +2853,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           id: 'abilities',
           icon: LucideIcons.sparkles,
           label: _t('能帮你做的事', 'What I can do'),
-          subtitle: calls?.answering.enabled == true
+          subtitle: calls?.standingBy == true
               ? _t('接电话待命中', 'Answering calls')
               : null,
           chevron: true,
@@ -3092,5 +3357,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ),
     );
     return page;
+  }
+}
+
+/// Runs [onResume] each time the app comes to the foreground, whatever state
+/// it comes from.
+class _ResumeObserver with WidgetsBindingObserver {
+  _ResumeObserver(this.onResume);
+  final VoidCallback onResume;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) onResume();
   }
 }

@@ -274,6 +274,14 @@ test('desktop parsers validate credentials without echoing them', () => {
     {host: '127.0.0.1', port: 4000})
 })
 
+test('a portrait upload is the one control frame admitted above the JSON cap', () => {
+  const image = 'data:image/png;base64,' + 'A'.repeat(100_000)
+  const parsed = parseDesktopControl(JSON.stringify({type: 'personal.command', request_id: 'r1', method: 'persona.avatar.set', params: {image}}))
+  assert.equal(parsed.type, 'personal.command')
+  assert.throws(() => parseDesktopControl(JSON.stringify({type: 'personal.command', request_id: 'r2', method: 'soul.set', params: {role: 'x'.repeat(100_000)}})), /too large/u)
+  assert.throws(() => parseDesktopControl(JSON.stringify({type: 'personal.command', request_id: 'r3', method: 'persona.avatar.set', params: {image: 'A'.repeat(2_300_000)}})), /too large/u)
+})
+
 test('desktop identifiers use Python blank and code-point limits', () => {
   assert.throws(() => parseDesktopControl(JSON.stringify({
     type: 'speech.onset',

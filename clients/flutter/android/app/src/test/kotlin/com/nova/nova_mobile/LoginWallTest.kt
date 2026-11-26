@@ -32,7 +32,7 @@ class LoginWallTest {
         assertEquals(LoginWall.FIRST_NOTE, wall.observe(login()))
         wall.check(close())
         assertEquals("", wall.observe(results()))
-        // Staying on the page is one arrival, however often it is read.
+        // A couple of reads on the same page are still one arrival.
         assertEquals(LoginWall.NOTE, wall.observe(login()))
         assertEquals(LoginWall.NOTE, wall.observe(login()))
         wall.check(close())
@@ -46,6 +46,21 @@ class LoginWallTest {
         // Off the wall every action is free again.
         wall.observe(results())
         wall.check(close())
+    }
+
+    @Test fun aBannerThatMentionsSigningInIsNotAWall() {
+        assertFalse(LoginWall.isLoginPage(screen("首页", "登录后享更多权益", "推荐")))
+    }
+
+    @Test fun stayingOnTheWallWithoutDismissingItStillReachesTheUser() {
+        val wall = LoginWall()
+        assertEquals(LoginWall.FIRST_NOTE, wall.observe(login()))
+        wall.observe(login())
+        wall.observe(login())
+        assertEquals(LoginWall.NOTE, wall.observe(login()))
+        repeat(3) { wall.observe(login()) }
+        try { wall.check(close()); fail("dismissed again") } catch (e: IllegalArgumentException) { assertEquals(LoginWall.CODE, e.message) }
+        wall.check(handOver())
     }
 
     @Test fun aLookupNeverHandsOverItEndsAsNotFound() {

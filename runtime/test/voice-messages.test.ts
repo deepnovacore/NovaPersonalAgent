@@ -271,7 +271,7 @@ test('schema: voice is optional, strict and bounded; old stores load; settings a
   const snapshot=f.host.snapshot();assert.equal(snapshot.capabilities.voice_messages,true);assert.equal(snapshot.settings.voice_message_frequency,'sometimes')
   assert.equal((await f.host.command({type:'personal.command',request_id:'bad',method:'discovery.configure',params:{voice_message_frequency:'sometimes-ish'}}) as {ok:boolean}).ok,false)
   assert.equal((await f.host.command({type:'personal.command',request_id:'set',method:'discovery.configure',params:{voice_message_frequency:'often'}}) as {ok:boolean}).ok,true)
-  assert.equal(f.host.snapshot().settings.voice_message_frequency,'often');assert.equal((settingsView(f.host).discovery as Record<string,unknown>).voice_message_frequency,'often')
+  assert.equal(f.host.snapshot().settings.voice_message_frequency,'often');assert.equal((settingsView(f.host).discovery as Record<string,unknown>).voice_message_frequency,'often');assert.equal((settingsView(f.host).discovery as Record<string,unknown>).voice_messages_available,true,'a phone may offer the frequency')
   assert.equal((await f.store.read()).settings.voice_message_frequency,'often')
  }finally{await f.close()}
 })
@@ -459,4 +459,16 @@ test('Doubao TTS: events run from the start, close always runs, and failures map
 
 test('no promise rejection escaped during the suite',async()=>{
  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(unhandled,[])
+})
+
+test('the voice store stays within its byte bound, oldest clips first', async()=>{
+ const store=new VoiceStore(join(await realpath(tmpdir()),'nova-voice-bound-'+process.pid),20)
+ try{
+  await store.write('a',pcmOf(8));await utimes(join(store.directory,'a.pcm'),new Date(1000),new Date(1000))
+  await store.write('b',pcmOf(8));await utimes(join(store.directory,'b.pcm'),new Date(2000),new Date(2000))
+  await store.write('c',pcmOf(8))
+  assert.deepEqual((await readdir(store.directory)).sort(),['b.pcm','c.pcm'],'the oldest clip goes, never the new one')
+  await store.write('d',pcmOf(40))
+  assert.deepEqual(await readdir(store.directory),['d.pcm'],'a clip larger than the bound still is kept')
+ }finally{await rm(store.directory,{recursive:true,force:true})}
 })

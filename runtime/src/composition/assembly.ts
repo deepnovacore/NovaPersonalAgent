@@ -2,6 +2,8 @@ import {configuredDiscoveryConsumer} from '../memory/consumer.js'
 import {FULL_MEMORY_TOOLS, memoryToolsFor, type MemoryToolCapabilities} from '../memory/tool-capabilities.js'
 import {createWorkbenchGenerator} from '../model/workbench-writer.js'
 import {observeOperation} from '../usage/context.js'
+import {draftPersona} from '../persona/persona.js'
+import {writeProfileRemark} from '../persona/profile-remark.js'
 import {proposeGoals,type GoalProposerInput} from '../model/goal-writer.js'
 import {writeGoalCheckins,writeGoalProgress,type GoalCheckinInput,type GoalProgressUpdateInput} from '../model/goal-checkin-writer.js'
 import type {UsageReporter} from '../realtime/usage.js'
@@ -124,7 +126,7 @@ export interface Assembly {
     profileParticipantMessages?: boolean
     models: Required<Pick<HostOptions,
       'generateProfile' | 'generateDigests' | 'generateContext' | 'generateWorkbench' | 'generateTimeline' | 'rankNews' | 'understand'
-      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer'>
+      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer' | 'draftPersona' | 'writeProfileRemark'>
     taskVerifier: Pick<GatewayTaskVerifier, 'evaluateTask'>
   }
 
@@ -513,6 +515,8 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       proposeGoals: observeOperation('proactivity',(input:GoalProposerInput,signal:AbortSignal)=>proposeGoals(supportGateway,routedSettings.support_model,input,signal)),
       prepareGoalCheckin: observeOperation('proactivity',(input:GoalCheckinInput,signal:AbortSignal)=>writeGoalCheckins(supportGateway,routedSettings.support_model,input,signal)),
       updateGoalProgress: observeOperation('proactivity',(input:GoalProgressUpdateInput,signal:AbortSignal)=>writeGoalProgress(supportGateway,routedSettings.support_model,input,signal)),
+      writeProfileRemark: observeOperation('profile',(input,signal)=>writeProfileRemark(supportGateway,routedSettings.support_model,input,signal)),
+      draftPersona: observeOperation('other',(input,signal)=>draftPersona({gateway:supportGateway,model:routedSettings.support_model,signal,...input})),
     }}}),
     capabilities,
     capabilityStatus: capabilityStatus(capabilities, tools.schemas.length),

@@ -107,7 +107,8 @@ export interface PersonalMemoryRecallPort {
 
 /** Identity and personal namespace are fixed by the host at construction, never by the model. */
 /** The names only shape how the diary addresses people; they are never facts. */
-export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string}
+/** `personaStyle` is the Host persona's style; once present it replaces the role stored in memory everywhere. */
+export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string;personaStyle?:string}
 export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Host-configured internal style channel, independent of the factual recall engine. */
   readonly supportsResponseStyle?: boolean

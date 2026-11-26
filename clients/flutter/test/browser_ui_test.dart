@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/browser/browser_takeover_page.dart';
 import 'package:nova_mobile/browser/browser_view_state.dart';
-import 'package:nova_mobile/browser/fake_browser_port.dart';
+import 'support/fake_browser_port.dart';
 import 'package:nova_mobile/ui/browser_confirm_strip.dart';
 import 'package:nova_mobile/ui/browser_logins_page.dart';
 import 'package:nova_mobile/ui/browser_pip.dart';
@@ -114,26 +114,6 @@ void main() {
     // With animations on this would never settle: the border breathes.
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('browser-pip-needs-you')), findsOneWidget);
-  });
-
-  testWidgets('picture view shows host and take over in the call', (
-    tester,
-  ) async {
-    final s = _state(BrowserPhase.working);
-    await tester.pumpWidget(
-      _app(
-        Center(
-          child: BrowserPictureView(state: s.state, language: 'en'),
-        ),
-      ),
-    );
-    expect(find.byKey(const ValueKey('voice-browser-working')), findsOneWidget);
-    expect(find.text('example.com'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('voice-browser-take-over')));
-    expect(s.calls, ['takeOver']);
-    s.state.update(phase: BrowserPhase.idle);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('voice-browser')), findsNothing);
   });
 
   test('confirm sentences per kind in zh and en', () {

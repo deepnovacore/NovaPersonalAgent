@@ -71,8 +71,6 @@ class LocalProfileResults extends StatelessWidget
     this.repository,
     this.generation,
     this.revision = 0,
-    this.excludeAbout = false,
-    this.compact = false,
     this.language = 'zh',
     this.onOpenConnectors,
     this.emptyHint,
@@ -88,8 +86,6 @@ class LocalProfileResults extends StatelessWidget
   final ProfileRepository? repository;
   final String kind;
   final int revision;
-  final bool excludeAbout;
-  final bool compact;
   final String language;
   final VoidCallback? onOpenConnectors;
 
@@ -152,89 +148,6 @@ class LocalProfileResults extends StatelessWidget
     revision: revision,
     changes: generation,
     builder: (context, profile, value, loading, failed, retry) {
-      if (compact) {
-        final rows = (value?['entries'] as List? ?? [])
-            .whereType<Map>()
-            .where(
-              (e) =>
-                  (e['kind'] ?? 'profile') == 'profile' &&
-                  '${e['text'] ?? ''}'.trim().isNotEmpty,
-            )
-            .toList();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (rows.isEmpty)
-              Text(
-                t('还没有个人介绍', 'No introduction yet'),
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            if (rows.isEmpty && emptyHint != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  emptyHint!,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            if (rows.isEmpty && onOpenConnectors != null)
-              TextButton(
-                style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                onPressed: onOpenConnectors,
-                child: Text(t('打开连接器', 'Open connectors')),
-              ),
-            for (final key in const ['about', 'work', 'interests'])
-              for (final row in rows.where((e) => e['key'] == key).take(1))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        language == 'zh'
-                            ? profileSectionLabels[key]!
-                            : {
-                                'about': 'About you',
-                                'work': 'Work',
-                                'interests': 'Interests',
-                              }[key]!,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        row['text'] as String,
-                        maxLines: key == 'about' ? 3 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 14, height: 1.65),
-                      ),
-                    ],
-                  ),
-                ),
-            if (rows.isNotEmpty)
-              Text(
-                t(
-                  'Nova 整理 · 来源见完整资料',
-                  'Organized by Nova · Sources in Profile',
-                ),
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-          ],
-        );
-      }
       if (value == null) {
         // A failed local read is its own state; generation status must not hide
         // it, because retrying the read is the only useful action.
@@ -266,11 +179,7 @@ class LocalProfileResults extends StatelessWidget
       }
       final entries = (value['entries'] as List)
           .cast<Map>()
-          .where(
-            (e) =>
-                (kind == 'all' || (e['kind'] ?? 'profile') == kind) &&
-                !(excludeAbout && e['key'] == 'about'),
-          )
+          .where((e) => kind == 'all' || (e['kind'] ?? 'profile') == kind)
           .toList();
       if (entries.isEmpty) {
         if (generation != null) {

@@ -105,6 +105,7 @@ class CallController extends ChangeNotifier {
     } catch (_) {}
     notifyListeners();
     await _push();
+    unawaited(refreshStanding());
   }
 
   Future<void> setAnswering(CallAnsweringConfig config) async {
@@ -114,6 +115,23 @@ class CallController extends ChangeNotifier {
       await saveAnswering?.call(config);
     } catch (_) {}
     await _push();
+    unawaited(refreshStanding());
+  }
+
+  /// Answering is on and could really pick up: the phone is set up and a
+  /// voice service is there. Null until first checked.
+  bool? standingBy;
+
+  Future<void> refreshStanding() async {
+    var next = false;
+    if (answering.enabled) {
+      try {
+        next = (await platform.status()).ready && await _voice();
+      } catch (_) {}
+    }
+    if (next == standingBy) return;
+    standingBy = next;
+    notifyListeners();
   }
 
   Future<void> _push() async {
@@ -122,9 +140,21 @@ class CallController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  bool _disposed = false;
+
+  /// Work that outlives the page (a call finishing) must not notify a
+  /// disposed controller.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     unawaited(_events?.cancel());
+    final live = session;
+    if (live != null) unawaited(live.hangup());
     super.dispose();
   }
 
@@ -179,6 +209,15 @@ class CallController extends ChangeNotifier {
     if (result.connectedMs > 0) {
       await _report(result, zh);
       await _log(result, incoming: true, number: number);
+    } else if (result.status == CallStatus.failed &&
+        result.reason != 'offer_gone') {
+      // The owner let Nova answer and it could not: never leave that silent.
+      await _tell(
+        zh ? 'Nova 没接上这通电话' : 'Nova could not take the call',
+        zh
+            ? '语音服务连接太慢或不可用，这通电话没有被接起。'
+            : 'The voice service was too slow or unavailable, so the call was not picked up.',
+      );
     }
     if (prepared) {
       try {
@@ -487,6 +526,11 @@ class CallController extends ChangeNotifier {
         );
       } else {
         await beforeCall?.call();
+        // The page went away while the call was being set up: dial nothing.
+        if (_disposed) {
+          await _quietly(provider.close);
+          throw StateError('call_controller_disposed');
+        }
         final live = session = CallSession(
           platform: platform,
           provider: provider,

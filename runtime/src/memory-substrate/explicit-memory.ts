@@ -1,7 +1,7 @@
 import {z} from 'zod'
 import {createHash} from 'node:crypto'
 import {canonicalJson} from '../text/canonical-json.js'
-import {explicitMemoryArguments,explicitMemoryLookup,explicitMemoryTurn,preferredNameTextSchema,type ExplicitMemoryEntry,type ExplicitMemoryReceipt} from '../memory/explicit-memory.js'
+import {explicitMemoryArguments,explicitMemoryLookup,explicitMemoryTurn,memorySlotRoot,preferredNameTextSchema,type ExplicitMemoryEntry,type ExplicitMemoryReceipt} from '../memory/explicit-memory.js'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {CandidateSchema,EntryRevisionSchema,EvidenceRecordSchema,type EntryRevision,type MemoryOperation} from './store.js'
 import {allowsProcessing,processingGrantSchema} from './source-state.js'
@@ -61,7 +61,7 @@ export function explicitMemoryOperation(db:LedgerDatabase,operation:'explicit_be
   const snapshot=db.prepare('SELECT seq,source_hash,versions FROM memory_explicit_turns WHERE prefix=? AND source_id=?').get(prefix,turn.sourceId)
   if(snapshot?.source_hash!==hash(canonicalJson(turn)))throw Error('STORE_STALE_REVISION')
   const versions=z.record(z.string(),z.number().int().positive()).parse(JSON.parse(String(snapshot.versions)))
-  const current=rows(run,prefix),slotRoot=prefix+'explicit:slot:'+args.slot
+  const current=rows(run,prefix),slotRoot=memorySlotRoot(prefix,String(args.slot))
   const inSlot=(id:string)=>id===slotRoot||id.startsWith(slotRoot+':')
   const slot=args.slot?current.find(row=>inSlot(row.entry_id)):undefined
   // Purge fences an ID forever; a fresh turn may create a new generation, an old snapshot may not.

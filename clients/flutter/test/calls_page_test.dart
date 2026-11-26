@@ -19,17 +19,19 @@ void main() {
   late CallRecordStore records;
   late List<CallAnsweringConfig> saved;
   late int presented;
+  late bool answeringOn;
 
   setUp(() {
     platform = FakeCallPlatform();
     saved = [];
     presented = 0;
+    answeringOn = true;
     records = CallRecordStore(MemoryLifePersistence());
     calls = CallController(
       platform: platform,
       createProvider: () async => null,
       present: () => presented++,
-      loadAnswering: () async => const CallAnsweringConfig(),
+      loadAnswering: () async => CallAnsweringConfig(enabled: answeringOn),
       saveAnswering: (c) async => saved.add(c),
       records: records,
     );
@@ -53,17 +55,20 @@ void main() {
   Finder row(String id) => find.byKey(ValueKey('calls.$id'));
 
   testWidgets('answering rules show only what applies', (tester) async {
+    answeringOn = false;
     await open(tester);
     expect(find.text('AI 接打电话'), findsOneWidget);
+    // Rules mean nothing while answering is off.
+    expect(row('mode'), findsNothing);
+
+    await tester.tap(row('enabled'));
+    await tester.pumpAndSettle();
+    expect(saved.last.enabled && saved.last.keepAlive, isTrue);
     expect(row('mode'), findsOneWidget);
     expect(row('wait'), findsNothing);
     expect(row('always'), findsNothing);
     expect(row('contacts'), findsOneWidget);
     expect(find.textContaining('不保存录音'), findsOneWidget);
-
-    await tester.tap(row('enabled'));
-    await tester.pumpAndSettle();
-    expect(saved.last.enabled && saved.last.keepAlive, isTrue);
 
     await tester.tap(row('scope'));
     await tester.pumpAndSettle();
@@ -82,14 +87,14 @@ void main() {
       offerNotifications: false,
     );
     await open(tester);
-    expect(find.textContaining('通知已关闭'), findsNothing);
+    expect(find.textContaining('没有开启横幅'), findsNothing);
     await tester.tap(row('mode'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自动接听').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('开启'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('通知已关闭'), findsOneWidget);
+    expect(find.textContaining('没有开启横幅'), findsOneWidget);
   });
 
   testWidgets('a number moves between lists however it is written', (
@@ -204,6 +209,9 @@ void main() {
     expect(find.text('订好了两位'), findsOneWidget);
     expect(find.text('您好，我是 Nova'), findsOneWidget);
     await tester.tap(find.byTooltip('删除这条记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除这条记录？'), findsOneWidget);
+    await tester.tap(find.text('删除').last);
     await tester.pumpAndSettle();
     expect(records.records.map((r) => r.id), ['2']);
     expect(row('record.1'), findsNothing);

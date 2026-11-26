@@ -36,3 +36,25 @@ for(const failure of [false,true])for(const persistent of [false,true])for(const
   assert.equal(mainContexts.length,2);assert.ok(!mainContexts[0]?.includes('previous_scheduled_results_for_follow_up'));assert.match(mainContexts[1]??'',/previous_scheduled_results_for_follow_up/u);assert.ok(mainContexts[1]?.includes('当前没有待办。'))
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('chat reads the current names on every turn; scheduled work receives only the assistant name',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-identity-context-')),host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ const chat:string[]=[],scheduled:string[]=[]
+ const gateway={complete:async()=>{throw Error('unused')},async *stream(){await Promise.reject(Error('unused'))}} as unknown as ModelGateway
+ host.setConversationRuntime(conversationRuntimeFactory({host,memory:()=>undefined,gateway,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,cascade_llm_provider:'qwen',dashscope_api_key:'test'}),searchTransport:{search:async()=>{throw Error('unused')}},createTextProvider:options=>buildCascadedTextProvider(options,{...cascadedProviderRegistries,llm:{...cascadedProviderRegistries.llm,qwen:()=>({open:()=>({async *stream(input){const seen=options.scheduledTask?scheduled:chat;seen.push(input.responseAdaptation??'');const id=(options.scheduledTask?'scheduled:':'chat:')+String(seen.length);yield {kind:'response_started',response_id:id};yield {kind:'text_delta',text:'好。'};yield {kind:'response_completed',response_id:id}},restoreHistory:async()=>{},abandonPendingResponse:async()=>{},close:async()=>{}})})}})}),()=>{})
+ const configure=(id:string,params:Record<string,unknown>)=>host.command({type:'personal.command',method:'identity.configure',request_id:id,params})
+ try{
+  await host.open()
+  const turn=async(id:string)=>{await host.submitConversationText('chat:main','你叫什么','turn-'+id);await host.waitConversation('chat:main')}
+  await turn('default');assert.doesNotMatch(chat.at(-1)!,/user_selected_names/u)
+  await configure('both',{assistant_name:'小星',user_name:'小林'});await turn('named')
+  assert.match(chat.at(-1)!,/"assistant_name":"小星","user_name":"小林"/u)
+  await configure('rename',{assistant_name:'小月'});await turn('renamed')
+  assert.match(chat.at(-1)!,/"assistant_name":"小月","user_name":"小林"/u);assert.doesNotMatch(chat.at(-1)!,/小星/u)
+  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const schedule=await host.schedules.create('create',{title:'Review',goal:'Read todos',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'test',source_refs:[],allowed_context:context})
+  await host.schedules.runNow('now',schedule.id,1);await host.scheduledTaskTick()
+  const deadline=Date.now()+3000;while(Date.now()<deadline&&!scheduled.length)await new Promise(resolve=>setTimeout(resolve,10))
+  assert.match(scheduled[0]!,/<user_selected_names>\{"assistant_name":"小月"\}/u);assert.doesNotMatch(scheduled[0]!,/小林/u)
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})

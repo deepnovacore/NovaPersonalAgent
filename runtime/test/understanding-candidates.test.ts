@@ -2,7 +2,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {assertAcceptable,evaluateCandidates,validateCandidate} from '../src/understanding/candidates.js'
-import {understandingFixture} from '../src/understanding/fixture.js'
+import {understandingFixture} from './support/understanding-fixture.js'
 test('one source projects into multiple life facets; offsets and stale acceptance are deterministic',()=>{
  const rows=understandingFixture();assert.deepEqual(rows.map(r=>r.candidate.kind),['goal','idea','profile'])
  for(const r of rows)assertAcceptable(r,r.source)

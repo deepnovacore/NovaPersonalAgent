@@ -63,10 +63,14 @@ class FeishuDirectPage extends StatefulWidget {
     this.profileAgent,
     this.generation,
     this.language = 'zh',
+    this.profilePage,
   });
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>, String)?
   adoptTodo;
   final String language;
+
+  /// The app's own 「关于你」 page; results open there when it is given.
+  final Widget Function()? profilePage;
   final ProfileAgent? profileAgent;
   final ProfileGenerationCoordinator? generation;
   final FeishuHost host;
@@ -146,6 +150,19 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
   }
 
   Future<void> _showResults() async {
+    final page = widget.profilePage;
+    if (page != null) {
+      // The same page as 「关于你」: details, forgetting with undo, export.
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          // The page brings its own title bar and back key.
+          builder: (_) => page(),
+        ),
+      );
+      _changed();
+      return;
+    }
     await Navigator.push<void>(
       context,
       MaterialPageRoute(

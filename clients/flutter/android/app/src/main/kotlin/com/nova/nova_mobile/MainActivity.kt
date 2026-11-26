@@ -38,13 +38,19 @@ class MainActivity : FlutterActivity() {
     }
     override fun onCreate(savedInstanceState:android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        NovaScheduleBridge.opened(intent)
         // The isolated acceptance package stays visible while waiting for consent.
         // Production app and device-wide screen timeout are unaffected.
         if(packageName.endsWith(".autonomy") && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); NovaSpacePush.opened(intent) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent); NovaSpacePush.opened(intent)
+        if (NovaScheduleBridge.opened(intent)) flutterEngine?.dartExecutor?.binaryMessenger?.let {
+            io.flutter.plugin.common.MethodChannel(it, NovaScheduleBridge.OPENED_CHANNEL).invokeMethod("opened", null)
+        }
+    }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grantResults)
         spacePush?.onRequestPermissionsResult(code, grantResults)
@@ -59,6 +65,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         PhoneBridge.register(this, flutterEngine)
         CallBridge.register(this, flutterEngine)
+        NovaImageBridge.register(flutterEngine)
         NovaScheduleBridge.install(this, flutterEngine)
         spacePush = runtime.attachPush(this)
         spaceTools = NovaSpaceTools(this, flutterEngine.dartExecutor.binaryMessenger)

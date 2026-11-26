@@ -32,7 +32,12 @@ import CryptoKit
       "start": ISO8601DateFormatter().string(from: value.startDate), "end": ISO8601DateFormatter().string(from: value.endDate),
       "calendar_id": value.calendar.calendarIdentifier, "all_day": value.isAllDay,
       "modified_at": value.lastModifiedDate.map { ISO8601DateFormatter().string(from: $0) } ?? "",
-      "editable": value.calendar.allowsContentModifications && !value.hasRecurrenceRules && !value.hasAttendees]
+      "editable": value.calendar.allowsContentModifications && !value.hasRecurrenceRules && !value.hasAttendees,
+      "location": value.location ?? ""]
+    // The first alert counted in whole minutes before the start, when there is one.
+    if let offset = value.alarms?.compactMap({ $0.absoluteDate == nil ? $0.relativeOffset : nil }).first, offset <= 0 {
+      row["alarm_minutes"] = Int((-offset / 60).rounded())
+    }
     row["version"] = fingerprint(row); return row
   }
   private func reminder(_ value: EKReminder) -> [String: Any] {
@@ -72,8 +77,11 @@ import CryptoKit
     guard Set(action.keys).isSubset(of: ["tool", "input"]), action["tool"] as? String == scope,
       let input = action["input"] as? [String: Any], let op = input["op"] as? String,
       ["create", "update"].contains(op),
-      Set(input.keys).isSubset(of: scope == "calendar" ? ["op", "id", "expected_version", "calendar_id", "title", "note", "start", "end"] : ["op", "id", "expected_version", "calendar_id", "title", "note", "due", "completed"]) else { throw LocalAgentError("invalid_native_action") }
-    for (key, limit) in [("title", 200), ("note", 4000)] where input[key] != nil {
+      Set(input.keys).isSubset(of: scope == "calendar" ? ["op", "id", "expected_version", "calendar_id", "title", "note", "start", "end", "location", "alarm_minutes"] : ["op", "id", "expected_version", "calendar_id", "title", "note", "due", "completed"]) else { throw LocalAgentError("invalid_native_action") }
+    if let alarm = input["alarm_minutes"] {
+      guard CFGetTypeID(alarm as CFTypeRef) == CFNumberGetTypeID(), let minutes = alarm as? Int, (0...10080).contains(minutes) else { throw LocalAgentError("invalid_alarm") }
+    }
+    for (key, limit) in [("title", 200), ("note", 4000), ("location", 200)] where input[key] != nil {
       guard let value = input[key] as? String, value.count <= limit, key != "title" || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LocalAgentError("invalid_\(key)") }
     }
     if op == "create" {
@@ -118,6 +126,8 @@ import CryptoKit
       if let note = input["note"] as? String { value.notes = note }
       if let start = date(input["start"]) { value.startDate = start }
       if let end = date(input["end"]) { value.endDate = end }
+      if let location = input["location"] as? String { value.location = location.isEmpty ? nil : location }
+      if let minutes = input["alarm_minutes"] as? Int { value.alarms = [EKAlarm(relativeOffset: TimeInterval(-minutes * 60))] }
       try store.save(value, span: .thisEvent, commit: true)
       return event(value)
     }

@@ -1360,6 +1360,35 @@ test('a static state draws one frame and stops the loop until a live state retur
   mounted.visual.destroy()
 })
 
+test('a canvas that is not displayed stops the loop inside a visible document', () => {
+  const mounted = mount()
+  mounted.step()
+  assert.equal(mounted.pending.length, 1)
+
+  mounted.visual.setVisible(false)
+  assert.equal(mounted.pending.length, 0, 'a display:none orb costs nothing')
+  mounted.visual.setState('speaking')
+  assert.equal(mounted.pending.length, 0, 'a state change does not restart a hidden loop')
+
+  mounted.visual.setVisible(true)
+  assert.equal(mounted.pending.length, 1, 'the loop resumes when the canvas is shown')
+  mounted.visual.destroy()
+})
+
+test('hiding a still orb mid palette change finishes the change and draws it', () => {
+  const mounted = mount()
+  mounted.visual.setState('error')
+  let completed = 0
+  mounted.visual.transitionPalette('ion', { onComplete: () => { completed += 1 } })
+  mounted.step()
+  const clears = mounted.context.calls.clearRect
+  mounted.visual.setVisible(false)
+  assert.equal(completed, 1)
+  assert.equal(mounted.visual.palette, 'ion')
+  assert.equal(mounted.context.calls.clearRect, clears + 1, 'the finished palette reaches the canvas')
+  mounted.visual.destroy()
+})
+
 test('a hidden document stops the loop and becoming visible resumes it', () => {
   const listeners = new Map()
   const documentStub = {

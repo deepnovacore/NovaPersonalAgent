@@ -37,6 +37,7 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <receiver android:name=".phone.setup.PairingCodeInput" android:exported="false" />
         <receiver android:name=".phone.HandoverAction" android:exported="false" />
+        <receiver android:name=".phone.HandBackAction" android:exported="false" />
         <service android:name=".phone.setup.PairingService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated wireless debugging pairing while system Settings is visible" />
@@ -104,14 +105,6 @@
         <service android:name=".NovaScheduleJob"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-        <activity android:name="com.linusu.flutter_web_auth_2.CallbackActivity" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="nova-sso" />
-            </intent-filter>
-        </activity>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

@@ -13,11 +13,16 @@ import org.json.JSONObject
 internal class LoginWall(private val lookup: Boolean = false) {
     private var arrivals = 0
     private var showing = false
+    private var stays = 0
 
-    /** Counts an arrival on a sign-in page; returns a note for the model, or "". */
+    /**
+     * Counts an arrival on a sign-in page; returns a note for the model, or "". Staying on the page for [STAY_ROUNDS]
+     * more reads counts as another arrival, so a model that neither dismisses nor hands over still reaches the user.
+     */
     fun observe(observation: JSONObject): String {
         val now = isLoginPage(observation)
-        if (now && !showing) arrivals++
+        if (now && !showing) { arrivals++; stays = 0 }
+        else if (now && ++stays >= STAY_ROUNDS) { arrivals++; stays = 0 }
         showing = now
         return if (!showing) "" else if (lookup) (if (arrivals >= 2) LOOKUP_NOTE else LOOKUP_FIRST_NOTE) else if (arrivals >= 2) NOTE else FIRST_NOTE
     }
@@ -38,8 +43,9 @@ internal class LoginWall(private val lookup: Boolean = false) {
         const val REPAIR = "The app keeps returning to its sign-in page, so this step needs the user's account. Only hand_to_user (reason: sign-in required), wait or complete is accepted now."
         /** A sign-in page is small: a larger page that merely offers a login entry is not a wall. */
         private const val MAX_ELEMENTS = 24
+        private const val STAY_ROUNDS = 3
         private val PHRASES = Regex(
-            "一键登录|验证码登录|密码登录|手机号登录|其他登录方式|其他方式登录|登录后|请先登录|请登录|" +
+            "一键登录|验证码登录|密码登录|手机号登录|其他登录方式|其他方式登录|请先登录|请登录|" +
                 "log ?in to continue|sign ?in to continue|log ?in with|sign ?in with|continue with (google|apple|phone)",
             RegexOption.IGNORE_CASE,
         )

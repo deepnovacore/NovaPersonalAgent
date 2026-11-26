@@ -14,20 +14,8 @@ import 'local_life.dart';
 import 'local_news.dart';
 import 'personal_store.dart';
 
-abstract interface class LifeAccess {
-  Map<String, dynamic> snapshot();
-  Future<Map<String, dynamic>> mutate(
-    Map<String, dynamic> input, {
-    required String operationId,
-  });
-  bool get hasConflict;
-  Listenable get changes;
-}
-
 /// One app-owned writer, independent of the selected page or computer session.
-class LifeHost extends ChangeNotifier
-    with WidgetsBindingObserver
-    implements LifeAccess {
+class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   LifeHost({
     LocalLife? repository,
     LocalNews? newsRepository,
@@ -53,9 +41,7 @@ class LifeHost extends ChangeNotifier
   Future<void>? _opening;
   bool _disposed = false;
   String? error;
-  @override
   bool get hasConflict => false;
-  @override
   Listenable get changes => this;
 
   void _checkActive() {
@@ -167,11 +153,9 @@ class LifeHost extends ChangeNotifier
     return value;
   }
 
-  @override
   Map<String, dynamic> snapshot() =>
       _readonly(_ready.life) as Map<String, dynamic>;
 
-  @override
   Future<Map<String, dynamic>> mutate(
     Map<String, dynamic> input, {
     required String operationId,

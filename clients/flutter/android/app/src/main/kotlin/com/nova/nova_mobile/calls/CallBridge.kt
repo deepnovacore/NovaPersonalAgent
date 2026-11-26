@@ -25,11 +25,16 @@ class CallBridge private constructor(private val app: Context) {
     private var activity = WeakReference<Activity>(null)
     private var engine: FlutterEngine? = null
     private var permissionReply: Pair<MethodChannel.Result, () -> Boolean>? = null
+    private var permissionCode = PERMISSION
+    private var permissionActivity = WeakReference<Activity>(null)
     private val supported get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     private fun attach(owner: Activity, flutter: FlutterEngine) {
         activity = WeakReference(owner)
         if (engine === flutter) return
+        // A permission prompt asked by the previous engine can no longer be answered there.
+        permissionReply?.first?.let { runCatching { it.error("engine_changed", null, null) } }
+        permissionReply = null
         engine = flutter
         val messenger = flutter.dartExecutor.binaryMessenger
         MethodChannel(messenger, METHODS).setMethodCallHandler { call, result ->
@@ -145,15 +150,25 @@ class CallBridge private constructor(private val app: Context) {
 
     private fun requestPermission(result: MethodChannel.Result, permissions: Array<String>, granted: () -> Boolean) {
         if (granted()) { result.success(mapOf("granted" to true)); return }
+        // The activity that asked is gone without an answer (the same engine got a new activity):
+        // settle that request with the state as it is now instead of refusing every new one.
+        val asker = permissionActivity.get()
+        if (permissionReply != null && (asker == null || asker.isDestroyed)) {
+            permissionReply?.let { (reply, wasGranted) -> runCatching { reply.success(mapOf("granted" to wasGranted())) } }
+            permissionReply = null
+        }
         if (permissionReply != null) { result.error("permission_pending", null, null); return }
         val current = activity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
             ?: run { result.error("activity_unavailable", null, null); return }
         permissionReply = result to granted
-        current.requestPermissions(permissions, PERMISSION)
+        permissionActivity = WeakReference(current)
+        // Each prompt has its own code: a late answer to an earlier engine's prompt resolves nothing new.
+        permissionCode = PERMISSION + (permissionCode - PERMISSION + 1) % PERMISSION_CODES
+        current.requestPermissions(permissions, permissionCode)
     }
 
     private fun permissionsAnswered(code: Int) {
-        if (code != PERMISSION) return
+        if (code != permissionCode || permissionReply == null) return
         permissionReply?.let { (reply, granted) -> reply.success(mapOf("granted" to granted())) }
         permissionReply = null
     }
@@ -162,6 +177,7 @@ class CallBridge private constructor(private val app: Context) {
         const val METHODS = "nova/calls"
         const val EVENTS = "nova/calls/events"
         private const val PERMISSION = 48_533
+        private const val PERMISSION_CODES = 8
         private const val HELPER_WAIT_MS = 10_000L
         @Volatile private var instance: CallBridge? = null
         private fun of(context: Context) = instance ?: synchronized(this) {

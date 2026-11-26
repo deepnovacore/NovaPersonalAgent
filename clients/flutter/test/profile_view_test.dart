@@ -96,6 +96,13 @@ void main() {
       // Newest first; one line per item.
       expect(view.work!.text, '周报\n示例项目：整理接口');
       expect(view.work!.names, ['周报', '示例项目']);
+      // Each work item can be opened and forgotten on its own.
+      expect(view.workItems.map((w) => w.names), [
+        ['周报'],
+        ['示例项目'],
+      ]);
+      final one = view.without({view.workItems.last.key});
+      expect(one.work!.text, '周报');
       expect(view.interests.first.title, '兴趣6');
       expect(view.interests, hasLength(7));
       // A keyword that names an interest shows once, as the interest; the
@@ -248,9 +255,21 @@ void main() {
       expect(text, contains('## 工作\n\n- 周报\n- 示例项目：整理接口'));
       expect(text, contains('- 兴趣0：详细说明'));
       expect(text, isNot(contains('- 兴趣5')));
-      expect(text, contains('## 关键词\n\n跑步、写作、规划、接口、兴趣6'));
+      // Only the keywords the page shows.
+      expect(
+        text,
+        contains('## 关键词\n\n${view.coreTags.map((e) => e.title).join('、')}\n'),
+      );
+      expect(view.coreTags.length, lessThan(view.keywords.length));
       expect(text, contains('## 偏好\n\n- 记忆b'));
       expect(text, contains('## 事实\n\n- 记忆a'));
+    });
+
+    test('english markdown uses english punctuation', () {
+      final text = profileMarkdown(view, language: 'en');
+      expect(text, contains('- 示例项目: 整理接口'));
+      expect(text, contains('- 兴趣0: 详细说明'));
+      expect(text, isNot(contains('、')));
     });
 
     test('json is structured', () {

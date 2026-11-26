@@ -705,7 +705,7 @@ test('host facts preserve wording and cannot expose user-action tools', async ()
     idFactory: ids('session-host', 'provider-host'),
   })
   await adapter.connect({tools: [tool], signal: new AbortController().signal})
-  await adapter.replaceResponseAdaptation({revision: 1, content: 'STALE_APPROVAL_CONTEXT',
+  await adapter.replaceResponseAdaptation({revision: 1, content: 'CHOSEN_NAMES\nSTALE_APPROVAL_CONTEXT', identity: 'CHOSEN_NAMES',
     user_sources: [{ref: 'conversation:1', text: 'OLD_USER_REQUEST'}]}, new AbortController().signal)
   tool.function.name = 'caller-mutated'
   tool.function.parameters.properties.city.type = 'number'
@@ -724,6 +724,7 @@ test('host facts preserve wording and cannot expose user-action tools', async ()
   }])
   assert.deepEqual(llm.calls[0]?.tools, [])
   assert.ok(llm.calls[0]?.responseAdaptation?.includes('不代用户决定'))
+  assert.ok(llm.calls[0]?.responseAdaptation?.includes('CHOSEN_NAMES'), 'a narration keeps only the names')
   assert.equal(JSON.stringify(llm.calls[0]).includes('OLD_USER_REQUEST'), false)
   assert.equal(JSON.stringify(llm.calls[0]).includes('STALE_APPROVAL_CONTEXT'), false)
 })

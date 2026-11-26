@@ -14,14 +14,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/browser/browser_port.dart';
 import 'package:nova_mobile/browser/browser_takeover_page.dart';
 import 'package:nova_mobile/browser/browser_view_state.dart';
-import 'package:nova_mobile/browser/fake_browser_port.dart';
+import 'support/fake_browser_port.dart';
 import 'package:nova_mobile/ui/browser_confirm_strip.dart';
 import 'package:nova_mobile/ui/browser_logins_page.dart';
 import 'package:nova_mobile/ui/browser_pip.dart';
 import 'package:nova_mobile/ui/chat_activity.dart';
 import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/theme.dart';
-import 'package:nova_mobile/voice/phone_voice_panel.dart' show VoicePetVisual;
 
 /// A neutral page wireframe: header bar, grey text lines and one button.
 /// [signIn] draws two fields instead of the listing. No real site content.
@@ -245,120 +244,6 @@ Widget _chat(
   );
 }
 
-/// The call page's narrow layout: avatar stage, picture, captions, task strip.
-Widget _call(BrowserViewState state, PetAvatarStore avatar, String language) {
-  final copy = _Copy(language);
-  Widget control(IconData icon, String label, {bool end = false}) => Expanded(
-    child: Column(
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: end ? Nova.red : Nova.cell,
-            border: end ? null : Border.all(color: Nova.separator),
-          ),
-          child: SizedBox(
-            width: 50,
-            height: 50,
-            child: Icon(icon, size: 22, color: end ? Colors.white : Nova.text),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(label, style: TextStyle(fontSize: 11, color: Nova.secondary)),
-      ],
-    ),
-  );
-  return Material(
-    color: Nova.page,
-    child: SafeArea(
-      child: Column(
-        children: [
-          const SizedBox(
-            height: 48,
-            child: Center(child: Text('Nova', style: TextStyle(fontSize: 17))),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: 88,
-                    width: double.infinity,
-                    child: VoicePetVisual(
-                      petAvatar: avatar,
-                      status: 'thinking',
-                      inputLevel: 0,
-                      isUserSpeaking: false,
-                      isPlaying: false,
-                    ),
-                  ),
-                  Text(
-                    copy.t('思考中', 'Thinking'),
-                    style: TextStyle(
-                      color: Nova.secondary,
-                      fontSize: 13,
-                      letterSpacing: .6,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  BrowserPictureView(
-                    state: state,
-                    language: language,
-                    maxWidth: 150,
-                    maxHeight: 230,
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    height: 96,
-                    child: Column(
-                      children: [
-                        Text(
-                          'Nova',
-                          style: TextStyle(color: Nova.secondary, fontSize: 12),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          copy.t(
-                            '找到一家，订座要先登录。',
-                            'Found one. Booking needs you to sign in.',
-                          ),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 20, height: 1.65),
-                        ),
-                      ],
-                    ),
-                  ),
-                  BrowserAttentionStrip(
-                    state: state,
-                    language: language,
-                    margin: const EdgeInsets.only(bottom: 12),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(36, 12, 36, 18),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                control(CupertinoIcons.mic, copy.t('静音', 'Mute')),
-                control(CupertinoIcons.speaker_2, copy.t('扬声器', 'Speaker')),
-                control(
-                  CupertinoIcons.phone_down_fill,
-                  copy.t('结束通话', 'End call'),
-                  end: true,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
 void main() {
   setUpAll(() async {
     final config = File('.dart_tool/package_config.json');
@@ -533,7 +418,6 @@ void main() {
         ),
         'f-logins',
       );
-      await show(_call(handover, avatar, language), 'g-voice-call');
       await tester.pumpWidget(const SizedBox());
     });
   }

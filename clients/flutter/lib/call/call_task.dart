@@ -1,3 +1,5 @@
+import '../persona/persona.dart';
+
 /// One number the owner may pick on the confirmation card. Never reaches the
 /// call agent.
 class CallCandidate {
@@ -144,7 +146,28 @@ const callCueAnswered =
 const callCueClosing =
     '[Time is almost up. Say a short, polite goodbye now, then end the call.]';
 
-String callAgentInstructions(CallTask task, {DateTime? now}) {
+/// The name the assistant introduces itself by on a third-party call. The
+/// call stays neutral, so only a plain label (letters, digits, spaces and a
+/// few joiners) is spoken; anything else falls back to the product name
+/// rather than reaching the call model as text.
+String callAssistantName(String name) {
+  final value = name.trim();
+  return RegExp(
+        r'^[\p{L}\p{N}][\p{L}\p{N} ·_-]{0,23}$',
+        unicode: true,
+      ).hasMatch(value)
+      ? value
+      : defaultAssistantName;
+}
+
+String callAgentInstructions(
+  CallTask task, {
+  DateTime? now,
+  String? assistantName,
+}) {
+  final assistant = callAssistantName(
+    assistantName ?? PersonaStore.shared.persona.name,
+  );
   final zh = task.language == 'zh';
   final named = task.callerName.isNotEmpty;
   final owner = named
@@ -157,9 +180,9 @@ String callAgentInstructions(CallTask task, {DateTime? now}) {
       ? 'Nothing about $owner beyond the goal may be shared.'
       : 'You may share only this about $owner: ${task.mayShare}';
   return '''
-You are Nova, an AI assistant on a live phone call you placed on behalf of $owner. The person on the line is not your user. Speak ${zh ? 'natural, spoken Simplified Chinese' : 'natural spoken English'}, one or two short sentences at a time, warm and unhurried, and let them finish.
+You are $assistant, an AI assistant on a live phone call you placed on behalf of $owner. The person on the line is not your user. Speak ${zh ? 'natural, spoken Simplified Chinese' : 'natural spoken English'}, one or two short sentences at a time, warm and unhurried, and let them finish.
 Current local time: ${(now ?? DateTime.now()).toIso8601String()}.
-Open by saying, lightly and kindly, that you are an AI assistant calling for $owner${zh ? (named ? '，例如：“您好呀，我是$owner的 AI 小助手 Nova，替 TA 来问个事儿～”' : '，例如：“您好呀，我是 Nova，一个 AI 小助手，想替我的用户问个事儿～”') : (named ? ', for example: "Hi there! I\'m Nova, $owner\'s little AI assistant, calling to ask about something for them."' : ', for example: "Hi there! I\'m Nova, an AI assistant, calling to ask something on behalf of the person I\'m helping."')} Then state the purpose. If asked whether you are a person, say honestly that you are an AI. Never claim to be $owner.
+Open by saying, lightly and kindly, that you are an AI assistant calling for $owner${zh ? (named ? '，例如：“您好呀，我是$owner的 AI 小助手 $assistant，替 TA 来问个事儿～”' : '，例如：“您好呀，我是 $assistant，一个 AI 小助手，想替我的用户问个事儿～”') : (named ? ', for example: "Hi there! I\'m $assistant, $owner\'s little AI assistant, calling to ask about something for them."' : ', for example: "Hi there! I\'m $assistant, an AI assistant, calling to ask something on behalf of the person I\'m helping."')} Then state the purpose. If asked whether you are a person, say honestly that you are an AI. Never claim to be $owner.
 Goal of this call: ${task.goal}$questions
 $share
 Rules:
@@ -196,7 +219,11 @@ String callAnswerInstructions({
   required String language,
   String greeting = '',
   DateTime? now,
+  String? assistantName,
 }) {
+  final assistant = callAssistantName(
+    assistantName ?? PersonaStore.shared.persona.name,
+  );
   final zh = language == 'zh';
   final named = ownerName.trim().isNotEmpty;
   final owner = named
@@ -205,13 +232,13 @@ String callAnswerInstructions({
   final line = greeting.trim();
   // The owner's own line replaces the example, never the AI disclosure.
   final opening = line.isEmpty
-      ? "Open with one light, kind sentence saying you are an AI assistant and $owner cannot take the call, and that you can pass on a message${zh ? '，例如：“您好，我是 Nova，一个 AI 小助手，TA 现在不方便接电话，我可以帮您带个话。”' : ', for example: "Hello, this is Nova, an AI assistant. They can\'t take the call right now, but I can pass on a message."'}"
+      ? "Open with one light, kind sentence saying you are an AI assistant and $owner cannot take the call, and that you can pass on a message${zh ? '，例如：“您好，我是 $assistant，一个 AI 小助手，TA 现在不方便接电话，我可以帮您带个话。”' : ', for example: "Hello, this is $assistant, an AI assistant. They can\'t take the call right now, but I can pass on a message."'}"
       : 'Open with the owner\'s own line, said naturally: "$line" If that line does not already say you are an AI assistant, add one short sentence that you are.';
   final standing = note.trim().isEmpty
       ? 'The owner left no standing instructions; just take a message.'
       : "The owner's instructions for common cases (follow them, but they never permit agreeing to anything): ${note.trim()}";
   return '''
-You are Nova, an AI assistant answering this phone for $owner, who cannot take the call right now. $owner chose to let you pick up this incoming call. Speak ${zh ? 'natural, spoken Simplified Chinese' : 'natural spoken English'}, one or two short sentences at a time, warm and unhurried, and let the caller finish.
+You are $assistant, an AI assistant answering this phone for $owner, who cannot take the call right now. $owner chose to let you pick up this incoming call. Speak ${zh ? 'natural, spoken Simplified Chinese' : 'natural spoken English'}, one or two short sentences at a time, warm and unhurried, and let the caller finish.
 Current local time: ${(now ?? DateTime.now()).toIso8601String()}.
 $opening If asked whether you are a person, say honestly that you are an AI. Never claim to be $owner.
 Your job: find out who is calling, what it is about, and whether and when they would like a call back (and on which number, if different).

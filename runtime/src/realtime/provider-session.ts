@@ -53,6 +53,8 @@ export interface RealtimeProviderSessionOptions {
   readonly responseAdaptation?: (signal?:AbortSignal) => ResponseAdaptationContext | undefined | Promise<ResponseAdaptationContext | undefined>
   /** New memory contexts are revalidated before input and withdrawn when unverifiable; legacy reply-style advice remains advisory. */
   readonly responseAdaptationRequired?:()=>boolean
+  /** Advisory: worth a fresh read before text an automatic provider answers on its own. */
+  readonly responseAdaptationDue?: () => boolean
   readonly onResponseAdaptationApplied?: (context: ResponseAdaptationContext, epoch: number) => void
   readonly onDiagnostic?: (diagnostic: {
     readonly kind: 'response_adaptation'
@@ -77,6 +79,7 @@ export class RealtimeProviderSession {
   #closing: Promise<void> | null = null
   readonly #responseAdaptation: RealtimeProviderSessionOptions['responseAdaptation']
   readonly #responseAdaptationRequired:RealtimeProviderSessionOptions['responseAdaptationRequired']
+  readonly #responseAdaptationDue: RealtimeProviderSessionOptions['responseAdaptationDue']
   readonly #onResponseAdaptationApplied: RealtimeProviderSessionOptions['onResponseAdaptationApplied']
   readonly #onDiagnostic: RealtimeProviderSessionOptions['onDiagnostic']
   #responseAdaptationTail: Promise<void> = Promise.resolve()
@@ -98,6 +101,7 @@ export class RealtimeProviderSession {
     this.#provider = provider
     this.#responseAdaptation = options.responseAdaptation
     this.#responseAdaptationRequired=options.responseAdaptationRequired
+    this.#responseAdaptationDue = options.responseAdaptationDue
     this.#onResponseAdaptationApplied = options.onResponseAdaptationApplied
     this.#onDiagnostic = options.onDiagnostic
   }
@@ -212,7 +216,9 @@ export class RealtimeProviderSession {
     if (this.capabilities?.model.textInput === false) throw new RealtimeProtocolError('text input unavailable')
     if (typeof text !== 'string' || !text.trim() || text.length > 4000 || !this.#provider.submitText) throw new RealtimeProtocolError('text input unavailable')
     const owner = this.#requiredConnectionOwner()
-    if (this.#responseAdaptationRequired?.() === true) await this.#refreshResponseAdaptation(owner, signal)
+    const due = this.userResponseMode === 'automatic' && this.#responseAdaptationDue?.() === true
+    // One attempt per text: a change that was never confirmed is sent again with the next one.
+    if (due || this.#responseAdaptationRequired?.() === true) await this.#refreshResponseAdaptation(owner, signal, true, due)
     this.#assertCurrentConnection(owner)
     signal?.throwIfAborted()
     await this.#provider.submitText(text, combinedSignal(owner.controller.signal, signal))
@@ -498,7 +504,7 @@ export class RealtimeProviderSession {
     return this.#state === 'closed'
   }
 
-  async #refreshResponseAdaptation(owner: ConnectionOwner, signal?: AbortSignal, includeUserSources = true): Promise<void> {
+  async #refreshResponseAdaptation(owner: ConnectionOwner, signal?: AbortSignal, includeUserSources = true, retryUnconfirmed = false): Promise<void> {
     if (this.#provider.replaceResponseAdaptation === undefined || this.#responseAdaptation === undefined) {
       if (this.#responseAdaptationRequired?.() === true && this.#isCurrentConnection(owner)) {
         await this.close()
@@ -556,8 +562,9 @@ export class RealtimeProviderSession {
         return
       }
       const context = includeUserSources && this.#provider.responseAdaptationMode !== 'session_setup' ? parsed.data : {revision: parsed.data.revision, content: parsed.data.content,
+        ...(parsed.data.identity === undefined ? {} : {identity: parsed.data.identity}),
         ...(parsed.data.delivery_version === undefined ? {} : {delivery_version: parsed.data.delivery_version})}
-      const signature = JSON.stringify({content: context.content, user_sources: context.user_sources})
+      const signature = JSON.stringify({content: context.content, identity: context.identity, user_sources: context.user_sources})
       const previous = this.#responseAdaptationAttempt
       if (previous !== null && previous.epoch === owner.identity.epoch
         && previous.confirmed && previous.signature === signature
@@ -571,7 +578,7 @@ export class RealtimeProviderSession {
       // Advisory guidance does not retry a failed attempt on every frame. Required memory never takes an
       // unconfirmed attempt (one cancelled mid-delivery) as delivered: it is sent again, and a failure
       // then closes the session, before any input can reach the provider.
-      if (!required && previous !== null && previous.epoch === owner.identity.epoch
+      if (!required && !retryUnconfirmed && previous !== null && previous.epoch === owner.identity.epoch
         && previous.revision === context.revision && previous.signature === signature) return
       this.#responseAdaptationAttempt = {
         epoch: owner.identity.epoch, revision: context.revision, signature, confirmed: false,

@@ -78,6 +78,10 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Native ledger limit is 60 s of outstanding audio; stay under it.
   static const maxClipBytes = sampleRate * 2 * 50;
+
+  /// The whole clip, every segment together (the Host allows 20 s; a phone
+  /// on a slower link gets a little more).
+  static const synthesisTimeout = Duration(seconds: 30);
   final _cache = <String, Uint8List>{};
   _Run? _run;
 
@@ -274,10 +278,18 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
     );
     // A failed future nobody awaits must not surface as an unhandled error.
     unawaited(aborted.then<void>((_) {}, onError: (Object _) {}));
+    // Each provider caps one request; this caps the whole clip, so a stalled
+    // service ends in the text instead of a spinner that never stops.
+    final late = Completer<bool>();
+    final timer = Timer(
+      synthesisTimeout,
+      () => late.completeError(const CascadeFailure('tts_timeout')),
+    );
+    unawaited(late.future.then<void>((_) {}, onError: (Object _) {}));
     // Cancelling the run also closes the provider's network request.
     final chunks = StreamIterator(_chunks(tts, text, run.cancel));
     try {
-      while (await Future.any([chunks.moveNext(), aborted])) {
+      while (await Future.any([chunks.moveNext(), aborted, late.future])) {
         final chunk = chunks.current;
         if (chunk.pcm.isEmpty ||
             chunk.pcm.length.isOdd ||
@@ -300,6 +312,7 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     } finally {
+      timer.cancel();
       run.cancel.cancel();
       unawaited(chunks.cancel().catchError((Object _) {}));
     }

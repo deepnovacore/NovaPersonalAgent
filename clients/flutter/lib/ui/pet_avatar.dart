@@ -10,6 +10,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../persona/persona.dart';
+import '../persona/persona_fields.dart';
 import 'theme.dart';
 
 /// Approved public character media, kept byte-identical to the reviewed copy.
@@ -503,23 +505,34 @@ class PetAvatarTitle extends StatelessWidget {
 }
 
 /// Opens the pet avatar settings sheet.
+/// With [persona], the sheet is the whole "我的样子": portrait, name and
+/// style. Connected to a Space the Host owns the persona, so it is omitted.
 Future<void> showPetAvatarSettings(
   BuildContext context,
   PetAvatarStore store, {
   String language = 'zh',
+  PersonaStore? persona,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  builder: (context) =>
-      _PetAvatarSettingsSheet(store: store, language: language),
+  builder: (context) => _PetAvatarSettingsSheet(
+    store: store,
+    language: language,
+    persona: persona,
+  ),
 );
 
 class _PetAvatarSettingsSheet extends StatelessWidget {
-  const _PetAvatarSettingsSheet({required this.store, required this.language});
+  const _PetAvatarSettingsSheet({
+    required this.store,
+    required this.language,
+    this.persona,
+  });
 
   final PetAvatarStore store;
   final String language;
+  final PersonaStore? persona;
 
   String _errorText(String code, String Function(String, String) t) =>
       switch (code) {
@@ -543,7 +556,12 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
         builder: (context, _) {
           final error = store.error;
           return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              10,
+              20,
+              16 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -557,7 +575,9 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  t('头像', 'Avatar'),
+                  persona == null
+                      ? t('头像', 'Avatar')
+                      : t('我的样子', 'How I show up'),
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
@@ -608,6 +628,10 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   ),
+                if (persona case final persona?) ...[
+                  const SizedBox(height: 20),
+                  PersonaFields(store: persona, language: language),
+                ],
                 const SizedBox(height: 4),
                 TextButton(
                   onPressed: () => Navigator.pop(context),

@@ -162,6 +162,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
       '手机操作的配对还没完成，请先在「手机操作」里完成配对。',
       'Phone control is not paired yet. Finish pairing in Phone control first.',
     ),
+    'companion_refused' => callReasonCopy(code, t),
     _ => t('设置没有完成，请稍后再试。', 'Setup did not finish. Please try again.'),
   };
 
@@ -177,7 +178,9 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
       controller: controller,
       minLines: lines,
       maxLines: lines == 1 ? 1 : 6,
-      onChanged: (_) => _goalMissing = false,
+      onChanged: (_) {
+        if (_goalMissing) setState(() => _goalMissing = false);
+      },
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
@@ -527,8 +530,12 @@ class _LiveFaceState extends State<_LiveFace> {
                   child: SizedBox(
                     height: 56,
                     child: OutlinedButton(
-                      onPressed: live ? s.takeover : null,
-                      child: Text(t('我来说', 'Take over')),
+                      onPressed: live && !s.handingOver ? s.takeover : null,
+                      child: Text(
+                        s.handingOver
+                            ? t('正在接管…', 'Taking over…')
+                            : t('我来说', 'Take over'),
+                      ),
                     ),
                   ),
                 ),
@@ -624,35 +631,9 @@ class _ResultFace extends StatelessWidget {
     CallStatus.failed => t('没打成', 'The call did not go through'),
   };
 
-  String? get _why {
-    if (outcome.status != CallStatus.failed) return null;
-    return switch (outcome.reason) {
-      'voice_not_configured' => t('还没有设置语音服务。', 'No voice service is set up.'),
-      'helper_unavailable' => t(
-        '手机操作助手没有连接。',
-        'The phone helper is not connected.',
-      ),
-      'companion_not_granted' => t(
-        '还没有授权 Nova 管理通话。',
-        'Nova has not been allowed to manage calls.',
-      ),
-      'phone_permission_denied' => t('没有电话权限。', 'Phone permission was denied.'),
-      'busy' => t('手机正在通话中。', 'The phone is already on a call.'),
-      'emergency_number' => t(
-        'Nova 不会拨打紧急号码。',
-        'Nova does not dial emergency numbers.',
-      ),
-      'special_code' => t(
-        'Nova 不会拨打特殊代码。',
-        'Nova does not dial special codes.',
-      ),
-      'invalid_number' => t('这个号码无法拨打。', 'This number cannot be dialed.'),
-      _ => t(
-        '这边出了点岔子，过一会儿再试试。',
-        'Something went sideways. Try again in a bit.',
-      ),
-    };
-  }
+  String? get _why => outcome.status != CallStatus.failed
+      ? null
+      : callReasonCopy(outcome.reason, t);
 
   @override
   Widget build(BuildContext context) {
@@ -705,3 +686,37 @@ class _ResultFace extends StatelessWidget {
     );
   }
 }
+
+/// Why a call could not be made, in words; never the raw code.
+String callReasonCopy(
+  String? reason,
+  String Function(String, String) t,
+) => switch (reason) {
+  'voice_not_configured' => t('还没有设置语音服务。', 'No voice service is set up.'),
+  'helper_unavailable' => t(
+    '手机操作助手没有连接。',
+    'The phone helper is not connected.',
+  ),
+  'companion_not_granted' => t(
+    '还没有授权 Nova 管理通话。',
+    'Nova has not been allowed to manage calls.',
+  ),
+  'companion_refused' => t(
+    '系统没有同意让 Nova 管理通话，可以在「手机操作」里重新配对后再试。',
+    'The system did not let Nova manage calls. Pair again in Phone control and retry.',
+  ),
+  'phone_permission_denied' => t('没有电话权限。', 'Phone permission was denied.'),
+  'busy' ||
+  'call_in_progress' => t('手机正在通话中。', 'The phone is already on a call.'),
+  'emergency_number' => t(
+    'Nova 不会拨打紧急号码。',
+    'Nova does not dial emergency numbers.',
+  ),
+  'special_code' => t('Nova 不会拨打特殊代码。', 'Nova does not dial special codes.'),
+  'invalid_number' => t('这个号码无法拨打。', 'This number cannot be dialed.'),
+  'unsupported' || 'calls_unavailable' => t(
+    '这台手机暂时不能由 Nova 打电话。',
+    'Nova cannot place calls on this phone right now.',
+  ),
+  _ => t('这边出了点岔子，过一会儿再试试。', 'Something went sideways. Try again in a bit.'),
+};

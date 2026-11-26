@@ -125,6 +125,14 @@ test('project confirmation entry keeps its separate orb route',async()=>{
  assert.equal(view.controller.presentationMode,'orb')
 })
 
+test('runtime names win over the desktop profile everywhere once a snapshot exists',async()=>{
+ const {view}=await mount();await act(async()=>view.identity({profile:{assistantName:'旧副本',userName:'旧称呼',namesMigrated:true}}))
+ const state:any=personalState(2);state.soul={assistant_name:'小星'};state.settings={...state.settings,user_name:'小林'}
+ await act(async()=>view.receive(state))
+ assert.equal(document.querySelector('[data-page="assistant"]')!.textContent,'小星')
+ assert.equal(document.body.textContent!.includes('旧副本'),false);assert.equal(document.body.textContent!.includes('旧称呼'),false)
+})
+
 test('assistant tab follows the saved user name and stays beside the personal profile',async()=>{
  const {view}=await mount();await act(async()=>view.identity({profile:{assistantName:'小星'}}));
  const tab=document.querySelector<HTMLButtonElement>('[data-page="assistant"]');assert.ok(tab);assert.equal(tab.textContent,'小星');assert.equal(tab.previousElementSibling?.getAttribute('data-page'),'profile');assert.equal(tab.previousElementSibling?.textContent,'关于我');
@@ -250,4 +258,17 @@ test('Tasks offers artifacts as a segment only where the host can list them, and
  assert.deepEqual(tabs(),['任务','定时任务']);assert.equal(document.querySelector('.artifacts-page'),null)
  await act(async()=>view.receive({...personalState(5),capabilities:{...state.capabilities,schedules:false}}))
  assert.deepEqual(tabs(),[])
+})
+test('a burst of backend frames lands at once and renders once',async()=>{
+ let changes=0;const {view}=await mount({onChange:()=>{changes++}})
+ const before=changes
+ await act(async()=>{for(const text of ['a','ab','abc'])view.receive({type:'caption',role:'assistant',conversation_id:'chat:main',turn_id:'burst',text,full_text:text})})
+ assert.equal(changes,before,'the burst has not rendered yet')
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,80))})
+ assert.equal(changes,before+1,'three frames share one render')
+ assert.ok(document.querySelector('[role=log]')!.textContent!.includes('abc'))
+ await act(async()=>{view.receive({type:'caption',role:'assistant',conversation_id:'chat:main',turn_id:'burst',text:'abcd',full_text:'abcd'});view.receive(personalState(20))})
+ const settled=changes;assert.ok(settled>before+1,'a state frame renders at once');assert.ok(document.querySelector('[role=log]')!.textContent!.includes('abcd'),'and takes the pending caption with it')
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,80))})
+ assert.equal(changes,settled,'leaving no deferred render behind')
 })

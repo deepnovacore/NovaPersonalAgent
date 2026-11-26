@@ -34,6 +34,7 @@ export function createParticleCoreVisual(canvas, options = {}) {
     palette = options.palette ?? 'ember'
   let working = false,
     destroyed = false,
+    offscreen = false,
     frame = null,
     timer = null,
     time = 0,
@@ -66,6 +67,7 @@ export function createParticleCoreVisual(canvas, options = {}) {
     if (
       destroyed ||
       doc.hidden ||
+      offscreen ||
       options.staticPreview ||
       reduced ||
       contrast ||
@@ -243,7 +245,7 @@ export function createParticleCoreVisual(canvas, options = {}) {
     ctx.restore()
   }
   function refresh() {
-    if (destroyed || doc.hidden) return
+    if (destroyed || doc.hidden || offscreen) return
     draw()
     schedule()
   }
@@ -316,6 +318,13 @@ export function createParticleCoreVisual(canvas, options = {}) {
       if (destroyed) return
       burst = 1.5
       refresh()
+    },
+    setVisible(visible) {
+      if (destroyed || offscreen === !visible) return
+      offscreen = !visible
+      stop()
+      last = null
+      if (!offscreen) refreshSafely()
     },
     destroy() {
       if (destroyed) return

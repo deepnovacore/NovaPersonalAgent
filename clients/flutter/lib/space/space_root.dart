@@ -1,6 +1,7 @@
 import 'push_invitation_dialog.dart';
 import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
+import '../persona/persona.dart';
 import '../experience/persona.dart';
 import '../generic/shared_ideas.dart';
 import '../generic/nova_opening.dart';
@@ -85,20 +86,18 @@ String fingerprintGroups(String value) =>
 class SpaceRoot extends StatefulWidget {
   const SpaceRoot({
     super.key,
-    required this.standaloneBuilder,
     this.audio,
     this.requestMicrophone,
     this.audioOwner,
     this.catalog,
     this.clientBuilder,
-    this.standalonePageBuilder,
+    required this.standalonePageBuilder,
     this.connectionProbe = probeSpaceConnection,
   });
-  final Widget Function(SpaceRecord) standaloneBuilder;
   final SpaceCatalog? catalog;
   final SpaceConnectionProbe connectionProbe;
   final Widget Function(SpaceRecord)? clientBuilder;
-  final Widget Function(SpaceRecord, VoidCallback)? standalonePageBuilder;
+  final Widget Function(SpaceRecord, VoidCallback) standalonePageBuilder;
 
   /// Dictation for the Client Space composer; null opens the native port.
   final AudioPort? audio;
@@ -262,14 +261,6 @@ class _SpaceRootState extends State<SpaceRoot> {
     }
     return Column(
       children: [
-        // Client pages have their own title bar and Space switch.
-        if (selected.mode == SpaceMode.standalone &&
-            widget.standalonePageBuilder == null)
-          StandaloneSpaceBar(
-            space: selected,
-            onSwitch: () => unawaited(_requestSelect(null)),
-            language: language,
-          ),
         Expanded(
           child: FutureBuilder<void>(
             future: nativeScope,
@@ -292,18 +283,10 @@ class _SpaceRootState extends State<SpaceRoot> {
                 child: KeyedSubtree(
                   key: ValueKey(selected.id),
                   child: selected.mode == SpaceMode.standalone
-                      // The strip above already consumed the status-bar inset
-                      // through its own SafeArea; the standalone page must not
-                      // apply the same top padding a second time.
-                      ? widget.standalonePageBuilder?.call(
-                              selected,
-                              () => unawaited(_requestSelect(null)),
-                            ) ??
-                            MediaQuery.removePadding(
-                              context: context,
-                              removeTop: true,
-                              child: widget.standaloneBuilder(selected),
-                            )
+                      ? widget.standalonePageBuilder(
+                          selected,
+                          () => unawaited(_requestSelect(null)),
+                        )
                       : widget.clientBuilder?.call(selected) ??
                             SpaceClientScreen(
                               space: selected,
@@ -1174,8 +1157,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       if (_voiceAvailable(c.state) || voiceCall?.busy == true)
         NovaDrawerItem(
           id: 'call',
-          icon: LucideIcons.phone,
-          label: t('打个电话', 'Call'),
+          // A voice chat with Nova in the app, not the AI phone calls.
+          icon: LucideIcons.audioLines,
+          label: t('语音聊天', 'Voice chat'),
           subtitle: voiceCall?.busy == true
               ? t('通话中', 'On a call')
               : c.state.hostOnline
@@ -1194,7 +1178,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           label: t('日记', 'Diary'),
           subtitle: switch (_diaries(c.state)?.firstOrNull) {
             final entry? => diaryDate(entry.day, language),
-            null => t('今晚写第一篇', 'First one tonight'),
+            null => _diaryHint(c),
           },
           onTap: () => _openDiary(c),
         ),
@@ -1240,7 +1224,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           changes: c.state,
           language: language,
           entries: () => _diaries(c.state) ?? const [],
-          emptyText: () => _diaryHint,
+          emptyText: () => _diaryHint(c),
+          assistantName: _assistantName(c),
         ),
       ),
     ),
@@ -2188,6 +2173,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               for (final (index, m) in shown.indexed) ...[
                 if (opening != null && index == openingAt) openingMessage(null),
                 SpaceChatMessage(
+                  key: ValueKey(
+                    'message:${m['id'] ?? m['turn_id']}:${m['role']}',
+                  ),
                   message: m,
                   language: language,
                   voiceMessages: _voiceMessages,
@@ -2422,10 +2410,11 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   /// The Host's profile presentation ([personal] is the projection of it)
   /// and memory. What this phone may change is what the Host advertises.
-  ProfileView _profileView() {
+  ProfileView _profileView(SpaceClientController c) {
     final snapshot = personal?.store.snapshot;
-    final state = controller?.state;
-    final host = state?.snapshot ?? const <String, dynamic>{};
+    final host = c.state.snapshot;
+    final remark = host['profile_remark'];
+    final processing = host['source_processing'];
     return ProfileView.space(
       (snapshot?.object('profile_preparation')['draft'] as Map?)
               ?.cast<String, dynamic>() ??
@@ -2433,14 +2422,12 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       written:
           '${((snapshot?.object('life') ?? const {})['profile'] as Map?)?['about'] ?? ''}',
       memory: host['profile_memory'] as List? ?? const [],
-      canEdit:
-          personal != null &&
-          (state?.hostCapability('profile.edit.v1') ?? false),
+      canEdit: personal != null && c.state.hostCapability('profile.edit.v1'),
       canForgetMemory:
-          personal != null &&
-          (state?.hostCapability('memory.forget.v1') ?? false),
+          personal != null && c.state.hostCapability('memory.forget.v1'),
       canSeeSources: host['owner'] == true && host['profile_sources'] is Map,
-    );
+      organizing: processing is Map && processing['status'] == 'working',
+    ).withRemark(remark is String ? remark : null);
   }
 
   /// The newest version of the user's own introduction this phone knows of:
@@ -2503,8 +2490,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         builder: (_) => ListenableBuilder(
           listenable: Listenable.merge([c.state, ?personal?.store]),
           builder: (context, _) => ProfilePage(
-            view: _profileView(),
+            view: _profileView(c),
             language: language,
+            assistantName: _assistantName(c),
             seenScope: 'host.${widget.space.id}',
             avatar: PetAvatar(
               store: petAvatar,
@@ -2582,12 +2570,24 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         : DiaryEntry.fromSnapshot(state.snapshot['diaries']);
   }
 
-  String get _diaryHint => t(
-    '电脑上的 Nova 还没有写日记。',
-    'Nova has not written a diary on your computer yet.',
+  String _diaryHint(SpaceClientController c) => t(
+    '电脑上的 ${_assistantName(c)} 还没有写日记。',
+    '${_assistantName(c)} has not written a diary on your computer yet.',
   );
 
+  /// The Host's persona name; only owner devices see Host settings, others
+  /// keep the product name.
+  String _assistantName(SpaceClientController c) {
+    final identity =
+        (c.state.snapshot['host_settings'] as Map?)?['identity'] as Map?;
+    final name = identity?['assistant_name'];
+    return name is String && name.trim().isNotEmpty
+        ? name.trim()
+        : defaultAssistantName;
+  }
+
   Widget _me(SpaceClientController c) => MyOverview(
+    onSettings: () => unawaited(_settings(c)),
     avatar: PetAvatar(
       store: petAvatar,
       size: 44,
@@ -2597,9 +2597,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       showPetAvatarSettings(context, petAvatar, language: language),
     ),
     language: language,
-    profile: ProfileSummary(view: _profileView(), language: language),
+    profile: ProfileSummary(view: _profileView(c), language: language),
     diary: _diaries(c.state)?.firstOrNull,
-    diaryHint: _diaryHint,
+    diaryHint: _diaryHint(c),
+    assistantName: _assistantName(c),
     onDiary: _diaries(c.state) == null ? null : () => _openDiary(c),
     onOpen: (page) {
       if (page == 5) {
@@ -2924,69 +2925,89 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         ? _notice(state)
         : null;
     final openTask = tab == HomeTab.tasks && taskOpen;
-    return Scaffold(
-      key: _scaffold,
-      extendBody: true,
-      drawer: _drawer(c),
-      drawerEnableOpenDragGesture: !openTask,
-      drawerEdgeDragWidth: 24,
-      appBar: tab == HomeTab.chat
-          ? NovaHomeHeader(
-              avatar: petAvatar,
-              compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
-              language: language,
-              calling: voiceCall?.busy == true,
-              callVisible: _voiceAvailable(state),
-              callAvailable: state.hostOnline && dictation?.busy != true,
-              callUnavailableReason: t(
-                '电脑离线，暂时不能通话',
-                'The computer is offline, so calls are unavailable',
+    // Same back order as the local shell: drawer, open task, then chat.
+    final callPanel = tab == HomeTab.chat && voiceCall != null && _callPanel;
+    return PopScope(
+      canPop: tab == HomeTab.chat && !callPanel,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final scaffold = _scaffold.currentState;
+        if (scaffold != null && scaffold.isDrawerOpen) {
+          scaffold.closeDrawer();
+        } else if (callPanel) {
+          // Back shrinks the voice panel like its own close key; the call goes on.
+          setState(() => _callPanel = false);
+        } else if (openTask) {
+          _show(() => taskOpen = false);
+        } else {
+          _show(() => tab = HomeTab.chat);
+        }
+      },
+      child: Scaffold(
+        key: _scaffold,
+        extendBody: true,
+        drawer: _drawer(c),
+        drawerEnableOpenDragGesture: !openTask,
+        drawerEdgeDragWidth: 24,
+        appBar: tab == HomeTab.chat
+            ? NovaHomeHeader(
+                avatar: petAvatar,
+                name: _assistantName(c),
+                compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
+                language: language,
+                calling: voiceCall?.busy == true,
+                callVisible: _voiceAvailable(state),
+                callAvailable: state.hostOnline && dictation?.busy != true,
+                callUnavailableReason: t(
+                  '电脑离线，暂时不能通话',
+                  'The computer is offline, so calls are unavailable',
+                ),
+                onMenu: _openDrawer,
+                onCall: _callFromHeader,
+              )
+            : NovaPageBar(
+                language: language,
+                onMenu: openTask ? null : _openDrawer,
+                leading: openTask
+                    ? IconButton(
+                        tooltip: t('返回任务', 'Back to tasks'),
+                        icon: const Icon(LucideIcons.chevronLeft),
+                        onPressed: () {
+                          _show(() => taskOpen = false);
+                        },
+                      )
+                    : null,
               ),
-              onMenu: _openDrawer,
-              onCall: _callFromHeader,
-            )
-          : NovaPageBar(
-              language: language,
-              onMenu: openTask ? null : _openDrawer,
-              leading: openTask
-                  ? IconButton(
-                      tooltip: t('返回任务', 'Back to tasks'),
-                      icon: const Icon(LucideIcons.chevronLeft),
-                      onPressed: () {
-                        _show(() => taskOpen = false);
-                      },
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?notice,
+            Expanded(
+              child: disconnected
+                  ? SpaceReconnectPage(
+                      language: language,
+                      reconnecting: state.reconnecting,
+                      lastOkAt: state.lastOkAt,
+                      onRetry: () => unawaited(c.reconnectNow()),
                     )
-                  : null,
+                  : switch (tab) {
+                      HomeTab.chat => _chat(c),
+                      HomeTab.tasks => taskOpen ? _chat(c) : _tasks(state),
+                      HomeTab.timeline => _timeline(state),
+                      HomeTab.goals => _goals(),
+                      HomeTab.me => _me(c),
+                    },
             ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ?notice,
-          Expanded(
-            child: disconnected
-                ? SpaceReconnectPage(
-                    language: language,
-                    reconnecting: state.reconnecting,
-                    lastOkAt: state.lastOkAt,
-                    onRetry: () => unawaited(c.reconnectNow()),
-                  )
-                : switch (tab) {
-                    HomeTab.chat => _chat(c),
-                    HomeTab.tasks => taskOpen ? _chat(c) : _tasks(state),
-                    HomeTab.timeline => _timeline(state),
-                    HomeTab.goals => _goals(),
-                    HomeTab.me => _me(c),
-                  },
-          ),
-        ],
-      ),
-      bottomNavigationBar: HomeTabBarSlot(
-        tab: tab,
-        language: language,
-        onTap: (next) {
-          FocusManager.instance.primaryFocus?.unfocus();
-          if (next != tab) _show(() => tab = next);
-        },
+          ],
+        ),
+        bottomNavigationBar: HomeTabBarSlot(
+          tab: tab,
+          language: language,
+          onTap: (next) {
+            FocusManager.instance.primaryFocus?.unfocus();
+            if (next != tab) _show(() => tab = next);
+          },
+        ),
       ),
     );
   }
@@ -3026,106 +3047,4 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     }
     return t('网络不稳定，正在重试。', 'The network is unstable; retrying.');
   }
-}
-
-class StandaloneSpaceBar extends StatelessWidget {
-  const StandaloneSpaceBar({
-    super.key,
-    required this.space,
-    required this.onSwitch,
-    this.onSettings,
-    this.settingsLabel,
-    this.language = 'zh',
-  });
-  final SpaceRecord space;
-  final VoidCallback onSwitch;
-  final VoidCallback? onSettings;
-  final String? settingsLabel;
-  final String language;
-  String t(String zh, String en) => language == 'zh' ? zh : en;
-  @override
-  Widget build(BuildContext context) => Material(
-    color: Nova.page,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: Nova.separator, width: .5)),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
-          child: Row(
-            children: [
-              Icon(LucideIcons.smartphone, size: 18, color: Nova.secondary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: space.name,
-                        style: TextStyle(
-                          color: Nova.text,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                      TextSpan(
-                        text: '  ·  ',
-                        style: TextStyle(
-                          color: Nova.tertiary,
-                          fontSize: 12,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                      TextSpan(
-                        text: t('独立运行', 'On this device'),
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 12,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (onSettings != null)
-                IconButton(
-                  key: const ValueKey('global.settings'),
-                  tooltip: settingsLabel ?? t('设置', 'Settings'),
-                  onPressed: onSettings,
-                  icon: const Icon(LucideIcons.settings2, size: 23),
-                ),
-              const SizedBox(width: 8),
-              TextButton.icon(
-                onPressed: onSwitch,
-                style: TextButton.styleFrom(
-                  foregroundColor: Nova.secondary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
-                  textStyle: const TextStyle(
-                    fontFamily: 'CupertinoSystemText',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0,
-                  ),
-                ),
-                icon: const Icon(LucideIcons.arrowLeftRight, size: 17),
-                label: const Text('Space'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 }

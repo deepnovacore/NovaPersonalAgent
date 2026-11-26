@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createJevJudge} from '../src/understanding/jev.js'
 import {createUnderstandingPipeline} from '../src/understanding/pipeline.js'
-import {understandingFixture} from '../src/understanding/fixture.js'
+import {understandingFixture} from './support/understanding-fixture.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
 test('Jev sends all independent dimensions in one request and rejects missing answers',async()=>{
  const rows=understandingFixture();let calls=0

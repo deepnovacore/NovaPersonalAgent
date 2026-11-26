@@ -308,3 +308,7 @@ On 2026-11-23 the project owner asked for the default Star Beast call animation 
 | --- | --- | --- |
 | `clients/desktop/src/renderer/assets/pets/connecting.webp` | Idle sequence | `e1d1179c4e261307c9b956c306e05bc4dc57ca43d3eb7b7551c15604b8c16211` |
 | `clients/desktop/src/renderer/assets/pets/connected.webp` | Chest-star sequence | `0c1a6bffb4a88e107196a6c546f9bea8ab7c25c6f32292217ec6f20080f131fb` |
+
+## Persona templates (2026-11-26)
+
+The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains only the default Nova, whose portrait is the approved default media above; no new character media was added. Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.

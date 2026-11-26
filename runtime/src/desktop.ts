@@ -85,7 +85,7 @@ export {
 } from './projects/managed-workspace-maintenance.js'
 
 
-import {DESKTOP_READY, MAX_DESKTOP_JSON_BYTES, MAX_DESKTOP_PCM_BYTES} from './desktop/desktop-wire.js'
+import {DESKTOP_READY, MAX_DESKTOP_AVATAR_COMMAND_BYTES, MAX_DESKTOP_JSON_BYTES, MAX_DESKTOP_PCM_BYTES, isLargeControlAllowed} from './desktop/desktop-wire.js'
 export {MAX_DESKTOP_JSON_BYTES, MAX_DESKTOP_PCM_BYTES, WIRE_FRAME_TYPES} from './desktop/desktop-wire.js'
 // Task detail includes up to 100 public events of 16,000 characters, plus receipts.
 // Keep personal projections bounded independently of inbound/control text.
@@ -1083,7 +1083,7 @@ export function authenticateDesktopFrame(raw: string, expectedToken: string): vo
 }
 
 export function parseDesktopControl(raw: string): DesktopControl {
-  const value = parseBoundedJson(raw)
+  const value = parseBoundedJson(raw, true)
   const result = desktopControlSchema.safeParse(value)
   if (!result.success) {
     if (
@@ -1174,15 +1174,21 @@ export async function announceReadiness(
   })
 }
 
-function parseBoundedJson(raw: string): unknown {
-  if (Buffer.byteLength(raw, 'utf8') > MAX_DESKTOP_JSON_BYTES) {
+function parseBoundedJson(raw: string, admitAvatar = false): unknown {
+  const bytes = Buffer.byteLength(raw, 'utf8')
+  if (bytes > (admitAvatar ? MAX_DESKTOP_AVATAR_COMMAND_BYTES : MAX_DESKTOP_JSON_BYTES)) {
     throw new DesktopProtocolError('desktop control frame is too large')
   }
+  let value: unknown
   try {
-    return JSON.parse(raw) as unknown
+    value = JSON.parse(raw) as unknown
   } catch {
     throw new DesktopProtocolError('desktop control frame is invalid JSON')
   }
+  if (bytes > MAX_DESKTOP_JSON_BYTES && !isLargeControlAllowed(value)) {
+    throw new DesktopProtocolError('desktop control frame is too large')
+  }
+  return value
 }
 
 function safeTokenEqual(candidate: string, expected: string): boolean {

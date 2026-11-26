@@ -142,9 +142,25 @@ class _SpaceVoiceBubbleState extends State<SpaceVoiceBubble> {
   void dispose() {
     _player.removeListener(_changed);
     widget.messages.removeListener(_changed);
-    // Leaving the screen ends this clip; nothing keeps playing unseen.
-    if (_mine) unawaited(_player.stop());
+    // Scrolling a bubble out of view keeps its clip playing: the player is
+    // shared and stops when the screen itself goes (SpaceVoiceMessages).
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(SpaceVoiceBubble old) {
+    super.didUpdateWidget(old);
+    if (old.messages != widget.messages) {
+      old.messages.removeListener(_changed);
+      old.messages.player.removeListener(_changed);
+      widget.messages.addListener(_changed);
+      _player.addListener(_changed);
+    }
+    // Another message in this slot starts folded, without the old notice.
+    if (old.messageId != widget.messageId) {
+      _expanded = false;
+      _notice = null;
+    }
   }
 
   void _changed() {
@@ -248,6 +264,15 @@ class _SpaceVoiceBubbleState extends State<SpaceVoiceBubble> {
       _toggleText();
     } else if (action == 'copy') {
       await Clipboard.setData(ClipboardData(text: widget.voice.script));
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(t('已复制', 'Copied')),
+            duration: const Duration(milliseconds: 1200),
+          ),
+        );
     }
   }
 
@@ -312,12 +337,16 @@ class _SpaceVoiceBubbleState extends State<SpaceVoiceBubble> {
                                 width: 32,
                                 height: 32,
                                 child: phase == SpeechPhase.loading
-                                    ? Padding(
-                                        padding: const EdgeInsets.all(6),
-                                        child: CircularProgressIndicator(
-                                          key: const ValueKey('voice.loading'),
-                                          strokeWidth: 2,
-                                          color: Nova.accent,
+                                    ? RepaintBoundary(
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(6),
+                                          child: CircularProgressIndicator(
+                                            key: const ValueKey(
+                                              'voice.loading',
+                                            ),
+                                            strokeWidth: 2,
+                                            color: Nova.accent,
+                                          ),
                                         ),
                                       )
                                     : Icon(

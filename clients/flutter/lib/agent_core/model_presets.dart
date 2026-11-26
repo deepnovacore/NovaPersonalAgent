@@ -171,7 +171,7 @@ const modelPresets = <ModelPreset>[
     name: '阿里云百炼 (Qwen)',
     nameEn: 'Alibaba Bailian (Qwen)',
     endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    recommendedModels: ['qwen-plus', 'qwen-flash'],
+    recommendedModels: ['qwen3.7-plus', 'qwen-plus', 'qwen-flash'],
     keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
     familyTokens: ['qwen'],
   ),

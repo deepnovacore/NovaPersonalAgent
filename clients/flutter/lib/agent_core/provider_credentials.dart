@@ -38,6 +38,10 @@ class ProviderCredentials {
   static const storageKey = 'nova.provider-credentials.v1';
   static final Map<String, Future<void>> _tails = {};
 
+  /// Fires after any key is saved or removed, wherever in the app that was.
+  static final _changes = StreamController<void>.broadcast();
+  static Stream<void> get changes => _changes.stream;
+
   static const _volcAsr = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
   static const _volcTts =
       'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
@@ -225,13 +229,16 @@ class ProviderCredentials {
       ? ModelProtocol.responses
       : null;
 
-  Future<void> _write(List<ProviderCredential> entries) => storage.write(
-    key: storageKey,
-    value: jsonEncode({
-      'version': 1,
-      'credentials': entries.map((e) => e.toJson()).toList(),
-    }),
-  );
+  Future<void> _write(List<ProviderCredential> entries) async {
+    await storage.write(
+      key: storageKey,
+      value: jsonEncode({
+        'version': 1,
+        'credentials': entries.map((e) => e.toJson()).toList(),
+      }),
+    );
+    _changes.add(null);
+  }
 
   Future<void> _migrateRegistries(
     List<ProviderCredential> entries,

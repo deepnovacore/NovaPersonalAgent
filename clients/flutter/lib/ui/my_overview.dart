@@ -20,6 +20,8 @@ class MyOverview extends StatelessWidget {
     this.onPetAvatar,
     this.onSettings,
     this.language = 'zh',
+    this.assistantName = 'Nova',
+    this.personaEditable = false,
   });
   final void Function(int) onOpen;
 
@@ -35,16 +37,24 @@ class MyOverview extends StatelessWidget {
   final Widget? avatar;
   final VoidCallback? onExperienceCode, onPetAvatar, onSettings;
   final String language;
+  final String assistantName;
+
+  /// The avatar entry edits the whole persona, not just the picture.
+  final bool personaEditable;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
   Widget build(BuildContext context) {
     final links = [
-      (LucideIcons.newspaper, t('资讯', 'Feeds'), () => onOpen(1)),
+      (LucideIcons.newspaper, t('为你挑的资讯', 'News for you'), () => onOpen(1)),
       if (onExperienceCode != null)
         (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
       if (onPetAvatar != null)
-        (LucideIcons.smile, t('头像', 'Avatar'), onPetAvatar!),
+        (
+          LucideIcons.smile,
+          personaEditable ? t('我的样子', 'How I show up') : t('头像', 'Avatar'),
+          onPetAvatar!,
+        ),
       if (onSettings != null)
         (LucideIcons.settings2, t('设置', 'Settings'), onSettings!),
     ];
@@ -101,7 +111,8 @@ class MyOverview extends StatelessWidget {
                   ],
                   Expanded(
                     child: Text(
-                      t('Nova 对你的了解', 'What Nova knows about you'),
+                      // Same name as the drawer entry that opens it.
+                      t('关于你', 'About you'),
                       style: NovaText.heading,
                     ),
                   ),
@@ -149,7 +160,7 @@ class MyOverview extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    t('Nova 的日记', 'Nova’s diary'),
+                    t('$assistantName 的日记', '$assistantName’s diary'),
                     style: NovaText.heading,
                   ),
                 ),
@@ -168,8 +179,8 @@ class MyOverview extends StatelessWidget {
               diary?.text.replaceAll(RegExp(r'\s*\n\s*'), ' ') ??
                   diaryHint ??
                   t(
-                    '日记本还是新的。今天跟我聊聊，晚上我把这一天写下来。',
-                    'The diary is still blank. Chat with me today and I’ll write the day down tonight.',
+                    '日记本还是新的。今天跟我聊聊，明天我把这一天写下来。',
+                    'The diary is still blank. Chat with me today and I’ll write the day down tomorrow.',
                   ),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,

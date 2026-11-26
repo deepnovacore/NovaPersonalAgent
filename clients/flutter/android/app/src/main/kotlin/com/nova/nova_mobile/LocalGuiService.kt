@@ -39,7 +39,7 @@ class LocalGuiService : AccessibilityService() {
         private val generations=java.util.concurrent.atomic.AtomicLong()
         private const val PAIRING_MAX_NODES=400
         private val MAIN_SIGNAL_TYPES=setOf(AccessibilityEvent.TYPE_VIEW_CLICKED,AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
-            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            AccessibilityEvent.TYPE_VIEW_SCROLLED,AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
     }
     private val main=Handler(Looper.getMainLooper())
     private val observations=Executors.newSingleThreadExecutor()

@@ -16,6 +16,7 @@ import Network
   private var workspace: NovaWorkspaceBridge?
   private var artifactHost: ArtifactWebHost?
   private var browserHost: BrowserWebHost?
+  private var scheduleOpened: FlutterMethodChannel?
   #if NOVA_WORKSPACE_ACCEPTANCE
   private var acceptanceNetwork: FlutterMethodChannel?
   #endif
@@ -42,6 +43,11 @@ import Network
   }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
+    if let task = response.notification.request.content.userInfo["nova_task"] as? String {
+      NovaScheduleBridge.openedTask = task
+      // Already on screen: the chat opens it now rather than on the next return.
+      scheduleOpened?.invokeMethod("opened", arguments: nil)
+    }
     super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
@@ -53,6 +59,9 @@ import Network
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpacePush") { NovaSpacePush.shared.install(registrar.messenger()) }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaScheduleOpened") {
+      scheduleOpened = FlutterMethodChannel(name: "nova/schedule/opened", binaryMessenger: registrar.messenger())
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpaceTools") { spaceTools = NovaSpaceTools(registrar: registrar) }
     #if NOVA_WORKSPACE_ACCEPTANCE
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaAcceptanceNetwork") {
@@ -123,6 +132,7 @@ import Network
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaExecution") {
       NovaScheduleBridge.install(messenger: registrar.messenger())
+      NovaInboxBridge.install(messenger: registrar.messenger())
       NovaBackgroundExecution.install(with: registrar.messenger())
       NativeModelTransfer.shared.install(messenger: registrar.messenger())
     }

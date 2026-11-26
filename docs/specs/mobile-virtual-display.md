@@ -5,7 +5,7 @@ this file, `INovaShell.aidl` or `clients/flutter/android/app/src/main/kotlin/com
 is a contract change and needs supervisor approval. Pairing, helper and virtual-display code is derived
 from Mika (Apache-2.0, commit `5f630d9`); the scrcpy attribution in `ShellContext.kt` is kept.
 
-Scope: Android Flutter client, standalone Space only. Hub/client mode and `clients/ios/Nova` are unchanged.
+Scope: Android Flutter client, standalone Space only. Hub/client mode is unchanged.
 
 ## Architecture
 

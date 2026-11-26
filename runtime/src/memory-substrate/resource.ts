@@ -7,7 +7,7 @@ import {generateUnderstandingProducts} from '../model/understanding-writer.js'
 import type {ProductGenerationContext} from '../personal-agent/understanding-products.js'
 import {withModelPurpose} from '../model/model-purpose.js'
 import {SOURCE_PROCESSING_GOAL,SOURCE_PROCESSING_INSTRUCTIONS} from '../core/source-processing-instructions.js'
-import {explicitMemoryTurn,type ExplicitMemoryTurn,type ExplicitMemoryArguments,type ExplicitMemoryLookup,type ExplicitMemoryReceipt,type ExplicitMemoryPage} from '../memory/explicit-memory.js'
+import {explicitMemoryTurn,preferredNameTextSchema,type ExplicitMemoryTurn,type ExplicitMemoryArguments,type ExplicitMemoryLookup,type ExplicitMemoryReceipt,type ExplicitMemoryPage} from '../memory/explicit-memory.js'
 import {profileSourceInput} from './profile-source-input.js'
 import {GatewayPersonalWriter} from '../model/personal-writer.js'
 import {type ProfileDraft,type ProfileObservation,type ProfileInput} from '../personal-agent/profile-warmup.js'
@@ -195,7 +195,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   async #prepareDiary(days:readonly string[],timezone:string):Promise<{plan:DiaryPlan;contexts:ResolutionContext[];sources:{id:string;stamp:string}[];soul?:ResolutionContext;role?:string}|null>{
     const authorized=await this.#authorizedRows(await this.#rows(false,false,true)),provider=this.#extractionFingerprint()
     const conversations=await this.#diaryConversations(days,timezone,provider)
-    const soulRow=this.#soulRow(authorized.entries),soulText=this.#soulRole(authorized.entries),role=soulText?soulRoleContext(soulText):null
+    const hostStyle=this.#diarySettings.personaStyle,soulRow=hostStyle===undefined?this.#soulRow(authorized.entries):null,soulText=hostStyle??this.#soulRole(authorized.entries),role=soulText?soulRoleContext(soulText):null
     const soul=soulRow?authorized.contexts.get(soulRow.entry_id)!:undefined
     for(const day of days){
       const plan=prepareDiary(authorized.entries,conversations,day,new Date(),timezone)
@@ -354,7 +354,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     signal?.throwIfAborted();this.#ready()
     if(workEpoch!==this.#memoryWorkEpoch)return {revision:++this.#preparedRevision,replyPreferences:[],memoryContext:{text:'',voice:''}}
     const summary=rows.find(row=>row.entry_id===this.prefix+'summary:daily')??null,now=new Date()
-    const soulRole=this.#soulRole(rows)
+    // Once the Host owns the persona, its style travels with the names and the stored role is only a SOUL.md mirror.
+    const soulRole=this.#diarySettings.personaStyle===undefined?this.#soulRole(rows):undefined
     const projection={replyPreferences:rows.filter(row=>row.kind==='preference'&&row.origin==='stated'&&row.content.memory_scope!=='general').slice(0,16).map(row=>({id:row.entry_id,text:displayText(row.content.text),evidenceIds:row.evidence_refs})),memoryContext:{text:memoryReadContext(rows,summary,{now,mode:'text'}),voice:memoryReadContext(rows,summary,{now,mode:'voice'})}}
     let explicitUserContext:string|undefined
     const recipient=this.options.conversationRecipients?.[consumer]
@@ -420,7 +421,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     if(signature===this.#snapshotSignature)return
     this.#snapshotSignature=signature
     const summary=rows.find(row=>row.entry_id===this.prefix+'summary:daily')??null,now=new Date()
-    this.#adaptation={revision:this.#adaptation.revision+1,replyPreferences:authorized.entries.filter(r=>r.kind==='preference'&&r.origin==='stated'&&r.content.memory_scope!=='general').slice(0,16).map(r=>({id:r.entry_id,text:displayText(r.content.text),evidenceIds:r.evidence_refs})),memoryContext:{text:memoryReadContext(authorized.entries,summary,{now,mode:'text'}),voice:memoryReadContext(authorized.entries,summary,{now,mode:'voice'})},...(this.#soulRole(authorized.entries)?{soulRole:this.#soulRole(authorized.entries)!}:{})}
+    this.#adaptation={revision:this.#adaptation.revision+1,replyPreferences:authorized.entries.filter(r=>r.kind==='preference'&&r.origin==='stated'&&r.content.memory_scope!=='general').slice(0,16).map(r=>({id:r.entry_id,text:displayText(r.content.text),evidenceIds:r.evidence_refs})),memoryContext:{text:memoryReadContext(authorized.entries,summary,{now,mode:'text'}),voice:memoryReadContext(authorized.entries,summary,{now,mode:'voice'})},...(this.#diarySettings.personaStyle===undefined&&this.#soulRole(authorized.entries)?{soulRole:this.#soulRole(authorized.entries)!}:{})}
     this.#queueConsolidation()
     if(notify){this.#queueIndex();this.options.onChange?.();this.#onChange?.()}
   }
@@ -925,8 +926,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     await this.#refresh()
     return this.soulState()
   }
-  async correct(id:string,version:MemoryVersion,content:string,source:MemorySourceRef){const old=await this.#current(id,version);if(old.kind==='diary')throw Error('diary_read_only');if(!content.trim()||content.length>500||source.type!=='conversation')throw Error('STORE_INVALID_INPUT');const evidence=await this.#admit(MemorySourceRefSchema.parse(source),content,'user_correction',source.ref,undefined,true,undefined,await this.#inheritsConsent(old));const candidate=CandidateSchema.parse({entry_id:id,expected_revision:version,kind:old.kind,origin:'stated',written_by:'user_correction',evidence_refs:[evidence.id],entity_refs:old.entity_refs,content:{...old.content,text:content,...(old.kind==='commitment'?{due:null}: {})},valid_until:null,recorded_at:new Date().toISOString()});const row=EntryRevisionSchema.parse(await this.options.client.memory('merge',candidate));await this.#refresh();return {previous:await this.#entry(old),entry:await this.#entry(row)}}
-  async forgetEntry(id:string,version:MemoryVersion){const old=await this.#current(id,version);const now=new Date().toISOString();const evidence=await this.#admit({type:'conversation',ref:'forget:'+randomUUID(),observed_at:now},'用户删除这条记忆','user_correction');const candidate=CandidateSchema.parse({entry_id:id,expected_revision:version,kind:old.kind,origin:'stated',written_by:'user_correction',evidence_refs:[evidence.id],content:{text:''},op:'tombstone',recorded_at:now});const row=EntryRevisionSchema.parse(await this.options.client.memory('forget',{entry_id:id,candidate}));await this.#refresh();return this.#entry(row)}
+  async correct(id:string,version:MemoryVersion,content:string,source:MemorySourceRef){const old=await this.#current(id,version);if(old.kind==='diary')throw Error('diary_read_only');if(!content.trim()||content.length>500||source.type!=='conversation')throw Error('STORE_INVALID_INPUT');if(old.content.memory_slot==='preferred_name'&&!preferredNameTextSchema.safeParse(content).success)throw Error('invalid_name');const evidence=await this.#admit(MemorySourceRefSchema.parse(source),content,'user_correction',source.ref,undefined,true,undefined,await this.#inheritsConsent(old));const candidate=CandidateSchema.parse({entry_id:id,expected_revision:version,kind:old.kind,origin:'stated',written_by:'user_correction',evidence_refs:[evidence.id],entity_refs:old.entity_refs,content:{...old.content,text:content,...(old.kind==='commitment'?{due:null}: {})},valid_until:null,recorded_at:new Date().toISOString()});const row=EntryRevisionSchema.parse(await this.options.client.memory('merge',candidate));await this.#refresh();return {previous:await this.#entry(old),entry:await this.#entry(row)}}
+  async forgetEntry(id:string,version:MemoryVersion){const old=await this.#current(id,version);const now=new Date().toISOString();const evidence=await this.#admit({type:'conversation',ref:'forget:'+randomUUID(),observed_at:now},'用户删除这条记忆','user_correction');const candidate=CandidateSchema.parse({entry_id:id,expected_revision:version,kind:old.kind,origin:'stated',written_by:'user_correction',evidence_refs:[evidence.id],content:{text:'',...(old.content.memory_slot?{memory_slot:old.content.memory_slot}:{})},op:'tombstone',recorded_at:now});const row=EntryRevisionSchema.parse(await this.options.client.memory('forget',{entry_id:id,candidate}));await this.#refresh();return this.#entry(row)}
   async purgeEntry(id:string,version:MemoryVersion,requestId:string):Promise<PersonalMemoryPurgeResult>{
     this.#ready()
     if(!id.startsWith(this.prefix)||id===this.prefix)throw Error('STORE_INVALID_INPUT')

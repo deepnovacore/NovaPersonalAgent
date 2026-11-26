@@ -875,6 +875,19 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .workbench .soul-placeholder{color:var(--ink-dim)}
 .workbench .soul-role{white-space:pre-wrap;overflow-wrap:anywhere}
 .workbench .soul-error{color:var(--danger,#c0392b);font-size:13px}
+.workbench .persona-hero{display:flex;align-items:center;gap:16px}
+.workbench .persona-hero-text{display:flex;flex-direction:column;gap:6px;min-width:0}
+.workbench .persona-hero-text>strong{font-size:18px}
+.workbench .persona-avatar{width:72px;height:72px;border-radius:50%;object-fit:cover;flex:none;background:var(--surface-inset);border:1px solid var(--line)}
+.workbench .persona-preview .persona-avatar{width:48px;height:48px}
+.workbench .persona-preview{display:flex;flex-direction:column;gap:8px;align-items:flex-start;width:100%;padding:12px;border-radius:12px;background:var(--surface-inset)}
+.workbench .persona-sample{font-size:15px;line-height:1.7;overflow-wrap:anywhere}
+.workbench .persona-preview summary{cursor:pointer;color:var(--ink-dim);font-size:13px}
+.workbench .persona-undo{display:flex;align-items:center;gap:8px;color:var(--ink-dim);font-size:13px}
+.workbench .persona-template-list{display:flex;flex-wrap:wrap;gap:8px}
+.workbench .persona-template.selected{box-shadow:0 0 0 2px var(--accent)}
+.workbench .persona-idea{width:100%}
+.workbench .persona-idea input{width:100%}
 .workbench-plan .workbench-runner-note{margin:4px 0 8px;font-size:12px}
 .workbench-plan select{max-width:100%;margin:0 0 4px}
 /* A centered floating status pill: collapsed it is content-sized, so anchoring to the window center keeps its
@@ -1130,3 +1143,6 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .workbench .voice-original .feed-card{padding:0;border:0;background:transparent;gap:6px}
 .workbench .message-feed .voice-message .feed-card[data-part="actions"]{padding:0;border:0;background:transparent;gap:0}
 @media(forced-colors:active){.voice-bubble{border-color:CanvasText}.voice-wave i{background:GrayText}.voice-wave i[data-played="true"]{background:Highlight}.voice-unheard{background:Highlight}}
+
+/* The persona's one-line take on the profile; facts stay in the entries below. */
+.profile-remark{margin:2px 0 10px;padding-left:10px;border-left:2px solid var(--accent);color:var(--muted)}

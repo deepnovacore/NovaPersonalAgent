@@ -17,4 +17,5 @@
     <string name="answer_auto_text">想自己接，直接接起或点「我自己接」。</string>
     <string name="answer_auto_now">现在就接</string>
     <string name="answer_auto_decline">我自己接</string>
+    <string name="notice_locked_text">解锁后查看</string>
 </resources>

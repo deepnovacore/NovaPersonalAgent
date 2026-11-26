@@ -23,7 +23,10 @@ object HandoverNotice {
     private const val REASON_MAX = 120
     /** A reason code without copy (a future one) is never shown raw. */
     private val CODE = Regex("^[a-z0-9_]+$")
-    private val DIGITS = Regex("\\d[\\d *\\-]{1,}\\d")
+    /** Any digit run, with the separators of amounts, phone numbers and codes ("¥1,234.50", "155 **** 0100"). */
+    private val DIGITS = Regex("[0-9０-９](?:[0-9０-９ *\\-.,，．:]*[0-9０-９])?")
+    const val DONE_CHANNEL = "phone_handover_active"
+    private const val DONE_ID = 0x4e49
 
     /** Only the model's request waits for the user without their knowing; their own takeover needs no notice. */
     fun shows(event: PhoneTakeoverEvent): Boolean = event.state == TakeoverState.REQUESTED && event.byModel
@@ -42,8 +45,14 @@ object HandoverNotice {
         return title to why
     }
 
+    /** While the user has the task on the main screen: a quiet, ongoing way back that survives leaving Nova. */
+    fun showsDone(event: PhoneTakeoverEvent): Boolean = event.state == TakeoverState.ACTIVE
+
     fun update(context: Context, event: PhoneTakeoverEvent) {
+        if (showsDone(event)) done(context, event) else cancelDone(context)
         if (!shows(event)) return cancel(context)
+        // Nova is on screen: its own banner already asks; no heads-up over it.
+        if (PhoneBridge.foreground) return cancel(context)
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
             val chinese = Locale.getDefault().language == "zh"
@@ -56,7 +65,7 @@ object HandoverNotice {
                 Intent(context, HandoverAction::class.java).putExtra(EXTRA_TASK, event.taskId),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             nm.notify(ID, Notification.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setSmallIcon(com.nova.nova_mobile.R.drawable.ic_stat_nova)
                 .setCategory(Notification.CATEGORY_STATUS)
                 // The reason can describe what is on the screen: not on a locked screen.
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -70,6 +79,49 @@ object HandoverNotice {
 
     fun cancel(context: Context) {
         runCatching { context.getSystemService(NotificationManager::class.java).cancel(ID) }
+    }
+
+    private fun done(context: Context, event: PhoneTakeoverEvent) {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            val chinese = Locale.getDefault().language == "zh"
+            nm.createNotificationChannel(NotificationChannel(DONE_CHANNEL, if (chinese) "交还给 Nova" else "Hand back to Nova", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(context, 1,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val back = PendingIntent.getBroadcast(context, 1,
+                Intent(context, HandBackAction::class.java).putExtra(EXTRA_TASK, event.taskId),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(DONE_ID, Notification.Builder(context, DONE_CHANNEL)
+                .setSmallIcon(com.nova.nova_mobile.R.drawable.ic_stat_nova)
+                .setCategory(Notification.CATEGORY_STATUS)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setContentTitle(if (chinese) "你在处理，Nova 等着" else "Nova is waiting for you")
+                .setContentText(if (chinese) "处理好后点「处理好了」，Nova 接着做。" else "Tap Done when finished and Nova carries on.")
+                .setContentIntent(open)
+                .setTimeoutAfter(TAKEOVER_TIMEOUT_MS)
+                .addAction(Notification.Action.Builder(null, if (chinese) "处理好了" else "Done", back).build())
+                .build())
+        }
+    }
+
+    fun cancelDone(context: Context) {
+        runCatching { context.getSystemService(NotificationManager::class.java).cancel(DONE_ID) }
+    }
+}
+
+/** The ongoing notice's "Done": same command as the in-app button. */
+class HandBackAction : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val taskId = intent.getStringExtra(HandoverNotice.EXTRA_TASK) ?: return
+        val app = context.applicationContext
+        val pending = goAsync()
+        Thread {
+            try {
+                runCatching { PhoneBridge.of(app).takeover?.handBack(taskId) }
+                HandoverNotice.cancelDone(app)
+            } finally { pending.finish() }
+        }.start()
     }
 }
 

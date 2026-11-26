@@ -4,20 +4,17 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createPreferredNameSync} from '../src/personal-agent/preferred-name-sync.js'
-import {createIdentityContextSync} from '../src/personal-agent/identity-context.js'
+import {identityContext} from '../src/composition/identity-context.js'
 
-test('committed rename reaches durable settings and a new provider session uses the latest name',async()=>{
+test('committed rename reaches durable settings and the next identity context uses the latest name',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'nova-name-sync-')),memoryPath=join(directory,'memory'),settingsPath=join(directory,'settings')
  try{
-  await writeFile(memoryPath,'旧名字');await writeFile(settingsPath,'旧名字');let name='旧名字',epoch=1
+  await writeFile(memoryPath,'旧名字');await writeFile(settingsPath,'旧名字');let name='旧名字'
   const options={readMemory:()=>readFile(memoryPath,'utf8'),readSettings:()=>name,saveSettings:async (value:string)=>{await writeFile(settingsPath,value);name=value}}
   const sync=createPreferredNameSync(options)
   await sync.commitMemory(async()=>{await writeFile(memoryPath,'新名字');return {state:'committed'}})
   assert.equal(await readFile(settingsPath,'utf8'),'新名字')
-  const injected:string[]=[],provider=createIdentityContextSync({identity:()=>({assistant_name:'nova',user_name:name}),epoch:()=>epoch,inject: text=>{try{injected.push((JSON.parse(text) as {user_name:string}).user_name)
-return Promise.resolve();}catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}})
-  await provider(new AbortController().signal);epoch++;await provider(new AbortController().signal)
-  assert.deepEqual(injected,['新名字','新名字'])
+  assert.match(identityContext({assistant_name:'Nova',user_name:name})!,/"user_name":"新名字"/u)
   name='旧缓存';await createPreferredNameSync(options).synchronize();assert.equal(name,'新名字')
  }finally{await rm(directory,{recursive:true,force:true})}
 })

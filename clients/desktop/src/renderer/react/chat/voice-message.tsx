@@ -63,7 +63,8 @@ export function VoiceMessage({c,message,children,footer}:Props){
  const hear=()=>{markHeard(id);setHeard(true)}
  const stop=()=>{generation.current++;request.current?.abort();playback.current?.stop();playback.current=null;setStatus('idle');setProgress(0)}
  const play=async()=>{
-  if(live)return
+  // Said where it was asked for, not under every bubble at once.
+  if(live){setNote(t('通话或听写进行中，暂时无法播放'));return}
   stopLatest?.();stopLatest=stop
   const token=++generation.current
   const controller=request.current=new AbortController()
@@ -96,13 +97,12 @@ export function VoiceMessage({c,message,children,footer}:Props){
  return <div className="voice-message" data-state={status} data-unheard={heard?undefined:'true'} data-expanded={String(expanded)}>
   <div className="voice-row">
    <div className="voice-bubble" role="group" tabIndex={0} aria-label={t('语音消息')} aria-describedby={expanded?scriptId:undefined} onContextMenu={open} onKeyDown={event=>{if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey)open(event)}}>
-    <button type="button" className="voice-play" disabled={live} aria-label={label} title={live?t('通话或听写进行中，暂时无法播放'):label} aria-busy={status==='loading'||undefined} onClick={toggle}>{status!=='idle'?<Square size={14} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}</button>
+    <button type="button" className="voice-play" aria-disabled={live||undefined} aria-label={label} title={live?t('通话或听写进行中，暂时无法播放'):label} aria-busy={status==='loading'||undefined} onClick={toggle}>{status!=='idle'?<Square size={14} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}</button>
     <div className="voice-wave" role="progressbar" aria-label={t('播放进度')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress*100)} aria-hidden={status==='idle'?true:undefined}>{peaks.map((peak,index)=><i key={index} data-played={status==='playing'&&index/BARS<progress?'true':undefined} style={{height:`${Math.round((.2+.8*peak)*100)}%`}}/>)}</div>
     <time className="voice-duration">{formatDuration(voice.duration_ms)}</time>
    </div>
    {!heard&&<span className="voice-unheard" role="img" aria-label={t('未听')}/>}
   </div>
-  {live&&<p className="voice-hint" role="status">{t('通话或听写进行中，暂时无法播放')}</p>}
   {error&&<p className="voice-error" role="alert">{error}</p>}
   {note&&<p className="voice-hint" role="status">{note}</p>}
   {expanded&&<div className="voice-transcript"><p className="voice-script" id={scriptId}>{voice.script}</p>{children&&<div className="voice-original">{children}</div>}</div>}

@@ -24,7 +24,12 @@ String diaryDate(String day, String language) {
 }
 
 /// Why there is no diary yet, from a content-free state.
-String diaryEmptyText(String? state, String language, {bool enabled = true}) {
+String diaryEmptyText(
+  String? state,
+  String language, {
+  bool enabled = true,
+  String assistantName = 'Nova',
+}) {
   final zh = language == 'zh';
   if (!enabled) {
     return zh
@@ -34,28 +39,28 @@ String diaryEmptyText(String? state, String language, {bool enabled = true}) {
   return switch (state) {
     'no_model' =>
       zh
-          ? '还没有配置对话模型，配置好之后 Nova 就会开始写日记。'
-          : 'Set up a chat model and Nova will start its diary.',
+          ? '还没有配置对话模型，配置好之后 $assistantName 就会开始写日记。'
+          : 'Set up a chat model and $assistantName will start its diary.',
     'timeout' || 'model_unavailable' =>
       zh
           ? '写日记时没连上模型，稍后会再试。'
-          : 'The model was unreachable. Nova will try again later.',
+          : 'The model was unreachable. $assistantName will try again later.',
     'store_failed' =>
       zh
           ? '日记写好了但没能保存，稍后会再试。'
-          : 'The entry could not be saved. Nova will try again later.',
+          : 'The entry could not be saved. $assistantName will try again later.',
     'invalid_output' || 'fact_mismatch' =>
       zh
           ? '写出的日记和记录对不上，已丢弃，稍后会再试。'
-          : 'The draft did not match the records and was discarded. Nova will try again later.',
+          : 'The draft did not match the records and was discarded. $assistantName will try again later.',
     _ =>
       zh
-          ? '还没有日记。聊过天之后，Nova 会在第二天写下那一天。'
-          : 'No diary yet. After you chat, Nova writes about that day the next day.',
+          ? '还没有日记。聊过天之后，$assistantName 会在第二天写下那一天。'
+          : 'No diary yet. After you chat, $assistantName writes about that day the next day.',
   };
 }
 
-/// Nova's diary, one entry per day.
+/// The assistant's diary, one entry per day.
 class DiaryPage extends StatelessWidget {
   const DiaryPage({
     super.key,
@@ -64,8 +69,10 @@ class DiaryPage extends StatelessWidget {
     required this.emptyText,
     this.onDelete,
     this.language = 'zh',
+    this.assistantName = 'Nova',
   });
   final Listenable changes;
+  final String assistantName;
   final List<DiaryEntry> Function() entries;
   final String Function() emptyText;
 
@@ -77,7 +84,9 @@ class DiaryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.page,
-    appBar: AppBar(title: Text(t('Nova 的日记', 'Nova’s diary'))),
+    appBar: AppBar(
+      title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
+    ),
     body: ListenableBuilder(
       listenable: changes,
       builder: (context, _) {
@@ -92,8 +101,8 @@ class DiaryPage extends StatelessWidget {
           children: [
             Text(
               t(
-                '由 Nova 整理，可能不完整；只给你看，不会作为新的事实输入模型。',
-                'Written by Nova and may be incomplete. For your eyes only; it never becomes model memory.',
+                '由 $assistantName 整理，可能不完整；只给你看，不会作为新的事实输入模型。',
+                'Written by $assistantName and may be incomplete. For your eyes only; it never becomes model memory.',
               ),
               style: TextStyle(color: Nova.tertiary, fontSize: 12, height: 1.5),
             ),
@@ -168,8 +177,8 @@ class DiaryPage extends StatelessWidget {
         title: Text(t('删除这篇日记？', 'Delete this entry?')),
         content: Text(
           t(
-            '删除后无法恢复，Nova 也不会重写这一天。',
-            'This cannot be undone, and Nova will not write about this day again.',
+            '删除后无法恢复，$assistantName 也不会重写这一天。',
+            'This cannot be undone, and $assistantName will not write about this day again.',
           ),
         ),
         actions: [

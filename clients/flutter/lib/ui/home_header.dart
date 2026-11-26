@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../persona/persona.dart';
 import 'pet_avatar.dart';
 import 'theme.dart';
 
@@ -29,6 +30,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     required this.onMenu,
     required this.onCall,
     this.name = 'Nova',
+    this.persona,
     this.calling = false,
     this.callVisible = true,
     this.callAvailable = true,
@@ -45,6 +47,10 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   /// Starts a voice call with Nova, or returns to the one that is running.
   final VoidCallback onCall;
   final String name;
+
+  /// The standalone persona; its name replaces [name] and the avatar sheet
+  /// edits it.
+  final PersonaStore? persona;
 
   /// A voice call is running: the pet wears the voice ring and the call key
   /// leads back to it.
@@ -96,7 +102,10 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                       tooltip: calling
                           ? _t('回到通话', 'Back to the call')
                           : callAvailable
-                          ? _t('和 Nova 通话', 'Call Nova')
+                          ? _t(
+                              '和 ${persona?.persona.name ?? name} 语音聊天',
+                              'Voice chat with ${persona?.persona.name ?? name}',
+                            )
                           : callUnavailableReason ??
                                 _t('暂时不能通话', 'Calls are unavailable'),
                       color: Nova.voice,
@@ -108,12 +117,16 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 Align(
                   alignment: Alignment.topCenter,
-                  child: _Presence(
-                    avatar: avatar,
-                    name: name,
-                    calling: calling,
-                    language: language,
-                    size: compact ? 54 : 78,
+                  child: ListenableBuilder(
+                    listenable: persona ?? avatar,
+                    builder: (context, _) => _Presence(
+                      avatar: avatar,
+                      name: persona?.persona.name ?? name,
+                      persona: persona,
+                      calling: calling,
+                      language: language,
+                      size: compact ? 54 : 78,
+                    ),
                   ),
                 ),
               ],
@@ -133,9 +146,11 @@ class _Presence extends StatelessWidget {
     required this.calling,
     required this.language,
     required this.size,
+    this.persona,
   });
   final PetAvatarStore avatar;
   final String name;
+  final PersonaStore? persona;
   final bool calling;
   final String language;
   final double size;
@@ -147,7 +162,12 @@ class _Presence extends StatelessWidget {
     child: GestureDetector(
       key: const ValueKey('home.avatar'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => showPetAvatarSettings(context, avatar, language: language),
+      onTap: () => showPetAvatarSettings(
+        context,
+        avatar,
+        language: language,
+        persona: persona,
+      ),
       child: ExcludeSemantics(
         child: ConstrainedBox(
           // Clear of the two 44 pt keys either side.

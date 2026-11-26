@@ -175,8 +175,8 @@ void main() {
       );
       expect(fixture.host.store.conversations, hasLength(2));
       await tab(tester, 'Me');
-      expect(find.text('What Nova knows about you'), findsOneWidget);
-      expect(find.text('Feeds'), findsOneWidget);
+      expect(find.text('About you'), findsOneWidget);
+      expect(find.text('News for you'), findsOneWidget);
       expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

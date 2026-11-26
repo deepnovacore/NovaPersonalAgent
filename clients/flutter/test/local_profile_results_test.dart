@@ -896,44 +896,6 @@ void main() {
     publication.dispose();
   });
 
-  testWidgets('compact empty state shows the supplied hint and action', (
-    tester,
-  ) async {
-    final sources = SourceStore(MemoryLifePersistence());
-    final host = RestoredHost(sources);
-    final publication = LocalPublicationContext(MemoryLifePersistence());
-    await publication.open();
-    final repository = ProfileRepository(
-      MemoryLifePersistence(),
-      publication,
-      sources,
-    );
-    var opened = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: LocalProfileResults(
-            host: host,
-            publication: publication,
-            repository: repository,
-            kind: 'profile',
-            compact: true,
-            emptyHint: '打开连接器并连接数据源，之后会自动整理到这里。',
-            onOpenConnectors: () => opened++,
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('还没有个人介绍'), findsOneWidget);
-    expect(find.text('打开连接器并连接数据源，之后会自动整理到这里。'), findsOneWidget);
-    await tester.tap(find.text('打开连接器'));
-    expect(opened, 1);
-    await tester.pumpWidget(const SizedBox());
-    host.dispose();
-    publication.dispose();
-  });
-
   test('today brief count waits for restored local data', () async {
     final sources = SourceStore(MemoryLifePersistence());
     final restored = RestoredHost(SourceStore(MemoryLifePersistence()));

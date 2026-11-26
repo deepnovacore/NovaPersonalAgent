@@ -168,9 +168,10 @@ test('live voice or dictation disables playback with a hint and stops a running 
   await h.click(h.q('.voice-play'));await h.flush();assert.equal(h.q('.voice-message')!.dataset.state,'playing')
   let stopped=false;sources.at(-1).stop=()=>{stopped=true}
   h.c.dictationId='d';await h.render();await h.flush()
-  assert.ok(stopped);assert.equal(h.q('.voice-message')!.dataset.state,'idle');assert.equal((h.q('.voice-play') as HTMLButtonElement).disabled,true);assert.match(h.q('.voice-hint')!.textContent??'',/暂时无法播放/)
-  const calls=h.calls.length;await h.click(h.q('.voice-play'));assert.equal(h.calls.length,calls)
-  h.c.dictationId=null;h.c.voiceId='chat:main';await h.render();assert.equal((h.q('.voice-play') as HTMLButtonElement).disabled,true)
+  // Stays focusable and says why only when tapped, not as a standing note.
+  assert.ok(stopped);assert.equal(h.q('.voice-message')!.dataset.state,'idle');assert.equal(h.q('.voice-play')!.getAttribute('aria-disabled'),'true');assert.equal(h.q('.voice-hint'),null)
+  const calls=h.calls.length;await h.click(h.q('.voice-play'));assert.equal(h.calls.length,calls);assert.match(h.q('.voice-hint')!.textContent??'',/暂时无法播放/)
+  h.c.dictationId=null;h.c.voiceId='chat:main';await h.render();assert.equal(h.q('.voice-play')!.getAttribute('aria-disabled'),'true')
  }finally{await h.close()}
 })
 test('the heard list is capped at 512 and survives unavailable storage',async()=>{

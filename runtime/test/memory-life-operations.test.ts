@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {initializeMemory,memoryOperation,type MemoryOperation,type EntryRevision,type EvidenceRecord} from '../src/memory-substrate/store.js'
-import {understandingFixture} from '../src/understanding/fixture.js'
+import {understandingFixture} from './support/understanding-fixture.js'
 import type {LifeState} from '../src/personal-agent/life.js'
 import {normalizeLifeContent} from '../src/memory-substrate/life-operations.js'
 

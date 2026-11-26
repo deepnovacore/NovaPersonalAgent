@@ -36,11 +36,13 @@ test('Ark narration isolates the fact from prior user requests and preserves con
   })
   const signal = new AbortController().signal
   await collect(session.stream({inputs: [{kind: 'user_text', text: '之前的用户请求'}], tools: [], signal}))
-  await collect(session.stream({inputs: [{kind: 'host_activation', content: '授权尚未确认，请问你同意还是拒绝？'}], tools: [], signal}))
+  await collect(session.stream({inputs: [{kind: 'host_activation', content: '授权尚未确认，请问你同意还是拒绝？'}], tools: [], responseAdaptation: 'OTHER_CONTEXT', identity: 'CHOSEN_NAMES', signal}))
   assert.equal(requests[1]?.previousResponseId, null)
   assert.deepEqual(JSON.parse((requests[1]?.inputItems as {content: string}[])[0]!.content),
     {text_to_say: '授权尚未确认，请问你同意还是拒绝？'})
   assert.match(String(requests[1]?.responseAdaptation), /不代用户同意/u)
+  assert.match(String(requests[1]?.responseAdaptation), /CHOSEN_NAMES$/u)
+  assert.doesNotMatch(String(requests[1]?.responseAdaptation), /OTHER_CONTEXT/u)
   await collect(session.stream({inputs: [{kind: 'user_text', text: '继续'}], tools: [], signal}))
   assert.match(JSON.stringify(requests[2]?.inputItems), /之前的用户请求/u)
   await session.close()
