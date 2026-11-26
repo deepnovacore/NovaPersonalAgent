@@ -5,13 +5,20 @@ import 'pet_avatar.dart';
 import 'theme.dart';
 
 /// Height of [NovaHomeHeader] below the status bar.
-const novaHomeHeaderHeight = 92.0;
+const novaHomeHeaderHeight = 120.0;
+
+/// Its height in a short window, such as a phone held sideways.
+const novaHomeHeaderCompactHeight = 96.0;
+
+/// Whether a window of [size] gets the compact header.
+bool novaHomeHeaderCompact(Size size) => size.height < 560;
 
 /// Height of [NovaPageBar] below the status bar.
 const novaPageBarHeight = 52.0;
 
 /// The Nova chat's header: the drawer on the left, the pet and its name in
-/// the middle, and a call to Nova on the right.
+/// the middle, and a call to Nova on the right. Where this Space runs is
+/// said in the drawer, not here.
 ///
 /// Opaque rather than blurred: iOS keeps stale samples of the previous page
 /// behind a BackdropFilter.
@@ -22,22 +29,22 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     required this.onMenu,
     required this.onCall,
     this.name = 'Nova',
-    this.subtitle,
     this.calling = false,
     this.callVisible = true,
     this.callAvailable = true,
     this.callUnavailableReason,
     this.language = 'zh',
+    this.compact = false,
   });
   final PetAvatarStore avatar;
   final VoidCallback onMenu;
 
+  /// A smaller pet for short windows (see [novaHomeHeaderCompact]).
+  final bool compact;
+
   /// Starts a voice call with Nova, or returns to the one that is running.
   final VoidCallback onCall;
   final String name;
-
-  /// A second line in the name pill, such as where this Space runs.
-  final String? subtitle;
 
   /// A voice call is running: the pet wears the voice ring and the call key
   /// leads back to it.
@@ -52,7 +59,9 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   String _t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
-  Size get preferredSize => const Size.fromHeight(novaHomeHeaderHeight);
+  Size get preferredSize => Size.fromHeight(
+    compact ? novaHomeHeaderCompactHeight : novaHomeHeaderHeight,
+  );
 
   @override
   Widget build(BuildContext context) => Material(
@@ -62,7 +71,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
       child: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.3,
         child: SizedBox(
-          height: novaHomeHeaderHeight,
+          height: preferredSize.height,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
             child: Stack(
@@ -100,9 +109,9 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                   child: _Presence(
                     avatar: avatar,
                     name: name,
-                    subtitle: subtitle,
                     calling: calling,
                     language: language,
+                    size: compact ? 54 : 78,
                   ),
                 ),
               ],
@@ -119,22 +128,20 @@ class _Presence extends StatelessWidget {
   const _Presence({
     required this.avatar,
     required this.name,
-    required this.subtitle,
     required this.calling,
     required this.language,
+    required this.size,
   });
   final PetAvatarStore avatar;
   final String name;
-  final String? subtitle;
   final bool calling;
   final String language;
-
-  static const _size = 54.0;
+  final double size;
 
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: language == 'zh' ? '$name · 星核兽头像' : '$name · Star Beast avatar',
+    label: language == 'zh' ? '$name · 头像' : '$name · Avatar',
     child: GestureDetector(
       key: const ValueKey('home.avatar'),
       behavior: HitTestBehavior.opaque,
@@ -145,72 +152,63 @@ class _Presence extends StatelessWidget {
           constraints: BoxConstraints(
             maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedContainer(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                width: _size,
-                height: _size,
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    width: 2,
-                    color: calling ? Nova.voice : Colors.transparent,
-                  ),
-                ),
-                child: PetAvatar(
-                  key: const ValueKey('home-pet'),
-                  store: avatar,
-                  size: _size - 8,
-                  borderRadius: BorderRadius.circular(_size),
-                ),
-              ),
-              Transform.translate(
-                offset: const Offset(0, -7),
-                child: DecoratedBox(
+          // Shrinks rather than overflows the header at the largest text.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  // The ring sits around the pet, not inside its size.
+                  width: size + 10,
+                  height: size + 10,
+                  padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
-                    color: Nova.cell,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: Nova.page, width: 2),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 2,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      width: 2,
+                      color: calling ? Nova.voice : Colors.transparent,
                     ),
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: name,
-                            style: TextStyle(
-                              color: Nova.text,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (subtitle case final line?)
-                            TextSpan(
-                              text: '  ·  $line',
-                              style: TextStyle(
-                                color: Nova.secondary,
-                                fontSize: 12,
-                              ),
-                            ),
-                        ],
+                  ),
+                  child: PetAvatar(
+                    key: const ValueKey('home-pet'),
+                    store: avatar,
+                    size: size,
+                    borderRadius: BorderRadius.circular(size),
+                  ),
+                ),
+                Transform.translate(
+                  offset: const Offset(0, -10),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Nova.cell,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Nova.page, width: 2),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 3,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

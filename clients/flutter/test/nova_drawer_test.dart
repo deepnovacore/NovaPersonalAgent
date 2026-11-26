@@ -74,7 +74,7 @@ void main() {
       tester.getSize(find.byKey(const ValueKey('nova.drawer'))).width,
       novaDrawerWidth(393),
     );
-    expect(find.text('最近任务'), findsOneWidget);
+    expect(find.text('最近聊过'), findsOneWidget);
     for (final (key, id) in [
       ('drawer.new_task', 'new'),
       ('drawer.recent.t1', 'recent:t1'),

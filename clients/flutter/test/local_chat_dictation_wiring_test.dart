@@ -259,11 +259,12 @@ void main() {
     await tester.pumpWidget(fixture.panel(fixture.first));
     await tester.pumpAndSettle();
     expect(find.byTooltip('实时语音'), findsNothing);
-    final key = tester.getCenter(find.byTooltip('发送'));
+    // An empty composer shows no send key; it appears with the first word.
+    expect(find.byTooltip('发送'), findsNothing);
     await tester.enterText(find.byType(TextField), '你好');
     await tester.pumpAndSettle();
     expect(find.byTooltip('实时语音'), findsNothing);
-    expect(tester.getCenter(find.byTooltip('发送')), key);
+    expect(find.byTooltip('发送'), findsOneWidget);
     await fixture.close(tester);
   });
 

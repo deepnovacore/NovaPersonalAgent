@@ -105,15 +105,13 @@ void main() {
             ),
           ),
         );
-        final regenerate = find.byWidgetPredicate(
-          (widget) => widget is IconButton && widget.tooltip == '重新生成',
-        );
-        if (bridgeReady) {
-          expect(regenerate, findsNothing);
-        } else {
-          expect(regenerate, findsOneWidget);
-          expect(tester.widget<IconButton>(regenerate).onPressed, isNull);
-        }
+        // Holding the reply offers copy, never a rerun outside the bridge.
+        await tester.longPress(find.text('Task result'));
+        await tester.pumpAndSettle();
+        expect(find.text('复制'), findsOneWidget);
+        expect(find.text('重新生成'), findsNothing);
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pumpAndSettle();
         expect(store.conversation(chat)['messages'], hasLength(2));
         await tester.pumpWidget(const SizedBox());
         host.dispose();
@@ -239,7 +237,7 @@ void main() {
       );
       if (code == 'local_chat_failed') {
         expect(find.text('选择模型'), findsNothing);
-        expect(find.text('这次执行未完成，已保留当前进度。'), findsOneWidget);
+        expect(find.text('这次没做完，进度都留着。说「继续」我接着来。'), findsOneWidget);
       } else {
         expect(find.text('选择模型'), findsOneWidget);
       }
@@ -415,7 +413,7 @@ void main() {
       await tester.tap(find.byTooltip('发送'));
       await tester.pump();
       expect(key.currentState!.input.text, 'please keep my request');
-      expect(find.textContaining('草稿已保留'), findsOneWidget);
+      expect(find.textContaining('草稿给你留着'), findsOneWidget);
       expect(store.conversation(chat)['messages'], isEmpty);
       await tester.pumpWidget(const SizedBox());
       host.dispose();

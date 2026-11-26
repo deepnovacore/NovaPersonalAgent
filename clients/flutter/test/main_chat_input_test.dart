@@ -179,10 +179,10 @@ void main() {
           () => find.byType(LocalChatPanel).evaluate().isNotEmpty,
         );
         expect(find.byType(SpaceRoot), findsOneWidget);
-        // On the chat tab the Space line lives in the Nova header itself.
+        // The Nova header names only Nova; the Space is in the drawer.
         expect(find.byType(StandaloneSpaceBar), findsNothing);
         expect(find.byType(NovaHomeHeader), findsOneWidget);
-        expect(find.textContaining(space.name), findsOneWidget);
+        expect(find.textContaining(space.name), findsNothing);
         expect(SpaceStorage.active?.id, space.id);
         expect(nativeCalls, contains('prepareSpaceDirectory'));
         final panel = tester.state<LocalChatPanelState>(

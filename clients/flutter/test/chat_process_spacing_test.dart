@@ -121,8 +121,7 @@ void main() {
           gap(find.widgetWithText(ListTile, 'page.html'), thoughts.at(1)),
           closeTo(16, .01),
         );
-        // Only the turn's last text ends in the 32 px action row; earlier
-        // texts keep the 24 px bottom padding.
+        // Messages carry no action row: every text keeps 24 px below it.
         expect(
           gap(reply('Final paragraph one'), reply('Final paragraph two')),
           closeTo(24, .01),
@@ -131,8 +130,8 @@ void main() {
           (widget) =>
               widget is Container && widget.constraints?.maxWidth == 300,
         );
-        expect(gap(users.first, tools.at(0)), closeTo(32, .01));
-        expect(gap(reply('Final paragraph two'), users.last), closeTo(32, .01));
+        expect(gap(users.first, tools.at(0)), closeTo(24, .01));
+        expect(gap(reply('Final paragraph two'), users.last), closeTo(24, .01));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

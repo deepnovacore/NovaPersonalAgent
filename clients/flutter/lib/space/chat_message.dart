@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../ui/components.dart';
 import '../ui/theme.dart';
 import 'voice_message.dart';
 
@@ -148,12 +149,16 @@ class SpaceChatMessage extends StatelessWidget {
                             horizontal: 17,
                             vertical: 13,
                           ),
-                          child: SelectableText(
-                            text,
-                            style: TextStyle(
-                              color: Nova.text,
-                              fontSize: 16,
-                              height: 1.5,
+                          child: MessageHold(
+                            copy: text,
+                            language: language,
+                            child: Text(
+                              text,
+                              style: TextStyle(
+                                color: Nova.text,
+                                fontSize: 16,
+                                height: 1.5,
+                              ),
                             ),
                           ),
                         ),
@@ -175,12 +180,16 @@ class SpaceChatMessage extends StatelessWidget {
                     language: language,
                   )
                 else if (text.isNotEmpty)
-                  SelectableText(
-                    text,
-                    style: TextStyle(
-                      color: Nova.text,
-                      fontSize: 16,
-                      height: 1.6,
+                  MessageHold(
+                    copy: text,
+                    language: language,
+                    child: Text(
+                      text,
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 16,
+                        height: 1.6,
+                      ),
                     ),
                   ),
                 ?note,

@@ -397,7 +397,7 @@ void main() {
       expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
       expect(find.byType(LocalChatPanel), findsOneWidget);
       const message =
-          'Call cleanup failed. Your microphone or call service may still be running.';
+          'The call didn’t fully close; the microphone may still be on. End it from the notification.';
       expect(find.text(message), findsNothing);
       gate.complete();
       await tester.pumpAndSettle();

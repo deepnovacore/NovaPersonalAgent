@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
@@ -31,30 +31,104 @@ class GoalsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
-        child: SizedBox(
-          width: double.infinity,
-          child: CupertinoSlidingSegmentedControl<GoalsSection>(
-            groupValue: section,
-            backgroundColor: Nova.cell,
-            // Dark sheetCell equals cell, which would hide the selection.
-            thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
-            onValueChanged: (value) {
-              if (value != null) onSection(value);
-            },
-            children: {
+      // Scrolls sideways rather than overflowing at large text.
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+          child: Row(
+            children: [
               for (final item in GoalsSection.values)
-                item: Text(switch (item) {
-                  GoalsSection.goals => t('目标', 'Goals'),
-                  GoalsSection.todos => t('待办', 'To-dos'),
-                  GoalsSection.ideas => t('想法', 'Ideas'),
-                }, style: TextStyle(color: Nova.text, fontSize: 13)),
-            },
+                _Label(
+                  key: ValueKey('goals.${item.name}'),
+                  label: switch (item) {
+                    GoalsSection.goals => t('目标', 'Goals'),
+                    GoalsSection.todos => t('待办', 'To-dos'),
+                    GoalsSection.ideas => t('想法', 'Ideas'),
+                  },
+                  selected: item == section,
+                  onTap: () => onSection(item),
+                ),
+            ],
           ),
         ),
       ),
       Expanded(child: body(section)),
     ],
   );
+}
+
+/// One heading-sized label of the Goals tab, a dot under the chosen one.
+class _Label extends StatelessWidget {
+  const _Label({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return Semantics(
+      container: true,
+      selected: selected,
+      button: true,
+      inMutuallyExclusiveGroup: true,
+      label: label,
+      onTap: onTap,
+      child: InkWell(
+        // Focusable, and Enter or Space picks it, like the control it
+        // replaced; no ripple on a heading.
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        excludeFromSemantics: true,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: ExcludeSemantics(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  AnimatedDefaultTextStyle(
+                    duration: duration,
+                    style: TextStyle(
+                      color: selected ? Nova.text : Nova.tertiary,
+                      fontSize: selected ? 20 : 17,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      height: 1.3,
+                    ),
+                    child: Text(label),
+                  ),
+                  const SizedBox(height: 3),
+                  AnimatedOpacity(
+                    duration: duration,
+                    opacity: selected ? 1 : 0,
+                    child: Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: Nova.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

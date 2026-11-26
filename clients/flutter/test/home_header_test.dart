@@ -21,7 +21,6 @@ void main() {
           avatar: avatar,
           onMenu: onMenu ?? () {},
           onCall: onCall ?? () {},
-          subtitle: '独立运行',
           calling: calling,
           callAvailable: callAvailable,
           callVisible: callVisible,
@@ -53,7 +52,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.tap(find.byKey(const ValueKey('home.call')));
       expect((menu, call), (1, 1));
-      expect(find.textContaining('独立运行'), findsOneWidget);
+      expect(find.text('Nova'), findsOneWidget);
+      expect(find.textContaining('独立运行'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

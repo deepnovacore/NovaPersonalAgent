@@ -6,6 +6,7 @@ import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import '../ui/components.dart';
 import '../ui/theme.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
@@ -32,7 +33,6 @@ import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
 import '../agent_core/tool_registry.dart';
 import 'dart:convert';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
@@ -82,14 +82,8 @@ Future<void> showLocalModelSettings(
 }
 
 class _TurnActions {
-  const _TurnActions({
-    required this.copy,
-    required this.feedback,
-    required this.regenerate,
-  });
+  const _TurnActions({required this.copy, required this.regenerate});
   final String copy;
-  // The message whose stored feedback the turn shows and toggles.
-  final Map feedback;
   final bool regenerate;
 }
 
@@ -168,8 +162,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   late final VoiceSettings _voiceSettings =
       widget.voiceSettings ?? VoiceSettings();
   bool atBottom = true;
-  String? _copiedKey;
-  Timer? _copyTimer;
   Map<String, _TurnActions> _actions = const {};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   SharedIdeas? _ideas;
@@ -270,8 +262,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         SnackBar(
           content: Text(
             t(
-              '无法读取语音设置，请稍后重试',
-              'Unable to read speech settings. Try again later.',
+              '语音设置暂时读不到，过一会儿再试试。',
+              'I can’t read the speech settings right now. Try again in a moment.',
             ),
           ),
         ),
@@ -367,7 +359,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   @override
   void dispose() {
-    _copyTimer?.cancel();
     _saveDrafts();
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
@@ -431,8 +422,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           SnackBar(
             content: Text(
               t(
-                '无法导入文件。仅支持 PDF、XLSX、CSV、TXT、MD、JSON，每个不超过 25 MiB；不接受符号链接。',
-                'Could not import. Use PDF, XLSX, CSV, TXT, MD or JSON, at most 25 MiB each; no symlinks.',
+                '这个文件我打不开。可以发 PDF、XLSX、CSV、TXT、MD、JSON，每个不超过 25 MiB。',
+                'I can’t open that file. Send PDF, XLSX, CSV, TXT, MD or JSON, up to 25 MiB each.',
               ),
             ),
           ),
@@ -522,8 +513,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               SnackBar(
                 content: Text(
                   t(
-                    '暂未发送，语音回复仍在结束中。草稿已保留，请稍后重试。',
-                    'Not sent. Wait for the voice response to finish, then retry. Your draft is preserved.',
+                    '我还在说上一句，等我说完再发。草稿给你留着。',
+                    'I’m still finishing my last sentence. Send it once I’m done; your draft is kept.',
                   ),
                 ),
               ),
@@ -573,8 +564,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           SnackBar(
             content: Text(
               t(
-                '暂未发送，草稿已保留，请稍后重试。',
-                'Not sent. Your draft is preserved; try again shortly.',
+                '这条没发出去，草稿还在，等一下再试试。',
+                'That didn’t send. Your draft is still here; try again in a moment.',
               ),
             ),
           ),
@@ -635,18 +626,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'Shorten the message and try again.',
     ),
     'experience_text_busy' => t(
-      '体验服务正在处理另一条消息，请稍后重试。',
-      'The experience service is processing another message. Try again shortly.',
+      '我还在回上一条，稍等一下再发。',
+      'I’m still answering the last one. Send this in a moment.',
     ),
     'experience_text_upstream_unavailable' ||
     'experience_gateway_unavailable' ||
     'experience_unavailable' => t(
-      '体验服务暂时不可用，请稍后重试。',
-      'The experience service is temporarily unavailable. Try again shortly.',
+      '体验服务这会儿有点挤，稍等一下再发。',
+      'The trial service is busy right now. Try again in a moment.',
     ),
     'experience_rate_limited' => t(
-      '体验服务暂时受限，请稍后重试。',
-      'The experience service is temporarily rate limited. Try again shortly.',
+      '体验额度暂时用得差不多了，晚点再来，或者换成自己的模型服务。',
+      'The trial allowance is nearly used up for now. Come back later, or switch to your own model service.',
     ),
     'provider_credential_missing' || 'invalid_model_settings' => t(
       '自配模型缺少有效密钥，请检查模型设置。',
@@ -661,8 +652,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'iOS ended background execution. Progress was saved; continue here.',
     ),
     'process_interrupted' => t(
-      '上次运行被系统中断，进度已恢复。已执行的操作不会自动重复。',
-      'The previous run was interrupted. Saved progress was restored without replaying actions.',
+      '上次被系统打断了，进度已经找回来。做过的操作不会再做一遍。',
+      'Last time I was interrupted. Progress is back, and nothing already done will be repeated.',
     ),
     'tool_execution_incomplete' => t(
       '操作未完成，请查看操作结果。',
@@ -670,8 +661,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     ),
     'cancelled' => t('已停止生成', 'Response stopped'),
     'model_timeout' => t(
-      '模型长时间没有新输出，本次已中断。可以继续让 Nova 完成。',
-      'The model stopped sending output. You can ask Nova to continue.',
+      '模型半天没回应，我先停下了。说「继续」我接着做。',
+      'The model went quiet, so I stopped. Say “continue” and I’ll pick it up.',
     ),
     'model_settings_unavailable' => t(
       '暂时无法读取模型设置。',
@@ -686,20 +677,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'The network is unavailable. Progress was saved.',
     ),
     'model_http_401' || 'model_http_403' => t(
-      '模型服务拒绝访问，请检查密钥与服务权限。',
-      'The model provider refused access. Check its key and permissions.',
+      '模型服务不认这把钥匙。去「设置 › 模型服务」看看密钥对不对。',
+      'The model service didn’t accept the key. Check it in Settings › Model services.',
     ),
     'model_http_429' => t(
-      '模型服务暂时限流或额度不足，请稍后重试。',
-      'The model provider is rate limited or out of quota. Try later.',
+      '模型服务那边有点忙，或者额度用完了。过一会儿再试，或者换个服务。',
+      'The model service is busy or out of quota. Try again later, or switch services.',
     ),
     'invalid_model_response' => t(
-      '模型服务返回了无法处理的结果，未执行其中的操作。',
-      'The model provider returned an invalid result. No actions from it were executed.',
+      '模型服务回了一段我看不懂的内容，我没有照着做。',
+      'The model service sent back something I couldn’t read, so I didn’t act on it.',
     ),
     'model_request_failed' => t(
-      '模型服务连接中断，本次未完成。',
-      'The model provider connection was interrupted.',
+      '刚才和模型服务断线了，这次没做完。说「继续」我接着来。',
+      'I lost the connection to the model service before finishing. Say “continue” and I’ll pick it up.',
     ),
     'model_output_limit' => t(
       '这次生成达到模型输出上限，请让 Nova 分步完成。',
@@ -714,8 +705,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'The task stopped partway through. Dispatched steps are accounted for; check them in the app before running again.',
     ),
     'tool_outcome_unknown' => t(
-      '这一步的结果没有确认，我没有重试。可以看下面的步骤核对。',
-      'The result of this step was not confirmed, and I did not retry. Check the steps below.',
+      '这一步做没做成我拿不准，就没有重试。你可以看看下面的步骤。',
+      'I’m not sure this step went through, so I didn’t retry it. Have a look at the steps below.',
     ),
     'tool_failed' => t(
       '这一步没有完成，原因在下面的步骤里。',
@@ -738,8 +729,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'This turn reached its action limit. You can continue chatting.',
     ),
     _ => t(
-      '这次执行未完成，已保留当前进度。',
-      'This run did not complete. Its progress was saved.',
+      '这次没做完，进度都留着。说「继续」我接着来。',
+      'I didn’t finish this time, but the progress is saved. Say “continue” and I’ll pick it up.',
     ),
   };
 
@@ -954,34 +945,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     );
   }
 
-  Widget _action(
-    IconData icon,
-    String tooltip,
-    VoidCallback? pressed, {
-    bool selected = false,
-  }) => SizedBox(
-    width: 32,
-    height: 32,
-    child: IconButton(
-      tooltip: tooltip,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-      iconSize: 17,
-      color: selected ? Nova.accent : Nova.tertiary,
-      icon: Icon(icon),
-      onPressed: pressed,
-    ),
-  );
-
-  Future<void> _feedback(Map message, String value) async {
-    await widget.host.store.setFeedback(
-      widget.conversationId,
-      message['time'] as String,
-      message['feedback'] == value ? null : value,
-    );
-    if (mounted) setState(() {});
-  }
-
   // One action row per turn, keyed by the time of the turn's last finished
   // assistant text. A late delegate result joins the turn that dispatched it.
   Map<String, _TurnActions> _turnActions(List messages, bool runningHere) {
@@ -1017,10 +980,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             copy: widget.showProcess
                 ? turns[i].map((m) => m['content'] as String).join('\n\n')
                 : turns[i].last['content'] as String,
-            feedback: turns[i].lastWhere(
-              (m) => m['feedback'] is String,
-              orElse: () => turns[i].last,
-            ),
             regenerate:
                 widget.onTaskText == null &&
                 i == latest &&
@@ -1065,85 +1024,27 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         ? (message['time'] is String
               ? text.split(localAttachmentHeader).first.trimRight()
               : '')
-        : actions?.copy ?? '';
-    final feedback = actions?.feedback['feedback'];
-    final copyKey = '${message['time']}:${message['role']}';
-    final copied = _copiedKey == copyKey;
+        : actions?.copy ?? (process || message['time'] is! String ? '' : text);
+    final regenerate = actions?.regenerate == true && _canRegenerate;
+    final body = _messageBody(message, text, reasoning, user, process);
     return Padding(
       padding: EdgeInsets.only(
-        bottom: process
-            ? 8
-            : copyText.isEmpty
-            ? 24
-            : 0,
+        bottom: process ? 8 : 24,
       ),
-      child: Column(
-        crossAxisAlignment: user
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.stretch,
-        children: [
-          _messageBody(message, text, reasoning, user, process),
-          if (copyText.isNotEmpty)
-            Row(
-              mainAxisSize: user ? MainAxisSize.min : MainAxisSize.max,
-              children: [
-                if (actions != null) ...[
-                  if (actions.regenerate)
-                    _action(
-                      LucideIcons.rotateCw,
-                      t('重新生成', 'Regenerate'),
-                      _canRegenerate
-                          ? () => unawaited(_regenerate(message))
-                          : null,
-                    ),
-                  _action(
-                    LucideIcons.thumbsUp,
-                    t('赞', 'Like'),
-                    () => unawaited(_feedback(actions.feedback, 'like')),
-                    selected: feedback == 'like',
-                  ),
-                  _action(
-                    LucideIcons.thumbsDown,
-                    t('踩', 'Dislike'),
-                    () => unawaited(_feedback(actions.feedback, 'dislike')),
-                    selected: feedback == 'dislike',
-                  ),
-                ],
-                SizedBox(
-                  width: 32,
-                  height: 32,
-                  child: IconButton(
-                    key: ValueKey('copy:$copyKey'),
-                    tooltip: copied ? t('已复制', 'Copied') : t('复制', 'Copy'),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 32,
-                    ),
-                    iconSize: 17,
-                    color: Nova.tertiary,
-                    icon: Icon(
-                      copied ? LucideIcons.check : LucideIcons.copy,
-                      color: copied ? Nova.accent : Nova.tertiary,
-                    ),
-                    onPressed: () => unawaited(_copyMessage(copyKey, copyText)),
-                  ),
-                ),
-              ],
+      // No row of keys under each message: holding it offers copy, and
+      // regenerate on the latest reply.
+      child: copyText.isEmpty
+          ? body
+          : MessageHold(
+              key: ValueKey('message:${message['time']}:${message['role']}'),
+              copy: copyText,
+              language: widget.language,
+              onRegenerate: regenerate
+                  ? () => unawaited(_regenerate(message))
+                  : null,
+              child: body,
             ),
-        ],
-      ),
     );
-  }
-
-  Future<void> _copyMessage(String key, String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) return;
-    _copyTimer?.cancel();
-    setState(() => _copiedKey = key);
-    _copyTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) setState(() => _copiedKey = null);
-    });
   }
 
   Widget _messageBody(
@@ -1195,7 +1096,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               ),
             if (text.isNotEmpty)
               user
-                  ? SelectableText(
+                  ? Text(
                       text,
                       style: const TextStyle(fontSize: 16, height: 1.5),
                     )
@@ -1233,7 +1134,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 child: Text(
                   message['error'] is String
                       ? _error(message['error'] as String)
-                      : t('回复已中断', 'Response interrupted'),
+                      : t('这条回复没说完', 'This reply was cut short'),
                   style: TextStyle(color: Nova.secondary, fontSize: 12),
                 ),
               ),
@@ -1731,10 +1632,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
                     child: Container(
-                      decoration: BoxDecoration(
-                        color: Nova.inset,
-                        borderRadius: BorderRadius.circular(26),
-                      ),
+                      decoration: novaFloating(context, radius: 28),
                       padding: EdgeInsets.fromLTRB(
                         voiceInput ? 6 : 18,
                         6,
@@ -1792,8 +1690,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                       decoration: InputDecoration(
                                         hintMaxLines: 1,
                                         hintText: t(
-                                          '发消息给 Nova',
-                                          'Message Nova',
+                                          '想聊点什么？',
+                                          'What’s on your mind?',
                                         ),
                                         filled: false,
                                         border: InputBorder.none,
@@ -1840,7 +1738,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                           icon: Icon(
                                             LucideIcons.paperclip,
                                             size: 22,
-                                            color: Nova.tertiary,
+                                            color: Nova.secondary,
                                           ),
                                         )
                                       : IconButton(
@@ -1854,6 +1752,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                   attachments.length >= 4
                                               ? null
                                               : _pickAttachment,
+                                          color: Nova.secondary,
                                           icon: const Icon(
                                             LucideIcons.paperclip,
                                             size: 22,
@@ -1876,38 +1775,36 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                     // Live voice starts from the header's
                                     // call key, so this key only sends or
                                     // stops.
-                                    return Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton.filled(
-                                          tooltip: runningHere
-                                              ? t('停止', 'Stop')
-                                              : stopTask
-                                              ? t('停止任务', 'Stop task')
-                                              : t('发送', 'Send'),
-                                          style: IconButton.styleFrom(
-                                            backgroundColor: Nova.accent,
-                                            foregroundColor: Nova.onAccent,
-                                            disabledBackgroundColor:
-                                                Nova.separator,
-                                            disabledForegroundColor:
-                                                Nova.tertiary,
-                                          ),
-                                          onPressed: stopTask
-                                              ? widget.onCancelExternalTask
-                                              : dictation?.busy == true ||
-                                                    pickingAttachment ||
-                                                    (!runningHere && empty)
-                                              ? null
-                                              : _send,
-                                          icon: Icon(
-                                            stop
-                                                ? LucideIcons.square
-                                                : LucideIcons.arrowUp,
-                                            size: 22,
-                                          ),
+                                    return ComposerSendKey(
+                                      visible: stop || !empty,
+                                      child: IconButton.filled(
+                                        tooltip: runningHere
+                                            ? t('停止', 'Stop')
+                                            : stopTask
+                                            ? t('停止任务', 'Stop task')
+                                            : t('发送', 'Send'),
+                                        style: IconButton.styleFrom(
+                                          backgroundColor: Nova.accent,
+                                          foregroundColor: Nova.onAccent,
+                                          disabledBackgroundColor:
+                                              Nova.separator,
+                                          disabledForegroundColor:
+                                              Nova.tertiary,
                                         ),
-                                      ],
+                                        onPressed: stopTask
+                                            ? widget.onCancelExternalTask
+                                            : dictation?.busy == true ||
+                                                  pickingAttachment ||
+                                                  (!runningHere && empty)
+                                            ? null
+                                            : _send,
+                                        icon: Icon(
+                                          stop
+                                              ? LucideIcons.square
+                                              : LucideIcons.arrowUp,
+                                          size: 22,
+                                        ),
+                                      ),
                                     );
                                   },
                                 ),

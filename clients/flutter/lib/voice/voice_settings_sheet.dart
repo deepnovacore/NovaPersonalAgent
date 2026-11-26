@@ -192,8 +192,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         'audio_stopped' ||
         'audio_stalled' => t('无法播放音频，请稍后重试', 'Could not play audio; try again'),
         _ => t(
-          '试听失败，请检查服务地址、网络和密钥',
-          'Preview failed; check the address, network and key',
+          '试听没出声，检查一下服务地址、网络和密钥。',
+          'No sound came through. Check the address, network and key.',
         ),
       },
     };

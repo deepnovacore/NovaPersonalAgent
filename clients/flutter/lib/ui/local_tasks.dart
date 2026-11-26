@@ -203,7 +203,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
         if (error != null) NovaNotice(error!),
         if (tasks.isEmpty)
           const EmptyNote(
-            '本机任务不依赖电脑连接。完成结果会在这里等待核验。',
+            '交给我在手机上办的事会出现在这里，做完等你过目。',
             icon: LucideIcons.badgeCheck,
           ),
         for (final task in tasks)

@@ -68,8 +68,12 @@ class WorkbenchPage extends StatefulWidget {
     this.language = 'en',
     this.localProfile,
     this.profileScope = 'host',
+    this.emptyGlyph,
   });
   final PersonalStore store;
+
+  /// Drawn over an empty to-do, idea or goal list, such as the user's avatar.
+  final Widget? emptyGlyph;
 
   /// Keys the Profile's "last visit" time; one per Space so profiles never
   /// borrow each other's visits.
@@ -494,21 +498,51 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           'Goals you set yourself live here; the directions below are not added automatically.',
     }[tab]!;
     final emptyText = {
-      'todos': 'No open todos',
-      'ideas': 'No ideas yet',
-      'goals': 'No goals yet',
+      'todos':
+          'Anything to remember, hand it to me and I’ll remind you when it’s time.',
+      'ideas':
+          'Park passing thoughts here. When you want to dig into one, we’ll talk it through.',
+      'goals':
+          'What’s one thing you’d like to get done lately? I’ll break it into small steps.',
     }[tab]!;
+    final bare = cards.isEmpty && !hasRecap;
+    final create = store.available ? () => unawaited(_create()) : null;
+    final discuss = widget.onDelegate;
     return [
-      if (!hasRows)
+      if (!hasRows && !bare) EmptyNote(t(emptyHint)),
+      if (!hasRows && bare)
         EmptyNote(
-          t(cards.isEmpty && !hasRecap ? emptyText : emptyHint),
-          icon: cards.isEmpty && !hasRecap
-              ? const {
-                  'todos': LucideIcons.circleCheck,
-                  'ideas': LucideIcons.lightbulb,
-                  'goals': LucideIcons.flag,
-                }[tab]
-              : null,
+          t(emptyText),
+          title: t(
+            const {
+              'todos': 'All clear',
+              'ideas': 'No ideas yet',
+              'goals': 'No goals yet',
+            }[tab]!,
+          ),
+          glyph: widget.emptyGlyph,
+          icon: const {
+            'todos': LucideIcons.circleCheck,
+            'ideas': LucideIcons.lightbulb,
+            'goals': LucideIcons.flag,
+          }[tab],
+          actions: [
+            if (tab == 'goals' && discuss != null)
+              (
+                label: t('Talk it over with Nova'),
+                onPressed: () => discuss(t('I want to set a goal: ')),
+              ),
+            (
+              label: t(
+                const {
+                  'todos': 'Note a to-do',
+                  'ideas': 'Note an idea',
+                  'goals': 'Write one myself',
+                }[tab]!,
+              ),
+              onPressed: create,
+            ),
+          ],
         ),
       if (hasRecap)
         NovaSection(

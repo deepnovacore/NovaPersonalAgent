@@ -13,7 +13,7 @@ List<(String, String, IconData)> conversationSettingsRows(String language) => [
   ('devices', language == 'zh' ? '设备' : 'Devices', LucideIcons.monitor),
   (
     'pet_avatar',
-    language == 'zh' ? '星核兽头像' : 'Star Beast avatar',
+    language == 'zh' ? '头像' : 'Avatar',
     LucideIcons.circleUserRound,
   ),
 ];
@@ -75,7 +75,7 @@ class SettingsGroup extends StatelessWidget {
     this.onSelected,
     this.disabled = const {},
   });
-  final String title;
+  final String? title;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
   final String? selected;

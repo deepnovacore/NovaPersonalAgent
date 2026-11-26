@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'settings_sheet.dart';
 import 'theme.dart';
 
-/// One group of [SettingsPage]: rows are (id, label, icon).
+/// One group of [SettingsPage]: rows are (id, label, icon). A null [title]
+/// shows the group without a header.
 class SettingsSection {
   const SettingsSection(
     this.title,
@@ -12,28 +13,32 @@ class SettingsSection {
     this.subtitles = const {},
     this.disabled = const {},
   });
-  final String title;
+  final String? title;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
   final Set<String> disabled;
 }
 
 /// Pushes the full-screen Settings. A row opens its page on top of Settings,
-/// so going back from it returns here, not to the chat.
+/// so going back from it returns here, not to the chat. [title] retitles
+/// the page for other lists of the same kind.
 Future<void> showSettingsPage(
   BuildContext context, {
   required String Function() language,
   required List<SettingsSection> Function() sections,
   required Future<void> Function(String id) onOpen,
   Listenable? changes,
+  String Function()? title,
+  String routeName = 'settings',
 }) => Navigator.of(context).push<void>(
   CupertinoPageRoute(
-    settings: const RouteSettings(name: 'settings'),
+    settings: RouteSettings(name: routeName),
     builder: (_) => SettingsPage(
       language: language,
       sections: sections,
       onOpen: onOpen,
       changes: changes,
+      title: title,
     ),
   ),
 );
@@ -45,7 +50,11 @@ class SettingsPage extends StatefulWidget {
     required this.sections,
     required this.onOpen,
     this.changes,
+    this.title,
   });
+
+  /// Replaces "Settings" as the page title.
+  final String Function()? title;
 
   /// Read on every build: changing the language here retitles the page.
   final String Function() language;
@@ -102,7 +111,7 @@ class _SettingsPageState extends State<SettingsPage> {
         backgroundColor: Nova.sheet,
         centerTitle: true,
         title: Text(
-          zh ? '设置' : 'Settings',
+          widget.title?.call() ?? (zh ? '设置' : 'Settings'),
           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
         ),
       ),

@@ -80,7 +80,7 @@ class MyOverview extends StatelessWidget {
       if (onExperienceCode != null)
         (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
       if (onPetAvatar != null)
-        (LucideIcons.smile, t('星核兽头像', 'Star Beast avatar'), onPetAvatar!),
+        (LucideIcons.smile, t('头像', 'Avatar'), onPetAvatar!),
       if (onSettings != null)
         (LucideIcons.settings2, t('设置', 'Settings'), onSettings!),
     ];
@@ -159,8 +159,8 @@ class MyOverview extends StatelessWidget {
               else
                 Text(
                   t(
-                    '还没有个人介绍。多聊几次，Nova 会慢慢了解你。',
-                    'No introduction yet. Nova will get to know you as you chat.',
+                    '我还在认识你。多聊几次，我会把记住的你写在这里。',
+                    'I’m still getting to know you. Chat a little more and I’ll write down what I learn here.',
                   ),
                   style: TextStyle(
                     color: Nova.secondary,
@@ -235,8 +235,8 @@ class MyOverview extends StatelessWidget {
               diary?.text.replaceAll(RegExp(r'\s*\n\s*'), ' ') ??
                   diaryHint ??
                   t(
-                    '还没有日记。聊过天之后，Nova 会写下那一天。',
-                    'No diary yet. After you chat, Nova writes about that day.',
+                    '日记本还是新的。今天跟我聊聊，晚上我把这一天写下来。',
+                    'The diary is still blank. Chat with me today and I’ll write the day down tonight.',
                   ),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,

@@ -151,7 +151,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 20));
         }
         expect(
-          find.text('Could not open local chat. Please retry.'),
+          find.text('The chat didn’t open. Try again?'),
           findsNothing,
           reason: persona.id,
         );

@@ -60,6 +60,34 @@ abstract final class Nova {
   static Color get red => _p(0xffb42318, 0xffff7b72);
 }
 
+/// The raised material of the floating bottom bar and the composer above
+/// it: one surface, border and shadow, so the two read as a pair. [raised]
+/// gives the bar its deeper shadow; the composer sits a step lower.
+BoxDecoration novaFloating(
+  BuildContext context, {
+  required double radius,
+  bool raised = false,
+}) {
+  final contrast = MediaQuery.highContrastOf(context);
+  return BoxDecoration(
+    color: Nova.dark ? Nova.cell : Nova.page,
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(
+      color: Nova.separator.withValues(alpha: contrast ? 1 : .7),
+      width: contrast ? 1 : .6,
+    ),
+    boxShadow: [
+      BoxShadow(
+        color: Colors.black.withValues(
+          alpha: Nova.dark ? (raised ? .42 : .3) : (raised ? .11 : .07),
+        ),
+        blurRadius: raised ? 24 : 16,
+        offset: Offset(0, raised ? 8 : 4),
+      ),
+    ],
+  );
+}
+
 BoxDecoration get novaBackground => BoxDecoration(color: Nova.page);
 
 Color get novaTimelineAccent => Nova.accent;

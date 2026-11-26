@@ -126,7 +126,7 @@ void main() {
       expect(find.text('今天'), findsOneWidget);
       expect(find.text('10月19日 · 星期一'), findsOneWidget);
       expect(find.byKey(const ValueKey('timeline-today-date')), findsOneWidget);
-      expect(find.text('今天暂无安排'), findsOneWidget);
+      expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('timeline-plans-label')),
         findsOneWidget,

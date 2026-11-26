@@ -706,8 +706,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (startupFailure != null && mounted) {
       setState(
         () => startupError = _t(
-          '无法打开本机对话，请重试。',
-          'Could not open local chat. Please retry.',
+          '对话没打开，再试一次？',
+          'The chat didn’t open. Try again?',
         ),
       );
     }
@@ -870,8 +870,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           SnackBar(
             content: Text(
               _t(
-                '通话清理失败，麦克风或通话服务可能仍在运行。',
-                'Call cleanup failed. Your microphone or call service may still be running.',
+                '通话没完全关掉，麦克风可能还开着。可以从通知栏结束它。',
+                'The call didn’t fully close; the microphone may still be on. End it from the notification.',
               ),
             ),
           ),
@@ -950,7 +950,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('无法创建任务，请重试', 'Could not create task'))),
+          SnackBar(
+            content: Text(
+              _t('新话题没开成，再试一次？', 'Couldn’t start a new chat. Try again?'),
+            ),
+          ),
         );
       }
     } finally {
@@ -1009,9 +1013,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              _t('无法打开任务，请重试', 'Could not open task. Please retry.'),
-            ),
+            content: Text(_t('没打开这件事，再试一次？', 'Couldn’t open that. Try again?')),
           ),
         );
       }
@@ -1450,8 +1452,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           SnackBar(
             content: Text(
               _t(
-                '主对话暂时无法发送，请稍后重试。',
-                'Main chat is unavailable. Try again shortly.',
+                '这个话题没发出去，等一下再点一次。',
+                'That didn’t send. Tap it again in a moment.',
               ),
             ),
           ),
@@ -1483,6 +1485,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         profileScope: 'host.${widget.space?.id ?? ''}',
         language: language,
         showHeading: false,
+        emptyGlyph: PetAvatar(
+          store: petAvatarStore,
+          size: 72,
+          borderRadius: BorderRadius.circular(36),
+        ),
         localProfile: _experience && page == 5
             ? (_) => _personaProfile()
             : page != 5 || connector == null
@@ -1529,7 +1536,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         builder: (_) => Scaffold(
           backgroundColor: Nova.sheet,
           appBar: AppBar(
-            title: Text(page == 1 ? _t('资讯', 'Feeds') : _t('个人资料', 'Profile')),
+            title: Text(page == 1 ? _t('资讯', 'Feeds') : _t('关于你', 'About you')),
           ),
           body: _workbench(page),
         ),
@@ -1668,6 +1675,42 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
+  /// What Nova does for you, a step below the drawer.
+  Future<void> _abilities() async {
+    if (!mounted) return;
+    final calls = callController;
+    await showSettingsPage(
+      context,
+      routeName: 'abilities',
+      title: () => _t('能帮你做的事', 'What I can do'),
+      language: () => language,
+      changes: Listenable.merge([?callController]),
+      sections: () => [
+        SettingsSection(
+          null,
+          [
+            if (calls != null)
+              ('calls', _t('AI 接打电话', 'AI phone calls'), LucideIcons.phoneCall),
+            (
+              'local_schedules',
+              _t('手机定时任务', 'Phone schedules'),
+              LucideIcons.calendar,
+            ),
+            ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
+            ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
+          ],
+          subtitles: {
+            if (calls != null)
+              'calls': calls.answering.enabled
+                  ? _t('待命中', 'Standing by')
+                  : _t('未开启', 'Off'),
+          },
+        ),
+      ],
+      onOpen: _openSetting,
+    );
+  }
+
   Future<void> _settings() async {
     if (!mounted) return;
     await showSettingsPage(
@@ -1722,11 +1765,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
-        (
-          'pet_avatar',
-          _t('星核兽头像', 'Star Beast avatar'),
-          LucideIcons.circleUserRound,
-        ),
+        ('pet_avatar', _t('头像', 'Avatar'), LucideIcons.circleUserRound),
       ]),
       SettingsSection(_t('手机与设备', 'Phone and devices'), [
         ...phoneControlSettingsRows(language, available: phoneChannel != null),
@@ -1750,7 +1789,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     switch (choice) {
       case 'local_schedules':
         final runner = localSchedules;
-        if (runner != null) {
+        if (runner == null) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(
+                _t(
+                  '定时任务还没准备好，稍等一下再来。',
+                  'Schedules aren’t ready yet. Try again in a moment.',
+                ),
+              ),
+            ),
+          );
+        } else {
           await Navigator.of(context).push<void>(
             MaterialPageRoute(
               builder: (_) => LocalSchedulesPage(runner: runner),
@@ -1873,7 +1923,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              _t('无法读取模型设置，请重试。', 'Could not read model settings. Try again.'),
+              _t(
+                '模型设置暂时读不到，再试一次？',
+                'I can’t read the model settings right now. Try again?',
+              ),
             ),
           ),
         );
@@ -2290,12 +2343,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool get _voiceLive =>
       phoneVoice?.active == true || phoneVoice?.connecting == true;
 
-  /// The Nova chat's header: drawer, the pet, and a call to Nova. Inside a
-  /// Space the name pill also says which Space this is.
+  /// The Nova chat's header: drawer, the pet, and a call to Nova. Which
+  /// Space this is shows in the drawer.
   PreferredSizeWidget _novaBar() => NovaHomeHeader(
     avatar: petAvatarStore,
+    compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
     language: language,
-    subtitle: widget.space?.name,
     calling: _voiceLive,
     onMenu: _openDrawer,
     onCall: _openVoice,
@@ -2309,6 +2362,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final host = agentCore;
     final space = widget.space;
     final calls = callController;
+    final diary = _diary;
     final blocked = host == null || _mainClearBlocked(host);
     final empty =
         host == null ||
@@ -2318,10 +2372,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return NovaDrawer(
       avatar: petAvatarStore,
       language: language,
-      title: space?.name ?? 'NovaCore',
+      title: 'Nova',
       subtitle: space == null
           ? _t('在这台手机上', 'On this phone')
-          : _t('独立运行', 'On this device'),
+          : _t('${space.name} · 独立运行', '${space.name} · On this device'),
       headerActions: [
         if (space != null && widget.onSwitchSpace != null)
           NovaDrawerItem(
@@ -2333,38 +2387,47 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ],
       items: [
         NovaDrawerItem(
-          id: 'new_task',
-          icon: LucideIcons.squarePen,
-          label: _t('新任务', 'New task'),
-          onTap: host == null ? null : () => unawaited(_newChat()),
+          id: 'call',
+          icon: LucideIcons.phone,
+          label: _t('打个电话', 'Call'),
+          subtitle: _voiceLive ? _t('通话中', 'On a call') : null,
+          // Nothing to call until the voice session and the chat are up.
+          onTap: _voiceLive || phoneVoice != null && chatId != null
+              ? _openVoice
+              : null,
         ),
-        if (calls != null)
+        if (diary != null)
           NovaDrawerItem(
-            id: 'calls',
-            icon: LucideIcons.phoneCall,
-            label: _t('AI 接打电话', 'AI phone calls'),
-            subtitle: calls.answering.enabled
-                ? _t('待命中', 'Standing by')
-                : _t('未开启', 'Off'),
-            onTap: () => unawaited(_openSetting('calls')),
+            id: 'diary',
+            icon: LucideIcons.notebookPen,
+            label: _t('日记', 'Diary'),
+            subtitle: switch (diary.entries.firstOrNull) {
+              final entry? => diaryDate(entry.day, language),
+              null => _t('今晚写第一篇', 'First one tonight'),
+            },
+            onTap: () => _openDiaryPage(diary),
           ),
         NovaDrawerItem(
-          id: 'connectors',
-          icon: LucideIcons.link,
-          label: _t('连接器', 'Connectors'),
-          onTap: () => unawaited(_openSetting('connectors')),
+          id: 'about_you',
+          icon: LucideIcons.userRound,
+          label: _t('关于你', 'About you'),
+          onTap: () => unawaited(_workspace(5)),
         ),
         NovaDrawerItem(
-          id: 'local_schedules',
-          icon: LucideIcons.calendar,
-          label: _t('手机定时任务', 'Phone schedules'),
-          onTap: () => unawaited(_openSetting('local_schedules')),
+          id: 'news',
+          icon: LucideIcons.newspaper,
+          label: _t('为你挑的资讯', 'News for you'),
+          onTap: () => unawaited(_workspace(1)),
         ),
         NovaDrawerItem(
-          id: 'tasks',
-          icon: LucideIcons.clock,
-          label: _t('执行记录', 'Activity'),
-          onTap: () => unawaited(_openSetting('tasks')),
+          id: 'abilities',
+          icon: LucideIcons.sparkles,
+          label: _t('能帮你做的事', 'What I can do'),
+          subtitle: calls?.answering.enabled == true
+              ? _t('接电话待命中', 'Answering calls')
+              : null,
+          chevron: true,
+          onTap: () => unawaited(_abilities()),
         ),
       ],
       recent: host == null ? const [] : _recentTasks(host),
@@ -2374,6 +2437,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _tab = HomeTab.tasks;
       }),
       trailingItems: [
+        NovaDrawerItem(
+          id: 'new_task',
+          icon: LucideIcons.squarePen,
+          label: _t('开个新话题', 'New chat'),
+          onTap: host == null ? null : () => unawaited(_newChat()),
+        ),
         if (host != null)
           NovaDrawerItem(
             id: 'clear',
@@ -2475,9 +2544,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_t('清空失败，请重试', 'Could not clear. Please retry.')),
-          ),
+          SnackBar(content: Text(_t('没清掉，再试一次？', 'Didn’t clear. Try again?'))),
         );
       }
     }
@@ -2610,6 +2677,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     ?voiceDelegates,
                     ?phoneVoice,
                     ?callController,
+                    ?_diary,
                   ]),
                   builder: (_, _) => _drawer(),
                 ),

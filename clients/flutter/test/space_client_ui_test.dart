@@ -157,7 +157,9 @@ void main() {
       expect(find.text('来自 Host 的真实执行回执'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.activity')));
+      await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('执行动态'));
       await tester.pumpAndSettle();
       expect(find.text('任务处理完成'), findsOneWidget);
       expect(find.text('来自 Host 的真实执行回执'), findsOneWidget);
@@ -172,7 +174,7 @@ void main() {
     expect(find.textContaining('Host 不在线 ·'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.byTooltip('复制手机指纹'), findsOneWidget);
-    expect(find.text('等待电脑确认绑定'), findsOneWidget);
+    expect(find.text('等电脑那边确认配对…'), findsOneWidget);
   });
   testWidgets(
     'generated Host profile is displayed without replacing editable manual state',
@@ -317,11 +319,13 @@ void main() {
       tester.getCenter(find.byKey(const ValueKey('home.menu'))).dx,
       lessThan(100),
     );
-    expect(find.textContaining('电脑在线'), findsOneWidget);
+    // Only the name under the pet; where the Space runs is in the drawer.
+    expect(find.textContaining('电脑在线'), findsNothing);
     // Refresh moved into the drawer, beside switching Space.
     expect(find.byTooltip('刷新'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('home.menu')));
     await tester.pumpAndSettle();
+    expect(find.textContaining('电脑在线'), findsOneWidget);
     expect(find.byKey(const ValueKey('drawer.refresh')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -472,7 +476,7 @@ void main() {
       await tester.tap(find.text('任务'));
       await tester.pumpAndSettle();
       expect(find.byType(ConversationHome), findsOneWidget);
-      expect(find.text('独立的事，在这里处理'), findsOneWidget);
+      expect(find.text('想专门办的事，放这儿'), findsOneWidget);
       expect(find.text('把 Space 客户端做漂亮'), findsNothing);
       expect(
         tester
@@ -567,11 +571,9 @@ void main() {
     tester,
   ) async {
     await pumpClient(tester, seededState(online: false));
-    expect(find.text('Host 离线，聊天不可用'), findsOneWidget);
-    final send = find.byWidgetPredicate(
-      (w) => w is IconButton && w.tooltip == '发送',
-    );
-    expect(tester.widget<IconButton>(send).onPressed, isNull);
+    expect(find.text('电脑离线了，连上后再聊'), findsOneWidget);
+    // Nothing to send: no send key at all.
+    expect(find.byTooltip('发送'), findsNothing);
   });
 
   testWidgets(
@@ -583,14 +585,26 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.pumpAndSettle();
-      // Reached less often than settings: right in the drawer.
-      for (final id in ['activity', 'connectors', 'assistant']) {
+      // Time with Nova first; what Nova does is a step below.
+      for (final id in ['about_you', 'news', 'abilities']) {
         expect(find.byKey(ValueKey('drawer.$id')), findsOneWidget);
       }
+      for (final id in ['activity', 'connectors', 'assistant']) {
+        expect(find.byKey(ValueKey('drawer.$id')), findsNothing);
+      }
+      await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+      await tester.pumpAndSettle();
+      for (final label in ['执行动态', '连接器', '助手设置']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('drawer.settings')));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsGroup), findsAtLeastNWidgets(2));
-      for (final title in ['模型服务', 'API 密钥', '设备', '星核兽头像']) {
+      for (final title in ['模型服务', 'API 密钥', '设备', '头像']) {
         // 「我的」, behind the page, has its own avatar row.
         expect(
           find.descendant(
@@ -633,7 +647,9 @@ void main() {
       await pumpClient(tester, seededState());
       await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.connectors')));
+      await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('连接器'));
       await tester.pumpAndSettle();
       expect(find.text('飞书'), findsOneWidget);
       expect(find.text('日历与提醒事项'), findsNothing);
@@ -681,7 +697,7 @@ void main() {
       state.snapshot['feed'] = <Map<String, dynamic>>[];
       state.notifyListeners();
       await tester.pump();
-      expect(find.text('暂无资讯'), findsOneWidget);
+      expect(find.text('还没有资讯，我在帮你留意着'), findsOneWidget);
     },
   );
 
@@ -768,7 +784,7 @@ void main() {
     await pumpClient(tester, seededState());
     expect(find.byType(NovaHomeHeader), findsOneWidget);
     await openClientSettings(tester);
-    await tester.tap(find.text('星核兽头像'));
+    await tester.tap(find.text('头像'));
     await tester.pumpAndSettle();
     expect(find.text('仅保存在本机'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);
@@ -1056,6 +1072,46 @@ void main() {
     expect(kept, {'chat:main': 'main draft', 'topic:a': 'task draft'});
     await pumpClient(tester, seededState(), drafts: kept);
     expect(text(), 'main draft');
+  });
+
+  testWidgets('recent chats sit in the drawer and open in place', (
+    tester,
+  ) async {
+    final state = seededState()
+      ..snapshot['conversations'] = [
+        {'id': 'chat:main', 'kind': 'main', 'mode': 'chat'},
+        {
+          'id': 'topic:a',
+          'kind': 'topic',
+          'mode': 'chat',
+          'title': 'Task A',
+          'preview': 'Preview A',
+          'updated_at': '2026-11-01T10:00:01Z',
+        },
+        {
+          'id': 'plan:b',
+          'kind': 'topic',
+          'mode': 'plan',
+          'title': 'Plan B',
+          'preview': 'Preview B',
+          'updated_at': '2026-11-01T10:00:02Z',
+        },
+      ];
+    await pumpClient(tester, state);
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('最近聊过'), findsOneWidget);
+    // A plan stays on the computer: the drawer says so instead of opening it.
+    await tester.tap(find.byKey(const ValueKey('drawer.recent.plan:b')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请在电脑上继续处理此任务。'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.recent.topic:a')));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('返回任务'), findsOneWidget);
   });
 
   testWidgets('a transcript started in one task never lands in another', (

@@ -647,7 +647,10 @@ class _ResultFace extends StatelessWidget {
         'Nova does not dial special codes.',
       ),
       'invalid_number' => t('这个号码无法拨打。', 'This number cannot be dialed.'),
-      _ => t('出了点问题，请稍后再试。', 'Something went wrong. Please try again later.'),
+      _ => t(
+        '这边出了点岔子，过一会儿再试试。',
+        'Something went sideways. Try again in a bit.',
+      ),
     };
   }
 

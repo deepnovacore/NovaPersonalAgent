@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'local_dialog.dart';
 import 'strings.dart';
@@ -223,29 +226,76 @@ class _Ring extends CustomPainter {
   bool shouldRepaint(_Ring old) => old.value != value;
 }
 
-/// Quiet empty state inside a grouped list.
+/// Quiet empty state inside a grouped list. With a [title] it becomes a
+/// friendlier invitation: a bigger glyph, a line in Nova's voice, and up to
+/// two [actions] (the first filled, the rest as text buttons).
 class EmptyNote extends StatelessWidget {
-  const EmptyNote(this.text, {super.key, this.icon, this.glyph});
+  const EmptyNote(
+    this.text, {
+    super.key,
+    this.icon,
+    this.glyph,
+    this.title,
+    this.actions = const [],
+  });
   final String text;
   final IconData? icon;
 
   /// Drawn in place of [icon].
   final Widget? glyph;
+  final String? title;
+  final List<({String label, VoidCallback? onPressed})> actions;
+
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 28, 32, 24),
+    padding: title == null
+        ? const EdgeInsets.fromLTRB(32, 28, 32, 24)
+        : const EdgeInsets.fromLTRB(32, 40, 32, 28),
     child: Column(
       children: [
         if (glyph case final glyph?)
           glyph
         else if (icon != null)
           Icon(icon, size: 30, color: Nova.tertiary),
-        if (icon != null || glyph != null) const SizedBox(height: 10),
+        if (icon != null || glyph != null)
+          SizedBox(height: title == null ? 10 : 16),
+        if (title case final title?) ...[
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Nova.text,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
         Text(
           text,
           textAlign: TextAlign.center,
           style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.45),
         ),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (i, action) in actions.indexed)
+                i == 0
+                    ? FilledButton(
+                        onPressed: action.onPressed,
+                        child: Text(action.label),
+                      )
+                    : TextButton(
+                        onPressed: action.onPressed,
+                        child: Text(action.label),
+                      ),
+            ],
+          ),
+        ],
       ],
     ),
   );
@@ -659,5 +709,137 @@ class SheetHeader extends StatelessWidget {
         ),
       ),
     ],
+  );
+}
+
+/// The composer's send key, shown only while there is something to send or
+/// stop: an empty composer leaves the row to typing and holding to talk.
+class ComposerSendKey extends StatelessWidget {
+  const ComposerSendKey({
+    super.key,
+    required this.visible,
+    required this.child,
+  });
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
+    // Only fades: the key is tappable from the frame it appears.
+    return AnimatedSwitcher(
+      duration: duration,
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: visible
+          ? KeyedSubtree(key: const ValueKey('send.visible'), child: child)
+          : const SizedBox.shrink(key: ValueKey('send.hidden')),
+    );
+  }
+}
+
+/// A chat message that offers copy, and regenerate where [onRegenerate] is
+/// given, when held. Messages carry no row of keys of their own.
+class MessageHold extends StatelessWidget {
+  const MessageHold({
+    super.key,
+    required this.copy,
+    required this.language,
+    required this.child,
+    this.onRegenerate,
+  });
+  final String copy;
+  final String language;
+  final VoidCallback? onRegenerate;
+  final Widget child;
+
+  String _t(String zh, String en) => language == 'zh' ? zh : en;
+
+  Future<void> _menu(BuildContext context, Offset at) async {
+    unawaited(HapticFeedback.mediumImpact());
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    Widget row(IconData icon, String label) => Row(
+      children: [
+        Icon(icon, size: 18, color: Nova.secondary),
+        const SizedBox(width: 12),
+        Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
+      ],
+    );
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        at & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      color: Nova.sheetCell,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      items: [
+        PopupMenuItem(
+          key: const ValueKey('message.copy'),
+          value: 'copy',
+          child: row(LucideIcons.copy, _t('复制', 'Copy')),
+        ),
+        if (onRegenerate != null)
+          PopupMenuItem(
+            key: const ValueKey('message.regenerate'),
+            value: 'regenerate',
+            child: row(LucideIcons.rotateCw, _t('重新生成', 'Regenerate')),
+          ),
+      ],
+    );
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: copy));
+        if (!context.mounted) return;
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(_t('已复制', 'Copied')),
+              duration: const Duration(milliseconds: 1200),
+            ),
+          );
+      case 'regenerate':
+        onRegenerate?.call();
+    }
+  }
+
+  /// The menu from the keyboard: beside the message's centre.
+  void _menuHere(BuildContext context) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    unawaited(_menu(context, box.localToGlobal(box.size.center(Offset.zero))));
+  }
+
+  @override
+  Widget build(BuildContext context) => FocusableActionDetector(
+    // Enter and Space activate by default; the menu key too.
+    shortcuts: const {
+      SingleActivator(LogicalKeyboardKey.contextMenu): ActivateIntent(),
+      SingleActivator(LogicalKeyboardKey.f10, shift: true): ActivateIntent(),
+    },
+    actions: {
+      ActivateIntent: CallbackAction<ActivateIntent>(
+        onInvoke: (_) {
+          _menuHere(context);
+          return null;
+        },
+      ),
+    },
+    child: Semantics(
+      onLongPressHint: onRegenerate == null
+          ? _t('复制', 'Copy')
+          : _t('复制或重新生成', 'Copy or regenerate'),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: (details) =>
+            unawaited(_menu(context, details.globalPosition)),
+        child: child,
+      ),
+    ),
   );
 }

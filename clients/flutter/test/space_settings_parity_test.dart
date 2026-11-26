@@ -59,13 +59,18 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('home.menu')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
-        for (final id in ['connectors', 'local_schedules']) {
-          expect(
-            find.byKey(ValueKey('drawer.$id')),
-            findsOneWidget,
-            reason: 'persona: $persona',
-          );
+        await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        for (final label in ['Connectors', 'Phone schedules']) {
+          expect(find.text(label), findsOneWidget, reason: 'persona: $persona');
         }
+        await tester.pageBack();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.byKey(const ValueKey('home.menu')));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
         await tester.tap(find.byKey(const ValueKey('drawer.settings')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));

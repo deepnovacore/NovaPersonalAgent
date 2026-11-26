@@ -262,7 +262,7 @@ void main() {
         await tester.pumpWidget(f.app(scale: 2));
         await tester.pumpAndSettle();
         expect(find.text('10月18日 · 星期日'), findsOneWidget);
-        expect(find.text('今天暂无安排'), findsOneWidget);
+        expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
         final briefLabel = find.byKey(
           const ValueKey('timeline-morning-brief-label'),
         );
@@ -315,7 +315,7 @@ void main() {
       await tester.pumpWidget(f.app());
       expect(find.text('10月18日 · 星期日'), findsOneWidget);
       expect(find.text('近期简报'), findsOneWidget);
-      expect(find.text('今天暂无安排'), findsOneWidget);
+      expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
       expect(find.text('正在加载近况…'), findsOneWidget);
       expect(find.text('还没有近况'), findsNothing);
       f.disk.pending!.completeError(StateError('locked'));
@@ -346,7 +346,7 @@ void main() {
         expect(find.text('Today'), findsOneWidget);
         expect(find.text('Oct 18 · Sunday'), findsOneWidget);
         expect(find.text('Recent briefing'), findsOneWidget);
-        expect(find.text('No plans today'), findsOneWidget);
+        expect(find.text('A free day today'), findsOneWidget);
         expect(find.text('Loading updates…'), findsOneWidget);
         f.disk.pending!.completeError(StateError('unavailable'));
         await tester.pumpAndSettle();

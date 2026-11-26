@@ -107,6 +107,7 @@ class BottomAppBarTabs extends StatelessWidget {
   }
 
   /// Lifted a step above the page in the dark, where a shadow says little.
+  /// The composer above shares it (see [novaFloating]).
   static Color get _surface => Nova.dark ? Nova.cell : Nova.page;
 
   Widget _destination(BuildContext context, HomeTab item) {

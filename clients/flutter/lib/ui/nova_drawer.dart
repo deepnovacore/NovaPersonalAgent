@@ -17,6 +17,7 @@ class NovaDrawerItem {
     required this.onTap,
     this.subtitle,
     this.destructive = false,
+    this.chevron = false,
   });
   final String id;
   final IconData icon;
@@ -24,6 +25,9 @@ class NovaDrawerItem {
   final String? subtitle;
   final VoidCallback? onTap;
   final bool destructive;
+
+  /// The row opens a page of its own rather than doing one thing.
+  final bool chevron;
 }
 
 /// A recent task in the drawer.
@@ -32,8 +36,9 @@ typedef NovaDrawerRecent = ({String id, String title});
 /// Width of the drawer on a screen [width] wide.
 double novaDrawerWidth(double width) => math.min(320, width * .84);
 
-/// The left drawer of both shells: where this Space is, the things reached
-/// less often than the five pages, recent tasks, and Settings at the foot.
+/// The left drawer of both shells: Nova and where this Space is, time with
+/// Nova first (a call, the diary, what Nova knows of you), what Nova can do
+/// a step below, recent chats, and Settings at the foot.
 /// Every tap closes the drawer first, then acts.
 class NovaDrawer extends StatelessWidget {
   const NovaDrawer({
@@ -100,7 +105,7 @@ class NovaDrawer extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
                       child: Text(
-                        _t('最近任务', 'Recent tasks'),
+                        _t('最近聊过', 'Recently'),
                         style: TextStyle(
                           color: Nova.secondary,
                           fontSize: 13,
@@ -152,8 +157,8 @@ class NovaDrawer extends StatelessWidget {
     children: [
       PetAvatar(
         store: avatar,
-        size: 42,
-        borderRadius: BorderRadius.circular(21),
+        size: 56,
+        borderRadius: BorderRadius.circular(28),
       ),
       const SizedBox(width: 12),
       Expanded(
@@ -203,6 +208,7 @@ class NovaDrawer extends StatelessWidget {
           label: item.label,
           subtitle: item.subtitle,
           destructive: item.destructive,
+          chevron: item.chevron,
           onTap: item.onTap == null
               ? null
               : () => _closeThen(context, item.onTap!),

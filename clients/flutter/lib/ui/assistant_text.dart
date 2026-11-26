@@ -58,7 +58,9 @@ class AssistantText extends StatelessWidget {
       for (final line in text.split('\n'))
         MarkdownBody(
           data: line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
-          selectable: true,
+          // Holding the message copies it whole (see MessageHold); word
+          // selection would take that gesture.
+          selectable: false,
           imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
           onTapLink: (_, href, _) async {
             final uri = Uri.tryParse(href ?? '');
