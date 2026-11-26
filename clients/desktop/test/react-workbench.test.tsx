@@ -251,3 +251,16 @@ test('Tasks offers artifacts as a segment only where the host can list them, and
  await act(async()=>view.receive({...personalState(5),capabilities:{...state.capabilities,schedules:false}}))
  assert.deepEqual(tabs(),[])
 })
+test('a burst of backend frames lands at once and renders once',async()=>{
+ let changes=0;const {view}=await mount({onChange:()=>{changes++}})
+ const before=changes
+ await act(async()=>{for(const text of ['a','ab','abc'])view.receive({type:'caption',role:'assistant',conversation_id:'chat:main',turn_id:'burst',text,full_text:text})})
+ assert.equal(changes,before,'the burst has not rendered yet')
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,80))})
+ assert.equal(changes,before+1,'three frames share one render')
+ assert.ok(document.querySelector('[role=log]')!.textContent!.includes('abc'))
+ await act(async()=>{view.receive({type:'caption',role:'assistant',conversation_id:'chat:main',turn_id:'burst',text:'abcd',full_text:'abcd'});view.receive(personalState(20))})
+ const settled=changes;assert.ok(settled>before+1,'a state frame renders at once');assert.ok(document.querySelector('[role=log]')!.textContent!.includes('abcd'),'and takes the pending caption with it')
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,80))})
+ assert.equal(changes,settled,'leaving no deferred render behind')
+})

@@ -817,6 +817,8 @@ export function createOrbVisual(canvas, options = {}) {
   let lastTimestamp = -1
   let destroyed = false
   let hidden = documentRef?.visibilityState === 'hidden'
+  // The canvas can be display:none inside a visible document (pet form, workbench up).
+  let offscreen = false
 
   // Rolling frame-cost window, allocated once: the tick must stay allocation-free.
   const frameCost = new Float32Array(DEGRADE_WINDOW)
@@ -1133,7 +1135,7 @@ export function createOrbVisual(canvas, options = {}) {
   }
 
   function startLoop() {
-    if (destroyed || staticMode || hidden) return
+    if (destroyed || staticMode || hidden || offscreen) return
     if (frameHandle !== null || timerHandle !== null) return
     if (tickIntervalMs() === 0) return
     // The gap since the last frame is not animation time: a resumed orb starts
@@ -1242,6 +1244,19 @@ export function createOrbVisual(canvas, options = {}) {
     if (nextHidden === hidden) return
     hidden = nextHidden
     if (hidden) stopLoop()
+    else startLoop()
+  }
+
+  function setVisible(visible) {
+    if (destroyed || offscreen === !visible) return
+    offscreen = !visible
+    // A paused loop would strand a palette change halfway, with its completion callback never called.
+    // A still state has no later frame to show the finished palette, so it is drawn here.
+    if (offscreen && paletteTransition) {
+      advancePaletteTransition(Infinity)
+      draw()
+    }
+    if (offscreen) stopLoop()
     else startLoop()
   }
 
@@ -1370,6 +1385,7 @@ export function createOrbVisual(canvas, options = {}) {
     transitionPalette,
     setAccessibility,
     interrupt,
+    setVisible,
     destroy,
     get state() { return stateName },
     get params() { return params },
@@ -1393,6 +1409,7 @@ function createNoopVisual() {
     transitionPalette(name, { onComplete } = {}) { onComplete?.() },
     setAccessibility() {},
     interrupt() {},
+    setVisible() {},
     destroy() {},
     get state() { return DEFAULT_STATE },
     get params() { return STATE_PARAMS[DEFAULT_STATE] },
@@ -1459,6 +1476,7 @@ export function createOrbVisualSafe(canvas, options = {}) {
     transitionPalette: guard('transitionPalette'),
     setAccessibility: guard('setAccessibility'),
     interrupt: guard('interrupt'),
+    setVisible: guard('setVisible'),
     destroy: guard('destroy'),
     get state() { return target.state },
     get params() { return target.params },
