@@ -1,6 +1,7 @@
 import 'push_invitation_dialog.dart';
 import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
+import '../persona/persona.dart';
 import '../experience/persona.dart';
 import '../generic/shared_ideas.dart';
 import '../generic/nova_opening.dart';
@@ -1239,7 +1240,8 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           changes: c.state,
           language: language,
           entries: () => _diaries(c.state) ?? const [],
-          emptyText: () => _diaryHint,
+          emptyText: () => _diaryHint(c),
+          assistantName: _assistantName(c),
         ),
       ),
     ),
@@ -2420,15 +2422,16 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   }
 
   /// The Host's profile presentation; [personal] is the projection of it.
-  ProfileView _profileView() {
+  ProfileView _profileView(SpaceClientController c) {
     final snapshot = personal?.store.snapshot;
+    final remark = c.state.snapshot['profile_remark'];
     return ProfileView.space(
       (snapshot?.object('profile_preparation')['draft'] as Map?)
               ?.cast<String, dynamic>() ??
           const {},
       written:
           '${((snapshot?.object('life') ?? const {})['profile'] as Map?)?['about'] ?? ''}',
-    );
+    ).withRemark(remark is String ? remark : null);
   }
 
   /// 「关于你」 on a paired phone: read-only in this phase (no sources,
@@ -2440,8 +2443,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         builder: (_) => ListenableBuilder(
           listenable: Listenable.merge([c.state, ?personal?.store]),
           builder: (context, _) => ProfilePage(
-            view: _profileView(),
+            view: _profileView(c),
             language: language,
+            assistantName: _assistantName(c),
             seenScope: 'host.${widget.space.id}',
             avatar: PetAvatar(
               store: petAvatar,
@@ -2492,10 +2496,21 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         : DiaryEntry.fromSnapshot(state.snapshot['diaries']);
   }
 
-  String get _diaryHint => t(
-    '电脑上的 Nova 还没有写日记。',
-    'Nova has not written a diary on your computer yet.',
+  String _diaryHint(SpaceClientController c) => t(
+    '电脑上的 ${_assistantName(c)} 还没有写日记。',
+    '${_assistantName(c)} has not written a diary on your computer yet.',
   );
+
+  /// The Host's persona name; only owner devices see Host settings, others
+  /// keep the product name.
+  String _assistantName(SpaceClientController c) {
+    final identity =
+        (c.state.snapshot['host_settings'] as Map?)?['identity'] as Map?;
+    final name = identity?['assistant_name'];
+    return name is String && name.trim().isNotEmpty
+        ? name.trim()
+        : defaultAssistantName;
+  }
 
   Widget _me(SpaceClientController c) => MyOverview(
     avatar: PetAvatar(
@@ -2507,9 +2522,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       showPetAvatarSettings(context, petAvatar, language: language),
     ),
     language: language,
-    profile: ProfileSummary(view: _profileView(), language: language),
+    profile: ProfileSummary(view: _profileView(c), language: language),
     diary: _diaries(c.state)?.firstOrNull,
-    diaryHint: _diaryHint,
+    diaryHint: _diaryHint(c),
+    assistantName: _assistantName(c),
     onDiary: _diaries(c.state) == null ? null : () => _openDiary(c),
     onOpen: (page) {
       if (page == 5) {
@@ -2843,6 +2859,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       appBar: tab == HomeTab.chat
           ? NovaHomeHeader(
               avatar: petAvatar,
+              name: _assistantName(c),
               compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
               language: language,
               calling: voiceCall?.busy == true,

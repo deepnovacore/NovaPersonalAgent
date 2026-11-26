@@ -1,5 +1,6 @@
 import {bindExperienceController} from '../experience-controller.mjs'
 import {withRuntimeNames,createNameMirror} from '../identity-names.mjs'
+import {createAvatarMirror} from '../persona-avatar.mjs'
 import React,{createRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {flushSync} from 'react-dom'
@@ -21,6 +22,7 @@ export class WorkbenchRuntime{
  private storedIdentity:any=null
  private shownIdentity:any=null
  private names:any
+ private avatar:any
  companionForm:'pet'|'orb'='pet'
  startupValue:any=null
  executorFrame:any=null
@@ -30,6 +32,7 @@ export class WorkbenchRuntime{
   // Written synchronously, not from a React effect: main resizes the window as soon as the presentation IPC lands.
   this.controller=new PersonalController({...options,applyPresentation:options.applyPresentation,changed:()=>this.refresh(),presentationChanged:(mode:string,collapsed:boolean)=>{document.body.dataset.presentationMode=mode;document.body.dataset.personalCollapsed=String(collapsed)},confirmBuildSwitch:()=>new Promise<boolean>(resolve=>{this.confirmation={resolve};this.refresh()})})
   this.names=createNameMirror({controller:this.controller,save:options.api.welcome?.save})
+  this.avatar=createAvatarMirror({controller:this.controller,adopt:options.api.welcome?.adoptAvatar?(image:string|null)=>options.api.welcome.adoptAvatar(image):undefined})
   this.experience=bindExperienceController(this.controller,options.api.experience,()=>this.refresh())
  }
  subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener)}}
@@ -42,7 +45,7 @@ export class WorkbenchRuntime{
   return next
  }
  set identityValue(value:any){this.storedIdentity=value}
- refresh=()=>{if(this.disposed)return;this.revision++;void this.names?.sync(this.storedIdentity);for(const listener of this.listeners)listener();this.options.onChange?.()}
+ refresh=()=>{if(this.disposed)return;this.revision++;void this.names?.sync(this.storedIdentity);void this.avatar?.sync(this.storedIdentity);for(const listener of this.listeners)listener();this.options.onChange?.()}
  confirm=(answer:boolean)=>{const pending=this.confirmation;this.confirmation=null;pending?.resolve(answer);this.refresh()}
  run=async(action:()=>any)=>{
   const c=this.controller
@@ -57,7 +60,7 @@ export class WorkbenchRuntime{
  receive=(frame:any)=>{
   if(!this.experience.acceptBackend(frame))return
   this.chat.current?.receive(frame)
-  if(frame.type==='client.ready'){this.names.reconnected();this.executorFrame=null;this.executorFloat.current?.reset()}
+  if(frame.type==='client.ready'){this.names.reconnected();this.avatar.reconnected();this.executorFrame=null;this.executorFloat.current?.reset()}
   if(frame.type==='executor.tasks')this.executorFrame=frame
   this.controller.receive(frame)
   if(frame.type==='computer_use')document.getElementById('personal-root')?.dispatchEvent(new CustomEvent('nova-computer-frame',{detail:frame}))

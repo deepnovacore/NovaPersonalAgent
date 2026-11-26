@@ -1,3 +1,5 @@
+import '../persona/persona.dart';
+import '../persona/profile_remark.dart';
 import '../space/space_root.dart';
 import '../experience/persona.dart';
 import '../experience/persona_sources.dart';
@@ -242,6 +244,18 @@ class _WorkbenchShell extends StatefulWidget {
 
 class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool get _experience => widget.space?.personaId != null;
+
+  /// The persona the user edits here; an experience brings its own.
+  PersonaStore? get _ownPersona => _experience ? null : PersonaStore.shared;
+
+  /// What the copy calls the assistant.
+  String get _assistantName =>
+      _ownPersona?.persona.name ?? defaultAssistantName;
+
+  void _personaChanged() {
+    if (mounted) setState(() {});
+  }
+
   final _experienceSession = ExperienceSession();
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
@@ -334,6 +348,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
+    PersonaStore.shared.addListener(_personaChanged);
     unawaited(lifeHost.open().catchError((Object _) {}));
     final nativeAudio = ChannelAudio();
     audio = widget.audio ?? nativeAudio;
@@ -569,7 +584,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             profileAccessChanged: _profileAccessChanged,
             additionalContext: (model) async {
               if (_experience) return _personaContext;
-              return '';
+              return personaContext(PersonaStore.shared.persona) ?? '';
             },
             backgroundExecution: iosTasks == null
                 ? null
@@ -1098,6 +1113,32 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _openDiary(AgentCoreHost host, LocalMemoryStore? memory) async {
     final directory = await SpaceStorage.directory();
     if (!mounted) return;
+    Future<String> complete(
+      List<Map<String, dynamic>> messages,
+      Future<void> cancelled,
+    ) async {
+      var withdrawn = false;
+      unawaited(cancelled.then((_) => withdrawn = true));
+      final model = await host.settings.read();
+      if (withdrawn) throw StateError('stale');
+      if (model == null) throw StateError('no_model');
+      final client = ModelClient(
+        disableThinking: true,
+        jsonObject: model.supportsJsonObject,
+      );
+      unawaited(cancelled.then((_) => client.cancel()));
+      try {
+        var text = '';
+        await for (final delta in client.stream(model, messages)) {
+          if (delta['_nova_replace'] == true) text = '';
+          text += delta['content'] as String? ?? '';
+        }
+        return text;
+      } finally {
+        client.cancel();
+      }
+    }
+
     final diary = LocalDiary(
       persistence: FileLifePersistence(
         File('${directory.path}/local-diary.json'),
@@ -1111,28 +1152,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               life: lifeHost.snapshot(),
               memory: memory,
             ),
-      model: (messages, cancelled) async {
-        var withdrawn = false;
-        unawaited(cancelled.then((_) => withdrawn = true));
-        final model = await host.settings.read();
-        if (withdrawn) throw StateError('stale');
-        if (model == null) throw StateError('no_model');
-        final client = ModelClient(
-          disableThinking: true,
-          jsonObject: model.supportsJsonObject,
-        );
-        unawaited(cancelled.then((_) => client.cancel()));
-        try {
-          var text = '';
-          await for (final delta in client.stream(model, messages)) {
-            if (delta['_nova_replace'] == true) text = '';
-            text += delta['content'] as String? ?? '';
-          }
-          return text;
-        } finally {
-          client.cancel();
-        }
-      },
+      model: complete,
     );
     try {
       await lifeHost.open();
@@ -1149,7 +1169,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     host.store.addListener(reconcile);
     lifeHost.addListener(reconcile);
     memory?.addForgetListener(diary.reconcile);
+    final remark = ProfileRemark(model: complete)..addListener(_personaChanged);
+    unawaited(remark.open());
+    _remark = remark;
     _closeDiary = () {
+      _remark = null;
+      remark.dispose();
       host.store.removeListener(reconcile);
       lifeHost.removeListener(reconcile);
       memory?.removeForgetListener(diary.reconcile);
@@ -1164,6 +1189,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   VoidCallback? _closeDiary;
+
+  /// The persona's line above the profile; lives and dies with the diary.
+  ProfileRemark? _remark;
 
   Future<void> _diarySettings() async {
     final diary = _diary;
@@ -1226,9 +1254,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         builder: (_) => DiaryPage(
           changes: diary,
           language: language,
+          assistantName: _assistantName,
           entries: () => diary.entries,
-          emptyText: () =>
-              diaryEmptyText(diary.state, language, enabled: diary.enabled),
+          emptyText: () => diaryEmptyText(
+            diary.state,
+            language,
+            enabled: diary.enabled,
+            assistantName: _assistantName,
+          ),
           onDelete: diary.delete,
         ),
       ),
@@ -1248,6 +1281,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Widget _overview(LocalDiary? diary) {
     final connector = feishu;
     return MyOverview(
+      assistantName: _assistantName,
+      personaEditable: _ownPersona != null,
       avatar: PetAvatar(
         store: petAvatarStore,
         size: 44,
@@ -1257,13 +1292,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? () => unawaited(_openExperienceCode())
           : null,
       onPetAvatar: () => unawaited(
-        showPetAvatarSettings(context, petAvatarStore, language: language),
+        showPetAvatarSettings(
+          context,
+          petAvatarStore,
+          language: language,
+          persona: _ownPersona,
+        ),
       ),
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
           ? null
-          : diaryEmptyText(diary.state, language, enabled: diary.enabled),
+          : diaryEmptyText(
+              diary.state,
+              language,
+              enabled: diary.enabled,
+              assistantName: _assistantName,
+            ),
       onDiary: diary == null ? null : () => _openDiaryPage(diary),
       onOpen: _workspace,
       profile: _experience
@@ -1562,33 +1607,51 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         connector.restored &&
         connector.auth.configured &&
         connector.auth.authorized;
-    return ProfileView.local(
-      value: value,
-      written: '${(life['profile'] as Map?)?['about'] ?? ''}',
-      memory: _localMemory?.active ?? const [],
-      organizing:
-          (connector != null && !connector.restored) ||
-          ready &&
-              generation != null &&
-              const {
-                ProfileGenerationPhase.waiting,
-                ProfileGenerationPhase.working,
-                ProfileGenerationPhase.continuing,
-              }.contains(generation.phase),
-      code:
-          const {
-            ProfileGenerationPhase.blocked,
-            ProfileGenerationPhase.failed,
-          }.contains(generation?.phase)
-          ? generation!.code
-          : null,
-      // An expired connection; a source never connected is the empty state.
-      reconnect:
-          connector != null &&
-          connector.restored &&
-          connector.auth.configured &&
-          !connector.auth.authorized,
+    return _withRemark(
+      ProfileView.local(
+        value: value,
+        written: '${(life['profile'] as Map?)?['about'] ?? ''}',
+        memory: _localMemory?.active ?? const [],
+        organizing:
+            (connector != null && !connector.restored) ||
+            ready &&
+                generation != null &&
+                const {
+                  ProfileGenerationPhase.waiting,
+                  ProfileGenerationPhase.working,
+                  ProfileGenerationPhase.continuing,
+                }.contains(generation.phase),
+        code:
+            const {
+              ProfileGenerationPhase.blocked,
+              ProfileGenerationPhase.failed,
+            }.contains(generation?.phase)
+            ? generation!.code
+            : null,
+        // An expired connection; a source never connected is the empty state.
+        reconnect:
+            connector != null &&
+            connector.restored &&
+            connector.auth.configured &&
+            !connector.auth.authorized,
+      ),
     );
+  }
+
+  /// The cached remark for this persona and profile; a missing one is
+  /// written in the background and simply not shown until then.
+  ProfileView _withRemark(ProfileView view) {
+    final remark = _remark, persona = _ownPersona?.persona;
+    if (remark == null || persona == null) return view;
+    final input = (
+      name: persona.name,
+      style: persona.style,
+      profile: profileRemarkText(view.remarkSource),
+    );
+    if (input.profile.isNotEmpty) {
+      scheduleMicrotask(() => remark.refresh(input));
+    }
+    return view.withRemark(remark.current(input));
   }
 
   Widget _profileView(
@@ -1605,6 +1668,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return ProfilePage(
       view: _localProfileView(value),
       language: language,
+      assistantName: _assistantName,
       avatar: PetAvatar(
         store: petAvatarStore,
         size: 52,
@@ -2005,6 +2069,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           context,
           petAvatarStore,
           language: language,
+          persona: _ownPersona,
         );
       case 'phone_control':
         final channel = phoneChannel;
@@ -2374,6 +2439,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     voiceDelegates?.dispose();
     unawaited(phoneAudio.dispose());
     lifeHost.removeListener(_lifeChanged);
+    PersonaStore.shared.removeListener(_personaChanged);
     profileGeneration?.removeListener(_profileChanged);
     profileGeneration?.dispose();
     profileAgent?.dispose();
@@ -2512,6 +2578,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Space this is shows in the drawer.
   PreferredSizeWidget _novaBar() => NovaHomeHeader(
     avatar: petAvatarStore,
+    persona: _ownPersona,
     compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
     language: language,
     calling: _voiceLive,

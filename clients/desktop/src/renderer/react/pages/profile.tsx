@@ -34,6 +34,7 @@ export function ProfilePage(){
  const noticed=noticedLabels(interests,keywords,lastViewed)
  return <><h2>{t('关于我')}</h2><Warmup/><div className="profile-main">
   <section className="preference-card"><h3>{t('我眼中的你')}</h3>
+    {typeof s?.profile_remark==='string'&&s.profile_remark&&<p className="profile-remark">{s.profile_remark}</p>}
     {noticed.length>0&&<p className="profile-notice">{t('这周我注意到你开始关心 {0}',noticed.join(currentLanguage()==='en'?' and ':'、'))}</p>}
     {keywords.length>0&&<KeywordChips keywords={keywords} lastViewed={lastViewed} labels={labels}/>}
     <p className="preference-caption">{t(about||work.length?'这是我目前认识的你，也欢迎你随时补充。':'我们还可以慢慢认识。你可以先聊聊自己。')}</p>

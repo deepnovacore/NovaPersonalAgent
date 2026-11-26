@@ -157,6 +157,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:wake-word:retry',
     'nova:wake-word:sleep',
     'nova:wake-word:wake',
+    'nova:welcome:adopt-avatar',
     'nova:welcome:avatar',
     'nova:welcome:changed',
     'nova:welcome:get',
