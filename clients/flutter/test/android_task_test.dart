@@ -415,4 +415,88 @@ void main() {
     expect(result['error'], 'target_app_not_installed');
     expect(device.calls, ['apps']);
   });
+
+  group('lookup tasks', () {
+    final request = {
+      'target_package': 'com.xingin.xhs',
+      'goal': 'find',
+      'acceptance': 'number visible',
+      'mode': 'lookup',
+    };
+    Future<Map<String, dynamic>> lookup(Device device) => NativeChatTaskRunner(
+      agent: device,
+      pollInterval: Duration.zero,
+    ).run(request, 'look');
+
+    test('found is passed through and mode reaches native', () async {
+      final device = Device()
+        ..terminal = {
+          'phase': 'verifying',
+          'mode': 'lookup',
+          'summary': 'x' * 300,
+          'found': [
+            {'name': 'A', 'number': '+15555550100'},
+          ],
+        };
+      final result = await lookup(device);
+      expect(device.dispatched!['mode'], 'lookup');
+      expect(result['status'], 'completed');
+      expect(result['found'], [
+        {'name': 'A', 'number': '+15555550100'},
+      ]);
+      expect((result['note'] as String).length, 200);
+      expect(result.containsKey('summary'), isFalse);
+    });
+
+    test('an empty found array is a completed lookup', () async {
+      final device = Device()
+        ..terminal = {'phase': 'completed', 'found': <Object>[]};
+      final result = await lookup(device);
+      expect(result['status'], 'completed');
+      expect(result['found'], isEmpty);
+    });
+
+    for (final phase in ['verifying', 'completed']) {
+      test('$phase without found is lookup_result_missing', () async {
+        final device = Device()
+          ..terminal = {'phase': phase, 'summary': '电话 +15555550100'};
+        final result = await lookup(device);
+        expect(result['status'], 'failed');
+        expect(result['reason'], 'lookup_result_missing');
+      });
+    }
+
+    test('interrupted lookups keep the native reason', () async {
+      final device = Device()
+        ..terminal = {
+          'phase': 'interrupted',
+          'reason': 'left_for_dialer',
+          'action_in_flight': false,
+          'unresolved_actions': 0,
+          'dispatched_actions': 0,
+        };
+      final result = await lookup(device);
+      expect(result['reason'], 'left_for_dialer');
+      expect(result['status'], 'failed');
+    });
+
+    test('other tasks send no mode and keep their shape', () async {
+      final device = Device();
+      final result =
+          await NativeChatTaskRunner(
+            agent: device,
+            pollInterval: Duration.zero,
+          ).run({
+            'target_package': 'com.xingin.xhs',
+            'goal': 'open',
+            'acceptance': 'visible',
+          }, 'plain');
+      expect(device.dispatched!.containsKey('mode'), isFalse);
+      expect(result, {
+        'status': 'completed',
+        'task_id': 'plain',
+        'summary': '小红书已在前台',
+      });
+    });
+  });
 }

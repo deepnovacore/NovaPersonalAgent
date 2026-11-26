@@ -33,8 +33,9 @@ class VirtualRunHostTest {
         override fun topPackage() = foreground
         var snapshotError: (() -> Exception)? = null
         var secure = false
+        var extra = emptyList<UiElement>()
         override fun snapshot() = snapshotError?.let { error -> snapshotError = null; throw error() } ?: PhoneSnapshot("ph-${++snapshots}", foreground, 1080, 2400,
-            listOf(UiElement("@e1", "EditText", "Search", listOf(0, 0, 999, 100), "search", false, true, false, false, false)),
+            listOf(UiElement("@e1", "EditText", "Search", listOf(0, 0, 999, 100), "search", false, true, false, false, false)) + extra,
             "YWJj", false, secure)
         override fun prepare(action: PhoneAction): PreparedAction {
             prepareError?.let { throw it }
@@ -74,6 +75,8 @@ class VirtualRunHostTest {
         override fun begin(attemptId: String, action: JSONObject, evidence: String?) { begun += attemptId to evidence }
         override fun finish(attemptId: String, action: JSONObject, outcome: String, evidence: String?) { finished += attemptId to outcome }
         override fun complete(summary: String, evidence: String) { completed = evidence; active = false }
+        var found: org.json.JSONArray? = null
+        override fun completeFound(summary: String, evidence: String, found: org.json.JSONArray) { this.found = found; complete(summary, evidence) }
         override fun interrupt(reason: String) { interruption = reason; active = false }
     }
 
@@ -440,5 +443,45 @@ class VirtualRunHostTest {
         h.decided(ToolDecision.parse(JSONObject("""{"kind":"observe","summary":"Loading"}"""), PhoneTier.VIRTUAL))
         assertEquals(listOf("1:observe:running", "1:observe:completed"), steps())
         assertFalse(events.any { it.has("ref") })
+    }
+
+    @Test fun lookupTextsAreOwnNamesOfTheObservedSnapshot() {
+        val device = Device(target).apply { extra = listOf(
+            UiElement("@e2", "TextView", "电话 010-5555-0100", listOf(0, 100, 999, 200), null, false, false, false, false, false),
+            UiElement("@e3", "View", "010-5555 0101", listOf(0, 200, 999, 300), null, true, false, false, false, false, aggregated = true)) }
+        val h = host(device, Gate(), takeover())
+        val observation = h.observe()
+        assertEquals(listOf("电话 010-5555-0100"), h.screenTexts(observation))
+        assertEquals(emptyList<String>(), h.screenTexts(JSONObject().put("snapshot_id", "ph-old")))
+    }
+
+    @Test fun lookupFoundAndForegroundReachTheGateAndDevice() {
+        val device = Device(target)
+        val gate = Gate()
+        val h = VirtualRunHost("t1", VirtualScope(target, "com.nova.app", "com.example.ime"), device, takeover(), gate, { events += it }, { "a${++ids}" }) { "com.example.dialer" }
+        h.observe()
+        device.foreground = "com.android.incallui"
+        assertEquals("com.android.incallui", h.foregroundPackage())
+        assertEquals("com.example.dialer", h.defaultDialer())
+        h.backOnce()
+        assertEquals(listOf("back"), device.dispatched)
+        assertEquals(listOf("a1" to "dispatched"), gate.finished)
+        h.finishFound("Shown", org.json.JSONArray())
+        assertEquals("ph-1", gate.completed)
+        assertEquals("[]", gate.found.toString())
+    }
+
+    @Test fun lookupLoopOnTheVirtualTierVerifiesAgainstOwnNames() {
+        val device = Device(target).apply { extra = listOf(
+            UiElement("@e2", "View", "010-5555 0100", listOf(0, 200, 999, 300), null, true, false, false, false, false, aggregated = true)) }
+        val gate = Gate()
+        var calls = 0
+        LocalToolLoop(host(device, gate, takeover()), { _, _ ->
+            calls++
+            ToolDecision.parse(JSONObject("""{"kind":"complete","summary":"Shown","found":[{"name":"A","number":"010-5555-0100"}]}"""), PhoneTier.VIRTUAL, lookup = true)
+        }, lookup = true).run()
+        assertEquals(3, calls)
+        assertNull(gate.found)
+        assertEquals("number_not_on_screen", gate.interruption)
     }
 }

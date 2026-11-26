@@ -24,6 +24,12 @@ import 'local_profile_results.dart';
 import 'local_schedules_page.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
+import '../call/call_answering.dart';
+import '../call/call_controller.dart';
+import 'call_answering_settings.dart';
+import '../call/call_platform.dart';
+import '../call/call_sheet.dart';
+import '../call/number_lookup.dart';
 import '../voice/audio_owner.dart';
 import '../voice/speech_player.dart';
 import '../voice/voice_companion.dart';
@@ -254,6 +260,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     readConfiguration: voiceSettings.readForSpeech,
   );
   PhoneVoiceSession? phoneVoice;
+  CallController? callController;
+  bool _callSheetOpen = false, _resumeVoiceAfterCall = false;
   VoiceDelegateBridge? voiceDelegates;
   (bool, bool, bool)? _voiceUiState;
   final voiceSettings = VoiceSettings();
@@ -322,6 +330,63 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     requestMicrophone =
         widget.requestMicrophone ?? nativeAudio.requestMicrophone;
     phoneAudio = OwnedAudioPort(audio, audioOwner);
+    if (nativePhoneBridgeAvailable &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      callController = CallController(
+        platform: ChannelCallPlatform(),
+        language: () => language,
+        present: _presentCall,
+        voiceReady: () async => await voiceSettings.read() != null,
+        openVoiceSettings: () async {
+          if (mounted) {
+            await showVoiceSettings(context, voiceSettings, language: language);
+          }
+        },
+        createProvider: () async {
+          final config = await voiceSettings.read();
+          return config == null ? null : createVoiceProvider(config);
+        },
+        loadMonitor: () async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          return CallMonitorMode.parse(saved.callMonitor);
+        },
+        saveMonitor: (mode) async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          await saved.saveCallMonitor(mode.wire);
+        },
+        loadAnswering: () async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          final raw = saved.callAnswering;
+          if (raw == null) return const CallAnsweringConfig();
+          try {
+            return CallAnsweringConfig.fromJson(jsonDecode(raw));
+          } catch (_) {
+            return const CallAnsweringConfig();
+          }
+        },
+        saveAnswering: (config) async {
+          final saved =
+              preferences ?? Preferences(await SharedPreferences.getInstance());
+          await saved.saveCallAnswering(jsonEncode(config.toJson()));
+        },
+        deliverMessage: _deliverCallMessage,
+        // The carrier call and a live voice chat cannot share the audio path.
+        beforeCall: () async {
+          final voice = phoneVoice;
+          _resumeVoiceAfterCall =
+              voice != null && (voice.active || voice.connecting);
+          if (_resumeVoiceAfterCall) await voice!.stop();
+        },
+        afterCall: (_) async {
+          if (_resumeVoiceAfterCall && mounted) await _startPhoneVoice();
+          _resumeVoiceAfterCall = false;
+        },
+      );
+      unawaited(callController!.start());
+    }
     if (audio is ChannelAudio) _companion = NativeVoiceCompanion();
     final companion = _companion;
     if (phoneRun != null && companion != null && nativePhoneBridgeAvailable) {
@@ -550,6 +615,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     listDeviceApps: listDeviceApps,
                     readDeviceTasks: readDeviceTasks,
                     requestDeviceTask: requestDeviceTask,
+                    placeCall: callController?.request,
+                    findNumber:
+                        callController == null || requestDeviceTask == null
+                        ? null
+                        : NumberLookup(
+                            listApps: listDeviceApps!,
+                            runTask: requestDeviceTask,
+                            validate: callController!.platform.validate,
+                          ).find,
                   ),
           );
       host.deviceHeldByOther ??= () =>
@@ -584,6 +658,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               _phoneVoiceExpanded;
         };
       });
+      unawaited(_flushCallMessages(host));
       unawaited(_openLocalSchedules(host));
       if (spaceMode == SpaceMode.standalone && !_experience) {
         // Optional: an unreadable diary file leaves everything else working.
@@ -1553,7 +1628,40 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// Calls answered before the conversation host is open wait here.
+  final _pendingCallMessages = <String>[];
+
+  /// A finished answered call is written into the main conversation as an
+  /// assistant message, the way delegate results are (external insertion, so a
+  /// running turn is not disturbed).
+  Future<void> _deliverCallMessage(String text) async {
+    final host = agentCore;
+    if (host == null) {
+      _pendingCallMessages.add(text);
+      return;
+    }
+    await host.store.append(ConversationStore.mainId, {
+      'role': 'assistant',
+      'content': text,
+    }, external: true);
+  }
+
+  Future<void> _flushCallMessages(AgentCoreHost host) async {
+    while (_pendingCallMessages.isNotEmpty) {
+      final text = _pendingCallMessages.first;
+      try {
+        await host.store.append(ConversationStore.mainId, {
+          'role': 'assistant',
+          'content': text,
+        }, external: true);
+      } catch (_) {}
+      _pendingCallMessages.removeAt(0);
+    }
+  }
+
   Future<void> _settings() async {
+    await callController?.ensureMonitorLoaded();
+    if (!mounted) return;
     final choice = await showSettingsSheet(
       context,
       language: language,
@@ -1588,34 +1696,65 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
             ...conversationSettingsRows(language),
           ]),
-          _settingGroup(context, _t('更多', 'More'), [
-            ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
-            (
-              'message_display',
-              _t('消息显示', 'Message display'),
-              LucideIcons.messageSquareText,
-            ),
-            if (_diary != null)
-              ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
-            ('language', _t('语言', 'Language'), LucideIcons.globe),
-            if (browser != null)
+          _settingGroup(
+            context,
+            _t('更多', 'More'),
+            [
+              ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
               (
-                'browser_logins',
-                _t('网站登录', 'Website sign-ins'),
-                LucideIcons.keyRound,
+                'message_display',
+                _t('消息显示', 'Message display'),
+                LucideIcons.messageSquareText,
               ),
-            ...phoneControlSettingsRows(
-              language,
-              available: phoneChannel != null,
-            ),
-            (
-              'local_schedules',
-              _t('手机定时任务', 'Phone schedules'),
-              LucideIcons.calendar,
-            ),
-            ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
-            ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-          ]),
+              if (_diary != null)
+                (
+                  'diary',
+                  _t('每日日记', 'Daily diary'),
+                  LucideIcons.notebookPen,
+                ),
+              ('language', _t('语言', 'Language'), LucideIcons.globe),
+              if (browser != null)
+                (
+                  'browser_logins',
+                  _t('网站登录', 'Website sign-ins'),
+                  LucideIcons.keyRound,
+                ),
+              if (callController != null)
+                (
+                  'call_monitor',
+                  _t('通话旁听', 'Call listening'),
+                  LucideIcons.headphones,
+                ),
+              if (callController != null)
+                (
+                  'call_answering',
+                  _t('代接来电', 'Answer calls'),
+                  LucideIcons.phoneIncoming,
+                ),
+              ...phoneControlSettingsRows(
+                language,
+                available: phoneChannel != null,
+              ),
+              (
+                'local_schedules',
+                _t('手机定时任务', 'Phone schedules'),
+                LucideIcons.calendar,
+              ),
+              ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
+              ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
+            ],
+            subtitles: {
+              if (callController != null)
+                'call_monitor':
+                    callController!.monitorMode == CallMonitorMode.agent
+                    ? _t('听 Nova', 'Hear Nova')
+                    : _t('听对方', 'Hear the other party'),
+              if (callController != null)
+                'call_answering': callController!.answering.enabled
+                    ? _t('已开启', 'On')
+                    : _t('未开启', 'Off'),
+            },
+          ),
         ],
       ),
     );
@@ -1676,6 +1815,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         await _messageDisplaySettings();
       case 'language':
         await _languageSettings();
+      case 'call_monitor':
+        await _callMonitorSettings();
+      case 'call_answering':
+        await showCallAnsweringSettings(
+          context,
+          callController!,
+          language: language,
+        );
       case 'tasks':
         if (!mounted) return;
         await Navigator.of(context).push<void>(
@@ -1852,6 +1999,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     ),
   );
 
+  void _presentCall() {
+    final calls = callController;
+    if (!mounted || calls == null || _callSheetOpen) return;
+    _callSheetOpen = true;
+    unawaited(
+      showCallSheet(context, calls, language: language).whenComplete(() {
+        _callSheetOpen = false;
+        // Closing the sheet never leaves a proposal waiting unseen.
+        calls.decline();
+      }),
+    );
+  }
+
   Future<void> _messageDisplaySettings() async {
     final selected = await showModalBottomSheet<bool>(
       context: context,
@@ -1903,6 +2063,46 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         );
       }
     }
+  }
+
+  Future<void> _callMonitorSettings() async {
+    final calls = callController;
+    if (calls == null) return;
+    final selected = await showModalBottomSheet<CallMonitorMode>(
+      context: context,
+      useSafeArea: true,
+      builder: (context) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 16),
+            _settingGroup(
+              context,
+              _t(
+                '通话时这台手机只能播放一边的声音。',
+                'During a call this phone can play only one side.',
+              ),
+              [
+                (
+                  CallMonitorMode.farEnd.wire,
+                  _t('听对方', 'Hear the other party'),
+                  LucideIcons.phone,
+                ),
+                (
+                  CallMonitorMode.agent.wire,
+                  _t('听 Nova', 'Hear Nova'),
+                  LucideIcons.bot,
+                ),
+              ],
+              selected: calls.monitorMode.wire,
+              onSelected: (wire) =>
+                  Navigator.pop(context, CallMonitorMode.parse(wire)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected != null) await calls.setMonitor(selected);
   }
 
   Future<void> _languageSettings() async {

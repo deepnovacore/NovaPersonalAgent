@@ -133,6 +133,27 @@ class NativeChatTaskRunner {
     };
   }
 
+  /// The result of a read-only lookup task: the candidates the native side
+  /// verified on screen. The free-text summary is only a short note.
+  static Map<String, dynamic> _lookupResult(Map task, String id) {
+    final found = task['found'];
+    if (found is! List) {
+      return {
+        'status': 'failed',
+        'task_id': id,
+        'reason': 'lookup_result_missing',
+      };
+    }
+    final summary = task['summary'];
+    return {
+      'status': 'completed',
+      'task_id': id,
+      'found': found,
+      if (summary is String && summary.isNotEmpty)
+        'note': summary.length > 200 ? summary.substring(0, 200) : summary,
+    };
+  }
+
   Future<Map<String, dynamic>> run(
     Map<String, dynamic> request,
     String id, {
@@ -151,6 +172,7 @@ class NativeChatTaskRunner {
     final started = DateTime.now();
     var deadline = started.add(timeout);
     var admitted = false;
+    final lookup = request['mode'] == 'lookup';
     try {
       var target = request['target_package'] as String?;
       final appName = (request['app_name'] as String?)?.trim();
@@ -203,6 +225,7 @@ class NativeChatTaskRunner {
                   'acceptance': request['acceptance'],
                   'target_package': target ?? request['scope'],
                   'interaction_mode': 'chat',
+                  if (lookup) 'mode': 'lookup',
                 })
                 .timeout(const Duration(seconds: 15))
             as Map,
@@ -218,6 +241,7 @@ class NativeChatTaskRunner {
       while (true) {
         switch (task['phase']) {
           case 'completed':
+            if (lookup) return _lookupResult(task, id);
             return {
               'status': 'completed',
               'task_id': id,
@@ -227,6 +251,7 @@ class NativeChatTaskRunner {
           case 'cancelled':
             return _ended(task, id, 'cancelled');
           case 'verifying':
+            if (lookup) return _lookupResult(task, id);
             if (task['evidence'] is String &&
                 (task['evidence'] as String).isNotEmpty &&
                 _sameRequest(task, request)) {

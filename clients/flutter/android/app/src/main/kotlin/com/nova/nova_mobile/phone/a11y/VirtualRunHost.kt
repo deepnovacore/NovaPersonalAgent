@@ -1,6 +1,7 @@
 package com.nova.nova_mobile.phone.a11y
 
 import com.nova.nova_mobile.LocalToolLoop
+import com.nova.nova_mobile.PhoneLookup
 import com.nova.nova_mobile.ToolActionParser
 import com.nova.nova_mobile.ToolDecision
 import com.nova.nova_mobile.phone.PhoneAction
@@ -12,6 +13,7 @@ import com.nova.nova_mobile.phone.RunTakeover
 import com.nova.nova_mobile.phone.StepStatus
 import com.nova.nova_mobile.phone.TakeoverState
 import com.nova.nova_mobile.phone.toJson
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -106,6 +108,8 @@ interface VirtualRunGate {
     fun finish(attemptId: String, action: JSONObject, outcome: String, evidence: String?)
     /** The model proposes completion on the observation [evidence]. */
     fun complete(summary: String, evidence: String)
+    /** A lookup's completion with its [found] numbers verified on [evidence]. */
+    fun completeFound(summary: String, evidence: String, found: JSONArray) = complete(summary, evidence)
     fun interrupt(reason: String)
 }
 
@@ -124,11 +128,13 @@ class VirtualRunHost(
     private val gate: VirtualRunGate,
     private val emit: ((JSONObject) -> Unit)?,
     private val newAttemptId: () -> String = { UUID.randomUUID().toString() },
+    private val defaultDialer: () -> String? = { null },
 ) : LocalToolLoop.Host {
     /** Steps reported as step events so far. */
     @Volatile var steps = 0
         private set
     private var observation: JSONObject? = null
+    private var snapshot: PhoneSnapshot? = null
     private var observedOnce = false
     /** [RunTakeover.generation] when [observation] was read: any later takeover invalidates its plan and prepared actions. */
     private var observedGeneration = 0
@@ -171,6 +177,7 @@ class VirtualRunHost(
             if (scope.allows(snapshot.packageName)) {
                 observedOnce = true
                 observedGeneration = generation
+                this.snapshot = snapshot
                 return snapshot.toJson().also { observation = it }
             }
             // The launch grace waits for the target; afterwards the user resolves the foreground app.
@@ -212,6 +219,23 @@ class VirtualRunHost(
     override fun finish(summary: String) = gate.complete(summary, (observation ?: throw IllegalStateException("observation_required")).getString("snapshot_id"))
 
     override fun interrupt(reason: String) = gate.interrupt(reason)
+
+    override fun finishFound(summary: String, found: JSONArray) =
+        gate.completeFound(summary, (observation ?: throw IllegalStateException("observation_required")).getString("snapshot_id"), found)
+
+    override fun foregroundPackage(): String? = device.topPackage()
+
+    override fun defaultDialer(): String? = defaultDialer.invoke()
+
+    /** Names of the snapshot the loop observed; containers named by their descendants never count. */
+    override fun screenTexts(observation: JSONObject): List<String> =
+        snapshot?.takeIf { it.snapshotId == observation.optString("snapshot_id") }?.let(PhoneLookup::snapshotTexts) ?: emptyList()
+
+    /** One back on the run's display, journaled; a dialer in front is outside the scope, so this skips [execute]. */
+    override fun backOnce() {
+        val prepared = device.prepare(PhoneAction.Back)
+        journaled(newAttemptId(), JSONObject().put("type", "back"), null, prepared, BACK_LABEL, observedGeneration)
+    }
 
     /**
      * Nothing is dispatched on a secure page: a takeover (`secure_page`) starts and the plan is stale, so the loop
@@ -315,6 +339,8 @@ class VirtualRunHost(
         const val TYPE_LABEL = "输入文字"
         /** Step label of every `submit` action. */
         const val SUBMIT_LABEL = "提交"
+        /** Step label of a lookup's back out of a dialer. */
+        const val BACK_LABEL = "返回"
         /** Takeover reason and run reason when a non-allowed action meets a secure frame. */
         const val SECURE_PAGE = "secure_page"
     }

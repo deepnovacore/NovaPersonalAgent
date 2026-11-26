@@ -280,15 +280,18 @@ class NovaSwitchRow extends StatelessWidget {
     required this.onChanged,
     this.subtitle,
     this.leading,
+    this.surface,
   });
   final String title;
   final String? subtitle;
   final Widget? leading;
+  final Color? surface;
   final bool value;
   final ValueChanged<bool>? onChanged;
   @override
   Widget build(BuildContext context) => NovaTile(
     title: title,
+    surface: surface,
     subtitle: subtitle == null ? null : Text(subtitle!),
     leading: leading,
     onTap: onChanged == null ? null : () => onChanged!(!value),

@@ -1,0 +1,16 @@
+<resources>
+    <string name="call_notify_channel">Nova phone calls</string>
+    <string name="call_notify_title">Nova is on a call</string>
+    <string name="call_notify_text">Nova is talking for you on your phone line. Take over or hang up at any time.</string>
+    <string name="call_notify_takeover">Take over</string>
+    <string name="call_notify_hangup">Hang up</string>
+    <string name="answer_ask_channel">Incoming call offers</string>
+    <string name="answer_ask_title">Want Nova to take this call?</string>
+    <string name="answer_ask_text">If you do nothing, the phone just keeps ringing.</string>
+    <string name="answer_ask_accept">Let Nova answer</string>
+    <string name="answer_ask_decline">No thanks</string>
+    <string name="answer_ask_answering">Nova is answering…</string>
+    <string name="answer_standby_channel">Nova call standby</string>
+    <string name="answer_standby_text">Nova can take calls for you</string>
+    <string name="answer_results_channel">Call results</string>
+</resources>

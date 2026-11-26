@@ -4,5 +4,18 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:networkSecurityConfig="@xml/debug_network_security"/>
+    <application android:networkSecurityConfig="@xml/debug_network_security">
+        <!-- adb only: DUMP is held by shell, not by installed apps. -->
+        <receiver android:name=".calls.CallDebugReceiver" android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.nova.calls.debug.PREPARE" />
+                <action android:name="com.nova.calls.debug.REVOKE" />
+                <action android:name="com.nova.calls.debug.STATUS" />
+                <action android:name="com.nova.calls.debug.CHECK" />
+                <action android:name="com.nova.calls.debug.BACKEND" />
+                <action android:name="com.nova.calls.debug.ANSWERING" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>
