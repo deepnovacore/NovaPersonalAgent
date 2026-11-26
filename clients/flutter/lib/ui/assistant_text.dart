@@ -51,6 +51,19 @@ class AssistantText extends StatelessWidget {
     }
   }
 
+  /// Amap's own web links in the reply, each offered as one tap into the
+  /// Amap app (or its web page when the app is not installed).
+  List<Uri> get mapLinks {
+    final links = <String, Uri>{};
+    for (final match in RegExp(
+      r'''https://uri\.amap\.com/(navigation|marker)\?[^\s`<>"\[\]，。；！？、（）)]+''',
+    ).allMatches(text)) {
+      final uri = Uri.tryParse(match[0]!);
+      if (uri != null) links.putIfAbsent(match[0]!, () => uri);
+    }
+    return links.values.take(3).toList();
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -83,6 +96,24 @@ class AssistantText extends StatelessWidget {
               await launchUrl(uri, mode: LaunchMode.externalApplication);
             }
           },
+        ),
+      for (final uri in mapLinks)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButton.tonalIcon(
+            onPressed: () =>
+                launchUrl(uri, mode: LaunchMode.externalApplication),
+            icon: const Icon(LucideIcons.navigation, size: 18),
+            label: Text(
+              uri.path == '/navigation'
+                  ? (Localizations.localeOf(context).languageCode == 'zh'
+                        ? '用高德导航'
+                        : 'Navigate with Amap')
+                  : (Localizations.localeOf(context).languageCode == 'zh'
+                        ? '在高德地图中查看'
+                        : 'Open in Amap'),
+            ),
+          ),
         ),
       if (onArtifactLink != null)
         for (final uri in _previewLinks)
