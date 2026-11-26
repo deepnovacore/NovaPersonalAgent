@@ -1,5 +1,6 @@
 import {effectiveTimelineAnchor,resolvedTimeSchema} from '../personal-agent/timeline-time.js'
 import type {PersonalAgentHost} from '../personal-agent/host.js';
+import type {MemoryEntry} from '../memory/entry.js';
 import {SCHEDULE_SNAPSHOT_ITEMS,SCHEDULE_SNAPSHOT_RUNS,type DisplayApproval,type DisplayCard,type DisplaySchedules,type DisplaySnapshot} from './contracts.js';
 import {scheduleRunView} from '../personal-agent/schedule-api.js';
 import {schedulePresets} from '../personal-agent/schedule-presets.js';
@@ -81,6 +82,20 @@ export function scheduleProjection(host:PersonalAgentHost,timezone=host.snapshot
  }
  return {timezone,items,...(all.length>kept.length?{truncated:true as const}:{}),presets:schedulePresets(timezone),runs};
 }
+const PROFILE_MEMORY_LIMIT=200,PROFILE_MEMORY_TEXT=280
+export const PROFILE_PRIVATE_BYTES=256*1024
+/** Every active memory, newest first, for the profile's "Nova 记得的事". */
+function profileMemory(entries:readonly MemoryEntry[]):NonNullable<DisplaySnapshot['profile_memory']>{
+ return entries.filter(entry=>entry.status==='active'&&entry.version!==null&&entry.content.trim()).sort((a,b)=>b.observed_at.localeCompare(a.observed_at)).slice(0,PROFILE_MEMORY_LIMIT).map(entry=>({id:entry.id,version:entry.version!,kind:entry.kind,text:entry.content.trim().slice(0,PROFILE_MEMORY_TEXT),created_at:entry.observed_at,editable:entry.editable!==false}))
+}
+/** Memory and the owner's sources stay within 256 KiB together: sources are cut first (last entries first), then the oldest memories. */
+function profileExtras(memory:NonNullable<DisplaySnapshot['profile_memory']>,sources:DisplaySnapshot['profile_sources']):Pick<DisplaySnapshot,'profile_memory'|'profile_sources'|'profile_truncated'>{
+ let total=jsonBytes(memory)+(sources?jsonBytes(sources):0);if(total<=PROFILE_PRIVATE_BYTES)return {profile_memory:memory,...(sources?{profile_sources:sources}:{})}
+ const kept=Object.entries(sources??{}),rows=[...memory]
+ while(total>PROFILE_PRIVATE_BYTES&&kept.length){const [id,cut]=kept.pop()!;total-=jsonBytes(id)+jsonBytes(cut)+2}
+ while(total>PROFILE_PRIVATE_BYTES&&rows.length)total-=jsonBytes(rows.pop())+1
+ return {profile_memory:rows,...(sources?{profile_sources:Object.fromEntries(kept)}:{}),profile_truncated:true}
+}
 /** `schedules` (rules, their goals and run history) is set only for the Space owner. A published result still reaches every paired device through the shared feed and main chat, as before. */
 export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,string>(),approvals?:DisplayApproval[],schedules=false):DisplaySnapshot {
  const llm=host.options.memory()?.sourceProcessingLlm?.();const state=host.snapshot(),life=host.life.snapshot(),timeline=state.timeline as unknown as {cards?:Record<string,unknown>[];updated_at?:string|null;opening?:unknown;checkpoint?:{last_success_at?:string|null}};
@@ -95,7 +110,10 @@ export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,stri
  // `interests` stays one line per interest (<=100 chars) for clients that read strings; `interest_items` carries the structure.
  // A hand-written self-introduction is no longer a profile source; it only shows while no generated profile exists yet.
  const interestItems=withIds('i',interests,row=>row.label)
- const profilePresentation:NonNullable<DisplaySnapshot['profile_presentation']>={about:displayText(draft?(draft.about?.text??''):life.profile.about).slice(0,5000),work:withIds('w',work,row=>row.title),interests:interestItems.map(row=>row.line),interest_items:interestItems.map(({line:_,...row})=>row),keywords:withIds('k',keywords,row=>row.text),source:preparation.draft?'current':saved?.draft?'last_success':'empty'};
+ // The user's own introduction (written on any device) shows in place of Nova's while it is not empty.
+ const written='written_about' in preparation?preparation.written_about:undefined,writtenText=displayText(written?.text).trim(),generatedAbout=displayText(draft?(draft.about?.text??''):life.profile.about)
+ const aboutAuthor=writtenText?'you' as const:draft?.about?'nova' as const:!draft&&life.profile.about?'you' as const:undefined
+ const profilePresentation:NonNullable<DisplaySnapshot['profile_presentation']>={...(aboutAuthor?{about_author:aboutAuthor}:{}),...(written!==undefined?{about_version:written?.version??0}:{}),about:(writtenText||generatedAbout).slice(0,5000),work:withIds('w',work,row=>row.title),interests:interestItems.map(row=>row.line),interest_items:interestItems.map(({line:_,...row})=>row),keywords:withIds('k',keywords,row=>row.text),source:preparation.draft?'current':saved?.draft?'last_success':'empty'};
  // host.snapshot().timeline.cards already excludes dismissed cards (TimelineBrief keeps that state, not the card).
  const timelineEntries=(timeline.cards??[]).flatMap(row=>{
   const time=timelineTime(row.time),observedAt=cardObservedAt(row,time,timeline);
@@ -107,5 +125,5 @@ export function displaySnapshot(host:PersonalAgentHost,turns=new Map<string,stri
  });
  const conversations=(state.conversations?.items??[]).slice(-128).map(row=>({...pick(row,['id','kind','title','created_at','updated_at','generation_status','mode']),preview:displayText(row.last_message),...(row.build?{build_status:row.build.status}:{})}));
  const opening=timelineOpeningSchema.safeParse(timeline.opening);
- return {schema_version:1,capabilities:{schedules:schedules&&state.capabilities.schedules===true},...(schedules?{schedules:scheduleProjection(host,state.settings.timezone??'UTC')}:{}),...(opening.success?{timeline_opening:opening.data}:{}),pending_approvals:approvals??pendingApprovals(host,()=>null,Date.now()),timeline_entries:timelineEntries,timeline_available_evidence_ids:[],conversations,processing_provider:llm?{id:llm.baseUrl+'|'+llm.model,label:llm.model}:null,source_processing:{status,needs_update:'needs_update' in preparation&&preparation.needs_update===true},revision:state.revision,goals:life.goals.map(row=>pick(row,fields)),todos:life.todos.map(row=>pick(row,fields)),ideas:life.ideas.map(row=>pick(row,fields)),profile:life.profile,profile_presentation:profilePresentation,timeline:(timeline.cards??[]).map(card),feed:state.feed.slice(-200).map(row=>card({...row,body:row.prepared?.text??row.why_now})),notifications:host.notifications.display().map(card),chat:chatWindow(host).map(({row,request})=>{const turn=request?turns.get(request):undefined;return {...pick(row,['id','conversation_id','role','text','created_at','turn_id','status','failure_reason']),...chatVoice(row),...(turn?{turn_id:turn,...(row.role==='user'?{id:'user_'+turn}:{})}:{})}})};
+ return {schema_version:1,capabilities:{schedules:schedules&&state.capabilities.schedules===true},...(schedules?{schedules:scheduleProjection(host,state.settings.timezone??'UTC')}:{}),...(opening.success?{timeline_opening:opening.data}:{}),pending_approvals:approvals??pendingApprovals(host,()=>null,Date.now()),timeline_entries:timelineEntries,timeline_available_evidence_ids:[],conversations,processing_provider:llm?{id:llm.baseUrl+'|'+llm.model,label:llm.model}:null,source_processing:{status,needs_update:'needs_update' in preparation&&preparation.needs_update===true},revision:state.revision,goals:life.goals.map(row=>pick(row,fields)),todos:life.todos.map(row=>pick(row,fields)),ideas:life.ideas.map(row=>pick(row,fields)),profile:life.profile,profile_presentation:profilePresentation,...profileExtras(profileMemory(state.memory?.entries??[]),schedules&&'item_sources' in preparation&&preparation.item_sources?preparation.item_sources:undefined),timeline:(timeline.cards??[]).map(card),feed:state.feed.slice(-200).map(row=>card({...row,body:row.prepared?.text??row.why_now})),notifications:host.notifications.display().map(card),chat:chatWindow(host).map(({row,request})=>{const turn=request?turns.get(request):undefined;return {...pick(row,['id','conversation_id','role','text','created_at','turn_id','status','failure_reason']),...chatVoice(row),...(turn?{turn_id:turn,...(row.role==='user'?{id:'user_'+turn}:{})}:{})}})};
 }

@@ -202,3 +202,32 @@ test('a relay that does not answer a pairing read never holds up other commands 
   release();assert.deepEqual(await pairings,{type:'personal.result',request_id:'pairings',ok:true,data:[]})
  }finally{release();await host.close();await rm(dir,{recursive:true,force:true})}
 });
+
+test('profile edits from any paired device reach the Host as personal commands, with capabilities per device',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'space-profile-edit-'));const sent:Record<string,unknown>[]=[];
+ const transport:SpaceHostTransport={start:()=>Promise.resolve(()=>{ /* Test callback intentionally has no side effects. */ }),send:(_to,body)=>{sent.push(body);return Promise.resolve();},stream:()=>Promise.resolve(),clients:()=>['owner-phone','tablet']};
+ const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null});
+ const space=new SpaceHost({path:join(dir,'space.json'),space:'s',host,transport,owner:()=>'owner-phone'});
+ const calls:{method:string;params:unknown}[]=[];
+ const intent=(op_id:string,kind:string,input:Record<string,unknown>,extra={})=>({v:1,type:'intent',op_id,kind,input,created_at:Date.now(),...extra});
+ const receipt=(op_id:string)=>sent.find(x=>x.op_id===op_id&&x.type==='receipt');
+ try{await host.open({deferBackground:true});await space.open();
+  // An older Host shape (no source processing, no memory) advertises neither.
+  assert.deepEqual(space.snapshot('tablet').host_capabilities,[]);
+  const memory={sourceProcessing:()=>Promise.resolve({}),forgetEntry:()=>Promise.resolve({})} as unknown as PersonalMemoryResource;
+  (host.options as {memory:()=>PersonalMemoryResource|undefined}).memory=()=>memory;
+  assert.deepEqual(space.snapshot('tablet').host_capabilities,['profile.edit.v1','memory.forget.v1'],'not only the owner');
+  host.command=(command:{method:string;params:unknown})=>{calls.push({method:command.method,params:command.params});return Promise.resolve({ok:true,data:command.method==='profile.about'?{version:3}:{ok:true}})};
+  await space.receive('tablet',intent('s1','profile.suppress',{section:'interests',names:['夜跑']}));
+  await space.receive('tablet',intent('a1','profile.about',{about:'我自己写的'},{base_version:2}));
+  await space.receive('tablet',intent('m1','memory.forget',{id:'mem-1',expected_version:'v7'}));
+  assert.deepEqual(calls,[{method:'profile.suppress',params:{section:'interests',names:['夜跑']}},{method:'profile.about',params:{about:'我自己写的',expected_version:2}},{method:'memory.forget',params:{id:'mem-1',expected_version:'v7'}}]);
+  assert.equal(receipt('s1')?.status,'accepted');assert.deepEqual(receipt('a1')?.result,{id:'profile',version:3});assert.equal(receipt('m1')?.status,'accepted');
+  // Replays are answered from the journal, never applied twice.
+  await space.receive('tablet',intent('s1','profile.suppress',{section:'interests',names:['夜跑']}));assert.equal(calls.length,3);
+  // Malformed input and Host refusals come back as rejected receipts.
+  await space.receive('tablet',intent('bad','profile.suppress',{section:'timeline',names:['x']}));assert.equal(receipt('bad')?.status,'rejected');assert.equal(calls.length,3);
+  host.command=()=>Promise.resolve({ok:false,error:'version_conflict'});
+  await space.receive('tablet',intent('a2','profile.about',{about:'stale'},{base_version:1}));assert.equal(receipt('a2')?.status,'conflict','a stale base asks the device to retry');
+ }finally{await space.close();await host.close();await rm(dir,{recursive:true,force:true})}
+});

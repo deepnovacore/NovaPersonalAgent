@@ -6,9 +6,26 @@ import {canonicalJson} from '../text/canonical-json.js'
 import {sha256} from './source-state.js'
 import {effectiveEvidence,processingStamp,type EvidenceRecord} from './store.js'
 import {type ProfileDraft,profileDraftSchema,PROFILE_GENERATION_VERSION} from '../personal-agent/profile-warmup.js'
-import {appendProfileEntries,assignProfileIds,profileCompactionDue} from '../personal-agent/profile-entries.js'
+import {appendProfileEntries,assignProfileIds,profileCompactionDue,profileEntryName} from '../personal-agent/profile-entries.js'
+import {profileEntryKey} from '../personal-agent/display-contract.js'
 /** Keywords are optional: an empty list is stored as an absent key so older drafts and their hashes stay unchanged. */
 const keywordsField=<T>(items:readonly T[])=>items.length?{keywords:[...items]}:{}
+
+/** Profile entries the user forgot, as `section|key` under the shared entry-id fold. Stored per prefix, so a provider change keeps them. */
+export const PROFILE_SUPPRESS_LIMIT=500
+const profileSections=['about','work','interests','keywords'] as const
+interface Suppressible {about:{text:string}|null;work:{title:string}[];interests:{label?:string;text?:string}[];keywords?:{text:string}[]|undefined}
+const suppressKey=(section:typeof profileSections[number],name:string)=>section+'|'+profileEntryKey(name)
+function suppressedProfileKeys(db:LedgerDatabase,prefix:string):Set<string>{return new Set(db.prepare("SELECT id FROM processing_decisions WHERE prefix=? AND kind='profile_suppress'").all(prefix).map(row=>String(row.id)))}
+/** Drops forgotten entries; an empty keyword list is an absent key, as everywhere else. */
+export function withoutSuppressedProfile<T extends Suppressible>(draft:T,hidden:ReadonlySet<string>):T{
+ if(!hidden.size)return draft
+ const {keywords,...rest}=draft
+ return {...rest,about:draft.about&&!hidden.has(suppressKey('about',draft.about.text))?draft.about:null,work:draft.work.filter(item=>!hidden.has(suppressKey('work',profileEntryName('work',item)))),interests:draft.interests.filter(item=>!hidden.has(suppressKey('interests',profileEntryName('interests',item)))),...keywordsField((keywords??[]).filter(item=>!hidden.has(suppressKey('keywords',item.text))))} as T
+}
+const writtenAboutSchema=z.object({text:z.string().max(5000),version:z.number().int().nonnegative(),at:z.string()})
+/** The introduction the user wrote themself; it shows in place of Nova's while it is not empty. */
+function writtenAbout(db:LedgerDatabase,prefix:string){const row=db.prepare("SELECT value FROM processing_decisions WHERE prefix=? AND kind='profile_about' AND id='about'").get(prefix);if(!row)return null;const parsed=writtenAboutSchema.safeParse(JSON.parse(String(row.value)));return parsed.success?parsed.data:null}
 
 const id=z.string().min(1).max(512)
 const cursorSchema=z.object({seq:z.number().int().nonnegative(),offset:z.number().int().nonnegative()}).strict()
@@ -62,6 +79,8 @@ export const processingRequestSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('dismiss'),id}).strict(),
  z.object({action:z.literal('correct_project'),id,value:projectCorrectionSchema}).strict(),
  z.object({action:z.literal('refresh')}).strict(),
+ z.object({action:z.literal('profile.suppress'),section:z.enum(profileSections),names:z.array(z.string().trim().min(1).max(5000)).min(1).max(20)}).strict(),
+ z.object({action:z.literal('profile.about'),about:z.string().max(5000),expected_version:z.number().int().nonnegative()}).strict(),
  z.object({action:z.literal('project_state'),ids:z.array(id).min(1).max(512),fingerprint:id}).strict(),
  /**
   * `profile_mode:'append'` adds the draft's entries after the stored ones and never rewrites an existing entry; with
@@ -414,6 +433,21 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   db.prepare('INSERT INTO processing_decisions VALUES(?,?,?,?) ON CONFLICT(prefix,kind,id) DO UPDATE SET value=excluded.value').run(prefix,kind,q.id,value)
   return {ok:true}
  }
+ if(q.action==='profile.suppress'){
+  const at=new Date().toISOString(),keys=new Set(q.names.map(name=>suppressKey(q.section,name)))
+  // The introduction is read from parts: forgetting it forgets every part it is made of now.
+  if(q.section==='about')for(const row of db.prepare('SELECT payload_json FROM processing_profiles WHERE prefix=?').all(prefix)){const cache=profileCacheSchema.safeParse(JSON.parse(String(row.payload_json)));if(!cache.success)continue;for(const part of [...(cache.data.about_parts??[]),cache.data.draft.about])if(part)keys.add(suppressKey('about',part.text))}
+  for(const key of keys)decision('profile_suppress',key,at)
+  db.prepare("DELETE FROM processing_decisions WHERE prefix=? AND kind='profile_suppress' AND id NOT IN (SELECT id FROM processing_decisions WHERE prefix=? AND kind='profile_suppress' ORDER BY value DESC,id LIMIT ?)").run(prefix,prefix,PROFILE_SUPPRESS_LIMIT)
+  return {ok:true}
+ }
+ if(q.action==='profile.about'){
+  const current=writtenAbout(db,prefix),version=current?.version??0
+  if(version!==q.expected_version)throw Error('version_conflict')
+  const next={text:q.about.trim(),version:version+1,at:new Date().toISOString()}
+  decision('profile_about','about',canonicalJson(next))
+  return {version:next.version}
+ }
  if(q.action==='refresh'){
   // A manual refresh also asks the next profile step to compact.
   decision('refresh',provider,'pending');decision('compact',provider,'pending')
@@ -435,7 +469,9 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   }
   if(q.action==='profile'&&q.batch_id)track(q.batch_id,content.refs.filter(ref=>readRefs(db,prefix,consumer,[ref],recipe,participants)!==null))
   const {keywords:cachedKeywords,...cachedDraft}=content.draft
-  const draft=assignProfileIds({...cachedDraft,about:content.about_parts?.length?joinAbout(content.about_parts.filter(valid)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))})
+  // Entries forgotten since this was published stay hidden on read; the next publication drops them for good.
+  const hidden=suppressedProfileKeys(db,prefix),shownPart=(part:{text:string;refs:{entry_id:string;version:unknown}[]})=>valid(part)&&!hidden.has(suppressKey('about',part.text))
+  const draft=withoutSuppressedProfile(assignProfileIds({...cachedDraft,about:content.about_parts?.length?joinAbout(content.about_parts.filter(shownPart)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))}),hidden)
   const result={revision:Number(saved?.revision??0),draft:draft.about||draft.work.length||draft.interests.length||draft.keywords?.length?draft:null}
   if(q.action==='profile')return result
   const decisions=db.prepare('SELECT kind,id,value FROM processing_decisions WHERE prefix=?').all(prefix)
@@ -449,7 +485,12 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   const originals=content.refs.flatMap(ref=>readRefs(db,prefix,consumer,[ref],recipe,participants)?.items??[])
   const profile_needs_update=!result.draft&&!!db.prepare("SELECT 1 FROM processing_profiles WHERE prefix=? AND provider<>? AND (json_type(payload_json,'$.draft.about')='object' OR json_array_length(payload_json,'$.draft.work')>0 OR json_array_length(payload_json,'$.draft.interests')>0) LIMIT 1").get(prefix,provider)
   const refresh_pending=!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='refresh' AND value='pending'").get(prefix)
-  return {...result,projects,suggestions,corrections,...(q.presentation?{last_success:lastPublication(db,prefix,consumer,q.account_scope),history:profileHistory(db,prefix,consumer,q.account_scope,10)}:{}),profile_needs_update,profile_pending:content.profile_pending===true,refresh_pending,...(content.profile_stats?{profile_stats:content.profile_stats}:{}),news_cleanup_pending:decisions.some(row=>row.kind==='policy'&&row.id==='cleanup'&&row.value==='pending'),generated_at:content.generated_at??null,sources:[...new Map(originals.map(item=>[item.evidence_id,{id:item.evidence_id,version:item.version,label:item.locator,observed_at:item.observed_at,type:item.source_kind==='user_correction'?'conversation':item.source_kind==='task_result'?'task':item.source_kind,...(item.source_metadata?.provider?{provider:item.source_metadata.provider.slice(0,80)}:{}),...(item.source_metadata?.source_url?{url:item.source_metadata.source_url}:{})}])).values()]}
+  const last=q.presentation?lastPublication(db,prefix,consumer,q.account_scope):null
+  // What each shown entry was read from, for the detail view: up to five slices, newest first.
+  const sourceType=(kind:string)=>kind==='user_correction'?'conversation':kind==='task_result'?'task':kind
+  const slices=(refs:readonly {entry_id:string}[])=>[...new Map(refs.flatMap(ref=>originals.filter(item=>item.evidence_id===ref.entry_id)).map(item=>[item.evidence_id+':'+item.start,item])).values()].sort((a,b)=>b.observed_at.localeCompare(a.observed_at)).slice(0,5).map(item=>({observed_at:item.observed_at,type:sourceType(item.source_kind),...(item.source_metadata?.provider?{provider:item.source_metadata.provider.slice(0,80)}:{}),text:item.text.slice(0,2000)}))
+  const item_sources=q.presentation&&result.draft?Object.fromEntries([...(result.draft.about?[['about',result.draft.about.refs] as const]:[]),...[...result.draft.work,...result.draft.interests,...(result.draft.keywords??[])].flatMap(item=>item.id?[[item.id,item.refs] as const]:[])].map(([id,refs])=>[id,slices(refs)] as const).filter(([,rows])=>rows.length>0)):undefined
+  return {...result,projects,suggestions,corrections,written_about:writtenAbout(db,prefix),...(item_sources?{item_sources}:{}),...(q.presentation?{last_success:last?{...last,draft:withoutSuppressedProfile(last.draft,hidden)}:null,history:profileHistory(db,prefix,consumer,q.account_scope,10)}:{}),profile_needs_update,profile_pending:content.profile_pending===true,refresh_pending,...(content.profile_stats?{profile_stats:content.profile_stats}:{}),news_cleanup_pending:decisions.some(row=>row.kind==='policy'&&row.id==='cleanup'&&row.value==='pending'),generated_at:content.generated_at??null,sources:[...new Map(originals.map(item=>[item.evidence_id,{id:item.evidence_id,version:item.version,label:item.locator,observed_at:item.observed_at,type:item.source_kind==='user_correction'?'conversation':item.source_kind==='task_result'?'task':item.source_kind,...(item.source_metadata?.provider?{provider:item.source_metadata.provider.slice(0,80)}:{}),...(item.source_metadata?.source_url?{url:item.source_metadata.source_url}:{})}])).values()]}
 
  }
  const row=db.prepare('SELECT payload_json FROM processing_batches WHERE id=? AND prefix=? AND provider=?').get(q.batch_id,prefix,provider)
@@ -593,6 +634,9 @@ const profileContext=(localDay?:string)=>{
   }
   else draft=assignProfileIds(profileDraftSchema.parse({...q.draft,about:joinAbout(aboutParts),work:merge(q.draft.work,(oldDraft?.work??[]).filter(fact=>retain(fact,'work')),(item)=>item.title,6),interests:merge(q.draft.interests,(oldDraft?.interests??[]).filter(fact=>retain(fact,'interests')),(item)=>item.text,8),...keywordsField(merge(q.draft.keywords??[],(oldDraft?.keywords??[]).filter(fact=>retain(fact,'keywords')),(item)=>item.text.toLowerCase(),6))}))
   draft=profileDraftSchema.parse(draft)
+  // Forgotten entries never come back, whether a compaction rewrote them or an append found them again.
+  const forgotten=suppressedProfileKeys(db,prefix)
+  draft=withoutSuppressedProfile(draft,forgotten);aboutParts=aboutParts.filter(part=>!part||!forgotten.has(suppressKey('about',part.text)))
   // A publication that does not mention products leaves the stored ones alone, minus any whose sources were withdrawn.
   const products=q.products?understandingProductsSchema.parse({projects:merge(q.products.projects,(old?.products?.projects??[]).filter(fact=>retain(fact)),(item)=>item.id,24),suggestions:merge(q.products.suggestions,(old?.products?.suggestions??[]).filter(fact=>retain(fact)),(item)=>item.id,24)}):old?.products?{projects:old.products.projects.filter(authorizedFact),suggestions:old.products.suggestions.filter(authorizedFact)}:undefined
   const entryFacts=[...draft.work.map(fact=>({fact,kind:'work' as const})),...draft.interests.map(fact=>({fact,kind:'interests' as const})),...(draft.keywords??[]).map(fact=>({fact,kind:'keywords' as const}))]

@@ -35,13 +35,10 @@ String profileMarkdown(ProfileView view, {String language = 'zh'}) {
     if (view.keywords.isNotEmpty)
       view.keywords.map((item) => item.title).join('、'),
   ]);
-  for (final (kind, title) in [
-    ('preference', t('偏好', 'Preferences')),
-    ('fact', t('事实', 'Facts')),
-  ]) {
-    section(title, [
+  for (final (kind, zh, en) in profileMemoryKinds) {
+    section(t(zh, en), [
       for (final item in view.memory)
-        if (item.kind == kind) '- ${item.text}',
+        if (profileMemoryGroup(item.kind) == kind) '- ${item.text}',
     ]);
   }
   return '${lines.join('\n')}\n';

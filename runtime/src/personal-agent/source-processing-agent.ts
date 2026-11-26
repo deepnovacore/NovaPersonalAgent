@@ -21,6 +21,9 @@ const batchResult=z.object({batch:z.custom<ProcessingBatch>(),valid:z.boolean(),
 const originalSchema=z.object({items:z.array(processingRefSchema.and(z.object({source_key:z.string(),text:z.string(),version:z.string(),source_kind:z.string(),observed_at:z.string(),locator:z.string(),source_metadata:z.record(z.string(),z.unknown()).nullable()})))})
 
 /** Runs each claimed source batch through fixed steps in this process, as a background job. Woken by the host's tick; owns no timer. */
+/** The introduction the user wrote themself (empty text: cleared), and what each shown profile entry was read from. */
+export interface WrittenAbout {text:string;version:number;at:string}
+export type ItemSources=Record<string,{observed_at:string;type:string;provider?:string;text:string}[]>
 export class SourceProcessingAgent{
  constructor(readonly host:PersonalAgentHost){}
  /** Budget of one batch, and the wait after consecutive failed batches: one minute doubling up to an hour. */
@@ -35,13 +38,16 @@ export class SourceProcessingAgent{
  #account(){const feishu:unknown=this.host.snapshot().feishu;return typeof feishu==='object'&&feishu!==null&&'account_id' in feishu?feishu.account_id:undefined}
  snapshot(){const products=structuredClone(this.#products);products.suggestions=products.suggestions.filter(item=>item.kind!=='action'&&!this.#captured(item));return products}
  #presentationAccount:string|undefined
- setPresentationAccount(account:string|undefined){if(account!==this.#presentationAccount){this.#products=emptyUnderstanding();this.#history=[];this.#refreshPending=false;this.#error=false;this.#revision++;this.#presentationAccount=account}}
+ #writtenAbout:WrittenAbout|null=null
+ #itemSources:ItemSources={}
+ setPresentationAccount(account:string|undefined){if(account!==this.#presentationAccount){this.#products=emptyUnderstanding();this.#history=[];this.#writtenAbout=null;this.#itemSources={};this.#refreshPending=false;this.#error=false;this.#revision++;this.#presentationAccount=account}}
  async reload(){
   if(!this.enabled)return
   const account=this.#account()
   const revision=++this.#revision
-  try{const snapshot=await this.operation({action:'products',presentation:true,...(typeof account==='string'?{account_scope:account}: {})}) as UnderstandingSnapshot&{history?:ProfileHistoryItem[];refresh_pending?:boolean};const current=this.#account();if(revision!==this.#revision||current!==account)return
-   const {history,refresh_pending,...products}=snapshot
+  try{const snapshot=await this.operation({action:'products',presentation:true,...(typeof account==='string'?{account_scope:account}: {})}) as UnderstandingSnapshot&{history?:ProfileHistoryItem[];refresh_pending?:boolean;written_about?:WrittenAbout|null;item_sources?:ItemSources};const current=this.#account();if(revision!==this.#revision||current!==account)return
+   const {history,refresh_pending,written_about,item_sources,...products}=snapshot
+   this.#writtenAbout=written_about??null;this.#itemSources=item_sources??{}
    // Between compactions the stored profile may exceed the caps; presentation shows the newest entries of each kind.
    this.#products={...products,draft:products.draft?visibleProfile(products.draft):products.draft,...(products.last_success?{last_success:{...products.last_success,draft:visibleProfile(products.last_success.draft)}}:{})};this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false
    if(products.news_cleanup_pending)try{await this.host.news.clearSeededInterests();await this.operation({action:'confirm_cleanup'});this.#products.news_cleanup_pending=false}catch{/* Durable marker survives a failed write; retry on the next wake. */}}
@@ -54,7 +60,11 @@ export class SourceProcessingAgent{
   // A queued refresh is an accepted request that has not started a run yet; last_attempt_at comes from the job ledger.
   // A run stopped by shutdown says nothing: the status follows the last run that reached an outcome.
   const status=active.length?'working':this.#error||latest?.outcome==='failed'?'failed':this.#products.profile_pending?'working':this.#refreshPending?'queued':this.#products.draft?'ready':'idle'
-  return {status,draft:this.#products.draft,last_success:this.#products.last_success,history:this.#historyView(),last_attempt_at:runs[0]?.started_at??null,last_success_at:this.#products.generated_at??this.#history[0]?.generated_at??null,needs_update:this.#products.profile_needs_update===true,sources:this.#products.sources,processing:runs.slice(0,5).map(run=>({started_at:run.started_at,status:run.outcome??'running',model_calls:run.model_calls,tool_calls:0}))}}
+  return {status,draft:this.#products.draft,written_about:this.#writtenAbout,item_sources:this.#itemSources,last_success:this.#products.last_success,history:this.#historyView(),last_attempt_at:runs[0]?.started_at??null,last_success_at:this.#products.generated_at??this.#history[0]?.generated_at??null,needs_update:this.#products.profile_needs_update===true,sources:this.#products.sources,processing:runs.slice(0,5).map(run=>({started_at:run.started_at,status:run.outcome??'running',model_calls:run.model_calls,tool_calls:0}))}}
+ /** Forget profile entries by the names shown; later publications drop them as well. */
+ async suppressProfile(section:'about'|'work'|'interests'|'keywords',names:string[]){await this.operation({action:'profile.suppress',section,names});await this.reload();this.host.connectionChanged()}
+ /** Write (or, with empty text, clear) the user's own introduction. */
+ async writeAbout(about:string,expectedVersion:number){const result=await this.operation({action:'profile.about',about,expected_version:expectedVersion}) as {version:number};await this.reload();this.host.connectionChanged();return result}
  /** Full read-only publication history for an explicit client request. */
  async profileHistory(limit=10){if(!this.enabled)return {items:[]};const account=this.#account();return await this.operation({action:'profile.history',limit,...(typeof account==='string'?{account_scope:account}: {})})}
  contextSnapshot():ReturnType<WorkbenchContext['snapshot']>{

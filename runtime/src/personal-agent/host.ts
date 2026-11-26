@@ -2757,6 +2757,8 @@ export class PersonalAgentHost {
         }
         else if(command.method==='context.dismiss'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);await this.workbenchContext.dismiss(q.id);data={ok:true}}
         else if(command.method==='profile.refresh'){z.object({}).strict().parse(p);if(this.sourceProcessingAgent.enabled)await this.sourceProcessingAgent.refresh();else void this.profileWarmup.refresh(true);data={ok:true};}
+        else if(command.method==='profile.suppress'){const q=z.object({section:z.enum(['about','work','interests','keywords']),names:z.array(z.string().trim().min(1).max(5000)).min(1).max(20)}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');await this.sourceProcessingAgent.suppressProfile(q.section,q.names);data={ok:true};}
+        else if(command.method==='profile.about'){const q=z.object({about:z.string().max(5000),expected_version:z.number().int().nonnegative()}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');data=await this.sourceProcessingAgent.writeAbout(q.about,q.expected_version);}
         else if(command.method==='profile.history'){const q=z.object({limit:z.number().int().min(1).max(20).optional()}).strict().parse(p);data=this.sourceProcessingAgent.enabled?await this.sourceProcessingAgent.profileHistory(q.limit):{items:[]};}
         else if(command.method==='understanding.start'){this.understanding.start();data=this.understanding.snapshot();}
         else if(command.method==='understanding.action')data=await this.understanding.action(p);

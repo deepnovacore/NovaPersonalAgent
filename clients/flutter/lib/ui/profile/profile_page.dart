@@ -150,8 +150,12 @@ class _ProfilePageState extends State<ProfilePage> {
   String _title(ProfileItem item) => switch (item.section) {
     'about' => t('Nova 眼中的你', 'You, as Nova sees you'),
     'work' => t('工作', 'Work'),
-    'memory' =>
-      item.kind == 'preference' ? t('偏好', 'Preference') : t('事实', 'Fact'),
+    'memory' => () {
+      final group = profileMemoryKinds.firstWhere(
+        (group) => group.$1 == profileMemoryGroup(item.kind),
+      );
+      return t(group.$2, group.$3);
+    }(),
     _ => item.title,
   };
 
@@ -182,8 +186,9 @@ class _ProfilePageState extends State<ProfilePage> {
       canForget:
           item != null &&
           !ownAbout &&
-          view.canForget &&
-          (about.section == 'memory' ? true : about.names.isNotEmpty) &&
+          (about.section == 'memory'
+              ? view.canForgetMemory && about.editable
+              : view.canForget && about.names.isNotEmpty) &&
           widget.onForget != null,
     );
     if (!mounted || action == null) return;
@@ -619,8 +624,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _memory(ProfileView view, List<ProfileItem> shown) {
     final groups = [
-      ('preference', t('偏好', 'Preferences')),
-      ('fact', t('事实', 'Facts')),
+      for (final (kind, zh, en) in profileMemoryKinds) (kind, t(zh, en)),
     ];
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -641,7 +645,7 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
           for (final (kind, label) in groups)
-            if (shown.any((item) => item.kind == kind)) ...[
+            if (shown.any((item) => profileMemoryGroup(item.kind) == kind)) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
                 child: Text(
@@ -654,7 +658,9 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
               ),
               for (final (index, item)
-                  in shown.where((item) => item.kind == kind).indexed) ...[
+                  in shown
+                      .where((item) => profileMemoryGroup(item.kind) == kind)
+                      .indexed) ...[
                 if (index > 0)
                   Divider(
                     height: .6,
