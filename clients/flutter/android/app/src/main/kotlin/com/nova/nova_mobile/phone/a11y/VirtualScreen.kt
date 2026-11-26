@@ -43,6 +43,11 @@ class VirtualScreen(
     private var previousSecureFrame = false
     /** Task of the last app `open_app` brought to the front of the display, or -1. */
     @Volatile private var launchedTask = -1
+    /** Tasks the run launched or brought back from the main display; pages on top of them are the target's own flow. */
+    private val runTasks = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    /** The last action's start and the target's task on top of the main display just before it (-1: none). */
+    private class SpillWatch(val at: Long, val topBefore: Int)
+    @Volatile private var spill: SpillWatch? = null
 
     /** A resolved action ready to dispatch on this screen. */
     class Prepared internal constructor(
@@ -69,7 +74,10 @@ class VirtualScreen(
 
     private fun windows(d: AgentDisplay) = service.windowsOn(d.displayId)
 
-    private fun read(d: AgentDisplay) = SnapshotReader.read(windows(d), d.width, d.height)
+    /** The text of the run's last dispatched `type`; only compared to field contents, never logged or emitted. */
+    @Volatile private var lastTyped: String? = null
+
+    private fun read(d: AgentDisplay) = SnapshotReader.read(windows(d), d.width, d.height, lastTyped)
 
     override fun topPackage(): String? = display.current?.let { SnapshotReader.topPackage(windows(it)) }
 
@@ -104,6 +112,8 @@ class VirtualScreen(
         if (r.missingRoot) throw IllegalStateException(SCREEN_UNAVAILABLE)
         // A readable root without a package (or no windows yet) retains the host's launch grace.
         val after = SnapshotReader.hash(windows(d))
+        // Debug builds only: the labels of a small page (dialogs, sign-in walls), shortened and with digits masked.
+        if (r.entries.size in 1..SMALL_PAGE) debug("small page: " + r.entries.joinToString("|") { "${it.element.role}:${it.element.name.take(14).replace(Regex("\\d"), "#")}" })
         val snap = NodeSnapshot(snapshotId(), r.entries)
         ids.put(snap)
         previousSecureFrame = isSecureFrame(image.black, r.appWindowElements)
@@ -120,7 +130,47 @@ class VirtualScreen(
         )
     }
 
-    override fun forgetRefs() { ids.clear(); previousSecureFrame=false }
+    override fun forgetRefs() { ids.clear(); previousSecureFrame=false; spill=null }
+
+    override fun inRunTask(): Boolean = helperCall {
+        val d = display.current ?: return@helperCall false
+        val top = shell().topTaskId(d.displayId)
+        top >= 0 && top in runTasks
+    }
+
+    override fun recover(effects: EffectAdmission): String? = helperCall { display.current?.let { reclaim(it, effects) } }
+
+    /**
+     * Moves the target's task that the last action brought up on the main display (see [MainSpill]) to this display and
+     * waits for it to be on top here. Null when there is none, it is the user's, or it could not be moved.
+     */
+    private fun reclaim(d: AgentDisplay, effects: EffectAdmission): String? {
+        val watch = spill ?: return null
+        val now = SystemClock.uptimeMillis()
+        if (now - watch.at > MainSpill.WINDOW_MS) { spill = null; return null }
+        val s = shell()
+        val top = s.mainTopTask(d.displayId, scope.target)
+        val verdict = MainSpill.decide(top, watch.topBefore, watch.at, now, service.mainSignals(), scope.target, service.packageName)
+        if (verdict != MainSpill.Verdict.NONE) debug("spill verdict=$verdict after_ms=${now - watch.at}")
+        if (verdict == MainSpill.Verdict.USERS) spill = null
+        if (verdict != MainSpill.Verdict.RECLAIM) return null
+        val moved = effects.admit { s.moveTask(top, d.displayId) }
+        debug("spill moved=$moved")
+        if (!moved) return null
+        runTasks += top
+        val start = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - start < RECLAIM_WAIT_MS && active()) {
+            if (s.topTaskId(d.displayId) == top && SnapshotReader.topPackage(windows(d)) != null) break
+            Thread.sleep(POLL_MS)
+        }
+        quiet(d)
+        return SPILL_NOTE
+    }
+
+    /** Debug builds only; fixed words, counters and enums, never screen content. */
+    private fun debug(message: String) {
+        if (com.nova.nova_mobile.BuildConfig.DEBUG) runCatching { android.util.Log.i("NovaAgentStep", message) }
+    }
 
     override fun prepare(action: PhoneAction): Prepared = helperCall {
         shell()
@@ -129,7 +179,9 @@ class VirtualScreen(
             is PhoneAction.TapRef -> {
                 val d = requireDisplay()
                 val target = resolve(d, action.ref, action.snapshotId)
-                Prepared("tap", action.ref, target.element.name, CHANGE_WAIT_MS, { shown, effects -> click(shown, target.node, effects) })
+                // App UI labels, shortened and with digits masked; debug builds only.
+                debug("tap role=${target.element.role} id=${target.element.resourceId?.substringAfterLast('/')} label=${target.element.name.take(16).replace(Regex("\\d"), "#")}")
+                Prepared("tap", action.ref, target.element.name, CHANGE_WAIT_MS, { shown, effects -> click(shown, target, effects) })
             }
             is PhoneAction.TapPoint -> {
                 val d = requireDisplay()
@@ -163,6 +215,8 @@ class VirtualScreen(
         val d = requireDisplay()
         val before = SnapshotReader.hash(windows(d))
         val frameBefore = d.frameGrid()
+        // Unknown on a helper that predates the query: nothing is watched then.
+        spill = runCatching { SpillWatch(SystemClock.uptimeMillis(), shell().mainTopTask(d.displayId, scope.target)) }.getOrNull()
         val done = try { action.run(d, effects) } catch (e: EffectRefused) {
             // Admission refused before any effect of this action (every earlier try was refused too).
             throw e
@@ -172,7 +226,10 @@ class VirtualScreen(
             throw IllegalStateException(EFFECT_UNKNOWN)
         }
         if (!done) return DispatchResult("rejected", null)
-        return DispatchResult("dispatched", settle(d, before, frameBefore, action))
+        val changed = settle(d, before, frameBefore, action)
+        // The effect is dispatched: a failed or refused move back never changes its outcome.
+        val note = runCatching { reclaim(d, effects) }.getOrNull()
+        return DispatchResult("dispatched", changed || note != null, note)
     }
 
     /** Ends the run's display: later calls fail with `display_unavailable`. */
@@ -212,7 +269,7 @@ class VirtualScreen(
             true
         }, settled = { shown ->
             (SnapshotReader.topPackage(windows(shown)) == packageName).also { onTop ->
-                if (onTop) launchedTask = runCatching { shell().topTaskId(shown.displayId) }.getOrDefault(-1)
+                if (onTop) launchedTask = runCatching { shell().topTaskId(shown.displayId) }.getOrDefault(-1).also { if (it >= 0) runTasks += it }
             }
         }, refusalsAreDefinite = true)
     }
@@ -233,7 +290,7 @@ class VirtualScreen(
             val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
             focusThenSetText(effects, needsFocus = !field.isFocused,
                 { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) },
-                { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) })
+                { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }).also { done -> if (done) lastTyped = text }
         })
     }
 
@@ -285,23 +342,52 @@ class VirtualScreen(
             if (done && (SnapshotReader.hash(windows(d)) != before || FrameMath.differs(frameBefore, d.frameGrid()))) { changed = true; break }
             Thread.sleep(POLL_MS)
         }
-        if (changed) {
-            val quietStart = SystemClock.uptimeMillis()
-            while (SystemClock.uptimeMillis() - quietStart < SETTLE_CAP_MS &&
-                SystemClock.uptimeMillis() - service.lastEventAt(d.displayId) < QUIET_MS) Thread.sleep(POLL_MS)
-        }
+        if (changed) quiet(d)
         return changed
+    }
+
+    /** Waits (capped) until the display's accessibility events go quiet. */
+    private fun quiet(d: AgentDisplay) {
+        val quietStart = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - quietStart < SETTLE_CAP_MS &&
+            SystemClock.uptimeMillis() - service.lastEventAt(d.displayId) < QUIET_MS) Thread.sleep(POLL_MS)
     }
 
     // ---------- low-level input ----------
 
-    /** Click the node (or its nearest clickable ancestor); a refused click falls back to touching its centre. */
-    private fun click(d: AgentDisplay, node: AccessibilityNodeInfo, effects: EffectAdmission): Boolean {
-        val target = ancestorOrSelf(node) { it.isClickable && it.isEnabled }
-        if (target != null && effects.admit { target.performAction(AccessibilityNodeInfo.ACTION_CLICK) }) return true
-        val rect = Rect().also { node.getBoundsInScreen(it) }
-        if (!rect.intersect(0, 0, d.width, d.height)) return false
-        return touch(d, rect.centerX(), rect.centerY(), effects)
+    /**
+     * Click the element's nearest clickable ancestor, then, when that was refused or left the display silent, touch the
+     * element's centre ([clickThenTouch]).
+     */
+    private fun click(d: AgentDisplay, target: ResolvedRef<AccessibilityNodeInfo>, effects: EffectAdmission): Boolean {
+        val clickable = ancestorOrSelf(target.node) { it.isClickable && it.isEnabled }
+        val rect = Rect().also { target.node.getBoundsInScreen(it) }
+        val onScreen = rect.intersect(0, 0, d.width, d.height)
+        val element = target.element
+        @Suppress("DEPRECATION")
+        val consequential = ConsequentialControl.matches(element.name, element.resourceId, element.checkable || clickable?.isCheckable == true)
+        val before = SnapshotReader.hash(windows(d))
+        val frameBefore = d.frameGrid()
+        return clickThenTouch(effects,
+            click = clickable?.let { node -> { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) } },
+            consequential = consequential,
+            silentAfterClick = { onScreen && silent(d, before, frameBefore).also { debug("click silent=$it") } },
+            touch = { onScreen && touch(d, rect.centerX(), rect.centerY(), effects) })
+    }
+
+    /**
+     * True when neither the tree nor the frame changed for [CLICK_SILENCE_MS] and the click did not bring the target up
+     * on the main display either (that page is moved here afterwards; a second tap would open it twice).
+     */
+    private fun silent(d: AgentDisplay, before: Long, frameBefore: IntArray?): Boolean {
+        val start = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - start < CLICK_SILENCE_MS) {
+            if (!active()) return false
+            if (SnapshotReader.hash(windows(d)) != before || FrameMath.differs(frameBefore, d.frameGrid())) return false
+            Thread.sleep(SILENCE_POLL_MS)
+        }
+        val watch = spill ?: return true
+        return runCatching { shell().mainTopTask(d.displayId, scope.target) }.getOrDefault(watch.topBefore) == watch.topBefore
     }
 
     /** A tap by accessibility gesture on the display; helper injection only when the gesture was refused. */
@@ -376,6 +462,11 @@ class VirtualScreen(
         private const val SETTLE_CAP_MS = 1_500L
         private const val QUIET_MS = 300L
         private const val POLL_MS = 100L
+        private const val SMALL_PAGE = 12
+        private const val SILENCE_POLL_MS = 50L
+        private const val RECLAIM_WAIT_MS = 2_000L
+        /** Told to the model after a page was moved back from the main display. */
+        const val SPILL_NOTE = "The app opened its next page on the phone's main screen instead of your display; it was moved to your display. The screen you see now is that page: continue from it and do not repeat the action."
         /** Same tap and swipe durations as the main-tier gestures. */
         private const val TAP_MS = 80L
         private const val SWIPE_MS = 450L

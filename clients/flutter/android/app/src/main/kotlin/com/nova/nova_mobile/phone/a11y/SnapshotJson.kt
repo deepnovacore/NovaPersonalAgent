@@ -26,6 +26,7 @@ fun UiElement.toJson(): JSONObject = JSONObject()
     .put("selected", selected)
     .put("enabled", enabled)
     .apply { if (stateDescription != null) put("state_description", stateDescription) }
+    .apply { if (input != null) put("input", input) }
 
 /** The virtual-tier model observation. */
 fun PhoneSnapshot.toJson(): JSONObject = JSONObject()

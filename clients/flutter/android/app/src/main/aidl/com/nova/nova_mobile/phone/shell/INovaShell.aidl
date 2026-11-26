@@ -58,8 +58,10 @@ interface INovaShell {
 
     /**
      * Moves a root task between displays (takeover). Allowed only when the task is on an own display and
-     * the target is the main display (0), or the task was moved out by this service during this binding
-     * and the target is an own display. Returns false otherwise or on failure.
+     * the target is the main display (0), or the task is on the main display and the target is an own
+     * display and either this service moved the task out during this binding or the task belongs to a
+     * package that startApp launched on that own display (an app that opened its next page on the main
+     * display). Returns false otherwise or on failure.
      */
     boolean moveTask(int taskId, int displayId) = 8;
 
@@ -87,4 +89,10 @@ interface INovaShell {
 
     /** INovaCallAudio of this helper; same caller rule. */
     IBinder callAudio() = 15;
+
+    /**
+     * Id of the task on top of the main display when it belongs to packageName and startApp launched
+     * that package on the own display displayId; -1 otherwise. Read-only.
+     */
+    int mainTopTask(int displayId, String packageName) = 20;
 }

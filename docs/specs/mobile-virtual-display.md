@@ -88,9 +88,12 @@ that would take over the user's screen. Reasons keep the loop's stage prefix (`o
 
 The user consents to one app, the run's `target_package`. `open_app` accepts only `target_package` (anything else, and
 always Nova's own package, fails with `app_not_allowed`). Observations and actions are allowed while the display's
-foreground package is `target_package` or a system mediator: `android`, `com.android.permissioncontroller`,
-`com.google.android.permissioncontroller`, `com.android.systemui`, `com.android.documentsui`,
-`com.android.intentresolver` or the default IME package. Any other foreground package stops acting and starts a takeover
+foreground package is `target_package`, a system mediator, the default IME package, or any package (except Nova's own)
+whose page is on top of a task the run launched or brought back (`VirtualDevice.inRunTask`: a page the target opened
+inside its own flow, such as a login SDK or an OEM dialog). System mediators are `android`, `com.android.systemui` and the
+system apps that handle the standard permission and picker intents on this device (`VirtualScope.MEDIATOR_INTENTS`:
+`REQUEST_PERMISSIONS`, `REVIEW_PERMISSIONS`, `CHOOSER`, `OPEN_DOCUMENT`), resolved at run start with
+`queryIntentActivities` because OEMs replace them; a non-system handler never counts. Any other foreground package stops acting and starts a takeover
 (`by:"model"`, `reason:"outside_target_app"`); if the takeover cannot start, the run is interrupted with
 `observation_outside_target_app`. The first observation after launch keeps the existing launch grace (it waits for an
 allowed package). Nova's own package is never allowed. Chat, workbench `device.run_task` and voice delegation all reach
@@ -100,7 +103,7 @@ allowed package). Nova's own package is never allowed. Chat, workbench `device.r
 
 Virtual-tier observations are `PhoneSnapshot` (`Snapshot.kt`):
 `{snapshot_id:"ph-<uuid>", tier:"virtual", package?, width, height, elements:[...], image:<base64 JPEG>, changed_during_read, secure_frame}`;
-element `{ref:"@eN", role, name, bounds:[l,t,r,b] 0..999, resource_id?, clickable, editable, scrollable, focused, secret}`.
+element `{ref:"@eN", role, name, bounds:[l,t,r,b] 0..999, resource_id?, clickable, editable, scrollable, focused, secret, input?}`.
 
 - Elements are visible nodes at least 5 px in size that have a name or are clickable/editable/scrollable, deduplicated by `role|name|bounds`, numbered from `@e1` in reading order.
 - `NodeIds` keeps the last `SNAPSHOT_KEEP = 4` snapshots. Lookup: current snapshot and the node still `refresh()`es with
@@ -109,6 +112,9 @@ element `{ref:"@eN", role, name, bounds:[l,t,r,b] 0..999, resource_id?, clickabl
 - `ref_expired` is handled like `screen_changed`: observe again and ask the model (shares the `stalePlans < 3` budget). The old action is never retried.
 - `secret` elements: `type` into them fails with `private_input_requires_user`. Editable and secret elements are named
   only by their hint or their label view (`labeledBy`), never by their text or description, which may be typed input.
+- `input` (editable, non-secret elements): `empty` (placeholder or nothing), `typed_by_you` (the field holds exactly the
+  text of the run's last dispatched `type`) or `other_text`. It lets the model confirm its own query without the field's
+  content ever entering the observation.
 - `secure_frame` (FLAG_SECURE): true only when the frame is (near-)black **and** application windows on the display still
   have visible elements (elements of system windows such as the status bar do not count); a dark splash, video or
   switched-off screen without readable app elements is not secure. While the
@@ -141,6 +147,46 @@ Parse errors (IllegalArgumentException, reported as `model_<code>`): `unsupporte
 `app_in_use_on_main` (START_IN_USE_ON_MAIN), `app_not_allowed`, `display_unavailable`, `helper_unavailable`,
 `takeover_unavailable`, `takeover_timeout`. M3 adds the new codes to the `LocalToolLoop` safe-code sets; `RunFence`,
 `ActionApproval` and `LocalAgentJournal` semantics are unchanged.
+
+### Action effects and stuck detection
+
+After every dispatched action the loop measures the next observation against the one the action was decided on
+(`ActionEffect`) and gives the model `last_action: {type, effect, added?, removed?, changed?, added_count, removed_count,
+note?}`. `effect` is `changed`, `minor` (few elements, a state flip, or only the display's tree hash/pixels moved),
+`none` or `other_app`; refs, bounds, focus and digits never count. On the main tier an equal tree is not measured (no
+frame evidence). `note` is a fixed host sentence (a page was moved back from the main display).
+
+`StuckDetector` judges effects, not the choice of action: two consecutive actions with `none`, the same screen for the
+third time among the last eight, or a cycle through two or three screens (A-B-A-B, A-B-C-A-B-C). Two observations are
+the same screen when their element sets overlap by at least 80 % (pages come back with another banner or counter). Each
+detection puts a "take another route" warning into `progress_note`; the fourth detection without three new screens in a
+row in between ends the run `interrupted`/`no_progress`.
+
+`LoginWall`: a small page with sign-in phrases that comes back after being dismissed means the step needs the user's
+account. Its second arrival adds a note; from the third on any action except `hand_to_user` is rejected with
+`login_wall_needs_user` (repaired like other rejected decisions; `model_login_wall_needs_user` when the budget runs out).
+
+An `observe` decision waits once. When the next observation is unchanged, the model is told so and a further `observe`
+on it is rejected with `observe_unchanged_screen` (same repair path).
+
+`HandoverNotice`: while a takeover is `requested` by the model, a high-importance notification (channel
+`phone_handover`, private on the lock screen) says why; tapping it opens Nova, its action runs `takeover`. It is removed
+when the takeover leaves `requested` or the run ends. In the app, `PhoneHandoverStrip` shows the same above the chat,
+and the picture-in-picture keeps the live frame until the takeover is `active`. Repeating an action that keeps having an effect is never stuck. `TapGuard`
+(`repeat_tap_same_element`) now applies only to consequential controls (`ConsequentialControl`: send, pay, confirm,
+follow, save, like, or checkable), where a second activation could repeat or undo the effect.
+
+A `tap` on a ref uses two channels (`clickThenTouch`): the accessibility click on the nearest clickable ancestor, then,
+when the display's tree and frame stay unchanged for 550 ms, one touch gesture at the element's centre. Consequential
+controls never get the second channel.
+
+### Pages opened on the main display
+
+Android places an activity started from a non-activity context on the default display. Around each dispatched action
+`VirtualScreen` records the target's task on top of the main display (`INovaShell.mainTopTask`) and, within 6 s, moves a
+newly arrived one to the run's display (`MainSpill`), reporting it through `last_action.note`. A task that was already
+there, or that arrived while the user touched, clicked or navigated on the main display (from 2.5 s before the action),
+is the user's and stays. The same check runs before each later observation.
 
 Step labels: the model's summary for most actions, the fixed `输入文字` for every `type` and `提交` for every `submit`
 (summaries and field names can carry typed text), the package for `open_app`, the reason for `hand_to_user`.
@@ -259,7 +305,7 @@ None of these may be weakened. Each must have a JVM or device test where practic
 6. `HelperHub.offer` is `@Synchronized`. The checks run in this order: `callingUid == 2000`, reported uid/pid equal to the caller, reported APK path equal to the current `sourceDir` (otherwise `StaleApk`), Binder present, nonce matches (constant-time comparison; the launch nonce expires after 30 s) before the Binder is touched, then `identity()` equals `[callingUid, callingPid]` (otherwise `BinderElsewhere`). Only then is the nonce consumed: all slots are cleared, a new resume nonce is persisted with `commit()`, `linkToDeath` is set and the app token is returned.
 7. `unpair` clears all nonces and drops the shell. The helper's next handoff is rejected and the helper exits.
 8. `NovaShellService.onTransact` throws SecurityException for codes `FIRST..LAST_CALL_TRANSACTION` unless `getCallingUid() == appUid`.
-9. Every display-scoped method works only on own displays: `releaseDisplay`, `displayFlags`, `startApp`, `topTaskId`, `topActivity` and all `inject*` (stricter than Mika, where `injectKey` and `injectTap` were not checked). `moveTask` works only own display → 0, or back to an own display for tasks this binding moved out.
+9. Every display-scoped method works only on own displays: `releaseDisplay`, `displayFlags`, `startApp`, `topTaskId`, `topActivity` and all `inject*` (stricter than Mika, where `injectKey` and `injectTap` were not checked). `moveTask` works only own display → 0, or main → an own display for tasks this binding moved out or tasks of a package that `startApp` launched on that display (pages the app opened on the main display). `mainTopTask` is read-only and answers only for such a package.
 10. `injectKey` allows only the navigation and editing whitelist (Mika `PressKeys`). Volume, power, home, recents, assist, camera and media keys are refused.
 11. `startApp` refuses a package that is visible on the main display (`START_IN_USE_ON_MAIN`) and fails closed (`START_ERROR`) when the main display cannot be inspected.
 12. Trusted display flags are dropped only after a SecurityException. Displays always use `OWN_CONTENT_ONLY|DESTROY_CONTENT_ON_REMOVAL`.

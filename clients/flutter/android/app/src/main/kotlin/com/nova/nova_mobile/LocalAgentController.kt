@@ -1,6 +1,8 @@
 package com.nova.nova_mobile
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -9,6 +11,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import androidx.annotation.RequiresApi
 import com.nova.nova_mobile.phone.DoneOutcome
+import com.nova.nova_mobile.phone.HandoverNotice
 import com.nova.nova_mobile.phone.PhoneActionErrors
 import com.nova.nova_mobile.phone.PhoneDoneEvent
 import com.nova.nova_mobile.phone.PhoneEventSink
@@ -215,19 +218,29 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         @Suppress("DEPRECATION") app.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
         val width=minOf(metrics.widthPixels,metrics.heightPixels);val height=maxOf(metrics.widthPixels,metrics.heightPixels)
         val ime=VirtualScope.imePackage(Settings.Secure.getString(app.contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD))
-        val scope=VirtualScope(target,app.packageName,ime)
+        val scope=VirtualScope(target,app.packageName,ime,systemMediators())
         // Created by the run's first open_app; the helper binder is captured then and checked on every call.
         val display=LazyAgentDisplay(width,height) {
             AgentDisplay(provider.shell?:throw IllegalStateException(PhoneActionErrors.HELPER_UNAVAILABLE),width,height,metrics.densityDpi,events)
         }
         val screen=VirtualScreen(service,provider,display,scope) { active===run && run.fence.allowsAfterClaim(run.fence.token(),SystemClock.elapsedRealtime()) }
-        val takeover=RunTakeover(run.id,screen.takeoverPort(),{ event -> events?.emit(event.toJson()) },SystemClock::elapsedRealtime,onMainLooper)
+        val takeover=RunTakeover(run.id,screen.takeoverPort(),{ event -> events?.emit(event.toJson()); HandoverNotice.update(app,event) },SystemClock::elapsedRealtime,onMainLooper)
         val host=VirtualRunHost(run.id,scope,screen,takeover,virtualGate(run),events?.let { sink -> { event:JSONObject -> sink.emit(event) } },
             defaultDialer={ defaultDialerPackage() })
         // Owned by the run before anything is acquired, so the run's end releases whatever was set up.
         val virtual=VirtualRun(screen,takeover,host)
         run.virtual=virtual
         virtual.flags=service.acquireVirtualFlags { accessibilityLost(run,service,"a11y_reconnected") }
+    }
+    /** System packages that show permission prompts and pickers on this device; resolved, since OEMs replace them. */
+    private fun systemMediators():Set<String> {
+        val packages=app.packageManager
+        return VirtualScope.resolveMediators { wanted ->
+            val intent=Intent(wanted.action)
+            wanted.category?.let(intent::addCategory)
+            wanted.type?.let { intent.type=it }
+            packages.queryIntentActivities(intent,0).map { it.activityInfo.packageName to ((it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM)!=0) }
+        }
     }
     private fun experimentalAcknowledged()=app.getSharedPreferences(PHONE_PREFERENCES,Context.MODE_PRIVATE).getBoolean(PHONE_EXPERIMENTAL_ACK,false)
     /** Self-check admission: [block] runs only while no run is active, atomically with run admission; else `run_active`. */
@@ -380,6 +393,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         LocalGuiService.current?.hideStop()
         // Release the display off the caller's thread: it may wait for a display being created.
         run.virtual?.let { virtual -> Thread { virtual.close() }.apply { isDaemon=true;start() } }
+        if(run.tier==PhoneTier.VIRTUAL) HandoverNotice.cancel(app)
         if(run.tier==PhoneTier.VIRTUAL) runCatching {
             val event=PhoneDoneEvent(run.id,outcome,reason,summary,run.virtual?.host?.steps?:0,SystemClock.elapsedRealtime()-run.startedAt).toJson()
             run.lifecycle?.let { details -> details.keys().forEach { key -> event.put(key,details.get(key)) } }
@@ -474,6 +488,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
 
 internal fun interruptedSummary(reason:String,actionInFlight:Boolean=false):String = (when {
     reason=="model_repeat_tap_same_element" -> "已暂停：同一个按钮刚点过，为避免反复切换没有再点。请先在 App 里核对。"
+    reason=="model_login_wall_needs_user" -> "已暂停：这个 App 要先登录才能继续这一步。请在 App 里登录后再试。"
     reason=="no_progress" -> "已暂停：反复回到同一页面，未能继续推进。已经做过的步骤请先在 App 里核对，再决定是否继续。"
     reason=="accessibility_unavailable" || reason.startsWith("a11y_") -> "已暂停：系统的无障碍服务断开了。已经做过的步骤请先在 App 里核对，再决定要不要重新开始。"
     reason=="step_limit" -> "已暂停：这次执行的步骤用完了。请核对已完成的内容，再决定是否继续。"

@@ -41,4 +41,13 @@ class SnapshotReaderTest {
         assertEquals("hint", nodeName(null, null, "hint", field = false) { "label" })
         assertNull(nodeName(null, null, null, field = false) { "label" })
     }
+
+    @Test fun inputStateTellsWhatAFieldHoldsWithoutItsContent() {
+        assertEquals("empty", inputState(null, "kfc"))
+        assertEquals("empty", inputState("  ", null))
+        assertEquals("typed_by_you", inputState("kfc", "kfc"))
+        assertEquals("typed_by_you", inputState(" kfc ", "kfc"))
+        assertEquals("other_text", inputState("something else", "kfc"))
+        assertEquals("other_text", inputState("kfc", null))
+    }
 }

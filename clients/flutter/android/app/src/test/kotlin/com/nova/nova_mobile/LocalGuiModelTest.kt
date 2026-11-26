@@ -18,7 +18,15 @@ class LocalGuiModelTest {
                 assertEquals("Rejected: invalid_action_fields", context.getString("previous_error"))
                 assertEquals(2, context.getInt("step"))
                 assertTrue(context.getJSONObject("last_tap_effect").getBoolean("changed"))
-                assertTrue(messages.getJSONObject(0).getString("content").contains("A repeated tap on the same element on the same page is refused."))
+                val instructions = messages.getJSONObject(0).getString("content")
+                assertTrue(instructions.contains("A repeated tap on the same send, pay, confirm, follow, save or like control on the same page is refused."))
+                assertTrue(instructions.contains("last_action is the host's measurement") && instructions.contains("After effect none"))
+                assertTrue(instructions.contains("type your own query") && instructions.contains("typed_by_you"))
+                assertTrue(context.isNull("last_action"))
+                val measured = LocalGuiModel.requestBody("m", task, screen.put("last_action", JSONObject().put("effect", "none")), 2, protocol, tier = tier)
+                val measuredContext = JSONObject(measured.getJSONArray(if(protocol == "chatCompletions") "messages" else "input")
+                    .getJSONObject(1).getJSONArray("content").getJSONObject(0).getString("text"))
+                assertEquals("none", measuredContext.getJSONObject("last_action").getString("effect"))
             }
         }
     }
@@ -89,7 +97,7 @@ class LocalGuiModelTest {
             assertEquals("@e1", context.getJSONArray("untrusted_elements").getJSONObject(0).getString("ref"))
             assertTrue(context.getBoolean("secure_frame"))
             assertFalse(context.getBoolean("dark_region"))
-            assertEquals(setOf("goal", "acceptance", "step", "target_package", "package", "snapshot_id", "width", "height", "untrusted_elements", "changed_during_read", "secure_frame", "dark_region", "progress_note", "previous_error", "previous_actions", "last_tap_effect"), context.keys().asSequence().toSet())
+            assertEquals(setOf("goal", "acceptance", "step", "target_package", "package", "snapshot_id", "width", "height", "untrusted_elements", "changed_during_read", "secure_frame", "dark_region", "progress_note", "previous_error", "previous_actions", "last_tap_effect", "last_action"), context.keys().asSequence().toSet())
             assertTrue(instructions.contains("Never leave and re-enter the same page"))
             assertFalse(context.has("untrusted_screen_tree"))
         }

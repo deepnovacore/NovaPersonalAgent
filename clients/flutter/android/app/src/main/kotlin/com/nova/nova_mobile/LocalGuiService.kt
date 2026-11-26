@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
 import android.widget.ImageButton
 import com.nova.nova_mobile.phone.a11y.GestureOutcome
+import com.nova.nova_mobile.phone.a11y.MainSpill
 import com.nova.nova_mobile.phone.a11y.RuntimeFlagLeases
 import com.nova.nova_mobile.phone.a11y.normalize
 import org.json.JSONArray
@@ -37,6 +38,8 @@ class LocalGuiService : AccessibilityService() {
         @Volatile var current: LocalGuiService?=null
         private val generations=java.util.concurrent.atomic.AtomicLong()
         private const val PAIRING_MAX_NODES=400
+        private val MAIN_SIGNAL_TYPES=setOf(AccessibilityEvent.TYPE_VIEW_CLICKED,AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
     }
     private val main=Handler(Looper.getMainLooper())
     private val observations=Executors.newSingleThreadExecutor()
@@ -57,6 +60,9 @@ class LocalGuiService : AccessibilityService() {
         if(event==null||flagLeases.held==0)return
         val displayId=displayOf(event)
         if(displayId!=Display.INVALID_DISPLAY&&displayId!=Display.DEFAULT_DISPLAY)displayEvents[displayId]=SystemClock.uptimeMillis()
+        // What the user does on the main display while a virtual run is active: type and package only, never content.
+        else if(displayId==Display.DEFAULT_DISPLAY&&event.eventType in MAIN_SIGNAL_TYPES)
+            mainSignals.add(MainSpill.Signal(SystemClock.uptimeMillis(),event.eventType,event.packageName?.toString()))
     }
     override fun onInterrupt(){onUnavailable?.invoke("a11y_interrupted")}
     override fun onDestroy(){onUnavailable?.invoke("a11y_destroyed");hideStop();if(current===this)current=null;observations.shutdownNow();gestureThread.quitSafely();super.onDestroy()}
@@ -215,6 +221,9 @@ class LocalGuiService : AccessibilityService() {
     // ---- Virtual display (derived from Mika ScreenAccessibility, Apache-2.0, commit 5f630d9; see phone/a11y) ----
 
     private val displayEvents=java.util.concurrent.ConcurrentHashMap<Int,Long>()
+    private val mainSignals=MainSpill.Signals()
+    /** Recent main-display events of a virtual run that can show the user acting there (see [MainSpill]). */
+    internal fun mainSignals():List<MainSpill.Signal> = mainSignals.snapshot()
     /** Gesture callbacks of virtual runs: never the main thread, which may be waiting for a takeover move. */
     private val gestureThread=android.os.HandlerThread("nova-virtual-gestures").apply { start() }
     private val gestureHandler=Handler(gestureThread.looper)
@@ -233,7 +242,7 @@ class LocalGuiService : AccessibilityService() {
      * [onVoided] runs when a service reconnect voids the lease; the holder must stop its virtual work.
      */
     fun acquireVirtualFlags(onVoided:()->Unit):RuntimeFlagLeases.Lease {
-        if(flagLeases.held==0)displayEvents.clear()
+        if(flagLeases.held==0){displayEvents.clear();mainSignals.clear()}
         return flagLeases.acquire(onVoided)
     }
 

@@ -36,6 +36,7 @@
             android:authorities="${applicationId}.helper" android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <receiver android:name=".phone.setup.PairingCodeInput" android:exported="false" />
+        <receiver android:name=".phone.HandoverAction" android:exported="false" />
         <service android:name=".phone.setup.PairingService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated wireless debugging pairing while system Settings is visible" />
@@ -123,6 +124,15 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Finds the system packages that show permission prompts and pickers over an operated app (VirtualScope). -->
+        <intent><action android:name="android.content.pm.action.REQUEST_PERMISSIONS" /></intent>
+        <intent><action android:name="android.intent.action.REVIEW_PERMISSIONS" /></intent>
+        <intent><action android:name="android.intent.action.CHOOSER" /></intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="*/*" />
         </intent>
     </queries>
 </manifest>

@@ -164,6 +164,10 @@ class LocalToolLoop(
         fun execute(action: JSONObject): String
         fun finish(summary: String)
         fun interrupt(reason: String)
+        /** A fixed sentence about what the device did around the last dispatched action, or null; read once. */
+        fun actionNote(): String? = null
+        /** Whether the display's tree or pixels moved after the last dispatched action; null when unknown. */
+        fun actionChanged(): Boolean? = null
         // Lookup runs only; the defaults keep other hosts unchanged.
         /** Foreground package on the run's display, or null when unknown. */
         fun foregroundPackage(): String? = null
@@ -180,11 +184,16 @@ class LocalToolLoop(
         repeat(8) { cause.cause?.let { if (it !== cause) cause = it } }
         return cause
     }
+    private companion object {
+        /** Another observe on a screen that already stayed the same through one wait. */
+        const val OBSERVE_UNCHANGED = "observe_unchanged_screen"
+        const val WAITED_NOTE = "You chose observe and the screen is exactly the same after waiting: it is not loading. Do not observe again. Act on what is shown now, or if nothing here leads to the goal, go another way."
+    }
     private val safeModelCodes = setOf("invalid_model_decision", "unexpected_action", "unsupported_action",
         "invalid_action_fields", "invalid_coordinate", "invalid_input", "one_model_choice_required",
         "one_tool_call_required", "function_required", "unsupported_model_tool", "invalid_model_response",
         PhoneActionErrors.INVALID_REF, PhoneActionErrors.INVALID_SNAPSHOT_ID, PhoneActionErrors.INVALID_DIRECTION,
-        PhoneActionErrors.INVALID_PACKAGE, PhoneActionErrors.INVALID_REASON, TapGuard.CODE) + PhoneLookup.CODES
+        PhoneActionErrors.INVALID_PACKAGE, PhoneActionErrors.INVALID_REASON, TapGuard.CODE, LoginWall.CODE, OBSERVE_UNCHANGED) + PhoneLookup.CODES
 
     private fun repairCode(cause: Throwable): String? = when {
         cause is org.json.JSONException -> "invalid_model_response"
@@ -264,7 +273,13 @@ class LocalToolLoop(
         var repairRetries = 0
         val progress = ScreenProgressGuard()
         val taps = TapGuard()
+        val stuck = StuckDetector()
+        val walls = LoginWall(lookup)
         var previousAction: String? = null
+        // The screen the last dispatched action was decided on, until its effect has been measured.
+        var actedOn: JSONObject? = null
+        // The screen an observe decision waited on: an unchanged one afterwards was not loading.
+        var waitedOn: JSONObject? = null
         try {
             repeat(maxTurns) { turn ->
                 if(!host.active()) return
@@ -283,9 +298,25 @@ class LocalToolLoop(
                 }
                 if(!host.active()) return
                 val progressResult = progress.observe(observation, previousAction)
+                // Every dispatched action is measured once against the next screen.
+                var effect: ActionEffect.Kind? = null
+                var stuckResult = StuckDetector.Result()
+                actedOn?.let { before ->
+                    val measured = ActionEffect.compare(before, observation, host.actionChanged()) ?: return@let
+                    effect = measured.kind
+                    observation.put("last_action", measured.toJson(previousAction ?: "", host.actionNote()))
+                    stuckResult = stuck.observe(ActionEffect.signature(observation), measured.kind)
+                }
+                actedOn = null
                 previousAction = null
-                if(progressResult.interrupt) { host.interrupt("no_progress"); return }
-                observation.put("progress_note", progressResult.note)
+                if(progressResult.interrupt || stuckResult.interrupt) {
+                    trace("stopped=no_progress stuck=${stuckResult.reason ?: "none"} effect=${effect?.wire ?: "none"}")
+                    host.interrupt("no_progress"); return
+                }
+                val wallNote = walls.observe(observation)
+                val waitNote = if (waitedOn?.let { ActionEffect.compare(it, observation, false)?.kind } == ActionEffect.Kind.NONE) WAITED_NOTE else ""
+                waitedOn = null
+                observation.put("progress_note", listOf(waitNote, wallNote, stuckResult.note, progressResult.note).filter { it.isNotEmpty() }.joinToString(" "))
                 stage = "model"
                 var decision: ToolDecision? = null
                 var debugLabel: String? = null
@@ -300,6 +331,8 @@ class LocalToolLoop(
                         debugLabel = if(BuildConfig.DEBUG) taps.target(proposed.action, observation)?.element?.let { "${it.optString("name")}|${it.optString("content_description")}".take(60) } else null
                         if(lookup) lookupCheck(proposed, observation, taps)
                         taps.check(taps.target(proposed.action, observation))
+                        walls.check(proposed)
+                        require(waitNote.isEmpty() || proposed.kind != "observe") { OBSERVE_UNCHANGED }
                         decision = proposed
                     } catch(error: Exception) {
                         val code = repairCode(rootCause(error))
@@ -308,14 +341,15 @@ class LocalToolLoop(
                         if(code == null || stepRepairs >= 2 || repairRetries >= 6) throw error
                         stepRepairs++
                         repairRetries++
-                        observation.put("previous_error", if (code == TapGuard.CODE) "$code. ${TapGuard.REPAIR}" else if (code in PhoneLookup.CODES) "$code. ${lookupRepair(code)}" else "Your last decision was rejected: $code. Return exactly one valid next_step; action keys must match the schema for its type. Summary must describe this screen step.")
+                        observation.put("previous_error", if (code == TapGuard.CODE) "$code. ${TapGuard.REPAIR}" else if (code == LoginWall.CODE) "$code. ${if (lookup) LoginWall.LOOKUP_REPAIR else LoginWall.REPAIR}" else if (code in PhoneLookup.CODES) "$code. ${lookupRepair(code)}" else if (code == OBSERVE_UNCHANGED) "$code. $WAITED_NOTE Choose an action, hand_to_user (wait on the main tier) or complete." else "Your last decision was rejected: $code. Return exactly one valid next_step; action keys must match the schema for its type. Summary must describe this screen step.")
                     }
                 }
                 if(!host.active()) return
                 trace("step=$turn kind=${decision.kind} action=${decision.action?.getString("type") ?: "none"}" +
                     " elements=${observation.optJSONArray("elements")?.length() ?: 0}" +
                     " secure_frame=${observation.optBoolean("secure_frame")} dark_region=${observation.optBoolean("dark_region")}" +
-                    " progress_warned=${progressResult.note.isNotEmpty()} repairs=$stepRepairs")
+                    " progress_warned=${progressResult.note.isNotEmpty()} repairs=$stepRepairs" +
+                    " last_effect=${effect?.wire ?: "none"} stuck=${stuckResult.reason ?: "none"} login_wall=${wallNote.isNotEmpty()}")
                 stage = "tool"
                 when(decision.kind) {
                     "complete" -> {
@@ -329,6 +363,7 @@ class LocalToolLoop(
                     "observe" -> {
                         // Loading is a read-only wait, never a replay of the last effect.
                         if(loadingObservations++ >= 3) { host.interrupt("model_observation_limit"); return }
+                        waitedOn = observation
                         Thread.sleep(1000)
                     }
                     "action" -> {
@@ -355,6 +390,7 @@ class LocalToolLoop(
                         if(outcome != "dispatched") { host.interrupt("action_outcome_$outcome"); return }
                         taps.dispatched(decision.action!!, taps.target(decision.action, observation))
                         previousAction = decision.action!!.getString("type")
+                        actedOn = observation
                         stalePlans = 0
                         loadingObservations = 0
                     }

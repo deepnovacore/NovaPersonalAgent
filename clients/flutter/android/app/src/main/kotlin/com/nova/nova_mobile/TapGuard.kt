@@ -1,11 +1,15 @@
 package com.nova.nova_mobile
 
+import com.nova.nova_mobile.phone.a11y.ConsequentialControl
 import org.json.JSONObject
 
 /**
+ * Refuses a second tap on a control whose activation sends, pays, confirms or flips a state
+ * ([ConsequentialControl]): tapping it again could do it twice or undo it. Every other element may be
+ * tapped again; whether that leads anywhere is judged from its effect ([ActionEffect], [StuckDetector]).
  * Consecutive page visits only; refs and changing digits are not identities. One exception
  * spans a back: when a tap left its page and back restores that exact page, the immediate
- * re-tap of the same element is refused (tap, back, tap loops). Any other action lifts it.
+ * re-tap of the same control is refused (tap, back, tap loops). Any other action lifts it.
  */
 internal class TapGuard {
     data class Target(val identity: String, val location: String, val element: JSONObject, val page: String)
@@ -33,7 +37,9 @@ internal class TapGuard {
         return Target(identity(element, observation), identity(element, observation, false), element, page(observation))
     }
 
-    fun check(target: Target?) { require(target == null || (target.identity !in tapped && target.identity != returned)) { CODE } }
+    fun check(target: Target?) {
+        require(target == null || !consequential(target.element) || (target.identity !in tapped && target.identity != returned)) { CODE }
+    }
 
     fun dispatched(action: JSONObject, target: Target?) {
         returned = null
@@ -77,7 +83,10 @@ internal class TapGuard {
 
     companion object {
         const val CODE = "repeat_tap_same_element"
-        const val REPAIR = "You already tapped this element on this page, or opened it and came back. Do not tap it again. Judge the current state from elements/screenshot; if you cannot verify, complete and say the state is unverified."
+        const val REPAIR = "You already tapped this control on this page, or opened it and came back, and tapping it again could repeat or undo its effect. Do not tap it again. Judge the current state from elements/screenshot; if you cannot verify, complete and say the state is unverified."
+        private fun consequential(e: JSONObject) = ConsequentialControl.matches(
+            e.optString("name").ifEmpty { e.optString("content_description") }, e.optString("resource_id").ifEmpty { null },
+            e.optBoolean("checkable") || e.optBoolean("checked") || e.optBoolean("selected"))
         private fun elements(o: JSONObject): List<JSONObject> = o.optJSONArray("elements")?.let { a ->
             (0 until a.length()).map { a.getJSONObject(it) }
         }.orEmpty()
