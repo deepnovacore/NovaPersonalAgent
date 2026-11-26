@@ -48,7 +48,11 @@ class HomeTabBarSlot extends StatelessWidget {
   Widget build(BuildContext context) =>
       MediaQuery.viewInsetsOf(context).bottom > 0
       ? const SizedBox.shrink()
-      : BottomAppBarTabs(tab: tab, onTap: onTap, language: language);
+      // Its own layer: a page scrolling beneath does not repaint the bar,
+      // and the bar's key animation does not repaint the page.
+      : RepaintBoundary(
+          child: BottomAppBarTabs(tab: tab, onTap: onTap, language: language),
+        );
 }
 
 class BottomAppBarTabs extends StatelessWidget {

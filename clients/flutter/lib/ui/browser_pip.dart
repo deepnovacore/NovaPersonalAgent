@@ -42,29 +42,32 @@ Widget _glow({
 }) {
   final color = needs ? pipNeedsYouColor : pipWorkingColor;
   final radius = BorderRadius.circular(_pipRadius);
-  return DecoratedBox(
-    key: key,
-    decoration: BoxDecoration(
-      color: Nova.page,
-      borderRadius: radius,
-      boxShadow: [
-        BoxShadow(
-          color: color.withValues(alpha: needs ? .25 + pulse * .35 : .22),
-          blurRadius: needs ? 10 + pulse * 8 : 8,
-        ),
-      ],
-    ),
-    position: DecorationPosition.background,
+  // The breathing glow repaints alone, not the page under the window.
+  return RepaintBoundary(
     child: DecoratedBox(
-      position: DecorationPosition.foreground,
+      key: key,
       decoration: BoxDecoration(
+        color: Nova.page,
         borderRadius: radius,
-        border: Border.all(
-          color: color.withValues(alpha: needs ? .55 + pulse * .45 : 1),
-          width: needs ? 2 : 1.5,
-        ),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: needs ? .25 + pulse * .35 : .22),
+            blurRadius: needs ? 10 + pulse * 8 : 8,
+          ),
+        ],
       ),
-      child: ClipRRect(borderRadius: radius, child: child),
+      position: DecorationPosition.background,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(
+            color: color.withValues(alpha: needs ? .55 + pulse * .45 : 1),
+            width: needs ? 2 : 1.5,
+          ),
+        ),
+        child: ClipRRect(borderRadius: radius, child: child),
+      ),
     ),
   );
 }
@@ -107,13 +110,10 @@ class _Picture extends StatelessWidget {
           Padding(
             // Under the strip the page starts, as in a real browser.
             padding: EdgeInsets.only(top: strip),
-            child: Image.memory(
+            child: pipFrame(
               frame!.jpeg,
               key: const ValueKey('browser-pip-frame'),
-              fit: BoxFit.cover,
               alignment: Alignment.topCenter,
-              gaplessPlayback: true,
-              excludeFromSemantics: true,
             ),
           ),
         if (host.isNotEmpty)

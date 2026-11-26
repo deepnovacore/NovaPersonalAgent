@@ -52,6 +52,24 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
     final hint = expanded
         ? (zh ? '收起思考过程' : 'Hide thinking')
         : (zh ? '查看思考过程' : 'Show thinking');
+    final body = expanded
+        ? Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  text,
+                  style: TextStyle(
+                    color: Nova.secondary,
+                    fontSize: 13,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+            ),
+          )
+        : const SizedBox(width: 0);
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
@@ -121,22 +139,15 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                 ),
               ),
             ),
-            if (expanded)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 320),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      text,
-                      style: TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 13,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                ),
+            // A zero-length AnimatedSize asserts when its size changes, so
+            // reduced motion drops the animation instead of shortening it.
+            if (MediaQuery.disableAnimationsOf(context))
+              body
+            else
+              AnimatedSize(
+                duration: const Duration(milliseconds: 200),
+                alignment: Alignment.topLeft,
+                child: body,
               ),
           ],
         ),

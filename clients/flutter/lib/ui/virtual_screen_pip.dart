@@ -31,15 +31,34 @@ String _takeoverPrompt(PhoneRun run, String language) {
 
 /// The live frame; while the run waits for the user, [prompt] says why over
 /// its lower edge instead of replacing the picture.
+/// A live preview frame, decoded near the size it is shown at instead of the
+/// captured screen's own. The width is rounded up to a coarse step so growing
+/// or shrinking the window does not decode a new size on every frame.
+Widget pipFrame(
+  Uint8List frame, {
+  Key? key,
+  AlignmentGeometry alignment = Alignment.center,
+}) => LayoutBuilder(
+  builder: (context, box) {
+    final wanted = box.maxWidth * MediaQuery.devicePixelRatioOf(context);
+    return Image.memory(
+      frame,
+      key: key,
+      fit: BoxFit.cover,
+      alignment: alignment,
+      cacheWidth: wanted.isFinite && wanted > 0
+          ? (wanted / 256).ceil() * 256
+          : null,
+      gaplessPlayback: true,
+      excludeFromSemantics: true,
+    );
+  },
+);
+
 Widget _previewFrame(Uint8List frame, String? prompt) => Stack(
   fit: StackFit.expand,
   children: [
-    Image.memory(
-      frame,
-      fit: BoxFit.cover,
-      gaplessPlayback: true,
-      excludeFromSemantics: true,
-    ),
+    pipFrame(frame),
     if (prompt != null)
       Align(
         alignment: Alignment.bottomCenter,
@@ -365,38 +384,43 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
             : t('点按放大虚拟屏', 'Tap to enlarge the virtual screen'),
         button: !expanded,
         onTap: expanded ? null : () => setState(() => expanded = true),
-        child: AnimatedBuilder(
-          animation: _breath,
-          builder: (context, child) {
-            final pulse = needs && !_reduced ? _breath.value : 0.0;
-            return DecoratedBox(
-              key: ValueKey(needs ? 'pip-needs-you' : 'pip-working'),
-              decoration: BoxDecoration(
-                color: Nova.page,
-                borderRadius: BorderRadius.circular(_pipRadius),
-                border: Border.all(
-                  color: color.withValues(alpha: needs ? .55 + pulse * .45 : 1),
-                  width: needs ? 2 : 1.5,
-                ),
-                boxShadow: [
-                  BoxShadow(
+        // The breathing glow repaints alone, not the page under the window.
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _breath,
+            builder: (context, child) {
+              final pulse = needs && !_reduced ? _breath.value : 0.0;
+              return DecoratedBox(
+                key: ValueKey(needs ? 'pip-needs-you' : 'pip-working'),
+                decoration: BoxDecoration(
+                  color: Nova.page,
+                  borderRadius: BorderRadius.circular(_pipRadius),
+                  border: Border.all(
                     color: color.withValues(
-                      alpha: needs ? .25 + pulse * .35 : .22,
+                      alpha: needs ? .55 + pulse * .45 : 1,
                     ),
-                    blurRadius: needs ? 10 + pulse * 8 : 8,
+                    width: needs ? 2 : 1.5,
                   ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withValues(
+                        alpha: needs ? .25 + pulse * .35 : .22,
+                      ),
+                      blurRadius: needs ? 10 + pulse * 8 : 8,
+                    ),
+                  ],
+                ),
+                child: child,
+              );
+            },
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(_pipRadius - 1.5),
+              child: Column(
+                children: [
+                  Expanded(child: _picture(run)),
+                  if (expanded) _controls(run),
                 ],
               ),
-              child: child,
-            );
-          },
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(_pipRadius - 1.5),
-            child: Column(
-              children: [
-                Expanded(child: _picture(run)),
-                if (expanded) _controls(run),
-              ],
             ),
           ),
         ),

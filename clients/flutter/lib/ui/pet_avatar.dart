@@ -138,7 +138,23 @@ class PetAvatarStore extends ChangeNotifier {
   String get mode => hasCustom ? 'custom' : 'default';
 
   void _notify() {
+    _checkedPath = null;
     if (!_disposed) notifyListeners();
+  }
+
+  String? _checkedPath;
+  bool _checkedExists = false;
+
+  /// Whether the custom file is there, looked up once per change instead of
+  /// on every build of every avatar.
+  bool get customFileExists {
+    final path = _customPath;
+    if (path == null) return false;
+    if (path != _checkedPath) {
+      _checkedPath = path;
+      _checkedExists = File(path).existsSync();
+    }
+    return _checkedExists;
   }
 
   /// Reads the persisted value. Malformed JSON, unknown modes, missing paths
@@ -354,7 +370,7 @@ class PetAvatar extends StatelessWidget {
       final Widget image;
       // A missing file falls back immediately; a corrupt file fails inside
       // Image.file and uses the same error builder.
-      if (path != null && File(path).existsSync()) {
+      if (path != null && store.customFileExists) {
         image = Image.file(
           File(path),
           width: size,
