@@ -1,6 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
 
 import '../conversation/local_conversation_store.dart';
 import 'agent_workspace.dart';
@@ -102,14 +103,41 @@ Future<List<Map<String, dynamic>>> withAttachedImages(
   ];
 }
 
-/// A picked or shared picture made small enough to send. A JPEG, PNG or WebP
-/// already within the limit is kept as it is; anything else is redrawn smaller
-/// until it fits. Throws when the bytes are not a picture.
+Future<Uint8List?> _nativeJpeg(Uint8List bytes) async {
+  try {
+    return await const MethodChannel(
+      'nova/inbox/v1',
+    ).invokeMethod<Uint8List>('jpeg', bytes);
+  } on MissingPluginException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
+}
+
+/// A picked or shared picture made small enough to send. Upload size decides
+/// how long the user waits, and every tool round sends the picture again, so
+/// anything that is not already a small JPEG is re-encoded as one where the
+/// platform can (a screenshot shrinks about fourfold). Without that encoder a
+/// picture within the limit is kept and a larger one is redrawn smaller as a
+/// PNG. Throws when the bytes are not a picture.
 Future<({Uint8List bytes, String extension})> sendableImage(
   Uint8List bytes,
-  String name,
-) async {
+  String name, {
+  Future<Uint8List?> Function(Uint8List bytes) toJpeg = _nativeJpeg,
+}) async {
   final extension = name.split('.').last.toLowerCase();
+  final jpeg = const {'jpg', 'jpeg'}.contains(extension);
+  if (!jpeg || bytes.length > imageAttachmentBytes) {
+    final encoded = await toJpeg(bytes);
+    if (encoded != null &&
+        encoded.isNotEmpty &&
+        encoded.length <= imageAttachmentBytes &&
+        (bytes.length > imageAttachmentBytes ||
+            encoded.length < bytes.length)) {
+      return (bytes: encoded, extension: 'jpg');
+    }
+  }
   if (bytes.length <= imageAttachmentBytes &&
       AgentWorkspace.imageExtensions.contains(extension)) {
     return (bytes: bytes, extension: extension);

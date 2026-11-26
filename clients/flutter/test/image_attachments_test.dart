@@ -180,8 +180,54 @@ void main() {
     ]);
   });
 
+  test('a picture is re-encoded as JPEG when that makes it smaller', () async {
+    final png = Uint8List.fromList(List.filled(4000, 1));
+    final small = Uint8List.fromList(List.filled(900, 2));
+    final shrunk = await sendableImage(
+      png,
+      'shot.png',
+      toJpeg: (_) async => small,
+    );
+    expect(shrunk.bytes, same(small));
+    expect(shrunk.extension, 'jpg');
+    // A larger result, or no encoder, leaves a picture that already fits alone.
+    final kept = await sendableImage(
+      png,
+      'shot.png',
+      toJpeg: (_) async => Uint8List(5000),
+    );
+    expect(kept.bytes, same(png));
+    expect(kept.extension, 'png');
+    expect(
+      (await sendableImage(
+        png,
+        'shot.png',
+        toJpeg: (_) async => null,
+      )).extension,
+      'png',
+    );
+    // A small JPEG is never sent through the encoder again.
+    var asked = false;
+    await sendableImage(
+      png,
+      'p.jpg',
+      toJpeg: (_) async {
+        asked = true;
+        return small;
+      },
+    );
+    expect(asked, isFalse);
+    // Too large as it is: the JPEG is taken even though the name said JPEG.
+    final big = Uint8List(imageAttachmentBytes + 1);
+    expect(
+      (await sendableImage(big, 'p.jpg', toJpeg: (_) async => small)).bytes,
+      same(small),
+    );
+  });
+
   test('a small picture is kept as it is', () async {
     final bytes = Uint8List.fromList([1, 2, 3]);
+    TestWidgetsFlutterBinding.ensureInitialized();
     final kept = await sendableImage(bytes, 'a.JPG');
     expect(kept.bytes, same(bytes));
     expect(kept.extension, 'jpg');

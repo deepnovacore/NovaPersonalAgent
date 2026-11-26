@@ -243,5 +243,10 @@ void main() {
     expect(find.text('Navigate with Amap'), findsOneWidget);
     expect(find.text('Open in Amap'), findsOneWidget);
     expect(const AssistantText('没有地图链接').mapLinks, isEmpty);
+    final native = const AssistantText(
+      '点这里：amapuri://navi?sourceApplication=amap_mcp&lon=120.15&lat=30.24&dev=1&style=2。',
+    ).mapLinks.single;
+    expect(native.scheme, 'amapuri');
+    expect(native.queryParameters['style'], '2');
   });
 }

@@ -51,12 +51,13 @@ class AssistantText extends StatelessWidget {
     }
   }
 
-  /// Amap's own web links in the reply, each offered as one tap into the
-  /// Amap app (or its web page when the app is not installed).
+  /// Amap links in the reply, each offered as one tap into the Amap app: its
+  /// web links (which fall back to a web page without the app) and the
+  /// `amapuri://` links Amap's own navigation tool returns.
   List<Uri> get mapLinks {
     final links = <String, Uri>{};
     for (final match in RegExp(
-      r'''https://uri\.amap\.com/(navigation|marker)\?[^\s`<>"\[\]，。；！？、（）)]+''',
+      r'''(https://uri\.amap\.com/(navigation|marker)|amapuri://[a-z/]+)\?[^\s`<>"\[\]，。；！？、（）)]+''',
     ).allMatches(text)) {
       final uri = Uri.tryParse(match[0]!);
       if (uri != null) links.putIfAbsent(match[0]!, () => uri);
@@ -105,7 +106,7 @@ class AssistantText extends StatelessWidget {
                 launchUrl(uri, mode: LaunchMode.externalApplication),
             icon: const Icon(LucideIcons.navigation, size: 18),
             label: Text(
-              uri.path == '/navigation'
+              uri.path == '/navigation' || uri.host == 'navi'
                   ? (Localizations.localeOf(context).languageCode == 'zh'
                         ? '用高德导航'
                         : 'Navigate with Amap')
