@@ -89,6 +89,8 @@ import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
 import { DEFAULT_ASSISTANT_NAME, type PersonalIdentity } from '../composition/identity-context.js';
+import { ProfileRemark, profileText, type ProfileRemarkInput, type ProfileRemarkWriter } from '../persona/profile-remark.js';
+import { PersonaAvatarStore, personaAvatarDirectory, personaPresetIdSchema, personaStyleSchema, PERSONA_HINT_MAX, type PersonaSettings } from '../persona/persona.js';
 import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
@@ -188,6 +190,10 @@ export interface HostOptions {
     prepareGoalCheckin?: GoalCheckinWriter;
     /** Turns a reply that references a goal into its derived progress record. */
     updateGoalProgress?: GoalProgressWriter;
+    /** Expands a one-line persona idea into a style and a sample line, or only speaks a line for a given style. */
+    /** One line in the persona's voice above the neutral profile. */
+    writeProfileRemark?: ProfileRemarkWriter;
+    draftPersona?: (input:{language:'zh-CN'|'en';assistantName:string;hint?:string;style?:string},signal:AbortSignal)=>Promise<{style:string;sample:string}>;
     summarizeMemory?: (entries: readonly MemoryEntry[], signal: AbortSignal) => Promise<MemoryOverview | null>;
     evidenceRefs?: () => string[];
     onTick?: (snapshot: DiscoverySnapshot) => void;
@@ -231,6 +237,8 @@ export function announcedGoal(goal:string):string{const line=goal.trim().split(/
 /** Upper bound on reusing a completed timeline read for discussions, a backstop for any invalidation that has no explicit epoch hook. */
 const TIMELINE_FRESH_MS=15_000
 
+/** What one persona write sets; the name travels with it only when a template or an undo sets both. */
+type PersonaChange=Omit<PersonaSettings,'version'>&{assistant_name?:string};
 export class PersonalAgentHost {
     readonly workbench:WorkbenchStore;
     readonly #localBuildAuthority=new Set<string>();
@@ -951,6 +959,7 @@ export class PersonalAgentHost {
     readonly understanding:PersonalUnderstanding;
     readonly news: NewsService;
     readonly profileWarmup: ProfileWarmup;
+    readonly profileRemark: ProfileRemark;
     readonly life: LifeService;
     readonly tasks:TaskService;
     #voiceTransition=false;
@@ -1400,6 +1409,8 @@ export class PersonalAgentHost {
     /** Message audio being produced or committed right now: never swept, and one producer per message. */
     readonly #voiceBusy=new Set<string>();
     #voiceAbort=new AbortController();
+    /** Aborts model reads a client is waiting on when the Host closes. */
+    #lifetime=new AbortController();
     #voiceHurry=new AbortController();
     #state: PersonalState = initialState();
     #stateNotice: {code:'state_corrupt'|'personal_store_capacity';original_path:string;backup_path:string}|null=null;
@@ -1447,7 +1458,11 @@ export class PersonalAgentHost {
     #overviewAbort = new AbortController();
     #overviewCache: {key:string; value:MemoryOverview} | undefined;
     #readingCopies:ReadingCopies|undefined;
-    #notify(): void { this.#readingCopies?.schedule(); this.#projectionRevision = Math.max(this.#projectionRevision, this.#state.revision) + 1; for (const listener of this.#listeners) { try { listener(); } catch { /* observer only */ } } }
+    #remarkTimer:ReturnType<typeof setTimeout>|undefined;
+    /** Profile and persona changes arrive in bursts; the remark is checked once they settle. */
+    #scheduleRemark():void{if(!this.#opened||!this.options.writeProfileRemark)return;clearTimeout(this.#remarkTimer);this.#remarkTimer=setTimeout(()=>{if(this.#opened)this.profileRemark.refresh(this.#remarkInput())},3000);this.#remarkTimer.unref?.()}
+    #remarkInput():ProfileRemarkInput|null{const draft=(this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot()).draft,profile=profileText(draft);return profile?{assistantName:this.identity().assistant_name,style:this.#persona().style,profile}:null}
+    #notify(): void { this.#scheduleRemark(); this.#readingCopies?.schedule(); this.#projectionRevision = Math.max(this.#projectionRevision, this.#state.revision) + 1; for (const listener of this.#listeners) { try { listener(); } catch { /* observer only */ } } }
     #invalidateOverview(): void {
         this.#memoryRefresh++;
         this.#overviewKey = '';
@@ -1507,7 +1522,7 @@ export class PersonalAgentHost {
           while(this.#timelineEpoch!==checked)await check().done
         }
         await stillAuthorized();const result=await options.generateTimeline!(inputs,context,signal,async partial=>{await authorize();await progress?.(partial)},{...(run??{scope:'local',force:false}),beforeModelCall:stillAuthorized});await authorize();return result
-      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),spaceRelayNotificationAdapter(()=>this.#spaceHost?.service),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
+      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),spaceRelayNotificationAdapter(()=>this.#spaceHost?.service),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
           const authorize=async()=>{signal.throwIfAborted();const memory=this.#productMemory(),current=await this.#generationMemories(entries.map(e=>e.id));const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[]),...await memory?.profileSources?.(entries.filter(entry=>entry.source?.kind).map(entry=>entry.id))??[]],digests=new Map(profileInputsFromDigests(this.projectDigests.digests()).map(input=>[input.id,input]));if(entries.some(e=>{const digest=digests.get(e.id);return digest?digest.version!==e.version||digest.refs.some(ref=>!allowed.some(a=>a.id===ref.entry_id&&a.version===ref.version)):!allowed.some(a=>a.id===e.id&&a.version===e.version)}))throw Error('processing_consent_required');};
           await authorize();signal.throwIfAborted();appendAcceptanceCounts('profile_model',{source_entries:entries.filter(entry=>!!entry.source).length,stated_entries:entries.filter(entry=>entry.origin==='stated').length,model_calls:1});
           const result=await withModelPurpose('profile',()=>options.generateProfile!(entries,signal));
@@ -1600,6 +1615,7 @@ export class PersonalAgentHost {
             await this.recoverTasks();
             await this.news.open();
             await this.profileWarmup.open({deferGeneration:true});
+            await this.profileRemark.open();
             await this.sourceProcessingAgent.open();
             await this.sourceProcessingAgent.reload();
             // Interests guessed from a draft that is now gone leave the news store with it; ones the user confirmed stay.
@@ -1656,6 +1672,8 @@ export class PersonalAgentHost {
     close(): Promise<void> {
         this.#opened = false;
         this.#voiceAbort.abort();
+        this.#lifetime.abort();
+        this.profileRemark.close();clearTimeout(this.#remarkTimer);
         this.#sourceReady = false;
         this.#memoryReady = false;
         const run=this.#lifecycle.then(()=>this.#close());
@@ -2061,7 +2079,7 @@ export class PersonalAgentHost {
     }
     /** A digest landed or left: the profile input and todo candidates move; the digest set itself is already current. */
     #digestsChanged():void{if(this.#opened){const files=this.#sources?.contextEntries?.()??[];this.#updateProfileWarmup(files);this.#updateContext(files);this.#notify()}}
-    #diarySettings(){const {assistant_name,user_name}=this.identity();return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistant_name,userName:user_name}}
+    #diarySettings(){const {assistant_name,user_name}=this.identity(),style=this.#state.settings.persona?.style;return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistant_name,userName:user_name,...(style===undefined?{}:{personaStyle:style})}}
     #diaryRefresh=0;
     /** After a withdrawal: only the diaries, so it cannot fail with anything else. What cannot be read is not shown. */
     async #refreshDiaries():Promise<void>{
@@ -2131,6 +2149,7 @@ export class PersonalAgentHost {
         if(currentDiaries)this.#latestDiaries=latestDiaries;
         this.#memory = {...page,diaries:shownDiaries,...(diaryStatus?{diary_status:diaryStatus}:{}),...(this.#diaryBefore?{diary_before:this.#diaryBefore}:{}), pending_purges, include_expired:includeExpired, overview: this.#overviewCache?.key === key ? this.#overviewCache.value : null};
         this.#soul=soul;
+        if(soul)void this.#adoptSoul(soul.role).catch(()=>{ /* retried on the next refresh */ });
         this.#seedNews();
         this.#notify();
         if (this.#overviewCache?.key !== key) this.#summarize();
@@ -2161,7 +2180,7 @@ export class PersonalAgentHost {
     synchronizePreferredName():Promise<void>{return this.#preferredNameSync.synchronize()}
     async #configureIdentity(requestId:string,payload:string,patch:{assistant_name?:string|undefined;user_name?:string|undefined;if_default?:true|undefined}):Promise<void>{
         const memory=this.options.memory();
-        const saveAssistantName=()=>patch.assistant_name===undefined?Promise.resolve():this.#serial(async()=>{if(patch.if_default&&!this.#assistantNameUnset())return;if(patch.assistant_name===DEFAULT_ASSISTANT_NAME&&this.#assistantNameUnset())return;const next=structuredClone(this.#state);next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
+        const saveAssistantName=()=>patch.assistant_name===undefined?Promise.resolve():this.#serial(async()=>{if(patch.if_default&&!this.#assistantNameUnset())return;if(patch.assistant_name===DEFAULT_ASSISTANT_NAME&&this.#assistantNameUnset())return;const next=structuredClone(this.#state),persona=next.settings.persona;if(next.settings.assistant_name!==patch.assistant_name){if(persona)next.settings.persona={...persona,version:persona.version+1};else next.settings.persona_base_version=(next.settings.persona_base_version??0)+1}next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
         // An omitted name is left alone: it may have changed elsewhere since the caller last read it.
         if(patch.user_name===undefined)return saveAssistantName();
         const q={user_name:patch.user_name};
@@ -2212,8 +2231,52 @@ export class PersonalAgentHost {
     identity(){return {assistant_name:this.#assistantNameUnset()?DEFAULT_ASSISTANT_NAME:this.#state.settings.assistant_name!,user_name:this.#state.settings.user_name??''}}
     /** Names for a model. A name set back to its default is told apart from one never set, so it can end an earlier name's use. */
     modelIdentity():PersonalIdentity{const s=this.#state.settings;return {...this.identity(),...(s.assistant_name===DEFAULT_ASSISTANT_NAME?{assistant_reset:true}:{}),...(s.user_name===''?{user_reset:true}:{})}}
+    /** Names and style for a conversation with the user. Before an older role is adopted the style is absent and memory still supplies it. */
+    modelPersona():PersonalIdentity{const style=this.#state.settings.persona?.style;return {...this.modelIdentity(),...(style?{style}:{})}}
+    #persona():PersonaSettings{return this.#state.settings.persona??{style:'',version:this.#state.settings.persona_base_version??0}}
+    get #avatars(){return new PersonaAvatarStore(personaAvatarDirectory(this.options.path))}
+    /**
+     * One versioned write of the persona, with the name when a template or an undo sets both, so a stop never leaves half of it.
+     * A stale expected version is refused rather than overwriting a change made elsewhere. `adopt` writes only while no persona
+     * exists yet, checked inside the queue so a persona saved meanwhile is never replaced by an older role.
+     */
+    #savePersona(change:(current:PersonaSettings)=>Promise<PersonaChange>|PersonaChange,expected?:number,options:{adopt?:true;receipt?:{id:string;requestId:string;payload:string}}={}):Promise<PersonaSettings|undefined>{
+        return this.#serial(async()=>{
+            if(options.adopt&&this.#state.settings.persona!==undefined)return undefined;
+            const current=this.#persona();if(expected!==undefined&&expected!==current.version)throw Error('stale');
+            const {preset,avatar,style,assistant_name}=await change(current),next=structuredClone(this.#state);
+            if(assistant_name!==undefined&&!(assistant_name===DEFAULT_ASSISTANT_NAME&&this.#assistantNameUnset()))next.settings.assistant_name=assistant_name;
+            next.settings.persona={style,...(preset?{preset}:{}),...(avatar?{avatar}:{}),version:current.version+1};delete next.settings.persona_base_version;
+            // The command's receipt lands in the same write: a retry after a stop before its final receipt learns the outcome is
+            // unknown, and is never mistaken for a new request against a newer persona.
+            if(options.receipt){const {id,requestId,payload}=options.receipt;next.receipts[id]={payload,result:{type:'personal.result',request_id:requestId,ok:false,error:'outcome_unknown'}};const keys=Object.keys(next.receipts);for(const key of keys.slice(0,Math.max(0,keys.length-256)))delete next.receipts[key]}
+            await this.#commit(next);return next.settings.persona;
+        });
+    }
+    #personaChanged():void{this.options.memory()?.configureDiary?.(this.#diarySettings());void this.#mirrorSoul().catch(()=>{ /* retried on the next refresh */ });this.#notify()}
+    /** The role written before personas existed becomes the persona's style once; a persona already set is never replaced by it. */
+    async #adoptSoul(role:string):Promise<void>{
+        if(this.#state.settings.persona===undefined&&role.trim()&&await this.#savePersona(()=>({style:role.slice(0,1000)}),undefined,{adopt:true})){this.#personaChanged();return}
+        await this.#mirrorSoul();
+    }
+    /** SOUL.md is a read-only mirror of the persona's style, kept for people who read their memory repository. */
+    async #mirrorSoul():Promise<void>{
+        const memory=this.options.memory(),persona=this.#state.settings.persona;
+        if(!memory?.setSoul||!this.#soul||persona===undefined||this.#soul.role===persona.style)return;
+        this.#soul=await memory.setSoul(persona.style,undefined,'persona-mirror:'+hash({style:persona.style,version:persona.version}));
+    }
+    async #personaRead(method:string,params:Record<string,unknown>):Promise<unknown>{
+        if(method==='persona.avatar.get'){
+            z.object({}).strict().parse(params);const avatar=this.#persona().avatar;
+            return {avatar:avatar?{...avatar,image:await this.#avatars.read(avatar)}:null};
+        }
+        const q=z.object({language:z.enum(['zh-CN','en']),assistant_name:identityNameSchema.min(1),hint:z.string().trim().min(1).max(PERSONA_HINT_MAX).optional(),style:personaStyleSchema.optional()}).strict().refine(value=>(value.hint===undefined)!==(value.style===undefined),'hint_or_style').parse(params);
+        if(!this.options.draftPersona)throw Error('model_unavailable');
+        const signal=AbortSignal.any([this.#lifetime.signal,AbortSignal.timeout(45_000)]);
+        return this.options.draftPersona({language:q.language,assistantName:q.assistant_name,...(q.hint?{hint:q.hint}:{}),...(q.style!==undefined?{style:q.style}:{})},signal);
+    }
     /** A read-only join of existing sources: the name, reply_style slot and contact settings are never copied into a second store. */
-    #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s);return {available:this.options.memory()?.setSoul!==undefined&&this.#soul!==null,role:this.#soul?.role??'',version:this.#soul?.version??0,updated_at:this.#soul?.updated_at??null,assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
+    #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s),persona=this.#persona();return {available:true,role:persona.style,version:persona.version,updated_at:null,...(persona.preset?{preset:persona.preset}:{}),...(persona.avatar?{avatar:persona.avatar}:{}),assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
     async #timelineInputs(retainHistory=false):Promise<TimelineInput[]>{
         const history=[...(retainHistory?this.timeline.retainedEvidenceIds():[]),...(this.workbenchContext instanceof DailyWorkbench?this.workbenchContext.retainedEvidenceIds():[])],stated=this.#stated.map(entry=>entry.id);
         const messages=await this.#productMemory()?.timelineEvidence?.(history)??[];
@@ -2279,7 +2342,7 @@ export class PersonalAgentHost {
         for(const todo of life.todos)if(todo.context_source)todo.sources=this.workbenchContext.sourcesForRefs(todo.context_source.refs);
         return {...life,goals:life.goals.map(goal=>{const row=this.goalProgress(goal.id);return row?{...goal,derived_progress:{summary:row.summary,next_step:row.next_step,last_progress_at:row.last_progress_at,stale:row.stale}}:goal})};
     }
-    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), profile_remark:this.profileRemark.current(this.#remarkInput()), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
     #understandingSource(){
         const selected=this.#state.conversations.items.find(c=>c.id===this.#state.conversations.selected_id);
         // This synchronous observer never consumes app-derived reports; async model paths use productConversation.
@@ -2617,7 +2680,7 @@ export class PersonalAgentHost {
     #taskInputRuns=new Set<Promise<unknown>>();
     #readRuns=new Set<Promise<unknown>>();
     /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. The pairing poll asks the relay, so it must not hold one up either. */
-    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='space.pairings'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='voice_messages.audio'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
+    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='space.pairings'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='voice_messages.audio'||command.method==='persona.avatar.get'||command.method==='persona.draft'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
     command(raw: unknown, context?:PersonalCommandContext): Promise<unknown> { const parsed = personalCommandSchema.parse(raw);
         if(PersonalAgentHost.#bypassRead(parsed)){if(!this.#opened||this.#readRuns.size>=8)return Promise.resolve({ type: 'personal.result', request_id: parsed.request_id, ok: false, error: 'unavailable' });const run=this.#executeCommand(parsed,context);this.#readRuns.add(run);void run.finally(()=>this.#readRuns.delete(run)).catch(()=>{ /* caller receives rejection */ });return run}
         if (!this.#opened || this.#pendingCommands >= 8)
@@ -2629,6 +2692,11 @@ export class PersonalAgentHost {
             // Audio pages are bulky reads for the desktop main conversation only: never queued behind writes, never stored as receipts.
             if(context?.client_id!=='desktop:local')return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_desktop_required'};
             try{return {type:'personal.result',request_id:command.request_id,ok:true,data:await this.#voiceAudio(command.params)}}
+            catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof z.ZodError?'invalid_params':error instanceof Error?error.message:'unavailable'}}
+        }
+        if(command.method==='persona.avatar.get'||command.method==='persona.draft'){
+            // Reads that carry an image or wait on a model: never queued behind writes, never stored as receipts.
+            try{return {type:'personal.result',request_id:command.request_id,ok:true,data:await this.#personaRead(command.method,command.params)}}
             catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof z.ZodError?'invalid_params':error instanceof Error?error.message:'unavailable'}}
         }
         const localCommand=command.method.startsWith('workspaces.')||command.method.startsWith('build.')||command.method.startsWith('plans.')||command.method.startsWith('artifacts.')||command.method==='conversations.mode'||command.method==='settings.local_tool_approval';
@@ -2679,9 +2747,25 @@ export class PersonalAgentHost {
             await this.#configureIdentity(command.request_id,payload,q);m?.configureDiary?.(this.#diarySettings());this.#notify();data=this.identity();
         }
         else if(command.method==='soul.set'){
-            const q=z.object({role:z.string().max(1000),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
-            if(!m?.setSoul)throw Error('memory_unavailable');
-            const soul=await m.setSoul(q.role,q.expected_version,command.request_id);this.#soul=soul;data=soul;this.#notify();
+            const q=z.object({role:personaStyleSchema,expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
+            // Editing the text by hand leaves the template it started from.
+            await this.#savePersona(current=>({style:q.role.trim(),...(current.avatar?{avatar:current.avatar}:{})}),q.expected_version);this.#personaChanged();data=this.#soulView();
+        }
+        else if(command.method==='persona.apply'){
+            // A template or an undo sets name, style and template together, so no half-applied persona is ever visible.
+            // A file or an undo may carry its portrait too (null for the default); it is validated and written before anything is committed.
+            const q=z.object({assistant_name:identityNameSchema.min(1),style:personaStyleSchema,preset:personaPresetIdSchema.nullable(),image:z.string().max(2_010_000).nullable().optional(),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
+            await this.#savePersona(async current=>{const avatar=q.image===undefined?current.avatar:q.image===null?undefined:await this.#avatars.write(q.image);return {assistant_name:q.assistant_name,style:q.style.trim(),...(q.preset?{preset:q.preset}:{}),...(avatar?{avatar}:{})}},q.expected_version,{receipt:{id:receiptId,requestId:command.request_id,payload}});
+            if(q.image!==undefined)await this.#serial(()=>this.#avatars.prune(this.#persona().avatar).catch(()=>{ /* an unreferenced file is pruned next time */ }));
+            this.#personaChanged();data=this.#soulView();
+        }
+        else if(command.method==='persona.avatar.set'){
+            const q=z.object({image:z.string().max(2_010_000).nullable(),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
+            // The version is checked before the file is written, and writing, saving and pruning share the queue, so neither a stale
+            // upload nor a later one loses its file to a concurrent prune.
+            await this.#savePersona(async current=>{const avatar=q.image===null?undefined:await this.#avatars.write(q.image);return {style:current.style,...(current.preset?{preset:current.preset}:{}),...(avatar?{avatar}:{})}},q.expected_version,{receipt:{id:receiptId,requestId:command.request_id,payload}});
+            await this.#serial(()=>this.#avatars.prune(this.#persona().avatar).catch(()=>{ /* an unreferenced file is pruned next time */ }));
+            this.#personaChanged();data=this.#soulView();
         }
         else if(command.method.startsWith('notifications.')||command.method.startsWith('space.')){/* Handled above; never forward these commands to source connectors. */}
         else if(taskCommand){
@@ -2914,7 +2998,7 @@ export class PersonalAgentHost {
             await this.refreshMemory();
         }
         else if (command.method === 'discovery.configure') {
-            const q = personalSettingsSchema.omit({assistant_name:true,user_name:true}).partial().extend({ enabled: z.boolean().optional(), interval_minutes: z.number().int().min(5).max(1440).optional(), proactive_daily_cap: z.number().int().min(1).max(10).optional(), news_rank_fallback: z.boolean().optional() }).strict().parse(p);
+            const q = personalSettingsSchema.omit({assistant_name:true,user_name:true,persona:true}).partial().extend({ enabled: z.boolean().optional(), interval_minutes: z.number().int().min(5).max(1440).optional(), proactive_daily_cap: z.number().int().min(1).max(10).optional(), news_rank_fallback: z.boolean().optional() }).strict().parse(p);
             await this.#serial(async () => { const next = structuredClone(this.#state);const settings={...q};delete settings.enabled;delete settings.interval_minutes;Object.assign(next.settings,settings);
                 // A brief scheduled inside quiet hours is skipped for good. Only a save that touches those fields is checked, so an old conflict never locks the user out of unrelated settings.
                 if(Object.keys(q).some(key=>key.startsWith('briefing_')||key==='quiet_start'||key==='quiet_end')&&briefQuietConflicts(next.settings).length>0)throw Error('brief_in_quiet_hours'); if (q.enabled !== undefined)

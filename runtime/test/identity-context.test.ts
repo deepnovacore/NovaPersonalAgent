@@ -37,3 +37,12 @@ test('names yield when the whole adaptation would be rejected for its size', () 
   const full = 'x'.repeat(15_900)
   assert.equal(withIdentityContext(names, full), full)
 })
+
+test('the persona style rides with the names as tone-only background with the plain-facts rule, and alone when no name is set', () => {
+  const both = identityContext({assistant_name: '阿简', user_name: '', style: '温和幽默，爱用比喻'})!
+  assert.ok(both.indexOf('<user_selected_names>') < both.indexOf('<user_role_setting>'))
+  for (const phrase of ['only shapes your tone and role', 'stated plainly and exactly', 'never claim to be a real person']) assert.ok(both.includes(phrase), phrase)
+  const alone = identityContext({assistant_name: 'Nova', user_name: '', style: '简短'})!
+  assert.ok(!alone.includes('<user_selected_names>')); assert.ok(alone.includes('简短'))
+  assert.equal(identityContext({assistant_name: 'Nova', user_name: '', style: '  '}), null)
+})

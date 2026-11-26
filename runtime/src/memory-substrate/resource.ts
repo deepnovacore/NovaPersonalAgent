@@ -195,7 +195,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   async #prepareDiary(days:readonly string[],timezone:string):Promise<{plan:DiaryPlan;contexts:ResolutionContext[];sources:{id:string;stamp:string}[];soul?:ResolutionContext;role?:string}|null>{
     const authorized=await this.#authorizedRows(await this.#rows(false,false,true)),provider=this.#extractionFingerprint()
     const conversations=await this.#diaryConversations(days,timezone,provider)
-    const soulRow=this.#soulRow(authorized.entries),soulText=this.#soulRole(authorized.entries),role=soulText?soulRoleContext(soulText):null
+    const hostStyle=this.#diarySettings.personaStyle,soulRow=hostStyle===undefined?this.#soulRow(authorized.entries):null,soulText=hostStyle??this.#soulRole(authorized.entries),role=soulText?soulRoleContext(soulText):null
     const soul=soulRow?authorized.contexts.get(soulRow.entry_id)!:undefined
     for(const day of days){
       const plan=prepareDiary(authorized.entries,conversations,day,new Date(),timezone)
@@ -354,7 +354,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     signal?.throwIfAborted();this.#ready()
     if(workEpoch!==this.#memoryWorkEpoch)return {revision:++this.#preparedRevision,replyPreferences:[],memoryContext:{text:'',voice:''}}
     const summary=rows.find(row=>row.entry_id===this.prefix+'summary:daily')??null,now=new Date()
-    const soulRole=this.#soulRole(rows)
+    // Once the Host owns the persona, its style travels with the names and the stored role is only a SOUL.md mirror.
+    const soulRole=this.#diarySettings.personaStyle===undefined?this.#soulRole(rows):undefined
     const projection={replyPreferences:rows.filter(row=>row.kind==='preference'&&row.origin==='stated'&&row.content.memory_scope!=='general').slice(0,16).map(row=>({id:row.entry_id,text:displayText(row.content.text),evidenceIds:row.evidence_refs})),memoryContext:{text:memoryReadContext(rows,summary,{now,mode:'text'}),voice:memoryReadContext(rows,summary,{now,mode:'voice'})}}
     let explicitUserContext:string|undefined
     const recipient=this.options.conversationRecipients?.[consumer]
@@ -420,7 +421,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     if(signature===this.#snapshotSignature)return
     this.#snapshotSignature=signature
     const summary=rows.find(row=>row.entry_id===this.prefix+'summary:daily')??null,now=new Date()
-    this.#adaptation={revision:this.#adaptation.revision+1,replyPreferences:authorized.entries.filter(r=>r.kind==='preference'&&r.origin==='stated'&&r.content.memory_scope!=='general').slice(0,16).map(r=>({id:r.entry_id,text:displayText(r.content.text),evidenceIds:r.evidence_refs})),memoryContext:{text:memoryReadContext(authorized.entries,summary,{now,mode:'text'}),voice:memoryReadContext(authorized.entries,summary,{now,mode:'voice'})},...(this.#soulRole(authorized.entries)?{soulRole:this.#soulRole(authorized.entries)!}:{})}
+    this.#adaptation={revision:this.#adaptation.revision+1,replyPreferences:authorized.entries.filter(r=>r.kind==='preference'&&r.origin==='stated'&&r.content.memory_scope!=='general').slice(0,16).map(r=>({id:r.entry_id,text:displayText(r.content.text),evidenceIds:r.evidence_refs})),memoryContext:{text:memoryReadContext(authorized.entries,summary,{now,mode:'text'}),voice:memoryReadContext(authorized.entries,summary,{now,mode:'voice'})},...(this.#diarySettings.personaStyle===undefined&&this.#soulRole(authorized.entries)?{soulRole:this.#soulRole(authorized.entries)!}:{})}
     this.#queueConsolidation()
     if(notify){this.#queueIndex();this.options.onChange?.();this.#onChange?.()}
   }

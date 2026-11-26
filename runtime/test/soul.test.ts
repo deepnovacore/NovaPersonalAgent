@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,rm,readFile,writeFile,realpath} from 'node:fs/promises'
+import {mkdtemp,rm,readFile,readdir,writeFile,realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
@@ -28,12 +28,11 @@ test('SOUL.md is always generated, shows only the role body, and stays out of th
  assert.match(docs.get('SOUL.md')!,/靠谱、直接/u);assert.doesNotMatch(docs.get('MEMORY.md')!,/靠谱|SOUL/u);assert.doesNotMatch(docs.get('USER.md')!,/靠谱/u)
 })
 
-test('editing or emptying the SOUL.md body yields a body edit; a never-saved SOUL.md is regenerated instead of breaking memory',()=>{
+test('SOUL.md is a read-only mirror: a hand edit or an emptied body yields no edit',()=>{
  const rows=[soulRow()],text=memoryDocuments(rows).get('SOUL.md')!
- const edited=memoryDocumentEdits('SOUL.md',text.replace('靠谱、直接','温柔一点'),rows)
- assert.equal(edited.length,1);assert.equal(edited[0]!.entry.entry_id,'personal:t:soul:main');assert.equal(edited[0]!.content.text,'温柔一点')
- const cleared=memoryDocumentEdits('SOUL.md',text.replace('靠谱、直接',''),rows)
- assert.equal(cleared.length,1);assert.equal(cleared[0]!.content.text,'')
+ assert.match(text,/只读镜像/u)
+ assert.deepEqual(memoryDocumentEdits('SOUL.md',text.replace('靠谱、直接','温柔一点'),rows),[])
+ assert.deepEqual(memoryDocumentEdits('SOUL.md',text.replace('靠谱、直接',''),rows),[])
  assert.deepEqual(memoryDocumentEdits('SOUL.md',memoryDocuments([]).get('SOUL.md')!+'typed before any save\n',[]),[])
 })
 
@@ -69,27 +68,20 @@ test('soul.set rejects stale versions, oversize or marker-injecting text, and an
  }
 })
 
-test('a SOUL.md body edit is admitted by the same user-correction merge, and a concurrent file edit makes a stale UI save fail instead of overwriting',async()=>{
+test('a hand edit of SOUL.md never changes the role, and the next save regenerates the file',async()=>{
  const f=await fixture()
  try{
   await f.memory.setSoul('靠谱、直接',0,'r1')
   const file=join(f.dir,'SOUL.md');await writeFile(file,(await readFile(file,'utf8')).replace('靠谱、直接','在文件里改过的角色'))
-  await assert.rejects(f.memory.setSoul('UI 的旧草稿',1,'r2'),/^Error: stale$/u)
-  const state=await f.memory.soulState();assert.equal(state.role,'在文件里改过的角色');assert.equal(state.version,2)
-  const row=(await f.rows()).filter(item=>item.kind==='soul').at(-1)!;assert.equal(row.revision,2);assert.equal(row.written_by,'user_correction');assert.equal(row.origin,'stated')
-  assert.match(row.evidence_refs[0]!,/:e:/u)
-  const saved=await f.memory.setSoul('UI 的新版本',2,'r3');assert.equal(saved.version,3)
-  assert.match(await readFile(file,'utf8'),/UI 的新版本/u)
+  const saved=await f.memory.setSoul('应用里的新版本',1,'r2');assert.equal(saved.version,2);assert.equal(saved.role,'应用里的新版本')
+  const text=await readFile(file,'utf8');assert.match(text,/应用里的新版本/u);assert.doesNotMatch(text,/在文件里改过的角色/u)
  }finally{await f.close()}
 })
 
-test('clearing the role through soul.set or by deleting the whole SOUL.md body both leave an empty role',async()=>{
+test('clearing the role through soul.set leaves an empty role',async()=>{
  const f=await fixture()
  try{
   await f.memory.setSoul('角色甲',0,'r1');assert.equal((await f.memory.setSoul('',1,'r2')).role,'')
-  await f.memory.setSoul('角色乙',2,'r3')
-  const file=join(f.dir,'SOUL.md');await writeFile(file,(await readFile(file,'utf8')).replace('角色乙',''))
-  const state=await f.memory.soulState();assert.equal(state.role,'');assert.equal(state.version,4)
   assert.equal((await f.memory.prepareResponseAdaptation('chat')).soulRole,undefined)
  }finally{await f.close()}
 })
@@ -129,7 +121,9 @@ test('soulRoleContext declares tone-only background, even when the role claims a
  const long=soulRoleContext('字'.repeat(5000))!;assert.ok(long.split('字').length-1<=1000)
 })
 
-test('the card snapshot joins the existing name, reply_style slot and contact settings read-only, and soul.set is idempotent per request',async()=>{
+const until=async(check:()=>boolean|Promise<boolean>)=>{for(let i=0;i<200&&!await check();i++)await new Promise(resolve=>setTimeout(resolve,10));assert.ok(await check())}
+
+test('the card snapshot joins the persona, reply_style slot and contact settings, soul.set is idempotent per request, and SOUL.md mirrors the style',async()=>{
  const f=await fixture()
  const host=new PersonalAgentHost({path:join(f.root,'personal.json'),userScope:'soul',memory:()=>f.memory,explicitMemoryConsumer:()=>'chat',pool:new SuggestionPool(),evidence:()=>null})
  try{
@@ -139,26 +133,94 @@ test('the card snapshot joins the existing name, reply_style slot and contact se
   await f.memory.writeExplicit(turn,'c1',{action:'set',kind:'preference',slot:'reply_style',text:'简短、先给结论',quote:'说话简短一点'},'chat')
   assert.equal((await command('i1','identity.configure',{assistant_name:'小星',user_name:''})).ok,true)
   assert.equal((await command('d1','discovery.configure',{proactive_daily_cap:3,quiet_start:'23:00',quiet_end:'07:30',briefing_outlook_enabled:true})).ok,true)
-  const first=await command('s-1','soul.set',{role:'靠谱的搭档',expected_version:0});assert.equal(first.ok,true)
-  const replay=await command('s-1','soul.set',{role:'靠谱的搭档',expected_version:0});assert.equal(replay.ok,true)
-  assert.equal((await f.rows()).filter(row=>row.kind==='soul').length,1);assert.equal((await f.rows()).find(row=>row.kind==='soul')!.revision,1)
-  const stale=await command('s-2','soul.set',{role:'别的',expected_version:0});assert.equal(stale.ok,false);assert.equal(stale.error,'stale')
+  // The rename above already advanced the version.
+  const first=await command('s-1','soul.set',{role:'靠谱的搭档',expected_version:1});assert.equal(first.ok,true)
+  const replay=await command('s-1','soul.set',{role:'靠谱的搭档',expected_version:1});assert.equal(replay.ok,true)
+  const stale=await command('s-2','soul.set',{role:'别的',expected_version:1});assert.equal(stale.ok,false);assert.equal(stale.error,'stale')
   assert.equal((await command('s-3','soul.set',{role:'x'.repeat(1001)})).ok,false)
   await host.refreshMemory()
   const soul=(host.snapshot() as {soul:Record<string,unknown>}).soul
-  assert.deepEqual(soul,{available:true,role:'靠谱的搭档',version:1,updated_at:soul.updated_at,assistant_name:'小星',reply_style:'简短、先给结论',contact:{daily_cap:3,quiet_start:'23:00',quiet_end:'07:30',briefs_on:true,discovery_on:true}})
+  assert.deepEqual(soul,{available:true,role:'靠谱的搭档',version:2,updated_at:null,assistant_name:'小星',reply_style:'简短、先给结论',contact:{daily_cap:3,quiet_start:'23:00',quiet_end:'07:30',briefs_on:true,discovery_on:true}})
+  assert.equal(host.modelPersona().style,'靠谱的搭档');assert.equal(host.modelIdentity().style,undefined,'only conversations with the user carry the style')
+  await until(async()=>(await f.memory.soulState()).role==='靠谱的搭档')
+  assert.match(await readFile(join(f.dir,'SOUL.md'),'utf8'),/靠谱的搭档/u)
+  assert.equal((await f.memory.prepareResponseAdaptation('chat')).soulRole,undefined,'the persona travels with the names, not twice')
   assert.equal((await f.memory.lookupExplicit({slot:'reply_style'},'chat')).entries[0]?.text,'简短、先给结论','the card never rewrote reply_style')
   assert.ok(!JSON.stringify(await f.rows()).includes('小星'),'the name was not copied into a second store')
  }finally{await host.close();await f.close()}
 })
 
-test('without a memory resource soul.set fails visibly and the snapshot marks the card unavailable',async()=>{
+test('a role written before personas existed is adopted once as the persona style',async()=>{
+ const f=await fixture()
+ await f.memory.setSoul('以前写的角色',0,'r0')
+ const host=new PersonalAgentHost({path:join(f.root,'personal.json'),userScope:'soul',memory:()=>f.memory,explicitMemoryConsumer:()=>'chat',pool:new SuggestionPool(),evidence:()=>null})
+ try{
+  await host.open({deferBackground:true});await host.refreshMemory()
+  await until(()=>(host.snapshot() as {soul:{role:string}}).soul.role==='以前写的角色')
+  assert.equal((host.snapshot() as {soul:{version:number}}).soul.version,1)
+  // A later memory role never replaces the persona: the stored role only mirrors it.
+  await host.command({type:'personal.command',request_id:'s',method:'soul.set',params:{role:'',expected_version:1}})
+  await host.refreshMemory();await until(async()=>(await f.memory.soulState()).role==='')
+  assert.equal((host.snapshot() as {soul:{role:string}}).soul.role,'')
+ }finally{await host.close();await f.close()}
+})
+
+/** The persona command replies this test reads. */
+interface PersonaReply {assistant_name?:string;role?:string;preset?:string;version?:number;style?:string;sample?:string;avatar:{mime?:string;image?:string}|null}
+test('without a memory resource the persona still saves, applies as one change, and keeps one avatar',async()=>{
  const root=await realpath(await mkdtemp(join(tmpdir(),'nova-soul-off-')))
- const host=new PersonalAgentHost({path:join(root,'personal.json'),userScope:'soul',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ const host=new PersonalAgentHost({path:join(root,'personal.json'),userScope:'soul',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null,
+  draftPersona:input=>Promise.resolve({style:'扩写：'+(input.hint??''),sample:`我是${input.assistantName}`})})
+ const command=(request_id:string,method:string,params:Record<string,unknown>)=>host.command({type:'personal.command',request_id,method,params}) as Promise<{ok:boolean;error?:string;data:PersonaReply}>
  try{
   await host.open({deferBackground:true})
-  const result=await host.command({type:'personal.command',request_id:'s',method:'soul.set',params:{role:'x'}}) as {ok:boolean;error?:string}
-  assert.equal(result.ok,false);assert.equal(result.error,'memory_unavailable')
-  assert.equal((host.snapshot() as {soul:{available:boolean}}).soul.available,false)
+  assert.equal((await command('s','soul.set',{role:'x'})).ok,true)
+  assert.equal((host.snapshot() as {soul:{available:boolean;role:string}}).soul.role,'x')
+  const applied=await command('a','persona.apply',{assistant_name:'阿简',style:'温和幽默',preset:'nova',expected_version:1})
+  assert.equal(applied.ok,true);assert.deepEqual([applied.data.assistant_name,applied.data.role,applied.data.preset,applied.data.version],['阿简','温和幽默','nova',2])
+  assert.deepEqual(host.modelPersona(),{assistant_name:'阿简',user_name:'',style:'温和幽默'})
+  assert.equal((await command('a2','persona.apply',{assistant_name:'Nova',style:'',preset:null,expected_version:1})).error,'stale')
+  // Editing the text by hand leaves the template.
+  assert.equal((await command('s2','soul.set',{role:'改过的',expected_version:2})).data.preset,undefined)
+  const png=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4cb0000000049454e44ae426082','hex')
+  const set=await command('v','persona.avatar.set',{image:'data:image/png;base64,'+png.toString('base64')})
+  assert.equal(set.ok,true);assert.equal(set.data.avatar?.mime,'image/png')
+  const got=await command('g','persona.avatar.get',{});assert.equal(got.data.avatar?.image,'data:image/png;base64,'+png.toString('base64'))
+  assert.equal((await command('v2','persona.avatar.set',{image:'data:image/png;base64,'+Buffer.from('not a png').toString('base64')})).error,'invalid_avatar')
+  assert.equal((await command('v3','persona.avatar.set',{image:null})).ok,true)
+  assert.equal((await command('g2','persona.avatar.get',{})).data.avatar,null)
+  const draft=await command('d','persona.draft',{language:'zh-CN',assistant_name:'小猫',hint:'毒舌但心软的猫'})
+  assert.deepEqual(draft.data,{style:'扩写：毒舌但心软的猫',sample:'我是小猫'})
+  assert.equal((await command('d2','persona.draft',{language:'zh-CN',assistant_name:'小猫'})).error,'invalid_params')
+ }finally{await host.close();await rm(root,{recursive:true,force:true})}
+})
+test('a rename advances the persona, a replayed apply finds its result, and a stale portrait writes no file',async()=>{
+ const root=await realpath(await mkdtemp(join(tmpdir(),'nova-persona-race-')))
+ const host=new PersonalAgentHost({path:join(root,'personal.json'),userScope:'soul',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ const command=(request_id:string,method:string,params:Record<string,unknown>)=>host.command({type:'personal.command',request_id,method,params}) as Promise<{ok:boolean;error?:string;data:PersonaReply}>
+ try{
+  await host.open({deferBackground:true})
+  // A rename before any persona exists still advances the version an apply is checked against.
+  assert.equal((await command('n0','identity.configure',{assistant_name:'小满'})).ok,true)
+  assert.equal((await command('a0','persona.apply',{assistant_name:'Nova',style:'',preset:null,expected_version:0})).error,'stale')
+  assert.equal((await command('s','soul.set',{role:'x'})).data.version,2)
+  // An older template apply must not undo a rename made since it read the persona.
+  assert.equal((await command('n','identity.configure',{assistant_name:'阿简'})).ok,true)
+  assert.equal((await command('a','persona.apply',{assistant_name:'小满',style:'温和',preset:null,expected_version:2})).error,'stale')
+  assert.equal(host.identity().assistant_name,'阿简')
+  const applied=await command('a2','persona.apply',{assistant_name:'小满',style:'温和',preset:null,expected_version:3})
+  assert.equal(applied.data.version,4)
+  // Only the same request replays; another request with the old version is stale even when its fields match.
+  assert.equal((await command('a2','persona.apply',{assistant_name:'小满',style:'温和',preset:null,expected_version:3})).ok,true)
+  assert.equal((await command('a3','persona.apply',{assistant_name:'小满',style:'温和',preset:null,expected_version:3})).error,'stale')
+  const png='data:image/png;base64,'+Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4cb0000000049454e44ae426082','hex').toString('base64')
+  assert.equal((await command('v','persona.avatar.set',{image:png,expected_version:1})).error,'stale')
+  assert.deepEqual(await readdir(join(root,'personal.json.persona')).catch(()=>[]),[])
+  // A file applies name, style and portrait in one write; a refused image leaves all three as they were.
+  assert.equal((await command('f0','persona.apply',{assistant_name:'Ada',style:'x',preset:null,image:'data:image/png;base64,'+Buffer.from('nope').toString('base64'),expected_version:4})).error,'invalid_avatar')
+  assert.equal(host.identity().assistant_name,'小满')
+  const filed=await command('f1','persona.apply',{assistant_name:'Ada',style:'x',preset:null,image:png,expected_version:4})
+  assert.deepEqual([filed.data.assistant_name,filed.data.avatar?.mime,filed.data.version],['Ada','image/png',5])
+  assert.equal((await command('f2','persona.apply',{assistant_name:'小满',style:'温和',preset:null,image:null,expected_version:5})).data.avatar,undefined)
  }finally{await host.close();await rm(root,{recursive:true,force:true})}
 })

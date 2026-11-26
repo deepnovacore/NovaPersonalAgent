@@ -1,5 +1,6 @@
 import {RESPONSE_ADAPTATION_MAX_CHARS} from '../realtime/protocol.js'
 import {canonicalJson} from '../text/canonical-json.js'
+import {soulRoleContext} from './soul-context.js'
 
 export const DEFAULT_ASSISTANT_NAME = 'Nova'
 
@@ -12,6 +13,8 @@ export interface PersonalIdentity {
   /** The user chose the default again; a name that was never set has neither flag. */
   readonly assistant_reset?: boolean
   readonly user_reset?: boolean
+  /** The persona's style. Only conversations with the user carry it; scheduled and workbench output stay neutral. */
+  readonly style?: string
 }
 
 /**
@@ -19,6 +22,11 @@ export interface PersonalIdentity {
  * refresh reads the current names and none of them enter conversation history. Names never set produce nothing.
  */
 export function identityContext(identity: PersonalIdentity): string | null {
+  const names = namesContext(identity), style = identity.style ? soulRoleContext(identity.style) : null
+  return names === null && style === null ? null : [names, style].filter(Boolean).join('\n')
+}
+
+function namesContext(identity: PersonalIdentity): string | null {
   const assistant = identity.assistant_name.trim(), user = identity.user_name.trim()
   const names = {
     ...(assistant === '' || assistant === DEFAULT_ASSISTANT_NAME ? {} : {assistant_name: assistant}),

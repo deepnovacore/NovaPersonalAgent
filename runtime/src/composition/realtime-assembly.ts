@@ -927,7 +927,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
   // A graph outside the conversation pool answers under its own host's names.
   const readIdentity = options.identityContext ?? (() => {
     const host = options.sharedPersonal?.host ?? assemblyHolder.current?.personalAgent
-    return host ? identityContext(host.modelIdentity()) : null
+    return host ? identityContext(host.modelPersona()) : null
   })
   let deliveredIdentity: string | null = null
   const providerSession = new RealtimeProviderSession(provider, {
