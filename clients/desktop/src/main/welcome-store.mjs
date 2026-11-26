@@ -1,7 +1,7 @@
 import {readFile,writeFile,rename,mkdir,unlink} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import {randomUUID} from 'node:crypto'
-export const DEFAULT_WELCOME=Object.freeze({version:1,assistantName:'Nova',userName:'',avatar:null,permissionsSeen:false,introduced:false})
+export const DEFAULT_WELCOME=Object.freeze({version:1,assistantName:'Nova',userName:'',avatar:null,permissionsSeen:false,introduced:false,namesMigrated:false})
 export function validateWelcomePatch(patch){
  if(!patch||Object.getPrototypeOf(patch)!==Object.prototype)throw Error('invalid_profile')
  const result={}
@@ -13,7 +13,7 @@ export function validateWelcomePatch(patch){
   }else if(key==='avatar'){
    if(value!==null&&(typeof value!=='string'||value.length>1_500_000||!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)))throw Error('invalid_avatar')
    result[key]=value
-  }else if(['permissionsSeen','introduced'].includes(key)){
+  }else if(['permissionsSeen','introduced','namesMigrated'].includes(key)){
    if(typeof value!=='boolean')throw Error('invalid_profile');result[key]=value
   }else throw Error('invalid_profile')
  }

@@ -203,6 +203,41 @@ test('provider session applies adaptation without blocking PCM ingress', async (
   await session.close()
 })
 
+test('typed text refreshes due guidance once for an automatic provider, and never for an unchanged one', async () => {
+  const provider = new FakeProvider()
+  const order: string[] = []
+  const replace = provider.replaceResponseAdaptation.bind(provider)
+  const submit = Object.assign(provider, {submitText: (text: string) => {order.push(text); return Promise.resolve()},
+    replaceResponseAdaptation: (...args: Parameters<typeof replace>) => {order.push(String(args[0].content)); return replace(...args)}})
+  let context = {revision: 1, content: 'first', identity: 'first'}, due = false
+  const session = new RealtimeProviderSession(submit, {responseAdaptation: () => context, responseAdaptationDue: () => due, onResponseAdaptationApplied: () => {due = false}})
+  await session.connect()
+  await session.submitText('same')
+  assert.equal(provider.responseAdaptationCalls, 1)
+  context = {revision: 2, content: 'second', identity: 'second'}; due = true
+  await session.submitText('renamed'); await session.submitText('again')
+  assert.equal(provider.responseAdaptationCalls, 2)
+  assert.deepEqual(provider.responseAdaptations.at(-1), context)
+  assert.deepEqual(order, ['first', 'same', 'second', 'renamed', 'again'], 'new guidance precedes the text it applies to')
+  due = true; provider.adaptationFailure = Error('offline'); context = {revision: 3, content: 'third', identity: 'third'}
+  await session.submitText('advisory')
+  assert.deepEqual(order.slice(-2), ['third', 'advisory'], 'advice that cannot be delivered does not block the text')
+  provider.adaptationFailure = null
+  await session.submitText('retried')
+  assert.deepEqual(order.slice(-2), ['third', 'retried'], 'an unconfirmed change is sent again with the next text')
+  await session.close()
+})
+
+test('a narration refresh keeps the names but not the user sources', async () => {
+  const provider = new FakeProvider()
+  const context = {revision: 1, content: 'names\nmemory', identity: 'names', user_sources: [{ref: 'conversation:1', text: 'first'}]}
+  const session = new RealtimeProviderSession(provider, {responseAdaptation: () => context})
+  await session.connect()
+  await session.createResponse(hostFact({kind: 'final', host_item_id: 'fact', event_id: 'fact', call_id: null, content: 'done'}))
+  assert.deepEqual(provider.responseAdaptations.at(-1), {revision: 1, content: 'names\nmemory', identity: 'names'})
+  await session.close()
+})
+
 test('new user sources refresh before response even when preferences are unchanged', async () => {
   const provider = new FakeProvider()
   let context = {revision: 1, content: null, user_sources: [{ref: 'conversation:1', text: 'first'}]}

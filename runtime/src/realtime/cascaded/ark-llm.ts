@@ -152,6 +152,7 @@ class Session implements CascadedLlmSession {
     readonly tools: readonly CascadedLlmTool[]
     readonly workspaceContext?: string | null
     readonly responseAdaptation?: string | null
+    readonly identity?: string | null
     readonly signal: AbortSignal
   }): AsyncIterable<CascadedLlmEvent> {
     if (this.#closed) throw fail('closed')
@@ -189,7 +190,7 @@ class Session implements CascadedLlmSession {
         previousResponseId: localHistory || (factOnly && !continuing) ? null : this.#previousResponseId,
         maxOutputTokens: modelOutputTokens('ark'),
         workspaceContext: factOnly ? null : input.workspaceContext ?? null,
-        responseAdaptation: factOnly ? cascadedNarrationInstructions(input.language) : input.responseAdaptation ?? null,
+        responseAdaptation: factOnly ? [cascadedNarrationInstructions(input.language), input.identity].filter(Boolean).join('\n') : input.responseAdaptation ?? null,
         signal: input.signal,
       })) {
         if (event.kind === 'response_started') {

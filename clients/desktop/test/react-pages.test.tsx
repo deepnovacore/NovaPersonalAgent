@@ -148,14 +148,22 @@ test('personal profile contains neither assistant personality nor news preferenc
  assert.equal(p.host.querySelector('.soul-card'),null);assert.equal(p.host.querySelector('[aria-label="资讯兴趣"]'),null);assert.ok(p.host.querySelector('.profile-main'));await p.close()
 })
 
-test('assistant rename uses the existing local identity store and preserves a failed draft',async()=>{
- const p=await mount('assistant',{life,soul:{available:true,role:'Helpful',assistant_name:'Nova'}});const writes:any[]=[];let fail=true;
- (p.api as any).welcome={save:async(value:any)=>{writes.push(value);if(fail)throw Error('write_failed');return {profile:{assistantName:value.assistantName}}}};await p.render();
- await p.click('改名字');await p.input('助手名字','小星');await p.click('保存名字');assert.equal((p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement).value,'小星');fail=false;await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null);assert.deepEqual(writes,[{assistantName:'小星'},{assistantName:'小星'}]);assert.equal(p.calls.length,0);await p.close()
+test('both names save through the runtime, keep a failed draft and let the user name be cleared',async()=>{
+ let fail=true;const p=await mount('assistant',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}},async()=>{if(fail)throw Error('write_failed')})
+ await p.click('改名字');await p.input('助手名字','小星');await p.click('保存名字');assert.equal((p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement).value,'小星')
+ assert.equal(p.host.querySelector('[role="alert"].soul-error')?.textContent,'保存失败：write_failed');await p.input('助手名字','小星 ');assert.equal(p.host.querySelector('[role="alert"].soul-error'),null,'editing clears the error')
+ fail=false;await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null)
+ assert.deepEqual(p.calls,[['identity.configure',{assistant_name:'小星'}],['identity.configure',{assistant_name:'小星'}]],'one name never carries the other')
+ await p.click('改称呼');await p.input('你的称呼','');await p.click('保存称呼');assert.deepEqual(p.calls.at(-1),['identity.configure',{user_name:''}])
+ await p.close()
 })
 
-test('assistant display follows the real saved identity envelope while runtime soul metadata lags',async()=>{
- const p=await mount('assistant',{life,soul:{available:true,role:'Helpful',assistant_name:'Old name'}});p.props.identity={profile:{assistantName:'小星'}};await p.render();assert.ok(p.host.querySelector('.soul-intro')?.textContent?.includes('我叫小星。'),'intro uses saved local identity');assert.equal(p.host.querySelector('.soul-row p')?.textContent,'小星');await p.close()
+test('assistant page shows runtime names over the desktop copy, and stays read-only outside the ordinary Space',async()=>{
+ const p=await mount('assistant',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});p.props.identity={profile:{assistantName:'Old copy'}};p.props.c.ordinarySpace=false;await p.render()
+ assert.ok(p.host.querySelector('.soul-intro')?.textContent?.includes('我叫小星。'));assert.equal(p.host.textContent?.includes('Old copy'),false);assert.ok(p.host.textContent?.includes('你还没告诉我该怎么称呼你'))
+ for(const text of ['改名字','改称呼'])assert.equal([...p.host.querySelectorAll('button')].find(button=>button.textContent===text)!.disabled,true)
+ assert.equal(p.host.textContent?.includes('语音对话里不会生效'),false);p.props.c.snapshot={...p.props.c.snapshot,capabilities:{native_full_duplex:true}};await p.render();assert.ok(p.host.textContent?.includes('语音对话里不会生效'))
+ await p.close()
 })
 
 

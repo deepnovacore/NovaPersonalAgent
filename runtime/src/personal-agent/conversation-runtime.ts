@@ -9,7 +9,7 @@ import {gatewayWithUsage} from '../model/model-gateway.js'
 import type {UsageContext} from '../usage/context.js'
 import {MAX_PACKED_RECOVERY_CONTENT} from '../realtime/history.js'
 import type {PreparedContent} from './contracts.js'
-import {createIdentityContextSync} from './identity-context.js'
+import {identityContext} from '../composition/identity-context.js'
 import {ScheduledResponseScope} from './scheduled-response-scope.js'
 import {ScheduledToolRuntime,scheduledToolResult} from './scheduled-tool-runtime.js'
 import {ScheduleAgentController} from './schedule-agent.js'
@@ -82,6 +82,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
  const selectedVoice=options.settings.pipeline_mode==='cascaded'?'cascaded':options.settings.integrated_provider
  const voiceCapabilities=realtimeCapabilities[selectedVoice==='minicpm-o'?'sglang-minicpm-o':selectedVoice==='personaplex'?'sglang-personaplex':selectedVoice]
  options.host.setVoiceAnnouncementsEnabled(voiceCapabilities.protocol.conversationItems&&voiceCapabilities.protocol.clientResponses)
+ options.host.setNativeFullDuplex(voiceCapabilities.model.nativeFullDuplex)
  // Capability preflight must not make an unconfigured desktop fail to initialize.
  try{const selected=requireSelectedCascadedLlmConfig(options.settings);options.host.setWorkbenchModel({provider:selected.provider,model:selected.config.model})}
  catch{options.host.setWorkbenchModel({provider:'',model:''})}
@@ -277,7 +278,9 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    telemetry?.record('voice.notice', {code})
    emit({type: 'conversation.notice', code, message})
   }
-  const graph=buildRealtimeAssembly({core,provider,usageContext,...(visibleToolNames?{providerToolView:tools=>({...tools,schemas:tools.schemas.filter(schema=>{const name=(schema.function as {name?:string}|undefined)?.name;return typeof name==='string'&&visibleToolNames.has(name)})}),toolGate:name=>visibleToolNames.has(name),...(chatToolNames?{onTool:recordToolEvent}:{})}:{}),...(options.additionalAgentControllers?{additionalAgentControllers:localModel?localAgentControllers(options.additionalAgentControllers):options.additionalAgentControllers}:{}),...(!execution?{conversationContext:async()=>{const value=await options.host.scheduledConversationContext(conversation.id,conversation.generation,memoryConsumerFingerprint??null);if(value){const parsed=JSON.parse(value) as {results:{run_id:string;text?:string}[]};addDependencies({state:'tracked',items:parsed.results.filter(item=>item.text!==undefined).map(item=>({kind:'scheduled',run_id:item.run_id}))});await authorizeContext(true)}return value}}:{}),suppressMemoryAdaptation:!!execution,memoryReadMode:mode,taskSourceTodo:origin=>{if(!sourceTodo||origin!==sourceOrigin||graph.service.taskTurnOrigin()!==origin)return;const todo=options.host.life.snapshot().todos.find(todo=>todo.id===sourceTodo!.id);if(todo?.version!==sourceTodo.version)throw Error('source_todo_conflict');return {...sourceTodo}},taskConversationId:conversation.id,taskConversationGeneration:conversation.generation,taskFrontendCurrent:()=>!lifetime.aborted,
+  const graph=buildRealtimeAssembly({core,provider,usageContext,...(visibleToolNames?{providerToolView:tools=>({...tools,schemas:tools.schemas.filter(schema=>{const name=(schema.function as {name?:string}|undefined)?.name;return typeof name==='string'&&visibleToolNames.has(name)})}),toolGate:name=>visibleToolNames.has(name),...(chatToolNames?{onTool:recordToolEvent}:{})}:{}),...(options.additionalAgentControllers?{additionalAgentControllers:localModel?localAgentControllers(options.additionalAgentControllers):options.additionalAgentControllers}:{}),...(!execution?{conversationContext:async()=>{const value=await options.host.scheduledConversationContext(conversation.id,conversation.generation,memoryConsumerFingerprint??null);if(value){const parsed=JSON.parse(value) as {results:{run_id:string;text?:string}[]};addDependencies({state:'tracked',items:parsed.results.filter(item=>item.text!==undefined).map(item=>({kind:'scheduled',run_id:item.run_id}))});await authorizeContext(true)}return value}}:{}),suppressMemoryAdaptation:!!execution,
+   // Scheduled work reports under the chosen assistant name.
+   identityContext:()=>identityContext(execution?{...options.host.modelIdentity(),user_name:'',user_reset:false}:options.host.modelIdentity()),memoryReadMode:mode,taskSourceTodo:origin=>{if(!sourceTodo||origin!==sourceOrigin||graph.service.taskTurnOrigin()!==origin)return;const todo=options.host.life.snapshot().todos.find(todo=>todo.id===sourceTodo!.id);if(todo?.version!==sourceTodo.version)throw Error('source_todo_conflict');return {...sourceTodo}},taskConversationId:conversation.id,taskConversationGeneration:conversation.generation,taskFrontendCurrent:()=>!lifetime.aborted,
    ...(execution?{scopedTool:event=>scheduledTools!.accept(event),validateScopedContext:()=>scheduledTools!.validateContext()}:scheduleMode?{scheduleHost:new ScheduleAgentController(options.host,core.gateway,options.settings.support_model,conversation.id,conversation.generation)}:{}),
    ...(execution?{providerToolView:tools=>restrictedToolView('scheduled',tools,options.host.schedules.getRun(execution!.run_id).definition.context,op=>core.runtime.executors.get('search')?.manifest.ops.some(item=>item.name===op&&item.readonly)===true)}:{}),
    ...(workbenchVoice?{suppressConversationMemoryCapture:true,providerToolView:tools=>restrictedToolView('workbench_voice',tools,undefined,()=>false),scopedTool:event=>Promise.resolve(scheduledToolResult(event,{state:'refused',code:'workbench_voice_readonly',message:'Return to text mode to confirm execution.'},'workbench_voice_readonly',false))}:{}),
@@ -382,9 +385,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    else if(seen?.proposal_id&&seen.conversation_id===conversation.id&&projectConfirmation?.view.pending_confirmation_id===seen.proposal_id)projectConfirmation.setBackground(false)
    if(!seen){audioGeneration++;const paused=!execution&&(!textOnly&&!voiceEnabled||mode==='background'&&options.host.remoteVoiceConversationId()!==conversation.id||!textOnly&&mode==='workbench'&&options.host.voiceConversationId()!==conversation.id);if(paused||presentationPaused)await graph.service.playbackDisconnected({resumeDelivery:!paused});presentationPaused=paused}
   })
-  const syncIdentityContext=createIdentityContextSync({identity:()=>options.host.identity(),epoch:()=>graph.service.session.sessionEpoch,
-   inject:(content,signal)=>provider.injectHostItem({kind:'dialogue_context',host_item_id:randomUUID(),event_id:randomUUID(),call_id:null,content},{confirmationTimeout:null,asUserActivation:false,signal})})
-  const syncIdentity=async(signal:AbortSignal)=>{if(execution||provider.capabilities?.protocol.conversationItems===false)return;await options.host.synchronizePreferredName();signal.throwIfAborted();await syncIdentityContext(signal)}
+  const syncIdentity=async(signal:AbortSignal)=>{if(execution||provider.capabilities?.protocol.conversationItems===false)return;await options.host.synchronizePreferredName();signal.throwIfAborted()}
   try{
    // Prepare identity before opening/restoring provider history; restoration requires a fresh session.
    if(!execution&&provider.capabilities?.protocol.conversationItems!==false)await abortable(options.host.synchronizePreferredName(),startupSignal)
@@ -408,7 +409,6 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    // The session wraps connect failures; the caller needs the authorization or restoration cause.
    try{await abortable(graph.start(),startupSignal)}catch(error){throw historyFailure??error}
    await authorizeContext(true);startupSignal.throwIfAborted()
-   if(!execution&&provider.capabilities?.protocol.conversationItems!==false)await syncIdentityContext(startupSignal)
    await authorizeContext(true);startupSignal.throwIfAborted();
    if(mode==='voice'&&provider.capabilities?.protocol.conversationItems!==false){
     const messages=conversation.messages.filter(message=>message.generation_status!=='pending')
@@ -512,7 +512,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
 
      if(!current()){dropped(reason()??'unknown');return}
      // The names are read from memory, which takes over a second; doing that for every 10 ms frame stalls the serial audio path.
-     // Once per provider session is enough, because identity edits are injected by their own command path.
+     // Once per provider session is enough: response adaptation reads the saved names at session start and before each requested response.
      if(audioIdentityEpoch!==epoch){
        audioIdentitySync??=syncIdentity(AbortSignal.any([lifetime,AbortSignal.timeout(10000)])).then(()=>{audioIdentityEpoch=epoch}).finally(()=>{audioIdentitySync=undefined})
        await audioIdentitySync

@@ -125,6 +125,14 @@ test('project confirmation entry keeps its separate orb route',async()=>{
  assert.equal(view.controller.presentationMode,'orb')
 })
 
+test('runtime names win over the desktop profile everywhere once a snapshot exists',async()=>{
+ const {view}=await mount();await act(async()=>view.identity({profile:{assistantName:'旧副本',userName:'旧称呼',namesMigrated:true}}))
+ const state:any=personalState(2);state.soul={assistant_name:'小星'};state.settings={...state.settings,user_name:'小林'}
+ await act(async()=>view.receive(state))
+ assert.equal(document.querySelector('[data-page="assistant"]')!.textContent,'小星')
+ assert.equal(document.body.textContent!.includes('旧副本'),false);assert.equal(document.body.textContent!.includes('旧称呼'),false)
+})
+
 test('assistant tab follows the saved user name and stays beside the personal profile',async()=>{
  const {view}=await mount();await act(async()=>view.identity({profile:{assistantName:'小星'}}));
  const tab=document.querySelector<HTMLButtonElement>('[data-page="assistant"]');assert.ok(tab);assert.equal(tab.textContent,'小星');assert.equal(tab.previousElementSibling?.getAttribute('data-page'),'profile');assert.equal(tab.previousElementSibling?.textContent,'关于我');

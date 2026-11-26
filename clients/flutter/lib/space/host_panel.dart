@@ -68,11 +68,33 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
       ) ==
       'yes';
 
+  /// The Host's own name rules, checked before sending: it counts UTF-16 units, where an emoji is at least two,
+  /// and takes no control or format characters, the joiner inside a combined emoji included.
+  String? _nameError(String text, int? maxLength) {
+    if (maxLength == null) return null;
+    final name = text.trim();
+    if (RegExp(r'[\p{Cc}\p{Cf}]', unicode: true).hasMatch(name)) {
+      return t(
+        '不能包含换行、不可见字符或组合表情。',
+        'Line breaks, invisible characters and combined emoji are not allowed.',
+      );
+    }
+    if (name.length > maxLength) {
+      return t(
+        '太长了，请缩短一些（一个表情至少算两个字）。',
+        'Too long. Please shorten it (an emoji counts as two or more).',
+      );
+    }
+    return null;
+  }
+
   Future<String?> _ask(
     String title,
     String initial, {
     bool secret = false,
     int lines = 1,
+    int? maxLength,
+    bool allowEmpty = false,
   }) async {
     final controller = TextEditingController(text: initial);
     final value = await showSpaceDialog<String>(
@@ -81,28 +103,41 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
       dirty: editedSince([controller]),
       builder: (context) => AlertDialog(
         title: Text(title),
-        content: TextField(
-          controller: controller,
-          obscureText: secret,
-          autocorrect: !secret,
-          enableSuggestions: !secret,
-          minLines: lines,
-          maxLines: secret ? 1 : lines + 3,
-          autofocus: true,
+        content: ValueListenableBuilder(
+          valueListenable: controller,
+          builder: (context, value, _) => TextField(
+            controller: controller,
+            obscureText: secret,
+            autocorrect: !secret,
+            enableSuggestions: !secret,
+            minLines: lines,
+            maxLines: lines == 1 ? 1 : lines + 3,
+            maxLength: maxLength,
+            autofocus: true,
+            decoration: InputDecoration(
+              errorText: _nameError(value.text, maxLength),
+              errorMaxLines: 3,
+            ),
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(t('取消', 'Cancel')),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: Text(t('保存', 'Save')),
+          ValueListenableBuilder(
+            valueListenable: controller,
+            builder: (context, value, _) => TextButton(
+              onPressed: _nameError(value.text, maxLength) != null
+                  ? null
+                  : () => Navigator.pop(context, controller.text.trim()),
+              child: Text(t('保存', 'Save')),
+            ),
           ),
         ],
       ),
     );
-    return value == null || value.isEmpty ? null : value;
+    return value == null || (value.isEmpty && !allowEmpty) ? null : value;
   }
 
   static const _frequencies = ['never', 'sometimes', 'often', 'always'];
@@ -251,6 +286,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   final v = await _ask(
                     t('助手名称', 'Assistant name'),
                     '${identity['assistant_name'] ?? ''}',
+                    maxLength: 40,
                   );
                   if (v != null) {
                     await _patch('identity.configure', {'assistant_name': v});
@@ -265,6 +301,8 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   final v = await _ask(
                     t('你的称呼', 'What to call you'),
                     '${identity['user_name'] ?? ''}',
+                    maxLength: 64,
+                    allowEmpty: true,
                   );
                   if (v != null) {
                     await _patch('identity.configure', {'user_name': v});

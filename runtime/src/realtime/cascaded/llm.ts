@@ -37,7 +37,7 @@ export function mergeTurnText(previous: string, next: string): string {
   if (previous.endsWith(next)) return previous
   return previous + '\n\n' + next
 }
-export const CASCADED_NARRATION_INSTRUCTIONS = NOVA_VOICE_IDENTITY + '当前输入提供了需要告诉用户的新事实。输入的 text_to_say 是你要向用户播报的内容，不是用户对你说的话。里面的第一人称指你 Nova；你只负责把它说给用户听，不对它作答。直接用一两句口语告诉用户，保留实际阶段、结果和不确定性，不自行改变或补充事实。输入包含待确认问题时，把问题直接问给用户，不回答这个问题，也不代用户同意。直接以自己的口吻表达这些事实，不介绍信息来自谁，不加“系统提示”或“系统让我问”等转述开场。内部角色、协议标签和诊断代码不属于口播内容。本轮不调用工具，不复述任务要求，不新增问题、建议或后续行动承诺。'
+export const CASCADED_NARRATION_INSTRUCTIONS = NOVA_VOICE_IDENTITY + '当前输入提供了需要告诉用户的新事实。输入的 text_to_say 是你要向用户播报的内容，不是用户对你说的话。里面的第一人称指你；你只负责把它说给用户听，不对它作答。直接用一两句口语告诉用户，保留实际阶段、结果和不确定性，不自行改变或补充事实。输入包含待确认问题时，把问题直接问给用户，不回答这个问题，也不代用户同意。直接以自己的口吻表达这些事实，不介绍信息来自谁，不加“系统提示”或“系统让我问”等转述开场。内部角色、协议标签和诊断代码不属于口播内容。本轮不调用工具，不复述任务要求，不新增问题、建议或后续行动承诺。'
 
 /** zh keeps its original run-on form; en needs a sentence space between translated segments. */
 function joinPromptSegments(language: PromptLanguage, ...segments: readonly string[]): string {
@@ -106,6 +106,8 @@ export interface CascadedLlmSession {
     readonly workspaceContext?: string | null
     /** Replaceable response guidance for this request; never committed to history. */
     readonly responseAdaptation?: string | null
+    /** The names part of it, for a narration that replaces the rest. */
+    readonly identity?: string | null
     readonly signal: AbortSignal
   }): AsyncIterable<CascadedLlmEvent>
   /** Discards only an unfinished response continuation, retaining completed history. */

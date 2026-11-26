@@ -33,6 +33,10 @@ export const HOST_REFUSALS=Object.freeze({
  reference_not_authorized:'引用来源当前不允许用于对话，请核对来源权限。',
  outcome_unknown:'主机已重启，上一条消息是否执行无法确认。草稿已保留，请先检查对话与任务再决定是否重发。',
  version_conflict:'内容已在其他操作中更新，请核对最新状态后重试。',
+ personal_memory_disabled:'个人记忆还没开启，开启后才能保存。',
+ memory_consumer_unavailable:'还没有可用的对话模型，配置后才能保存。',
+ memory_unsupported:'当前的记忆服务不支持保存这项内容。',
+ invalid_name:'称呼最长 64 个字，不能换行或包含不可见字符。',
  brief_in_quiet_hours:'简报时间在免打扰时段内，不会发送。请调整简报时间或免打扰时段。',
  // Realtime voice connect failures (runtime RealtimeConnectError); the host never forwards provider text.
  realtime_auth_rejected:'实时语音服务拒绝了这个密钥（401）：密钥无效、已停用，或不属于当前语音服务地址所在的地域（默认是 DashScope 北京站，新加坡站的密钥不能混用）。请在设置里重新保存密钥并点“测试”。',

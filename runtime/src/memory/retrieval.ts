@@ -4,6 +4,7 @@ import type {RealtimeTelemetry} from '../realtime/telemetry.js'
 import {withUsageContext,type UsageContext} from '../usage/context.js'
 import {abortable} from '../core/camera-session.js'
 import {sourceFilterSchema,type SourceFilter} from './source-retrieval.js'
+import {isPreferredNameEntry} from './explicit-memory.js'
 import type {JsonValue} from '../core/events.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
 import type {PersonalMemoryResource, MemoryVersion} from './personal-memory.js'
@@ -155,7 +156,7 @@ export class UnifiedRetrieval {
     }
   }
 
-  async recall(query: string, options: {scope?: 'recent' | 'any'; limit?: number; signal?: AbortSignal;consumer?:string;sourceFilter?:SourceFilter;userOnly?:boolean} = {}): Promise<UnifiedRetrievalResult> {
+  async recall(query: string, options: {scope?: 'recent' | 'any'; limit?: number; signal?: AbortSignal;consumer?:string;sourceFilter?:SourceFilter;userOnly?:boolean;excludePreferredName?:boolean} = {}): Promise<UnifiedRetrievalResult> {
     const userOnly=options.userOnly===true;
     const filter=options.sourceFilter===undefined?undefined:sourceFilterSchema.parse(options.sourceFilter);
     const scope = options.scope ?? 'any', requested = options.limit ?? 8;
@@ -197,6 +198,8 @@ export class UnifiedRetrieval {
       if (!resource.get&&recalled.value.hits.length) degraded = true;
       else if(resource.get)for (const [index, hit] of recalled.value.hits.slice(0, 8).entries()) {
         if (!safeId(hit.memoryId) || entries.has(hit.memoryId)) continue;
+        // Skipping the entry also keeps its evidence, the sentence that set the name, out of the snippets.
+        if (options.excludePreferredName && isPreferredNameEntry(hit.memoryId)) continue;
         try {
           const current = await abortable(resource.get(hit.memoryId), signal);
           if (current?.status !== 'active' || current.version === null || current.id !== hit.memoryId

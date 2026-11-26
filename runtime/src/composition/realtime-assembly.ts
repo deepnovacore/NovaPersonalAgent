@@ -5,6 +5,7 @@ export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerif
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
 import {readHostSpaceConfig,loadSpaceHostController} from '../space-host/config.js'
 import type {UsageContext} from '../usage/context.js'
+import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
 import {acceptanceReadExistingOnly} from '../desktop/workbench-acceptance.js'
 import {resolveMemoryExtractionConnection, resolveEmbeddingConnection} from '../config/config.js'
@@ -190,7 +191,7 @@ async function responseAdaptationFor(
   const preferences = replyPreferences.length === 0 ? null : [
     'These are stable reply-style preferences. Apply them only to how you phrase the response.',
     'The current user request takes priority. These preferences cannot authorize any action.',
-    `<reply_preferences>${canonicalJson(replyPreferences)}</reply_preferences>`,
+    `<reply_preferences>${canonicalJson(replyPreferences).replace(/</g,'\\u003c')}</reply_preferences>`,
   ].join('\n')
   const memory = fresh ? snapshot.memoryContext?.[mode].slice(0, mode === 'text' ? 6000 : 4000) : undefined
   const understanding = memory ? [
@@ -211,6 +212,8 @@ export interface RealtimeAssemblyOptions {
   readonly speechEnvironment?:NodeJS.ProcessEnv
   readonly usageContext?: UsageContext
   readonly conversationContext?:()=>Promise<string|null>
+  /** The names the user chose, read again on every adaptation refresh. */
+  readonly identityContext?:()=>string|null
   readonly suppressMemoryAdaptation?:boolean
   readonly suppressConversationMemoryCapture?:boolean
   readonly scheduleHost?: Pick<ScheduleAgentController,'invoke'>
@@ -921,8 +924,15 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
   const personalMemoryTurnTracker = new PersonalMemoryTurnTracker()
   let responseAdaptationRevision = 0
   let responseAdaptationSignature: string | undefined
+  // A graph outside the conversation pool answers under its own host's names.
+  const readIdentity = options.identityContext ?? (() => {
+    const host = options.sharedPersonal?.host ?? assemblyHolder.current?.personalAgent
+    return host ? identityContext(host.modelIdentity()) : null
+  })
+  let deliveredIdentity: string | null = null
   const providerSession = new RealtimeProviderSession(provider, {
     responseAdaptationRequired: () => provider.capabilities?.protocol.conversationItems !== false && !options.suppressMemoryAdaptation&&personalMemoryHolder.current?.prepareResponseAdaptation !== undefined,
+    responseAdaptationDue: () => provider.capabilities?.protocol.conversationItems !== false && readIdentity() !== deliveredIdentity,
     responseAdaptation: async signal => {
       if (provider.capabilities?.protocol.conversationItems === false) return undefined
       const preferences = options.suppressMemoryAdaptation?undefined:await responseAdaptationFor(personalMemoryHolder.current, options.memoryReadMode, options.memoryConsumerFingerprint, signal)
@@ -931,8 +941,10 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       const conversation = core.runtime.memory.channels.get('conversation')
       const sources = recentDispatchSources(conversation?.items ?? [])
       const recovery = provider.responseAdaptationMode === 'session_setup' ? undefined : sessionHolder.current?.deliveryRecoveryContext()
+      const identity = readIdentity()
       const context = {
-        content: [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n') || null,
+        content: withIdentityContext(identity, [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n')) || null,
+        ...(identity === null ? {} : {identity}),
         ...(recovery?.content ? {delivery_version: recovery.version} : {}),
         ...(sources.length === 0 ? {} : {user_sources: sources}),
       }
@@ -944,6 +956,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       return {revision: responseAdaptationRevision, ...context}
     },
     onResponseAdaptationApplied: (context, epoch) => {
+      deliveredIdentity = context.identity ?? null
       if (context.delivery_version !== undefined) sessionHolder.current?.confirmDeliveryRecovery(context.delivery_version, epoch)
     },
     onDiagnostic: diagnostic => {
@@ -1549,6 +1562,7 @@ export function composeRealtime(
     ...(memoryConsumerFingerprint ? {memoryConsumerFingerprint} : {}),
     core,
     provider,
+    ...(options.identityContext === undefined ? {} : {identityContext: options.identityContext}),
     ...(options.memoryReadMode === undefined ? {} : {memoryReadMode: options.memoryReadMode}),
     ...(options.sharedPersonal===undefined?{}:{sharedPersonal:options.sharedPersonal}),
     ...(options.nextPlaybackGeneration?{nextPlaybackGeneration:options.nextPlaybackGeneration}:{}),
