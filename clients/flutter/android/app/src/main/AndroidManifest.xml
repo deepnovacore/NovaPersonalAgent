@@ -101,5 +101,14 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- Finds the system packages that show permission prompts and pickers over an operated app (VirtualScope). -->
+        <intent><action android:name="android.content.pm.action.REQUEST_PERMISSIONS" /></intent>
+        <intent><action android:name="android.intent.action.REVIEW_PERMISSIONS" /></intent>
+        <intent><action android:name="android.intent.action.CHOOSER" /></intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="*/*" />
+        </intent>
     </queries>
 </manifest>

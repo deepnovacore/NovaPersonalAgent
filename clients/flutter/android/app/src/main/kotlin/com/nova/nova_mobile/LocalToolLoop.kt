@@ -147,6 +147,10 @@ class LocalToolLoop(
         fun execute(action: JSONObject): String
         fun finish(summary: String)
         fun interrupt(reason: String)
+        /** A fixed sentence about what the device did around the last dispatched action, or null; read once. */
+        fun actionNote(): String? = null
+        /** Whether the display's tree or pixels moved after the last dispatched action; null when unknown. */
+        fun actionChanged(): Boolean? = null
     }
     private fun rootCause(error: Throwable): Throwable {
         var cause = error
@@ -197,7 +201,10 @@ class LocalToolLoop(
         var repairRetries = 0
         val progress = ScreenProgressGuard()
         val taps = TapGuard()
+        val stuck = StuckDetector()
         var previousAction: String? = null
+        // The screen the last dispatched action was decided on, until its effect has been measured.
+        var actedOn: JSONObject? = null
         try {
             repeat(maxTurns) { turn ->
                 if(!host.active()) return
@@ -206,9 +213,22 @@ class LocalToolLoop(
                 taps.observe(observation)
                 if(!host.active()) return
                 val progressResult = progress.observe(observation, previousAction)
+                // Every dispatched action is measured once against the next screen.
+                var effect: ActionEffect.Kind? = null
+                var stuckResult = StuckDetector.Result()
+                actedOn?.let { before ->
+                    val measured = ActionEffect.compare(before, observation, host.actionChanged()) ?: return@let
+                    effect = measured.kind
+                    observation.put("last_action", measured.toJson(previousAction ?: "", host.actionNote()))
+                    stuckResult = stuck.observe(ActionEffect.signature(observation), measured.kind)
+                }
+                actedOn = null
                 previousAction = null
-                if(progressResult.interrupt) { host.interrupt("no_progress"); return }
-                observation.put("progress_note", progressResult.note)
+                if(progressResult.interrupt || stuckResult.interrupt) {
+                    trace("stopped=no_progress stuck=${stuckResult.reason ?: "none"} effect=${effect?.wire ?: "none"}")
+                    host.interrupt("no_progress"); return
+                }
+                observation.put("progress_note", listOf(stuckResult.note, progressResult.note).filter { it.isNotEmpty() }.joinToString(" "))
                 stage = "model"
                 var decision: ToolDecision? = null
                 var stepRepairs = 0
@@ -233,7 +253,8 @@ class LocalToolLoop(
                 trace("step=$turn kind=${decision.kind} action=${decision.action?.getString("type") ?: "none"}" +
                     " elements=${observation.optJSONArray("elements")?.length() ?: 0}" +
                     " secure_frame=${observation.optBoolean("secure_frame")} dark_region=${observation.optBoolean("dark_region")}" +
-                    " progress_warned=${progressResult.note.isNotEmpty()} repairs=$stepRepairs")
+                    " progress_warned=${progressResult.note.isNotEmpty()} repairs=$stepRepairs" +
+                    " last_effect=${effect?.wire ?: "none"} stuck=${stuckResult.reason ?: "none"}")
                 stage = "tool"
                 when(decision.kind) {
                     "complete" -> { host.finish(decision.summary); return }
@@ -265,6 +286,7 @@ class LocalToolLoop(
                         if(outcome != "dispatched") { host.interrupt("action_outcome_$outcome"); return }
                         taps.dispatched(decision.action!!, taps.target(decision.action, observation))
                         previousAction = decision.action!!.getString("type")
+                        actedOn = observation
                         stalePlans = 0
                         loadingObservations = 0
                     }

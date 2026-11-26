@@ -51,7 +51,7 @@ class LocalToolLoopTest {
             .put("elements", org.json.JSONArray().put(JSONObject().put("name", "private text").put("bounds", org.json.JSONArray(listOf(0, 0, 10, 10))))) }
         val lines = mutableListOf<String>()
         LocalToolLoop(host, { _, _ -> action() }, maxTurns = 1) { lines.add(it) }.run()
-        assertEquals(listOf("step=0 kind=action action=tap elements=1 secure_frame=true dark_region=false progress_warned=false repairs=0"), lines)
+        assertEquals(listOf("step=0 kind=action action=tap elements=1 secure_frame=true dark_region=false progress_warned=false repairs=0 last_effect=none stuck=none"), lines)
     }
 
     @Test fun repairUsesSameObservationAndTurnWithoutExtraDispatchOrBudget() {
@@ -182,6 +182,45 @@ class LocalToolLoopTest {
         assertEquals(2, host.captureAttempts)
         assertEquals(1, host.writes)
         assertEquals("observation_outside_target_app", host.interruption)
+    }
+    private fun elementsScreen(vararg names: String) = JSONObject().put("package", "test.app").put("snapshot_id", "ph-1")
+        .put("elements", org.json.JSONArray(names.map { JSONObject().put("ref", "@e1").put("role", "TextView").put("name", it).put("bounds", org.json.JSONArray(listOf(0, 0, 10, 10))) }))
+    @Test fun everyDispatchedActionIsMeasuredAgainstTheNextScreen() {
+        val host = object : LocalToolLoop.Host by Host() {
+            var n = 0
+            override fun observe() = if (n++ == 0) elementsScreen("Results", "First", "Second", "Third") else elementsScreen("Details", "Address", "Hours", "Route")
+            override fun actionNote(): String? = "moved here"
+            override fun actionChanged(): Boolean? = true
+        }
+        val seen = mutableListOf<JSONObject?>()
+        LocalToolLoop(host, { observation, turn ->
+            seen += observation.optJSONObject("last_action")
+            if (turn == 0) action() else ToolDecision.parse(JSONObject("""{"kind":"complete","summary":"Details are shown"}"""))
+        }).run()
+        assertNull(seen[0])
+        assertEquals("changed", seen[1]!!.getString("effect"))
+        assertEquals("tap", seen[1]!!.getString("type"))
+        assertEquals("moved here", seen[1]!!.getString("note"))
+        assertEquals("Details", seen[1]!!.getJSONArray("added").getString(0))
+    }
+    @Test fun actionsWithoutAnyEffectAreWarnedThenStoppedWhileTheSameActionWithEffectContinues() {
+        val silent = Host().apply { screenForObservation = { elementsScreen("Results", "First") } }
+        val notes = mutableListOf<String>()
+        val effects = mutableListOf<String?>()
+        val lines = mutableListOf<String>()
+        LocalToolLoop(object : LocalToolLoop.Host by silent { override fun actionChanged(): Boolean? = false }, { observation, _ ->
+            notes += observation.getString("progress_note"); effects += observation.optJSONObject("last_action")?.getString("effect"); action()
+        }) { lines += it }.run()
+        assertEquals("no_progress", silent.interruption)
+        assertEquals(listOf(null, "none", "none", "none", "none"), effects)
+        assertEquals(listOf(false, false, true, true, true), notes.map { it.contains("Stuck warning") })
+        assertEquals(5, silent.writes)
+        assertEquals("stopped=no_progress stuck=silent effect=none", lines.last())
+        // The same tap again and again is fine while each one moves the screen on.
+        val paging = Host().apply { screenForObservation = { n -> elementsScreen("Page $n", "Row ${'a' + n}") } }
+        LocalToolLoop(paging, { observation, _ -> assertEquals("", observation.getString("progress_note")); action() }, maxTurns = 12).run()
+        assertEquals("step_limit", paging.interruption)
+        assertEquals(12, paging.writes)
     }
     private fun observeAgain() = ToolDecision.parse(JSONObject("""{"kind":"observe","summary":"Results are still loading"}"""))
     @Test fun loadingReobservesWithoutRepeatingTheSubmittedAction() {

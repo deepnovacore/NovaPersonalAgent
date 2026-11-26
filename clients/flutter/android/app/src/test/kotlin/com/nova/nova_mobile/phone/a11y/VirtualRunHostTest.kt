@@ -57,9 +57,16 @@ class VirtualRunHostTest {
                 duringEffect?.invoke()
                 dispatchError?.let { throw it }
             }
-            return DispatchResult(outcome, true)
+            return DispatchResult(outcome, changed, note)
         }
         override fun forgetRefs() { forgotten++ }
+        var changed: Boolean? = true
+        var note: String? = null
+        var runTask = false
+        var recovered: String? = null
+        var recoveries = 0
+        override fun inRunTask() = runTask
+        override fun recover(effects: EffectAdmission): String? { recoveries++; return recovered?.also { effects.admit { }; recovered = null } }
     }
 
     private class Gate : VirtualRunGate {
@@ -88,7 +95,7 @@ class VirtualRunHostTest {
     private val events = mutableListOf<JSONObject>()
     private var ids = 0
     private fun host(device: Device, gate: Gate, takeover: RunTakeover) =
-        VirtualRunHost("t1", VirtualScope(target, "com.nova.app", "com.example.ime"), device, takeover, gate, { events += it }, { "a${++ids}" })
+        VirtualRunHost("t1", VirtualScope(target, "com.nova.app", "com.example.ime", setOf("com.android.permissioncontroller")), device, takeover, gate, { events += it }, { "a${++ids}" })
     private fun takeover(port: Port = Port()) = RunTakeover("t1", port, {}, System::currentTimeMillis, { false })
     private fun decision(action: String) = ToolDecision.parse(JSONObject("""{"kind":"action","summary":"Do it","action":$action}"""), PhoneTier.VIRTUAL)
     private fun steps() = events.filter { it.getString("type") == "step" }.map { "${it.getInt("step")}:${it.getString("tool")}:${it.getString("status")}" }
@@ -145,6 +152,47 @@ class VirtualRunHostTest {
             val observation = host(Device(pkg), Gate(), takeover()).observe()
             assertEquals("virtual", observation.getString("tier"))
         }
+    }
+
+    @Test fun aPageOfAnotherPackageInsideTheRunsTaskStaysInScope() {
+        val device = Device(target)
+        val t = takeover()
+        val h = host(device, Gate(), t)
+        h.observe()
+        device.foreground = "com.example.login.sdk"
+        device.runTask = true
+        assertEquals("com.example.login.sdk", h.observe().getString("package"))
+        assertNull(t.state)
+        assertEquals("dispatched", h.execute(JSONObject("""{"type":"back"}""")))
+        // Nova itself is never operated, whatever task it shows in.
+        device.foreground = "com.nova.app"
+        val waiting = CompletableFuture.supplyAsync { runCatching { h.observe() } }
+        while (t.state != TakeoverState.REQUESTED) Thread.sleep(5)
+        t.cancel()
+        waiting.get(5, TimeUnit.SECONDS)
+    }
+
+    @Test fun theDevicesNoteAndChangeEvidenceReachTheLoopOnce() {
+        val device = Device(target).apply { note = "moved here"; changed = false }
+        val h = host(device, Gate(), takeover())
+        h.observe()
+        assertNull(h.actionNote())
+        assertEquals("dispatched", h.execute(JSONObject("""{"type":"back"}""")))
+        assertEquals(false, h.actionChanged())
+        assertEquals("moved here", h.actionNote())
+        assertNull(h.actionNote())
+    }
+
+    @Test fun aPageOpenedLateOnTheMainDisplayIsRecoveredBeforeTheNextRead() {
+        val device = Device(target)
+        val h = host(device, Gate(), takeover())
+        h.observe()
+        // Never before the first observation: nothing was dispatched by the loop yet.
+        assertEquals(0, device.recoveries)
+        device.recovered = "moved late"
+        h.observe()
+        assertEquals(1, device.recoveries)
+        assertEquals("moved late", h.actionNote())
     }
 
     @Test fun anotherForegroundAppIsHandedToTheUserAndRefsAreForgotten() {

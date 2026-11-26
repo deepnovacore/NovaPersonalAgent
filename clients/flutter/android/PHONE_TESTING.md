@@ -30,7 +30,8 @@ the helper from the **minified release APK** and check each method against main
 | `topTaskId`, `topActivity` | Return -1/null without a task query for unowned displays. |
 | `injectKey`, `injectTap` | Return false before injection/fallback for unowned displays. |
 | `injectStroke` | Return false for unowned displays; recheck ownership under the service lock before **every** timed event. |
-| `moveTask` | Only owned→main, or previously moved-out main→owned; the shared predicate is JVM tested. |
+| `moveTask` | Only owned→main, or main→owned for a previously moved-out task or a task of a package `startApp` launched on that owned display; the shared predicate is JVM tested. |
+| `mainTopTask` | Returns -1 for unowned displays and for packages `startApp` did not launch on that display. |
 
 `displayOfTask` is a read-only cross-display lookup, not a display-scoped mutation.
 During a 10-second stroke, call `releaseDisplay`, `releaseAll` (including app-death

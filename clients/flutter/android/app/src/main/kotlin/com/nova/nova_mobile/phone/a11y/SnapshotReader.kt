@@ -53,7 +53,8 @@ internal object SnapshotReader {
         contentWindows(windows).filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             .firstNotNullOfOrNull { it.root?.packageName?.toString() }
 
-    fun read(windows: List<AccessibilityWindowInfo>, width: Int, height: Int): ScreenRead {
+    /** [typed]: the text the run last typed, compared to field contents for [UiElement.input] and never emitted. */
+    fun read(windows: List<AccessibilityWindowInfo>, width: Int, height: Int, typed: String? = null): ScreenRead {
         val content = contentWindows(windows)
         val entries = mutableListOf<NodeEntry<AccessibilityNodeInfo>>()
         val seen = HashSet<String>()
@@ -98,6 +99,7 @@ internal object SnapshotReader {
                             selected = n.isSelected,
                             enabled = n.isEnabled,
                             stateDescription = stateDescription(n),
+                            input = if (n.isEditable && !n.isPassword) inputState(if (showingHint(n)) null else n.text, typed) else null,
                         )
                         val hint = namedByHint(n, own)
                         entries += NodeEntry(element, ElementLocator(role, label, rid, rect.centerX(), rect.centerY(), lastLabel, hint, inList), n)
@@ -249,6 +251,16 @@ internal fun nodeName(text: CharSequence?, description: CharSequence?, hint: Cha
     fun clean(value: CharSequence?) = value?.toString()?.trim()?.ifEmpty { null }
     if (field) return clean(hint) ?: clean(labelledBy())
     return clean(text) ?: clean(description) ?: clean(hint)
+}
+
+/** [UiElement.input] of a field holding [text] (null while it shows its placeholder) when the run last typed [typed]. */
+internal fun inputState(text: CharSequence?, typed: String?): String {
+    val value = text?.toString()?.trim().orEmpty()
+    return when {
+        value.isEmpty() -> "empty"
+        typed != null && value == typed.trim() -> "typed_by_you"
+        else -> "other_text"
+    }
 }
 
 /**

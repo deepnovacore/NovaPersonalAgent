@@ -29,6 +29,15 @@ class NovaShellServiceTest {
         assertFalse(NovaShellService.allowsTaskMove(100, -1, 8, own, moved))
         assertFalse(NovaShellService.allowsTaskMove(100, 0, 8, emptySet(), moved))
     }
+    @Test fun aTaskOfAPackageLaunchedOnTheOwnDisplayMayComeBackFromMain() {
+        val own = setOf(8)
+        assertTrue(NovaShellService.allowsTaskMove(101, 0, 8, own, emptySet(), launchedThere = true))
+        assertFalse(NovaShellService.allowsTaskMove(101, 0, 8, own, emptySet(), launchedThere = false))
+        // Never onto a foreign display, and never between two non-main displays.
+        assertFalse(NovaShellService.allowsTaskMove(101, 0, 7, own, emptySet(), launchedThere = true))
+        assertFalse(NovaShellService.allowsTaskMove(101, 7, 8, own, emptySet(), launchedThere = true))
+        assertFalse(NovaShellService.allowsTaskMove(101, -1, 8, own, emptySet(), launchedThere = true))
+    }
     @Test fun onlyNavigationAndEditingKeysAreAllowed() {
         assertEquals(setOf(19, 20, 21, 22, 23, 66, 160, 67, 112, 61, 62, 111, 92, 93, 122, 123, 4, 82), NovaShellService.ALLOWED_KEYS)
         // HOME, volume, power, camera, media, recents, assist.

@@ -28,15 +28,22 @@ fun phoneTierForAdmission(apiLevel: Int, accessibility: Boolean, helperRunning: 
 
 /**
  * Consent scope of a virtual-tier run (contract "App scope (virtual tier)"): the user chose [target]; the agent may act
- * while the display shows [target] or a system mediator (permission dialogs, pickers, the keyboard). Nova's own
+ * while the display shows [target], a system mediator (permission dialogs, pickers, the keyboard) or a page that
+ * [target] opened inside its own task. [mediators] are the system packages that serve the standard permission and
+ * picker intents on this device ([resolveMediators]); OEMs replace them, so they are resolved, not listed. Nova's own
  * package ([own]) is never in scope.
  */
-class VirtualScope(val target: String, private val own: String, private val defaultIme: String?) {
+class VirtualScope(val target: String, private val own: String, private val defaultIme: String?,
+    private val mediators: Set<String> = emptySet()) {
     init { require(target != own) { PhoneActionErrors.APP_NOT_ALLOWED } }
 
-    /** Whether the agent may observe and act while [foreground] is on top of the display. Unknown (null) is not in scope. */
-    fun allows(foreground: String?): Boolean =
-        foreground != null && foreground != own && (foreground == target || foreground in SYSTEM_MEDIATORS || foreground == defaultIme)
+    /**
+     * Whether the agent may observe and act while [foreground] is on top of the display. Unknown (null) is not in scope.
+     * [inRunTask]: the page on top belongs to the task the run launched, so [target] opened it as part of its own flow.
+     */
+    fun allows(foreground: String?, inRunTask: Boolean = false): Boolean =
+        foreground != null && foreground != own &&
+            (foreground == target || foreground in PLATFORM_MEDIATORS || foreground in mediators || foreground == defaultIme || inRunTask)
 
     /** `open_app` accepts only the run's target. */
     fun checkOpenApp(packageName: String) {
@@ -44,20 +51,37 @@ class VirtualScope(val target: String, private val own: String, private val defa
     }
 
     companion object {
-        val SYSTEM_MEDIATORS = setOf(
-            "android",
-            "com.android.permissioncontroller",
-            "com.google.android.permissioncontroller",
-            "com.android.systemui",
-            "com.android.documentsui",
-            "com.android.intentresolver",
+        /** The framework itself and its system UI: fixed by the platform, not served through an intent. */
+        val PLATFORM_MEDIATORS = setOf("android", "com.android.systemui")
+
+        /** Standard intents whose system handlers show permission prompts and pickers over the requesting app. */
+        val MEDIATOR_INTENTS = listOf(
+            MediatorIntent("android.content.pm.action.REQUEST_PERMISSIONS"),
+            MediatorIntent("android.intent.action.REVIEW_PERMISSIONS"),
+            MediatorIntent("android.intent.action.CHOOSER"),
+            MediatorIntent("android.intent.action.OPEN_DOCUMENT", category = "android.intent.category.OPENABLE", type = "*/*"),
         )
+
+        /**
+         * The system packages behind [MEDIATOR_INTENTS]. [handlers] returns every handler of an intent as
+         * (package, isSystemApp); only system apps count, so an installed app cannot put itself in scope by declaring
+         * one of these intents.
+         */
+        fun resolveMediators(handlers: (MediatorIntent) -> List<Pair<String, Boolean>>): Set<String> {
+            val found = LinkedHashSet<String>()
+            for (intent in MEDIATOR_INTENTS) runCatching { handlers(intent) }.getOrDefault(emptyList())
+                .filter { it.second }.forEach { found += it.first }
+            return found
+        }
 
         /** Package of `Settings.Secure.DEFAULT_INPUT_METHOD` ("pkg/.Service"), or null. */
         fun imePackage(defaultInputMethod: String?): String? =
             defaultInputMethod?.substringBefore('/')?.trim()?.ifEmpty { null }
     }
 }
+
+/** A standard intent ([action], optional [category] and MIME [type]) used to find the system package that serves it. */
+data class MediatorIntent(val action: String, val category: String? = null, val type: String? = null)
 
 /** Maps an `INovaShell.startApp` result to null (started) or the contract execution code. Nothing was started otherwise. */
 fun startAppError(code: Int): String? = when (code) {

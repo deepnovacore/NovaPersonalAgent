@@ -21,6 +21,8 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
     private val displays = HashMap<Int, VirtualDisplay>()
     private val flagsUsed = HashMap<Int, Int>()
     private val movedOut = HashSet<Int>()
+    /** Packages [startApp] launched, per own display: only their tasks may be pulled back from the main display. */
+    private val launched = HashMap<Int, MutableSet<String>>()
     private val launchLock = Any()
     private val strokeLock = Any()
     private val myUser = allowedUid / 100_000
@@ -73,7 +75,7 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
     @Synchronized
     override fun releaseDisplay(displayId: Int) {
         synchronized(launchLock) {
-            synchronized(displays) { flagsUsed.remove(displayId); displays.remove(displayId) }?.release()
+            synchronized(displays) { flagsUsed.remove(displayId); launched.remove(displayId); displays.remove(displayId) }?.release()
         }
     }
 
@@ -103,7 +105,20 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
             val component = intent.component?.flattenToShortString() ?: return START_NOT_FOUND
             exec("am", "start", "--user", "$myUser", "--display", "$displayId", "-n", component) == 0
         }
+        if (ok) synchronized(displays) { launched.getOrPut(displayId) { HashSet() }.add(packageName) }
         if (ok) START_OK else START_ERROR
+    }
+
+    private fun launchedOn(displayId: Int): Set<String> = synchronized(displays) { launched[displayId]?.toSet().orEmpty() }
+
+    @Synchronized
+    override fun mainTopTask(displayId: Int, packageName: String): Int = try {
+        if (!ownDisplay(displayId) || packageName !in launchedOn(displayId)) -1
+        else tasksOn(Display.DEFAULT_DISPLAY).firstOrNull()?.takeIf { packageName in packagesOf(it) }
+            ?.let { TASK_INFO.getField("taskId").getInt(it) } ?: -1
+    } catch (t: Throwable) {
+        Log.e(TAG, "mainTopTask failed", t)
+        -1
     }
     private fun packagesOf(task: Any): List<String> = listOf("baseActivity", "topActivity").mapNotNull {
         (TASK_INFO.getField(it).get(task) as? ComponentName)?.packageName
@@ -168,7 +183,10 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
     override fun moveTask(taskId: Int, displayId: Int): Boolean = synchronized(launchLock) {
         val from = displayOfTask(taskId)
         val own = synchronized(displays) { displays.keys.toSet() }
-        if (!allowsTaskMove(taskId, from, displayId, own, movedOut)) return false
+        // A task of a package this service launched on the target display may come back from the main display.
+        val launchedThere = from == Display.DEFAULT_DISPLAY && displayId in own &&
+            runCatching { task(taskId)?.let(::packagesOf).orEmpty().any { it in launchedOn(displayId) } }.getOrDefault(false)
+        if (!allowsTaskMove(taskId, from, displayId, own, movedOut, launchedThere)) return false
         val outward = displayId == Display.DEFAULT_DISPLAY
         val ok = try {
             taskManager.javaClass.getMethod("moveRootTaskToDisplay", Int::class.java, Int::class.java)
@@ -254,7 +272,7 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
     @Synchronized
     override fun releaseAll() = synchronized(launchLock) {
         movedOut.clear()
-        synchronized(displays) { displays.values.toList().also { displays.clear(); flagsUsed.clear() } }
+        synchronized(displays) { displays.values.toList().also { displays.clear(); flagsUsed.clear(); launched.clear() } }
             .forEach { runCatching { it.release() } }
     }
     override fun destroy() { releaseAll(); exitProcess(0) }
@@ -299,9 +317,10 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
         internal fun allowsApp(packageName: String, appPackage: String): Boolean =
             PACKAGE.matches(packageName) && packageName != appPackage
 
-        internal fun allowsTaskMove(taskId: Int, from: Int, to: Int, own: Set<Int>, moved: Set<Int>): Boolean =
+        /** [launchedThere]: the task belongs to a package this service launched on [to]. */
+        internal fun allowsTaskMove(taskId: Int, from: Int, to: Int, own: Set<Int>, moved: Set<Int>, launchedThere: Boolean = false): Boolean =
             (from in own && to == Display.DEFAULT_DISPLAY) ||
-                (from == Display.DEFAULT_DISPLAY && taskId in moved && to in own)
+                (from == Display.DEFAULT_DISPLAY && to in own && (taskId in moved || launchedThere))
 
         /** Once DOWN arrived, repeating the whole gesture could click twice. Retry only UP. */
         internal inline fun injectDownUp(down: () -> Boolean, up: () -> Boolean, fallback: () -> Boolean): Boolean {

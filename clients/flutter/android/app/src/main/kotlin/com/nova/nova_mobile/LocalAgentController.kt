@@ -1,6 +1,8 @@
 package com.nova.nova_mobile
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -208,7 +210,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         @Suppress("DEPRECATION") app.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
         val width=minOf(metrics.widthPixels,metrics.heightPixels);val height=maxOf(metrics.widthPixels,metrics.heightPixels)
         val ime=VirtualScope.imePackage(Settings.Secure.getString(app.contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD))
-        val scope=VirtualScope(target,app.packageName,ime)
+        val scope=VirtualScope(target,app.packageName,ime,systemMediators())
         // Created by the run's first open_app; the helper binder is captured then and checked on every call.
         val display=LazyAgentDisplay(width,height) {
             AgentDisplay(provider.shell?:throw IllegalStateException(PhoneActionErrors.HELPER_UNAVAILABLE),width,height,metrics.densityDpi,events)
@@ -220,6 +222,16 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         val virtual=VirtualRun(screen,takeover,host)
         run.virtual=virtual
         virtual.flags=service.acquireVirtualFlags { accessibilityLost(run,service,"a11y_reconnected") }
+    }
+    /** System packages that show permission prompts and pickers on this device; resolved, since OEMs replace them. */
+    private fun systemMediators():Set<String> {
+        val packages=app.packageManager
+        return VirtualScope.resolveMediators { wanted ->
+            val intent=Intent(wanted.action)
+            wanted.category?.let(intent::addCategory)
+            wanted.type?.let { intent.type=it }
+            packages.queryIntentActivities(intent,0).map { it.activityInfo.packageName to ((it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM)!=0) }
+        }
     }
     private fun experimentalAcknowledged()=app.getSharedPreferences(PHONE_PREFERENCES,Context.MODE_PRIVATE).getBoolean(PHONE_EXPERIMENTAL_ACK,false)
     /** Self-check admission: [block] runs only while no run is active, atomically with run admission; else `run_active`. */
