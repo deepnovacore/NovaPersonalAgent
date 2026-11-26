@@ -40,7 +40,10 @@ void main() {
   test('a known text-only model is refused, an unknown one is tried', () {
     const bailian = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
     expect(modelSeesImages(_model(bailian, 'qwen-plus')), isFalse);
+    expect(modelSeesImages(_model(bailian, 'qwen-max')), isFalse);
     expect(modelSeesImages(_model(bailian, 'qwen3-vl-plus')), isTrue);
+    expect(modelSeesImages(_model(bailian, 'qwen3.7-plus')), isTrue);
+    expect(modelSeesImages(_model(bailian, 'qwen3.5-flash')), isTrue);
     expect(
       modelSeesImages(_model('https://api.deepseek.com', 'deepseek-flash')),
       isFalse,

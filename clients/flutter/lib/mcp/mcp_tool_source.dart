@@ -77,7 +77,10 @@ final class McpToolSource implements ExternalToolSource {
     try {
       listed = _clean(await (_client ??= _connect(server)).listTools());
     } on McpFailure catch (failure) {
-      status = failure.code == 'mcp_unauthorized'
+      // Bailian answers 404 for a service the account has not switched on.
+      status =
+          failure.code == 'mcp_unauthorized' ||
+              (server.builtin && failure.code == 'mcp_not_found')
           ? McpStatus.unauthorized
           : McpStatus.unreachable;
       return;

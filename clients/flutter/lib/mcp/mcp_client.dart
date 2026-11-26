@@ -5,7 +5,8 @@ import 'dart:io';
 final class McpFailure implements Exception {
   const McpFailure(this.code);
 
-  /// `mcp_unauthorized`, `mcp_unreachable`, `mcp_invalid_response`,
+  /// `mcp_unauthorized`, `mcp_not_found`, `mcp_unreachable`,
+  /// `mcp_invalid_response`,
   /// `mcp_too_large`, `mcp_error` or `mcp_invalid_endpoint`.
   final String code;
   @override
@@ -175,7 +176,7 @@ final class McpClient {
         }
         if (status < 200 || status >= 300) {
           await response.drain<void>();
-          throw const McpFailure('mcp_unreachable');
+          throw McpFailure(status == 404 ? 'mcp_not_found' : 'mcp_unreachable');
         }
         final session = response.headers.value('mcp-session-id');
         if (session != null && session.isNotEmpty && session.length <= 512) {

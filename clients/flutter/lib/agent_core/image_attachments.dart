@@ -14,11 +14,13 @@ const imageRequestBytes = 900 * 1024;
 const imageRequestCount = 4;
 
 final _visionName = RegExp(
-  r'(^|[^a-z])(vl|vision|omni|qvq|4o|4v)([^a-z]|$)|gpt-[5-9]|claude|gemini|pixtral|llava|grok-[4-9]',
+  r'(^|[^a-z])(vl|vision|omni|qvq|4o|4v)([^a-z]|$)|gpt-[5-9]|qwen3\.(\d\d|[5-9])|qwen[4-9]|claude|gemini|pixtral|llava|grok-[4-9]',
   caseSensitive: false,
 );
 
-/// Whether [config] can be shown a picture. A preset or a model name that
+/// Whether [config] can be shown a picture. Bailian's older unnumbered models
+/// (qwen-plus, qwen-max, qwen-flash) accept a picture and answer as if there
+/// were none, so the name has to decide; qwen3.5 and later do see it. A preset or a model name that
 /// says so is trusted; an address Nova knows nothing about is given the
 /// picture, so its own answer decides. Only a known text-only model is
 /// refused before anything is sent.

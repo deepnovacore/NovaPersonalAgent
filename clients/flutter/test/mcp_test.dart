@@ -281,6 +281,29 @@ void main() {
     },
   );
 
+  test(
+    'a built-in service that is not switched on asks to be switched on',
+    () async {
+      fake.refuse = 404;
+      final builtin = McpToolSource(
+        McpServer(
+          id: 'amap',
+          name: 'Amap maps',
+          endpoint: fake.endpoint,
+          builtin: true,
+        ),
+        File('${temp.path}/amap.json'),
+      );
+      addTearDown(builtin.close);
+      await builtin.refresh();
+      expect(builtin.status, McpStatus.unauthorized);
+      final custom = source();
+      addTearDown(custom.close);
+      await custom.refresh();
+      expect(custom.status, McpStatus.unreachable);
+    },
+  );
+
   test('an unreachable server leaves a source without tools', () async {
     fake.refuse = 500;
     final tools = source();
