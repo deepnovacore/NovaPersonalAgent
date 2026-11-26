@@ -8,6 +8,7 @@ import '../settings/model_settings_backend.dart';
 import 'provider_setup_page.dart';
 import '../agent_core/provider_credentials.dart';
 import 'local_dialog.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 const _speechServices = [
   ('Groq', 'https://api.groq.com/openai/v1'),
@@ -354,6 +355,20 @@ Future<String?> _editCredential(
                     helperMaxLines: 2,
                   ),
                 ),
+                // Where this provider hands out keys, for someone without one.
+                if (ModelPreset.forEndpoint(url.text)?.keyUrl
+                    case final String page when page.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      key: const ValueKey('credential.keyLink'),
+                      onPressed: () => launchUrl(
+                        Uri.parse(page),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                      child: Text(t('还没有密钥？去获取', 'No key yet? Get one')),
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 Text(
                   t(

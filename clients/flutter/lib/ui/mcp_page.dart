@@ -11,8 +11,16 @@ import 'theme.dart';
 /// Remote lookups Nova can use: the two that come with a Bailian key, and
 /// servers the user adds by address.
 class McpPage extends StatefulWidget {
-  const McpPage({super.key, required this.hub, this.language = 'zh'});
+  const McpPage({
+    super.key,
+    required this.hub,
+    this.language = 'zh',
+    this.onAddBailianKey,
+  });
   final McpHub hub;
+
+  /// Opens the Bailian key field. The hub is reloaded by the caller after.
+  final Future<void> Function()? onAddBailianKey;
   final String language;
 
   @override
@@ -237,14 +245,23 @@ class _McpPageState extends State<McpPage> {
                       'These use your saved Bailian key. Lookups go straight to Alibaba Cloud, not through Nova’s servers, and are billed by Bailian.',
                     )
                   : t(
-                      '在“配置密钥”里保存一把阿里云百炼密钥，联网搜索和高德地图会自动接上。',
-                      'Save an Alibaba Bailian key under Configure keys and web search and Amap connect by themselves.',
+                      '保存一把阿里云百炼密钥后，联网搜索和高德地图会自动接上。',
+                      'Once an Alibaba Bailian key is saved, web search and Amap connect by themselves.',
                     ),
               children: [
                 if (builtin.isEmpty)
                   NovaTile(
                     title: t('联网搜索、高德地图', 'Web search, Amap maps'),
-                    subtitle: Text(t('需要百炼密钥', 'Needs a Bailian key')),
+                    key: const ValueKey('mcp-add-bailian-key'),
+                    subtitle: Text(
+                      widget.onAddBailianKey == null
+                          ? t('需要百炼密钥', 'Needs a Bailian key')
+                          : t(
+                              '填一把百炼密钥就能用，点这里',
+                              'Add a Bailian key to use these. Tap here.',
+                            ),
+                    ),
+                    onTap: widget.onAddBailianKey,
                     leading: Icon(
                       LucideIcons.search,
                       size: 20,
