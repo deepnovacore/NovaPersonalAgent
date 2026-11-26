@@ -12,8 +12,42 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class CallAnsweringTest {
-    private fun decide(number: String?, contacts: Boolean? = false, always: Set<String> = emptySet(), never: Set<String> = emptySet(), enabled: Boolean = true) =
-        AnswerPolicy.decide(number, contacts, always, never, enabled)
+    private fun decide(number: String?, contacts: Boolean? = false, always: Set<String> = emptySet(), never: Set<String> = emptySet(),
+                       enabled: Boolean = true, scope: AnswerPolicy.Scope = AnswerPolicy.Scope.UNKNOWN) =
+        AnswerPolicy.decide(number, contacts, always, never, enabled, scope)
+
+    @Test fun allScopeOffersContactsTooButNeverStillWins() {
+        val all = AnswerPolicy.Scope.ALL
+        assertEquals(ASK, decide("10086", contacts = true, scope = all))
+        assertEquals(ASK, decide(null, contacts = null, scope = all))
+        assertEquals(IGNORE, decide("10086", contacts = true, never = setOf("10086"), scope = all))
+        assertEquals(IGNORE, decide("10086", scope = all, enabled = false))
+    }
+
+    @Test fun listedScopeOffersOnlyTheAlwaysList() {
+        val listed = AnswerPolicy.Scope.LISTED
+        assertEquals(ASK, decide("10086", contacts = true, always = setOf("100 86"), scope = listed))
+        assertEquals(IGNORE, decide("10087", contacts = false, always = setOf("10086"), scope = listed))
+        assertEquals(IGNORE, decide(null, contacts = null, always = setOf("10086"), scope = listed))
+        assertEquals(IGNORE, decide("10086", always = setOf("10086"), never = setOf("10086"), scope = listed))
+    }
+
+    @Test fun configFromDartFallsBackToTheSafeDefaults() {
+        val sent = AnsweringConfig.fromArgs(mapOf("enabled" to true, "mode" to "auto", "waitSeconds" to 10, "scope" to "listed"))
+        assertTrue(sent.auto); assertEquals(10, sent.waitSeconds); assertEquals(AnswerPolicy.Scope.LISTED, sent.scope)
+        val odd = AnsweringConfig.fromArgs(mapOf("enabled" to true, "mode" to "always", "waitSeconds" to 1, "scope" to "everyone"))
+        assertFalse(odd.auto); assertEquals(5, odd.waitSeconds); assertEquals(AnswerPolicy.Scope.UNKNOWN, odd.scope)
+    }
+
+    @Test fun peekShowsTheOpenCallWithoutHandingItOut() {
+        val book = OfferBook<String>()
+        book.open("a", "call")
+        assertEquals("call", book.peek("a"))
+        assertNull(book.peek("b"))
+        assertFalse(book.answerable("a", 0))
+        book.decline("a")
+        assertNull(book.peek("a"))
+    }
 
     @Test fun disabledIgnoresEverything() {
         for (contacts in listOf(true, false, null)) for (number in listOf(null, "", "10086", "+15555550100")) {
@@ -27,9 +61,12 @@ class CallAnsweringTest {
         assertEquals(IGNORE, decide("+8610000000000", never = setOf("100 0000 0000")))
     }
 
-    @Test fun alwaysAsksEvenForContacts() {
-        assertEquals(ASK, decide("10086", contacts = true, always = setOf("10086")))
-        assertEquals(ASK, decide("0086 10000000000", contacts = true, always = setOf("10000000000")))
+    @Test fun chosenNumbersCountOnlyInChosenNumbersScope() {
+        val listed = AnswerPolicy.Scope.LISTED
+        assertEquals(ASK, decide("0086 10000000000", contacts = true, always = setOf("10000000000"), scope = listed))
+        // An old "always ask" entry is hidden outside that scope, so it never lets Nova take a contact there.
+        assertEquals(IGNORE, decide("10086", contacts = true, always = setOf("10086")))
+        assertEquals(ASK, decide("10086", contacts = false, always = setOf("10086")))
     }
 
     @Test fun contactsAreLeftAloneStrangersAreAsked() {
@@ -151,7 +188,10 @@ class CallAnsweringTest {
         assertEquals("y".repeat(120), gate.flush(0))
     }
 
-    /** The only path to Call.answer: the receiver's accept, then Dart's answer taking the accepted offer. */
+    /**
+     * The only path to Call.answer: an accepted offer (the receiver's tap, or auto answer the owner turned on),
+     * then Dart's answer taking it.
+     */
     @Test fun nothingAnswersACallButTheOwnersTap() {
         val sources = File("src/main/kotlin").walk().filter { it.extension == "kt" }.associate { it.name to it.readText() }
         fun count(pattern: String) = sources.mapValues { (_, text) -> Regex(pattern).findAll(text).count() }.filterValues { it > 0 }
@@ -166,8 +206,21 @@ class CallAnsweringTest {
         assertTrue(answer.indexOf("CallAnswering.take(") in 0 until answer.indexOf("claimIncoming("))
         assertTrue(answer.indexOf("claimIncoming(") < answer.indexOf(".answer()"))
         assertTrue(sources.none { (_, text) -> "acceptRingingCall" in text })
-        for (forbidden in listOf("setFullScreenIntent", "setTimeoutAfter", "postDelayed(::accept"))
+        for (forbidden in listOf("setFullScreenIntent", "setTimeoutAfter", "postDelayed(::accept", "postDelayed(::grant"))
             assertFalse(forbidden, forbidden in sources.getValue("CallAnswering.kt"))
+        // Auto answer re-reads the owner's choice when the wait ends, and grants nothing else.
+        val source = sources.getValue("CallAnswering.kt")
+        val auto = source.substringAfter("private fun autoAnswer(").substringBefore("\n    }")
+        val grant = auto.indexOf("grant(")
+        assertTrue(auto.indexOf("AnsweringConfig.load(") in 0 until grant)
+        assertTrue(auto.indexOf("!config.enabled || !config.auto") in 0 until grant)
+        assertTrue("scope and lists are decided again", auto.indexOf("AnswerPolicy.decide(") in 0 until grant)
+        // No countdown runs unless the owner can see it and say "I'll answer".
+        val ask = source.substringAfter("private fun ask(").substringBefore("\n    }")
+        assertTrue(ask.indexOf("offerVisible(") in 0 until ask.indexOf("autoAnswer("))
+        // A settings change stops a running countdown.
+        assertTrue("main.removeCallbacksAndMessages(AUTO)" in source.substringAfter("fun reconfigured("))
+        assertTrue("CallAnswering.reconfigured(" in sources.getValue("CallBridge.kt"))
     }
 
     @Test fun manifestDeclaresStandbyServiceContactsAndAPrivateReceiver() {
@@ -190,6 +243,6 @@ class CallAnsweringTest {
     @Test fun answeringCopyExistsInBothLanguages() {
         fun names(dir: String) = Regex("name=\"(answer_[a-z_]+)\"").findAll(File("src/main/res/$dir/calls.xml").readText()).map { it.groupValues[1] }.toSet()
         assertEquals(names("values"), names("values-en"))
-        assertEquals(9, names("values").size)
+        assertEquals(13, names("values").size)
     }
 }

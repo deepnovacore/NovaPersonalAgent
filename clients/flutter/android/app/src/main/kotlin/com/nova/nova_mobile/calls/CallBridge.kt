@@ -49,16 +49,17 @@ class CallBridge private constructor(private val app: Context) {
                             return@launch
                         }
                         "configureAnswering" -> {
-                            val config = AnsweringConfig(args["enabled"] == true, args["keepAlive"] == true,
-                                AnsweringConfig.numbers(args["always"] as? List<*>), AnsweringConfig.numbers(args["never"] as? List<*>))
+                            val config = AnsweringConfig.fromArgs(args)
                             config.save(app)
-                            if (!config.enabled) CallAnswering.withdraw()
+                            if (!config.enabled) CallAnswering.withdraw() else CallAnswering.reconfigured(app)
                             CallStandbyService.sync(app, config)
                             emptyMap()
                         }
                         "answeringStatus" -> AnsweringConfig.load(app).let {
                             mapOf("enabled" to it.enabled, "keepAlive" to it.keepAlive, "keepAliveRunning" to CallStandbyService.running,
-                                "contactsPermission" to CallAnswering.contactsPermission(app), "always" to it.always.toList(), "never" to it.never.toList())
+                                "contactsPermission" to CallAnswering.contactsPermission(app), "always" to it.always.toList(), "never" to it.never.toList(),
+                                "mode" to if (it.auto) "auto" else "ask", "waitSeconds" to it.waitSeconds, "scope" to it.scope.name.lowercase(),
+                                "offerNotifications" to CallAnswering.offerVisible(app))
                         }
                         "answer" -> {
                             val offerId = args["offerId"] as? String ?: throw CallRefused("offer_gone")

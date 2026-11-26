@@ -34,6 +34,7 @@ class CallSession extends ChangeNotifier {
     required this.begin,
     required String ownerName,
     required String note,
+    String greeting = '',
     String language = 'zh',
     this.maxSeconds = 180,
     this.silenceLimit = const Duration(seconds: 30),
@@ -43,6 +44,7 @@ class CallSession extends ChangeNotifier {
        instructions = callAnswerInstructions(
          ownerName: ownerName,
          note: note,
+         greeting: greeting,
          language: language,
        ),
        tools = callAnswerTools,

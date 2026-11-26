@@ -24,9 +24,14 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Whether Nova may offer to take a ringing call. Nova only ever asks; the owner decides. */
+/** Whether Nova may offer to take a ringing call. The owner decides, by a tap or by opting into auto answer. */
 object AnswerPolicy {
     enum class Decision { IGNORE, ASK }
+
+    /** Which calls are offered: strangers (the default), every call, or only the "always" list. */
+    enum class Scope { UNKNOWN, ALL, LISTED;
+        companion object { fun parse(wire: Any?) = entries.firstOrNull { it.name.equals(wire as? String, ignoreCase = true) } ?: UNKNOWN }
+    }
 
     private val SEPARATORS = setOf(' ', '-', '.', '(', ')')
     private val PLAIN = Regex("\\+?[0-9]{3,15}")
@@ -46,12 +51,17 @@ object AnswerPolicy {
         return bare.takeIf(BARE::matches)
     }
 
-    fun decide(number: String?, inContacts: Boolean?, always: Set<String>, never: Set<String>, enabled: Boolean): Decision {
+    fun decide(number: String?, inContacts: Boolean?, always: Set<String>, never: Set<String>, enabled: Boolean,
+               scope: Scope = Scope.UNKNOWN): Decision {
         if (!enabled) return Decision.IGNORE
-        val key = matchKey(number) ?: return Decision.ASK
+        val key = matchKey(number) ?: return if (scope == Scope.LISTED) Decision.IGNORE else Decision.ASK
         if (never.any { matchKey(it) == key }) return Decision.IGNORE
-        if (always.any { matchKey(it) == key }) return Decision.ASK
-        return if (inContacts == true) Decision.IGNORE else Decision.ASK
+        return when (scope) {
+            // The chosen numbers matter only where the owner sees them: "chosen numbers only".
+            Scope.LISTED -> if (always.any { matchKey(it) == key }) Decision.ASK else Decision.IGNORE
+            Scope.ALL -> Decision.ASK
+            Scope.UNKNOWN -> if (inContacts == true) Decision.IGNORE else Decision.ASK
+        }
     }
 }
 
@@ -61,19 +71,33 @@ data class AnsweringConfig(
     val keepAlive: Boolean = false,
     val always: Set<String> = emptySet(),
     val never: Set<String> = emptySet(),
+    /** Nova picks up by itself after [waitSeconds], unless the owner answers or declines first. */
+    val auto: Boolean = false,
+    val waitSeconds: Int = 5,
+    val scope: AnswerPolicy.Scope = AnswerPolicy.Scope.UNKNOWN,
 ) {
     fun save(context: Context) {
         prefs(context).edit().putBoolean("enabled", enabled).putBoolean("keepAlive", keepAlive)
-            .putStringSet("always", always).putStringSet("never", never).apply()
+            .putStringSet("always", always).putStringSet("never", never)
+            .putBoolean("auto", auto).putInt("waitSeconds", waitSeconds).putString("scope", scope.name).apply()
     }
 
     companion object {
         const val MAX_NUMBERS = 100
+        val WAIT_CHOICES = setOf(3, 5, 10)
+
+        /** The owner's choices as Dart sends them; anything unexpected falls back to the safe default. */
+        fun fromArgs(args: Map<*, *>) = AnsweringConfig(args["enabled"] == true, args["keepAlive"] == true,
+            numbers(args["always"] as? List<*>), numbers(args["never"] as? List<*>), auto = args["mode"] == "auto",
+            waitSeconds = (args["waitSeconds"] as? Number)?.toInt()?.takeIf { it in WAIT_CHOICES } ?: 5,
+            scope = AnswerPolicy.Scope.parse(args["scope"]))
         private fun prefs(context: Context) = context.getSharedPreferences("nova_call_answering", Context.MODE_PRIVATE)
 
         fun load(context: Context): AnsweringConfig = prefs(context).run {
             AnsweringConfig(getBoolean("enabled", false), getBoolean("keepAlive", false),
-                getStringSet("always", null).orEmpty().toSet(), getStringSet("never", null).orEmpty().toSet())
+                getStringSet("always", null).orEmpty().toSet(), getStringSet("never", null).orEmpty().toSet(),
+                getBoolean("auto", false), getInt("waitSeconds", 5).takeIf { it in WAIT_CHOICES } ?: 5,
+                AnswerPolicy.Scope.parse(getString("scope", null)))
         }
 
         /** Valid numbers only, one per line, at most [MAX_NUMBERS]. */
@@ -113,6 +137,12 @@ internal class OfferBook<C : Any>(private val acceptMs: Long = ACCEPT_MS) {
 
     @Synchronized fun decline(id: String): Gone? = if (open?.id == id) close() else null
 
+    /** The call of the open offer [id], without handing it out. */
+    @Synchronized fun peek(id: String): C? = open?.takeIf { it.id == id }?.call
+
+    /** The open offer the owner has not taken up yet. */
+    @Synchronized fun pendingId(): String? = open?.takeIf { it.acceptedAt == null }?.id
+
     /** Ends the offer once its call stops ringing alone or its acceptance expires. */
     @Synchronized fun sweep(now: Long, ringing: (C) -> Boolean): Gone? {
         val offer = open ?: return null
@@ -134,6 +164,7 @@ object CallAnswering {
     private val resultIds = AtomicInteger(4500)
     @Volatile private var app: Context? = null
 
+    private val AUTO = Any()
     private const val ASK_ID = 4418
     private const val ASK_CHANNEL = "nova_call_offer"
     private const val RESULT_CHANNEL = "nova_call_results"
@@ -149,30 +180,75 @@ object CallAnswering {
         worker.execute {
             val config = AnsweringConfig.load(ctx)
             if (!config.enabled || !CallAccess.granted(ctx) || CallAccess.audio(HelperHub.of(ctx).shell.value) == null) return@execute
-            val decision = AnswerPolicy.decide(number, inContacts(ctx, number), config.always, config.never, config.enabled)
-            if (decision == AnswerPolicy.Decision.ASK) main.post { if (eligible(ctx, call)) ask(ctx, call) }
+            val contacts = if (config.scope == AnswerPolicy.Scope.UNKNOWN) inContacts(ctx, number) else null
+            val decision = AnswerPolicy.decide(number, contacts, config.always, config.never, config.enabled, config.scope)
+            if (decision == AnswerPolicy.Decision.ASK) main.post { if (eligible(ctx, call)) ask(ctx, call, config) }
         }
     }
 
     private fun eligible(ctx: Context, call: Call) = CallAccess.supported(ctx) && CallLine.ringingAlone(call) &&
         CallRuns.current == null && CallRuns.listener != null
 
-    private fun ask(ctx: Context, call: Call) {
+    private fun ask(ctx: Context, call: Call, config: AnsweringConfig) {
         val id = UUID.randomUUID().toString()
         offers.open(id, call)?.let(::gone)
-        notifyAsk(ctx, id, accepted = false)
+        notifyAsk(ctx, id, accepted = false, autoIn = if (config.auto) config.waitSeconds else null)
+        // Never pick up without the countdown and its "I'll answer" key in front of the owner.
+        if (config.auto && offerVisible(ctx)) main.postDelayed({ autoAnswer(ctx, id) }, AUTO, config.waitSeconds * 1000L)
+        else if (config.auto) notifyAsk(ctx, id, accepted = false)
+    }
+
+    /**
+     * The owner's standing choice to let Nova pick up, decided again from the settings as they are now: auto
+     * answer still on, this caller still in range, and the call still ringing alone after the wait.
+     */
+    private fun autoAnswer(ctx: Context, id: String) {
+        changed()
+        val call = offers.peek(id) ?: return
+        val number = numberOf(call)
+        worker.execute {
+            val config = AnsweringConfig.load(ctx)
+            if (!config.enabled || !config.auto) return@execute
+            val contacts = if (config.scope == AnswerPolicy.Scope.UNKNOWN) inContacts(ctx, number) else null
+            if (AnswerPolicy.decide(number, contacts, config.always, config.never, true, config.scope) != AnswerPolicy.Decision.ASK) return@execute
+            main.post { changed(); grant(ctx, id) }
+        }
+    }
+
+    /**
+     * Settings changed: a countdown already running was set up under the old ones, so it stops and the
+     * offer stays as a plain question the owner can still tap.
+     */
+    internal fun reconfigured(context: Context) {
+        main.removeCallbacksAndMessages(AUTO)
+        val ctx = context.applicationContext
+        offers.pendingId()?.let { notifyAsk(ctx, it, accepted = false) }
+    }
+
+    /** Whether an offer notification can reach the owner at all. */
+    fun offerVisible(ctx: Context): Boolean {
+        val manager = ctx.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return false
+        val channel = manager.getNotificationChannel(ASK_CHANNEL) ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     /** Any change on the line: an offer whose call no longer rings alone is over. */
     internal fun changed() { offers.sweep(SystemClock.elapsedRealtime(), CallLine::ringingAlone)?.let(::gone) }
 
-    /** The owner tapped "Let Nova answer". The only way an offer becomes answerable. */
+    /** The owner tapped "Let Nova answer". */
     internal fun accept(context: Context, id: String) {
         changed()
-        val ctx = context.applicationContext
+        grant(context.applicationContext, id)
+    }
+
+    /** The only way an offer becomes answerable: the owner's tap, or auto answer they turned on. */
+    private fun grant(ctx: Context, id: String) {
+        val number = offers.peek(id)?.let(::numberOf)
         if (!offers.accept(id, SystemClock.elapsedRealtime())) return
         notifyAsk(ctx, id, accepted = true)
-        CallRuns.emit(mapOf("type" to "incoming_offer", "offerId" to id))
+        // The number stays on this phone: it is for the owner's own call log.
+        CallRuns.emit(mapOf("type" to "incoming_offer", "offerId" to id, "number" to number))
         main.postDelayed(::changed, OfferBook.ACCEPT_MS)
     }
 
@@ -205,7 +281,7 @@ object CallAnswering {
 
     fun contactsPermission(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
-    private fun notifyAsk(ctx: Context, id: String, accepted: Boolean) {
+    private fun notifyAsk(ctx: Context, id: String, accepted: Boolean, autoIn: Int? = null) {
         val manager = ctx.getSystemService(NotificationManager::class.java)
         // Heads-up over the dialer, silent: the phone is already ringing.
         manager.createNotificationChannel(NotificationChannel(ASK_CHANNEL, ctx.getString(R.string.answer_ask_channel), NotificationManager.IMPORTANCE_HIGH)
@@ -216,6 +292,9 @@ object CallAnswering {
         val builder = Notification.Builder(ctx, ASK_CHANNEL).setSmallIcon(android.R.drawable.sym_call_incoming)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true)
         if (accepted) builder.setContentTitle(ctx.getString(R.string.answer_ask_answering)).setOngoing(true)
+        else if (autoIn != null) builder.setContentTitle(ctx.getString(R.string.answer_auto_title, autoIn))
+            .setContentText(ctx.getString(R.string.answer_auto_text))
+            .addAction(action(ACCEPT, R.string.answer_auto_now, 11)).addAction(action(DECLINE, R.string.answer_auto_decline, 12))
         else builder.setContentTitle(ctx.getString(R.string.answer_ask_title)).setContentText(ctx.getString(R.string.answer_ask_text))
             .addAction(action(ACCEPT, R.string.answer_ask_accept, 11)).addAction(action(DECLINE, R.string.answer_ask_decline, 12))
         runCatching { manager.notify(ASK_ID, builder.build()) }

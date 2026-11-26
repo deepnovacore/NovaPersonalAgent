@@ -13,4 +13,8 @@
     <string name="answer_standby_channel">Nova call standby</string>
     <string name="answer_standby_text">Nova can take calls for you</string>
     <string name="answer_results_channel">Call results</string>
+    <string name="answer_auto_title">Nova answers in %1$d seconds</string>
+    <string name="answer_auto_text">To take it yourself, pick up or tap I\'ll answer.</string>
+    <string name="answer_auto_now">Answer now</string>
+    <string name="answer_auto_decline">I\'ll answer</string>
 </resources>

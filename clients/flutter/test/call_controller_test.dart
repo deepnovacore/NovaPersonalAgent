@@ -50,6 +50,23 @@ void main() {
     expect(calls.proposal, isNull);
   });
 
+  test(
+    'a second request while the first is still checking is refused',
+    () async {
+      final calls = build();
+      final first = calls.request(_args);
+      final second = await calls.request(_args);
+      expect(second, {'status': 'refused', 'reason': 'call_in_progress'});
+      await settle();
+      expect(presented, 1);
+      final pending = calls.proposal;
+      expect(pending, isNotNull);
+      calls.decline();
+      expect((await first)['status'], 'declined');
+      expect(calls.idle, isTrue);
+    },
+  );
+
   test('a platform refusal code is passed through', () async {
     platform.validateError = PlatformException(code: 'emergency_number');
     final result = await build().request(_args);

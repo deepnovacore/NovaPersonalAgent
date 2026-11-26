@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import '../voice/voice_provider.dart';
 import 'call_answering.dart';
 import 'call_platform.dart';
+import 'call_records.dart';
 import 'call_session.dart';
 import 'call_task.dart';
 
@@ -35,6 +36,7 @@ class CallController extends ChangeNotifier {
     this.loadAnswering,
     this.saveAnswering,
     this.deliverMessage,
+    this.records,
     this.language = _zh,
     this.confirmWindow = const Duration(minutes: 2),
     this.clock = DateTime.now,
@@ -70,6 +72,9 @@ class CallController extends ChangeNotifier {
   final Future<CallAnsweringConfig> Function()? loadAnswering;
   final Future<void> Function(CallAnsweringConfig config)? saveAnswering;
   final Future<void> Function(String text)? deliverMessage;
+
+  /// The owner's call log; null keeps no log.
+  final CallRecordStore? records;
   final DateTime Function() clock;
   CallAnsweringConfig answering = const CallAnsweringConfig();
   StreamSubscription<Map<String, Object?>>? _events;
@@ -80,7 +85,15 @@ class CallController extends ChangeNotifier {
   CallProposal? proposal;
   CallSession? session;
   CallOutcome? outcome;
-  bool get idle => proposal == null && session == null && _pendingOffer == null;
+  bool get idle =>
+      !_requesting &&
+      proposal == null &&
+      session == null &&
+      _pendingOffer == null;
+
+  /// A request is between its first check and its proposal: no second one
+  /// may start meanwhile.
+  bool _requesting = false;
 
   /// Called once by the app: restores the answering choices, tells the native
   /// side, and starts listening for offers.
@@ -120,7 +133,8 @@ class CallController extends ChangeNotifier {
     if (offer is! String) return;
     switch (e['type']) {
       case 'incoming_offer':
-        unawaited(_offered(offer));
+        final number = e['number'];
+        unawaited(_offered(offer, number: number is String ? number : ''));
       case 'offer_gone':
         if (_pendingOffer == offer) _goneOffers.add(offer);
     }
@@ -139,7 +153,7 @@ class CallController extends ChangeNotifier {
   }
 
   /// The owner tapped "Let Nova answer". Quiet: no call sheet is presented.
-  Future<void> _offered(String offer) async {
+  Future<void> _offered(String offer, {String number = ''}) async {
     if (!idle || !answering.enabled) {
       await _decline(offer);
       return;
@@ -162,7 +176,10 @@ class CallController extends ChangeNotifier {
       'reason=${result.reason} connected_ms=${result.connectedMs} '
       'lines=${result.transcript.length}',
     );
-    if (result.connectedMs > 0) await _report(result, zh);
+    if (result.connectedMs > 0) {
+      await _report(result, zh);
+      await _log(result, incoming: true, number: number);
+    }
     if (prepared) {
       try {
         await afterCall?.call(result);
@@ -200,6 +217,7 @@ class CallController extends ChangeNotifier {
         provider: provider,
         ownerName: answering.ownerName,
         note: answering.note,
+        greeting: answering.greeting,
         language: language(),
         maxSeconds: answerSeconds,
         begin: (p) {
@@ -237,7 +255,15 @@ class CallController extends ChangeNotifier {
     if (r.result.isNotEmpty) {
       lines.write('\n\n${zh ? '结果' : 'Result'}: ${r.result}');
     }
-    if (r.transcript.isNotEmpty) {
+    // With a call log, what was said stays in it (encrypted on this phone)
+    // rather than in the chat, which a remote model may read back.
+    if (records != null) {
+      lines.write(
+        zh
+            ? '\n\n文字记录在「AI 接打电话 › 记录」。'
+            : '\n\nThe transcript is in AI calls › Log.',
+      );
+    } else if (r.transcript.isNotEmpty) {
       lines.write('\n');
       for (final c in r.transcript) {
         final who = c.agent ? 'Nova' : (zh ? '对方' : 'Caller');
@@ -262,6 +288,25 @@ class CallController extends ChangeNotifier {
     await _tell(zh ? 'Nova 替你接了一通电话' : 'Nova took a call for you', summary);
   }
 
+  Future<void> _log(
+    CallOutcome result, {
+    required bool incoming,
+    String number = '',
+    String callee = '',
+    String goal = '',
+  }) => _quietly(
+    () async => records?.add(
+      CallRecord.fromOutcome(
+        result,
+        incoming: incoming,
+        endedAt: clock(),
+        number: number,
+        callee: callee,
+        goal: goal,
+      ),
+    ),
+  );
+
   static Future<void> _quietly(Future<void> Function() action) async {
     try {
       await action();
@@ -271,6 +316,15 @@ class CallController extends ChangeNotifier {
   /// Tool entry. Returns a result for the model; never throws to it.
   Future<Map<String, dynamic>> request(Map<String, dynamic> arguments) async {
     if (!idle) return {'status': 'refused', 'reason': 'call_in_progress'};
+    _requesting = true;
+    try {
+      return await _request(arguments);
+    } finally {
+      _requesting = false;
+    }
+  }
+
+  Future<Map<String, dynamic>> _request(Map<String, dynamic> arguments) async {
     final CallTask task;
     try {
       final parsed = CallTask.fromArguments(arguments, language: language());
@@ -296,7 +350,9 @@ class CallController extends ChangeNotifier {
       return {'status': 'refused', 'reason': 'unsupported'};
     }
     await ensureMonitorLoaded();
-    final pending = proposal = CallProposal(task, readiness, await _voice());
+    final voice = await _voice();
+    final pending = proposal = CallProposal(task, readiness, voice);
+    _requesting = false;
     outcome = null;
     notifyListeners();
     present();
@@ -306,7 +362,7 @@ class CallController extends ChangeNotifier {
     );
     if (!pending.decision.isCompleted) pending.decision.complete(null);
     if (confirmed == null) {
-      proposal = null;
+      if (identical(proposal, pending)) proposal = null;
       notifyListeners();
       return const CallOutcome(
         CallStatus.declined,
@@ -459,6 +515,21 @@ class CallController extends ChangeNotifier {
     session = null;
     outcome = result;
     notifyListeners();
+    // A call nothing was dialled for (declined, set-up failures) is no record.
+    if (result.connectedMs > 0 ||
+        const [
+          CallStatus.unanswered,
+          CallStatus.busy,
+          CallStatus.noVoice,
+        ].contains(result.status)) {
+      await _log(
+        result,
+        incoming: false,
+        number: task.number,
+        callee: task.callee,
+        goal: task.goal,
+      );
+    }
     try {
       await afterCall?.call(result);
     } catch (_) {}

@@ -13,4 +13,8 @@
     <string name="answer_standby_channel">Nova 代接电话待命</string>
     <string name="answer_standby_text">Nova 可以帮你接电话</string>
     <string name="answer_results_channel">通话结果</string>
+    <string name="answer_auto_title">Nova 将在 %1$d 秒后接听</string>
+    <string name="answer_auto_text">想自己接，直接接起或点「我自己接」。</string>
+    <string name="answer_auto_now">现在就接</string>
+    <string name="answer_auto_decline">我自己接</string>
 </resources>

@@ -70,10 +70,13 @@ class CallForegroundService : Service() {
         fun command(action: String, code: Int) = PendingIntent.getService(this, code,
             Intent(this, CallForegroundService::class.java).setAction(action).putExtra(EXTRA_CALL, callId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // What was said shows only once the phone is unlocked; the lock screen gets the plain line.
+        val locked = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.sym_action_call)
+            .setContentTitle(getString(R.string.call_notify_title)).setContentText(getString(R.string.call_notify_text)).build()
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.sym_action_call)
             .setContentTitle(getString(R.string.call_notify_title)).setContentText(caption?.takeIf { it.isNotEmpty() } ?: getString(R.string.call_notify_text))
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked).setContentIntent(open)
             .addAction(Notification.Action.Builder(null, getString(R.string.call_notify_takeover), command(TAKEOVER, 1)).build())
             .addAction(Notification.Action.Builder(null, getString(R.string.call_notify_hangup), command(HANGUP, 2)).build())
             .build()

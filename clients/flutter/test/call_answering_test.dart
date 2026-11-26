@@ -2,11 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/call/call_answering.dart';
 import 'package:nova_mobile/call/call_controller.dart';
+import 'package:nova_mobile/call/call_records.dart';
 import 'package:nova_mobile/call/call_session.dart';
 import 'package:nova_mobile/call/call_task.dart';
 import 'package:nova_mobile/voice/voice_provider.dart';
 
 import 'fixtures/call_fakes.dart';
+import 'local_life_test.dart' show MemoryLifePersistence;
 
 VoiceEvent _their(String text, {String id = 'i1'}) => VoiceEvent(
   VoiceEventKind.transcript,
@@ -56,8 +58,57 @@ void main() {
       final map = const CallAnsweringConfig(
         enabled: true,
         note: 'secret',
+        greeting: 'hello',
+        ownerName: '小明',
       ).toNative();
-      expect(map.keys, ['enabled', 'keepAlive', 'always', 'never']);
+      expect(map.keys, [
+        'enabled',
+        'keepAlive',
+        'always',
+        'never',
+        'mode',
+        'waitSeconds',
+        'scope',
+      ]);
+      expect(map.values, isNot(contains('secret')));
+      expect(map.values, isNot(contains('hello')));
+    });
+
+    test('older saved settings read as ask first, unknown numbers', () {
+      final old = CallAnsweringConfig.fromJson({
+        'enabled': true,
+        'always': ['+15555550100'],
+        'note': '快递放门口',
+      });
+      expect(old.mode, CallAnswerMode.ask);
+      expect(old.scope, CallAnswerScope.unknown);
+      expect(old.waitSeconds, 5);
+      expect(old.greeting, '');
+      expect(old.note, '快递放门口');
+    });
+
+    test('auto answer, scope and greeting round-trip, and bad ones fall '
+        'back', () {
+      const config = CallAnsweringConfig(
+        mode: CallAnswerMode.auto,
+        waitSeconds: 10,
+        scope: CallAnswerScope.listed,
+        greeting: '您好，我帮 TA 接一下',
+      );
+      final back = CallAnsweringConfig.fromJson(config.toJson());
+      expect(back.toJson(), config.toJson());
+      expect(back.toNative()['mode'], 'auto');
+      expect(back.toNative()['scope'], 'listed');
+      final bad = CallAnsweringConfig.fromJson({
+        'mode': 'always',
+        'waitSeconds': 1,
+        'scope': 7,
+        'greeting': 'a' * 500,
+      });
+      expect(bad.mode, CallAnswerMode.ask);
+      expect(CallAnsweringConfig.waitChoices, contains(bad.waitSeconds));
+      expect(bad.scope, CallAnswerScope.unknown);
+      expect(bad.greeting, hasLength(CallAnsweringConfig.maxGreeting));
     });
   });
 
@@ -83,6 +134,18 @@ void main() {
       expect(en, contains("the person I'm assisting"));
       expect(en, contains('no standing instructions'));
       expect(en, contains('an AI assistant'));
+    });
+
+    test('an own opening line keeps the AI disclosure', () {
+      final text = callAnswerInstructions(
+        ownerName: '小明',
+        note: '',
+        language: 'zh',
+        greeting: '您好，小明在开会',
+      );
+      expect(text, contains('您好，小明在开会'));
+      expect(text, contains('AI assistant'));
+      expect(text, isNot(contains('我是 Nova，一个 AI 小助手')));
     });
 
     test('answer tools are only end_call', () {
@@ -127,6 +190,7 @@ void main() {
     late List<CallOutcome> after;
     late List<String> delivered;
     late List<CallAnsweringConfig> saved;
+    late CallRecordStore records;
     VoiceProvider? created;
     var enabled = true;
 
@@ -141,6 +205,7 @@ void main() {
           CallAnsweringConfig(enabled: enabled, note: '推销婉拒', ownerName: '小明'),
       saveAnswering: (c) async => saved.add(c),
       deliverMessage: (t) async => delivered.add(t),
+      records: records,
       clock: () => DateTime(2026, 11, 25, 14, 30, 10),
     );
 
@@ -152,6 +217,7 @@ void main() {
       after = [];
       delivered = [];
       saved = [];
+      records = CallRecordStore(MemoryLifePersistence());
       enabled = true;
     });
 
@@ -280,14 +346,20 @@ void main() {
       final text = delivered.single;
       expect(text, startsWith('📞 Nova 替你接了一通电话 · 14:29 · 约 42 秒'));
       expect(text, contains('快递员说放门口'));
-      expect(text, contains('Nova：您好，我是 Nova'));
-      expect(text, contains('对方：我是快递，放哪？'));
+      // What was said stays in the encrypted log, not in the chat.
+      expect(text, isNot(contains('我是快递，放哪？')));
+      expect(text, contains('AI 接打电话 › 记录'));
       expect(platform.notices, hasLength(1));
       expect(platform.notices.single.$2, startsWith('快递员说放门口'));
       expect(calls.outcome, isNull);
       expect(calls.session, isNull);
       expect(after, hasLength(1));
       expect(presented, 0);
+      final record = records.records.single;
+      expect(record.incoming, isTrue);
+      expect(record.connectedSeconds, 42);
+      expect(record.result, startsWith('快递员说放门口'));
+      expect(record.transcript, [(true, '您好，我是 Nova'), (false, '我是快递，放哪？')]);
       calls.dispose();
     });
 
@@ -307,7 +379,8 @@ void main() {
         text,
         startsWith('📞 Nova took a call for you · 14:30 · about 3 s'),
       );
-      expect(text, contains('Caller: hello'));
+      expect(text, isNot(contains('hello')));
+      expect(text, contains('AI calls › Log'));
       expect(text, contains('took over'));
       calls.dispose();
     });
@@ -323,6 +396,7 @@ void main() {
       expect(platform.notices, isEmpty);
       expect(calls.idle, isTrue);
       expect(calls.outcome, isNull);
+      expect(records.records, isEmpty);
       calls.dispose();
     });
   });
