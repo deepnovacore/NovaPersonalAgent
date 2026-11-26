@@ -68,10 +68,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => _actionError = t(
-            '操作未完成，请重试。',
-            'Could not complete that action. Try again.',
-          ),
+          () => _actionError = t('没成功，再试一次？', 'That didn’t work. Try again?'),
         );
       }
     }
@@ -99,8 +96,8 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
       if (mounted) {
         setState(
           () => _actionError = t(
-            '结束通话失败，请重试。',
-            'Could not end the call. Try again.',
+            '挂断没成功，再点一次。',
+            'The call didn’t end. Tap once more.',
           ),
         );
       }
@@ -407,8 +404,8 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                                   'Microphone permission was denied. Allow NovaCore to use the microphone in system settings.',
                                 ),
                                 'connection_http_401' => t(
-                                  '语音服务鉴权失败（HTTP 401），请检查所选服务的 API 密钥。',
-                                  'Voice authentication failed (HTTP 401). Check the selected service’s API key.',
+                                  '语音服务不认这把钥匙，去语音设置检查一下密钥。\n详情：HTTP 401',
+                                  'The voice service didn’t accept the key. Check it in voice settings.\nDetails: HTTP 401',
                                 ),
                                 'connection_http_403' => t(
                                   '语音服务拒绝访问（HTTP 403），请检查密钥的权限、服务地区和模型访问权限。',
@@ -423,12 +420,12 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                                   'Voice rate limit or quota exceeded (HTTP 429). Check quota or retry later.',
                                 ),
                                 'connection_network_failed' => t(
-                                  '无法连接语音服务，请检查手机网络、DNS 或代理设置（connection_network_failed）。',
-                                  'Cannot reach the voice service. Check network, DNS or proxy settings (connection_network_failed).',
+                                  '连不上语音服务，看看手机网络或代理。\n详情：connection_network_failed',
+                                  'I can’t reach the voice service. Check the network or proxy.\nDetails: connection_network_failed',
                                 ),
                                 'connection_tls_failed' => t(
-                                  '语音服务的安全连接失败，请检查设备时间、证书或代理设置（connection_tls_failed）。',
-                                  'Voice TLS handshake failed. Check device time, certificates or proxy settings (connection_tls_failed).',
+                                  '和语音服务的安全连接没建立起来，检查一下手机时间或代理。\n详情：connection_tls_failed',
+                                  'The secure connection to the voice service failed. Check the phone’s clock or proxy.\nDetails: connection_tls_failed',
                                 ),
                                 'connection_timeout' || 'setup_timeout' => t(
                                   '连接语音服务超时，请检查网络后重试（${session.error}）。',
@@ -448,8 +445,8 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                                   'The voice service rejected this request. Retry or check the model configuration.',
                                 ),
                                 _ => t(
-                                  '通话失败（${session.error}）。请根据错误检查语音配置或服务状态后重试。',
-                                  'Call failed (${session.error}). Check voice settings or service status for this error and retry.',
+                                  '电话没接通，看看语音设置后再试。\n详情：${session.error}',
+                                  'The call didn’t connect. Check voice settings and try again.\nDetails: ${session.error}',
                                 ),
                               },
                         ),

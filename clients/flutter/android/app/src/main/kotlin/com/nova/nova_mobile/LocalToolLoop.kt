@@ -7,6 +7,7 @@ import com.nova.nova_mobile.phone.PhoneTier
 import com.nova.nova_mobile.phone.SNAPSHOT_ID_PREFIX
 import com.nova.nova_mobile.phone.SNAPSHOT_REF
 import com.nova.nova_mobile.phone.ScrollDirection
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -111,18 +112,31 @@ object ToolActionParser : PhoneActionParser {
     }
 }
 
-/** Model output is a proposal. This parser grants no authority to execute it. [phoneAction] is [action] validated for [tier]. */
-class ToolDecision private constructor(val kind: String, val summary: String, val action: JSONObject?, val tier: PhoneTier, val phoneAction: PhoneAction?) {
+/**
+ * Model output is a proposal. This parser grants no authority to execute it. [phoneAction] is [action] validated for [tier].
+ * [found] is a lookup's completion claim, not yet checked against the screen; null outside lookups.
+ */
+class ToolDecision private constructor(val kind: String, val summary: String, val action: JSONObject?, val tier: PhoneTier, val phoneAction: PhoneAction?,
+    val found: List<PhoneLookup.Found>? = null) {
     companion object {
-        fun parse(value: JSONObject, tier: PhoneTier = PhoneTier.MAIN): ToolDecision {
-            require(value.keys().asSequence().all { it in setOf("kind", "summary", "action") }) { "invalid_model_decision" }
+        fun parse(value: JSONObject, tier: PhoneTier = PhoneTier.MAIN, lookup: Boolean = false): ToolDecision {
+            val keys = if (lookup) setOf("kind", "summary", "action", "found") else setOf("kind", "summary", "action")
+            require(value.keys().asSequence().all { it in keys }) { "invalid_model_decision" }
             val kind = value.getString("kind")
             require(kind in setOf("action", "complete", "wait", "observe")) { "invalid_model_decision" }
             val summary = value.getString("summary").trim()
             require(summary.isNotEmpty() && summary.length <= 2000) { "invalid_model_decision" }
+            // A lookup's completion must say what it found (an empty list: not found); nothing else carries found.
+            val found = if (lookup && kind == "complete") {
+                require(value.has("found") && !value.isNull("found")) { PhoneLookup.FOUND_REQUIRED }
+                PhoneLookup.parseFound(value.get("found"))
+            } else {
+                require(!value.has("found") || value.isNull("found")) { "invalid_model_decision" }
+                null
+            }
             if (kind != "action") {
                 require(!value.has("action") || value.isNull("action")) { "unexpected_action" }
-                return ToolDecision(kind, summary, null, tier, null)
+                return ToolDecision(kind, summary, null, tier, null, found)
             }
             val action = value.getJSONObject("action")
             val parsed = ToolActionParser.parse(action, tier)
@@ -137,6 +151,9 @@ class LocalToolLoop(
     private val model: (JSONObject, Int) -> ToolDecision,
     private val maxTurns: Int = 30,
     private val initialLaunchGrace: Boolean = false,
+    /** Read-only lookup ([PhoneLookup]): guarded taps, verified `found`, no dialer, no unexpected calls. */
+    private val lookup: Boolean = false,
+    private val calls: CallGuard = CallGuard.NONE,
     // Receives only fixed enums, counters and booleans; never screen text, packages or summaries.
     private val trace: (String) -> Unit = {}
 ) {
@@ -151,6 +168,16 @@ class LocalToolLoop(
         fun actionNote(): String? = null
         /** Whether the display's tree or pixels moved after the last dispatched action; null when unknown. */
         fun actionChanged(): Boolean? = null
+        // Lookup runs only; the defaults keep other hosts unchanged.
+        /** Foreground package on the run's display, or null when unknown. */
+        fun foregroundPackage(): String? = null
+        fun defaultDialer(): String? = null
+        /** One best-effort back, journaled like any effect. */
+        fun backOnce() {}
+        /** Texts a reported number must appear in, from [observation]. */
+        fun screenTexts(observation: JSONObject): List<String> = PhoneLookup.observationTexts(observation)
+        /** A completion whose [found] numbers were verified on the decision's observation. */
+        fun finishFound(summary: String, found: JSONArray) = finish(summary)
     }
     private fun rootCause(error: Throwable): Throwable {
         var cause = error
@@ -166,7 +193,7 @@ class LocalToolLoop(
         "invalid_action_fields", "invalid_coordinate", "invalid_input", "one_model_choice_required",
         "one_tool_call_required", "function_required", "unsupported_model_tool", "invalid_model_response",
         PhoneActionErrors.INVALID_REF, PhoneActionErrors.INVALID_SNAPSHOT_ID, PhoneActionErrors.INVALID_DIRECTION,
-        PhoneActionErrors.INVALID_PACKAGE, PhoneActionErrors.INVALID_REASON, TapGuard.CODE, LoginWall.CODE, OBSERVE_UNCHANGED)
+        PhoneActionErrors.INVALID_PACKAGE, PhoneActionErrors.INVALID_REASON, TapGuard.CODE, LoginWall.CODE, OBSERVE_UNCHANGED) + PhoneLookup.CODES
 
     private fun repairCode(cause: Throwable): String? = when {
         cause is org.json.JSONException -> "invalid_model_response"
@@ -198,6 +225,46 @@ class LocalToolLoop(
             }
         }
     }
+    /** Throws a lookup refusal code for a [decision] proposed on [observation]; repaired like any rejected decision. */
+    private fun lookupCheck(decision: ToolDecision, observation: JSONObject, taps: TapGuard) {
+        if(decision.kind == "complete") {
+            PhoneLookup.verify(decision.found ?: throw IllegalArgumentException(PhoneLookup.FOUND_REQUIRED), host.screenTexts(observation))
+            return
+        }
+        val action = decision.action ?: return
+        val type = action.getString("type")
+        require(PhoneLookup.allowsAction(type)) { PhoneLookup.READ_ONLY_TASK }
+        if(type != "tap") return
+        // Only a tap on a known element runs: its label decides whether it could dial or change anything.
+        val target = taps.target(action, observation) ?: throw IllegalArgumentException(PhoneLookup.READ_ONLY_TASK)
+        val labels = mutableListOf(target.element.optString("name") + " " + target.element.optString("content_description"))
+        // An unnamed container (main tier) is labelled by the elements drawn inside it.
+        if(labels.single().isBlank()) target.element.optJSONArray("bounds")?.let { outer ->
+            val elements = observation.optJSONArray("elements") ?: return@let
+            for(i in 0 until elements.length()) {
+                val e = elements.optJSONObject(i) ?: continue
+                val b = e.optJSONArray("bounds") ?: continue
+                if(b.length() == 4 && outer.length() == 4 && b.getInt(0) >= outer.getInt(0) && b.getInt(1) >= outer.getInt(1) &&
+                    b.getInt(2) <= outer.getInt(2) && b.getInt(3) <= outer.getInt(3)) labels += e.optString("name") + " " + e.optString("content_description")
+            }
+        }
+        labels.firstNotNullOfOrNull { PhoneLookup.tapRefusal(it) }?.let { throw IllegalArgumentException(it) }
+    }
+    private fun lookupRepair(code: String) = when(code) {
+        PhoneLookup.NUMBER_NOT_ON_SCREEN -> "A number in found is not visible in the current elements. Report only numbers shown on this screen, exactly as shown; navigate until the number is visible, or complete with found [] if it is not shown."
+        PhoneLookup.FOUND_REQUIRED, PhoneLookup.INVALID_FOUND -> "complete needs found: up to three {name, number, address?} with the number exactly as shown, or [] when not found."
+        PhoneLookup.WOULD_PLACE_CALL -> "That tap could start a call. This lookup never calls; read the number from the screen instead."
+        else -> "This lookup is read-only: never order, pay, book, save, comment, send or share, and tap only a visible element."
+    }
+    /** After an effect and before each observation: a dialer in front or an unexpected call ends a lookup. */
+    private fun lookupEscaped(): Boolean {
+        if(runCatching { calls.blockUnexpected() }.getOrDefault(false)) { host.interrupt(PhoneLookup.UNEXPECTED_CALL_BLOCKED); return true }
+        val foreground = runCatching { host.foregroundPackage() }.getOrNull() ?: return false
+        if(!PhoneLookup.isDialer(foreground, runCatching { host.defaultDialer() }.getOrNull())) return false
+        runCatching { host.backOnce() }
+        host.interrupt(PhoneLookup.LEFT_FOR_DIALER)
+        return true
+    }
     fun run() {
         require(maxTurns in 1..100)
         var stage = "observation"
@@ -207,7 +274,7 @@ class LocalToolLoop(
         val progress = ScreenProgressGuard()
         val taps = TapGuard()
         val stuck = StuckDetector()
-        val walls = LoginWall()
+        val walls = LoginWall(lookup)
         var previousAction: String? = null
         // The screen the last dispatched action was decided on, until its effect has been measured.
         var actedOn: JSONObject? = null
@@ -217,8 +284,18 @@ class LocalToolLoop(
             repeat(maxTurns) { turn ->
                 if(!host.active()) return
                 stage = "observation"
-                val observation = observeStable(initialLaunchGrace && turn == 0)
+                if(lookup && lookupEscaped()) return
+                val observation = try { observeStable(initialLaunchGrace && turn == 0) } catch(error: Exception) {
+                    // A dialer in front reads as outside_target_app: name the real reason.
+                    if(lookup && host.active() && lookupEscaped()) return
+                    throw error
+                }
                 taps.observe(observation)
+                // Debug builds only: is a phone control on this screen at all?
+                if(lookup && BuildConfig.DEBUG) runCatching {
+                    val names = host.screenTexts(observation).filter { it.contains("电话") || it.contains("phone", true) || PhoneLookup.digits(it).length >= 7 }
+                    android.util.Log.i("NovaAgentStep", "lookup screen: phoneish=${names.size} ${names.take(4).map { it.take(24) }}")
+                }
                 if(!host.active()) return
                 val progressResult = progress.observe(observation, previousAction)
                 // Every dispatched action is measured once against the next screen.
@@ -242,6 +319,7 @@ class LocalToolLoop(
                 observation.put("progress_note", listOf(waitNote, wallNote, stuckResult.note, progressResult.note).filter { it.isNotEmpty() }.joinToString(" "))
                 stage = "model"
                 var decision: ToolDecision? = null
+                var debugLabel: String? = null
                 var stepRepairs = 0
                 // Parsing and deterministic pre-dispatch refusals share one repair budget.
                 // Reuse the same frame/turn: repairs consume neither observations nor progress checks.
@@ -249,17 +327,21 @@ class LocalToolLoop(
                     if(!host.active()) return
                     try {
                         val proposed = model(observation, turn)
+                        // Debug builds only: which control a refused step aimed at. Labels are app UI text.
+                        debugLabel = if(BuildConfig.DEBUG) taps.target(proposed.action, observation)?.element?.let { "${it.optString("name")}|${it.optString("content_description")}".take(60) } else null
+                        if(lookup) lookupCheck(proposed, observation, taps)
                         taps.check(taps.target(proposed.action, observation))
                         walls.check(proposed)
                         require(waitNote.isEmpty() || proposed.kind != "observe") { OBSERVE_UNCHANGED }
                         decision = proposed
                     } catch(error: Exception) {
                         val code = repairCode(rootCause(error))
+                        if(BuildConfig.DEBUG) runCatching { android.util.Log.i("NovaAgentStep", "refused code=$code lookup=$lookup target=$debugLabel") }
                         if(!host.active()) return
                         if(code == null || stepRepairs >= 2 || repairRetries >= 6) throw error
                         stepRepairs++
                         repairRetries++
-                        observation.put("previous_error", if (code == TapGuard.CODE) "$code. ${TapGuard.REPAIR}" else if (code == LoginWall.CODE) "$code. ${LoginWall.REPAIR}" else if (code == OBSERVE_UNCHANGED) "$code. $WAITED_NOTE Choose an action, hand_to_user (wait on the main tier) or complete." else "Your last decision was rejected: $code. Return exactly one valid next_step; action keys must match the schema for its type. Summary must describe this screen step.")
+                        observation.put("previous_error", if (code == TapGuard.CODE) "$code. ${TapGuard.REPAIR}" else if (code == LoginWall.CODE) "$code. ${if (lookup) LoginWall.LOOKUP_REPAIR else LoginWall.REPAIR}" else if (code in PhoneLookup.CODES) "$code. ${lookupRepair(code)}" else if (code == OBSERVE_UNCHANGED) "$code. $WAITED_NOTE Choose an action, hand_to_user (wait on the main tier) or complete." else "Your last decision was rejected: $code. Return exactly one valid next_step; action keys must match the schema for its type. Summary must describe this screen step.")
                     }
                 }
                 if(!host.active()) return
@@ -270,7 +352,13 @@ class LocalToolLoop(
                     " last_effect=${effect?.wire ?: "none"} stuck=${stuckResult.reason ?: "none"} login_wall=${wallNote.isNotEmpty()}")
                 stage = "tool"
                 when(decision.kind) {
-                    "complete" -> { host.finish(decision.summary); return }
+                    "complete" -> {
+                        if(lookup) {
+                            if(lookupEscaped()) return
+                            host.finishFound(decision.summary, PhoneLookup.toJson(decision.found!!))
+                        } else host.finish(decision.summary)
+                        return
+                    }
                     "wait" -> { host.interrupt("model_needs_user"); return }
                     "observe" -> {
                         // Loading is a read-only wait, never a replay of the last effect.
@@ -297,6 +385,8 @@ class LocalToolLoop(
                             throw error
                         }
                         if(!host.active()) return
+                        // Checked for an uncertain effect too: it may have started a call.
+                        if(lookup && lookupEscaped()) return
                         if(outcome != "dispatched") { host.interrupt("action_outcome_$outcome"); return }
                         taps.dispatched(decision.action!!, taps.target(decision.action, observation))
                         previousAction = decision.action!!.getString("type")
@@ -308,6 +398,8 @@ class LocalToolLoop(
             }
             if(host.active()) host.interrupt("step_limit")
         } catch(error: Exception) {
+            // A failed effect may still have started a call or opened the dialer.
+            if(lookup && stage == "tool" && host.active() && lookupEscaped()) return
             // Do not expose provider bodies, credentials or screen text in errors.
             val cause = rootCause(error)
             val safeGuiCodes = setOf("screen_changed", "screen_changed_before_dispatch",
@@ -324,6 +416,7 @@ class LocalToolLoop(
                 stage == "model" && cause is java.net.SocketTimeoutException -> "model_timeout"
                 stage == "model" && cause is javax.net.ssl.SSLException -> "model_tls_failed"
                 stage == "model" && cause is org.json.JSONException -> "model_invalid_response"
+                stage == "model" && cause is IllegalArgumentException && cause.message in PhoneLookup.CODES -> cause.message!!
                 stage == "model" && cause is IllegalArgumentException && cause.message in safeModelCodes -> "model_${cause.message}"
                 stage != "model" && cause is java.util.concurrent.TimeoutException -> "${stage}_timeout"
                 stage != "model" && cause is IllegalStateException && cause.message?.matches(Regex("screenshot_unavailable_[0-9]+")) == true -> "${stage}_${cause.message}"

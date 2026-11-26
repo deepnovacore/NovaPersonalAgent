@@ -258,30 +258,45 @@ class _ConversationHomeState extends State<ConversationHome> {
           ),
         Expanded(
           child: rows.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(36),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          t('独立的事，在这里处理', 'A place for focused tasks'),
-                          style: const TextStyle(
-                            fontSize: 25,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: -.5,
+              // Scrolls rather than overflows in a short landscape window.
+              ? LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: box.maxHeight),
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(36),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                t(
+                                  '想专门办的事，放这儿',
+                                  'Things to get done, one at a time',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 25,
+                                  fontWeight: FontWeight.w500,
+                                  letterSpacing: -.5,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                t(
+                                  '从待办里挑一件，或者开个新的，我陪你一步步做完。',
+                                  'Pick a to-do, or start a new one, and I’ll see it through with you.',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  color: Nova.secondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          t(
-                            '从时间线中的待办开始，或新建一个任务。',
-                            'Start from a timeline to-do, or create a task.',
-                          ),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 15, color: Nova.secondary),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 )

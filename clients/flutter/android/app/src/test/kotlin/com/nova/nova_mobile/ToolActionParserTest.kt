@@ -74,4 +74,21 @@ class ToolActionParserTest {
         try { ToolDecision.parse(JSONObject("""{"kind":"action","summary":"Open","action":{"type":"open_app","package":"com.example.app"}}""")); fail() }
         catch (error: IllegalArgumentException) { assertEquals("unsupported_action", error.message) }
     }
+
+    @Test fun foundIsALookupCompletionFieldOnly() {
+        val found = """[{"name":"示例餐厅","number":"010-5555-0100"}]"""
+        fun decision(json: String, lookup: Boolean) = ToolDecision.parse(JSONObject(json), lookup = lookup)
+        fun rejected(code: String, json: String, lookup: Boolean) {
+            try { decision(json, lookup); fail("accepted $json") } catch (error: IllegalArgumentException) { assertEquals(json, code, error.message) }
+        }
+        rejected("invalid_model_decision", """{"kind":"complete","summary":"Done","found":$found}""", false)
+        rejected("invalid_model_decision", """{"kind":"complete","summary":"Done","found":[]}""", false)
+        assertEquals(null, decision("""{"kind":"complete","summary":"Done"}""", false).found)
+        assertEquals("010-5555-0100", decision("""{"kind":"complete","summary":"Done","found":$found}""", true).found!!.single().number)
+        assertEquals(0, decision("""{"kind":"complete","summary":"Not found","found":[]}""", true).found!!.size)
+        rejected("found_required", """{"kind":"complete","summary":"Done"}""", true)
+        rejected("invalid_found", """{"kind":"complete","summary":"Done","found":[{"name":"A","number":"555"}]}""", true)
+        rejected("invalid_model_decision", """{"kind":"wait","summary":"Need input","found":[]}""", true)
+        rejected("invalid_model_decision", """{"kind":"action","summary":"Tap","action":{"type":"back"},"found":$found}""", true)
+    }
 }

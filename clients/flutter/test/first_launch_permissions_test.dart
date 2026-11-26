@@ -103,7 +103,12 @@ void main() {
         expect(microphoneRequests, 0);
         await tester.tap(find.text('Tasks').last);
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('home-pet')));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomAppBarTabs),
+            matching: find.text('Nova'),
+          ),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('Tasks').last);
         await tester.pumpAndSettle();

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/home_tab_bar.dart';
-import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
 void main() {
@@ -17,8 +16,6 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearAllTestValues);
-      final avatar = PetAvatarStore();
-      addTearDown(avatar.dispose);
       var tab = HomeTab.me, page = 0;
       await tester.pumpWidget(
         MaterialApp(
@@ -33,7 +30,6 @@ void main() {
               ),
               bottomNavigationBar: BottomAppBarTabs(
                 tab: tab,
-                avatar: avatar,
                 language: language,
                 onTap: (next) => setState(() => tab = next),
               ),
@@ -41,35 +37,37 @@ void main() {
           ),
         ),
       );
-      double? baseline;
+      double? baseline, width;
       for (final item in HomeTab.values) {
-        final key = item == HomeTab.chat
-            ? find.byKey(const ValueKey('home-pet'))
-            : find.text(item.label(language));
+        final key = find.text(item.label(language));
         expect(key, findsOneWidget);
-        if (item != HomeTab.chat) {
-          baseline ??= tester.getBottomLeft(key).dy;
-          expect(tester.getBottomLeft(key).dy, closeTo(baseline, .5));
-        }
+        baseline ??= tester.getBottomLeft(key).dy;
+        expect(tester.getBottomLeft(key).dy, closeTo(baseline, .5));
         await tester.tap(key);
         await tester.pumpAndSettle();
         expect(tab, item);
       }
-      // The pet looks out over the capsule, and all of it is the key.
-      final pet = tester.getRect(find.byKey(const ValueKey('home-pet')));
+      // Five equal keys, Nova in the middle.
       final capsule = tester.getRect(
         find.byKey(const ValueKey('home-capsule')),
       );
-      expect(pet.center.dx, closeTo(160, .5));
-      expect(pet.top, lessThan(capsule.top - 10));
-      expect(pet.bottom, lessThan(capsule.bottom));
-      await tester.tapAt(Offset(pet.center.dx, pet.top + 1));
-      await tester.pumpAndSettle();
-      expect(tab, HomeTab.chat);
-      expect(page, 0);
-      // Beside its head is still the page.
+      for (final item in HomeTab.values) {
+        final key = find.ancestor(
+          of: find.text(item.label(language)),
+          matching: find.byType(Expanded),
+        );
+        width ??= tester.getSize(key.first).width;
+        expect(tester.getSize(key.first).width, closeTo(width, .5));
+      }
+      expect(
+        tester.getCenter(find.text(HomeTab.chat.label(language))).dx,
+        closeTo(capsule.center.dx, .5),
+      );
+      // Above the capsule is still the page.
       await tester.tapAt(Offset(40, capsule.top - 8));
       expect(page, 1);
+      await tester.tap(find.text('Nova'));
+      await tester.pumpAndSettle();
       expect(
         tester.getSemantics(find.bySemanticsLabel('Nova')),
         matchesSemantics(
@@ -87,8 +85,6 @@ void main() {
   }
 
   testWidgets('a hardware keyboard reaches every key', (tester) async {
-    final avatar = PetAvatarStore();
-    addTearDown(avatar.dispose);
     final opened = <HomeTab>[];
     await tester.pumpWidget(
       MaterialApp(
@@ -96,7 +92,6 @@ void main() {
         home: Scaffold(
           bottomNavigationBar: BottomAppBarTabs(
             tab: HomeTab.chat,
-            avatar: avatar,
             language: 'en',
             onTap: opened.add,
           ),
@@ -120,8 +115,6 @@ void main() {
     tester.view.padding = const FakeViewPadding(bottom: 34);
     tester.view.viewPadding = const FakeViewPadding(bottom: 34);
     addTearDown(tester.view.reset);
-    final avatar = PetAvatarStore();
-    addTearDown(avatar.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -137,11 +130,7 @@ void main() {
               ],
             ),
           ),
-          bottomNavigationBar: BottomAppBarTabs(
-            tab: HomeTab.me,
-            avatar: avatar,
-            onTap: (_) {},
-          ),
+          bottomNavigationBar: BottomAppBarTabs(tab: HomeTab.me, onTap: (_) {}),
         ),
       ),
     );
@@ -159,8 +148,6 @@ void main() {
   testWidgets('the capsule is opaque, and outlined harder for contrast', (
     tester,
   ) async {
-    final avatar = PetAvatarStore();
-    addTearDown(avatar.dispose);
     Future<double> outline(bool contrast) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -172,7 +159,6 @@ void main() {
             child: Scaffold(
               bottomNavigationBar: BottomAppBarTabs(
                 tab: HomeTab.me,
-                avatar: avatar,
                 onTap: (_) {},
               ),
             ),
@@ -189,33 +175,5 @@ void main() {
 
     expect(await outline(false), lessThan(1));
     expect(await outline(true), 1);
-  });
-
-  testWidgets('the pet wears the accent ring when open, the voice ring on a '
-      'call', (tester) async {
-    final avatar = PetAvatarStore();
-    addTearDown(avatar.dispose);
-    Future<Color> ring(HomeTab tab, {bool calling = false}) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            bottomNavigationBar: BottomAppBarTabs(
-              tab: tab,
-              avatar: avatar,
-              calling: calling,
-              onTap: (_) {},
-            ),
-          ),
-        ),
-      );
-      final box = tester.widget<Container>(
-        find.byKey(const ValueKey('home-pet')),
-      );
-      return ((box.decoration! as BoxDecoration).border! as Border).top.color;
-    }
-
-    expect(await ring(HomeTab.tasks), Colors.transparent);
-    expect(await ring(HomeTab.chat), Nova.accent);
-    expect(await ring(HomeTab.tasks, calling: true), Nova.voice);
   });
 }

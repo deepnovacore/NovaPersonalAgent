@@ -419,14 +419,12 @@ class PetAvatarTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = language == 'zh'
-        ? '$title · 星核兽头像'
-        : '$title · Star Beast avatar';
+    final label = language == 'zh' ? '$title · 头像' : '$title · Avatar';
     return Semantics(
       button: true,
       label: label,
       child: Tooltip(
-        message: language == 'zh' ? '星核兽头像' : 'Star Beast avatar',
+        message: language == 'zh' ? '头像' : 'Avatar',
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: () =>
@@ -543,7 +541,7 @@ class _PetAvatarSettingsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  t('星核兽头像', 'Star Beast avatar'),
+                  t('头像', 'Avatar'),
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,

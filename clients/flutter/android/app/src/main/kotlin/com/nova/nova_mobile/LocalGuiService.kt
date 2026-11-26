@@ -145,6 +145,10 @@ class LocalGuiService : AccessibilityService() {
         }catch(error:Exception){result.completeExceptionally(error)}
         return result.get(10,TimeUnit.SECONDS)
     }
+    /** Package of the active window, read off the main thread. */
+    fun foregroundPackage(): String? = onMain { rootInActiveWindow?.packageName?.toString() }
+    /** One global back, outside any observation: a lookup leaving a dialer. */
+    fun back(): String = onMain { if(performGlobalAction(GLOBAL_ACTION_BACK)) "dispatched" else "rejected" }
     fun launch(packageName: String) = onMain {
         val intent=packageManager.getLaunchIntentForPackage(packageName)?:throw IllegalArgumentException("app_not_launchable")
         startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));true

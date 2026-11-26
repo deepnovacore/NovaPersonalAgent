@@ -282,8 +282,20 @@ const _zh = <String, String>{
   'Goals you set yourself live here; the directions below are not added automatically.':
       '你自己定下的目标会放在这里；下面的方向不会自动加进来。',
   'No open todos': '没有未完成的待办',
-  'No ideas yet': '还没有想法',
-  'No goals yet': '还没有目标',
+  'No ideas yet': '灵感还空着',
+  'No goals yet': '还没定目标呢',
+  'All clear': '手上的事都清空啦',
+  'Anything to remember, hand it to me and I’ll remind you when it’s time.':
+      '有要记的随手丢给我，到点我提醒你。',
+  'Park passing thoughts here. When you want to dig into one, we’ll talk it through.':
+      '冒出来的念头先放这儿，\n哪天想展开了，我们一起聊。',
+  'What’s one thing you’d like to get done lately? I’ll break it into small steps.':
+      '说说最近想做成的一件事？\n我帮你拆成一步步的小事。',
+  'Talk it over with Nova': '和 Nova 聊聊',
+  'I want to set a goal: ': '我想定个目标：',
+  'Note a to-do': '记一件事',
+  'Note an idea': '记个想法',
+  'Write one myself': '自己写一个',
   'Recently busy': '最近在忙',
   'Pick up next': '可以接着做',
   'Directions to set': '可以定下的方向',

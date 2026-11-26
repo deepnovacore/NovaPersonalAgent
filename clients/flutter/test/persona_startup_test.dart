@@ -151,7 +151,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 20));
         }
         expect(
-          find.text('Could not open local chat. Please retry.'),
+          find.text('The chat didn’t open. Try again?'),
           findsNothing,
           reason: persona.id,
         );
@@ -161,7 +161,7 @@ void main() {
           chat.host.store.conversation(ConversationStore.mainId)['messages'],
           saved == null ? isEmpty : hasLength(saved['messages'] as int),
         );
-        expect(chat.onVoice, isNotNull);
+        expect(find.byKey(const ValueKey('home.call')), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 100)),

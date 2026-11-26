@@ -87,6 +87,9 @@ interface INovaShell {
     /** releaseAll() and exit the helper process (unpair / uninstall path). */
     void destroy() = 14;
 
+    /** INovaCallAudio of this helper; same caller rule. */
+    IBinder callAudio() = 15;
+
     /**
      * Id of the task on top of the main display when it belongs to packageName and startApp launched
      * that package on the own display displayId; -1 otherwise. Read-only.

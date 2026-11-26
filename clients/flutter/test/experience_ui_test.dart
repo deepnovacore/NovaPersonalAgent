@@ -81,7 +81,7 @@ void main() {
               throw const AgentFailure('experience_enrollment_required'),
           experiencePersona: persona,
         );
-        var picked = 0, redeemed = 0, voiced = 0;
+        var picked = 0, redeemed = 0;
         final key = GlobalKey<LocalChatPanelState>();
         await tester.pumpWidget(
           MaterialApp(
@@ -93,7 +93,6 @@ void main() {
                 onModelSettings: () => picked++,
                 onChooseModel: () => picked++,
                 onExperienceCode: () => redeemed++,
-                onVoice: () => voiced++,
               ),
             ),
           ),
@@ -116,8 +115,8 @@ void main() {
         expect(picked, 1);
         key.currentState!.prefill('');
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('实时语音'));
-        expect(voiced, 1);
+        // Calling Nova lives in the header, not the composer.
+        expect(find.byTooltip('实时语音'), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
         host.dispose();
       },

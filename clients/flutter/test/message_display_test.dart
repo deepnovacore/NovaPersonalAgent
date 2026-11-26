@@ -120,7 +120,7 @@ void main() {
       expect(find.textContaining('最终答复', findRichText: true), findsOneWidget);
       expect(find.text('保留的部分回复', findRichText: true), findsOneWidget);
       expect(find.text('已停止生成'), findsNWidgets(2));
-      expect(find.text('模型服务拒绝访问，请检查密钥与服务权限。'), findsOneWidget);
+      expect(find.text('模型服务不认这把钥匙。去「设置 › 模型服务」看看密钥对不对。'), findsOneWidget);
       await tester.tap(find.text('打开作品'));
       await tester.pumpAndSettle();
       expect(workspace.opened, ['nova-file:///workspace/index.html']);

@@ -19,7 +19,7 @@ import 'package:nova_mobile/services/preferences.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/ui/app.dart';
 import 'package:nova_mobile/voice/voice_delegate.dart';
-import 'package:nova_mobile/ui/theme.dart';
+import 'package:nova_mobile/ui/components.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'agent_chat_test.dart' show FakeNative;
 import 'agent_core_test.dart' show MemoryPersistence;
@@ -80,12 +80,47 @@ Future<ModelSettings> _settings() async {
   return settings;
 }
 
+/// Holds [target] and picks [choice] from the message menu.
+Future<void> hold(WidgetTester tester, Finder target, [String? choice]) async {
+  await tester.longPress(target);
+  await tester.pumpAndSettle();
+  if (choice != null) {
+    await tester.tap(find.text(choice));
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<void> dismissMenu(WidgetTester tester) async {
+  await tester.tapAt(const Offset(4, 4));
+  await tester.pumpAndSettle();
+}
+
+List<String> mockClipboard(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    ),
+  );
+  return copied;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   testWidgets(
-    'assistant actions persist exclusive feedback and rerun only latest reply',
+    'holding the latest reply reruns it, never an older one or while blocked',
     (tester) async {
       final persistence = MemoryPersistence();
       final store = ConversationStore(persistence);
@@ -115,29 +150,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Like'), findsNWidgets(2));
-      expect(find.byTooltip('Dislike'), findsNWidgets(2));
-      expect(find.byTooltip('Regenerate'), findsOneWidget);
-      await tester.tap(find.byTooltip('Like').last);
-      await tester.pumpAndSettle();
-      expect(
-        (store.conversation(id)['messages'] as List).last['feedback'],
-        'like',
-      );
-      await tester.tap(find.byTooltip('Dislike').last);
-      await tester.pumpAndSettle();
-      final reopened = ConversationStore(persistence);
-      await reopened.open();
-      expect(
-        (reopened.conversation(id)['messages'] as List).last['feedback'],
-        'dislike',
-      );
-      await tester.tap(find.byTooltip('Dislike').last);
-      await tester.pumpAndSettle();
-      expect(
-        (store.conversation(id)['messages'] as List).last['feedback'],
-        isNull,
-      );
+      expect(find.byTooltip('Like'), findsNothing);
+      await hold(tester, find.text('old answer'));
+      expect(find.text('Regenerate'), findsNothing);
+      await dismissMenu(tester);
       for (final blocked in ['busy', 'voice', 'external', 'device']) {
         host.busy = blocked == 'busy';
         host.deviceHeldByOther = () => blocked == 'device';
@@ -154,17 +170,10 @@ void main() {
             ),
           ),
         );
-        expect(
-          tester
-              .widget<IconButton>(
-                find.ancestor(
-                  of: find.byTooltip('Regenerate'),
-                  matching: find.byType(IconButton),
-                ),
-              )
-              .onPressed,
-          isNull,
-        );
+        await hold(tester, find.text('last answer'));
+        expect(find.text('Copy'), findsOneWidget);
+        expect(find.text('Regenerate'), findsNothing, reason: blocked);
+        await dismissMenu(tester);
       }
       host.busy = false;
       host.deviceHeldByOther = null;
@@ -179,8 +188,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.byTooltip('Regenerate'));
-      await tester.pumpAndSettle();
+      await hold(tester, find.text('last answer'), 'Regenerate');
       final request = model.requests.single;
       expect(request.last['content'], text);
       expect(jsonEncode(request), isNot(contains('last answer')));
@@ -246,14 +254,12 @@ void main() {
       find.textContaining('Dispatched steps are accounted for'),
       findsOneWidget,
     );
-    await tester.tap(find.byTooltip('Regenerate'));
-    await tester.pumpAndSettle();
+    await hold(tester, find.byType(MessageHold).last, 'Regenerate');
     expect(find.text('Regenerate?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(executions, 1);
-    await tester.tap(find.byTooltip('Regenerate'));
-    await tester.pumpAndSettle();
+    await hold(tester, find.byType(MessageHold).last, 'Regenerate');
     await tester.tap(find.widgetWithText(TextButton, 'Regenerate'));
     await tester.pumpAndSettle();
     expect(executions, 1);
@@ -426,26 +432,10 @@ void main() {
     },
   );
 
-  testWidgets('every text message has a copy button that copies its text', (
+  testWidgets('holding a text message copies it; no keys under messages', (
     tester,
   ) async {
-    final semantics = tester.ensureSemantics();
-    final copied = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied.add((call.arguments as Map)['text'] as String);
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final copied = mockClipboard(tester);
     final store = ConversationStore(MemoryPersistence());
     await store.open();
     final id = await store.create();
@@ -476,6 +466,7 @@ void main() {
       'content': 'the answer [file](nova-file:///workspace/a.pdf)',
       'reasoning_content': 'secret thoughts',
     });
+    List messages() => store.conversation(id)['messages'] as List;
     final host = AgentCoreHost(store: store, settings: ModelSettings());
     addTearDown(host.dispose);
     await tester.pumpWidget(
@@ -485,54 +476,53 @@ void main() {
         ),
       ),
     );
-    final buttons = find.byTooltip('Copy');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Copy'), findsNothing);
+    expect(find.byIcon(LucideIcons.thumbsUp), findsNothing);
+    expect(find.byIcon(LucideIcons.thumbsDown), findsNothing);
     // Only the user message and the final answer; not tool or thinking rows.
-    expect(buttons, findsNWidgets(2));
-    expect(find.byTooltip('Like'), findsOneWidget);
-    expect(find.byTooltip('Dislike'), findsOneWidget);
-    expect(
-      (tester.getCenter(buttons.last).dx -
-              tester.getCenter(find.byTooltip('Like')).dx)
-          .abs(),
-      lessThanOrEqualTo(96),
-      reason: 'Copy belongs to the same compact action group as feedback',
+    final held = find.byWidgetPredicate(
+      (w) => w is MessageHold,
+      skipOffstage: false,
     );
-    expect(tester.getSemantics(buttons.first).tooltip, 'Copy');
-    expect(tester.getSize(buttons.first).width, greaterThanOrEqualTo(32));
+    expect(held, findsNWidgets(2));
 
-    await tester.tap(buttons.first);
-    await tester.pump();
+    final user = messages()[0]['time'];
+    await hold(tester, find.byKey(ValueKey('message:$user:user')), 'Copy');
     expect(copied, ['hello there']);
-    expect(find.byTooltip('Copied'), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1600));
-    expect(find.byTooltip('Copied'), findsNothing);
+    expect(find.text('Copied'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Copy').last);
-    await tester.pump();
+    final answer = messages().last['time'];
+    await hold(
+      tester,
+      find.byKey(ValueKey('message:$answer:assistant')),
+      'Copy',
+    );
     expect(copied.last, 'the answer [file](nova-file:///workspace/a.pdf)');
-    await tester.pump(const Duration(milliseconds: 1600));
-    semantics.dispose();
+
+    // A keyboard reaches the same menu: focus the message, press the menu key.
+    Focus.of(
+      tester.element(
+        find
+            .descendant(
+              of: find.byKey(ValueKey('message:$user:user')),
+              matching: find.byType(GestureDetector),
+            )
+            .first,
+      ),
+    ).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    expect(copied.last, 'hello there');
   });
 
-  testWidgets('assistant actions appear once per turn on its last text', (
+  testWidgets('an assistant turn copies whole; only the latest regenerates', (
     tester,
   ) async {
-    final copied = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied.add((call.arguments as Map)['text'] as String);
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final copied = mockClipboard(tester);
     final store = ConversationStore(MemoryPersistence());
     await store.open();
     final id = await store.create();
@@ -561,8 +551,6 @@ void main() {
     await store.append(id, {'role': 'user', 'content': 'thanks'});
     await store.append(id, {'role': 'assistant', 'content': 'first part'});
     await store.append(id, {'role': 'assistant', 'content': 'last part'});
-    List messages() => store.conversation(id)['messages'] as List;
-    await store.setFeedback(id, messages()[3]['time'] as String, 'like');
     final model = _Model();
     final host = AgentCoreHost(
       store: store,
@@ -578,80 +566,25 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    // Greeting, two user messages and two assistant turns.
-    expect(find.byTooltip('Copy'), findsNWidgets(5));
-    expect(find.byTooltip('Like'), findsNWidgets(3));
-    expect(find.byTooltip('Dislike'), findsNWidgets(3));
-    expect(find.byTooltip('Regenerate'), findsOneWidget);
-    for (final tail in ['welcome', 'opened', 'last part']) {
-      final time = messages().firstWhere((m) => m['content'] == tail)['time'];
-      expect(find.byKey(ValueKey('copy:$time:assistant')), findsOneWidget);
-    }
-    expect(
-      tester.getCenter(find.byTooltip('Regenerate')).dy,
-      greaterThan(tester.getCenter(find.text('last part')).dy),
-    );
 
-    final openedTime = messages().firstWhere(
-      (m) => m['content'] == 'opened',
-    )['time'];
-    await tester.tap(find.byKey(ValueKey('copy:$openedTime:assistant')));
-    await tester.pump();
+    await hold(tester, find.text('opened'), 'Copy');
     expect(copied.last, 'on it\n\nopened');
-    await tester.pump(const Duration(milliseconds: 1600));
-    final greetingTime = messages()[1]['time'];
-    await tester.tap(find.byKey(ValueKey('copy:$greetingTime:assistant')));
-    await tester.pump();
+    await hold(tester, find.text('welcome'), 'Copy');
     expect(copied.last, 'hello\n\nwelcome');
-    await tester.pump(const Duration(milliseconds: 1600));
 
-    // The earlier feedback on "on it" is the turn's, and toggles there.
-    final likes = find.byWidgetPredicate(
-      (w) => w is Icon && w.icon == LucideIcons.thumbsUp,
-    );
-    expect(likes, findsNWidgets(3));
-    // The chosen reaction is drawn in the accent colour.
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is IconButton &&
-            (w.icon as Icon).icon == LucideIcons.thumbsUp &&
-            w.color == Nova.accent,
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.byTooltip('Dislike').at(1));
-    await tester.pumpAndSettle();
-    expect(messages()[3]['feedback'], 'dislike');
-    expect(messages()[6]['feedback'], isNull);
-    await tester.tap(find.byTooltip('Dislike').at(1));
-    await tester.pumpAndSettle();
-    expect(messages()[3]['feedback'], isNull);
-    await tester.tap(find.byTooltip('Like').last);
-    await tester.pumpAndSettle();
-    expect(messages().last['feedback'], 'like');
-    expect(messages()[messages().length - 2]['feedback'], isNull);
+    await hold(tester, find.text('opened'));
+    expect(find.text('Regenerate'), findsNothing);
+    await dismissMenu(tester);
+    await hold(tester, find.text('last part'));
+    expect(find.text('Regenerate'), findsOneWidget);
+    expect(find.text('Copy'), findsOneWidget);
+    await dismissMenu(tester);
   });
 
   testWidgets('a late delegate result joins the turn that dispatched it', (
     tester,
   ) async {
-    final copied = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied.add((call.arguments as Map)['text'] as String);
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final copied = mockClipboard(tester);
     final store = ConversationStore(MemoryPersistence());
     await store.open();
     final id = await store.create();
@@ -675,7 +608,6 @@ void main() {
       'delegate_context': 'ctx',
       'delegate_status': 'returned',
     });
-    List messages() => store.conversation(id)['messages'] as List;
     final host = AgentCoreHost(store: store, settings: ModelSettings());
     addTearDown(host.dispose);
     await tester.pumpWidget(
@@ -686,41 +618,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Like'), findsNWidgets(2));
-    final opening = messages()[1]['time'];
-    final sunny = messages()[4]['time'];
-    final result = messages()[5]['time'];
-    expect(find.byKey(ValueKey('copy:$opening:assistant')), findsNothing);
-    expect(find.byKey(ValueKey('copy:$sunny:assistant')), findsOneWidget);
-    await tester.tap(find.byKey(ValueKey('copy:$result:assistant')));
-    await tester.pump();
+    await hold(tester, find.text('notes opened'), 'Copy');
     expect(copied.last, 'opening notes\n\nnotes opened');
-    await tester.pump(const Duration(milliseconds: 1600));
-    await tester.tap(find.byKey(ValueKey('copy:$sunny:assistant')));
-    await tester.pump();
-    expect(copied.last, 'sunny');
-    await tester.pump(const Duration(milliseconds: 1600));
+    await hold(tester, find.text('sunny'));
     // Rerunning the latest turn would also drop the late result: no rerun.
-    expect(find.byTooltip('Regenerate'), findsNothing);
-
-    // While the latest turn still runs, its stored text has no actions yet.
-    host.busy = true;
-    host.activeConversationId = id;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: LocalChatPanel(host: host, conversationId: id, language: 'en'),
-        ),
-      ),
-    );
-    expect(find.byKey(ValueKey('copy:$sunny:assistant')), findsNothing);
-    expect(find.byKey(ValueKey('copy:$result:assistant')), findsOneWidget);
-    host.busy = false;
-    host.activeConversationId = null;
+    expect(find.text('Regenerate'), findsNothing);
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    expect(copied.last, 'sunny');
   });
 
-  testWidgets('no copy button on a message that is still streaming', (
+  testWidgets('a message that is still streaming cannot be held', (
     tester,
   ) async {
     final store = ConversationStore(MemoryPersistence());
@@ -743,14 +651,12 @@ void main() {
     final turn = host.send(id, 'question');
     await tester.pump();
     await tester.pump();
-    // The stored user message is final; the pending reply has no copy button.
-    expect(find.byTooltip('Copy'), findsOneWidget);
-    expect(find.byTooltip('Like'), findsNothing);
-    expect(find.byTooltip('Regenerate'), findsNothing);
+    // The stored user message is final; the pending reply is not.
+    expect(find.byType(MessageHold), findsOneWidget);
     model.gate!.complete();
     await turn;
     await tester.pump();
-    expect(find.byTooltip('Copy'), findsNWidgets(2));
+    expect(find.byType(MessageHold), findsNWidgets(2));
   });
 
   testWidgets('clearing names the diary only when it cites the chat', (
@@ -817,7 +723,9 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 10));
       }
-      await tester.tap(find.byKey(const ValueKey('global.clear')));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.clear')));
       await tester.pumpAndSettle();
       expect(find.text('Clear this conversation?'), findsOneWidget);
       expect(
@@ -886,11 +794,21 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(host.busy, isTrue);
-    final blocked = tester.widget<IconButton>(
-      find.byKey(const ValueKey('global.clear')),
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('drawer.clear')),
+        matching: find.text('A task is running'),
+      ),
+      findsOneWidget,
     );
-    expect(blocked.onPressed, isNull);
-    expect(blocked.tooltip, 'A task is running. Clear after it ends.');
+    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
+    await tester.pump();
+    expect(find.text('Clear this conversation?'), findsNothing);
+    tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(await host.clearConversation(main), isFalse);
     model.gate!.complete();
     await running;
@@ -898,14 +816,18 @@ void main() {
     model.gate = null;
     model.requests.clear();
 
-    await tester.tap(find.byKey(const ValueKey('global.clear')));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
     await tester.pumpAndSettle();
     expect(find.text('Clear this conversation?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.text('old reply'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('global.clear')));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear'));
     await tester.pumpAndSettle();

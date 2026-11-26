@@ -99,6 +99,7 @@ internal object SnapshotReader {
                             selected = n.isSelected,
                             enabled = n.isEnabled,
                             stateDescription = stateDescription(n),
+                            aggregated = own == null && label.isNotEmpty(),
                             input = if (n.isEditable && !n.isPassword) inputState(if (showingHint(n)) null else n.text, typed) else null,
                         )
                         val hint = namedByHint(n, own)

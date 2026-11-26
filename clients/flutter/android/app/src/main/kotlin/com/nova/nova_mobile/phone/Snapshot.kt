@@ -38,6 +38,8 @@ data class UiElement(
     val stateDescription: String? = null,
     val packageName: String? = null,
     val className: String? = null,
+    /** Named by its descendants' joined texts (an unnamed clickable container); not on the wire. */
+    val aggregated: Boolean = false,
     val input: String? = null,
 )
 

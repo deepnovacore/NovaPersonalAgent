@@ -463,10 +463,7 @@ class DictationStatus extends StatelessWidget {
       '麦克风正被其他功能使用',
       'The microphone is in use by another feature',
     ),
-    _ => t(
-      '暂时无法识别语音，草稿已保留',
-      'Speech recognition unavailable. Draft preserved.',
-    ),
+    _ => t('刚才没听清，草稿给你留着。', 'I didn’t catch that. Your draft is kept.'),
   };
 
   String _clock(Duration captured) {

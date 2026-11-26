@@ -8,7 +8,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Phone calls: granted to Nova by its shell helper during call setup, never requested from Play. -->
+    <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
+    <uses-permission android:name="android.permission.CALL_COMPANION_APP" tools:ignore="ProtectedPermissions" />
+    <!-- Outgoing agent calls are placed with the owner's SIM after a runtime prompt. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Incoming call offers: whether a caller is a saved contact (row ids only, never names). -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <permission android:name="${applicationId}.permission.MIPUSH_RECEIVE" android:protectionLevel="signature" />
     <uses-permission android:name="${applicationId}.permission.MIPUSH_RECEIVE" />
     <application
@@ -78,6 +86,21 @@
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/local_gui_service" />
         </service>
+        <service android:name=".calls.NovaInCallService"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <intent-filter><action android:name="android.telecom.InCallService" /></intent-filter>
+            <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="false" />
+        </service>
+        <service android:name=".calls.CallForegroundService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started phone call on the user's own SIM in which an AI assistant speaks; the user can take over or hang up from the notification" />
+        </service>
+        <service android:name=".calls.CallStandbyService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user-enabled incoming call assistant available in the background with a visible ongoing notification; no microphone or call audio while idle" />
+        </service>
+        <receiver android:name=".calls.CallOfferActions" android:exported="false" />
         <service android:name=".NovaScheduleJob"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />

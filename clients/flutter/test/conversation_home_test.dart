@@ -125,7 +125,7 @@ void main() {
       addTearDown(host.dispose);
       await tester.pumpWidget(_home(host));
       expect(find.text('新的对话'), findsNothing);
-      expect(find.text('独立的事，在这里处理'), findsOneWidget);
+      expect(find.text('想专门办的事，放这儿'), findsOneWidget);
       expect(store.conversations, hasLength(3));
       await store.append(first, {
         'role': 'user',
@@ -136,7 +136,7 @@ void main() {
       expect(find.text('Synthetic first message'), findsWidgets);
       expect(find.byType(NovaTile), findsOneWidget);
       expect(find.text('今天'), findsOneWidget);
-      expect(find.text('独立的事，在这里处理'), findsNothing);
+      expect(find.text('想专门办的事，放这儿'), findsNothing);
       expect(store.conversations, hasLength(3));
       await tester.pumpWidget(const SizedBox());
     },

@@ -199,7 +199,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final text in ['电脑在线', '电脑离线', '暂时无法连接', '等待电脑批准']) {
+      for (final text in ['电脑在线', '电脑离线', '暂时连不上', '等待电脑批准']) {
         expect(find.text(text), findsOneWidget);
       }
       expect(find.byIcon(LucideIcons.circleCheck), findsOneWidget);

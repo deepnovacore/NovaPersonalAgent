@@ -1,0 +1,105 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/home_header.dart';
+import 'package:nova_mobile/ui/pet_avatar.dart';
+import 'package:nova_mobile/ui/theme.dart';
+
+void main() {
+  Future<void> pump(
+    WidgetTester tester,
+    PetAvatarStore avatar, {
+    bool calling = false,
+    bool callAvailable = true,
+    bool callVisible = true,
+    VoidCallback? onMenu,
+    VoidCallback? onCall,
+  }) => tester.pumpWidget(
+    MaterialApp(
+      theme: novaTheme(),
+      home: Scaffold(
+        appBar: NovaHomeHeader(
+          avatar: avatar,
+          onMenu: onMenu ?? () {},
+          onCall: onCall ?? () {},
+          calling: calling,
+          callAvailable: callAvailable,
+          callVisible: callVisible,
+        ),
+      ),
+    ),
+  );
+
+  for (final width in [320.0, 430.0]) {
+    testWidgets('menu left, pet centred, call right at $width pt', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 700);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      final avatar = PetAvatarStore();
+      addTearDown(avatar.dispose);
+      var menu = 0, call = 0;
+      await pump(tester, avatar, onMenu: () => menu++, onCall: () => call++);
+      final pet = tester.getRect(find.byKey(const ValueKey('home-pet')));
+      final left = tester.getRect(find.byKey(const ValueKey('home.menu')));
+      final right = tester.getRect(find.byKey(const ValueKey('home.call')));
+      expect(pet.center.dx, closeTo(width / 2, .5));
+      expect(left.right, lessThan(pet.left));
+      expect(right.left, greaterThan(pet.right));
+      expect(left.size, const Size(44, 44));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.tap(find.byKey(const ValueKey('home.call')));
+      expect((menu, call), (1, 1));
+      expect(find.text('Nova'), findsOneWidget);
+      expect(find.textContaining('独立运行'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a call in progress rings the pet and leads back', (
+    tester,
+  ) async {
+    final avatar = PetAvatarStore();
+    addTearDown(avatar.dispose);
+    Color ring() {
+      final box = tester.widget<AnimatedContainer>(
+        find.ancestor(
+          of: find.byKey(const ValueKey('home-pet')),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      return ((box.decoration! as BoxDecoration).border! as Border).top.color;
+    }
+
+    await pump(tester, avatar);
+    expect(ring(), Colors.transparent);
+    expect(find.byTooltip('和 Nova 通话'), findsOneWidget);
+    var back = 0;
+    await pump(
+      tester,
+      avatar,
+      calling: true,
+      callAvailable: false,
+      onCall: () => back++,
+    );
+    await tester.pumpAndSettle();
+    expect(ring(), Nova.voice);
+    await tester.tap(find.byTooltip('回到通话'));
+    expect(back, 1);
+  });
+
+  testWidgets('an unavailable call is greyed, a hidden one gone', (
+    tester,
+  ) async {
+    final avatar = PetAvatarStore();
+    addTearDown(avatar.dispose);
+    var call = 0;
+    await pump(tester, avatar, callAvailable: false, onCall: () => call++);
+    await tester.tap(find.byKey(const ValueKey('home.call')));
+    expect(call, 0);
+    await pump(tester, avatar, callVisible: false);
+    expect(find.byKey(const ValueKey('home.call')), findsNothing);
+  });
+}

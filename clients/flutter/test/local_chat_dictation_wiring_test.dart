@@ -35,7 +35,6 @@ class _ComposerFixture {
 
   Widget panel(
     String conversation, {
-    VoidCallback? onVoice,
     Future<void> Function(String, ToolApproval)? onTaskText,
   }) => MaterialApp(
     home: Scaffold(
@@ -43,7 +42,6 @@ class _ComposerFixture {
         key: key,
         host: host,
         conversationId: conversation,
-        onVoice: onVoice,
         onTaskText: onTaskText,
         audioOwner: owner,
         dictationAudio: audio,
@@ -253,26 +251,20 @@ void main() {
     await fixture.close(tester);
   });
 
-  testWidgets('live voice and send share one key', (tester) async {
+  testWidgets('the send key only sends; live voice is in the header', (
+    tester,
+  ) async {
     final fixture = _ComposerFixture();
     await fixture.open();
-    var calls = 0;
-    await tester.pumpWidget(
-      fixture.panel(fixture.first, onVoice: () => calls++),
-    );
+    await tester.pumpWidget(fixture.panel(fixture.first));
     await tester.pumpAndSettle();
-    final key = tester.getCenter(find.byTooltip('实时语音'));
+    expect(find.byTooltip('实时语音'), findsNothing);
+    // An empty composer shows no send key; it appears with the first word.
     expect(find.byTooltip('发送'), findsNothing);
-    await tester.tap(find.byTooltip('实时语音'));
-    await tester.pumpAndSettle();
-    expect(calls, 1);
     await tester.enterText(find.byType(TextField), '你好');
     await tester.pumpAndSettle();
     expect(find.byTooltip('实时语音'), findsNothing);
-    expect(tester.getCenter(find.byTooltip('发送')), key);
-    await tester.enterText(find.byType(TextField), '');
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('实时语音'), findsOneWidget);
+    expect(find.byTooltip('发送'), findsOneWidget);
     await fixture.close(tester);
   });
 
@@ -282,7 +274,7 @@ void main() {
     addTearDown(tester.view.reset);
     final fixture = _ComposerFixture();
     await fixture.open();
-    await tester.pumpWidget(fixture.panel(fixture.first, onVoice: () {}));
+    await tester.pumpWidget(fixture.panel(fixture.first));
     await tester.pumpAndSettle();
     expect(
       tester.getSize(find.byType(TextField)).width,

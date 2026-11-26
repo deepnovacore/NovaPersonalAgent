@@ -55,13 +55,19 @@ Future<Preferences> _openApp(WidgetTester tester, {bool? saved}) async {
 Future<void> _choose(WidgetTester tester, String choice) async {
   await tester.tap(find.text('Me'));
   await tester.pumpAndSettle();
-  await tester.tap(find.byTooltip('Settings'));
+  await tester.tap(find.byKey(const ValueKey('home.menu')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('drawer.settings')));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Message display'));
   await tester.pumpAndSettle();
   expect(find.text('Full process'), findsOneWidget);
   expect(find.text('Concise'), findsOneWidget);
   await tester.tap(find.text(choice));
+  await tester.pumpAndSettle();
+  // The choice closes its sheet; settings stays until the owner goes back.
+  expect(find.text('Settings'), findsOneWidget);
+  await tester.pageBack();
   await tester.pumpAndSettle();
 }
 

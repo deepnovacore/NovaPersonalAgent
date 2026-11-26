@@ -48,6 +48,21 @@ class LoginWallTest {
         wall.check(close())
     }
 
+    @Test fun aLookupNeverHandsOverItEndsAsNotFound() {
+        val wall = LoginWall(lookup = true)
+        assertEquals(LoginWall.LOOKUP_FIRST_NOTE, wall.observe(login()))
+        wall.check(close())
+        wall.observe(results())
+        assertEquals(LoginWall.LOOKUP_NOTE, wall.observe(login()))
+        wall.check(close())
+        wall.observe(results())
+        wall.observe(login())
+        for (refused in listOf(close(), handOver())) {
+            try { wall.check(refused); fail("accepted") } catch (e: IllegalArgumentException) { assertEquals(LoginWall.CODE, e.message) }
+        }
+        wall.check(decision("""{"kind":"complete","summary":"The app requires login"}"""))
+    }
+
     @Test fun theLoopRepairsADismissalIntoAHandOver() {
         var n = 0
         var reason = ""

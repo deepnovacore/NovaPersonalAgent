@@ -210,7 +210,9 @@ class TimelinePage extends StatelessWidget {
           '$briefs ${briefs == 1 ? 'morning brief' : 'morning briefs'}',
         ),
     ];
-    if (parts.isEmpty) return t('今天暂无安排', 'No plans today');
+    if (parts.isEmpty) {
+      return t('今天没有安排，难得轻松', 'A free day today');
+    }
     return parts.join(' · ');
   }
 
@@ -333,7 +335,10 @@ class TimelinePage extends StatelessWidget {
   ) => [
     if (groups.isEmpty)
       EmptyNote(
-        t('还没有安排', 'No plans yet'),
+        t(
+          '今天还空着。跟我说说今天的计划，我帮你排进时间线。',
+          'Nothing here yet. Tell me your plans for today and I’ll put them on the timeline.',
+        ),
         glyph: DayArcIcon(color: Nova.tertiary, size: 34),
       )
     else
