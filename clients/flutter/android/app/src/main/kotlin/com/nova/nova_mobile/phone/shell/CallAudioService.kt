@@ -283,7 +283,13 @@ class CallAudioService(
 
         private fun write(buffer: ByteArray, length: Int): Boolean {
             val target = synchronized(trackLock) { track } ?: return false
-            val written = target.write(buffer, 0, length, AudioTrack.WRITE_BLOCKING)
+            val written = try {
+                target.write(buffer, 0, length, AudioTrack.WRITE_BLOCKING)
+            } catch (e: IllegalStateException) {
+                // [watchPlayback] released this track while the write blocked: drop the chunk, keep the call.
+                if (target === synchronized(trackLock) { track }) throw e
+                0
+            }
             // A track replaced or flushed mid-write only loses this chunk.
             if (written < 0 && target === synchronized(trackLock) { track }) return false
             upBytes += maxOf(written, 0)

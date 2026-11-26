@@ -96,6 +96,13 @@ void main() {
       // Newest first; one line per item.
       expect(view.work!.text, '周报\n示例项目：整理接口');
       expect(view.work!.names, ['周报', '示例项目']);
+      // Each work item can be opened and forgotten on its own.
+      expect(view.workItems.map((w) => w.names), [
+        ['周报'],
+        ['示例项目'],
+      ]);
+      final one = view.without({view.workItems.last.key});
+      expect(one.work!.text, '周报');
       expect(view.interests.first.title, '兴趣6');
       expect(view.interests, hasLength(7));
       // A keyword that names an interest shows once, as the interest; the

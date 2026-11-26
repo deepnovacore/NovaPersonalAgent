@@ -522,6 +522,34 @@ class ProfileRepository {
 
   static const maxSuppressed = 500;
 
+  /// What was forgotten, newest first, as (section, normalized name).
+  List<({String section, String name})> get suppressedRows => [
+    for (final row in (_value?['suppressed'] as List? ?? const []).reversed)
+      if (row is Map && row['key'] is String && row['text_norm'] is String)
+        (section: row['key'] as String, name: row['text_norm'] as String),
+  ];
+
+  /// Lets a forgotten item show again; the next generation may write it back.
+  Future<void> unsuppress(String section, String name) {
+    final result = _tail.then((_) async {
+      final current = _value;
+      if (current == null || value == null) return;
+      final norm = profileEntryKey(name);
+      final rows = [
+        for (final row in current['suppressed'] as List? ?? const [])
+          if (!(row is Map &&
+              row['key'] == section &&
+              row['text_norm'] == norm))
+            row,
+      ];
+      final next = {...current, 'suppressed': rows};
+      await persistence.write(jsonEncode(next));
+      _replace(next);
+    });
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
   /// Forgets profile items for good: [names] are item names of [section]
   /// (work titles, interest labels, keyword texts) or the about text.
   Future<void> suppress(String section, Iterable<String> names) {

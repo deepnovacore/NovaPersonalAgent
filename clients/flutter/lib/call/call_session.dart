@@ -138,10 +138,17 @@ class CallSession extends ChangeNotifier {
   /// The owner speaks from here on; the agent leaves and does not return.
   Future<void> takeover() async {
     final id = _callId;
-    if (id == null || stage == CallStage.ended) return;
+    if (id == null || stage == CallStage.ended || _hangingUp) return;
+    _hangingUp = true;
     _localReason = 'takeover';
+    notifyListeners();
     await _quietly(() => platform.takeover(id));
+    // Like hanging up: a lost `ended` event must not hold the sheet open.
+    Timer(const Duration(seconds: 8), () => _finish(_outcome('takeover', 0)));
   }
+
+  /// The owner asked to take the call and the agent is leaving.
+  bool get handingOver => _hangingUp && _localReason == 'takeover';
 
   void _stage(CallStage next) {
     if (stage == CallStage.ended) return;

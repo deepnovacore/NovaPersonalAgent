@@ -157,6 +157,8 @@ class VirtualScreen(
         val moved = effects.admit { s.moveTask(top, d.displayId) }
         debug("spill moved=$moved")
         if (!moved) return null
+        // One action spills at most once: a later arrival in the window is the user's, never pulled back again.
+        spill = null
         runTasks += top
         val start = SystemClock.uptimeMillis()
         while (SystemClock.uptimeMillis() - start < RECLAIM_WAIT_MS && active()) {

@@ -75,6 +75,14 @@ const _prefixes = <String, (String, String)>{
 };
 
 const _reasons = <String, (String, String)>{
+  'model_login_wall_needs_user': (
+    '这一步需要你登录，登录好后 Nova 再继续',
+    'This step needs you to sign in; Nova continues after that',
+  ),
+  'model_observe_unchanged_screen': (
+    '屏幕一直没有变化，任务先停下了',
+    'The screen stopped changing, so the task paused',
+  ),
   'repeat_tap_same_element': (
     '同一个按钮刚点过，为避免反复切换没有再点',
     'Just tapped this same control; not tapping it again',

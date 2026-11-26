@@ -188,6 +188,10 @@ void main() {
     final done = await talking(s);
     await s.takeover();
     expect(platform.calls('takeover'), hasLength(1));
+    expect(s.handingOver, isTrue);
+    // A second tap while the agent leaves sends nothing more.
+    await s.takeover();
+    expect(platform.calls('takeover'), hasLength(1));
     platform.push('ended', {'reason': 'local_hangup', 'connectedMs': 9000});
     final outcome = await done;
     expect(outcome.status, CallStatus.takenOver);

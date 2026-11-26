@@ -125,6 +125,8 @@ class CallController extends ChangeNotifier {
   @override
   void dispose() {
     unawaited(_events?.cancel());
+    final live = session;
+    if (live != null) unawaited(live.hangup());
     super.dispose();
   }
 

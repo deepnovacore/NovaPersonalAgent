@@ -972,7 +972,12 @@ class AgentCoreHost extends ChangeNotifier {
                 .where(
                   (e) =>
                       e['function']['name'] != 'web_fetch' &&
-                      !(e['function']['name'] as String).startsWith('browser_'),
+                      !(e['function']['name'] as String).startsWith(
+                        'browser_',
+                      ) &&
+                      // Remote MCP servers take free-form arguments, so the
+                      // same fence keeps personal context from leaving here.
+                      !(e['function']['name'] as String).startsWith('mcp_'),
                 )
                 .toList();
           }

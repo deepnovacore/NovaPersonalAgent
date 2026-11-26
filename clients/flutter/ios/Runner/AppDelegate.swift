@@ -42,6 +42,7 @@ import Network
   }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
+    if let task = response.notification.request.content.userInfo["nova_task"] as? String { NovaScheduleBridge.openedTask = task }
     super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 

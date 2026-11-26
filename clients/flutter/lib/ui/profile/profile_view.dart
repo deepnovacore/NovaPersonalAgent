@@ -62,7 +62,7 @@ class ProfileView {
   const ProfileView({
     this.about,
     this.coreTags = const [],
-    this.work,
+    this.workItems = const [],
     this.interests = const [],
     this.keywords = const [],
     this.memory = const [],
@@ -77,7 +77,28 @@ class ProfileView {
 
   /// The three newest keywords that are not already an interest.
   final List<ProfileItem> coreTags;
-  final ProfileItem? work;
+
+  /// Each work item on its own, so one can be opened and forgotten alone.
+  final List<ProfileItem> workItems;
+
+  /// The work section as one card: every item on its own line.
+  ProfileItem? get work => workItems.isEmpty
+      ? null
+      : ProfileItem(
+          section: 'work',
+          title: '工作',
+          text: [for (final item in workItems) workLine(item)].join('\n'),
+          names: [for (final item in workItems) ...item.names],
+          refs: {for (final item in workItems) ...item.refs}.toList(),
+          addedAt: workItems.first.addedAt,
+        );
+
+  /// One work item as the card shows it: "title：text" (": " in English).
+  static String workLine(ProfileItem item, {bool english = false}) {
+    final title = item.title.trim(), text = item.text.trim();
+    if (title.isEmpty) return text;
+    return text.isEmpty ? title : '$title${english ? ': ' : '：'}$text';
+  }
 
   /// Every interest, newest first; the page shows the first [shownInterests].
   final List<ProfileItem> interests;
@@ -112,7 +133,7 @@ class ProfileView {
   ProfileView withRemark(String? value) => ProfileView(
     about: about,
     coreTags: coreTags,
-    work: work,
+    workItems: workItems,
     interests: interests,
     keywords: keywords,
     memory: memory,
@@ -126,7 +147,7 @@ class ProfileView {
 
   bool get hasContent =>
       about != null ||
-      work != null ||
+      workItems.isNotEmpty ||
       interests.isNotEmpty ||
       coreTags.isNotEmpty ||
       memory.isNotEmpty;
@@ -147,7 +168,8 @@ class ProfileView {
     return ProfileView(
       about: about != null && keep(about!) ? about : null,
       coreTags: list(coreTags),
-      work: work != null && keep(work!) ? work : null,
+      // Hiding the whole card's key hides every item; an item's key, just it.
+      workItems: work != null && keep(work!) ? list(workItems) : const [],
       interests: list(interests),
       keywords: list(keywords),
       memory: list(memory),
@@ -220,16 +242,17 @@ class ProfileView {
     final keywords = profileKeywordItems(items('keywords'));
     return ProfileView._assemble(
       about: about,
-      work: work.isEmpty
-          ? null
-          : ProfileItem(
-              section: 'work',
-              title: '工作',
-              text: [for (final item in work) _workLine(item)].join('\n'),
-              names: [for (final item in work) '${item['title'] ?? ''}'],
-              refs: {for (final item in work) ...refs(item['refs'])}.toList(),
-              addedAt: work.first['added_at'] as String?,
-            ),
+      work: [
+        for (final item in work)
+          ProfileItem(
+            section: 'work',
+            title: '${item['title'] ?? ''}'.trim(),
+            text: '${item['text'] ?? ''}'.trim(),
+            names: ['${item['title'] ?? ''}'],
+            refs: refs(item['refs']),
+            addedAt: item['added_at'] as String?,
+          ),
+      ],
       interests: [
         for (final item in interests)
           ProfileItem(
@@ -273,7 +296,11 @@ class ProfileView {
   }
 
   /// Space mode: the Host's profile presentation. Read-only in this phase.
-  factory ProfileView.space(Map<String, dynamic> draft, {String written = ''}) {
+  factory ProfileView.space(
+    Map<String, dynamic> draft, {
+    String written = '',
+    bool organizing = false,
+  }) {
     final generated =
         draft['source'] != 'empty' &&
         [
@@ -325,13 +352,16 @@ class ProfileView {
         : const <Map<String, dynamic>>[];
     return ProfileView._assemble(
       about: about,
-      work: work.isEmpty
-          ? null
-          : ProfileItem(
-              section: 'work',
-              title: '工作',
-              text: [for (final item in work) _workLine(item)].join('\n'),
-            ),
+      work: [
+        for (final item in work)
+          ProfileItem(
+            section: 'work',
+            title: '${item['title'] ?? ''}'.trim(),
+            text: '${item['text'] ?? ''}'.trim(),
+            addedAt: item['added_at'] as String?,
+          ),
+      ],
+      organizing: organizing,
       interests: [
         for (final item in interests)
           ProfileItem(
@@ -359,7 +389,7 @@ class ProfileView {
   /// the interest, and the hero carries the newest three that are left.
   factory ProfileView._assemble({
     ProfileItem? about,
-    ProfileItem? work,
+    List<ProfileItem> work = const [],
     List<ProfileItem> interests = const [],
     List<ProfileItem> keywords = const [],
     List<ProfileItem> memory = const [],
@@ -380,7 +410,7 @@ class ProfileView {
     return ProfileView(
       about: about,
       coreTags: tags.take(shownTags).toList(),
-      work: work,
+      workItems: work,
       interests: interests,
       keywords: keywords,
       memory: memory,
@@ -388,18 +418,11 @@ class ProfileView {
       organizing:
           organizing &&
           about == null &&
-          work == null &&
+          work.isEmpty &&
           interests.isEmpty &&
           keywords.isEmpty,
       action: action,
       local: local,
     );
-  }
-
-  static String _workLine(Map item) {
-    final title = '${item['title'] ?? ''}'.trim();
-    final text = '${item['text'] ?? ''}'.trim();
-    if (title.isEmpty) return text;
-    return text.isEmpty ? title : '$title：$text';
   }
 }

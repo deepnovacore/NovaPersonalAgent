@@ -342,8 +342,31 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bailianKey: () async =>
         (await ProviderCredentials().resolve(McpHub.bailianEndpoint))?.key,
   );
-  late final _resumed = _ResumeObserver(_takeShared);
+  late final _resumed = _ResumeObserver(() {
+    unawaited(_takeShared());
+    unawaited(_takeOpenedTask());
+  });
   bool _takingShared = false;
+
+  /// More was shared than one message: the next goes once this one is sent.
+  bool _moreShared = false;
+
+  /// A task notification the user tapped opens that task.
+  Future<void> _takeOpenedTask() async {
+    final id = await ScheduleWake.takeOpened();
+    final host = agentCore;
+    if (id == null || !mounted || host == null) return;
+    if (id == ConversationStore.mainId) {
+      setState(() => _tab = HomeTab.chat);
+      return;
+    }
+    if (!host.store.conversations.any((c) => c['id'] == id)) return;
+    setState(() {
+      taskChatId = id;
+      _taskOpen = true;
+      _tab = HomeTab.tasks;
+    });
+  }
 
   /// Moves what was shared to Nova from outside the app into the main chat.
   /// An item leaves the native inbox only once the chat has it.
@@ -353,7 +376,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _takingShared = true;
     try {
       const inbox = ShareInbox();
-      for (final item in await inbox.list()) {
+      final items = await inbox.list();
+      _moreShared = false;
+      for (final item in items) {
         if (!mounted) return;
         if (_tab != HomeTab.chat) setState(() => _tab = HomeTab.chat);
         await WidgetsBinding.instance.endOfFrame;
@@ -362,10 +387,27 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             panel.widget.conversationId != ConversationStore.mainId) {
           return;
         }
+        // A draft of the user's own is never replaced, and nothing is copied
+        // into the workspace for a share that cannot be taken now.
+        if (!panel.canAcceptShared) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _t(
+                  '有分享给 Nova 的内容，发完当前输入后再回来就会放进来',
+                  'Something was shared to Nova; it comes in once what you are typing is sent',
+                ),
+              ),
+            ),
+          );
+          return;
+        }
         final files = await importSharedFiles(item, workspace);
         if (!await panel.acceptShared(item.message(language), files)) return;
         await inbox.remove(item.id);
-        // One at a time: the next is taken the next time the app comes forward.
+        // One message at a time: the next follows once this one is sent.
+        _moreShared = items.length > 1;
         return;
       }
     } finally {
@@ -723,7 +765,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       setState(() {
         agentCore = host..addListener(_agentChanged);
         // Something shared while the app was closed is waiting for the chat.
-        WidgetsBinding.instance.addPostFrameCallback((_) => _takeShared());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(_takeShared());
+          unawaited(_takeOpenedTask());
+        });
         _taskNotifier = TaskOutcomeNotifier(
           host,
           onForeground: _showTaskNotice,
@@ -1744,6 +1789,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _profileChanges.value++;
         setState(() => _profileRevision++);
       },
+      forgotten: repository?.suppressedRows ?? const [],
+      onRestore: repository == null
+          ? null
+          : (section, name) async {
+              await repository.unsuppress(section, name);
+              if (!mounted) return;
+              _profileChanges.value++;
+              setState(() => _profileRevision++);
+            },
       onEditAbout: (text) async {
         final store = lifeHost.store;
         if (store == null) throw StateError('life_unavailable');
@@ -2497,7 +2551,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
 
   String? _leaveLoss() =>
-      phoneVoice?.active == true || phoneVoice?.connecting == true
+      phoneVoice?.active == true ||
+          phoneVoice?.connecting == true ||
+          callController?.idle == false
       ? _t('正在进行的通话会挂断。', 'The call in progress will end.')
       : agentCore?.busy == true || voiceDelegates?.busy == true
       ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
@@ -2509,6 +2565,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     WidgetsBinding.instance.removeObserver(_resumed);
     _mcp.dispose();
+    // The call channel is app-wide; a space left behind must stop listening.
+    callController?.dispose();
+    callRecords?.dispose();
     _speechPlayer?.dispose();
     _closeDiary?.call();
     _spaceLeave?.remove(_leaveLoss);
@@ -2553,6 +2612,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// first, then the text lane.
   final _agentActivity = ValueNotifier<AgentActivity?>(null);
   void _agentChanged() {
+    if (_moreShared && agentCore?.busy == false) {
+      _moreShared = false;
+      unawaited(_takeShared());
+    }
     final delegate = voiceDelegates;
     final text = agentCore;
     String label(String? tool) => tool == null

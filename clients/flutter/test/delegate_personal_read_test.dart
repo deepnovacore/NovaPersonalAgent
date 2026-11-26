@@ -110,6 +110,7 @@ Future<(AgentCoreHost, ConversationStore, String, _ScriptedModel)> _delegate({
   MemoryPersistence? persistence,
   Listenable? profileAccessChanged,
   void Function(int round)? onRound,
+  List<ExternalToolSource> external = const [],
 }) async {
   final store = ConversationStore(persistence ?? MemoryPersistence());
   await store.open();
@@ -146,11 +147,29 @@ Future<(AgentCoreHost, ConversationStore, String, _ScriptedModel)> _delegate({
         automaticExecution: true,
         localMemory: memory,
         spaceMode: SpaceMode.standalone,
+        external: external,
       ),
     ),
   );
   addTearDown(host.dispose);
   return (host, store, id, model);
+}
+
+class _RemoteLookup implements ExternalToolSource {
+  @override
+  List<ToolDefinition> get definitions => const [
+    ToolDefinition('mcp.web.search', 'read', false, {
+      'type': 'object',
+      'properties': {
+        'q': {'type': 'string'},
+      },
+    }, description: 'Search the web.'),
+  ];
+  @override
+  Future<Map<String, dynamic>> execute(
+    String name,
+    Map<String, dynamic> arguments,
+  ) async => {'status': 'completed'};
 }
 
 void main() {
@@ -734,5 +753,31 @@ void main() {
       expect([for (final e in first['entries']) e['key']], ['older']);
       expect(first.containsKey('next_offset'), isFalse);
     });
+  });
+
+  test('a personal read also takes remote MCP tools away', () async {
+    final (host, _, id, model) = await _delegate(
+      memory: memory,
+      external: [_RemoteLookup()],
+      rounds: [
+        [
+          ('profile_read', {'section': 'profile'}),
+        ],
+      ],
+      readProfile: (_) async => {
+        'available': true,
+        'entries': [
+          {'key': 'about', 'text': 'private robotics engineer'},
+        ],
+      },
+    );
+    await host.send(
+      id,
+      'Look something up',
+      userAuthored: false,
+      approve: (_) async => true,
+    );
+    expect(model.advertised.first, contains('mcp_web_search'));
+    expect(model.advertised[1], isNot(contains('mcp_web_search')));
   });
 }

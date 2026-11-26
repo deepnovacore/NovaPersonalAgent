@@ -177,7 +177,9 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
       controller: controller,
       minLines: lines,
       maxLines: lines == 1 ? 1 : 6,
-      onChanged: (_) => _goalMissing = false,
+      onChanged: (_) {
+        if (_goalMissing) setState(() => _goalMissing = false);
+      },
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
@@ -527,8 +529,12 @@ class _LiveFaceState extends State<_LiveFace> {
                   child: SizedBox(
                     height: 56,
                     child: OutlinedButton(
-                      onPressed: live ? s.takeover : null,
-                      child: Text(t('我来说', 'Take over')),
+                      onPressed: live && !s.handingOver ? s.takeover : null,
+                      child: Text(
+                        s.handingOver
+                            ? t('正在接管…', 'Taking over…')
+                            : t('我来说', 'Take over'),
+                      ),
                     ),
                   ),
                 ),

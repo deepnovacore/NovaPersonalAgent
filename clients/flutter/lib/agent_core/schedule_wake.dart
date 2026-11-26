@@ -63,6 +63,28 @@ class ScheduleWake {
     }
   }
 
+  /// Removes task [id]'s notification once it no longer needs the user.
+  static Future<void> cancelNotice(String id) async {
+    try {
+      await channel.invokeMethod<void>('cancelNotice', {'id': id});
+    } on MissingPluginException {
+      /* Foreground-only test hosts. */
+    } on PlatformException {
+      /* Best effort, like posting it. */
+    }
+  }
+
+  /// The task whose notification opened Nova, once; null otherwise.
+  static Future<String?> takeOpened() async {
+    try {
+      return await channel.invokeMethod<String>('takeOpened');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   static Future<void> requestNotifications() async {
     try {
       await channel.invokeMethod<void>('requestNotifications');

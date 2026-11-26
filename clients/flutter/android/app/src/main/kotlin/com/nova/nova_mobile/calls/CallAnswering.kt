@@ -307,8 +307,12 @@ object CallAnswering {
         manager.createNotificationChannel(NotificationChannel(RESULT_CHANNEL, ctx.getString(R.string.answer_results_channel), NotificationManager.IMPORTANCE_DEFAULT))
         val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
             ?.let { PendingIntent.getActivity(ctx, 13, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
+        // The summary may name the caller or quote them: never on a locked screen.
+        val locked = Notification.Builder(ctx, RESULT_CHANNEL).setSmallIcon(android.R.drawable.sym_action_call)
+            .setContentTitle(ctx.getString(R.string.answer_results_channel)).build()
         val notification = Notification.Builder(ctx, RESULT_CHANNEL).setSmallIcon(android.R.drawable.sym_action_call)
             .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked)
             .setAutoCancel(true).setContentIntent(open).build()
         runCatching { manager.notify(resultIds.incrementAndGet(), notification) }
     }

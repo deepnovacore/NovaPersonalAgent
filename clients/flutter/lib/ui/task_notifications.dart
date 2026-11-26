@@ -4,6 +4,7 @@ import '../agent_core/agent_core_host.dart';
 import '../agent_core/schedule_wake.dart';
 import '../conversation/local_conversation_store.dart';
 import 'reason_copy.dart';
+import 'tool_step.dart' show toolLabel;
 
 /// One user-facing notice about how a task ended.
 class TaskNotice {
@@ -108,13 +109,16 @@ class TaskOutcomeNotifier {
     String conversationId,
     String tool,
     String language,
-  ) => language == 'zh'
-      ? TaskNotice(conversationId, '任务需要你确认', '$tool 等你批准，两分钟内回到 Nova 处理')
-      : TaskNotice(
-          conversationId,
-          'A task needs your approval',
-          '$tool is waiting. Open Nova within two minutes.',
-        );
+  ) {
+    final action = toolLabel(tool, language: language);
+    return language == 'zh'
+        ? TaskNotice(conversationId, '任务需要你确认', '「$action」等你批准，两分钟内回到 Nova 处理')
+        : TaskNotice(
+            conversationId,
+            'A task needs your approval',
+            '“$action” is waiting. Open Nova within two minutes.',
+          );
+  }
 
   void _changed() {
     if (host.busy) {

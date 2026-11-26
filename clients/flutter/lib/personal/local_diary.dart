@@ -237,10 +237,8 @@ class LocalDiary extends ChangeNotifier {
         if (!gone(row['sources'] as List)) row,
     ];
     if (kept.length == _entries.length) return;
-    // What the user removed is not written about again from what is left.
-    for (final row in _entries) {
-      if (!kept.contains(row)) _deleted.add(row['day'] as String);
-    }
+    // Only the entry goes: the day is not blocked, so a later run may write
+    // it again from what is left. Deleting the entry itself blocks the day.
     _entries = kept;
     _notify();
     await _save();

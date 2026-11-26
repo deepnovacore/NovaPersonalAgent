@@ -28,6 +28,14 @@ import java.util.TimeZone
 
 /** One process-wide engine owns the scheduler store, including cold job starts. */
 object NovaScheduleBridge {
+    private const val EXTRA_TASK = "nova_task"
+    /** The task whose notification opened the app last, until Dart takes it. */
+    @Volatile private var openedTask: String? = null
+    fun opened(intent: Intent?) {
+        val task = intent?.getStringExtra(EXTRA_TASK) ?: return
+        intent.removeExtra(EXTRA_TASK)
+        openedTask = task
+    }
     private const val JOB = 48271
     private const val TASK_NOTIFICATION = 48272
     private val handler = Handler(Looper.getMainLooper())
@@ -75,6 +83,12 @@ object NovaScheduleBridge {
                         result.success(null)
                     }
                     "notifyWaiting" -> { notifyWaiting(app); result.success(null) }
+                    "cancelNotice" -> {
+                        val id = args["id"] as String
+                        (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id, TASK_NOTIFICATION)
+                        result.success(null)
+                    }
+                    "takeOpened" -> { result.success(openedTask); openedTask = null }
                     "notify" -> {
                         // Task outcomes: one notification per task id, a newer one replaces it.
                         val id = args["id"] as String
@@ -93,9 +107,16 @@ object NovaScheduleBridge {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_DEFAULT))
-        val intent = PendingIntent.getActivity(app, tag?.hashCode() ?: id, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // A task's notification opens that task; Dart reads it with `takeOpened`.
+        val open = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (tag != null) open.putExtra(EXTRA_TASK, tag)
+        val intent = PendingIntent.getActivity(app, tag?.hashCode() ?: id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, channelId) else Notification.Builder(app)
-        manager.notify(tag, id, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(intent).setAutoCancel(true).build())
+        // A task result can quote the reply: the lock screen gets only the channel name.
+        val locked = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, channelId) else Notification.Builder(app))
+            .setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(channelName).setContentText("解锁后查看").build()
+        manager.notify(tag, id, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(intent).setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked).build())
     }
     private fun configure(app: Context, enabled: Boolean) {
         val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
