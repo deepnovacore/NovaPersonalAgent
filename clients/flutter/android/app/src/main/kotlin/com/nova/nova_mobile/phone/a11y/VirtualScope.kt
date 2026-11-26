@@ -48,6 +48,8 @@ class VirtualScope(val target: String, private val own: String, private val defa
             "android",
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller",
+            // Xiaomi's own permission prompt, shown instead of the AOSP one.
+            "com.lbe.security.miui",
             "com.android.systemui",
             "com.android.documentsui",
             "com.android.intentresolver",

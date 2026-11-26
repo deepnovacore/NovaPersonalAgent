@@ -97,7 +97,7 @@ object PhoneLookup {
     private val FULL_NUMBER = Regex("""[0-9][0-9 ()+\-]*[0-9]""")
     private val CALL_WORDS = listOf("呼叫", "拨打", "拨号", "立即拨打", "打电话给")
     private val CALL_ENGLISH = Regex("""\b(call|calling|dial|dialing|dialer)\b""", RegexOption.IGNORE_CASE)
-    private val EFFECT_WORDS = listOf("下单", "支付", "付款", "购买", "立即预订", "预订", "订座", "提交", "收藏", "关注", "评论", "点评",
+    private val EFFECT_WORDS = listOf("登录", "注册", "授权", "同意并", "下单", "支付", "付款", "购买", "立即预订", "预订", "订座", "提交", "收藏", "关注", "评论", "点评",
         "写评价", "发送", "分享", "领券", "抢购")
     private val EFFECT_ENGLISH = Regex("""\b(order|pay|buy|book|submit|send|share|follow|like)\b""", RegexOption.IGNORE_CASE)
 

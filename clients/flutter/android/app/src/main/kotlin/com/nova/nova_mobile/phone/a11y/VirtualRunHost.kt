@@ -181,6 +181,7 @@ class VirtualRunHost(
                 return snapshot.toJson().also { observation = it }
             }
             // The launch grace waits for the target; afterwards the user resolves the foreground app.
+            if (com.nova.nova_mobile.BuildConfig.DEBUG) runCatching { android.util.Log.i("NovaAgentStep", "out of scope: top=${snapshot.packageName} first=${!observedOnce}") }
             if (!observedOnce) throw IllegalStateException(OUTSIDE_TARGET_APP)
             if (takeover.request(byModel = true, reason = OUTSIDE_TARGET_APP) == TakeoverState.FAILED) throw IllegalStateException(OUTSIDE_TARGET_APP)
         }

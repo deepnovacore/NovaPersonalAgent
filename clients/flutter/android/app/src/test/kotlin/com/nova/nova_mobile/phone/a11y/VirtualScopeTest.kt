@@ -19,6 +19,7 @@ class VirtualScopeTest {
         assertTrue(scope.allows("com.example.shop"))
         assertTrue(scope.allows("com.android.permissioncontroller"))
         assertTrue(scope.allows("com.google.android.permissioncontroller"))
+        assertTrue(scope.allows("com.lbe.security.miui"))
         assertTrue(scope.allows("android"))
         assertTrue(scope.allows("com.android.intentresolver"))
         assertTrue(scope.allows("com.example.keyboard"))

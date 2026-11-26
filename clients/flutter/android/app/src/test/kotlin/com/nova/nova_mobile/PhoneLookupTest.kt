@@ -114,4 +114,10 @@ class PhoneLookupTest {
         assertFalse(PhoneLookup.isDialer("com.example.maps", "com.example.dialer"))
         assertFalse(PhoneLookup.isDialer("com.example.maps", null))
     }
+
+    @Test fun loggingInIsNotReadOnly() {
+        for (label in listOf("一键登录", "本机号码一键登录", "登录/注册", "同意并继续", "微信授权登录")) {
+            assertEquals(label, PhoneLookup.READ_ONLY_TASK, PhoneLookup.tapRefusal(label))
+        }
+    }
 }
