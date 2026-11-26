@@ -128,9 +128,9 @@ class CallRecordStore extends ChangeNotifier {
   List<CallRecord> get records => _records;
   bool get loaded => _loaded;
 
-  /// Reads the log once; an unreadable log starts empty rather than failing.
+  /// Reads the log once; a read that failed is tried again on the next open.
   Future<void> open() => _serial(() async {
-    if (_loaded) return;
+    if (_loaded && !_damaged) return;
     await _openInline();
     notifyListeners();
   });

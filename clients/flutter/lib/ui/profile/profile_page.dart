@@ -364,36 +364,60 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  /// Leads to what was forgotten; also on the empty page, where forgetting
+  /// the last item would otherwise leave no way back.
+  Widget? _forgottenEntry() =>
+      widget.onRestore == null || widget.forgotten.isEmpty
+      ? null
+      : Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: TextButton(
+            onPressed: _showForgotten,
+            child: Text(
+              t(
+                '已忘掉的内容（${widget.forgotten.length}）',
+                'Forgotten (${widget.forgotten.length})',
+              ),
+              style: TextStyle(color: Nova.secondary),
+            ),
+          ),
+        );
+
   Widget _empty() => Center(
     child: SingleChildScrollView(
-      child: EmptyNote(
-        t(
-          '我们聊几句，我会把听到的整理在这里。',
-          'Chat with me a little and I’ll keep what I learn here.',
-        ),
-        key: const ValueKey('profile-empty'),
-        title: t('我还不太了解你', 'I don’t know you well yet'),
-        glyph: widget.avatar == null
-            ? null
-            : SizedBox.square(dimension: 64, child: widget.avatar),
-        icon: widget.avatar == null ? LucideIcons.messageCircle : null,
-        actions: [
-          if (widget.onChat != null)
-            (
-              label: t(
-                '和 ${widget.assistantName} 聊聊',
-                'Chat with ${widget.assistantName}',
-              ),
-              onPressed: widget.onChat,
-            ),
-          if (widget.onSources != null)
-            (
-              label: t('或者连接数据源', 'Or connect a data source'),
-              onPressed: widget.onSources,
-            ),
-        ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [_emptyNote(), ?_forgottenEntry()],
       ),
     ),
+  );
+
+  Widget _emptyNote() => EmptyNote(
+    t(
+      '我们聊几句，我会把听到的整理在这里。',
+      'Chat with me a little and I’ll keep what I learn here.',
+    ),
+    key: const ValueKey('profile-empty'),
+    title: t('我还不太了解你', 'I don’t know you well yet'),
+    glyph: widget.avatar == null
+        ? null
+        : SizedBox.square(dimension: 64, child: widget.avatar),
+    icon: widget.avatar == null ? LucideIcons.messageCircle : null,
+    actions: [
+      if (widget.onChat != null)
+        (
+          label: t(
+            '和 ${widget.assistantName} 聊聊',
+            'Chat with ${widget.assistantName}',
+          ),
+          onPressed: widget.onChat,
+        ),
+      if (widget.onSources != null)
+        (
+          label: t('或者连接数据源', 'Or connect a data source'),
+          onPressed: widget.onSources,
+        ),
+    ],
   );
 
   Widget _content(ProfileView view) {
@@ -420,7 +444,9 @@ class _ProfilePageState extends State<ProfilePage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // Each line opens on its own, so one can be forgotten alone.
-                for (final item in view.workItems.take(3))
+                for (final item in view.workItems.take(
+                  _allWork ? view.workItems.length : 3,
+                ))
                   InkWell(
                     onTap: view.workItems.length == 1
                         ? null
@@ -439,13 +465,14 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                     ),
                   ),
-                if (view.workItems.length > 3)
+                if (view.workItems.length > 3 && !_allWork)
                   TextButton(
                     style: TextButton.styleFrom(
                       alignment: Alignment.centerLeft,
                       padding: EdgeInsets.zero,
                     ),
-                    onPressed: () => _open(work),
+                    // Each item stays its own line, so any one can be forgotten.
+                    onPressed: () => setState(() => _allWork = true),
                     child: Text(
                       t(
                         '还有 ${view.workItems.length - 3} 项',
@@ -463,23 +490,12 @@ class _ProfilePageState extends State<ProfilePage> {
         else if (view.organizing)
           const ProfileSkeleton(chips: true),
         if (memory.isNotEmpty) _memory(view, memory),
-        if (widget.onRestore != null && widget.forgotten.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: TextButton(
-              onPressed: _showForgotten,
-              child: Text(
-                t(
-                  '已忘掉的内容（${widget.forgotten.length}）',
-                  'Forgotten (${widget.forgotten.length})',
-                ),
-                style: TextStyle(color: Nova.secondary),
-              ),
-            ),
-          ),
+        ?_forgottenEntry(),
       ],
     );
   }
+
+  bool _allWork = false;
 
   Future<void> _showForgotten() => showModalBottomSheet<void>(
     context: context,

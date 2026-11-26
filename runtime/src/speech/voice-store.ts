@@ -6,6 +6,8 @@ import {join} from 'node:path'
 /** One page of audio on the wire: base64 of at most this many raw bytes. */
 export const VOICE_PAGE_BYTES=192*1024
 const TEMP_GRACE_MS=60_000
+/** Raw PCM is about 2.9 MB a minute: past this the oldest clips go and their messages show as text. */
+export const VOICE_STORE_BYTES=200*1024*1024
 
 export interface VoiceAudioPage {data:string;next_offset:number|null;sample_rate:24000}
 /** The file a message's audio lives in: a hash of both ids, never user text. */
@@ -19,7 +21,7 @@ export function voiceKeys(conversations:readonly {id:string;messages:readonly {i
 
 /** `<store path>.voice/<key>.pcm`: private raw PCM beside the personal store. The host removes files after the commit that drops their message. */
 export class VoiceStore {
- constructor(readonly directory:string){}
+ constructor(readonly directory:string,readonly maxBytes=VOICE_STORE_BYTES){}
  #file(key:string){return join(this.directory,key+'.pcm')}
  /** Atomic and private: a reader or the sweep never sees a partial file under its final name. */
  async write(key:string,pcm:Uint8Array):Promise<void>{
@@ -29,6 +31,24 @@ export class VoiceStore {
   try{await handle.writeFile(pcm);await handle.sync()}catch(error){await handle.close();await unlink(temporary).catch(()=>undefined);throw error}
   await handle.close()
   try{await rename(temporary,this.#file(key))}catch(error){await unlink(temporary).catch(()=>undefined);throw error}
+  await this.#bound(key)
+ }
+ /** Oldest first, never the clip just written. Best effort: a failure here never fails the write. */
+ async #bound(fresh:string):Promise<void>{
+  try{
+   const files=[]
+   for(const name of await readdir(this.directory)){
+    if(!name.endsWith('.pcm'))continue
+    const info=await stat(join(this.directory,name)).catch(()=>undefined)
+    if(info?.isFile())files.push({key:name.slice(0,-4),size:info.size,at:info.mtimeMs})
+   }
+   let total=files.reduce((sum,file)=>sum+file.size,0)
+   for(const file of files.sort((a,b)=>a.at-b.at)){
+    if(total<=this.maxBytes)break
+    if(file.key===fresh)continue
+    await this.remove(file.key);total-=file.size
+   }
+  }catch{}
  }
  async read(key:string,offset:number):Promise<VoiceAudioPage>{
   if(!Number.isSafeInteger(offset)||offset<0||offset%2)throw Error('invalid_offset')

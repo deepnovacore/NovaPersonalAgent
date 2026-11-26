@@ -340,7 +340,20 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
               ),
               // An older Host rejects an unknown setting, so only a Host that
               // reports it is offered the choice.
-              if (discovery['voice_message_frequency'] is String)
+              if (discovery['voice_message_frequency'] is String &&
+                  discovery['voice_messages_available'] == false)
+                NovaTile(
+                  key: const ValueKey('host.voice_message_frequency'),
+                  title: t('语音消息', 'Voice messages'),
+                  subtitle: Text(
+                    t(
+                      '电脑上还没配置语音合成，配好后才能发语音消息。',
+                      'The computer has no speech service yet; set one up there to send voice messages.',
+                    ),
+                    maxLines: 2,
+                  ),
+                )
+              else if (discovery['voice_message_frequency'] is String)
                 _tile(
                   t('语音消息', 'Voice messages'),
                   '${_frequencyLabel(_frequencies.contains(discovery['voice_message_frequency']) ? discovery['voice_message_frequency'] as String : 'sometimes')}\n$_frequencyNote',

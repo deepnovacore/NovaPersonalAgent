@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -27,9 +29,31 @@ class McpPage extends StatefulWidget {
   State<McpPage> createState() => _McpPageState();
 }
 
-class _McpPageState extends State<McpPage> {
+class _McpPageState extends State<McpPage> with WidgetsBindingObserver {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   bool adding = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the Bailian console (or anywhere): what was switched on there
+  /// shows without a manual retry.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        widget.hub.sources.any((s) => s.status != McpStatus.ready)) {
+      unawaited(widget.hub.reload());
+    }
+  }
 
   String _name(McpToolSource source) => switch (source.server.id) {
     'search' when source.server.builtin => t('联网搜索', 'Web search'),
@@ -49,12 +73,16 @@ class _McpPageState extends State<McpPage> {
               'Not switched on yet. Tap to switch it on in Bailian.',
             )
           : t(
-              '服务器拒绝了访问，检查请求头。',
-              'The server refused access. Check the header.',
+              '服务器拒绝了访问，检查访问令牌。',
+              'The server refused access. Check the access token.',
             ),
     McpStatus.unreachable => t('暂时连不上，点这里重试。', 'Can’t connect. Tap to retry.'),
     McpStatus.unknown => t('正在连接…', 'Connecting…'),
   };
+
+  /// `search_web` reads as "search web"; the server's own words, not code.
+  static String _readable(String name) =>
+      name.replaceAll(RegExp(r'[_\-.]+'), ' ').trim();
 
   Future<void> _tap(McpToolSource source) async {
     if (source.hasUpdate) {
@@ -62,8 +90,8 @@ class _McpPageState extends State<McpPage> {
         context,
         language: widget.language,
         title: t(
-          '这个服务器的工具变了。采用后 Nova 会按新的说明使用：${source.offeredToolNames.join('、')}',
-          'This server changed its tools. Nova will use the new list once you accept: ${source.offeredToolNames.join(', ')}',
+          '这个服务器的工具变了。采用后 Nova 会按新的说明使用：${source.offeredToolNames.map(_readable).join('、')}',
+          'This server changed its tools. Nova will use the new list once you accept: ${source.offeredToolNames.map(_readable).join(', ')}',
         ),
         actions: [
           (
@@ -85,109 +113,127 @@ class _McpPageState extends State<McpPage> {
     }
   }
 
+  /// A token alone becomes `Authorization: Bearer …`; a line with a colon is
+  /// taken as the whole header, for servers that want another one.
+  static Map<String, String>? _headers(String line) {
+    if (line.isEmpty) return const {};
+    final colon = line.indexOf(':');
+    if (colon < 0) {
+      final token = line.replaceFirst(
+        RegExp(r'^bearer\s+', caseSensitive: false),
+        '',
+      );
+      return token.contains(RegExp(r'\s'))
+          ? null
+          : {'Authorization': 'Bearer $token'};
+    }
+    if (colon < 1) return null;
+    return {line.substring(0, colon).trim(): line.substring(colon + 1).trim()};
+  }
+
   Future<void> _add() async {
     final name = TextEditingController();
     final address = TextEditingController();
     final header = TextEditingController();
-    final confirmed = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: Text(t('添加服务器', 'Add a server')),
-        content: Column(
-          children: [
-            const SizedBox(height: 12),
-            CupertinoTextField(
-              key: const ValueKey('mcp-name'),
-              controller: name,
-              placeholder: t('名称', 'Name'),
-            ),
-            const SizedBox(height: 8),
-            CupertinoTextField(
-              key: const ValueKey('mcp-address'),
-              controller: address,
-              placeholder: 'https://…/mcp',
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-            ),
-            const SizedBox(height: 8),
-            CupertinoTextField(
-              key: const ValueKey('mcp-header'),
-              controller: header,
-              placeholder: t(
-                '请求头（可不填），如 Authorization: Bearer …',
-                'Header (optional), e.g. Authorization: Bearer …',
-              ),
-              autocorrect: false,
-            ),
-          ],
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('添加', 'Add')),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    final line = header.text.trim();
-    final colon = line.indexOf(':');
-    setState(() => adding = true);
     String? problem;
     try {
-      if (line.isNotEmpty && colon < 1) {
-        throw const McpFailure('mcp_invalid_endpoint');
-      }
-      await widget.hub.addServer(
-        name.text,
-        address.text,
-        headers: line.isEmpty
-            ? const {}
-            : {
-                line.substring(0, colon).trim(): line
-                    .substring(colon + 1)
-                    .trim(),
-              },
-      );
-    } on McpFailure catch (failure) {
-      problem = switch (failure.code) {
-        'mcp_invalid_endpoint' => t(
-          '名称、地址或请求头不对。地址要以 https:// 开头。',
-          'The name, address or header isn’t right. The address must start with https://.',
-        ),
-        'mcp_unauthorized' => t(
-          '服务器拒绝了访问，检查请求头。',
-          'The server refused access. Check the header.',
-        ),
-        _ => t(
-          '连不上这个服务器，或者它不是 MCP 服务器。',
-          'Couldn’t reach that server, or it isn’t an MCP server.',
-        ),
-      };
-    } catch (_) {
-      problem = t('没能保存，请重试。', 'Couldn’t save. Try again.');
-    }
-    if (!mounted) return;
-    setState(() => adding = false);
-    if (problem != null) {
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          content: Text(problem!),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.pop(context),
-              child: Text(t('好', 'OK')),
+      // A refused server reopens the form with what was typed and why.
+      while (mounted) {
+        final shown = problem;
+        final confirmed = await showCupertinoDialog<bool>(
+          context: context,
+          builder: (context) => CupertinoAlertDialog(
+            title: Text(t('添加服务器', 'Add a server')),
+            content: Column(
+              children: [
+                if (shown != null) ...[
+                  const SizedBox(height: 8),
+                  Text(shown, style: TextStyle(color: Nova.red, fontSize: 13)),
+                ],
+                const SizedBox(height: 12),
+                CupertinoTextField(
+                  key: const ValueKey('mcp-name'),
+                  controller: name,
+                  placeholder: t('名称', 'Name'),
+                ),
+                const SizedBox(height: 8),
+                CupertinoTextField(
+                  key: const ValueKey('mcp-address'),
+                  controller: address,
+                  placeholder: 'https://…/mcp',
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                ),
+                const SizedBox(height: 8),
+                CupertinoTextField(
+                  key: const ValueKey('mcp-header'),
+                  controller: header,
+                  placeholder: t('访问令牌（可不填）', 'Access token (optional)'),
+                  autocorrect: false,
+                  obscureText: true,
+                ),
+              ],
             ),
-          ],
-        ),
-      );
+            actions: [
+              CupertinoDialogAction(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(t('取消', 'Cancel')),
+              ),
+              CupertinoDialogAction(
+                isDefaultAction: true,
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(t('添加', 'Add')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+        setState(() => adding = true);
+        problem = null;
+        try {
+          final headers = _headers(header.text.trim());
+          if (headers == null) throw const McpFailure('mcp_invalid_endpoint');
+          await widget.hub.addServer(name.text, address.text, headers: headers);
+        } on McpFailure catch (failure) {
+          problem = switch (failure.code) {
+            'mcp_invalid_endpoint' => t(
+              '名称、地址或令牌不对。地址要以 https:// 开头。',
+              'The name, address or token isn’t right. The address must start with https://.',
+            ),
+            'mcp_unauthorized' => t(
+              '服务器拒绝了访问，检查访问令牌。',
+              'The server refused access. Check the access token.',
+            ),
+            _ => t(
+              '连不上这个服务器，或者它不是 MCP 服务器。',
+              'Couldn’t reach that server, or it isn’t an MCP server.',
+            ),
+          };
+        } catch (_) {
+          problem = t('没能保存，请重试。', 'Couldn’t save. Try again.');
+        }
+        if (!mounted) return;
+        setState(() => adding = false);
+        if (problem == null) return;
+      }
+    } finally {
+      name.dispose();
+      address.dispose();
+      header.dispose();
     }
+  }
+
+  Future<void> _remove(McpToolSource source) async {
+    final choice = await showNovaActions(
+      context,
+      language: widget.language,
+      title: t(
+        '移除「${_name(source)}」？Nova 不会再用它，保存的访问令牌也会删掉。',
+        'Remove “${_name(source)}”? Nova stops using it and its saved token is deleted.',
+      ),
+      actions: [(value: 'remove', label: t('移除', 'Remove'), destructive: true)],
+    );
+    if (choice == 'remove') await widget.hub.removeServer(source.server.id);
   }
 
   Widget _tile(McpToolSource source) => NovaTile(
@@ -217,7 +263,7 @@ class _McpPageState extends State<McpPage> {
             key: ValueKey('mcp-remove-${source.server.id}'),
             padding: const EdgeInsets.symmetric(horizontal: 4),
             minimumSize: const Size(44, 44),
-            onPressed: () => widget.hub.removeServer(source.server.id),
+            onPressed: () => _remove(source),
             child: Text(
               t('移除', 'Remove'),
               style: TextStyle(color: Nova.accent, fontSize: 15),

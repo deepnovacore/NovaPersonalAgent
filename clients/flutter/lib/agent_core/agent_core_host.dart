@@ -346,6 +346,19 @@ class AgentCoreHost extends ChangeNotifier {
 
   /// Newest photos first, within [_imageBudget] and the last [_imageTurns]
   /// user turns; older ones become a note so the model knows they existed.
+  Future<void> _checkImageBudget(List<Map<String, dynamic>> images) async {
+    final workspace = tools?.registry.workspace;
+    if (workspace == null) return;
+    var total = 0;
+    for (final image in images) {
+      try {
+        final bytes = await workspace.documentSnapshot(image['path'] as String);
+        total += (bytes.length + 2) ~/ 3 * 4;
+      } catch (_) {}
+    }
+    if (total > _imageBudget) throw const AgentFailure('images_too_large');
+  }
+
   Future<Map<Object, _InlinedImages>> _inlineImages(
     Iterable<dynamic> messages,
     Map<String, String?> cache,
@@ -549,6 +562,9 @@ class AgentCoreHost extends ChangeNotifier {
       }
       if (experience == null) await beforeModel?.call(config);
       await store.recoverInterruptedCalls(conversationId: conversationId);
+      // Checked before the message is written, so the draft and its photos
+      // stay in the composer instead of a turn that cannot be sent.
+      if (images.isNotEmpty && !textOnly) await _checkImageBudget(images);
       final turnId = requestId();
       await prepare?.call();
       await store.append(conversationId, {
@@ -1041,7 +1057,9 @@ class AgentCoreHost extends ChangeNotifier {
           isVisionRefusal(failure)) {
         error = 'model_vision_unsupported';
         final refused = turnConfig;
-        if (refused != null) {
+        // A model known to see keeps that: one odd refusal is not proof.
+        if (refused != null &&
+            visionSupportByName(refused.model) != VisionSupport.supported) {
           unawaited(
             VisionCapabilityCache.mark(refused.endpoint, refused.model, false),
           );

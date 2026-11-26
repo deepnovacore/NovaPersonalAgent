@@ -87,16 +87,23 @@ Future<List<Map<String, dynamic>>> importSharedFiles(
   AgentWorkspace workspace,
 ) async {
   final saved = <Map<String, dynamic>>[];
-  for (final file in item.files.take(4)) {
+  final files = item.files.take(4).toList();
+  bool document(String name) => AgentWorkspace.documentExtensions.contains(
+    name.split('.').last.toLowerCase(),
+  );
+  // The pictures go out in one message and share its budget.
+  final share = sendableImageBytesFor(
+    files.where((file) => !document(file.name)).length,
+  );
+  for (final file in files) {
     try {
       final source = File(file.path);
-      final extension = file.name.split('.').last.toLowerCase();
-      if (AgentWorkspace.documentExtensions.contains(extension)) {
+      if (document(file.name)) {
         saved.add(await workspace.importDocument(source, file.name));
       } else {
         saved.add(
           await workspace.importImage(
-            await sendableImage(await source.readAsBytes()),
+            await sendableImage(await source.readAsBytes(), maxBytes: share),
           ),
         );
       }

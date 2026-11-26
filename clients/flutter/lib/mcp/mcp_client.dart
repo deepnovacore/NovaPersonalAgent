@@ -190,9 +190,13 @@ final class McpClient {
             response.headers.contentType?.mimeType == 'text/event-stream';
         var size = 0;
         final text = StringBuffer();
-        await for (final chunk in response.transform(utf8.decoder)) {
-          size += chunk.length;
+        // The bound is on bytes received, not decoded characters.
+        final counted = response.map((bytes) {
+          size += bytes.length;
           if (size > responseBytes) throw const McpFailure('mcp_too_large');
+          return bytes;
+        });
+        await for (final chunk in counted.transform(utf8.decoder)) {
           text.write(chunk);
           if (stream) {
             // Stop at the answer; the server may keep the stream open.

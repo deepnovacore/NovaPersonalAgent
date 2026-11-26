@@ -24,6 +24,7 @@ class CallSession extends ChangeNotifier {
     this.instructions,
     this.tools,
     this.connectedCue = callCueConnected,
+    this.connectTimeout = const Duration(seconds: 20),
   });
 
   /// An incoming call the owner let Nova take. There is no number or goal:
@@ -39,6 +40,8 @@ class CallSession extends ChangeNotifier {
     this.maxSeconds = 180,
     this.silenceLimit = const Duration(seconds: 30),
     this.captionInterval = const Duration(seconds: 1),
+    // Inside the phone's 10 s window to pick up an offered call.
+    this.connectTimeout = const Duration(seconds: 8),
   }) : task = CallTask(number: '', goal: '', language: language),
        monitorMode = CallMonitorMode.farEnd,
        instructions = callAnswerInstructions(
@@ -65,6 +68,9 @@ class CallSession extends ChangeNotifier {
 
   /// What the agent is told when audio is live.
   final String connectedCue;
+
+  /// How long the voice service may take to connect before the call fails.
+  final Duration connectTimeout;
 
   /// Fixed for the call; changing the choice applies from the next one.
   final CallMonitorMode monitorMode;
@@ -111,7 +117,7 @@ class CallSession extends ChangeNotifier {
                 ? tools ?? callAgentTools
                 : const [],
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(connectTimeout);
       if (_done.isCompleted) return _done.future;
       _platformEvents = platform.events.listen(_onPlatform);
       final start = begin;
@@ -122,6 +128,12 @@ class CallSession extends ChangeNotifier {
               maxSeconds: maxSeconds,
               monitor: monitorMode,
             );
+      // Hung up while the native side was still placing the call: release it.
+      if (_done.isCompleted) {
+        final id = _callId;
+        if (id != null) unawaited(_quietly(() => platform.hangup(id)));
+        return _done.future;
+      }
       _stage(CallStage.dialing);
     } on PlatformException catch (e) {
       _finish(CallOutcome(CallStatus.failed, reason: e.code));
@@ -142,10 +154,28 @@ class CallSession extends ChangeNotifier {
     _hangingUp = true;
     _localReason = 'takeover';
     notifyListeners();
-    await _quietly(() => platform.takeover(id));
-    // Like hanging up: a lost `ended` event must not hold the sheet open.
-    Timer(const Duration(seconds: 8), () => _finish(_outcome('takeover', 0)));
+    // Like hanging up: a lost `ended` event or reply must not hold the sheet
+    // open, so the deadline starts before the native call.
+    final deadline = Timer(
+      const Duration(seconds: 8),
+      () => _finish(_outcome('takeover', _talkedMs)),
+    );
+    try {
+      await platform.takeover(id);
+    } catch (_) {
+      // The handover did not happen: the agent stays on the call.
+      deadline.cancel();
+      if (stage == CallStage.ended) return;
+      _hangingUp = false;
+      _localReason = null;
+      notifyListeners();
+    }
   }
+
+  DateTime? _talkingSince;
+  int get _talkedMs => _talkingSince == null
+      ? 0
+      : DateTime.now().difference(_talkingSince!).inMilliseconds;
 
   /// The owner asked to take the call and the agent is leaving.
   bool get handingOver => _hangingUp && _localReason == 'takeover';
@@ -160,6 +190,7 @@ class CallSession extends ChangeNotifier {
     if (e['callId'] != _callId || stage == CallStage.ended) return;
     switch (e['type']) {
       case 'audio_ready':
+        _talkingSince ??= DateTime.now();
         _stage(CallStage.talking);
         _silence = Timer(silenceLimit, () {
           if (!_heardThem) unawaited(_end('no_voice'));

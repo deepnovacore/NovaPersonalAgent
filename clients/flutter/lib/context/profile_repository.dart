@@ -523,8 +523,14 @@ class ProfileRepository {
   static const maxSuppressed = 500;
 
   /// What was forgotten, newest first, as (section, normalized name).
+  /// Only for the profile [value] shows: another identity's forgotten items
+  /// stay out of sight.
   List<({String section, String name})> get suppressedRows => [
-    for (final row in (_value?['suppressed'] as List? ?? const []).reversed)
+    for (final row
+        in (value == null
+                ? const []
+                : _value?['suppressed'] as List? ?? const [])
+            .reversed)
       if (row is Map && row['key'] is String && row['text_norm'] is String)
         (section: row['key'] as String, name: row['text_norm'] as String),
   ];

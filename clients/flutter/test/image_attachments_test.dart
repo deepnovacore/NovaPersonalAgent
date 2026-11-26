@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/image_attachments.dart';
+import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/vision_support.dart';
 
 Uint8List _png(int length) => Uint8List.fromList([
@@ -90,5 +91,49 @@ void main() {
         reason: model,
       );
     }
+  });
+
+  test('pictures in one message share the request budget', () {
+    expect(sendableImageBytesFor(1), lessThanOrEqualTo(sendableImageBytes));
+    expect(sendableImageBytesFor(0), sendableImageBytesFor(1));
+    expect(sendableImageBytesFor(4) * 4, lessThanOrEqualTo(requestImageBytes));
+    expect(sendableImageBytesFor(4), lessThan(sendableImageBytesFor(1)));
+  });
+
+  group('vision refusal', () {
+    ModelRequestFailure failure(int status, String body) =>
+        ModelRequestFailure('model_request_failed', status: status, body: body);
+
+    test('a model that cannot see is recognised', () {
+      for (final body in [
+        'This model does not support image input',
+        'image_url is not supported for this model',
+        'The model is text-only',
+        'Model only supports text',
+      ]) {
+        expect(isVisionRefusal(failure(400, body)), isTrue, reason: body);
+      }
+    });
+
+    test('a problem with this picture is not a refusal', () {
+      for (final body in [
+        'Image too large: exceeds 10MB',
+        'Unsupported image format',
+        'invalid base64 image data',
+        'image dimensions exceed limit',
+        'Invalid request: missing field messages',
+      ]) {
+        expect(isVisionRefusal(failure(400, body)), isFalse, reason: body);
+      }
+    });
+
+    test('auth, quota and server errors are never refusals', () {
+      for (final status in [401, 403, 429, 500, 503]) {
+        expect(
+          isVisionRefusal(failure(status, 'does not support image input')),
+          isFalse,
+        );
+      }
+    });
   });
 }

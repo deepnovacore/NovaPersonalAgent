@@ -75,7 +75,7 @@ void main() {
 
     await pump(tester, avatar);
     expect(ring(), Colors.transparent);
-    expect(find.byTooltip('和 Nova 通话'), findsOneWidget);
+    expect(find.byTooltip('和 Nova 语音聊天'), findsOneWidget);
     var back = 0;
     await pump(
       tester,

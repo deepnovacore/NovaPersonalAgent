@@ -255,9 +255,21 @@ void main() {
       expect(text, contains('## 工作\n\n- 周报\n- 示例项目：整理接口'));
       expect(text, contains('- 兴趣0：详细说明'));
       expect(text, isNot(contains('- 兴趣5')));
-      expect(text, contains('## 关键词\n\n跑步、写作、规划、接口、兴趣6'));
+      // Only the keywords the page shows.
+      expect(
+        text,
+        contains('## 关键词\n\n${view.coreTags.map((e) => e.title).join('、')}\n'),
+      );
+      expect(view.coreTags.length, lessThan(view.keywords.length));
       expect(text, contains('## 偏好\n\n- 记忆b'));
       expect(text, contains('## 事实\n\n- 记忆a'));
+    });
+
+    test('english markdown uses english punctuation', () {
+      final text = profileMarkdown(view, language: 'en');
+      expect(text, contains('- 示例项目: 整理接口'));
+      expect(text, contains('- 兴趣0: 详细说明'));
+      expect(text, isNot(contains('、')));
     });
 
     test('json is structured', () {

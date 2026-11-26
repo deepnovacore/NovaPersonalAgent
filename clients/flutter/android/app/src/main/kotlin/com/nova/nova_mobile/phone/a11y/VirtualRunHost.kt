@@ -269,6 +269,9 @@ class VirtualRunHost(
     }
 
     private fun handToUser(attemptId: String, action: JSONObject, parsed: PhoneAction.HandToUser, evidence: String): String {
+        // Handing over moves no element: the previous action's change and note must not be reported for it.
+        note = null
+        changed = null
         val step = startStep("hand_to_user", parsed.reason, null)
         try { gate.begin(attemptId, action, null) } catch (e: Exception) { endStep(step, "hand_to_user", parsed.reason, null, StepStatus.FAILED, null); throw e }
         if (takeover.request(byModel = true, reason = parsed.reason) !in setOf(TakeoverState.REQUESTED, TakeoverState.ACTIVE)) {

@@ -42,7 +42,7 @@ void main() {
     await mount(tester, repo);
     await tester.tap(find.text('Me'));
     await tester.pump();
-    await tester.tap(find.text('What Nova knows about you'));
+    await tester.tap(find.text('About you'));
     await tester.pumpAndSettle();
     expect(find.text('A phone-owned profile'), findsOneWidget);
     expect(find.textContaining('Reconnect to make changes'), findsNothing);

@@ -108,7 +108,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expectReadable(tester, 'Sample profile');
-      expectReadable(tester, 'What Nova knows about you');
+      expectReadable(tester, 'About you');
       expect(tester.takeException(), isNull);
     });
     testWidgets('Timeline cards and nested step contrast in $brightness', (

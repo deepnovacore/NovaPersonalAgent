@@ -10,6 +10,16 @@ import 'agent_workspace.dart';
 /// JPEG took seconds. Pictures above this size are always made smaller.
 const sendableImageBytes = 450 * 1024;
 
+/// Raw image bytes one request can carry (base64 adds a third): pictures
+/// picked together share this, so four always fit.
+const requestImageBytes = 1400 * 1024 * 3 ~/ 4;
+
+/// The size each of [count] pictures in one message is made to fit.
+int sendableImageBytesFor(int count) {
+  final share = requestImageBytes ~/ (count < 1 ? 1 : count);
+  return share < sendableImageBytes ? share : sendableImageBytes;
+}
+
 Future<Uint8List?> _nativeJpeg(Uint8List bytes) async {
   try {
     return await const MethodChannel(
@@ -29,27 +39,30 @@ Future<Uint8List?> _nativeJpeg(Uint8List bytes) async {
 /// are not a picture are returned untouched for the workspace to refuse.
 Future<Uint8List> sendableImage(
   Uint8List bytes, {
+  int maxBytes = sendableImageBytes,
   Future<Uint8List?> Function(Uint8List bytes) toJpeg = _nativeJpeg,
 }) async {
   final type = AgentWorkspace.sniffImage(bytes);
   if (type == null) return bytes;
-  final large = bytes.length > sendableImageBytes;
+  final large = bytes.length > maxBytes;
   if (type != 'image/jpeg' || large) {
     final encoded = await toJpeg(bytes);
     if (encoded != null &&
         encoded.isNotEmpty &&
-        encoded.length <= sendableImageBytes &&
+        encoded.length <= maxBytes &&
         (large || encoded.length < bytes.length)) {
       return encoded;
     }
   }
   if (!large) return bytes;
-  final probe = await ui.instantiateImageCodec(bytes);
-  final source = (await probe.getNextFrame()).image;
-  final wide = source.width >= source.height;
-  final longest = wide ? source.width : source.height;
-  source.dispose();
-  probe.dispose();
+  // Size from the header only: decoding a 48 MP photo just to read its size
+  // would take about 190 MB.
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  final descriptor = await ui.ImageDescriptor.encoded(buffer);
+  final wide = descriptor.width >= descriptor.height;
+  final longest = wide ? descriptor.width : descriptor.height;
+  descriptor.dispose();
+  buffer.dispose();
   for (final edge in const [1280, 1024, 768, 512, 384]) {
     final target = longest > edge ? edge : longest;
     final codec = await ui.instantiateImageCodec(
@@ -61,7 +74,7 @@ Future<Uint8List> sendableImage(
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     codec.dispose();
-    if (png != null && png.lengthInBytes <= sendableImageBytes) {
+    if (png != null && png.lengthInBytes <= maxBytes) {
       return png.buffer.asUint8List();
     }
   }

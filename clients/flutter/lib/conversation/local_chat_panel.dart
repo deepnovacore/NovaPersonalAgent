@@ -591,10 +591,25 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               limit: room,
               requestFullMetadata: false,
             );
+      // Pictures of one message share one request: new ones get what the
+      // pictures already attached leave, split evenly.
+      var held = 0;
+      for (final image in _draftImages) {
+        try {
+          held += (await workspace.documentSnapshot(
+            image['path'] as String,
+          )).length;
+        } catch (_) {}
+      }
+      final adding = picked.take(room).length;
+      final left = (requestImageBytes - held) ~/ (adding < 1 ? 1 : adding);
+      final share = left < sendableImageBytesFor(adding)
+          ? (left < 32 * 1024 ? 32 * 1024 : left)
+          : sendableImageBytesFor(adding);
       for (final file in picked.take(room)) {
         try {
           final saved = await workspace.importImage(
-            await sendableImage(await file.readAsBytes()),
+            await sendableImage(await file.readAsBytes(), maxBytes: share),
           );
           attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
         } catch (_) {

@@ -21,12 +21,14 @@ Color get pipNeedsYouColor => Nova.star;
 
 String _takeoverPrompt(PhoneRun run, String language) {
   final zh = language == 'zh';
-  final reason = reasonCopy(
+  // The model's own words say what to do here; only a bare code is mapped.
+  final reason = humanReason(
     run.takeoverReason,
     language: language,
     fallback: zh ? '需要你处理后才能继续' : 'Your help is needed to continue',
   );
-  return '$reason${zh ? '。点“我来”接管到主屏。' : '. Tap Take over to open it on your screen.'}';
+  final said = reason.replaceFirst(RegExp(r'[。．.！!]+$'), '');
+  return '$said${zh ? '。点“我来”接管到主屏。' : '. Tap Take over to open it on your screen.'}';
 }
 
 /// The live frame; while the run waits for the user, [prompt] says why over

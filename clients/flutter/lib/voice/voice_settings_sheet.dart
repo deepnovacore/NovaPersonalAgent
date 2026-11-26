@@ -134,6 +134,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     if (mounted) setState(() {});
   }
 
+  void _clearPreviewError() {
+    if (mounted && _previewError != null) {
+      setState(() => _previewError = null);
+    }
+  }
+
   /// Plays the form as it stands (unsaved). The key is looked up for the
   /// draft's own address, so a saved key is never sent somewhere else.
   Future<void> _preview() async {
@@ -241,10 +247,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         key: const ValueKey('TTS.preview'),
         onPressed: _saving ? null : _preview,
         icon: _previewPhase == SpeechPhase.loading
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
+            ? const RepaintBoundary(
+                child: SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               )
             : Icon(
                 _previewPhase == SpeechPhase.idle
@@ -290,6 +298,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     _asr = _ServiceFields(_draft.asr);
     _tts = _ServiceFields(_draft.tts);
     _llm = _ServiceFields(_draft.fastLlm);
+    // A failed test is about the form as it was; editing it clears that.
+    for (final field in [_tts.endpoint, _tts.model, _tts.voice]) {
+      field.addListener(_clearPreviewError);
+    }
     _forebrainPreset = ModelPreset.forEndpoint(_draft.fastLlm.endpoint);
     _speech?.addListener(_speechChanged);
     _opened = jsonEncode(_edited.toJson());

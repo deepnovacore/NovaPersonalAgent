@@ -60,6 +60,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         PhoneBridge.register(this, flutterEngine)
         CallBridge.register(this, flutterEngine)
+        NovaImageBridge.register(flutterEngine)
         NovaScheduleBridge.install(this, flutterEngine)
         spacePush = runtime.attachPush(this)
         spaceTools = NovaSpaceTools(this, flutterEngine.dartExecutor.binaryMessenger)

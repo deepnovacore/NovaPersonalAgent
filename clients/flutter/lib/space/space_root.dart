@@ -1174,8 +1174,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       if (_voiceAvailable(c.state) || voiceCall?.busy == true)
         NovaDrawerItem(
           id: 'call',
-          icon: LucideIcons.phone,
-          label: t('打个电话', 'Call'),
+          // A voice chat with Nova in the app, not the AI phone calls.
+          icon: LucideIcons.audioLines,
+          label: t('语音聊天', 'Voice chat'),
           subtitle: voiceCall?.busy == true
               ? t('通话中', 'On a call')
               : c.state.hostOnline
@@ -2189,6 +2190,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               for (final (index, m) in shown.indexed) ...[
                 if (opening != null && index == openingAt) openingMessage(null),
                 SpaceChatMessage(
+                  key: ValueKey(
+                    'message:${m['id'] ?? m['turn_id']}:${m['role']}',
+                  ),
                   message: m,
                   language: language,
                   voiceMessages: _voiceMessages,
@@ -2515,6 +2519,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   }
 
   Widget _me(SpaceClientController c) => MyOverview(
+    onSettings: () => unawaited(_settings(c)),
     avatar: PetAvatar(
       store: petAvatar,
       size: 44,

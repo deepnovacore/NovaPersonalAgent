@@ -342,17 +342,38 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bailianKey: () async =>
         (await ProviderCredentials().resolve(McpHub.bailianEndpoint))?.key,
   );
+
+  /// The Bailian key the remote lookups last loaded with: a key saved from
+  /// any screen (models, voice, settings) reconnects search and maps.
+  StreamSubscription<void>? _credentialChanges;
+  String? _mcpKey;
+  Future<void> _mcpKeyChanged() async {
+    final key = (await ProviderCredentials().resolve(
+      McpHub.bailianEndpoint,
+    ))?.key;
+    if (!mounted || key == _mcpKey) return;
+    _mcpKey = key;
+    await _mcp.reload();
+  }
+
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    // Setup may have been finished in system settings meanwhile.
+    unawaited(callController?.refreshStanding());
   });
   bool _takingShared = false;
 
   /// More was shared than one message: the next goes once this one is sent.
   bool _moreShared = false;
 
+  /// The "comes in once sent" note is shown once per wait.
+  bool _sharedWaitShown = false;
+
   /// A task notification the user tapped opens that task.
   Future<void> _takeOpenedTask() async {
+    // The tap is kept natively until there is a chat to open it in.
+    if (agentCore == null) return;
     final id = await ScheduleWake.takeOpened();
     final host = agentCore;
     if (id == null || !mounted || host == null) return;
@@ -391,6 +412,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         // into the workspace for a share that cannot be taken now.
         if (!panel.canAcceptShared) {
           if (!mounted) return;
+          // Tried again when the chat next settles, e.g. once this draft is sent.
+          _moreShared = true;
+          if (_sharedWaitShown) return;
+          _sharedWaitShown = true;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -406,6 +431,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         final files = await importSharedFiles(item, workspace);
         if (!await panel.acceptShared(item.message(language), files)) return;
         await inbox.remove(item.id);
+        _sharedWaitShown = false;
         // One message at a time: the next follows once this one is sent.
         _moreShared = items.length > 1;
         return;
@@ -420,6 +446,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     super.initState();
     WidgetsBinding.instance.addObserver(_resumed);
     unawaited(_mcp.reload());
+    unawaited(
+      ProviderCredentials()
+          .resolve(McpHub.bailianEndpoint)
+          .then((c) => _mcpKey = c?.key, onError: (Object _) => null),
+    );
+    _credentialChanges = ProviderCredentials.changes.listen(
+      (_) => unawaited(_mcpKeyChanged().catchError((Object _) {})),
+    );
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
   }
@@ -1376,6 +1410,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Widget _overview(LocalDiary? diary) {
     final connector = feishu;
     return MyOverview(
+      onSettings: () => unawaited(_settings()),
       assistantName: _assistantName,
       personaEditable: _ownPersona != null,
       avatar: PetAvatar(
@@ -1895,6 +1930,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             publication: lifeHost.publication,
             adoptTodo: (input, operation) =>
                 lifeHost.mutate(input, operationId: operation),
+            profilePage: _profilePage,
           ),
         ),
       );
@@ -2033,9 +2069,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ],
           subtitles: {
             if (calls != null)
-              'calls': calls.answering.enabled
-                  ? _t('待命中', 'Standing by')
-                  : _t('未开启', 'Off'),
+              'calls': !calls.answering.enabled
+                  ? _t('未开启', 'Off')
+                  : calls.standingBy == false
+                  ? _t('还差准备', 'Setup unfinished')
+                  : _t('待命中', 'Standing by'),
           },
         ),
       ],
@@ -2398,9 +2436,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
-  Future<void> _openCalls(CallController calls) {
+  Future<void> _openCalls(CallController calls) async {
     final channel = phoneChannel;
-    return showCallsPage(
+    await showCallsPage(
       context,
       calls,
       language: language,
@@ -2409,6 +2447,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? null
           : () => openPhoneControlPage(context, channel, language: language),
     );
+    await calls.refreshStanding();
   }
 
   Future<void> _devices() => Navigator.of(context).push<void>(
@@ -2564,6 +2603,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(_resumed);
+    unawaited(_credentialChanges?.cancel());
     _mcp.dispose();
     // The call channel is app-wide; a space left behind must stop listening.
     callController?.dispose();
@@ -2771,8 +2811,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       items: [
         NovaDrawerItem(
           id: 'call',
-          icon: LucideIcons.phone,
-          label: _t('打个电话', 'Call'),
+          // A voice chat with Nova in the app, not the AI phone calls.
+          icon: LucideIcons.audioLines,
+          label: _t('语音聊天', 'Voice chat'),
           subtitle: _voiceLive ? _t('通话中', 'On a call') : null,
           // Nothing to call until the voice session and the chat are up.
           onTap: _voiceLive || phoneVoice != null && chatId != null
@@ -2786,7 +2827,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             label: _t('日记', 'Diary'),
             subtitle: switch (diary.entries.firstOrNull) {
               final entry? => diaryDate(entry.day, language),
-              null => _t('今晚写第一篇', 'First one tonight'),
+              // The real reason there is none yet (off, no model, a failure).
+              null => diaryEmptyText(
+                diary.state,
+                language,
+                enabled: diary.enabled,
+                assistantName: _assistantName,
+              ),
             },
             onTap: () => _openDiaryPage(diary),
           ),
@@ -2806,7 +2853,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           id: 'abilities',
           icon: LucideIcons.sparkles,
           label: _t('能帮你做的事', 'What I can do'),
-          subtitle: calls?.answering.enabled == true
+          subtitle: calls?.standingBy == true
               ? _t('接电话待命中', 'Answering calls')
               : null,
           chevron: true,

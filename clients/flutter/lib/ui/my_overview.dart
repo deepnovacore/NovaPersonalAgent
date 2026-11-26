@@ -46,7 +46,7 @@ class MyOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final links = [
-      (LucideIcons.newspaper, t('资讯', 'Feeds'), () => onOpen(1)),
+      (LucideIcons.newspaper, t('为你挑的资讯', 'News for you'), () => onOpen(1)),
       if (onExperienceCode != null)
         (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
       if (onPetAvatar != null)
@@ -111,10 +111,8 @@ class MyOverview extends StatelessWidget {
                   ],
                   Expanded(
                     child: Text(
-                      t(
-                        '$assistantName 对你的了解',
-                        'What $assistantName knows about you',
-                      ),
+                      // Same name as the drawer entry that opens it.
+                      t('关于你', 'About you'),
                       style: NovaText.heading,
                     ),
                   ),
@@ -181,8 +179,8 @@ class MyOverview extends StatelessWidget {
               diary?.text.replaceAll(RegExp(r'\s*\n\s*'), ' ') ??
                   diaryHint ??
                   t(
-                    '日记本还是新的。今天跟我聊聊，晚上我把这一天写下来。',
-                    'The diary is still blank. Chat with me today and I’ll write the day down tonight.',
+                    '日记本还是新的。今天跟我聊聊，明天我把这一天写下来。',
+                    'The diary is still blank. Chat with me today and I’ll write the day down tomorrow.',
                   ),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,

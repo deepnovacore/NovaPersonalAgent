@@ -13,6 +13,7 @@ import '../call/call_task.dart';
 import 'components.dart';
 import 'local_dialog.dart';
 import 'theme.dart';
+import '../call/call_sheet.dart' show callReasonCopy;
 
 /// Opens AI phone calls: answering, placing, and the call log.
 Future<void> showCallsPage(
@@ -324,103 +325,127 @@ class _CallsPageState extends State<CallsPage> {
           title: _t('代接来电', 'Answer calls for me'),
           subtitle: _standing,
           value: _config.enabled,
-          onChanged: (v) => _update(_config.copyWith(enabled: v, keepAlive: v)),
+          onChanged: (v) async {
+            // Not ready, it could not answer anything: finish setup first.
+            if (v && _readiness != null && !_ready) {
+              await _openReadiness();
+              if (!mounted || !_ready) return;
+            }
+            await _update(_config.copyWith(enabled: v, keepAlive: v));
+          },
         ),
-      ],
-    ),
-    NovaSection(
-      surface: Nova.sheetCell,
-      header: _t('代接规则', 'Rules'),
-      footer:
-          _config.mode == CallAnswerMode.auto &&
-              _status?.offerNotifications == false
-          ? _t(
-              '通知已关闭：Nova 不会自动接听，来电照常响铃。在系统设置里打开 Nova 的通知后才会生效。',
-              'Notifications are off, so Nova will not answer by itself and calls ring as usual. Turn on Nova\'s notifications in system settings.',
-            )
-          : _config.mode == CallAnswerMode.auto
-          ? _t(
-              '响铃 ${_config.waitSeconds} 秒后 Nova 接起。在那之前你可以自己接，或在通知里点「我自己接」。',
-              'Nova picks up after ${_config.waitSeconds} seconds. Until then you can answer yourself or tap I\'ll answer.',
-            )
-          : _t(
-              '来电时会弹出通知问你，点了才接；不理会就照常响铃。',
-              'A notification asks when a call comes in. Nova answers only if you tap; otherwise it rings as usual.',
-            ),
-      children: [
-        _value(
-          'mode',
-          LucideIcons.hand,
-          _t('接听方式', 'How Nova answers'),
-          _config.mode == CallAnswerMode.auto
-              ? _t('自动接听', 'Automatically')
-              : _t('先问我', 'Ask me first'),
-          _chooseMode,
-        ),
-        if (_config.mode == CallAnswerMode.auto)
-          _value(
-            'wait',
-            LucideIcons.clock,
-            _t('接听等待', 'Ring for'),
-            _t('${_config.waitSeconds} 秒', '${_config.waitSeconds} s'),
-            _chooseWait,
-          ),
-        _value(
-          'scope',
-          LucideIcons.users,
-          _t('接听范围', 'Which calls'),
-          _scopeLabel(_config.scope),
-          _chooseScope,
-        ),
-        if (_config.scope == CallAnswerScope.listed)
-          _value(
-            'always',
-            LucideIcons.listChecks,
-            _t('指定号码', 'Chosen numbers'),
-            _count(_config.always),
-            () => _openNumbers(always: true),
-          ),
-        _value(
-          'never',
-          LucideIcons.heart,
-          _t('始终由本人接听', 'Always answer myself'),
-          _count(_config.never),
-          () => _openNumbers(always: false),
-        ),
-        if (_config.scope == CallAnswerScope.unknown)
+        if (_config.enabled && _readiness != null && !_ready)
           NovaTile(
-            key: const ValueKey('calls.contacts'),
+            key: const ValueKey('calls.finish_setup'),
             surface: Nova.sheetCell,
-            leading: Icon(
-              LucideIcons.bookUser,
-              size: 21,
-              color: Nova.secondary,
-            ),
-            title: _t('通讯录', 'Contacts'),
-            subtitle: Text(
-              _status == null
-                  ? ''
-                  : _status!.contactsPermission
-                  ? _t(
-                      '已允许：只用来判断来电是不是联系人',
-                      'Allowed, only to tell contacts apart',
-                    )
-                  : _t(
-                      '未允许：所有来电都算陌生号码',
-                      'Not allowed: every call counts as unknown',
-                    ),
-            ),
-            trailing: _status?.contactsPermission == false
-                ? CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: Size.zero,
-                    onPressed: _contacts,
-                    child: Text(_t('允许', 'Allow')),
-                  )
-                : null,
+            leading: Icon(LucideIcons.wrench, size: 21, color: Nova.star),
+            title: _t('还差一步才能代接', 'One step left before Nova can answer'),
+            subtitle: Text(_t('点这里完成准备', 'Tap to finish setup')),
+            onTap: _openReadiness,
           ),
       ],
     ),
+    if (_config.enabled)
+      NovaSection(
+        surface: Nova.sheetCell,
+        header: _t('代接规则', 'Rules'),
+        footer:
+            _config.mode == CallAnswerMode.auto &&
+                _status?.offerNotifications == false
+            ? _t(
+                '通知已关闭：Nova 不会自动接听，来电照常响铃。在系统设置里打开 Nova 的通知后才会生效。',
+                'Notifications are off, so Nova will not answer by itself and calls ring as usual. Turn on Nova\'s notifications in system settings.',
+              )
+            : _config.mode == CallAnswerMode.auto
+            ? _t(
+                '响铃 ${_config.waitSeconds} 秒后 Nova 接起。在那之前你可以自己接，或在通知里点「我自己接」。',
+                'Nova picks up after ${_config.waitSeconds} seconds. Until then you can answer yourself or tap I\'ll answer.',
+              )
+            : _t(
+                '来电时会弹出通知问你，点了才接；不理会就照常响铃。',
+                'A notification asks when a call comes in. Nova answers only if you tap; otherwise it rings as usual.',
+              ),
+        children: [
+          _value(
+            'mode',
+            LucideIcons.hand,
+            _t('接听方式', 'How Nova answers'),
+            _config.mode == CallAnswerMode.auto
+                ? _t('自动接听', 'Automatically')
+                : _t('先问我', 'Ask me first'),
+            _chooseMode,
+          ),
+          if (_config.mode == CallAnswerMode.auto)
+            _value(
+              'wait',
+              LucideIcons.clock,
+              _t('接听等待', 'Ring for'),
+              _t('${_config.waitSeconds} 秒', '${_config.waitSeconds} s'),
+              _chooseWait,
+            ),
+          _value(
+            'scope',
+            LucideIcons.users,
+            _t('接听范围', 'Which calls'),
+            _scopeLabel(_config.scope),
+            _chooseScope,
+          ),
+          if (_config.scope == CallAnswerScope.listed)
+            _value(
+              'always',
+              LucideIcons.listChecks,
+              _t('指定号码', 'Chosen numbers'),
+              _count(_config.always),
+              () => _openNumbers(always: true),
+            ),
+          // With chosen numbers only, every other call already rings as usual.
+          if (_config.scope != CallAnswerScope.listed)
+            _value(
+              'never',
+              LucideIcons.heart,
+              _t('始终由本人接听', 'Always answer myself'),
+              _count(_config.never),
+              () => _openNumbers(always: false),
+            ),
+          if (_config.scope == CallAnswerScope.unknown)
+            NovaTile(
+              key: const ValueKey('calls.contacts'),
+              surface: Nova.sheetCell,
+              leading: Icon(
+                LucideIcons.bookUser,
+                size: 21,
+                color: Nova.secondary,
+              ),
+              title: _t('通讯录', 'Contacts'),
+              subtitle: Text(
+                _status == null
+                    ? ''
+                    : _status!.contactsPermission
+                    ? _t(
+                        '已允许：只用来判断来电是不是联系人',
+                        'Allowed, only to tell contacts apart',
+                      )
+                    : _config.mode == CallAnswerMode.auto
+                    ? _t(
+                        '未允许：分不出联系人，Nova 只会先问你、不会自动接',
+                        'Not allowed: contacts can\'t be told apart, so Nova asks instead of answering by itself',
+                      )
+                    : _t(
+                        '未允许：所有来电都算陌生号码',
+                        'Not allowed: every call counts as unknown',
+                      ),
+              ),
+              trailing: _status?.contactsPermission == false
+                  ? CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                      onPressed: _contacts,
+                      child: Text(_t('允许', 'Allow')),
+                    )
+                  : null,
+            ),
+        ],
+      ),
     NovaSection(
       surface: Nova.sheetCell,
       header: _t('接起来怎么说', 'What Nova says'),
@@ -467,32 +492,49 @@ class _CallsPageState extends State<CallsPage> {
   // ── Placing ──
 
   Future<void> _dial() async {
-    final draft = await showModalBottomSheet<(String, String)>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Nova.sheet,
-      builder: (_) => _DialSheet(language: widget.language),
-    );
-    if (draft == null || !mounted) return;
-    if (!_calls.idle) {
-      setState(() => _error = _t('已有一通电话在进行', 'A call is already in progress'));
-      return;
-    }
-    setState(() => _error = null);
-    // The same confirmation card as a call Nova proposes in chat.
-    final result = await _calls.request({'number': draft.$1, 'goal': draft.$2});
-    if (!mounted) return;
-    final reason = result['status'] == 'refused' ? result['reason'] : null;
-    if (reason is String) {
-      setState(
-        () => _error = reason.startsWith('invalid_')
-            ? _t(
-                '号码或事由不能用，请检查后重试',
-                'Check the number and the purpose, then retry',
-              )
-            : _t('暂时无法拨打（$reason）', 'Can not place the call now ($reason)'),
+    (String, String)? draft;
+    String? problem;
+    // A refused number reopens the sheet with what was typed and why.
+    while (true) {
+      draft = await showModalBottomSheet<(String, String)>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: Nova.sheet,
+        builder: (_) => _DialSheet(
+          language: widget.language,
+          number: draft?.$1 ?? '',
+          goal: draft?.$2 ?? '',
+          problem: problem,
+        ),
       );
+      if (draft == null || !mounted) return;
+      if (!_calls.idle) {
+        setState(
+          () => _error = _t('已有一通电话在进行', 'A call is already in progress'),
+        );
+        return;
+      }
+      setState(() => _error = null);
+      // The same confirmation card as a call Nova proposes in chat; the
+      // name set for answering is how Nova introduces the owner here too.
+      final result = await _calls.request({
+        'number': draft.$1,
+        'goal': draft.$2,
+        if (_config.ownerName.isNotEmpty) 'caller_name': _config.ownerName,
+      });
+      if (!mounted) return;
+      final reason = result['status'] == 'refused' ? result['reason'] : null;
+      if (reason is! String) return;
+      problem = reason.startsWith('invalid_')
+          ? _t('号码或事由不能用，请检查后再试', 'Check the number and the purpose')
+          : callReasonCopy(reason, _t);
+      if (!reason.startsWith('invalid_') &&
+          reason != 'emergency_number' &&
+          reason != 'special_code') {
+        setState(() => _error = problem);
+        return;
+      }
     }
   }
 
@@ -566,6 +608,8 @@ class _CallsPageState extends State<CallsPage> {
     final store = widget.records;
     final records = store?.records ?? const <CallRecord>[];
     if (records.isEmpty) {
+      // Not empty, just unreadable for now (e.g. the phone is still locked).
+      final unreadable = store?.damaged ?? false;
       return [
         Padding(
           padding: const EdgeInsets.fromLTRB(32, 64, 32, 0),
@@ -573,13 +617,23 @@ class _CallsPageState extends State<CallsPage> {
             children: [
               Icon(LucideIcons.phone, size: 32, color: Nova.tertiary),
               const SizedBox(height: 12),
-              Text(_t('还没有通话记录', 'No calls yet'), style: NovaText.heading),
+              Text(
+                unreadable
+                    ? _t('通话记录暂时读不出来', 'Call records can’t be read right now')
+                    : _t('还没有通话记录', 'No calls yet'),
+                style: NovaText.heading,
+              ),
               const SizedBox(height: 6),
               Text(
-                _t(
-                  'Nova 接打的电话会记在这里，只存文字，不存录音。',
-                  'Calls Nova places or answers appear here, as text only.',
-                ),
+                unreadable
+                    ? _t(
+                        '记录还在，解锁手机后重新打开这一页即可。',
+                        'They are still there. Unlock the phone and open this page again.',
+                      )
+                    : _t(
+                        'Nova 接打的电话会记在这里，只存文字，不存录音。',
+                        'Calls Nova places or answers appear here, as text only.',
+                      ),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Nova.secondary, height: 1.5),
               ),
@@ -909,13 +963,28 @@ class _NumbersPageState extends State<_NumbersPage> {
     );
   }
 
-  Future<void> _remove(String number) {
+  Future<void> _remove(String number) async {
+    final before = _config;
     final mine = [..._mine]..remove(number);
-    return widget.calls.setAnswering(
+    await widget.calls.setAnswering(
       widget.always
           ? _config.copyWith(always: mine)
           : _config.copyWith(never: mine),
     );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.language == 'zh' ? '已移除 $number' : 'Removed $number',
+          ),
+          action: SnackBarAction(
+            label: widget.language == 'zh' ? '撤销' : 'Undo',
+            onPressed: () => unawaited(widget.calls.setAnswering(before)),
+          ),
+        ),
+      );
   }
 
   @override
@@ -975,14 +1044,24 @@ class _NumbersPageState extends State<_NumbersPage> {
 
 /// The number and the purpose of a call the owner asks for by hand.
 class _DialSheet extends StatefulWidget {
-  const _DialSheet({required this.language});
+  const _DialSheet({
+    required this.language,
+    this.number = '',
+    this.goal = '',
+    this.problem,
+  });
   final String language;
+  final String number, goal;
+
+  /// Why the last try was refused; shown under the number.
+  final String? problem;
   @override
   State<_DialSheet> createState() => _DialSheetState();
 }
 
 class _DialSheetState extends State<_DialSheet> {
-  final _number = TextEditingController(), _goal = TextEditingController();
+  late final _number = TextEditingController(text: widget.number),
+      _goal = TextEditingController(text: widget.goal);
   String _t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   @override
@@ -1025,6 +1104,8 @@ class _DialSheetState extends State<_DialSheet> {
             decoration: InputDecoration(
               labelText: _t('电话号码', 'Phone number'),
               counterText: '',
+              errorText: widget.problem,
+              errorMaxLines: 2,
             ),
           ),
           const SizedBox(height: 10),
@@ -1092,6 +1173,32 @@ class _RecordPage extends StatelessWidget {
               tooltip: _t('删除这条记录', 'Delete this record'),
               icon: Icon(LucideIcons.trash2, size: 21, color: Nova.red),
               onPressed: () async {
+                final sure = await showLocalDialog<bool>(
+                  context: context,
+                  builder: (dialog) => AlertDialog(
+                    title: Text(_t('删除这条记录？', 'Delete this record?')),
+                    content: Text(
+                      _t(
+                        '这通电话的文字记录会从这台手机删除，无法恢复。',
+                        'This call\'s record is deleted from this phone. This can not be undone.',
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: Text(_t('取消', 'Cancel')),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialog, true),
+                        child: Text(
+                          _t('删除', 'Delete'),
+                          style: TextStyle(color: Nova.red),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+                if (sure != true || !context.mounted) return;
                 final deleted = await onDelete!();
                 if (!context.mounted) return;
                 if (deleted) {
