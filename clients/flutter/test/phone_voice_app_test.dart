@@ -13,6 +13,7 @@ import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/services/preferences.dart';
 import 'package:nova_mobile/ui/app.dart';
+import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/voice/phone_voice_panel.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -93,7 +94,7 @@ void main() {
       // Live voice shares the send key, so it needs an empty composer.
       await tester.enterText(find.byType(TextField), '');
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Live voice'));
+      await tester.tap(find.byKey(const ValueKey('home.call')));
       await tester.pumpAndSettle();
       tester
               .state<LocalChatPanelState>(
@@ -135,7 +136,12 @@ void main() {
       expect(taskPanel.conversationId, child);
       expect(taskPanel.host, same(bridge.worker));
       expect(taskPanel.onTaskText, isNotNull);
-      await tester.tap(find.byKey(const ValueKey('home-pet')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomAppBarTabs),
+          matching: find.text('Nova'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -147,7 +153,7 @@ void main() {
 
   testWidgets('voice controls do not rebuild the chat shell', (tester) async {
     await openChat(tester);
-    await tester.tap(find.byTooltip('Live voice'));
+    await tester.tap(find.byKey(const ValueKey('home.call')));
     await tester.pumpAndSettle();
     final call = tester
         .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
@@ -182,7 +188,7 @@ void main() {
     tester,
   ) async {
     await openChat(tester);
-    await tester.tap(find.byTooltip('Live voice'));
+    await tester.tap(find.byKey(const ValueKey('home.call')));
     await tester.pumpAndSettle();
     final session = tester
         .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
@@ -214,7 +220,7 @@ void main() {
             .controller;
         final conversationBefore =
             fixture.host.store.conversations.single['id'];
-        await tester.tap(find.byTooltip('Live voice'));
+        await tester.tap(find.byKey(const ValueKey('home.call')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('voice-fullscreen')), findsOneWidget);
         expect(find.byType(LocalChatPanel), findsNothing);
@@ -264,7 +270,7 @@ void main() {
         final original = tester.state<LocalChatPanelState>(
           find.byType(LocalChatPanel),
         );
-        await tester.tap(find.byTooltip('Live voice'));
+        await tester.tap(find.byKey(const ValueKey('home.call')));
         await tester.pumpAndSettle();
         final call = tester
             .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
@@ -287,7 +293,7 @@ void main() {
             find.byKey(const ValueKey('voice-compact-bar')),
             findsOneWidget,
           );
-          expect(find.text('NovaCore'), findsNothing);
+          expect(find.byType(NovaHomeHeader), findsNothing);
           expect(
             find.descendant(
               of: find.byType(AppBar),
@@ -305,7 +311,7 @@ void main() {
         await tester.pump();
         expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
         expect(find.byKey(const ValueKey('voice-compact-bar')), findsNothing);
-        expect(find.text('NovaCore'), findsOneWidget);
+        expect(find.byType(NovaHomeHeader), findsOneWidget);
         expect(
           tester.state<LocalChatPanelState>(find.byType(LocalChatPanel)),
           same(original),
@@ -328,7 +334,7 @@ void main() {
     (tester) async {
       final audio = DelayedStopAudio();
       await openChat(tester, testAudio: audio);
-      await tester.tap(find.byTooltip('Live voice'));
+      await tester.tap(find.byKey(const ValueKey('home.call')));
       await tester.pumpAndSettle();
       final call = tester
           .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
@@ -367,7 +373,7 @@ void main() {
     (tester) async {
       final audio = DelayedStopAudio();
       await openChat(tester, testAudio: audio);
-      await tester.tap(find.byTooltip('Live voice'));
+      await tester.tap(find.byKey(const ValueKey('home.call')));
       await tester.pumpAndSettle();
       final call = tester
           .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
@@ -391,7 +397,7 @@ void main() {
       expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
       expect(find.byType(LocalChatPanel), findsOneWidget);
       const message =
-          'Call cleanup failed. Your microphone or call service may still be running.';
+          'The call didn’t fully close; the microphone may still be on. End it from the notification.';
       expect(find.text(message), findsNothing);
       gate.complete();
       await tester.pumpAndSettle();
@@ -420,7 +426,7 @@ void main() {
     'an interrupted active call keeps its error and restart controls visible',
     (tester) async {
       await openChat(tester);
-      await tester.tap(find.byTooltip('Live voice'));
+      await tester.tap(find.byKey(const ValueKey('home.call')));
       await tester.pumpAndSettle();
       final call = tester
           .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
@@ -456,7 +462,7 @@ void main() {
         ),
       );
       final fixture = await openChat(tester, voiceConfiguration: invalid);
-      await tester.tap(find.byTooltip('Live voice'));
+      await tester.tap(find.byKey(const ValueKey('home.call')));
       await tester.pumpAndSettle();
       final fullscreen = find.byKey(const ValueKey('voice-fullscreen'));
       const message =
@@ -502,21 +508,19 @@ void main() {
     final original = tester.state<LocalChatPanelState>(
       find.byType(LocalChatPanel),
     );
-    await tester.tap(find.byTooltip('Live voice'));
+    await tester.tap(find.byKey(const ValueKey('home.call')));
     await tester.pumpAndSettle();
     final call = tester
         .widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel))
         .session;
-    // The pet already shows the call while it connects.
+    // The compact call takes the header's place while it connects.
     call
       ..connecting = true
       ..error = null;
     await tester.tap(find.byTooltip('Minimize call'));
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<BottomAppBarTabs>(find.byType(BottomAppBarTabs)).calling,
-      isTrue,
-    );
+    expect(find.byKey(const ValueKey('voice-compact-bar')), findsOneWidget);
+    expect(find.byType(NovaHomeHeader), findsNothing);
     call.connecting = false;
     await tester.tap(find.textContaining('Nova ·'));
     await tester.pumpAndSettle();

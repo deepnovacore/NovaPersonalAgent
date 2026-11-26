@@ -4,6 +4,7 @@ import 'package:nova_mobile/ui/conversation_home.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
@@ -52,7 +53,12 @@ void main() {
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
     expect(find.text('What Nova knows about you'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('home-pet')));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomAppBarTabs),
+        matching: find.text('Nova'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -60,7 +66,9 @@ void main() {
     );
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     expect(find.text('Model services'), findsOneWidget);
     await tester.tap(find.text('Devices'));
@@ -100,7 +108,7 @@ void main() {
       expect(find.text('新对话'), findsNothing);
       expect(find.text('我的'), findsOneWidget);
       expect(find.byType(LocalChatPanel), findsOneWidget);
-      expect(find.text('NovaCore'), findsOneWidget);
+      expect(find.byType(NovaHomeHeader), findsOneWidget);
       expect(find.byKey(const ValueKey('home-pet')), findsOneWidget);
       expect(find.text('时间线'), findsOneWidget);
       expect(find.text('任务'), findsOneWidget);

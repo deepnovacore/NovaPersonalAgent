@@ -98,6 +98,7 @@ internal object SnapshotReader {
                             selected = n.isSelected,
                             enabled = n.isEnabled,
                             stateDescription = stateDescription(n),
+                            aggregated = own == null && label.isNotEmpty(),
                         )
                         val hint = namedByHint(n, own)
                         entries += NodeEntry(element, ElementLocator(role, label, rid, rect.centerX(), rect.centerY(), lastLabel, hint, inList), n)

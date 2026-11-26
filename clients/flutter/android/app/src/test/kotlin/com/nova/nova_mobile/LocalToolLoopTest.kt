@@ -41,6 +41,14 @@ class LocalToolLoopTest {
         override fun execute(action: JSONObject): String { attemptedActions.add(action.toString()); if(stopDuringExecute) active=false; executeError?.let { throw it }; writes++; afterDispatchError?.let { throw it }; return effect }
         override fun finish(summary: String) { verified = true; active = false }
         override fun interrupt(reason: String) { interruption = reason; active = false }
+        var found: org.json.JSONArray? = null
+        var foreground: String? = null
+        var foregroundAfterWrite: String? = null
+        var backs = 0
+        override fun finishFound(summary: String, found: org.json.JSONArray) { this.found = found; finish(summary) }
+        override fun foregroundPackage() = if (writes > 0) foregroundAfterWrite ?: foreground else foreground
+        override fun defaultDialer() = "com.example.dialer"
+        override fun backOnce() { backs++ }
     }
     private fun action() = ToolDecision.parse(JSONObject("""{"kind":"action","summary":"Tap fixture","action":{"type":"tap","x":0.5,"y":0.4}}"""))
     private fun invalidAction(): ToolDecision = ToolDecision.parse(JSONObject("""{"kind":"action","summary":"Bad fields","action":{"type":"back","text":"extra"}}"""))
@@ -483,5 +491,123 @@ class LocalToolLoopTest {
             LocalToolLoop(host, { _, _ -> throw IllegalArgumentException(code) }).run()
             assertEquals("model_$code", host.interruption)
         }
+    }
+
+    // Lookup mode: a read-only run that may report numbers only as they appear on screen.
+    private fun lookupScreen(vararg labels: String) = JSONObject().put("package", "test.app").put("tree", "list")
+        .put("elements", org.json.JSONArray().apply {
+            labels.forEachIndexed { i, label -> put(JSONObject().put("name", label).put("content_description", "").put("clickable", true)
+                .put("bounds", org.json.JSONArray(listOf(0, i * 100, 999, i * 100 + 99)))) }
+        })
+    private fun lookupDecision(json: String) = ToolDecision.parse(JSONObject(json), lookup = true)
+    private fun tapRow(row: Int) = lookupDecision("""{"kind":"action","summary":"Tap","action":{"type":"tap","x":0.5,"y":${(row * 100 + 50) / 999.0}}}""")
+    private fun complete(found: String) = lookupDecision("""{"kind":"complete","summary":"Number shown","found":$found}""")
+
+    @Test fun lookupRefusesATapThatCouldDialAndRepairsOnTheSameObservation() {
+        for ((label, code) in listOf("拨打 010-5555-0100" to "would_place_call", "立即预订" to "read_only_task")) {
+            val host = Host().apply { screenForObservation = { lookupScreen(label) } }
+            val errors = mutableListOf<String>()
+            LocalToolLoop(host, { observation, _ ->
+                errors.add(observation.optString("previous_error"))
+                if (errors.size == 1) tapRow(0) else complete("[]")
+            }, lookup = true).run()
+            assertEquals(0, host.writes)
+            assertTrue(errors[1], errors[1].startsWith(code))
+            assertEquals("[]", host.found.toString())
+        }
+    }
+
+    @Test fun normalTaskTapsTheSameLabelUnchanged() {
+        val host = Host().apply { screenForObservation = { lookupScreen("拨打 010-5555-0100") } }
+        LocalToolLoop(host, { _, _ -> ToolDecision.parse(JSONObject("""{"kind":"action","summary":"Tap","action":{"type":"tap","x":0.5,"y":0.05}}""")) }, maxTurns = 1).run()
+        assertEquals(1, host.writes)
+        assertEquals("step_limit", host.interruption)
+    }
+
+    @Test fun lookupAllowsAPlainPhoneButtonButNotATapOnNothing() {
+        val host = Host().apply { screenForObservation = { lookupScreen("电话") } }
+        LocalToolLoop(host, { _, _ -> tapRow(0) }, maxTurns = 1, lookup = true).run()
+        assertEquals(1, host.writes)
+        val nothing = Host().apply { screenForObservation = { lookupScreen("电话") } }
+        LocalToolLoop(nothing, { _, _ -> tapRow(5) }, lookup = true).run()
+        assertEquals(0, nothing.writes)
+        assertEquals("read_only_task", nothing.interruption)
+    }
+
+    @Test fun lookupLabelsAnUnnamedContainerByWhatIsDrawnInside() {
+        val screen = JSONObject().put("package", "test.app").put("tree", "row").put("elements", org.json.JSONArray()
+            .put(JSONObject().put("name", "").put("clickable", true).put("bounds", org.json.JSONArray(listOf(0, 0, 999, 200))))
+            .put(JSONObject().put("name", "拨打电话").put("clickable", false).put("bounds", org.json.JSONArray(listOf(10, 10, 300, 100)))))
+        val host = Host().apply { screenForObservation = { JSONObject(screen.toString()) } }
+        LocalToolLoop(host, { _, _ -> tapRow(0) }, lookup = true).run()
+        assertEquals(0, host.writes)
+        assertEquals("would_place_call", host.interruption)
+    }
+
+    @Test fun lookupCompletionWithoutFoundIsRepaired() {
+        val host = Host().apply { screenForObservation = { lookupScreen("示例餐厅 010-5555-0100") } }
+        var calls = 0
+        LocalToolLoop(host, { observation, _ ->
+            if (calls++ == 0) lookupDecision("""{"kind":"complete","summary":"Number shown"}""")
+            else { assertTrue(observation.getString("previous_error").startsWith("found_required")); complete("""[{"name":"示例餐厅","number":"010-5555-0100"}]""") }
+        }, lookup = true).run()
+        assertEquals(2, calls)
+        assertEquals("010-5555-0100", host.found!!.getJSONObject(0).getString("number"))
+    }
+
+    @Test fun lookupNumberNotOnScreenIsRepairedThenEndsTheRun() {
+        val host = Host().apply { screenForObservation = { lookupScreen("示例餐厅", "010-5555", "0100") } }
+        var calls = 0
+        LocalToolLoop(host, { observation, _ ->
+            if (calls++ > 0) assertTrue(observation.getString("previous_error").startsWith("number_not_on_screen"))
+            complete("""[{"name":"示例餐厅","number":"010-5555-0100"}]""")
+        }, lookup = true).run()
+        assertEquals(3, calls)
+        assertNull(host.found)
+        assertFalse(host.verified)
+        assertEquals("number_not_on_screen", host.interruption)
+    }
+
+    @Test fun lookupHostReceivesTheVerifiedFoundList() {
+        val host = Host().apply { screenForObservation = { lookupScreen("示例餐厅", "电话：010-5555-0100", "+1 555 555 0100") } }
+        LocalToolLoop(host, { _, _ ->
+            complete("""[{"name":"示例餐厅","number":"010-5555-0100","address":"示例路 1 号"},{"name":"Example","number":"+15555550100"}]""")
+        }, lookup = true).run()
+        assertTrue(host.verified)
+        assertEquals(listOf(PhoneLookup.Found("示例餐厅", "010-5555-0100", "示例路 1 号"), PhoneLookup.Found("Example", "+15555550100", null)),
+            PhoneLookup.parseFound(host.found))
+    }
+
+    @Test fun lookupLeavingForTheDialerGoesBackAndStops() {
+        val host = Host().apply { screenForObservation = { lookupScreen("电话") }; foregroundAfterWrite = "com.android.incallui" }
+        var calls = 0
+        LocalToolLoop(host, { _, _ -> calls++; tapRow(0) }, lookup = true).run()
+        assertEquals(1, calls)
+        assertEquals(1, host.writes)
+        assertEquals(1, host.backs)
+        assertEquals("left_for_dialer", host.interruption)
+        // The default dialer counts too; a normal task never asks.
+        val other = Host().apply { screenForObservation = { lookupScreen("电话") }; foregroundAfterWrite = "com.example.dialer" }
+        LocalToolLoop(other, { _, _ -> tapRow(0) }, lookup = true).run()
+        assertEquals("left_for_dialer", other.interruption)
+        val normal = Host().apply { screenForObservation = { lookupScreen("电话") }; foregroundAfterWrite = "com.android.incallui" }
+        LocalToolLoop(normal, { _, _ -> action() }, maxTurns = 2).run()
+        assertEquals(0, normal.backs)
+        assertEquals("step_limit", normal.interruption)
+    }
+
+    @Test fun lookupDisconnectsAnUnexpectedCall() {
+        val host = Host().apply { screenForObservation = { lookupScreen("电话") } }
+        var checks = 0
+        var disconnected = 0
+        LocalToolLoop(host, { _, _ -> tapRow(0) }, lookup = true, calls = { checks++; if (host.writes > 0) { disconnected++; true } else false }).run()
+        assertEquals(1, host.writes)
+        assertEquals(1, disconnected)
+        assertTrue(checks >= 2)
+        assertEquals("unexpected_call_blocked", host.interruption)
+        // Normal tasks never consult the net.
+        var consulted = 0
+        LocalToolLoop(Host(), { _, _ -> action() }, maxTurns = 1, calls = { consulted++; true }).run()
+        assertEquals(0, consulted)
     }
 }

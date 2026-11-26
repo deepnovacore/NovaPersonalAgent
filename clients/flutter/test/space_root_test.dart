@@ -438,7 +438,7 @@ void main() {
       expect(catalog.pairingCalls, 1);
       expect(catalog.created?.name, '书房电脑');
       expect(catalog.created?.mode, SpaceMode.client);
-      expect(find.text('暂时无法连接电脑，请检查网络后重试。'), findsOneWidget);
+      expect(find.text('连不上电脑，看看网络，或者电脑上的 Nova 是否开着。'), findsOneWidget);
       expect(find.textContaining('HandshakeException'), findsNothing);
       expect(find.textContaining('private-relay'), findsNothing);
     },
@@ -756,7 +756,7 @@ void main() {
     }
 
     expect(find.text('Approval needed · Run a command'), findsOneWidget);
-    expect(find.text('Message Host'), findsOneWidget);
+    expect(find.text('What’s on your mind?'), findsOneWidget);
     expectNoCjk('chat');
     for (final (label, screen) in [
       ('Tasks', 'tasks'),
@@ -774,7 +774,10 @@ void main() {
       expectNoCjk(screen);
     }
     expect(find.text('Me'), findsWidgets);
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    expectNoCjk('drawer');
+    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     expectNoCjk('settings');
     await tester.tap(find.text('Devices'));

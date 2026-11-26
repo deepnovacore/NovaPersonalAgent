@@ -477,7 +477,7 @@ void main() {
       ('microphone_denied', '请在系统设置中允许麦克风访问'),
       ('audio_in_use', '麦克风正被其他功能使用'),
       ('dictation_empty', '没有识别到内容，草稿已保留'),
-      ('dictation_unavailable', '暂时无法识别语音，草稿已保留'),
+      ('dictation_unavailable', '刚才没听清，草稿给你留着。'),
       ('dictation_settings_required', '请先配置语音识别服务'),
     ]) {
       dictation.notice = code;

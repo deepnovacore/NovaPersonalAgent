@@ -201,7 +201,10 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               ),
             ),
           if (items.isEmpty)
-            const EmptyNote('还没有定时任务。点右上角的 + 新建一个。', icon: LucideIcons.clock)
+            const EmptyNote(
+              '还没有定时的事。比如「每天早上 8 点告诉我天气」，点右上角 + 试试。',
+              icon: LucideIcons.clock,
+            )
           else
             NovaSection(
               header: '规则',

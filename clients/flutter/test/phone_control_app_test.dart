@@ -48,7 +48,9 @@ void main() {
     await _pumpApp(tester, phone: channel);
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     expect(find.text('Phone control'), findsOneWidget);
     await tester.tap(find.text('Phone control'));
@@ -61,7 +63,9 @@ void main() {
     await _pumpApp(tester);
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     expect(find.text('Model services'), findsOneWidget);
     expect(find.text('Phone control'), findsNothing);
@@ -138,7 +142,9 @@ void main() {
     expect(channel.previews, [true]);
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Phone control'));
     await tester.pumpAndSettle();

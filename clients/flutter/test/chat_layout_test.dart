@@ -97,15 +97,23 @@ void main() {
       });
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Done'));
+      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(find.text('What Nova knows about you'));
       await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home-pet')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomAppBarTabs),
+          matching: find.text('Nova'),
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
@@ -121,7 +129,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('All tasks'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home-pet')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomAppBarTabs),
+          matching: find.text('Nova'),
+        ),
+      );
       await tester.pumpAndSettle();
       // Exercise both compact and landscape layouts at accessible text sizes.
       for (final size in [const Size(320, 640), const Size(844, 390)]) {

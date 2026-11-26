@@ -273,7 +273,50 @@ class _TabPainter extends CustomPainter {
           color,
           fill,
         );
-      case HomeTab.timeline || HomeTab.chat:
+      case HomeTab.chat:
+        // A speech bubble with Nova's star inside it. The layer keeps the
+        // knockout below from cutting through whatever is under the bar.
+        canvas.saveLayer(const Rect.fromLTRB(0, 0, 24, 24), Paint());
+        _shape(
+          canvas,
+          Path()
+            ..moveTo(7.6, 4)
+            ..lineTo(16.4, 4)
+            ..quadraticBezierTo(20.6, 4, 20.6, 8.2)
+            ..lineTo(20.6, 12.6)
+            ..quadraticBezierTo(20.6, 16.8, 16.4, 16.8)
+            ..lineTo(11.4, 16.8)
+            ..lineTo(7.2, 20.2)
+            ..lineTo(7.4, 16.8)
+            ..quadraticBezierTo(3.4, 16.4, 3.4, 12.6)
+            ..lineTo(3.4, 8.2)
+            ..quadraticBezierTo(3.4, 4, 7.6, 4)
+            ..close(),
+          color,
+          fill,
+        );
+        final star = Path()
+          ..moveTo(12, 7.2)
+          ..quadraticBezierTo(12.5, 9.9, 15.2, 10.4)
+          ..quadraticBezierTo(12.5, 10.9, 12, 13.6)
+          ..quadraticBezierTo(11.5, 10.9, 8.8, 10.4)
+          ..quadraticBezierTo(11.5, 9.9, 12, 7.2)
+          ..close();
+        if (fill > .5) {
+          // Knocked out of the solid bubble, so the star still reads.
+          canvas.drawPath(
+            star,
+            Paint()
+              ..color = Colors.white.withValues(alpha: (fill - .5) * 2)
+              ..blendMode = BlendMode.dstOut,
+          );
+        }
+        canvas.drawPath(
+          star,
+          Paint()..color = color.withValues(alpha: color.a * (1 - fill)),
+        );
+        canvas.restore();
+      case HomeTab.timeline:
         break;
     }
   }
