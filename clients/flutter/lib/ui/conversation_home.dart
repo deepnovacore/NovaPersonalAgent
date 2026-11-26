@@ -116,11 +116,9 @@ class _ConversationHomeState extends State<ConversationHome> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([
-      ?widget.host,
-      ?widget.host?.store,
-      ?widget.changes,
-    ]),
+    // The list is drawn from the store alone. Listening to the host as well
+    // rebuilt this page, hidden behind the chat, for every streamed token.
+    listenable: Listenable.merge([?widget.host?.store, ?widget.changes]),
     builder: (context, _) {
       // Opening a composer is not yet a conversation in the history.
       // Keep empty records intact, including any active in-memory draft.

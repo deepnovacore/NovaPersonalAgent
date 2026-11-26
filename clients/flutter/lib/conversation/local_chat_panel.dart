@@ -322,9 +322,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
   }
 
+  bool _followQueued = false;
+
   void _changed() {
-    if (mounted && atBottom) {
+    // Several notices can land in one frame; one jump follows them all.
+    if (mounted && atBottom && !_followQueued) {
+      _followQueued = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        _followQueued = false;
         if (mounted && scroll.hasClients) {
           scroll.jumpTo(scroll.position.maxScrollExtent);
         }
@@ -1040,9 +1045,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final regenerate = actions?.regenerate == true && _canRegenerate;
     final body = _messageBody(message, text, reasoning, user, process);
     return Padding(
-      padding: EdgeInsets.only(
-        bottom: process ? 8 : 24,
-      ),
+      padding: EdgeInsets.only(bottom: process ? 8 : 24),
       // No row of keys under each message: holding it offers copy, and
       // regenerate on the latest reply.
       child: copyText.isEmpty
