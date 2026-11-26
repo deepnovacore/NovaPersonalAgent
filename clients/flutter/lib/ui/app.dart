@@ -99,6 +99,10 @@ import '../browser/browser_overlay.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
+import 'mcp_page.dart';
+import '../mcp/mcp_hub.dart';
+import '../agent_core/provider_credentials.dart';
+import 'package:path_provider/path_provider.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
@@ -314,9 +318,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ? taskChatId
             : ConversationStore.mainId);
   int _modelRevision = 0;
+
+  /// Remote lookups for the local agent; keyed by the device-wide Bailian key.
+  late final McpHub _mcp = McpHub(
+    directory: () async =>
+        Directory('${(await getApplicationSupportDirectory()).path}/mcp'),
+    bailianKey: () async =>
+        (await ProviderCredentials().resolve(McpHub.bailianEndpoint))?.key,
+  );
   @override
   void initState() {
     super.initState();
+    unawaited(_mcp.reload());
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
   }
@@ -607,6 +620,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     fetch: SafeWebFetch().fetch,
                     readProfile: _readProfileForModel,
                     automaticExecution: true,
+                    external: [_mcp],
                     browser: browser == null
                         ? null
                         : (tool, args, utterance, turnId) => browser!.run(
@@ -1919,6 +1933,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
         ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
         ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+        ('mcp', _t('联网工具', 'Online tools'), LucideIcons.plug),
       ], disabled: locked),
       SettingsSection(_t('对话', 'Conversation'), [
         (
@@ -1991,7 +2006,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           language: language,
           onChanged: settings.refreshApiKeyProjection,
         );
+        unawaited(_mcp.reload());
         if (mounted) setState(() => _modelRevision++);
+      case 'mcp':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => McpPage(hub: _mcp, language: language),
+          ),
+        );
       case 'experience_code':
         await _openExperienceCode();
       case 'chat_model':
@@ -2356,6 +2378,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _mcp.dispose();
     _speechPlayer?.dispose();
     _closeDiary?.call();
     _spaceLeave?.remove(_leaveLoss);

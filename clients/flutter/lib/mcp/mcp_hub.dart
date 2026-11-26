@@ -1,0 +1,230 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../agent_core/tool_registry.dart';
+import 'mcp_client.dart';
+import 'mcp_tool_source.dart';
+
+/// Every remote MCP server Nova talks to. With an Alibaba Bailian key saved,
+/// web search and Amap are connected without further setup; other servers are
+/// added by address in settings.
+final class McpHub extends ChangeNotifier implements ExternalToolSource {
+  McpHub({
+    required this.directory,
+    required this.bailianKey,
+    this.storage = const FlutterSecureStorage(),
+    this.connect,
+  });
+
+  static const storageKey = 'nova.mcp.servers.v1';
+  static const serverLimit = 6;
+  static const bailianEndpoint =
+      'https://dashscope.aliyuncs.com/compatible-mode/v1';
+
+  /// Where each built-in service is switched on for a Bailian account.
+  static const bailianConsole = 'https://bailian.console.aliyun.com/?tab=mcp';
+
+  final Future<Directory> Function() directory;
+  final Future<String?> Function() bailianKey;
+  final FlutterSecureStorage storage;
+  final McpClient Function(McpServer)? connect;
+  List<McpToolSource> _sources = const [];
+  var _generation = 0;
+  bool hasBailianKey = false;
+
+  List<McpToolSource> get sources => List.unmodifiable(_sources);
+
+  static List<McpServer> builtin(String key) => [
+    for (final (id, name, path) in const [
+      ('search', 'web search', 'WebSearch'),
+      ('amap', 'Amap maps', 'amap-maps'),
+    ])
+      McpServer(
+        id: id,
+        name: name,
+        endpoint: Uri.parse(
+          'https://dashscope.aliyuncs.com/api/v1/mcps/$path/mcp',
+        ),
+        headers: {'Authorization': 'Bearer $key'},
+        builtin: true,
+      ),
+  ];
+
+  Future<List<McpServer>> customServers() async {
+    try {
+      final saved = jsonDecode(await storage.read(key: storageKey) ?? '[]');
+      return [
+        for (final entry in saved is List ? saved : const [])
+          if (entry is Map &&
+              entry['id'] is String &&
+              McpServer.idPattern.hasMatch(entry['id'] as String) &&
+              entry['name'] is String &&
+              entry['endpoint'] is String &&
+              Uri.tryParse(entry['endpoint'] as String) != null)
+            McpServer(
+              id: entry['id'] as String,
+              name: entry['name'] as String,
+              endpoint: Uri.parse(entry['endpoint'] as String),
+              headers: {
+                for (final header
+                    in (entry['headers'] as Map? ?? const {}).entries)
+                  if (header.value is String)
+                    '${header.key}': header.value as String,
+              },
+            ),
+      ].take(serverLimit).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Saves a server by address after one successful read of its tools.
+  /// Throws [McpFailure] when the address is unusable or does not answer.
+  Future<void> addServer(
+    String name,
+    String endpoint, {
+    Map<String, String> headers = const {},
+  }) async {
+    final uri = Uri.tryParse(endpoint.trim());
+    final label = name.trim();
+    final servers = await customServers();
+    if (uri == null ||
+        label.isEmpty ||
+        label.length > 40 ||
+        servers.length >= serverLimit ||
+        headers.length > 8 ||
+        headers.entries.any(
+          (e) =>
+              !RegExp(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$").hasMatch(e.key) ||
+              e.value.isEmpty ||
+              e.value.length > 4096 ||
+              e.value.contains(RegExp(r'[\r\n]')),
+        )) {
+      throw const McpFailure('mcp_invalid_endpoint');
+    }
+    final random = Random.secure();
+    final server = McpServer(
+      id: 'c${List.generate(7, (_) => random.nextInt(36).toRadixString(36)).join()}',
+      name: label,
+      endpoint: uri,
+      headers: headers,
+    );
+    final probe = (connect ?? _defaultConnect)(server);
+    try {
+      await probe.listTools();
+    } finally {
+      probe.close();
+    }
+    await _write([...servers, server]);
+    await reload();
+  }
+
+  Future<void> removeServer(String id) async {
+    await _write([
+      for (final server in await customServers())
+        if (server.id != id) server,
+    ]);
+    try {
+      await File('${(await directory()).path}/$id.json').delete();
+    } catch (_) {}
+    await reload();
+  }
+
+  Future<void> _write(List<McpServer> servers) => storage.write(
+    key: storageKey,
+    value: jsonEncode([
+      for (final server in servers)
+        {
+          'id': server.id,
+          'name': server.name,
+          'endpoint': '${server.endpoint}',
+          'headers': server.headers,
+        },
+    ]),
+  );
+
+  static McpClient _defaultConnect(McpServer server) =>
+      McpClient(server.endpoint, headers: server.headers);
+
+  /// Rebuilds the server list, shows cached tools at once and then asks each
+  /// server for its current list in the background. Never throws: without
+  /// storage (or a key) there are simply no remote tools.
+  Future<void> reload() async {
+    final generation = ++_generation;
+    String? key;
+    var sources = <McpToolSource>[];
+    try {
+      try {
+        key = await bailianKey();
+      } catch (_) {}
+      final servers = [
+        if (key != null && key.isNotEmpty) ...builtin(key),
+        ...await customServers(),
+      ];
+      final root = servers.isEmpty ? null : await directory();
+      sources = [
+        for (final server in servers)
+          McpToolSource(
+            server,
+            File('${root!.path}/${server.id}.json'),
+            connect: connect,
+          ),
+      ];
+      await Future.wait(sources.map((source) => source.open()));
+    } catch (_) {
+      sources = [];
+    }
+    if (generation != _generation) return;
+    for (final old in _sources) {
+      old.close();
+    }
+    hasBailianKey = key != null && key.isNotEmpty;
+    _sources = sources;
+    notifyListeners();
+    unawaited(
+      Future.wait(sources.map((source) => source.refresh())).then((_) {
+        if (generation == _generation) notifyListeners();
+      }),
+    );
+  }
+
+  Future<void> acceptUpdate(McpToolSource source) async {
+    await source.acceptUpdate();
+    notifyListeners();
+  }
+
+  @override
+  List<ToolDefinition> get definitions => [
+    for (final source in _sources) ...source.definitions,
+  ];
+
+  @override
+  Future<Map<String, dynamic>> execute(
+    String name,
+    Map<String, dynamic> arguments,
+  ) async {
+    for (final source in _sources) {
+      if (name.startsWith('mcp.${source.server.id}.')) {
+        final before = source.status;
+        final result = await source.execute(name, arguments);
+        if (source.status != before) notifyListeners();
+        return result;
+      }
+    }
+    throw StateError('tool_not_allowed');
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    for (final source in _sources) {
+      source.close();
+    }
+    super.dispose();
+  }
+}
