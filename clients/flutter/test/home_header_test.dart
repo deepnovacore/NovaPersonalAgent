@@ -102,4 +102,24 @@ void main() {
     await pump(tester, avatar, callVisible: false);
     expect(find.byKey(const ValueKey('home.call')), findsNothing);
   });
+
+  testWidgets('the handset is mirrored, the in-call glyph is not', (
+    tester,
+  ) async {
+    final avatar = PetAvatarStore();
+    addTearDown(avatar.dispose);
+    double flipX() => tester
+        .widget<Transform>(
+          find.descendant(
+            of: find.byKey(const ValueKey('home.call')),
+            matching: find.byType(Transform),
+          ),
+        )
+        .transform
+        .entry(0, 0);
+    await pump(tester, avatar);
+    expect(flipX(), -1);
+    await pump(tester, avatar, calling: true);
+    expect(flipX(), 1);
+  });
 }
