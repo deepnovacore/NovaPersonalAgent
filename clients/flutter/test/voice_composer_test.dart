@@ -35,6 +35,7 @@ class TopicHost extends AgentCoreHost {
     ToolApproval? approve,
     String? language,
     bool userAuthored = true,
+    List<Map<String, dynamic>> images = const [],
   }) async {
     busy = true;
     delivered.add(text);
