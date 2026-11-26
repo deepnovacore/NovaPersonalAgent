@@ -11,7 +11,12 @@ enum NovaInboxBridge {
       case "list": reply(NovaInbox.list())
       case "jpeg":
         // A picked picture made small for sending; nil when it is not a picture.
-        reply((call.arguments as? FlutterStandardTypedData).flatMap { NovaInbox.jpeg($0.data) }.map { FlutterStandardTypedData(bytes: $0) })
+        // Off the main thread: a large photo would otherwise hold up the UI.
+        let input = (call.arguments as? FlutterStandardTypedData)?.data
+        DispatchQueue.global(qos: .userInitiated).async {
+          let output = input.flatMap { NovaInbox.jpeg($0) }.map { FlutterStandardTypedData(bytes: $0) }
+          DispatchQueue.main.async { reply(output) }
+        }
       case "remove":
         if let id = (call.arguments as? [String: Any])?["id"] as? String { NovaInbox.remove(id) }
         reply(nil)

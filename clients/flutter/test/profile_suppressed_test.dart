@@ -95,6 +95,15 @@ void main() {
     expect(labels(reopened), ['示例项目']);
     expect(reopened.suppressedNames, contains('interests|夜跑'));
 
+    // Brought back from the forgotten list, it shows again.
+    expect(reopened.suppressedRows.first, (
+      section: 'about',
+      name: '本人在写示例项目。',
+    ));
+    await reopened.unsuppress('interests', '夜跑');
+    expect(labels(reopened), ['夜跑', '示例项目']);
+    expect(reopened.suppressedNames, {'about|本人在写示例项目。'});
+
     // Nothing stored, nothing to forget.
     final empty = ProfileRepository(
       MemoryLifePersistence(),

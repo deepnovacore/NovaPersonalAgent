@@ -103,8 +103,8 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                           ? _t('回到通话', 'Back to the call')
                           : callAvailable
                           ? _t(
-                              '和 ${persona?.persona.name ?? name} 通话',
-                              'Call ${persona?.persona.name ?? name}',
+                              '和 ${persona?.persona.name ?? name} 语音聊天',
+                              'Voice chat with ${persona?.persona.name ?? name}',
                             )
                           : callUnavailableReason ??
                                 _t('暂时不能通话', 'Calls are unavailable'),

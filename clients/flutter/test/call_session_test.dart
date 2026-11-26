@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -183,9 +183,37 @@ void main() {
     expect(provider.closed, isTrue);
   });
 
+  test('a call hung up while it is still being placed is released', () async {
+    platform.startGate = Completer<void>();
+    final s = build();
+    final outcome = s.run();
+    await pumpEventQueue();
+    expect(platform.calls('start'), hasLength(1));
+    await s.hangup();
+    platform.startGate!.complete();
+    await outcome;
+    await pumpEventQueue();
+    expect(platform.calls('hangup'), hasLength(1));
+  });
+
+  test('a failed takeover leaves the agent on the call', () async {
+    platform.takeoverError = PlatformException(code: 'takeover_failed');
+    final s = build();
+    final done = await talking(s);
+    await s.takeover();
+    expect(s.handingOver, isFalse);
+    expect(s.stage, CallStage.talking);
+    platform.push('ended', {'reason': 'remote_hangup'});
+    await done;
+  });
+
   test('takeover hands the call to the owner', () async {
     final s = build();
     final done = await talking(s);
+    await s.takeover();
+    expect(platform.calls('takeover'), hasLength(1));
+    expect(s.handingOver, isTrue);
+    // A second tap while the agent leaves sends nothing more.
     await s.takeover();
     expect(platform.calls('takeover'), hasLength(1));
     platform.push('ended', {'reason': 'local_hangup', 'connectedMs': 9000});

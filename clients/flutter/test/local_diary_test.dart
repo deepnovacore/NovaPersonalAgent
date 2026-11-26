@@ -381,24 +381,32 @@ void main() {
     expect(diary.state, 'written');
   });
 
-  test('a day whose source was removed is not written again', () async {
-    final f = _Fixture(
-      [_source('a', '昨天'), _source('b', '也是昨天')],
-      reply: (_) => _reply([
-        ('我记得。', ['s1', 's2']),
-      ]),
-    );
-    final diary = await f.open();
-    await diary.check();
-    expect(diary.citesConversation('a'), isFalse);
-    f.sources.removeAt(0);
-    await diary.reconcile();
-    expect(diary.entries, isEmpty);
-    f.now = f.now.add(const Duration(minutes: 6));
-    await diary.check();
-    await (await f.open()).check();
-    expect(f.prompts, hasLength(1));
-  });
+  test(
+    'a day whose source was removed is written again from the rest',
+    () async {
+      final f = _Fixture(
+        [_source('a', '昨天'), _source('b', '也是昨天')],
+        reply: (n) => _reply([
+          ('我记得。', n == 1 ? ['s1', 's2'] : ['s1']),
+        ]),
+      );
+      final diary = await f.open();
+      await diary.check();
+      expect(diary.citesConversation('a'), isFalse);
+      f.sources.removeAt(0);
+      await diary.reconcile();
+      expect(diary.entries, isEmpty);
+      f.now = f.now.add(const Duration(minutes: 6));
+      await diary.check();
+      // Only the entry went; the day is not blocked, and what was removed is
+      // not in what Nova reads the second time.
+      expect(f.prompts, hasLength(2));
+      final read = jsonEncode(f.prompts.last);
+      expect(read, contains('也是昨天'));
+      expect('也是昨天'.allMatches(read).length, '昨天'.allMatches(read).length);
+      expect(diary.entries, hasLength(1));
+    },
+  );
 
   test('an entry knows which conversation it came from', () async {
     final f = _Fixture(

@@ -22,18 +22,20 @@ String profileMarkdown(ProfileView view, {String language = 'zh'}) {
       ..add('')
       ..add(about.text);
   }
-  if (view.work case final work?) {
-    section(t('工作', 'Work'), [
-      for (final line in work.text.split('\n')) '- $line',
-    ]);
-  }
+  section(t('工作', 'Work'), [
+    for (final item in view.workItems)
+      '- ${ProfileView.workLine(item, english: language != 'zh')}',
+  ]);
   section(t('兴趣', 'Interests'), [
     for (final item in view.interests)
-      item.text.isEmpty ? '- ${item.title}' : '- ${item.title}：${item.text}',
+      item.text.isEmpty
+          ? '- ${item.title}'
+          : '- ${item.title}${t('：', ': ')}${item.text}',
   ]);
+  // The same keywords the page shows, not the whole list behind them.
   section(t('关键词', 'Keywords'), [
-    if (view.keywords.isNotEmpty)
-      view.keywords.map((item) => item.title).join('、'),
+    if (view.coreTags.isNotEmpty)
+      view.coreTags.map((item) => item.title).join(t('、', ', ')),
   ]);
   for (final (kind, title) in [
     ('preference', t('偏好', 'Preferences')),

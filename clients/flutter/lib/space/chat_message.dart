@@ -173,6 +173,9 @@ class SpaceChatMessage extends StatelessWidget {
               children: [
                 if (voice != null)
                   SpaceVoiceBubble(
+                    key: ValueKey(
+                      'voice:${message['id'] ?? message['turn_id']}',
+                    ),
                     messageId: '${message['id'] ?? message['turn_id']}',
                     voice: voice,
                     text: text,

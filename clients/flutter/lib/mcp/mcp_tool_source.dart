@@ -166,6 +166,8 @@ final class McpToolSource implements ExternalToolSource {
       ),
   ];
 
+  static const argumentBytes = 64 * 1024;
+
   @override
   Future<Map<String, dynamic>> execute(
     String name,
@@ -175,6 +177,10 @@ final class McpToolSource implements ExternalToolSource {
     final tool = name.startsWith(prefix) ? name.substring(prefix.length) : '';
     if (!_pinned.any((e) => e['name'] == tool)) {
       return _failed('mcp_tool_unavailable');
+    }
+    // Arguments leave the device: a runaway model must not ship a large body.
+    if (utf8.encode(jsonEncode(arguments)).length > argumentBytes) {
+      return _failed('mcp_arguments_too_large');
     }
     try {
       final result = await (_client ??= _connect(

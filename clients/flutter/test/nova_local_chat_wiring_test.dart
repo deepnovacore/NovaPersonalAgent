@@ -52,7 +52,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    expect(find.text('What Nova knows about you'), findsOneWidget);
+    expect(find.text('About you'), findsOneWidget);
     await tester.tap(
       find.descendant(
         of: find.byType(BottomAppBarTabs),

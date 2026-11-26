@@ -118,33 +118,61 @@ class CallRecordStore extends ChangeNotifier {
   final int limit;
   List<CallRecord> _records = const [];
   bool _loaded = false;
+
+  /// The stored log exists but could not be read: it is never overwritten,
+  /// so a passing keystore failure cannot wipe the history.
+  bool _damaged = false;
+  bool get damaged => _damaged;
   Future<void> _tail = Future.value();
 
   List<CallRecord> get records => _records;
   bool get loaded => _loaded;
 
-  /// Reads the log once; an unreadable log starts empty rather than failing.
+  /// Reads the log once; a read that failed is tried again on the next open.
   Future<void> open() => _serial(() async {
-    if (_loaded) return;
+    if (_loaded && !_damaged) return;
     await _openInline();
     notifyListeners();
   });
 
+  /// Throws when the stored log cannot be read, rather than replacing it.
   Future<void> add(CallRecord record) => _serial(() async {
-    if (!_loaded) await _openInline();
+    await _writable();
     await _replace([record, ..._records].take(limit).toList());
   });
 
   /// Throws when the log could not be rewritten; the record then stays.
-  Future<void> remove(String id) =>
-      _serial(() => _replace([..._records.where((r) => r.id != id)]));
+  Future<void> remove(String id) => _serial(() async {
+    await _writable();
+    await _replace([..._records.where((r) => r.id != id)]);
+  });
 
   /// Throws when the log could not be rewritten; the records then stay.
-  Future<void> clear() => _serial(() => _replace(const []));
+  Future<void> clear() => _serial(() async {
+    await _writable();
+    await _replace(const []);
+  });
+
+  /// Reads again when the last read failed: the keystore may be back.
+  Future<void> _writable() async {
+    if (!_loaded || _damaged) await _openInline();
+    if (_damaged) throw StateError('call_records_unreadable');
+  }
 
   Future<void> _openInline() async {
+    _damaged = false;
+    String? raw;
     try {
-      final raw = await persistence.read();
+      raw = await persistence.read();
+    } catch (_) {
+      // The keystore may be briefly unavailable (a locked phone): the stored
+      // log is still there, so nothing may replace it until it reads again.
+      _records = const [];
+      _damaged = true;
+      _loaded = true;
+      return;
+    }
+    try {
       final data = raw == null ? null : jsonDecode(raw);
       final list = data is Map ? data['records'] : null;
       _records = [
@@ -152,6 +180,7 @@ class CallRecordStore extends ChangeNotifier {
           for (final item in list) ?CallRecord.fromJson(item),
       ];
     } catch (_) {
+      // Read but not JSON: no later read can recover it, so it starts over.
       _records = const [];
     }
     _loaded = true;

@@ -1174,8 +1174,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       if (_voiceAvailable(c.state) || voiceCall?.busy == true)
         NovaDrawerItem(
           id: 'call',
-          icon: LucideIcons.phone,
-          label: t('打个电话', 'Call'),
+          // A voice chat with Nova in the app, not the AI phone calls.
+          icon: LucideIcons.audioLines,
+          label: t('语音聊天', 'Voice chat'),
           subtitle: voiceCall?.busy == true
               ? t('通话中', 'On a call')
               : c.state.hostOnline
@@ -2189,6 +2190,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               for (final (index, m) in shown.indexed) ...[
                 if (opening != null && index == openingAt) openingMessage(null),
                 SpaceChatMessage(
+                  key: ValueKey(
+                    'message:${m['id'] ?? m['turn_id']}:${m['role']}',
+                  ),
                   message: m,
                   language: language,
                   voiceMessages: _voiceMessages,
@@ -2425,12 +2429,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   ProfileView _profileView(SpaceClientController c) {
     final snapshot = personal?.store.snapshot;
     final remark = c.state.snapshot['profile_remark'];
+    final processing = c.state.snapshot['source_processing'];
     return ProfileView.space(
       (snapshot?.object('profile_preparation')['draft'] as Map?)
               ?.cast<String, dynamic>() ??
           const {},
       written:
           '${((snapshot?.object('life') ?? const {})['profile'] as Map?)?['about'] ?? ''}',
+      organizing: processing is Map && processing['status'] == 'working',
     ).withRemark(remark is String ? remark : null);
   }
 
@@ -2513,6 +2519,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   }
 
   Widget _me(SpaceClientController c) => MyOverview(
+    onSettings: () => unawaited(_settings(c)),
     avatar: PetAvatar(
       store: petAvatar,
       size: 44,
@@ -2850,70 +2857,85 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         ? _notice(state)
         : null;
     final openTask = tab == HomeTab.tasks && taskOpen;
-    return Scaffold(
-      key: _scaffold,
-      extendBody: true,
-      drawer: _drawer(c),
-      drawerEnableOpenDragGesture: !openTask,
-      drawerEdgeDragWidth: 24,
-      appBar: tab == HomeTab.chat
-          ? NovaHomeHeader(
-              avatar: petAvatar,
-              name: _assistantName(c),
-              compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
-              language: language,
-              calling: voiceCall?.busy == true,
-              callVisible: _voiceAvailable(state),
-              callAvailable: state.hostOnline && dictation?.busy != true,
-              callUnavailableReason: t(
-                '电脑离线，暂时不能通话',
-                'The computer is offline, so calls are unavailable',
+    // Same back order as the local shell: drawer, open task, then chat.
+    return PopScope(
+      canPop: tab == HomeTab.chat,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final scaffold = _scaffold.currentState;
+        if (scaffold != null && scaffold.isDrawerOpen) {
+          scaffold.closeDrawer();
+        } else if (openTask) {
+          _show(() => taskOpen = false);
+        } else {
+          _show(() => tab = HomeTab.chat);
+        }
+      },
+      child: Scaffold(
+        key: _scaffold,
+        extendBody: true,
+        drawer: _drawer(c),
+        drawerEnableOpenDragGesture: !openTask,
+        drawerEdgeDragWidth: 24,
+        appBar: tab == HomeTab.chat
+            ? NovaHomeHeader(
+                avatar: petAvatar,
+                name: _assistantName(c),
+                compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
+                language: language,
+                calling: voiceCall?.busy == true,
+                callVisible: _voiceAvailable(state),
+                callAvailable: state.hostOnline && dictation?.busy != true,
+                callUnavailableReason: t(
+                  '电脑离线，暂时不能通话',
+                  'The computer is offline, so calls are unavailable',
+                ),
+                onMenu: _openDrawer,
+                onCall: _callFromHeader,
+              )
+            : NovaPageBar(
+                language: language,
+                onMenu: openTask ? null : _openDrawer,
+                leading: openTask
+                    ? IconButton(
+                        tooltip: t('返回任务', 'Back to tasks'),
+                        icon: const Icon(LucideIcons.chevronLeft),
+                        onPressed: () {
+                          _show(() => taskOpen = false);
+                        },
+                      )
+                    : null,
               ),
-              onMenu: _openDrawer,
-              onCall: _callFromHeader,
-            )
-          : NovaPageBar(
-              language: language,
-              onMenu: openTask ? null : _openDrawer,
-              leading: openTask
-                  ? IconButton(
-                      tooltip: t('返回任务', 'Back to tasks'),
-                      icon: const Icon(LucideIcons.chevronLeft),
-                      onPressed: () {
-                        _show(() => taskOpen = false);
-                      },
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?notice,
+            Expanded(
+              child: disconnected
+                  ? SpaceReconnectPage(
+                      language: language,
+                      reconnecting: state.reconnecting,
+                      lastOkAt: state.lastOkAt,
+                      onRetry: () => unawaited(c.reconnectNow()),
                     )
-                  : null,
+                  : switch (tab) {
+                      HomeTab.chat => _chat(c),
+                      HomeTab.tasks => taskOpen ? _chat(c) : _tasks(state),
+                      HomeTab.timeline => _timeline(state),
+                      HomeTab.goals => _goals(),
+                      HomeTab.me => _me(c),
+                    },
             ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ?notice,
-          Expanded(
-            child: disconnected
-                ? SpaceReconnectPage(
-                    language: language,
-                    reconnecting: state.reconnecting,
-                    lastOkAt: state.lastOkAt,
-                    onRetry: () => unawaited(c.reconnectNow()),
-                  )
-                : switch (tab) {
-                    HomeTab.chat => _chat(c),
-                    HomeTab.tasks => taskOpen ? _chat(c) : _tasks(state),
-                    HomeTab.timeline => _timeline(state),
-                    HomeTab.goals => _goals(),
-                    HomeTab.me => _me(c),
-                  },
-          ),
-        ],
-      ),
-      bottomNavigationBar: HomeTabBarSlot(
-        tab: tab,
-        language: language,
-        onTap: (next) {
-          FocusManager.instance.primaryFocus?.unfocus();
-          if (next != tab) _show(() => tab = next);
-        },
+          ],
+        ),
+        bottomNavigationBar: HomeTabBarSlot(
+          tab: tab,
+          language: language,
+          onTap: (next) {
+            FocusManager.instance.primaryFocus?.unfocus();
+            if (next != tab) _show(() => tab = next);
+          },
+        ),
       ),
     );
   }

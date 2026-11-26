@@ -203,7 +203,7 @@ void main() {
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
       expect(find.text('电脑整理的介绍'), findsOneWidget);
-      await tester.tap(find.text('Nova 对你的了解'));
+      await tester.tap(find.text('关于你'));
       await tester.pumpAndSettle();
       expect(find.text('当前项目：项目进展'), findsOneWidget);
       expect(find.text('天文摄影'), findsOneWidget);
@@ -253,7 +253,7 @@ void main() {
       await pumpClient(tester, state);
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Nova 对你的了解'));
+      await tester.tap(find.text('关于你'));
       await tester.pumpAndSettle();
       expect(find.text('当前项目：项目进展'), findsOneWidget);
       expect(find.text('天文摄影'), findsOneWidget);
@@ -684,7 +684,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
       expect(find.text('Host 连接'), findsNothing);
-      await tester.tap(find.text('Nova 对你的了解'));
+      await tester.tap(find.text('关于你'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
       expect(find.byType(ProfilePage), findsOneWidget);
@@ -700,8 +700,8 @@ void main() {
       expect(find.text('Host 更新后的介绍'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('资讯'));
-      await tester.tap(find.text('资讯'));
+      await tester.ensureVisible(find.text('为你挑的资讯'));
+      await tester.tap(find.text('为你挑的资讯'));
       await tester.pumpAndSettle();
       expect(find.text('今日简报'), findsOneWidget);
       expect(find.text('Host 已完成处理'), findsNothing);

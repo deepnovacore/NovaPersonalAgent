@@ -23,7 +23,10 @@ class FakeCallPlatform implements CallPlatform {
     phonePermission: true,
     phase: 'ready',
   );
-  Object? startError, validateError;
+  Object? startError, validateError, takeoverError;
+
+  /// While set, `start` waits for it: the native side still placing the call.
+  Completer<void>? startGate;
 
   /// Numbers `validate` rejects as undialable (emergency or special codes).
   final invalidNumbers = <String>{};
@@ -82,6 +85,7 @@ class FakeCallPlatform implements CallPlatform {
   }) async {
     log.add('start:$number');
     startModes.add(monitor);
+    await startGate?.future;
     final error = startError;
     if (error != null) throw error;
     return callId;
@@ -101,7 +105,12 @@ class FakeCallPlatform implements CallPlatform {
   @override
   Future<void> hangup(String callId) async => log.add('hangup');
   @override
-  Future<void> takeover(String callId) async => log.add('takeover');
+  Future<void> takeover(String callId) async {
+    log.add('takeover');
+    final error = takeoverError;
+    if (error != null) throw error;
+  }
+
   @override
   Future<void> configureAnswering(CallAnsweringConfig config) async {
     log.add('configureAnswering');

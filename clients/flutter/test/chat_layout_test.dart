@@ -104,7 +104,7 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('What Nova knows about you'));
+      await tester.tap(find.text('About you'));
       await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();

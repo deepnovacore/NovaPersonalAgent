@@ -151,7 +151,16 @@ bool isVisionRefusal(ModelRequestFailure failure) {
   if (status == null || status < 400 || status >= 500) return false;
   if (status == 401 || status == 403 || status == 429) return false;
   final body = (failure.body ?? '').toLowerCase();
+  // "Image too large" or "unsupported image format" is about this picture,
+  // not the model: it must not mark a vision model as unable to see.
+  if (RegExp(
+    r'too large|too big|exceed|size|format|corrupt|decode|invalid image|invalid base64|dimension|resolution',
+  ).hasMatch(body)) {
+    return false;
+  }
   return RegExp(
-    r'image|vision|multimodal|multi-modal|image_url|input_image|modalit',
+    r"(not|n't|unable to|no longer)\s+(support|accept|process|handle|allow)\w*\s+(\w+\s+){0,3}(image|vision|multimodal|multi-modal|image_url|input_image|picture)"
+    r"|(image|vision|multimodal|multi-modal|image_url|input_image)\w*\s+(input\s+|content\s+|type\s+)?(is\s+|are\s+)?(not supported|unsupported|not allowed|not enabled)"
+    r'|text[- ]only|only supports? text|does not have vision|modalit',
   ).hasMatch(body);
 }

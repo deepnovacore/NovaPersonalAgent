@@ -43,6 +43,8 @@ internal object MainSpill {
     fun isUserSignal(signal: Signal, target: String, own: String): Boolean = when (signal.type) {
         AccessibilityEvent.TYPE_VIEW_CLICKED,
         AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+        // Touch exploration is usually off, so touch-start rarely arrives; a scroll there is the user's hand too.
+        AccessibilityEvent.TYPE_VIEW_SCROLLED,
         AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> signal.packageName != own
         AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> signal.packageName != null && signal.packageName != target && signal.packageName != own
         else -> false

@@ -6,6 +6,15 @@ import 'package:nova_mobile/call/call_task.dart';
 
 import 'local_life_test.dart' show MemoryLifePersistence;
 
+class _FlakyRead extends MemoryLifePersistence {
+  bool readFails = false;
+  @override
+  Future<String?> read() async {
+    if (readFails) throw StateError('keystore locked');
+    return super.read();
+  }
+}
+
 CallRecord _record(String id, {DateTime? at}) => CallRecord(
   id: id,
   incoming: id.isEmpty,
@@ -98,5 +107,20 @@ void main() {
     final mixed = CallRecordStore(disk);
     await mixed.open();
     expect(mixed.records.map((r) => r.id), ['ok']);
+  });
+
+  test('a log the keystore cannot read now is never overwritten', () async {
+    final disk = _FlakyRead();
+    await CallRecordStore(disk).add(_record('old'));
+    disk.readFails = true;
+    final store = CallRecordStore(disk);
+    await store.open();
+    expect(store.damaged, isTrue);
+    await expectLater(store.add(_record('new')), throwsStateError);
+    expect(disk.value, contains('old'));
+    // Once it reads again, the new record joins the old ones.
+    disk.readFails = false;
+    await store.add(_record('new'));
+    expect(store.records.map((r) => r.id), ['new', 'old']);
   });
 }

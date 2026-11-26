@@ -32,6 +32,8 @@ class ProfilePage extends StatefulWidget {
     this.onSources,
     this.seenScope,
     this.now,
+    this.forgotten = const [],
+    this.onRestore,
   });
 
   final ProfileView view;
@@ -60,6 +62,12 @@ class ProfilePage extends StatefulWidget {
   /// Keeps the "new" marks per profile; null marks nothing new.
   final String? seenScope;
   final DateTime Function()? now;
+
+  /// What the user asked Nova to forget, newest first, for bringing back.
+  final List<({String section, String name})> forgotten;
+
+  /// Lets one forgotten item show again; null hides the list.
+  final Future<void> Function(String section, String name)? onRestore;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -205,7 +213,10 @@ class _ProfilePageState extends State<ProfilePage> {
     final commit = widget.onForget;
     if (commit == null) return;
     _pending.forget(item.key, () => commit(item));
-    final label = item.section == 'interests' || item.section == 'keywords'
+    final label =
+        item.section == 'interests' ||
+            item.section == 'keywords' ||
+            item.section == 'work'
         ? item.title
         : item.text.split('\n').first;
     final short = label.length > 18 ? '${label.substring(0, 18)}…' : label;
@@ -230,7 +241,13 @@ class _ProfilePageState extends State<ProfilePage> {
       limit: 500,
       lines: 4,
     );
-    if (!mounted || text == null || text == previous) return;
+    if (!mounted || text == null) return;
+    // Clearing what Nova wrote is forgetting it, with the same undo.
+    if (about.author == ProfileAuthor.nova && text.trim().isEmpty) {
+      if (about.names.isNotEmpty) _forget(about);
+      return;
+    }
+    if (text == previous) return;
     try {
       await save(text);
     } catch (_) {
@@ -347,36 +364,60 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  /// Leads to what was forgotten; also on the empty page, where forgetting
+  /// the last item would otherwise leave no way back.
+  Widget? _forgottenEntry() =>
+      widget.onRestore == null || widget.forgotten.isEmpty
+      ? null
+      : Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: TextButton(
+            onPressed: _showForgotten,
+            child: Text(
+              t(
+                '已忘掉的内容（${widget.forgotten.length}）',
+                'Forgotten (${widget.forgotten.length})',
+              ),
+              style: TextStyle(color: Nova.secondary),
+            ),
+          ),
+        );
+
   Widget _empty() => Center(
     child: SingleChildScrollView(
-      child: EmptyNote(
-        t(
-          '我们聊几句，我会把听到的整理在这里。',
-          'Chat with me a little and I’ll keep what I learn here.',
-        ),
-        key: const ValueKey('profile-empty'),
-        title: t('我还不太了解你', 'I don’t know you well yet'),
-        glyph: widget.avatar == null
-            ? null
-            : SizedBox.square(dimension: 64, child: widget.avatar),
-        icon: widget.avatar == null ? LucideIcons.messageCircle : null,
-        actions: [
-          if (widget.onChat != null)
-            (
-              label: t(
-                '和 ${widget.assistantName} 聊聊',
-                'Chat with ${widget.assistantName}',
-              ),
-              onPressed: widget.onChat,
-            ),
-          if (widget.onSources != null)
-            (
-              label: t('或者连接数据源', 'Or connect a data source'),
-              onPressed: widget.onSources,
-            ),
-        ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [_emptyNote(), ?_forgottenEntry()],
       ),
     ),
+  );
+
+  Widget _emptyNote() => EmptyNote(
+    t(
+      '我们聊几句，我会把听到的整理在这里。',
+      'Chat with me a little and I’ll keep what I learn here.',
+    ),
+    key: const ValueKey('profile-empty'),
+    title: t('我还不太了解你', 'I don’t know you well yet'),
+    glyph: widget.avatar == null
+        ? null
+        : SizedBox.square(dimension: 64, child: widget.avatar),
+    icon: widget.avatar == null ? LucideIcons.messageCircle : null,
+    actions: [
+      if (widget.onChat != null)
+        (
+          label: t(
+            '和 ${widget.assistantName} 聊聊',
+            'Chat with ${widget.assistantName}',
+          ),
+          onPressed: widget.onChat,
+        ),
+      if (widget.onSources != null)
+        (
+          label: t('或者连接数据源', 'Or connect a data source'),
+          onPressed: widget.onSources,
+        ),
+    ],
   );
 
   Widget _content(ProfileView view) {
@@ -396,12 +437,50 @@ class _ProfilePageState extends State<ProfilePage> {
             icon: LucideIcons.briefcase,
             tint: Nova.accent,
             title: t('工作', 'Work'),
-            onTap: () => _open(work),
-            child: Text(
-              work.text,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),
+            onTap: () => _open(
+              view.workItems.length == 1 ? view.workItems.single : work,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Each line opens on its own, so one can be forgotten alone.
+                for (final item in view.workItems.take(
+                  _allWork ? view.workItems.length : 3,
+                ))
+                  InkWell(
+                    onTap: view.workItems.length == 1
+                        ? null
+                        : () => _open(item),
+                    child: Text(
+                      ProfileView.workLine(
+                        item,
+                        english: widget.language != 'zh',
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 15,
+                        height: 1.6,
+                      ),
+                    ),
+                  ),
+                if (view.workItems.length > 3 && !_allWork)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      padding: EdgeInsets.zero,
+                    ),
+                    // Each item stays its own line, so any one can be forgotten.
+                    onPressed: () => setState(() => _allWork = true),
+                    child: Text(
+                      t(
+                        '还有 ${view.workItems.length - 3} 项',
+                        '${view.workItems.length - 3} more',
+                      ),
+                    ),
+                  ),
+              ],
             ),
           )
         else if (view.organizing)
@@ -411,9 +490,65 @@ class _ProfilePageState extends State<ProfilePage> {
         else if (view.organizing)
           const ProfileSkeleton(chips: true),
         if (memory.isNotEmpty) _memory(view, memory),
+        ?_forgottenEntry(),
       ],
     );
   }
+
+  bool _allWork = false;
+
+  Future<void> _showForgotten() => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheet) => StatefulBuilder(
+      builder: (sheet, refresh) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                t(
+                  '这些内容不会再出现在画像里。恢复后，下次整理时可能重新写回。',
+                  'These stay out of your profile. Restored items may come back the next time Nova updates it.',
+                ),
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
+              ),
+            ),
+            for (final row in widget.forgotten)
+              ListTile(
+                title: Text(
+                  row.section == 'about' ? t('介绍', 'Introduction') : row.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(_sectionName(row.section)),
+                trailing: TextButton(
+                  onPressed: () async {
+                    try {
+                      await widget.onRestore!(row.section, row.name);
+                      if (sheet.mounted) Navigator.of(sheet).pop();
+                      _toast(t('已恢复', 'Restored'));
+                    } catch (_) {
+                      _toast(t('没能恢复，再试一次？', 'Couldn’t restore. Try again?'));
+                    }
+                  },
+                  child: Text(t('恢复', 'Restore')),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  String _sectionName(String section) => switch (section) {
+    'about' => t('介绍', 'Introduction'),
+    'work' => t('工作', 'Work'),
+    'interests' => t('兴趣', 'Interests'),
+    'keywords' => t('关键词', 'Keywords'),
+    _ => section,
+  };
 
   Widget _actionCard(ProfileAction action) {
     final (title, body, label) = switch (action) {

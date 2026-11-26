@@ -60,6 +60,7 @@ object AnswerPolicy {
             // The chosen numbers matter only where the owner sees them: "chosen numbers only".
             Scope.LISTED -> if (always.any { matchKey(it) == key }) Decision.ASK else Decision.IGNORE
             Scope.ALL -> Decision.ASK
+            // Without contacts access (null) a contact cannot be told apart: still ask, never pick up alone.
             Scope.UNKNOWN -> if (inContacts == true) Decision.IGNORE else Decision.ASK
         }
     }
@@ -182,20 +183,26 @@ object CallAnswering {
             if (!config.enabled || !CallAccess.granted(ctx) || CallAccess.audio(HelperHub.of(ctx).shell.value) == null) return@execute
             val contacts = if (config.scope == AnswerPolicy.Scope.UNKNOWN) inContacts(ctx, number) else null
             val decision = AnswerPolicy.decide(number, contacts, config.always, config.never, config.enabled, config.scope)
-            if (decision == AnswerPolicy.Decision.ASK) main.post { if (eligible(ctx, call)) ask(ctx, call, config) }
+            if (decision == AnswerPolicy.Decision.ASK) main.post { if (eligible(ctx, call)) ask(ctx, call, config, contacts) }
         }
     }
 
     private fun eligible(ctx: Context, call: Call) = CallAccess.supported(ctx) && CallLine.ringingAlone(call) &&
         CallRuns.current == null && CallRuns.listener != null
 
-    private fun ask(ctx: Context, call: Call, config: AnsweringConfig) {
+    /** "Unknown numbers" needs contacts access to tell a contact apart; without it the owner always taps. */
+    /** "Unknown numbers" picks up alone only when the lookup proved the caller is not a contact. */
+    private fun autoAllowed(ctx: Context, config: AnsweringConfig, contacts: Boolean?) =
+        config.auto && (config.scope != AnswerPolicy.Scope.UNKNOWN || (contactsPermission(ctx) && contacts == false))
+
+    private fun ask(ctx: Context, call: Call, config: AnsweringConfig, contacts: Boolean?) {
         val id = UUID.randomUUID().toString()
         offers.open(id, call)?.let(::gone)
-        notifyAsk(ctx, id, accepted = false, autoIn = if (config.auto) config.waitSeconds else null)
+        val auto = autoAllowed(ctx, config, contacts)
+        notifyAsk(ctx, id, accepted = false, autoIn = if (auto) config.waitSeconds else null)
         // Never pick up without the countdown and its "I'll answer" key in front of the owner.
-        if (config.auto && offerVisible(ctx)) main.postDelayed({ autoAnswer(ctx, id) }, AUTO, config.waitSeconds * 1000L)
-        else if (config.auto) notifyAsk(ctx, id, accepted = false)
+        if (auto && offerVisible(ctx)) main.postDelayed({ autoAnswer(ctx, id) }, AUTO, config.waitSeconds * 1000L)
+        else if (auto) notifyAsk(ctx, id, accepted = false)
     }
 
     /**
@@ -211,6 +218,8 @@ object CallAnswering {
             if (!config.enabled || !config.auto) return@execute
             val contacts = if (config.scope == AnswerPolicy.Scope.UNKNOWN) inContacts(ctx, number) else null
             if (AnswerPolicy.decide(number, contacts, config.always, config.never, true, config.scope) != AnswerPolicy.Decision.ASK) return@execute
+            // "Unknown numbers" without contacts access might be family: the owner taps, Nova never picks up alone.
+            if (!autoAllowed(ctx, config, contacts)) return@execute
             main.post { changed(); grant(ctx, id) }
         }
     }
@@ -307,8 +316,12 @@ object CallAnswering {
         manager.createNotificationChannel(NotificationChannel(RESULT_CHANNEL, ctx.getString(R.string.answer_results_channel), NotificationManager.IMPORTANCE_DEFAULT))
         val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
             ?.let { PendingIntent.getActivity(ctx, 13, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
+        // The summary may name the caller or quote them: never on a locked screen.
+        val locked = Notification.Builder(ctx, RESULT_CHANNEL).setSmallIcon(android.R.drawable.sym_action_call)
+            .setContentTitle(ctx.getString(R.string.answer_results_channel)).build()
         val notification = Notification.Builder(ctx, RESULT_CHANNEL).setSmallIcon(android.R.drawable.sym_action_call)
             .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked)
             .setAutoCancel(true).setContentIntent(open).build()
         runCatching { manager.notify(resultIds.incrementAndGet(), notification) }
     }

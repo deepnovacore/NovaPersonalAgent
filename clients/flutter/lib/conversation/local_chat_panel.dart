@@ -395,6 +395,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   Future<bool> _approve(ApprovalOffer offer) async {
     if (!mounted) return false;
     // The dialog waits in the app; outside it nobody would see the request.
+    String? noticeId;
     if (!appInForeground()) {
       final notice = TaskOutcomeNotifier.approvalNotice(
         widget.host.activeConversationId ?? 'approval',
@@ -402,29 +403,36 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         widget.language,
       );
       unawaited(ScheduleWake.notify(notice.id, notice.title, notice.body));
+      noticeId = notice.id;
     }
-    return await showLocalDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('允许 ${offer.tool}？'),
-            content: SingleChildScrollView(
-              child: Text(
-                '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n批准仅对此次参数有效，两分钟后过期。',
+    final action = toolLabel(offer.tool, language: widget.language);
+    try {
+      return await showLocalDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(t('允许「$action」？', 'Allow “$action”?')),
+              content: SingleChildScrollView(
+                child: Text(
+                  '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n${t('批准仅对此次参数有效，两分钟后过期。', 'This approval covers these details only and expires in two minutes.')}',
+                ),
               ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(t('拒绝', 'Deny')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(t('允许一次', 'Allow once')),
+                ),
+              ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('拒绝'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('允许一次'),
-              ),
-            ],
-          ),
-        ) ??
-        false;
+          ) ??
+          false;
+    } finally {
+      // Answered, expired or cancelled: the request no longer waits.
+      if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
+    }
   }
 
   bool get dictating => dictation?.busy == true;
@@ -583,10 +591,25 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               limit: room,
               requestFullMetadata: false,
             );
+      // Pictures of one message share one request: new ones get what the
+      // pictures already attached leave, split evenly.
+      var held = 0;
+      for (final image in _draftImages) {
+        try {
+          held += (await workspace.documentSnapshot(
+            image['path'] as String,
+          )).length;
+        } catch (_) {}
+      }
+      final adding = picked.take(room).length;
+      final left = (requestImageBytes - held) ~/ (adding < 1 ? 1 : adding);
+      final share = left < sendableImageBytesFor(adding)
+          ? (left < 32 * 1024 ? 32 * 1024 : left)
+          : sendableImageBytesFor(adding);
       for (final file in picked.take(room)) {
         try {
           final saved = await workspace.importImage(
-            await sendableImage(await file.readAsBytes()),
+            await sendableImage(await file.readAsBytes(), maxBytes: share),
           );
           attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
         } catch (_) {
@@ -623,16 +646,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   /// sends it. While Nova is busy it waits in the composer as a draft the
   /// user can see. Returns false, changing nothing, when the composer already
   /// holds a draft of its own.
+  /// Whether [acceptShared] would take something now.
+  bool get canAcceptShared =>
+      mounted &&
+      !pickingAttachment &&
+      input.text.trim().isEmpty &&
+      attachments.isEmpty;
+
   Future<bool> acceptShared(
     String text,
     List<Map<String, dynamic>> files,
   ) async {
-    if (!mounted ||
-        pickingAttachment ||
-        input.text.trim().isNotEmpty ||
-        attachments.isNotEmpty) {
-      return false;
-    }
+    if (!canAcceptShared) return false;
     setState(() {
       input.text = text;
       attachments
@@ -1767,6 +1792,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                 'browser_',
                                               ) =>
                                             t('正在浏览网页', 'Browsing the web'),
+                                          final String name
+                                              when name.startsWith('mcp_') =>
+                                            t(
+                                              '正在查询外部服务',
+                                              'Asking an online service',
+                                            ),
                                           null =>
                                             host.draft.isEmpty
                                                 ? t('正在思考', 'Thinking')

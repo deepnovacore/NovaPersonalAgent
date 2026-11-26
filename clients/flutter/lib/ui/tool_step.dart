@@ -96,46 +96,7 @@ class ToolStep extends StatelessWidget {
     return id is String && id.isNotEmpty ? id : null;
   }
 
-  String get label {
-    String t(String zh, String en) => language == 'zh' ? zh : en;
-    return switch (name) {
-      'memory_remember' => t('保存记忆', 'Save memory'),
-      'memory_recall' => t('召回记忆', 'Recall memory'),
-      'memory_forget' => t('忘记记忆', 'Forget memory'),
-      'profile_read' => t('读取个人资料', 'Read profile'),
-      'file_read' => t('读取文件', 'Read file'),
-      'file_write' => t('写入文件', 'Write file'),
-      'file_edit' => t('修改文件', 'Edit file'),
-      'shell_execute' => t('执行命令', 'Run command'),
-      'web_fetch' => t('读取网页', 'Read webpage'),
-      'browser' || 'browser_open' => t('检查网页', 'Check webpage'),
-      'browser_navigate' => t('打开网页', 'Open webpage'),
-      'browser_observe' => t('查看网页', 'Look at page'),
-      'browser_read' => t('阅读网页', 'Read page'),
-      'browser_tap' => t('点击网页', 'Tap on page'),
-      'browser_type' => t('在网页输入', 'Type on page'),
-      'browser_scroll' => t('滚动网页', 'Scroll page'),
-      'browser_back' => t('返回上一页', 'Go back'),
-      'browser_hand_to_user' => t('请你接手网页', 'Hand page to you'),
-      'web_search' => t('搜索网页', 'Search the web'),
-      'computer_screenshot' => t('查看屏幕', 'View screen'),
-      'computer_click' => t('点击屏幕', 'Tap screen'),
-      'computer_type' => t('输入文字', 'Type text'),
-      'computer_scroll' => t('滚动屏幕', 'Scroll screen'),
-      'computer_key' => t('按键', 'Press keys'),
-      // Phone-control steps (`nova/phone/events`).
-      'observe' => t('查看屏幕', 'View screen'),
-      'tap' => t('点击', 'Tap'),
-      'type' => t('输入文字', 'Type text'),
-      'scroll' => t('滚动', 'Scroll'),
-      'swipe' => t('滑动', 'Swipe'),
-      'open_app' => t('打开 App', 'Open app'),
-      'back' => t('返回', 'Go back'),
-      'submit' => t('提交', 'Submit'),
-      'hand_to_user' => t('请你接手', 'Hand over to you'),
-      _ => t('使用工具', 'Use tool'),
-    };
-  }
+  String get label => toolLabel(name, language: language);
 
   String get state {
     String t(String zh, String en) => language == 'zh' ? zh : en;
@@ -267,4 +228,61 @@ class ToolStepGroup extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What a tool does, in words; never its raw name. Accepts the wire name
+/// (`device_run_task`) or the registry name (`device.run_task`).
+String toolLabel(String raw, {String language = 'zh'}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final name = raw.replaceAll('.', '_');
+  if (name.startsWith('mcp_')) return t('使用外部服务', 'Use an online service');
+  return switch (name) {
+    'memory_remember' => t('保存记忆', 'Save memory'),
+    'memory_recall' => t('召回记忆', 'Recall memory'),
+    'memory_forget' => t('忘记记忆', 'Forget memory'),
+    'profile_read' => t('读取个人资料', 'Read profile'),
+    'file_read' => t('读取文件', 'Read file'),
+    'file_write' => t('写入文件', 'Write file'),
+    'file_edit' => t('修改文件', 'Edit file'),
+    'shell_execute' => t('执行命令', 'Run command'),
+    'web_fetch' => t('读取网页', 'Read webpage'),
+    'browser' || 'browser_open' => t('检查网页', 'Check webpage'),
+    'browser_navigate' => t('打开网页', 'Open webpage'),
+    'browser_observe' => t('查看网页', 'Look at page'),
+    'browser_read' => t('阅读网页', 'Read page'),
+    'browser_tap' => t('点击网页', 'Tap on page'),
+    'browser_type' => t('在网页输入', 'Type on page'),
+    'browser_scroll' => t('滚动网页', 'Scroll page'),
+    'browser_back' => t('返回上一页', 'Go back'),
+    'browser_hand_to_user' => t('请你接手网页', 'Hand page to you'),
+    'web_search' => t('搜索网页', 'Search the web'),
+    'computer_screenshot' => t('查看屏幕', 'View screen'),
+    'computer_click' => t('点击屏幕', 'Tap screen'),
+    'computer_type' => t('输入文字', 'Type text'),
+    'computer_scroll' => t('滚动屏幕', 'Scroll screen'),
+    'computer_key' => t('按键', 'Press keys'),
+    // Phone-control steps (`nova/phone/events`).
+    'observe' => t('查看屏幕', 'View screen'),
+    'tap' => t('点击', 'Tap'),
+    'type' => t('输入文字', 'Type text'),
+    'scroll' => t('滚动', 'Scroll'),
+    'swipe' => t('滑动', 'Swipe'),
+    'open_app' => t('打开 App', 'Open app'),
+    'back' => t('返回', 'Go back'),
+    'submit' => t('提交', 'Submit'),
+    'hand_to_user' => t('请你接手', 'Hand over to you'),
+    'device_run_task' => t('操作手机', 'Use your phone'),
+    'device_list_apps' => t('查看已装 App', 'List apps'),
+    'phone_call' => t('打电话', 'Make a call'),
+    'phone_find_number' => t('查电话号码', 'Look up a number'),
+    'calendar_list' => t('读取日历', 'Read calendar'),
+    'reminders_list' => t('读取提醒事项', 'Read reminders'),
+    'life_create' => t('新建事项', 'Add an item'),
+    'life_update' => t('修改事项', 'Update an item'),
+    'life_get' || 'life_list' => t('查看事项', 'Read items'),
+    'source_read' => t('读取资料', 'Read sources'),
+    'profile_publish' => t('更新个人资料', 'Update profile'),
+    'workspace_shell' => t('执行命令', 'Run command'),
+    _ => t('使用工具', 'Use tool'),
+  };
 }

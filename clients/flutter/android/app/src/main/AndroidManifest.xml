@@ -37,6 +37,7 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <receiver android:name=".phone.setup.PairingCodeInput" android:exported="false" />
         <receiver android:name=".phone.HandoverAction" android:exported="false" />
+        <receiver android:name=".phone.HandBackAction" android:exported="false" />
         <service android:name=".phone.setup.PairingService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated wireless debugging pairing while system Settings is visible" />
