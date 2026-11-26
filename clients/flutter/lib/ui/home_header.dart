@@ -100,6 +100,8 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                           : callUnavailableReason ??
                                 _t('暂时不能通话', 'Calls are unavailable'),
                       color: Nova.voice,
+                      // The handset faces the other way; audio lines stay.
+                      mirror: !calling,
                       filled: calling,
                       onPressed: calling || callAvailable ? onCall : null,
                     ),
@@ -275,12 +277,16 @@ class HeaderKey extends StatelessWidget {
     required this.onPressed,
     this.color,
     this.filled = false,
+    this.mirror = false,
   });
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
   final Color? color;
   final bool filled;
+
+  /// Flips the glyph horizontally.
+  final bool mirror;
 
   @override
   Widget build(BuildContext context) {
@@ -305,14 +311,17 @@ class HeaderKey extends StatelessWidget {
             child: SizedBox.square(
               dimension: 44,
               child: ExcludeSemantics(
-                child: Icon(
-                  icon,
-                  size: 21,
-                  color: filled
-                      ? Nova.onAccent
-                      : enabled
-                      ? tint
-                      : Nova.tertiary,
+                child: Transform.flip(
+                  flipX: mirror,
+                  child: Icon(
+                    icon,
+                    size: 21,
+                    color: filled
+                        ? Nova.onAccent
+                        : enabled
+                        ? tint
+                        : Nova.tertiary,
+                  ),
                 ),
               ),
             ),
