@@ -126,10 +126,9 @@ test('planMemoryToolCapabilities agrees with resource members for each compositi
   const localComposition = resolveMemoryComposition(loadSettings({DASHSCOPE_API_KEY: 'fixture', CASCADE_LLM_PROVIDER: 'qwen'}))
   assert.equal(localComposition.kind, 'ledger')
   if (localComposition.kind !== 'ledger') return
-  const local = Object.assign(() => ledger, {localMemoryConfig: localComposition.local})
   const isolated = {data_mode: 'isolated'} as HostSpaceConfig
   for (const entry of [
-    {name: 'legacy local ledger', settings: settingsSchema.parse({executors: []}), createPersonalMemory: local, knowledge: false, resource: ledger, engine: 'ledger'},
+    {name: 'local ledger composition', settings: settingsSchema.parse({executors: []}), memoryComposition: localComposition, knowledge: false, resource: ledger, engine: 'ledger'},
     {name: 'isolated space ledger', settings: settingsSchema.parse({executors: []}), knowledge: false, spaceConfig: isolated, resource: ledger, engine: 'ledger'},
     {name: 'knowledge wrapper', settings: settingsSchema.parse({executors: []}), knowledge: true, resource: knowledge, engine: 'knowledge'},
     {name: 'untagged factory retains legacy tools', settings: settingsSchema.parse({executors: []}), createPersonalMemory: () => ledger, knowledge: false, resource: ledger, engine: 'ledger'},

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'browser_port.dart';
+import 'package:nova_mobile/browser/browser_port.dart';
 
 /// In-memory [BrowserPort] for tests and demos: sites, scripted navigation
 /// results and a frame stream the caller feeds with [emit].

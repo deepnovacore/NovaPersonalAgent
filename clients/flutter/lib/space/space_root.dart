@@ -85,20 +85,18 @@ String fingerprintGroups(String value) =>
 class SpaceRoot extends StatefulWidget {
   const SpaceRoot({
     super.key,
-    required this.standaloneBuilder,
     this.audio,
     this.requestMicrophone,
     this.audioOwner,
     this.catalog,
     this.clientBuilder,
-    this.standalonePageBuilder,
+    required this.standalonePageBuilder,
     this.connectionProbe = probeSpaceConnection,
   });
-  final Widget Function(SpaceRecord) standaloneBuilder;
   final SpaceCatalog? catalog;
   final SpaceConnectionProbe connectionProbe;
   final Widget Function(SpaceRecord)? clientBuilder;
-  final Widget Function(SpaceRecord, VoidCallback)? standalonePageBuilder;
+  final Widget Function(SpaceRecord, VoidCallback) standalonePageBuilder;
 
   /// Dictation for the Client Space composer; null opens the native port.
   final AudioPort? audio;
@@ -262,14 +260,6 @@ class _SpaceRootState extends State<SpaceRoot> {
     }
     return Column(
       children: [
-        // Client pages have their own title bar and Space switch.
-        if (selected.mode == SpaceMode.standalone &&
-            widget.standalonePageBuilder == null)
-          StandaloneSpaceBar(
-            space: selected,
-            onSwitch: () => unawaited(_requestSelect(null)),
-            language: language,
-          ),
         Expanded(
           child: FutureBuilder<void>(
             future: nativeScope,
@@ -292,18 +282,10 @@ class _SpaceRootState extends State<SpaceRoot> {
                 child: KeyedSubtree(
                   key: ValueKey(selected.id),
                   child: selected.mode == SpaceMode.standalone
-                      // The strip above already consumed the status-bar inset
-                      // through its own SafeArea; the standalone page must not
-                      // apply the same top padding a second time.
-                      ? widget.standalonePageBuilder?.call(
-                              selected,
-                              () => unawaited(_requestSelect(null)),
-                            ) ??
-                            MediaQuery.removePadding(
-                              context: context,
-                              removeTop: true,
-                              child: widget.standaloneBuilder(selected),
-                            )
+                      ? widget.standalonePageBuilder(
+                          selected,
+                          () => unawaited(_requestSelect(null)),
+                        )
                       : widget.clientBuilder?.call(selected) ??
                             SpaceClientScreen(
                               space: selected,
@@ -2975,106 +2957,4 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     }
     return t('网络不稳定，正在重试。', 'The network is unstable; retrying.');
   }
-}
-
-class StandaloneSpaceBar extends StatelessWidget {
-  const StandaloneSpaceBar({
-    super.key,
-    required this.space,
-    required this.onSwitch,
-    this.onSettings,
-    this.settingsLabel,
-    this.language = 'zh',
-  });
-  final SpaceRecord space;
-  final VoidCallback onSwitch;
-  final VoidCallback? onSettings;
-  final String? settingsLabel;
-  final String language;
-  String t(String zh, String en) => language == 'zh' ? zh : en;
-  @override
-  Widget build(BuildContext context) => Material(
-    color: Nova.page,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: Nova.separator, width: .5)),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
-          child: Row(
-            children: [
-              Icon(LucideIcons.smartphone, size: 18, color: Nova.secondary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: space.name,
-                        style: TextStyle(
-                          color: Nova.text,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                      TextSpan(
-                        text: '  ·  ',
-                        style: TextStyle(
-                          color: Nova.tertiary,
-                          fontSize: 12,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                      TextSpan(
-                        text: t('独立运行', 'On this device'),
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 12,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (onSettings != null)
-                IconButton(
-                  key: const ValueKey('global.settings'),
-                  tooltip: settingsLabel ?? t('设置', 'Settings'),
-                  onPressed: onSettings,
-                  icon: const Icon(LucideIcons.settings2, size: 23),
-                ),
-              const SizedBox(width: 8),
-              TextButton.icon(
-                onPressed: onSwitch,
-                style: TextButton.styleFrom(
-                  foregroundColor: Nova.secondary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
-                  textStyle: const TextStyle(
-                    fontFamily: 'CupertinoSystemText',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0,
-                  ),
-                ),
-                icon: const Icon(LucideIcons.arrowLeftRight, size: 17),
-                label: const Text('Space'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 }

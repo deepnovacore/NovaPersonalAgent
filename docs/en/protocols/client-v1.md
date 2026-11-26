@@ -161,13 +161,13 @@ without falling back to the global service. Backend-instance and request-ID text
 replay rules above still apply.
 ## Conversation presentation
 
-The iOS UI starts in realtime mode. It offers text chat only when the host selects
+The mobile UI starts in realtime mode. It offers text chat only when the host selects
 cascaded media and advertises both `text_input` and `dictation`; losing that
 capability returns the UI to realtime. Switching the UI mode does not reconfigure
 the host pipeline. Entering text mode suspends live audio; leaving it cancels the
 in-progress dictation while preserving the editable text draft.
 
-The Swift client accumulates captions as an in-memory conversation list,
+The mobile client accumulates captions as an in-memory conversation list,
 using `message_id` / final text to update a message rather than rendering each
 partial caption as a new reply. This is client presentation, not a remote history
 pagination API or a guarantee of persistence across app restart. Desktop memory

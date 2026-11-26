@@ -194,7 +194,7 @@ test('plan card workspaces follow the runner: Build and Codex differ, other exec
    if(method==='conversations.targets')return {local_build_supported:true,targets:[{project:'demo',directory:'/registered/demo'}],executors:['codex','pi']}
    return {}
   }}
-  const parent=new Element('main'),el=(name,text)=>new Element(name,text),agent=mountWorkbenchAgent(parent,{c,el,run:callback=>callback(),api:{personal:{chooseBuildDirectory:async()=>'/anywhere',defaultWorkspace:async()=>'/default/ws'}}})
+  const parent=new Element('main'),el=(name,text)=>new Element(name,text),agent=mountWorkbenchAgent(parent,{c,el,run:callback=>callback(),api:{personal:{chooseBuildDirectory:async()=>'/anywhere'}}})
   agent.update()
   for(let tries=0;tries<50&&!commands.some(([method])=>method==='conversations.targets');tries++)await new Promise(resolve=>setTimeout(resolve,0))
   await new Promise(resolve=>setTimeout(resolve,0))

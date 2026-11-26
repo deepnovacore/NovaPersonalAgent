@@ -54,4 +54,3 @@ NovaCore 会返回一张 JPEG（最长边不超过 640 px，小于 64 KiB）以�
 - Client Space 的实时语音需要 Host 在线且 relay 提供媒体转发，默认仅所有者可以发起。没有通话按钮时请使用听写。详见 [Space / Host / Client 部署与使用](space-host-client.md#实时语音可选)。
 - 暂不支持持续的手机摄像头、屏幕共享与后台语音唤醒词。
 - Host 丢失即对应 Client Space 丢失（不提供云端备份或自动主备切换）。
-- 旧版原生 iOS 源码保留在 `clients/ios/Nova`，当前跨平台移动端开发统一基于 `clients/flutter`。

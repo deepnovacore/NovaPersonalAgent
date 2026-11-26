@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalUnderstanding} from '../src/personal-agent/understanding.js'
 import {LifeService} from '../src/personal-agent/life.js'
-import {understandingFixture} from '../src/understanding/fixture.js'
+import {understandingFixture} from './support/understanding-fixture.js'
 test('candidate acceptance is explicit, source checked, edited and idempotent',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-candidate-'));const life=new LifeService(join(dir,'life.json'));await life.open();const rows=understandingFixture();let source=rows[0]!.source
  const u=new PersonalUnderstanding({life,source:()=>source,pipeline:()=>Promise.resolve(rows),changed:()=>{/* observer */}})

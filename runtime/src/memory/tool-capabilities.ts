@@ -1,4 +1,3 @@
-import {legacyMemoryComposition} from './factory.js'
 import type {MemoryComposition, Settings} from '../config/config.js'
 import type {HostSpaceConfig} from '../space-host/config.js'
 import type {PersonalMemoryResource} from './personal-memory.js'
@@ -26,14 +25,14 @@ interface MemoryPlanInput {memoryComposition?: MemoryComposition; settings: Sett
 /** The same branch predicate owns both static tool planning and resource composition. */
 export function useLocalLedger(input: Pick<MemoryPlanInput, 'createPersonalMemory' | 'knowledge' | 'spaceConfig' | 'memoryComposition'>): boolean {
   return (input.spaceConfig !== undefined && input.spaceConfig.data_mode !== 'existing')
-    || (input.memoryComposition ?? legacyMemoryComposition(input.createPersonalMemory))?.kind === 'ledger'
+    || input.memoryComposition?.kind === 'ledger'
     || (input.knowledge && input.createPersonalMemory === undefined && (!input.memoryComposition || input.memoryComposition.kind === 'disabled'))
 }
 
 export function planMemoryToolCapabilities(input: MemoryPlanInput): MemoryToolCapabilities {
   if (useLocalLedger(input)) {
     const isolated = input.spaceConfig !== undefined && input.spaceConfig.data_mode !== 'existing'
-    const composition=input.memoryComposition??legacyMemoryComposition(input.createPersonalMemory)
+    const composition=input.memoryComposition
     const local=composition?.kind==='ledger'
     return isolated || local ? {...FULL_MEMORY_TOOLS,engine:local?composition.engine:'ledger'} : {...NO_MEMORY_TOOLS, recall: true, evidence: true, engine: 'knowledge'}
   }
