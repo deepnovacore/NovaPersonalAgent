@@ -180,7 +180,6 @@ void main() {
         );
         expect(find.byType(SpaceRoot), findsOneWidget);
         // The Nova header names only Nova; the Space is in the drawer.
-        expect(find.byType(StandaloneSpaceBar), findsNothing);
         expect(find.byType(NovaHomeHeader), findsOneWidget);
         expect(find.textContaining(space.name), findsNothing);
         expect(SpaceStorage.active?.id, space.id);

@@ -46,7 +46,7 @@ void main() {
                 final root =
                     (const NovaApp().build(context) as MaterialApp).home!
                         as SpaceRoot;
-                return root.standalonePageBuilder!(space, () {});
+                return root.standalonePageBuilder(space, () {});
               },
             ),
           ),

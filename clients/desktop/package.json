@@ -67,8 +67,7 @@
     "tsx": "4.23.15",
     "jsdom": "26.1.0",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.8",
-    "@playwright/test": "1.64.1"
+    "@testing-library/user-event": "14.6.8"
   },
   "productName": "Nova Personal Agent"
 }

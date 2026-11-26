@@ -214,8 +214,6 @@ class NovaApp extends StatelessWidget {
             // native audio port, since one ChannelAudio owns the channel.
             audio: audio,
             requestMicrophone: requestMicrophone,
-            standaloneBuilder: (_) =>
-                _WorkbenchShell(phoneChannel: phoneChannel),
             standalonePageBuilder: (space, onSwitch) => _WorkbenchShell(
               space: space,
               onSwitchSpace: onSwitch,

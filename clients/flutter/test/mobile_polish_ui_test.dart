@@ -1,40 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nova_mobile/space/space_root.dart';
-import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/ui/tool_step.dart';
 
 void main() {
-  testWidgets(
-    'global Space header keeps settings and switching accessible on narrow screens',
-    (tester) async {
-      tester.view.physicalSize = const Size(320, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      var settings = 0, switches = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: StandaloneSpaceBar(
-              space: const SpaceRecord(
-                id: 'local',
-                name: 'My long Space name',
-                mode: SpaceMode.standalone,
-              ),
-              onSwitch: () => switches++,
-              onSettings: () => settings++,
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.byKey(const ValueKey('global.settings')));
-      await tester.tap(find.text('Space'));
-      expect(settings, 1);
-      expect(switches, 1);
-      expect(tester.takeException(), isNull);
-    },
-  );
   testWidgets(
     'tool steps distinguish completed rejected and cancelled safely',
     (tester) async {

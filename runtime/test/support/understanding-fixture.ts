@@ -1,4 +1,4 @@
-import {validateCandidate,type EvidenceSource,type EvaluatedCandidate} from './candidates.js'
+import {validateCandidate,type EvidenceSource,type EvaluatedCandidate} from '../../src/understanding/candidates.js'
 /** Synthetic fixture only; never seed this into a user's actual data. */
 export function understandingFixture():EvaluatedCandidate[]{
  const source:EvidenceSource={id:'synthetic-language-1',version:1,origin:'user',text:'我想学日语。请记下明天比较三门日语课。我喜欢用听力材料学习。'}

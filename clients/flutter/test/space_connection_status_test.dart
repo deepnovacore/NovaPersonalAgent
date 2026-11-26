@@ -185,7 +185,7 @@ void main() {
         MaterialApp(
           home: SpaceRoot(
             catalog: catalog,
-            standaloneBuilder: (_) => const Text('Local'),
+            standalonePageBuilder: (_, _) => const Text('Local'),
             connectionProbe: (space) async {
               calls.add(space.id);
               return switch (space.id) {

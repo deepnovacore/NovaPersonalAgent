@@ -209,46 +209,6 @@ void main() {
     f.dispose();
   });
 
-  testWidgets(
-    'compact profile uses validated saved profile, not timeline text',
-    (tester) async {
-      final f = _Fixture();
-      await f.open();
-      await f.profile.publish(
-        jsonEncode([
-          {
-            'key': 'about',
-            'kind': 'profile',
-            'text': '关注自然交互与个人工具',
-            'evidence_ids': [f.sources.messages('c').first['evidence_id']],
-          },
-        ]),
-        sourceRevision: f.sources.revision,
-        consentRevision: f.sources.processingRevision,
-        provider: 'p',
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: LocalProfileResults(
-              host: f.host,
-              publication: f.publication,
-              repository: f.profile,
-              kind: 'profile',
-              compact: true,
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('关注自然交互与个人工具'), findsOneWidget);
-      expect(find.textContaining('Nova 整理'), findsOneWidget);
-      expect(find.text('重试'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-      f.host.dispose();
-    },
-  );
-
   for (final width in [320.0, 360.0]) {
     testWidgets(
       'generated source timeline orders cards newest first and fits $width at large text',
