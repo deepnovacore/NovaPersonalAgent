@@ -4,6 +4,9 @@ import '../ui/browser_pip.dart';
 import 'browser_takeover_page.dart';
 import 'browser_view_state.dart';
 
+/// Room kept for the question strip before it has been laid out once.
+const _stripEstimate = 104.0;
+
 /// Everything the agent browser shows over the app: the floating picture, the
 /// strip that asks for a confirmation or a handover, and the full-screen page
 /// while the user holds the browser. Fill a [Stack] with it; it takes touches
@@ -16,8 +19,13 @@ class BrowserOverlay extends StatefulWidget {
     this.language = 'zh',
     this.topInset = 8,
     this.bottomInset = 8,
+    this.reserve,
   });
   final BrowserViewState state;
+
+  /// Receives the height the question strip covers right now (0 without
+  /// one), so the page beneath can keep its last lines clear of it.
+  final ValueNotifier<double>? reserve;
 
   /// Builds the platform view shown on the takeover page.
   final WidgetBuilder webView;
@@ -33,6 +41,19 @@ class BrowserOverlay extends StatefulWidget {
 
 class _BrowserOverlayState extends State<BrowserOverlay> {
   Route<void>? _takeover;
+  final _strip = GlobalKey();
+  double _stripHeight = 0;
+
+  /// The strip's height depends on its sentence and the text size, so it is
+  /// measured rather than assumed.
+  void _measure(bool asking) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final height = asking ? _strip.currentContext?.size?.height ?? 0.0 : 0.0;
+      if (height != _stripHeight) setState(() => _stripHeight = height);
+      widget.reserve?.value = height;
+    });
+  }
 
   @override
   void initState() {
@@ -85,10 +106,11 @@ class _BrowserOverlayState extends State<BrowserOverlay> {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        if (state.phase == BrowserPhase.idle) return const SizedBox.shrink();
         final asking =
             state.phase == BrowserPhase.needsConfirm ||
             state.phase == BrowserPhase.needsUser;
+        _measure(asking);
+        if (state.phase == BrowserPhase.idle) return const SizedBox.shrink();
         return Stack(
           children: [
             Positioned.fill(
@@ -97,7 +119,13 @@ class _BrowserOverlayState extends State<BrowserOverlay> {
                 language: widget.language,
                 topInset: widget.topInset,
                 // Keeps the picture clear of the strip below it.
-                bottomInset: widget.bottomInset + (asking ? 104 : 0),
+                bottomInset:
+                    widget.bottomInset +
+                    (!asking
+                        ? 0
+                        : _stripHeight > 0
+                        ? _stripHeight
+                        : _stripEstimate),
               ),
             ),
             if (asking)
@@ -106,6 +134,7 @@ class _BrowserOverlayState extends State<BrowserOverlay> {
                 right: 0,
                 bottom: widget.bottomInset,
                 child: BrowserAttentionStrip(
+                  key: _strip,
                   state: state,
                   language: widget.language,
                 ),

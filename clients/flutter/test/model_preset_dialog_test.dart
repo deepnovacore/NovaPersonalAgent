@@ -120,7 +120,9 @@ void main() {
         key: 'support-key',
       );
       expect(find.text('信息整理'), findsOneWidget);
-      expect(find.byKey(const ValueKey('support.follow')), findsOneWidget);
+      // Following hides the form; turning it off chooses a separate route.
+      await tester.tap(find.byKey(const ValueKey('support.follow')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(

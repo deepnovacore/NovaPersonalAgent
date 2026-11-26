@@ -6,6 +6,7 @@ import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/model_catalog.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/agent_core/provider_credentials.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 
@@ -496,4 +497,141 @@ void main() {
       expect((await backend.load()).following, true);
     },
   );
+
+  group('saved key labels', () {
+    const qwen = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+
+    test('a provider with one key keeps its plain name', () async {
+      final settings = ModelSettings(native: _Native());
+      await settings.credentials.save(endpoint: qwen, key: 'sk-only-key-a3f9');
+      final backend = LocalModelSettingsBackend(settings);
+      final saved = (await backend.savedProviders()).single;
+      expect(saved.labelFor('zh'), '阿里云百炼 (Qwen)');
+      expect(saved.labelFor('en'), 'Alibaba Bailian (Qwen)');
+      final view = await backend.load();
+      expect(view.providers.single.label('zh'), '阿里云百炼 (Qwen)');
+    });
+
+    test('keys sharing an endpoint end with their last four characters, '
+        'never more', () async {
+      final settings = ModelSettings(native: _Native());
+      await settings.credentials.save(endpoint: qwen, key: 'sk-first-key-a3f9');
+      await settings.credentials.save(
+        endpoint: qwen,
+        key: 'sk-second-key-77b2',
+      );
+      await settings.credentials.save(
+        endpoint: 'https://api.deepseek.com',
+        key: 'sk-deepseek-1234',
+      );
+      final backend = LocalModelSettingsBackend(settings);
+      final labels = [
+        for (final p in await backend.savedProviders()) p.labelFor('zh'),
+      ];
+      expect(labels, [
+        '阿里云百炼 (Qwen) · 尾号 a3f9',
+        '阿里云百炼 (Qwen) · 尾号 77b2',
+        'DeepSeek',
+      ]);
+      expect(
+        [for (final p in await backend.savedProviders()) p.labelFor('en')],
+        [
+          'Alibaba Bailian (Qwen) · …a3f9',
+          'Alibaba Bailian (Qwen) · …77b2',
+          'DeepSeek',
+        ],
+      );
+      for (final label in labels) {
+        expect(label, isNot(contains('key-')));
+      }
+      // The conversation model's provider list reads the same, without
+      // duplicates.
+      final names = [
+        for (final p in (await backend.load()).providers) p.label('zh'),
+      ];
+      expect(names.toSet(), hasLength(names.length));
+      expect(names, containsAll(labels));
+    });
+
+    test('a stored label suffix names the key before its last characters', () {
+      final rows = distinguishSavedProviders(const [
+        ProviderCredential(
+          id: 'asr',
+          endpoint: qwen,
+          label: '阿里云百炼 (Qwen) · 语音识别',
+          key: 'sk-speech-key-0001',
+        ),
+        ProviderCredential(
+          id: 'chat',
+          endpoint: qwen,
+          label: '阿里云百炼 (Qwen)',
+          key: 'sk-chat-key-0002',
+        ),
+      ]);
+      expect(rows.map((p) => p.labelFor('zh')), [
+        '阿里云百炼 (Qwen) · 语音识别',
+        '阿里云百炼 (Qwen) · 尾号 0002',
+      ]);
+      // The migration's role names are Nova's own words, so they translate.
+      expect(
+        rows.first.labelFor('en'),
+        'Alibaba Bailian (Qwen) · Speech recognition',
+      );
+    });
+
+    test('short or colliding keys are numbered, and custom labels already '
+        'carry their suffix', () {
+      const relay = 'https://relay.example/v1';
+      final rows = distinguishSavedProviders(const [
+        ProviderCredential(id: 'a', endpoint: qwen, label: 'x', key: 'short'),
+        ProviderCredential(id: 'b', endpoint: qwen, label: 'x', key: 'tiny'),
+        ProviderCredential(
+          id: 'c',
+          endpoint: relay,
+          label: '$relay · 对话',
+          key: 'sk-relay-aaaa-1111',
+        ),
+        ProviderCredential(
+          id: 'd',
+          endpoint: relay,
+          label: relay,
+          key: 'sk-relay-bbbb-1111',
+        ),
+      ]);
+      expect(rows.map((p) => p.labelFor('zh')), [
+        '阿里云百炼 (Qwen) · 密钥 1',
+        '阿里云百炼 (Qwen) · 密钥 2',
+        '$relay · 对话',
+        '$relay · 密钥 2',
+      ]);
+      expect(rows[1].labelFor('en'), 'Alibaba Bailian (Qwen) · Key 2');
+      expect(rows[2].labelFor('en'), '$relay · Chat');
+      expect(
+        rows.map((p) => p.labelFor('zh')).join(),
+        isNot(contains('short')),
+      );
+    });
+
+    test('a person\'s own label stays as written; a lone migrated key reads '
+        'as its plain provider', () {
+      const relay = 'https://relay.example/v1';
+      final rows = distinguishSavedProviders(const [
+        ProviderCredential(
+          id: 'mine',
+          endpoint: relay,
+          label: 'Relay · 工作用',
+          key: 'sk-relay-aaaa-1111',
+        ),
+        ProviderCredential(
+          id: 'old',
+          endpoint: 'https://other.example/v1',
+          label: 'https://other.example/v1 · 语音识别',
+          key: 'sk-other-bbbb-2222',
+        ),
+      ]);
+      expect(rows[0].labelFor('en'), 'Relay · 工作用');
+      expect(rows[1].labelFor('en'), 'https://other.example/v1');
+      expect(rows[1].labelFor('zh'), 'https://other.example/v1');
+    });
+  });
 }

@@ -13,6 +13,14 @@ abstract final class PetClips {
   static const connected = 'assets/pets/anim/connected.webp';
 }
 
+/// The default portrait's own cream, so swapping to a clip is seamless.
+const petClipBackdrop = Color(0xFFFEFBF1);
+
+/// Insets a clip's frames so the pet sits where the still portrait has it,
+/// for a round frame [size] points across.
+EdgeInsets petClipFramePadding(double size) =>
+    const EdgeInsets.fromLTRB(9, 6, 9, 12) * (size / 148);
+
 /// Plays an animated image asset frame by frame, either looping or once.
 ///
 /// [placeholder] shows until the first frame is decoded and again if decoding

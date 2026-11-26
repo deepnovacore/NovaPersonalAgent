@@ -308,6 +308,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The agent's own browser; only where a native WebView host exists.
   BrowserSession? browser;
 
+  /// Keeps the chat's last lines above the browser's question strip.
+  final _chatReserve = ValueNotifier<double>(0);
+
   /// One companion for the call and the phone-task pet: the native channel has
   /// a single callback handler.
   NativeVoiceCompanion? _companion;
@@ -1909,7 +1912,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         builder: (_) => Scaffold(
           backgroundColor: Nova.sheet,
           appBar: AppBar(
-            title: Text(page == 1 ? _t('资讯', 'Feeds') : _t('关于你', 'About you')),
+            title: Text(page == 1 ? _t('资讯', 'News') : _t('关于你', 'About you')),
           ),
           body: _workbench(page),
         ),
@@ -2006,6 +2009,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Before the tracker and the avatar store it uses.
     _taskPet?.dispose();
     phoneRun?.dispose();
+    _chatReserve.dispose();
+    _petNudge.dispose();
     unawaited(browser?.dispose());
     phoneVoice?.removeListener(_phoneVoiceChanged);
     phoneVoice?.dispose();
@@ -2038,7 +2043,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The running agent turn mirrored on the floating pet: a delegated task
   /// first, then the text lane.
   final _agentActivity = ValueNotifier<AgentActivity?>(null);
+
+  /// Bumped when a reply lands, so the header's pet moves once.
+  final _petNudge = ValueNotifier<int>(0);
+  bool _agentWasBusy = false;
+
   void _agentChanged() {
+    final busy = agentCore?.busy == true;
+    if (_agentWasBusy && !busy) _petNudge.value++;
+    _agentWasBusy = busy;
     if (_moreShared && agentCore?.busy == false) {
       _moreShared = false;
       unawaited(_takeShared());
@@ -2160,13 +2173,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
     language: language,
     calling: _voiceLive,
+    nudge: _petNudge,
     onMenu: _openDrawer,
     onCall: _openVoice,
   );
 
   /// Every other root page: the bottom bar names it, so only the drawer key.
-  PreferredSizeWidget _pageBar() =>
-      NovaPageBar(onMenu: _openDrawer, language: language);
+  PreferredSizeWidget _pageBar() => NovaPageBar(
+    onMenu: _openDrawer,
+    language: language,
+    wash: _tab == HomeTab.timeline,
+  );
 
   Widget _drawer() {
     final host = agentCore;
@@ -2200,7 +2217,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           id: 'call',
           // A voice chat with Nova in the app, not the AI phone calls.
           icon: LucideIcons.audioLines,
-          label: _t('语音聊天', 'Voice chat'),
+          label: _t('电话', 'Call'),
           subtitle: _voiceLive ? _t('通话中', 'On a call') : null,
           // Nothing to call until the voice session and the chat are up.
           onTap: _voiceLive || phoneVoice != null && chatId != null
@@ -2233,18 +2250,46 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         NovaDrawerItem(
           id: 'news',
           icon: LucideIcons.newspaper,
-          label: _t('为你挑的资讯', 'News for you'),
+          label: _t('资讯', 'News'),
           onTap: () => unawaited(_workspace(1)),
         ),
         NovaDrawerItem(
           id: 'abilities',
           icon: LucideIcons.sparkles,
-          label: _t('能帮你做的事', 'What I can do'),
-          subtitle: calls?.standingBy == true
-              ? _t('接电话待命中', 'Answering calls')
-              : null,
-          chevron: true,
-          onTap: () => unawaited(_abilities()),
+          label: _t('能力', 'Abilities'),
+          onTap: null,
+          children: [
+            if (calls != null)
+              NovaDrawerItem(
+                id: 'calls',
+                icon: LucideIcons.phoneCall,
+                label: _t('AI 接打电话', 'AI phone calls'),
+                subtitle: !calls.answering.enabled
+                    ? _t('未开启', 'Off')
+                    : calls.standingBy == false
+                    ? _t('还差准备', 'Setup unfinished')
+                    : _t('待命中', 'Standing by'),
+                onTap: () => unawaited(_openSetting('calls')),
+              ),
+            NovaDrawerItem(
+              id: 'local_schedules',
+              icon: LucideIcons.calendar,
+              label: _t('手机定时任务', 'Phone schedules'),
+              onTap: () => unawaited(_openSetting('local_schedules')),
+            ),
+            NovaDrawerItem(
+              id: 'connectors',
+              icon: LucideIcons.link,
+              label: _t('连接器', 'Connectors'),
+              onTap: () => unawaited(_openSetting('connectors')),
+            ),
+            NovaDrawerItem(
+              id: 'tasks',
+              icon: LucideIcons.clock,
+              label: _t('执行记录', 'Activity'),
+              onTap: () => unawaited(_openSetting('tasks')),
+            ),
+          ],
         ),
       ],
       recent: host == null ? const [] : _recentTasks(host),
@@ -2580,6 +2625,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 if (hasChat)
                                   LocalChatPanel(
                                     key: localConversation,
+                                    bottomReserve: _chatReserve,
                                     onChooseModel: _chooseConversationModel,
                                     onExperienceCode: _canUseExperience
                                         ? _openExperienceCode
@@ -2730,6 +2776,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               child: BrowserOverlay(
                 key: const ValueKey('browser-overlay'),
                 state: browser!.view,
+                reserve: _chatReserve,
                 webView: (_) => browserPlatformView(),
                 language: language,
                 topInset: MediaQuery.paddingOf(context).top + 64,

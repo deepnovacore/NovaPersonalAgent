@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,14 +62,37 @@ void main() {
       expect(find.text('Separate model · organizer'), findsOneWidget);
       await tester.tap(find.text('Information processing'));
       await tester.pumpAndSettle();
-      expect(find.text('Current: Separate model · organizer'), findsOneWidget);
-      await tester.tap(find.text('Follow chat model'));
+      final follow = find.byKey(const ValueKey('support.follow'));
+      expect(
+        tester
+            .widget<CupertinoSwitch>(
+              find.descendant(
+                of: follow,
+                matching: find.byType(CupertinoSwitch),
+              ),
+            )
+            .value,
+        false,
+      );
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('model.name')))
+            .controller!
+            .text,
+        'organizer',
+      );
+      await tester.tap(follow);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('model.save')));
       await tester.pumpAndSettle();
       expect(find.text('Follow chat model'), findsOneWidget);
-      for (final entry in ['Conversation model', 'Voice services']) {
+      for (final (entry, leave) in [
+        ('Conversation model', find.byType(BackButton)),
+        ('Voice services', find.text('Cancel')),
+      ]) {
         await tester.tap(find.text(entry));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Cancel'));
+        await tester.tap(leave.last);
         await tester.pumpAndSettle();
         expect(find.text('Model services'), findsOneWidget);
         expect(find.text('Information processing'), findsOneWidget);

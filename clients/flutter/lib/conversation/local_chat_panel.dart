@@ -5,7 +5,6 @@ import '../ui/shared_idea_suggestions.dart';
 import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import '../agent_core/image_attachments.dart';
 import 'package:image_picker/image_picker.dart';
@@ -30,6 +29,7 @@ import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
 import '../ui/open_artifact.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
@@ -56,16 +56,7 @@ Future<void> showLocalModelSettings(
       !support && experienceDefault && await settings.hasConversationSelection()
       ? settings.clearConversationSelection
       : null;
-  if (!support && await settings.chatGpt.active() != null) {
-    if (context.mounted) {
-      await showChatGptSettings(
-        context,
-        settings,
-        onClearSelection: clearSelection,
-      );
-    }
-    return;
-  }
+  final chatGptActive = !support && await settings.chatGpt.active() != null;
   if (!context.mounted) return;
   await showModelSettingsEditor(
     context,
@@ -81,12 +72,14 @@ Future<void> showLocalModelSettings(
         onChanged: settings.refreshApiKeyProjection,
       );
     },
-    onChatGpt: support
+    chatGpt: support
         ? null
-        : (context) async {
-            await showChatGptSettings(context, settings);
-            return await settings.chatGpt.active() != null;
-          },
+        : (context, onActiveChanged) => ChatGptAccountPanel(
+            settings: settings,
+            language: language,
+            onActiveChanged: onActiveChanged,
+          ),
+    chatGptActive: chatGptActive,
   );
 }
 
@@ -121,7 +114,12 @@ class LocalChatPanel extends StatefulWidget {
     this.header,
     this.phoneRun,
     this.floating,
+    this.bottomReserve,
   });
+
+  /// Extra room below the last message while something drawn over the list
+  /// (the browser's question strip) would otherwise cover it.
+  final ValueListenable<double>? bottomReserve;
 
   /// Steps of phone tasks (`nova/phone/events`). A task's steps replace its
   /// single `device_run_task` result and join the group it sits in.
@@ -205,6 +203,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       kept: Map.of(_savedDrafts),
     );
     input.addListener(_draftChanged);
+    widget.bottomReserve?.addListener(_reserveChanged);
     if (widget.dictationAudio != null &&
         widget.requestMicrophone != null &&
         widget.audioOwner != null) {
@@ -335,6 +334,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
   }
 
+  void _watchReserve(LocalChatPanel old) {
+    if (old.bottomReserve == widget.bottomReserve) return;
+    old.bottomReserve?.removeListener(_reserveChanged);
+    widget.bottomReserve?.addListener(_reserveChanged);
+  }
+
+  void _reserveChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _changed();
+  }
+
   bool _followQueued = false;
 
   void _changed() {
@@ -353,6 +364,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   @override
   void didUpdateWidget(covariant LocalChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _watchReserve(oldWidget);
     if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
     if (widget.language != oldWidget.language ||
         widget.active && !oldWidget.active) {
@@ -381,6 +393,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   @override
   void dispose() {
     _saveDrafts();
+    widget.bottomReserve?.removeListener(_reserveChanged);
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
     dictation?.removeListener(_dictationChanged);
@@ -1738,7 +1751,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                             controller: scroll,
                             keyboardDismissBehavior:
                                 ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: const EdgeInsets.fromLTRB(24, 20, 24, 10),
+                            padding: EdgeInsets.fromLTRB(
+                              24,
+                              20,
+                              24,
+                              10 + (widget.bottomReserve?.value ?? 0),
+                            ),
                             children: [
                               ...messageWidgets.reversed,
                               if (host.pendingUserText.isNotEmpty &&

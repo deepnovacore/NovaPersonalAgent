@@ -46,7 +46,7 @@ class MyOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final links = [
-      (LucideIcons.newspaper, t('为你挑的资讯', 'News for you'), () => onOpen(1)),
+      (LucideIcons.newspaper, t('资讯', 'News'), () => onOpen(1)),
       if (onExperienceCode != null)
         (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
       if (onPetAvatar != null)

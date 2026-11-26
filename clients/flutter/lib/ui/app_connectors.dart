@@ -102,42 +102,4 @@ extension _ConnectorRoutes on _WorkbenchShellState {
       tone: NovaTone.success,
     );
   }
-
-  /// What Nova does for you, a step below the drawer.
-  Future<void> _abilities() async {
-    if (!mounted) return;
-    final calls = callController;
-    await showSettingsPage(
-      context,
-      routeName: 'abilities',
-      title: () => _t('能帮你做的事', 'What I can do'),
-      language: () => language,
-      changes: Listenable.merge([?callController]),
-      sections: () => [
-        SettingsSection(
-          null,
-          [
-            if (calls != null)
-              ('calls', _t('AI 接打电话', 'AI phone calls'), LucideIcons.phoneCall),
-            (
-              'local_schedules',
-              _t('手机定时任务', 'Phone schedules'),
-              LucideIcons.calendar,
-            ),
-            ('connectors', _t('连接器', 'Connectors'), LucideIcons.link),
-            ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
-          ],
-          subtitles: {
-            if (calls != null)
-              'calls': !calls.answering.enabled
-                  ? _t('未开启', 'Off')
-                  : calls.standingBy == false
-                  ? _t('还差准备', 'Setup unfinished')
-                  : _t('待命中', 'Standing by'),
-          },
-        ),
-      ],
-      onOpen: _openSetting,
-    );
-  }
 }

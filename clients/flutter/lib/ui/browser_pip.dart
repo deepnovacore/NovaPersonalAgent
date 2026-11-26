@@ -214,6 +214,9 @@ class _BrowserPipState extends State<BrowserPip>
   bool expanded = false, dragging = false;
   bool _needs = false, _reduced = false, _started = false;
 
+  /// The picture grew by itself, so it shrinks back by itself.
+  bool _grewForYou = false;
+
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   BrowserViewState get state => widget.state;
 
@@ -245,15 +248,33 @@ class _BrowserPipState extends State<BrowserPip>
   void _sync() {
     final phase = state.phase;
     final needs = _needsYou(phase);
-    if (needs && !_needs) {
-      // The user is needed: show the big picture and the buttons.
+    // Opening a new site has no page to look at yet; the strip asks alone.
+    final worthSeeing =
+        needs &&
+        !(phase == BrowserPhase.needsConfirm &&
+            state.confirm?.kind == 'new_site');
+    void show(bool value) {
+      if (expanded == value) return;
       if (_started && mounted) {
-        setState(() => expanded = true);
+        setState(() => expanded = value);
       } else {
-        expanded = true;
+        expanded = value;
       }
     }
-    if (phase == BrowserPhase.idle) expanded = false;
+
+    if (worthSeeing && !_needs && !expanded) {
+      // The user is needed: show the big picture and the buttons.
+      _grewForYou = true;
+      show(true);
+    } else if (!needs && _needs && _grewForYou) {
+      // Answered: step back out of the way.
+      _grewForYou = false;
+      show(false);
+    }
+    if (phase == BrowserPhase.idle) {
+      expanded = false;
+      _grewForYou = false;
+    }
     _needs = needs;
     _syncBreath();
   }
@@ -274,13 +295,23 @@ class _BrowserPipState extends State<BrowserPip>
     super.dispose();
   }
 
+  /// The user's own choice stays until they collapse it.
+  void _enlarge() => setState(() {
+    expanded = true;
+    _grewForYou = false;
+  });
+
   Size _size(Rect area, double aspect) {
     final controls = expanded ? _controlsHeight : 0.0;
     var width = math.min(
       expanded ? pipExpandedWidth : pipCollapsedWidth,
       area.width,
     );
-    final maxPicture = math.max(40.0, area.height - controls);
+    // Even enlarged, the picture leaves most of the conversation in view.
+    final maxPicture = math.max(
+      40.0,
+      math.min(area.height - controls, area.height * .45),
+    );
     var picture = width / aspect;
     if (picture > maxPicture) {
       picture = maxPicture;
@@ -362,7 +393,7 @@ class _BrowserPipState extends State<BrowserPip>
     final needs = _needsYou(state.phase);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: expanded ? null : () => setState(() => expanded = true),
+      onTap: expanded ? null : _enlarge,
       onPanStart: (_) => setState(() {
         dragging = true;
         dragTopLeft = _cornerTopLeft(corner, area, size);
@@ -391,7 +422,7 @@ class _BrowserPipState extends State<BrowserPip>
         label: _stateLabel(state, widget.language),
         hint: expanded ? null : t('点按放大网页', 'Tap to enlarge the page'),
         button: !expanded,
-        onTap: expanded ? null : () => setState(() => expanded = true),
+        onTap: expanded ? null : _enlarge,
         child: AnimatedBuilder(
           animation: _breath,
           builder: (context, child) => _glow(

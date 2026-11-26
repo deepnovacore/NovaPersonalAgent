@@ -77,7 +77,7 @@ Future<void> openLibrary(WidgetTester tester, String page) async {
     of: find.byType(MyOverview),
     matching: find.text(switch (page) {
       'Profile' => 'About you',
-      'Feeds' => 'News for you',
+      'Feeds' => 'News',
       _ => page,
     }),
   );

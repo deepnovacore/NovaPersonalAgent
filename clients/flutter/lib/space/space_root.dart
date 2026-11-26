@@ -112,6 +112,10 @@ class _SpaceRootState extends State<SpaceRoot> {
   bool experienceUnavailable = false;
   final _leave = SpaceLeave();
 
+  /// The Space that was open when the chooser was reached by "switch", so the
+  /// chooser can offer the way back. Null on first launch.
+  String? _previousId;
+
   /// Unsent text by Space and conversation, for as long as the App runs.
   final _drafts = <String, Map<String, String>>{};
   Future<void> nativeScope = Future.value();
@@ -147,6 +151,10 @@ class _SpaceRootState extends State<SpaceRoot> {
   void _changed() {
     nativeScope = SpaceNativeScope.activate(catalog.selected);
     _drafts.removeWhere((id, _) => !catalog.spaces.any((v) => v.id == id));
+    if (catalog.selectedId != null ||
+        !catalog.visibleSpaces.any((v) => v.id == _previousId)) {
+      _previousId = null;
+    }
     if (catalog.ready && pushEvents == null) {
       pushEvents = SpacePushClient.eventStream.listen((raw) {
         final event = Map<String, dynamic>.from(raw as Map);
@@ -217,6 +225,7 @@ class _SpaceRootState extends State<SpaceRoot> {
       );
       if (leave != true || !mounted) return;
     }
+    if (id == null) _previousId = catalog.selectedId;
     await catalog.select(id, ignoreMissing: true);
   }
 
@@ -256,6 +265,9 @@ class _SpaceRootState extends State<SpaceRoot> {
         catalog: catalog,
         probe: widget.connectionProbe,
         experienceUnavailable: experienceUnavailable,
+        onBack: _previousId == null
+            ? null
+            : () => unawaited(catalog.select(_previousId, ignoreMissing: true)),
       );
     }
     return Column(
@@ -314,7 +326,11 @@ class _SpaceChooser extends StatefulWidget {
     required this.catalog,
     required this.probe,
     this.experienceUnavailable = false,
+    this.onBack,
   });
+
+  /// Returns to the Space that was open; null when there is none.
+  final VoidCallback? onBack;
   final bool experienceUnavailable;
   final SpaceCatalog catalog;
   final SpaceConnectionProbe probe;
@@ -550,8 +566,24 @@ class _SpaceChooserState extends State<_SpaceChooser>
   }
 
   @override
-  Widget build(BuildContext context) => NovaPage(
+  Widget build(BuildContext context) => PopScope(
+    canPop: widget.onBack == null,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) widget.onBack?.call();
+    },
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) => NovaPage(
     title: 'Space',
+    leading: widget.onBack == null
+        ? null
+        : IconButton(
+            key: const ValueKey('space.chooser.back'),
+            tooltip: t('返回', 'Back'),
+            icon: const Icon(CupertinoIcons.back),
+            onPressed: widget.onBack,
+          ),
     body: ListView(
       padding: const EdgeInsets.fromLTRB(0, 8, 0, 32),
       children: [
@@ -1158,7 +1190,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           id: 'call',
           // A voice chat with Nova in the app, not the AI phone calls.
           icon: LucideIcons.audioLines,
-          label: t('语音聊天', 'Voice chat'),
+          label: t('电话', 'Call'),
           subtitle: voiceCall?.busy == true
               ? t('通话中', 'On a call')
               : c.state.hostOnline
@@ -1190,7 +1222,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       NovaDrawerItem(
         id: 'news',
         icon: LucideIcons.newspaper,
-        label: t('为你挑的资讯', 'News for you'),
+        label: t('资讯', 'News'),
         onTap: () => unawaited(
           _openPersonalPage(t('资讯', 'News'), () => _feeds(c.state)),
         ),
@@ -1198,9 +1230,33 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       NovaDrawerItem(
         id: 'abilities',
         icon: LucideIcons.sparkles,
-        label: t('能帮你做的事', 'What I can do'),
-        chevron: true,
-        onTap: () => unawaited(_abilities(c)),
+        label: t('能力', 'Abilities'),
+        onTap: null,
+        children: [
+          NovaDrawerItem(
+            id: 'activity',
+            icon: LucideIcons.bell,
+            label: t('执行动态', 'Execution activity'),
+            onTap: () => unawaited(
+              _openPersonalPage(
+                t('执行动态', 'Execution activity'),
+                () => _executionActivity(c.state),
+              ),
+            ),
+          ),
+          NovaDrawerItem(
+            id: 'connectors',
+            icon: LucideIcons.link,
+            label: t('连接器', 'Connectors'),
+            onTap: () => unawaited(_openSetting(c, 'connectors')),
+          ),
+          NovaDrawerItem(
+            id: 'assistant',
+            icon: LucideIcons.userRound,
+            label: t('助手设置', 'Assistant settings'),
+            onTap: () => unawaited(_openSetting(c, 'assistant')),
+          ),
+        ],
       ),
     ],
     recent: [
@@ -1230,27 +1286,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     ),
   );
 
-  /// The things Nova does for you, a step below the drawer.
-  Future<void> _abilities(SpaceClientController c) => showSettingsPage(
-    context,
-    routeName: 'abilities',
-    title: () => t('能帮你做的事', 'What I can do'),
-    language: () => language,
-    changes: c.state,
-    sections: () => [
-      SettingsSection(null, [
-        ('activity', t('执行动态', 'Execution activity'), LucideIcons.bell),
-        ('connectors', t('连接器', 'Connectors'), LucideIcons.link),
-        ('assistant', t('助手设置', 'Assistant settings'), LucideIcons.userRound),
-      ]),
-    ],
-    onOpen: (id) => id == 'activity'
-        ? _openPersonalPage(
-            t('执行动态', 'Execution activity'),
-            () => _executionActivity(c.state),
-          )
-        : _openSetting(c, id),
-  );
   @override
   void initState() {
     super.initState();
@@ -2881,6 +2916,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               )
             : NovaPageBar(
                 language: language,
+                wash: tab == HomeTab.timeline && !disconnected,
                 onMenu: openTask ? null : _openDrawer,
                 leading: openTask
                     ? IconButton(

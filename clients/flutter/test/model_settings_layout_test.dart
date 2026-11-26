@@ -48,22 +48,27 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
+      // With no key yet, the key row is the only thing to do.
       expect(find.text('未配置'), findsOneWidget);
+      expect(find.byKey(const ValueKey('model.provider')), findsNothing);
+      expect(find.byKey(const ValueKey('model.name')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('model.credentials')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('https://relay.example/v1').last);
-      await tester.pumpAndSettle();
+      // The new key is proposed without another tap.
+      expect(find.text('https://relay.example/v1'), findsOneWidget);
+      expect(find.text('已配置'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'selected-model');
-      await tester.tap(find.text('保存'));
+      await tester.enterText(
+        find.byKey(const ValueKey('model.name')),
+        'selected-model',
+      );
+      await tester.tap(find.byKey(const ValueKey('model.save')));
       await tester.pumpAndSettle();
       final selected = (await settings.readApiKey())!;
       expect(selected.model, 'selected-model');
       expect(selected.key, 'relay-secret');
       expect(selected.protocol, ModelProtocol.responses);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byKey(const ValueKey('model.save')), findsNothing);
     },
   );
 
@@ -127,7 +132,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect((await settings.readApiKey())!.key, 'saved-secret');
-          expect(find.byType(AlertDialog), findsNothing);
+          expect(find.byKey(const ValueKey('model.save')), findsNothing);
         },
       );
     }

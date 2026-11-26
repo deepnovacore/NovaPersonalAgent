@@ -44,7 +44,9 @@ class LocalTasksPage extends StatefulWidget {
     super.key,
     this.agent = const NativeLocalAgent(),
     this.life,
+    this.language = 'zh',
   });
+  final String language;
   final LocalAgent agent;
   final LocalLife? life;
   @override
@@ -147,10 +149,17 @@ class _LocalTasksPageState extends State<LocalTasksPage>
       await showLocalModelSettings(
         context,
         ModelSettings(native: widget.agent),
+        language: widget.language,
       );
       await _refresh();
     } catch (_) {
-      if (mounted) setState(() => error = '无法读取模型设置');
+      if (mounted) {
+        setState(
+          () => error = widget.language == 'zh'
+              ? '无法读取模型设置'
+              : 'Could not read the model settings',
+        );
+      }
     }
   }
 
@@ -171,11 +180,11 @@ class _LocalTasksPageState extends State<LocalTasksPage>
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.page,
     appBar: AppBar(
-      title: const Text('本机任务'),
+      title: Text(widget.language == 'zh' ? '执行记录' : 'Activity'),
       centerTitle: true,
       actions: [
         IconButton(
-          tooltip: '模型设置',
+          tooltip: widget.language == 'zh' ? '模型设置' : 'Model settings',
           onPressed: _settings,
           icon: const Icon(LucideIcons.settings2),
         ),

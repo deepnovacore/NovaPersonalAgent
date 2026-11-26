@@ -57,7 +57,13 @@ extension _SettingsRoutes on _WorkbenchShellState {
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
-        ('pet_avatar', _t('头像', 'Avatar'), LucideIcons.circleUserRound),
+        (
+          'pet_avatar',
+          _ownPersona != null
+              ? _t('头像与人设', 'Avatar & persona')
+              : _t('头像', 'Avatar'),
+          LucideIcons.circleUserRound,
+        ),
       ]),
       SettingsSection(_t('手机与设备', 'Phone and devices'), [
         ...phoneControlSettingsRows(language, available: phoneChannel != null),
@@ -188,7 +194,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         if (!mounted) return;
         await Navigator.of(context).push<void>(
           CupertinoPageRoute(
-            builder: (_) => LocalTasksPage(life: lifeHost.repo),
+            builder: (_) =>
+                LocalTasksPage(life: lifeHost.repo, language: language),
           ),
         );
         if (mounted) _update(() => _modelRevision++);

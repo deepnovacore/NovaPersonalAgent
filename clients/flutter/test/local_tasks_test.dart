@@ -116,13 +116,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('模型设置'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'test-model');
-    await tester.tap(find.text('取消'));
+    // With no key saved the page offers only the key row; leaving is plain.
+    expect(find.byKey(const ValueKey('model.credentials')), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
     await tester.pumpAndSettle();
-    expect(find.text('本机任务'), findsOneWidget);
+    expect(find.text('执行记录'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('task model form shares its configuration with chat', (
@@ -143,12 +144,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('接口地址'), findsNothing);
     expect(find.byKey(const ValueKey('provider.key')), findsNothing);
-    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.tap(find.byKey(const ValueKey('model.provider')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('DeepSeek').last);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'test-model');
-    await tester.tap(find.text('保存'));
+    await tester.enterText(
+      find.byKey(const ValueKey('model.name')),
+      'test-model',
+    );
+    await tester.tap(find.byKey(const ValueKey('model.save')));
     await tester.pumpAndSettle();
     final shared = await ModelSettings(native: agent).read();
     expect(shared!.endpoint, 'https://api.deepseek.com');

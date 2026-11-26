@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../persona/persona.dart';
 import 'pet_avatar.dart';
+import 'pet_clip.dart';
 import 'theme.dart';
 
 /// Height of [NovaHomeHeader] below the status bar.
@@ -37,8 +38,13 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     this.callUnavailableReason,
     this.language = 'zh',
     this.compact = false,
+    this.nudge,
   });
   final PetAvatarStore avatar;
+
+  /// Each notification has the default pet move once more, e.g. when a reply
+  /// has landed.
+  final Listenable? nudge;
   final VoidCallback onMenu;
 
   /// A smaller pet for short windows (see [novaHomeHeaderCompact]).
@@ -103,8 +109,8 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                           ? _t('回到通话', 'Back to the call')
                           : callAvailable
                           ? _t(
-                              '和 ${persona?.persona.name ?? name} 语音聊天',
-                              'Voice chat with ${persona?.persona.name ?? name}',
+                              '给 ${persona?.persona.name ?? name} 打电话',
+                              'Call ${persona?.persona.name ?? name}',
                             )
                           : callUnavailableReason ??
                                 _t('暂时不能通话', 'Calls are unavailable'),
@@ -126,6 +132,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                       calling: calling,
                       language: language,
                       size: compact ? 54 : 78,
+                      nudge: nudge,
                     ),
                   ),
                 ),
@@ -139,7 +146,11 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 }
 
 /// The pet with its name pill tucked under its chin.
-class _Presence extends StatelessWidget {
+///
+/// The default pet moves once when the header appears and once per [nudge],
+/// then rests on its portrait: a greeting, not a spinner. A custom photo and
+/// reduced motion stay still.
+class _Presence extends StatefulWidget {
   const _Presence({
     required this.avatar,
     required this.name,
@@ -147,6 +158,7 @@ class _Presence extends StatelessWidget {
     required this.language,
     required this.size,
     this.persona,
+    this.nudge,
   });
   final PetAvatarStore avatar;
   final String name;
@@ -154,6 +166,98 @@ class _Presence extends StatelessWidget {
   final bool calling;
   final String language;
   final double size;
+  final Listenable? nudge;
+
+  @override
+  State<_Presence> createState() => _PresenceState();
+}
+
+class _PresenceState extends State<_Presence> {
+  bool _moving = true;
+
+  /// A nudge that arrived mid-move gets a move of its own afterwards.
+  int _queued = 0;
+  int _plays = 0;
+
+  PetAvatarStore get avatar => widget.avatar;
+  String get name => widget.name;
+  PersonaStore? get persona => widget.persona;
+  bool get calling => widget.calling;
+  String get language => widget.language;
+  double get size => widget.size;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.nudge?.addListener(_move);
+  }
+
+  @override
+  void didUpdateWidget(_Presence old) {
+    super.didUpdateWidget(old);
+    if (old.nudge != widget.nudge) {
+      old.nudge?.removeListener(_move);
+      widget.nudge?.addListener(_move);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.nudge?.removeListener(_move);
+    super.dispose();
+  }
+
+  void _move() {
+    if (!mounted) return;
+    if (_moving) {
+      // One is enough to say "something landed"; they never pile up.
+      _queued = 1;
+    } else {
+      setState(() => _moving = true);
+    }
+  }
+
+  Widget _pet(BuildContext context) {
+    final still = PetAvatar(
+      key: const ValueKey('home-pet'),
+      store: avatar,
+      size: size,
+      borderRadius: BorderRadius.circular(size),
+    );
+    if (!_moving ||
+        avatar.hasCustom ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return still;
+    }
+    return ClipOval(
+      child: ColoredBox(
+        color: petClipBackdrop,
+        child: SizedBox.square(
+          dimension: size,
+          child: PetClip(
+            asset: PetClips.connecting,
+            loop: false,
+            decodeWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+            framePadding: petClipFramePadding(size),
+            placeholder: still,
+            // A queued nudge replays under a fresh key.
+            key: ValueKey(_plays),
+            onDone: () {
+              if (!mounted) return;
+              setState(() {
+                if (_queued > 0) {
+                  _queued = 0;
+                  _plays++;
+                } else {
+                  _moving = false;
+                }
+              });
+            },
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -195,12 +299,7 @@ class _Presence extends StatelessWidget {
                       color: calling ? Nova.voice : Colors.transparent,
                     ),
                   ),
-                  child: PetAvatar(
-                    key: const ValueKey('home-pet'),
-                    store: avatar,
-                    size: size,
-                    borderRadius: BorderRadius.circular(size),
-                  ),
+                  child: _pet(context),
                 ),
                 Transform.translate(
                   offset: const Offset(0, -10),
@@ -247,8 +346,12 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
     this.leading,
     this.trailing = const [],
     this.language = 'zh',
+    this.wash = false,
   });
   final VoidCallback? onMenu;
+
+  /// Paints the timeline's wash behind the bar so it continues into the page.
+  final bool wash;
 
   /// Replaces the drawer key, e.g. with a way back.
   final Widget? leading;
@@ -259,8 +362,13 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
   Size get preferredSize => const Size.fromHeight(novaPageBarHeight);
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Nova.page,
+  Widget build(BuildContext context) {
+    final bar = _bar(context);
+    return wash ? NovaTimelineWash(child: bar) : bar;
+  }
+
+  Widget _bar(BuildContext context) => Material(
+    color: wash ? Colors.transparent : Nova.page,
     child: SafeArea(
       bottom: false,
       child: SizedBox(

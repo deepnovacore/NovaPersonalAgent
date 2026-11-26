@@ -44,7 +44,7 @@ void main() {
     expect(find.text('Tue, Oct 27'), findsOneWidget);
     await tester.tap(find.text('You sounded relieved today.'));
     expect(diary, 1);
-    await tester.tap(find.text('News for you'));
+    await tester.tap(find.text('News'));
     expect(opened, 1);
     // The whole card opens the profile, not just a link in its corner.
     await tester.tap(find.text('I build useful tools.'));

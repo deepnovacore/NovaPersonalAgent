@@ -131,12 +131,7 @@ class TimelinePage extends StatelessWidget {
       final briefs = sourceTimeline is TimelineBriefSummary
           ? (sourceTimeline! as TimelineBriefSummary).todayBriefCount(current)
           : 0;
-      return DecoratedBox(
-        decoration: Theme.of(context).brightness == Brightness.light
-            ? novaTimelineBackground
-            : BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerLowest,
-              ),
+      return NovaTimelineWash(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             20,
