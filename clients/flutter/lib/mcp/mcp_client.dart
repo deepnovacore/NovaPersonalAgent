@@ -41,7 +41,47 @@ final class McpClient {
   final Duration timeout;
   final int responseBytes;
   final Map<String, String> _headers;
-  final _http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  late final _http = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8)
+    ..connectionFactory = _connect;
+
+  /// Connects only to addresses a server can live on. Checked on the
+  /// resolved address, so a name that resolves to cloud metadata is refused
+  /// too. Home and office networks stay reachable: self-hosted MCP servers
+  /// on a LAN are common.
+  static Future<ConnectionTask<Socket>> _connect(
+    Uri uri,
+    String? proxyHost,
+    int? proxyPort,
+  ) async {
+    final addresses = await InternetAddress.lookup(uri.host);
+    if (addresses.isEmpty || addresses.any(blockedAddress)) {
+      throw const McpFailure('mcp_blocked_address');
+    }
+    final address = addresses.first;
+    return uri.scheme == 'https'
+        ? SecureSocket.startConnect(address, uri.port)
+        : Socket.startConnect(address, uri.port);
+  }
+
+  /// Link-local (where cloud metadata lives), unspecified and multicast.
+  static bool blockedAddress(InternetAddress address) {
+    final b = address.rawAddress;
+    if (address.type == InternetAddressType.IPv4) {
+      return b[0] == 169 && b[1] == 254 || b[0] == 0 || b[0] >= 224;
+    }
+    // An IPv4-mapped IPv6 address is judged as the IPv4 inside it.
+    final mapped =
+        b.sublist(0, 10).every((e) => e == 0) && b[10] == 0xff && b[11] == 0xff;
+    if (mapped) {
+      return blockedAddress(InternetAddress.fromRawAddress(b.sublist(12)));
+    }
+    final unspecified = b.every((e) => e == 0);
+    final linkLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
+    final awsMetadata = address.address == 'fd00:ec2::254';
+    return unspecified || linkLocal || b[0] == 0xff || awsMetadata;
+  }
+
   String? _session, _version;
   Future<void>? _ready;
   var _id = 0;

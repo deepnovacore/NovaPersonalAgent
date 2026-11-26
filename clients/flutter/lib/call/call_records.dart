@@ -123,6 +123,21 @@ class CallRecordStore extends ChangeNotifier {
   /// so a passing keystore failure cannot wipe the history.
   bool _damaged = false;
   bool get damaged => _damaged;
+  bool _disposed = false;
+
+  /// A write finishing after the page went away (a call hung up on leaving a
+  /// Space) must not notify a disposed store.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
   Future<void> _tail = Future.value();
 
   List<CallRecord> get records => _records;

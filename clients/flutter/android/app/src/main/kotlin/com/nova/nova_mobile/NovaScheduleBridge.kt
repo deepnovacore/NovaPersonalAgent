@@ -31,11 +31,15 @@ object NovaScheduleBridge {
     private const val EXTRA_TASK = "nova_task"
     /** The task whose notification opened the app last, until Dart takes it. */
     @Volatile private var openedTask: String? = null
-    fun opened(intent: Intent?) {
-        val task = intent?.getStringExtra(EXTRA_TASK) ?: return
+    fun opened(intent: Intent?): Boolean {
+        val task = intent?.getStringExtra(EXTRA_TASK) ?: return false
         intent.removeExtra(EXTRA_TASK)
         openedTask = task
+        return true
     }
+
+    /** The app was already on screen: tells its chat to open the task now, not on the next resume. */
+    const val OPENED_CHANNEL = "nova/schedule/opened"
     private const val JOB = 48271
     private const val TASK_NOTIFICATION = 48272
     private val handler = Handler(Looper.getMainLooper())
@@ -114,7 +118,7 @@ object NovaScheduleBridge {
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, channelId) else Notification.Builder(app)
         // A task result can quote the reply: the lock screen gets only the channel name.
         val locked = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, channelId) else Notification.Builder(app))
-            .setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(channelName).setContentText("解锁后查看").build()
+            .setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(channelName).setContentText(app.getString(R.string.notice_locked_text)).build()
         manager.notify(tag, id, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(intent).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked).build())
     }

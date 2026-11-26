@@ -239,7 +239,8 @@ object CallAnswering {
         val manager = ctx.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return false
         val channel = manager.getNotificationChannel(ASK_CHANNEL) ?: return true
-        return channel.importance != NotificationManager.IMPORTANCE_NONE
+        // The countdown must pop up as a banner: a quieter channel would let Nova pick up unseen.
+        return channel.importance >= NotificationManager.IMPORTANCE_HIGH
     }
 
     /** Any change on the line: an offer whose call no longer rings alone is over. */

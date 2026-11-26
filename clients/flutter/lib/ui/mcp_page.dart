@@ -12,6 +12,24 @@ import 'theme.dart';
 
 /// Remote lookups Nova can use: the two that come with a Bailian key, and
 /// servers the user adds by address.
+/// A token alone becomes `Authorization: Bearer …`. A header name, a colon
+/// and a space (`X-Api-Key: …`) is taken as the whole header, for servers
+/// that want another one; a token with a colon in it stays a token.
+Map<String, String>? mcpAuthHeaders(String line) {
+  if (line.isEmpty) return const {};
+  final header = RegExp(
+    r'^([A-Za-z][A-Za-z0-9-]*):\s+(\S.*)$',
+  ).firstMatch(line);
+  if (header != null) return {header.group(1)!: header.group(2)!.trim()};
+  final token = line.replaceFirst(
+    RegExp(r'^bearer\s+', caseSensitive: false),
+    '',
+  );
+  return token.contains(RegExp(r'\s'))
+      ? null
+      : {'Authorization': 'Bearer $token'};
+}
+
 class McpPage extends StatefulWidget {
   const McpPage({
     super.key,
@@ -113,24 +131,6 @@ class _McpPageState extends State<McpPage> with WidgetsBindingObserver {
     }
   }
 
-  /// A token alone becomes `Authorization: Bearer …`; a line with a colon is
-  /// taken as the whole header, for servers that want another one.
-  static Map<String, String>? _headers(String line) {
-    if (line.isEmpty) return const {};
-    final colon = line.indexOf(':');
-    if (colon < 0) {
-      final token = line.replaceFirst(
-        RegExp(r'^bearer\s+', caseSensitive: false),
-        '',
-      );
-      return token.contains(RegExp(r'\s'))
-          ? null
-          : {'Authorization': 'Bearer $token'};
-    }
-    if (colon < 1) return null;
-    return {line.substring(0, colon).trim(): line.substring(colon + 1).trim()};
-  }
-
   Future<void> _add() async {
     final name = TextEditingController();
     final address = TextEditingController();
@@ -191,7 +191,7 @@ class _McpPageState extends State<McpPage> with WidgetsBindingObserver {
         setState(() => adding = true);
         problem = null;
         try {
-          final headers = _headers(header.text.trim());
+          final headers = mcpAuthHeaders(header.text.trim());
           if (headers == null) throw const McpFailure('mcp_invalid_endpoint');
           await widget.hub.addServer(name.text, address.text, headers: headers);
         } on McpFailure catch (failure) {
@@ -199,6 +199,10 @@ class _McpPageState extends State<McpPage> with WidgetsBindingObserver {
             'mcp_invalid_endpoint' => t(
               '名称、地址或令牌不对。地址要以 https:// 开头。',
               'The name, address or token isn’t right. The address must start with https://.',
+            ),
+            'mcp_blocked_address' => t(
+              '这个地址指向本机网络的保留区（如云服务器元数据），不能作为 MCP 服务器。',
+              'That address points into a reserved network range (such as cloud metadata) and can’t be an MCP server.',
             ),
             'mcp_unauthorized' => t(
               '服务器拒绝了访问，检查访问令牌。',
@@ -217,9 +221,14 @@ class _McpPageState extends State<McpPage> with WidgetsBindingObserver {
         if (problem == null) return;
       }
     } finally {
-      name.dispose();
-      address.dispose();
-      header.dispose();
+      // The dialog may still be animating out with these fields on screen.
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 600), () {
+          name.dispose();
+          address.dispose();
+          header.dispose();
+        }),
+      );
     }
   }
 

@@ -45,7 +45,12 @@ class MainActivity : FlutterActivity() {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); NovaSpacePush.opened(intent); NovaScheduleBridge.opened(intent) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent); NovaSpacePush.opened(intent)
+        if (NovaScheduleBridge.opened(intent)) flutterEngine?.dartExecutor?.binaryMessenger?.let {
+            io.flutter.plugin.common.MethodChannel(it, NovaScheduleBridge.OPENED_CHANNEL).invokeMethod("opened", null)
+        }
+    }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grantResults)
         spacePush?.onRequestPermissionsResult(code, grantResults)

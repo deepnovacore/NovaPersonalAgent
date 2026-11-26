@@ -81,7 +81,11 @@ class ProfileDetailSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final body = item.section == 'interests' || item.section == 'keywords'
+    // A work item can be only its title: the title is part of what it says.
+    final body =
+        item.section == 'interests' ||
+            item.section == 'keywords' ||
+            item.section == 'work'
         ? [item.title, if (item.text.isNotEmpty) item.text].join('\n')
         : item.text;
     final rows = sources;

@@ -7,6 +7,7 @@ import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 import 'package:nova_mobile/mcp/mcp_hub.dart';
 import 'package:nova_mobile/mcp/mcp_tool_source.dart';
+import 'package:nova_mobile/ui/mcp_page.dart';
 
 /// A small MCP server on loopback. [tools] and the reply style can change
 /// between requests.
@@ -395,4 +396,42 @@ void main() {
       expect(await hub.customServers(), isEmpty);
     },
   );
+
+  test('cloud metadata and link-local addresses are never connected to', () {
+    bool blocked(String a) => McpClient.blockedAddress(InternetAddress(a));
+    for (final address in [
+      '169.254.169.254',
+      '0.0.0.0',
+      '224.0.0.1',
+      'fe80::1',
+      'fd00:ec2::254',
+      '::',
+      '::ffff:169.254.169.254',
+    ]) {
+      expect(blocked(address), isTrue, reason: address);
+    }
+    // Self-hosted servers at home or in the office stay reachable.
+    for (final address in [
+      '127.0.0.1',
+      '192.168.1.20',
+      '10.0.0.5',
+      '172.16.3.4',
+      '::1',
+      '8.8.8.8',
+      '2001:4860:4860::8888',
+    ]) {
+      expect(blocked(address), isFalse, reason: address);
+    }
+  });
+
+  test('the token field takes a token, even one with a colon', () {
+    expect(mcpAuthHeaders(''), isEmpty);
+    expect(mcpAuthHeaders('sk-abc'), {'Authorization': 'Bearer sk-abc'});
+    expect(mcpAuthHeaders('Bearer sk-abc'), {'Authorization': 'Bearer sk-abc'});
+    expect(mcpAuthHeaders('user:secret'), {
+      'Authorization': 'Bearer user:secret',
+    });
+    expect(mcpAuthHeaders('X-Api-Key: abc'), {'X-Api-Key': 'abc'});
+    expect(mcpAuthHeaders('two words'), isNull);
+  });
 }

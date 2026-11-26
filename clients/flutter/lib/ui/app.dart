@@ -443,6 +443,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(_resumed);
+    ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     unawaited(_mcp.reload());
     unawaited(
       ProviderCredentials()
@@ -2602,6 +2603,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     WidgetsBinding.instance.removeObserver(_resumed);
     unawaited(_credentialChanges?.cancel());
+    ScheduleWake.onOpened(null);
     _mcp.dispose();
     // The call channel is app-wide; a space left behind must stop listening.
     callController?.dispose();

@@ -95,11 +95,12 @@ final class ShareViewController: UIViewController {
   }
 
   /// Documents the workspace can read, by type and by extension.
+  /// A type the device does not know is skipped, never widened to its parent (plain text or any spreadsheet).
   private static let documents: [(type: UTType, ext: String)] = [
-    (.pdf, "pdf"), (.commaSeparatedText, "csv"), (.json, "json"),
-    (UTType("org.openxmlformats.spreadsheetml.sheet") ?? .spreadsheet, "xlsx"),
-    (UTType("net.daringfireball.markdown") ?? .plainText, "md"),
-  ]
+    (UTType.pdf, "pdf"), (UTType.commaSeparatedText, "csv"), (UTType.json, "json"),
+  ] + [
+    ("org.openxmlformats.spreadsheetml.sheet", "xlsx"), ("net.daringfireball.markdown", "md"),
+  ].compactMap { id, ext in UTType(id).map { (type: $0, ext: ext) } }
 
   private func collect() async -> (text: String?, url: String?, files: [(name: String, data: Data)], skipped: Bool) {
     var text: String?, url: String?, skipped = false

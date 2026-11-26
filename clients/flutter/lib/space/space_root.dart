@@ -1177,7 +1177,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           label: t('日记', 'Diary'),
           subtitle: switch (_diaries(c.state)?.firstOrNull) {
             final entry? => diaryDate(entry.day, language),
-            null => t('今晚写第一篇', 'First one tonight'),
+            null => _diaryHint(c),
           },
           onTap: () => _openDiary(c),
         ),
@@ -2840,13 +2840,17 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         : null;
     final openTask = tab == HomeTab.tasks && taskOpen;
     // Same back order as the local shell: drawer, open task, then chat.
+    final callPanel = tab == HomeTab.chat && voiceCall != null && _callPanel;
     return PopScope(
-      canPop: tab == HomeTab.chat,
+      canPop: tab == HomeTab.chat && !callPanel,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         final scaffold = _scaffold.currentState;
         if (scaffold != null && scaffold.isDrawerOpen) {
           scaffold.closeDrawer();
+        } else if (callPanel) {
+          // Back shrinks the voice panel like its own close key; the call goes on.
+          setState(() => _callPanel = false);
         } else if (openTask) {
           _show(() => taskOpen = false);
         } else {

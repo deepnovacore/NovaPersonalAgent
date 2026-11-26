@@ -527,7 +527,10 @@ class CallController extends ChangeNotifier {
       } else {
         await beforeCall?.call();
         // The page went away while the call was being set up: dial nothing.
-        if (_disposed) throw StateError('call_controller_disposed');
+        if (_disposed) {
+          await _quietly(provider.close);
+          throw StateError('call_controller_disposed');
+        }
         final live = session = CallSession(
           platform: platform,
           provider: provider,
