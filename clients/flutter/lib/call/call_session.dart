@@ -156,7 +156,8 @@ class CallSession extends ChangeNotifier {
     notifyListeners();
     // Like hanging up: a lost `ended` event or reply must not hold the sheet
     // open, so the deadline starts before the native call.
-    final deadline = Timer(
+    _leaving?.cancel();
+    final deadline = _leaving = Timer(
       const Duration(seconds: 8),
       () => _finish(_outcome('takeover', _talkedMs)),
     );
@@ -173,6 +174,10 @@ class CallSession extends ChangeNotifier {
   }
 
   DateTime? _talkingSince;
+
+  /// The deadline for leaving the call (hang up or handover); a confirmed
+  /// end cancels it.
+  Timer? _leaving;
   int get _talkedMs => _talkingSince == null
       ? 0
       : DateTime.now().difference(_talkingSince!).inMilliseconds;
@@ -374,7 +379,11 @@ class CallSession extends ChangeNotifier {
     }
     await _quietly(() => platform.hangup(id));
     // The native `ended` event completes the run; do not wait on it forever.
-    Timer(const Duration(seconds: 8), () => _finish(_outcome(reason, 0)));
+    _leaving?.cancel();
+    _leaving = Timer(
+      const Duration(seconds: 8),
+      () => _finish(_outcome(reason, _talkedMs)),
+    );
   }
 
   void _abort(String reason) {
@@ -411,6 +420,7 @@ class CallSession extends ChangeNotifier {
   void _finish(CallOutcome outcome) {
     if (_done.isCompleted) return;
     stage = CallStage.ended;
+    _leaving?.cancel();
     _silence?.cancel();
     _closing?.cancel();
     _captionTimer?.cancel();

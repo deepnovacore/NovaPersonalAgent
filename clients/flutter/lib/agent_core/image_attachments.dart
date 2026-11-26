@@ -58,11 +58,19 @@ Future<Uint8List> sendableImage(
   // Size from the header only: decoding a 48 MP photo just to read its size
   // would take about 190 MB.
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-  final descriptor = await ui.ImageDescriptor.encoded(buffer);
-  final wide = descriptor.width >= descriptor.height;
-  final longest = wide ? descriptor.width : descriptor.height;
-  descriptor.dispose();
-  buffer.dispose();
+  final bool wide;
+  final int longest;
+  try {
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    wide = descriptor.width >= descriptor.height;
+    longest = wide ? descriptor.width : descriptor.height;
+    descriptor.dispose();
+  } finally {
+    buffer.dispose();
+  }
+  // Over budget even at the smallest size: the smallest try still beats the
+  // original, so the request has the best chance.
+  Uint8List? smallest;
   for (final edge in const [1280, 1024, 768, 512, 384]) {
     final target = longest > edge ? edge : longest;
     final codec = await ui.instantiateImageCodec(
@@ -70,13 +78,23 @@ Future<Uint8List> sendableImage(
       targetWidth: wide ? target : null,
       targetHeight: wide ? null : target,
     );
-    final image = (await codec.getNextFrame()).image;
-    final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    codec.dispose();
-    if (png != null && png.lengthInBytes <= maxBytes) {
-      return png.buffer.asUint8List();
+    ByteData? png;
+    try {
+      final image = (await codec.getNextFrame()).image;
+      try {
+        png = await image.toByteData(format: ui.ImageByteFormat.png);
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      codec.dispose();
+    }
+    if (png == null) continue;
+    final encoded = png.buffer.asUint8List();
+    if (encoded.length <= maxBytes) return encoded;
+    if (smallest == null || encoded.length < smallest.length) {
+      smallest = encoded;
     }
   }
-  return bytes;
+  return smallest != null && smallest.length < bytes.length ? smallest : bytes;
 }

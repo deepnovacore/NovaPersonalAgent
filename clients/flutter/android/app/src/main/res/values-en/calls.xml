@@ -17,4 +17,5 @@
     <string name="answer_auto_text">To take it yourself, pick up or tap I\'ll answer.</string>
     <string name="answer_auto_now">Answer now</string>
     <string name="answer_auto_decline">I\'ll answer</string>
+    <string name="notice_locked_text">Unlock to view</string>
 </resources>

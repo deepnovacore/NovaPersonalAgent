@@ -500,8 +500,10 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _showForgotten() => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    builder: (sheet) => StatefulBuilder(
-      builder: (sheet, refresh) => SafeArea(
+    builder: (sheet) {
+      // One restore at a time: a second tap must not pop the page under it.
+      var restoring = false;
+      return SafeArea(
         child: ListView(
           shrinkWrap: true,
           children: [
@@ -525,11 +527,14 @@ class _ProfilePageState extends State<ProfilePage> {
                 subtitle: Text(_sectionName(row.section)),
                 trailing: TextButton(
                   onPressed: () async {
+                    if (restoring) return;
+                    restoring = true;
                     try {
                       await widget.onRestore!(row.section, row.name);
                       if (sheet.mounted) Navigator.of(sheet).pop();
                       _toast(t('已恢复', 'Restored'));
                     } catch (_) {
+                      restoring = false;
                       _toast(t('没能恢复，再试一次？', 'Couldn’t restore. Try again?'));
                     }
                   },
@@ -538,8 +543,8 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
           ],
         ),
-      ),
-    ),
+      );
+    },
   );
 
   String _sectionName(String section) => switch (section) {

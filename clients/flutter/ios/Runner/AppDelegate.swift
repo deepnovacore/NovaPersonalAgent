@@ -18,6 +18,7 @@ import Network
   private var browserHost: BrowserWebHost?
   #if NOVA_WORKSPACE_ACCEPTANCE
   private var acceptanceNetwork: FlutterMethodChannel?
+  private var scheduleOpened: FlutterMethodChannel?
   #endif
   func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
     chatGptBrowser = nil
@@ -42,7 +43,11 @@ import Network
   }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
-    if let task = response.notification.request.content.userInfo["nova_task"] as? String { NovaScheduleBridge.openedTask = task }
+    if let task = response.notification.request.content.userInfo["nova_task"] as? String {
+      NovaScheduleBridge.openedTask = task
+      // Already on screen: the chat opens it now rather than on the next return.
+      scheduleOpened?.invokeMethod("opened", arguments: nil)
+    }
     super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
@@ -54,6 +59,9 @@ import Network
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpacePush") { NovaSpacePush.shared.install(registrar.messenger()) }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaScheduleOpened") {
+      scheduleOpened = FlutterMethodChannel(name: "nova/schedule/opened", binaryMessenger: registrar.messenger())
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpaceTools") { spaceTools = NovaSpaceTools(registrar: registrar) }
     #if NOVA_WORKSPACE_ACCEPTANCE
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaAcceptanceNetwork") {

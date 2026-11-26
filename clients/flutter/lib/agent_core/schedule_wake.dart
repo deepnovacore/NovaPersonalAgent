@@ -2,6 +2,18 @@ import 'package:flutter/services.dart';
 
 class ScheduleWake {
   static const channel = MethodChannel('nova/schedule/v1');
+  static const openedChannel = MethodChannel('nova/schedule/opened');
+
+  /// Called when a task notification is tapped while the app is on screen;
+  /// null stops listening.
+  static void onOpened(void Function()? listener) =>
+      openedChannel.setMethodCallHandler(
+        listener == null
+            ? null
+            : (call) async {
+                if (call.method == 'opened') listener();
+              },
+      );
   bool available = false;
   Future<void> acquire({required bool headless}) async {
     try {

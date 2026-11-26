@@ -26,6 +26,7 @@ class CallBridge private constructor(private val app: Context) {
     private var engine: FlutterEngine? = null
     private var permissionReply: Pair<MethodChannel.Result, () -> Boolean>? = null
     private var permissionCode = PERMISSION
+    private var permissionActivity = WeakReference<Activity>(null)
     private val supported get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     private fun attach(owner: Activity, flutter: FlutterEngine) {
@@ -149,10 +150,18 @@ class CallBridge private constructor(private val app: Context) {
 
     private fun requestPermission(result: MethodChannel.Result, permissions: Array<String>, granted: () -> Boolean) {
         if (granted()) { result.success(mapOf("granted" to true)); return }
+        // The activity that asked is gone without an answer (the same engine got a new activity):
+        // settle that request with the state as it is now instead of refusing every new one.
+        val asker = permissionActivity.get()
+        if (permissionReply != null && (asker == null || asker.isDestroyed)) {
+            permissionReply?.let { (reply, wasGranted) -> runCatching { reply.success(mapOf("granted" to wasGranted())) } }
+            permissionReply = null
+        }
         if (permissionReply != null) { result.error("permission_pending", null, null); return }
         val current = activity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
             ?: run { result.error("activity_unavailable", null, null); return }
         permissionReply = result to granted
+        permissionActivity = WeakReference(current)
         // Each prompt has its own code: a late answer to an earlier engine's prompt resolves nothing new.
         permissionCode = PERMISSION + (permissionCode - PERMISSION + 1) % PERMISSION_CODES
         current.requestPermissions(permissions, permissionCode)

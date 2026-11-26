@@ -87,14 +87,14 @@ void main() {
       offerNotifications: false,
     );
     await open(tester);
-    expect(find.textContaining('通知已关闭'), findsNothing);
+    expect(find.textContaining('没有开启横幅'), findsNothing);
     await tester.tap(row('mode'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自动接听').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('开启'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('通知已关闭'), findsOneWidget);
+    expect(find.textContaining('没有开启横幅'), findsOneWidget);
   });
 
   testWidgets('a number moves between lists however it is written', (

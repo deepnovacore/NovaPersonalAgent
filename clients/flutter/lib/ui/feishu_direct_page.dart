@@ -156,11 +156,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) => Scaffold(
-            backgroundColor: Nova.page,
-            appBar: AppBar(title: Text(t('关于你', 'About you'))),
-            body: page(),
-          ),
+          // The page brings its own title bar and back key.
+          builder: (_) => page(),
         ),
       );
       _changed();
