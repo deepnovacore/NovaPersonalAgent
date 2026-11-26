@@ -13,6 +13,7 @@ import '../space/space_storage.dart';
 import '../conversation/local_conversation_store.dart';
 import '../personal/local_life.dart';
 import 'model_client.dart';
+import 'image_attachments.dart';
 import 'background_execution.dart';
 import 'model_settings.dart';
 
@@ -442,6 +443,9 @@ class AgentCoreHost extends ChangeNotifier {
       }
       final config = selected ?? await experience?.call();
       if (config == null) throw const AgentFailure('model_settings_required');
+      if (attachedImagePaths(text).isNotEmpty && !modelSeesImages(config)) {
+        throw const AgentFailure('model_vision_required');
+      }
       if (textOnly &&
           _authorHistory([
             {'role': 'user', 'content': text.trim()},
@@ -618,9 +622,12 @@ class AgentCoreHost extends ChangeNotifier {
         final requestTools = explaining
             ? const <Map<String, dynamic>>[]
             : advertised;
+        final workspace = tools?.registry.workspace;
         await for (final delta in client.stream(
           requestConfig,
-          messages,
+          workspace == null || !modelSeesImages(requestConfig)
+              ? messages
+              : await withAttachedImages(messages, workspace.documentSnapshot),
           tools: requestTools,
         )) {
           if (_cancelRequested || _disposed) {

@@ -89,6 +89,9 @@ class AgentWorkspace {
   );
   static const documentBytes = 25 * 1024 * 1024;
   static const documentExtensions = {'pdf', 'xlsx', 'csv', 'txt', 'md', 'json'};
+
+  /// Pictures a vision model can be shown; imported like documents.
+  static const imageExtensions = {'jpg', 'jpeg', 'png', 'webp'};
   static const channel = MethodChannel('nova/artifacts/v1');
   static const readBytes = 65536;
   Future<void> _tail = Future.value();
@@ -227,7 +230,8 @@ class AgentWorkspace {
         RegExp(r'[\x00-\x1f\x7f/\\]').hasMatch(name) ||
         name == '.' ||
         name == '..' ||
-        !documentExtensions.contains(name.split('.').last.toLowerCase())) {
+        !(documentExtensions.contains(name.split('.').last.toLowerCase()) ||
+            imageExtensions.contains(name.split('.').last.toLowerCase()))) {
       throw const AgentFailure('unsupported_document_name');
     }
     // Walk from / to reject links in the source's ancestors as well as leaf.

@@ -225,7 +225,7 @@ void main() {
         await tester.pump();
         expect(find.text('通话中暂不支持附件，挂断后可上传。'), findsOneWidget);
       } else {
-        expect(find.byTooltip('添加文件（最多 25 MiB）'), findsOneWidget);
+        expect(find.byTooltip('添加照片或文件'), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox());
       host.dispose();

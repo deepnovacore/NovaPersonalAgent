@@ -442,6 +442,22 @@ Map<String, dynamic> _chatMessage(
   return value;
 }
 
+/// Chat Completions content parts (text and image_url) in Responses form.
+Object? _responsesContent(Object? content) => content is! List
+    ? content
+    : [
+        for (final part in content)
+          if (part is Map && part['type'] == 'image_url')
+            {
+              'type': 'input_image',
+              'image_url': (part['image_url'] as Map)['url'],
+            }
+          else if (part is Map && part['type'] == 'text')
+            {'type': 'input_text', 'text': part['text']}
+          else
+            part,
+      ];
+
 Map<String, dynamic> modelRequestBody(
   ModelConfiguration config,
   List<Map<String, dynamic>> messages,
@@ -504,7 +520,7 @@ Map<String, dynamic> modelRequestBody(
                   m['role'] == 'system'
               ? 'developer'
               : m['role'],
-          'content': m['content'],
+          'content': _responsesContent(m['content']),
         });
       }
       for (final c in m['tool_calls'] as List? ?? []) {

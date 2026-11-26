@@ -6,6 +6,8 @@ import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
+import '../agent_core/image_attachments.dart';
 import '../ui/components.dart';
 import '../ui/theme.dart';
 import '../ui/chat_activity.dart';
@@ -451,6 +453,81 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
   }
 
+  Future<void> _pickPhoto() async {
+    final workspace = widget.host.tools?.registry.workspace;
+    if (workspace == null || pickingAttachment) return;
+    final origin = widget.conversationId;
+    setState(() => pickingAttachment = true);
+    File? staged;
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 75,
+      );
+      if (picked == null) return;
+      final image = await sendableImage(
+        await picked.readAsBytes(),
+        picked.name,
+      );
+      final stem = picked.name.contains('.')
+          ? picked.name.substring(0, picked.name.lastIndexOf('.'))
+          : picked.name;
+      final name = '${stem.isEmpty ? 'photo' : stem}.${image.extension}';
+      staged = File(
+        '${Directory.systemTemp.path}/nova-photo-${DateTime.now().microsecondsSinceEpoch}.${image.extension}',
+      );
+      await staged.writeAsBytes(image.bytes, flush: true);
+      final saved = await workspace.importDocument(staged, name);
+      attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              t(
+                '这张图片我打不开，换一张试试。',
+                'I can’t open that picture. Try another one.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      try {
+        await staged?.delete();
+      } catch (_) {}
+      if (mounted) setState(() => pickingAttachment = false);
+    }
+  }
+
+  Future<void> _chooseAttachment() async {
+    final photo = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(LucideIcons.image),
+              title: Text(t('照片', 'Photo')),
+              onTap: () => Navigator.pop(context, true),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.fileText),
+              title: Text(t('文件', 'File')),
+              onTap: () => Navigator.pop(context, false),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (photo == null || !mounted) return;
+    await (photo ? _pickPhoto() : _pickAttachment());
+  }
+
   bool get canSendSharedIdea =>
       mounted &&
       widget.active &&
@@ -618,6 +695,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         'model_http_401',
         'model_http_403',
         'experience_attachments_unsupported',
+        'model_vision_required',
         'experience_quota_exceeded',
       }.contains(code);
 
@@ -633,6 +711,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     'experience_attachments_unsupported' => t(
       '体验服务仅支持文字。请移除附件，或配置自己的模型。',
       'Experience chat is text only. Remove attachments or set up your own model.',
+    ),
+    'model_vision_required' => t(
+      '当前模型看不了图片。换一个能看图的模型再发。',
+      'This model can’t see pictures. Switch to one that can, then send again.',
     ),
     'experience_quota_exceeded' => t(
       '体验额度已用完。',
@@ -1763,15 +1845,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                         )
                                       : IconButton(
                                           tooltip: t(
-                                            '添加文件（最多 25 MiB）',
-                                            'Attach file (up to 25 MiB)',
+                                            '添加照片或文件',
+                                            'Attach a photo or file',
                                           ),
                                           onPressed:
                                               pickingAttachment ||
                                                   host.busy ||
                                                   attachments.length >= 4
                                               ? null
-                                              : _pickAttachment,
+                                              : _chooseAttachment,
                                           color: Nova.secondary,
                                           icon: const Icon(
                                             LucideIcons.paperclip,
