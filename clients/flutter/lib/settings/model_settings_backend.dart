@@ -7,6 +7,7 @@ import '../agent_core/model_presets.dart';
 import '../agent_core/model_probe.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/provider_credentials.dart';
+import '../agent_core/vision_support.dart';
 
 /// Editable selection and capabilities only. Credentials never enter this view.
 class ModelSettingsView {
@@ -258,12 +259,18 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
       );
 
   @override
-  Future<ModelListResult> listModelsDetailed(ModelSettingsInput input) async =>
-      await discovery.listModelsDetailed(
-        endpoint: input.endpoint,
-        key: await _key(input),
-        kind: _kind(input),
-      );
+  Future<ModelListResult> listModelsDetailed(ModelSettingsInput input) async {
+    final result = await discovery.listModelsDetailed(
+      endpoint: input.endpoint,
+      key: await _key(input),
+      kind: _kind(input),
+    );
+    // The chat composer asks before it offers photos; remember the answer.
+    if (result is ModelListOk) {
+      await VisionCapabilityCache.record(input.endpoint, result.models);
+    }
+    return result;
+  }
 
   /// The preset's own API family decides how its models are listed.
   ProviderKind _kind(ModelSettingsInput input) =>
