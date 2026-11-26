@@ -17,6 +17,7 @@ import 'schedule_repository.dart';
 import 'schedule_time.dart';
 import 'model_client.dart';
 import 'schedule_wake.dart';
+import '../space/space_language.dart';
 
 /// Deletes one run's task conversation and tool journal from secure storage.
 Future<void> purgeScheduleRunStorage(String runId) async {
@@ -201,6 +202,37 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// A run that ended while Nova was not on screen; the page shows the rest.
+  Future<void> _announce(String runId, Map definition, String outcome) async {
+    if (foreground || _nativeWake == null) return;
+    final raw = definition['title'];
+    final name = raw is String && raw.trim().isNotEmpty
+        ? raw.trim()
+        : spaceText('定时任务', 'Scheduled task');
+    final (title, body) = switch (outcome) {
+      'completed' => (
+        spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
+        spaceText('打开 Nova 查看结果', 'Open Nova to see the result'),
+      ),
+      'failed' => (
+        spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
+        spaceText('打开 Nova 查看原因', 'Open Nova to see why'),
+      ),
+      _ => (
+        spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
+        spaceText(
+          '部分操作可能已经执行，请打开 Nova 核对',
+          'Some actions may have run. Open Nova to check.',
+        ),
+      ),
+    };
+    try {
+      await _nativeWake.notifyResult('schedule.$runId', title, body);
+    } catch (_) {
+      // Best effort: the run row already holds the outcome.
+    }
+  }
+
   @visibleForTesting
   Future<void> executeForTest(Map<String, dynamic> run) => _execute(run);
 
@@ -350,18 +382,20 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         await park();
         return;
       }
+      final outcome = journal.hasUnresolved
+          ? 'outcome_unknown'
+          : host.lastTurnCompleted
+          ? 'completed'
+          : 'failed';
       await repository.checkpoint(
         id,
         revision,
-        journal.hasUnresolved
-            ? 'outcome_unknown'
-            : host.lastTurnCompleted
-            ? 'completed'
-            : 'failed',
+        outcome,
         reason:
             host.error ??
             (host.lastTurnCompleted ? null : 'task_not_completed'),
       );
+      await _announce(id, definition, outcome);
     } catch (_) {
       final current = repository.runs
           .where((r) => r['run_id'] == id)
@@ -388,6 +422,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             bound ? 'failed' : 'outcome_unknown',
             reason: bound ? 'initialization_failed' : 'interrupted',
           );
+          await _announce(id, definition, bound ? 'failed' : 'outcome_unknown');
         }
       }
     } finally {

@@ -68,8 +68,12 @@ class BrokenSettings extends ModelSettings {
 
 class RecordingWake extends ScheduleWake {
   int waiting = 0;
+  final results = <(String, String, String)>[];
   @override
   Future<void> notifyWaiting() async => waiting++;
+  @override
+  Future<void> notifyResult(String id, String title, String body) async =>
+      results.add((id, title, body));
 }
 
 const _writeFile = '{"path":"note.txt","content":"written"}';
@@ -366,6 +370,7 @@ void main() {
         now = DateTime.utc(2026, 10, 17, 9);
         await background.wake().timeout(const Duration(seconds: 20));
         expect(wake.waiting, 1);
+        expect(wake.results, isEmpty);
         expect(note().existsSync(), false);
         expect(repo.runs.single['status'], 'deferred');
         expect(repo.runs.single['reason'], 'approval_requires_foreground');
@@ -465,6 +470,35 @@ void main() {
       await runner(late).wake();
       expect(late.calls, 0);
       expect(repo.runs.single['status'], 'failed');
+    });
+    test('a run that ends in the background says how it ended', () async {
+      await create('auto');
+      final wake = RecordingWake();
+      now = DateTime.utc(2026, 10, 17, 9);
+      await runner(ScheduleModel(), headless: true, wake: wake).wake();
+      expect(repo.runs.single['status'], 'completed');
+      final (id, title, body) = wake.results.single;
+      expect(id, 'schedule.${repo.runs.single['run_id']}');
+      expect(title, contains('Fixture'));
+      expect(body, isNotEmpty);
+      final failed = RecordingWake();
+      now = DateTime.utc(2026, 10, 18, 9);
+      await runner(
+        ScheduleModel(),
+        headless: true,
+        wake: failed,
+        settings: BrokenSettings(),
+      ).wake();
+      expect(repo.runs.last['status'], 'failed');
+      expect(failed.results.single.$2, isNot(wake.results.single.$2));
+    });
+    test('a run that ends on screen posts no notification', () async {
+      await create('auto');
+      final wake = RecordingWake();
+      now = DateTime.utc(2026, 10, 17, 9);
+      await runner(ScheduleModel(), wake: wake).wake();
+      expect(repo.runs.single['status'], 'completed');
+      expect(wake.results, isEmpty);
     });
     test('an initialization error after binding fails the run', () async {
       await create('auto');

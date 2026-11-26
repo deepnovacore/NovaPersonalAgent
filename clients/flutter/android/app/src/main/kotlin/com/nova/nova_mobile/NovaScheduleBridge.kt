@@ -29,6 +29,7 @@ import java.util.TimeZone
 /** One process-wide engine owns the scheduler store, including cold job starts. */
 object NovaScheduleBridge {
     private const val JOB = 48271
+    private const val TASK_NOTIFICATION = 48272
     private val handler = Handler(Looper.getMainLooper())
     private var owner: FlutterEngine? = null
     private var channel: MethodChannel? = null
@@ -74,18 +75,27 @@ object NovaScheduleBridge {
                         result.success(null)
                     }
                     "notifyWaiting" -> { notifyWaiting(app); result.success(null) }
+                    "notify" -> {
+                        // Task outcomes: one notification per task id, a newer one replaces it.
+                        val id = args["id"] as String
+                        require(id.isNotEmpty())
+                        post(app, "nova-tasks", "Nova 任务结果", id, TASK_NOTIFICATION, (args["title"] as String).take(120), (args["body"] as String).take(240))
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) { result.error("schedule_unavailable", "Schedule operation unavailable", null) }
         }
     }
-    private fun notifyWaiting(app: Context) {
+    private fun notifyWaiting(app: Context) =
+        post(app, "nova-schedules", "Nova 定时任务", null, JOB, "Nova 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
+    private fun post(app: Context, channelId: String, channelName: String, tag: String?, id: Int, title: String, body: String) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("nova-schedules", "Nova 定时任务", NotificationManager.IMPORTANCE_DEFAULT))
-        val intent = PendingIntent.getActivity(app, JOB, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, "nova-schedules") else Notification.Builder(app)
-        manager.notify(JOB, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle("Nova 定时任务需要确认").setContentText("回到前台继续：打开应用确认后才会执行，未自动批准操作。").setContentIntent(intent).setAutoCancel(true).build())
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_DEFAULT))
+        val intent = PendingIntent.getActivity(app, tag?.hashCode() ?: id, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, channelId) else Notification.Builder(app)
+        manager.notify(tag, id, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(intent).setAutoCancel(true).build())
     }
     private fun configure(app: Context, enabled: Boolean) {
         val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
