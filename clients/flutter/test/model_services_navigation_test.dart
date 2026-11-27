@@ -12,6 +12,12 @@ import 'package:nova_mobile/ui/app.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
+import 'dart:convert';
+import 'dart:io';
+import 'package:nova_mobile/local_models/local_model_catalog.dart';
+import 'package:nova_mobile/local_models/local_runtime.dart';
+import 'package:nova_mobile/voice/voice_settings.dart';
+import 'support/local_model_fixture.dart';
 
 void main() {
   testWidgets(
@@ -107,6 +113,67 @@ void main() {
       expect(find.text('Configure keys'), findsOneWidget);
       expect(find.text('Providers'), findsOneWidget);
       expect(find.text('hidden-key'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'model services lists the offline voice pack and on-device chat on a supported phone',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'language': 'en'});
+      FlutterSecureStorage.setMockInitialValues({
+        VoiceSettings.storageKey: jsonEncode(
+          const VoiceConfiguration()
+              .copyWith(
+                pipeline: VoicePipeline.cascaded,
+                asrProvider: SpeechProvider.local,
+                asr: VoiceConfiguration.speechDefaults(
+                  SpeechProvider.local,
+                  asr: true,
+                ),
+              )
+              .toJson(),
+        ),
+      });
+      final root = Directory.systemTemp.createTempSync('nova-local-ui');
+      addTearDown(() => root.deleteSync(recursive: true));
+      LocalRuntime.debugInstance = fakeRuntime(
+        installedManager(root, installed: [iosDefaultAsrId, iosDefaultTtsId]),
+      );
+      addTearDown(() => LocalRuntime.debugInstance = null);
+      final store = ConversationStore(MemoryLifePersistence());
+      await store.open();
+      final host = AgentCoreHost(store: store, settings: ModelSettings());
+      addTearDown(host.dispose);
+      await tester.pumpWidget(
+        NovaApp(
+          audio: FakeAudio(),
+          requestMicrophone: () async => false,
+          agentCore: host,
+          lifeHost: LifeHost(repository: LocalLife(MemoryLifePersistence())),
+          preferences: Preferences(await SharedPreferences.getInstance()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Model services'));
+      await tester.pumpAndSettle();
+      expect(find.text('On-device voice'), findsOneWidget);
+      expect(find.text('Offline voice and on-device chat'), findsOneWidget);
+      expect(find.text('Offline voice pack'), findsOneWidget);
+      expect(find.text('Installed'), findsOneWidget);
+      expect(find.text('On-device chat model'), findsOneWidget);
+      expect(
+        find.textContaining('On-device models can only chat.'),
+        findsOneWidget,
+      );
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());

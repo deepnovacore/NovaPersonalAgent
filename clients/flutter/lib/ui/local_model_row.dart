@@ -1,0 +1,645 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../local_models/local_model_catalog.dart';
+import '../local_models/local_model_manager.dart';
+import '../local_models/local_model_selections.dart';
+import 'components.dart';
+import 'theme.dart';
+
+/// A download size in the reader's units: "1.74 GB", "313 MB".
+String localModelSize(int bytes) => bytes >= 1000000000
+    ? '${(bytes / 1000000000).toStringAsFixed(2)} GB'
+    : '${(bytes / 1000000).round()} MB';
+
+/// The disk-full message the manager last reported per model; it carries the
+/// space still needed, which the status alone does not.
+final _lastErrors = <String, String>{};
+
+/// One on-device download (a model, or the ASR + TTS pair shown as the offline
+/// voice pack) as a row: its real state from [manager], live, and the one
+/// action that applies. Downloads, pauses and deletions run in the manager, so
+/// leaving the page never stops one halfway.
+class LocalModelRow extends StatefulWidget {
+  const LocalModelRow._({
+    super.key,
+    required this.manager,
+    required this.ids,
+    required this.voicePack,
+    required this.language,
+    this.selections,
+  });
+
+  /// SenseVoice and Kokoro, downloaded and removed together.
+  factory LocalModelRow.voicePack(
+    LocalModelManager manager, {
+    Key? key,
+    String language = 'zh',
+    LocalModelSelections? selections,
+  }) => LocalModelRow._(
+    key: key ?? const ValueKey('localModels.voicePack'),
+    manager: manager,
+    ids: const [iosDefaultAsrId, iosDefaultTtsId],
+    voicePack: true,
+    language: language,
+    selections: selections,
+  );
+
+  /// The one on-device chat model.
+  factory LocalModelRow.chat(
+    LocalModelManager manager, {
+    Key? key,
+    String language = 'zh',
+    LocalModelSelections? selections,
+  }) => LocalModelRow._(
+    key: key ?? const ValueKey('localModels.chat'),
+    manager: manager,
+    ids: const [iosLocalLlmId],
+    voicePack: false,
+    language: language,
+    selections: selections,
+  );
+
+  final LocalModelManager manager;
+  final List<String> ids;
+  final bool voicePack;
+  final String language;
+
+  /// The saved choices that may point at these models. An installed row
+  /// offers deletion only with it: deleting must undo those choices first and
+  /// say so beforehand.
+  final LocalModelSelections? selections;
+
+  @override
+  State<LocalModelRow> createState() => _LocalModelRowState();
+}
+
+class _LocalModelRowState extends State<LocalModelRow> {
+  final _status = <String, LocalModelStatus>{};
+
+  /// Refusals that come back from [LocalModelManager.download] without an
+  /// event (the model is being deleted, for one).
+  final _refused = <String, String>{};
+  StreamSubscription<LocalModelEvent>? _events;
+  var _deleting = false, _asking = false, _deleteFailed = false;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  LocalModelManager get _manager => widget.manager;
+  List<LocalModel> get _models => [
+    for (final id in widget.ids) _manager.model(id),
+  ];
+  int get _total =>
+      _models.fold(0, (sum, model) => sum + model.iosDownloadBytes);
+  int get _received => widget.ids.fold(
+    0,
+    (sum, id) =>
+        sum +
+        (_status[id]?.receivedBytes ?? 0).clamp(
+          0,
+          _manager.model(id).iosDownloadBytes,
+        ),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _events = _manager.events.listen(_onEvent);
+    for (final id in widget.ids) {
+      unawaited(_refresh(id));
+    }
+    _watchPack();
+  }
+
+  /// Between two models of a pack no model event arrives; the pack's end is
+  /// what settles the row.
+  void _watchPack() {
+    final running = _manager.runningPack(widget.ids);
+    if (running == null) return;
+    unawaited(
+      running.then((_) {
+        if (!mounted) return;
+        setState(() {});
+        for (final id in widget.ids) {
+          unawaited(_refresh(id));
+        }
+      }),
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_events?.cancel());
+    super.dispose();
+  }
+
+  Future<void> _refresh(String id) async {
+    try {
+      final status = await _manager.status(id);
+      if (mounted) setState(() => _status[id] = status);
+    } catch (_) {
+      // The row keeps what it showed; the next event asks again.
+    }
+  }
+
+  void _onEvent(LocalModelEvent event) {
+    if (!widget.ids.contains(event.id) || !mounted) return;
+    switch (event) {
+      case LocalModelProgressEvent(:final receivedBytes, :final totalBytes):
+        setState(
+          () => _status[event.id] = LocalModelStatus(
+            event.id,
+            LocalModelState.downloading,
+            receivedBytes,
+            totalBytes,
+          ),
+        );
+      case LocalModelStateEvent(:final state, :final error):
+        if (state == LocalModelState.error && error != null) {
+          _lastErrors[event.id] = error;
+        }
+        unawaited(_refresh(event.id));
+    }
+  }
+
+  /// Starts (or joins) the manager's pack download; the row only shows it.
+  Future<void> _download() async {
+    setState(_refused.clear);
+    final pack = _manager.downloadPack(widget.ids);
+    _watchPack();
+    final failure = await pack;
+    if (failure == null || !mounted) return;
+    // Most failures arrive as events; a refusal before starting does not.
+    final status = _status[failure.id];
+    if (status == null || status.state != LocalModelState.error) {
+      setState(() => _refused[failure.id] = failure.error.code);
+    }
+  }
+
+  void _pause() {
+    unawaited(_manager.pausePack(widget.ids));
+    setState(() {});
+  }
+
+  /// What deleting does for this person, in their terms.
+  String _deleteConsequence(LocalModelUsage? usage) {
+    final uses = usage?.uses ?? const <LocalModelUse>{};
+    if (uses.contains(LocalModelUse.conversation)) {
+      return t(
+        '对话正在用这个模型。删除后对话会停用本地模型，需要重新选择模型。',
+        'Conversations use this model now. Deleting it turns off on-device chat; you will need to choose a model again.',
+      );
+    }
+    final dictation = uses.contains(LocalModelUse.dictation);
+    final readAloud = uses.contains(LocalModelUse.readAloud);
+    if (dictation || readAloud) {
+      final zh = dictation && readAloud
+          ? '听写和朗读'
+          : dictation
+          ? '听写'
+          : '朗读';
+      final en = dictation && readAloud
+          ? 'Dictation and read-aloud use'
+          : dictation
+          ? 'Dictation uses'
+          : 'Read-aloud uses';
+      return usage!.cloudVoiceReady
+          ? t(
+              '$zh正在用它。删除后$zh改用云端语音（Gemini）。',
+              '$en it now. After deleting, cloud voice (Gemini) takes over.',
+            )
+          : t(
+              '$zh正在用它。删除后要先在语音服务里配好云端语音，才能再用$zh。',
+              '$en it now. After deleting, set up a cloud voice service in Voice services to use it again.',
+            );
+    }
+    return t('删除后需要重新下载才能再用。', 'You will need to download it again to use it.');
+  }
+
+  Future<void> _confirmDelete() async {
+    final selections = widget.selections;
+    if (selections == null || _asking || _deleting) return;
+    setState(() {
+      _asking = true;
+      _deleteFailed = false;
+    });
+    final manager = _manager, ids = widget.ids;
+    // Asked before the sheet opens, so it says what will really happen.
+    LocalModelUsage? usage;
+    int? freed;
+    try {
+      usage = await selections.usage(ids).timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    try {
+      final sizes = await Future.wait([
+        for (final id in ids) manager.installedBytes(id),
+      ]).timeout(const Duration(seconds: 3));
+      if (sizes.every((size) => size != null)) {
+        freed = sizes.fold<int>(0, (sum, size) => sum + size!);
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _asking = false);
+    final choice = await showNovaActions(
+      context,
+      language: widget.language,
+      title: _deleteConsequence(usage),
+      actions: [
+        (
+          value: 'delete',
+          label: freed == null
+              ? t('删除', 'Delete')
+              : t(
+                  '删除，释放 ${localModelSize(freed)}',
+                  'Delete and free ${localModelSize(freed)}',
+                ),
+          destructive: true,
+        ),
+      ],
+    );
+    if (choice != 'delete' || !mounted) return;
+    setState(() => _deleting = true);
+    final deleted = await _delete(manager, selections, ids);
+    if (!mounted) return;
+    setState(() {
+      _deleting = false;
+      _deleteFailed = !deleted;
+    });
+    for (final id in ids) {
+      unawaited(_refresh(id));
+    }
+  }
+
+  /// Self-contained, so it finishes even if the page closes meanwhile: the
+  /// choices that use these models are undone and the engines freed before
+  /// any file goes. Nothing is deleted if the choices cannot be undone.
+  static Future<bool> _delete(
+    LocalModelManager manager,
+    LocalModelSelections selections,
+    List<String> ids,
+  ) async {
+    try {
+      await selections.release(ids);
+      await manager.removePack(ids);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  ({String text, bool interrupted})? _failure(String id) {
+    final code = _refused[id] ?? _status[id]?.error;
+    if (code == null) return null;
+    final kept = _status[id]?.receivedBytes ?? 0;
+    final needed = RegExp(
+      r'([0-9]+) GB',
+    ).firstMatch(_lastErrors[id] ?? '')?.group(1);
+    return switch (code) {
+      'download_failed' when kept > 0 => (
+        text: t(
+          '网络断了，已保留 ${localModelSize(_received)}',
+          'Connection lost. ${localModelSize(_received)} kept',
+        ),
+        interrupted: true,
+      ),
+      'download_failed' => (
+        text: t(
+          '下载没成功，检查网络后重试',
+          'Download failed. Check your connection and retry.',
+        ),
+        interrupted: false,
+      ),
+      'insufficient_space' => (
+        text: needed == null
+            ? t(
+                '手机空间不够，清理一些空间后重试',
+                'Not enough storage. Free up some space and retry.',
+              )
+            : t(
+                '手机空间不够，还需要约 $needed GB',
+                'Not enough storage. About $needed GB more is needed.',
+              ),
+        interrupted: false,
+      ),
+      'checksum_mismatch' => (
+        text: t(
+          '下载的文件没通过校验，已删掉，重试会重新下载',
+          'The download failed verification and was removed. Retry to download it again.',
+        ),
+        interrupted: false,
+      ),
+      'archive_invalid' => (
+        text: t(
+          '模型文件包解不开，请重试',
+          'The model package could not be unpacked. Retry.',
+        ),
+        interrupted: false,
+      ),
+      'io_error' => (
+        text: t('没能写进手机存储，请重试', 'Could not write to storage. Retry.'),
+        interrupted: false,
+      ),
+      'busy' => (
+        text: t(
+          '正在删除旧文件，稍后再试',
+          'Old files are still being removed. Try again shortly.',
+        ),
+        interrupted: false,
+      ),
+      _ => (
+        text: t('下载没成功，请重试', 'Download failed. Retry.'),
+        interrupted: false,
+      ),
+    };
+  }
+
+  Widget _pill(
+    String label,
+    VoidCallback onPressed, {
+    required Key key,
+    bool quiet = false,
+  }) => FilledButton(
+    key: key,
+    onPressed: onPressed,
+    style: FilledButton.styleFrom(
+      backgroundColor: quiet ? Nova.inset : Nova.wash,
+      foregroundColor: quiet ? Nova.text : Nova.accentInk,
+      minimumSize: const Size(64, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      shape: const StadiumBorder(),
+      textStyle: TextStyle(
+        fontSize: 15,
+        fontWeight: quiet ? FontWeight.w500 : FontWeight.w600,
+      ),
+    ),
+    child: MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Text(label, maxLines: 1, softWrap: false),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.voicePack
+        ? t('离线语音包', 'Offline voice pack')
+        : t('本地对话模型', 'On-device chat model');
+    final icon = widget.voicePack ? LucideIcons.mic : LucideIcons.cpu;
+    final size = localModelSize(_total);
+    final summary = widget.voicePack
+        ? t(
+            '听写和朗读不用联网 · 约 $size',
+            'Dictation and read-aloud offline · about $size',
+          )
+        : '${_models.single.name} · $size';
+    final key = widget.voicePack ? 'voicePack' : 'chat';
+
+    final unsupported = _models.where(
+      (model) => model.iosFit(_manager.ramBytes) == LocalModelFit.unsupported,
+    );
+    if (unsupported.isNotEmpty) {
+      final gb = unsupported
+          .map((model) => model.ios.minRamGB)
+          .reduce((a, b) => a > b ? a : b);
+      return _frame(
+        key: ValueKey('localModels.$key.unsupported'),
+        icon: icon,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              t('这台手机内存不够', 'Not enough memory on this phone'),
+              style: _titleStyle.copyWith(color: Nova.tertiary),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                widget.voicePack
+                    ? t(
+                        '离线语音需要 $gb GB 内存',
+                        'Offline voice needs $gb GB of memory',
+                      )
+                    : t(
+                        '本地对话需要 $gb GB 内存，离线语音仍可用',
+                        'On-device chat needs $gb GB of memory; offline voice still works',
+                      ),
+                style: _captionStyle,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (widget.ids.any((id) => !_status.containsKey(id))) {
+      return NovaTile(
+        surface: Nova.sheetCell,
+        leading: NovaIconTile(icon),
+        title: title,
+        subtitle: Text(summary),
+      );
+    }
+
+    final states = {for (final id in widget.ids) _status[id]!.state};
+    final failed = widget.ids
+        .map(_failure)
+        .whereType<({String text, bool interrupted})>()
+        .firstOrNull;
+
+    if (_deleting) {
+      return NovaTile(
+        surface: Nova.sheetCell,
+        leading: NovaIconTile(icon),
+        title: title,
+        subtitle: Text(t('正在删除…', 'Deleting…')),
+      );
+    }
+
+    final running = _manager.runningPack(widget.ids) != null;
+    if (states.contains(LocalModelState.downloading) ||
+        (running && failed == null)) {
+      final received = _received, total = _total;
+      final phase = widget.ids
+          .map(_manager.phase)
+          .whereType<LocalModelPhase>()
+          .firstOrNull;
+      final pausable = _manager.packPausable(widget.ids);
+      final caption = switch (phase) {
+        LocalModelPhase.verifying => t('正在校验…', 'Verifying…'),
+        LocalModelPhase.committing => t('正在安装…', 'Installing…'),
+        _ => summary,
+      };
+      return _frame(
+        icon: icon,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: _titleStyle),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(caption, style: _captionStyle),
+                      ),
+                    ],
+                  ),
+                ),
+                if (pausable) ...[
+                  const SizedBox(width: 8),
+                  _pill(
+                    t('暂停', 'Pause'),
+                    _pause,
+                    key: ValueKey('localModels.$key.pause'),
+                    quiet: true,
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            Semantics(
+              label: t('下载进度', 'Download progress'),
+              value: '${(received * 100 ~/ total)}%',
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  key: ValueKey('localModels.$key.progress'),
+                  value: total == 0 ? null : received / total,
+                  minHeight: 4,
+                  color: Nova.accent,
+                  backgroundColor: Nova.inset,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${localModelSize(received)} / ${localModelSize(total)}',
+                    style: _captionStyle,
+                  ),
+                ),
+                Text(
+                  t('可以离开这个页面', 'You can leave this page'),
+                  style: _captionStyle,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (failed != null) {
+      return NovaTile(
+        surface: Nova.sheetCell,
+        leading: NovaIconTile(icon),
+        title: title,
+        subtitle: Text(
+          failed.text,
+          style: TextStyle(color: failed.interrupted ? Nova.amber : Nova.red),
+        ),
+        trailing: _pill(
+          failed.interrupted ? t('继续', 'Resume') : t('重试', 'Retry'),
+          _download,
+          key: ValueKey(
+            failed.interrupted
+                ? 'localModels.$key.resume'
+                : 'localModels.$key.retry',
+          ),
+        ),
+      );
+    }
+
+    if (states.every((state) => state == LocalModelState.installed)) {
+      return Semantics(
+        hint: widget.selections == null ? null : t('轻点可删除', 'Tap to delete'),
+        child: NovaTile(
+          key: ValueKey('localModels.$key.installed'),
+          surface: Nova.sheetCell,
+          leading: NovaIconTile(icon),
+          title: title,
+          subtitle: _deleteFailed
+              ? Text(
+                  t('没能删除，请重试', 'Could not delete. Try again.'),
+                  style: TextStyle(color: Nova.red),
+                )
+              : Text(summary),
+          trailing: Text(
+            t('已安装', 'Installed'),
+            style: TextStyle(
+              color: Nova.ok,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          onTap: widget.selections == null ? null : _confirmDelete,
+        ),
+      );
+    }
+
+    final kept = _received;
+    if (kept > 0) {
+      return NovaTile(
+        surface: Nova.sheetCell,
+        leading: NovaIconTile(icon),
+        title: title,
+        subtitle: Text(
+          t(
+            '已暂停，已保留 ${localModelSize(kept)}',
+            'Paused. ${localModelSize(kept)} kept',
+          ),
+          style: TextStyle(color: Nova.amber),
+        ),
+        trailing: _pill(
+          t('继续', 'Resume'),
+          _download,
+          key: ValueKey('localModels.$key.resume'),
+        ),
+      );
+    }
+
+    return NovaTile(
+      surface: Nova.sheetCell,
+      leading: NovaIconTile(icon),
+      title: title,
+      subtitle: Text(summary),
+      trailing: _pill(
+        t('下载', 'Download'),
+        _download,
+        key: ValueKey('localModels.$key.download'),
+      ),
+    );
+  }
+
+  /// A row laid out like [NovaTile] for content it cannot hold (a progress
+  /// bar, a greyed title).
+  Widget _frame({Key? key, required IconData icon, required Widget child}) =>
+      ColoredBox(
+        key: key,
+        color: Nova.sheetCell,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 14, 11),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: NovaIconTile(icon),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: child),
+            ],
+          ),
+        ),
+      );
+
+  TextStyle get _titleStyle =>
+      TextStyle(color: Nova.text, fontSize: 16, height: 1.3);
+  TextStyle get _captionStyle =>
+      TextStyle(color: Nova.secondary, fontSize: 13, height: 1.35);
+}

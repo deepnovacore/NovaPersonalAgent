@@ -81,9 +81,29 @@ class LocalModelStateEvent extends LocalModelEvent {
 }
 
 class LocalModelProgressEvent extends LocalModelEvent {
-  const LocalModelProgressEvent(super.id, this.receivedBytes, this.totalBytes);
+  const LocalModelProgressEvent(
+    super.id,
+    this.receivedBytes,
+    this.totalBytes, {
+    this.phase = LocalModelPhase.transferring,
+  });
   final int receivedBytes;
   final int totalBytes;
+
+  /// What the download is doing as of this event.
+  final LocalModelPhase phase;
+}
+
+/// What a running download is doing now. A pause takes effect while transferring or verifying
+/// (after the file being hashed is done); a commit (unpack and rename) always runs to the end.
+enum LocalModelPhase { transferring, verifying, committing }
+
+/// The first model of a [LocalModelManager.downloadPack] that failed, and why.
+typedef LocalModelPackFailure = ({String id, LocalModelException error});
+
+class _Pack {
+  bool paused = false;
+  late final Future<LocalModelPackFailure?> future;
 }
 
 const _preferredHosts = {'zh-CN': 'modelscope.cn', 'en': 'huggingface.co'};
@@ -106,7 +126,8 @@ List<String> orderSources(List<String> sources, String language) {
 class _Transfer {
   late final Future<Map<String, String>> future;
   int receivedBytes = 0;
-  bool committing = false;
+  LocalModelPhase phase = LocalModelPhase.transferring;
+  bool get committing => phase == LocalModelPhase.committing;
   bool aborted = false;
   String? key;
 }
@@ -137,6 +158,7 @@ class LocalModelManager {
   final _active = <String, _Transfer>{};
   final _errors = <String, String>{};
   final _removals = <String, Future<void>>{};
+  final _packs = <String, _Pack>{};
   Future<void>? _rootReady;
 
   Stream<LocalModelEvent> get events => _events.stream;
@@ -216,6 +238,105 @@ class LocalModelManager {
       received,
       total,
     );
+  }
+
+  /// What [id]'s running download is doing, or null when none is running.
+  LocalModelPhase? phase(String id) => _active[id]?.phase;
+
+  /// Bytes the installed files of [id] take on disk (archives are unpacked, so this is what deleting
+  /// frees, not the download size); null when it is not installed or cannot be measured.
+  Future<int?> installedBytes(String id) async {
+    try {
+      if (!installed(id)) return null;
+      var total = 0;
+      await for (final entry in Directory(
+        modelDirectory(id),
+      ).list(recursive: true, followLinks: false)) {
+        if (entry is File) total += await entry.length();
+      }
+      return total;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _packKey(List<String> ids) => ids.join('+');
+
+  /// Downloads [ids] one after the other as one unit (the offline voice pack is two models). It runs
+  /// here, not in a page, so closing the page never strands the pack half done. Calling it again
+  /// while it runs joins it (and lifts a [pausePack] that has not taken effect yet). Never throws:
+  /// completes with the first failure, or null once every model is installed or the pack was paused.
+  Future<LocalModelPackFailure?> downloadPack(List<String> ids) {
+    final key = _packKey(ids);
+    final running = _packs[key];
+    if (running != null) {
+      running.paused = false;
+      return running.future;
+    }
+    final pack = _Pack();
+    _packs[key] = pack;
+    pack.future = () async {
+      try {
+        for (final id in ids) {
+          if (pack.paused) return null;
+          try {
+            if (installed(id)) continue;
+            await download(id);
+          } on LocalModelException catch (error) {
+            return error.code == 'cancelled' ? null : (id: id, error: error);
+          } catch (error) {
+            return (
+              id: id,
+              error: LocalModelException('download_failed', '模型下载失败：$error'),
+            );
+          }
+        }
+        return null;
+      } finally {
+        if (identical(_packs[key], pack)) _packs.remove(key);
+      }
+    }();
+    return pack.future;
+  }
+
+  /// The running [downloadPack] of [ids], if any.
+  Future<LocalModelPackFailure?>? runningPack(List<String> ids) =>
+      _packs[_packKey(ids)]?.future;
+
+  /// Pauses the pack: the model transferring stops (its bytes are kept) and no later model starts,
+  /// even when the current one is already committing and finishes anyway.
+  Future<void> pausePack(List<String> ids) async {
+    _packs[_packKey(ids)]?.paused = true;
+    for (final id in ids) {
+      await cancel(id);
+    }
+  }
+
+  /// Whether [pausePack] would stop anything now: a model transferring or verifying, or one the
+  /// running pack has yet to start. False while only a final commit is left.
+  bool packPausable(List<String> ids) {
+    final pack = _packs[_packKey(ids)];
+    if (pack != null && pack.paused) return false;
+    for (final id in ids) {
+      try {
+        if (installed(id)) continue;
+      } catch (_) {
+        continue;
+      }
+      final phase = this.phase(id);
+      if (phase == null ? pack != null : phase != LocalModelPhase.committing) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Stops the pack from starting anything more, then deletes each of [ids] in turn.
+  Future<void> removePack(List<String> ids) async {
+    _packs[_packKey(ids)]?.paused = true;
+    for (final id in ids) {
+      await remove(id);
+    }
   }
 
   /// Entries the iOS engines cannot run ([LocalModel.runsOnIos]) are omitted, so no list built
@@ -361,6 +482,19 @@ class LocalModelManager {
     }
   }
 
+  void _setPhase(LocalModel model, _Transfer transfer, LocalModelPhase phase) {
+    if (transfer.phase == phase) return;
+    transfer.phase = phase;
+    _emit(
+      LocalModelProgressEvent(
+        model.id,
+        transfer.receivedBytes,
+        model.iosDownloadBytes,
+        phase: phase,
+      ),
+    );
+  }
+
   void _throwIfAborted(_Transfer transfer) {
     if (transfer.aborted) throw const LocalModelException('cancelled', '下载已暂停');
   }
@@ -393,6 +527,7 @@ class LocalModelManager {
           model.id,
           transfer.receivedBytes,
           model.iosDownloadBytes,
+          phase: transfer.phase,
         ),
       );
     }
@@ -405,7 +540,7 @@ class LocalModelManager {
       });
     }
     _throwIfAborted(transfer);
-    transfer.committing = true;
+    _setPhase(model, transfer, LocalModelPhase.committing);
     try {
       await staging.create(recursive: true);
       for (final file in files) {
@@ -514,6 +649,7 @@ class LocalModelManager {
       onBytes(await _kept(model.id, file));
       final key = transfer.key = '${model.id}/${file.name}';
       _throwIfAborted(transfer);
+      _setPhase(model, transfer, LocalModelPhase.transferring);
       await transport.fetch(
         key: key,
         url: url,
@@ -526,6 +662,7 @@ class LocalModelManager {
       if (await part.exists()) await part.delete();
       throw const LocalModelException('checksum_mismatch', '模型文件大小与目录不符');
     }
+    _setPhase(model, transfer, LocalModelPhase.verifying);
     final digest = await transport.sha256(partPath);
     if (digest != file.sha256) {
       // Before honouring a pause: a known-bad file must not stay behind as paused progress.

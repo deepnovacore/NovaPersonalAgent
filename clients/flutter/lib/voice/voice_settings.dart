@@ -771,6 +771,25 @@ class VoiceSettings {
     });
   }
 
+  /// Puts every on-device stage that runs one of [ids] back to the stock
+  /// cloud default, the same as a slot never saved: it works again only once a
+  /// key for that service is saved. Other stages are left as they are.
+  Future<void> forgetLocalModels(Set<String> ids) async {
+    final old = await readDraft();
+    if (old == null) return;
+    const stock = VoiceConfiguration();
+    var next = old;
+    if (old.asrProvider == SpeechProvider.local &&
+        ids.contains(old.asr.model)) {
+      next = next.copyWith(asrProvider: stock.asrProvider, asr: stock.asr);
+    }
+    if (old.ttsProvider == SpeechProvider.local &&
+        ids.contains(old.tts.model)) {
+      next = next.copyWith(ttsProvider: stock.ttsProvider, tts: stock.tts);
+    }
+    if (!identical(next, old)) await _write(next);
+  }
+
   /// Stages [service]'s typed key in [tx] and replaces it with a reference.
   static VoiceServiceConfiguration _prepareService(
     CredentialTransaction tx,

@@ -28,6 +28,8 @@ class FakeTransport implements LocalModelTransport {
   int chunk = 1000;
   Completer<void>? hashHold;
   final reachedHash = Completer<void>();
+  Completer<void>? extractHold;
+  final reachedExtract = Completer<void>();
   void Function(String path)? onFreeBytes;
   int? holdAt;
   Completer<void>? hold;
@@ -105,6 +107,10 @@ class FakeTransport implements LocalModelTransport {
     List<String> rules,
   ) async {
     extracts.add((archivePath.split('/').last, rules));
+    if (extractHold case final hold?) {
+      if (!reachedExtract.isCompleted) reachedExtract.complete();
+      await hold.future;
+    }
     final entries =
         archives[archivePath.split('/').last.replaceAll('.part', '')] ?? {};
     for (final MapEntry(key: path, value: content) in entries.entries) {
@@ -674,4 +680,165 @@ void main() {
       );
     },
   );
+
+  group('packs', () {
+    FakeTransport packTransport() => FakeTransport({
+      '$_ms/$iosLocalLlmId.gguf': _model,
+      '$_ms/asr.tar.bz2': utf8.encode('bzip2'),
+    })..archives['asr.tar.bz2'] = {'model.int8.onnx': 'onnx-weights'};
+
+    test('a pack installs every model in turn with no page involved', () async {
+      final transport = packTransport();
+      final manager = _manager(
+        transport,
+        models: [
+          _llm(),
+          _asr(['*']),
+        ],
+      );
+      final phases = <(String, LocalModelPhase)>[];
+      manager.events.listen((event) {
+        if (event is LocalModelProgressEvent &&
+            (phases.isEmpty || phases.last != (event.id, event.phase))) {
+          phases.add((event.id, event.phase));
+        }
+      });
+      final pack = manager.downloadPack([iosLocalLlmId, 'test-asr']);
+      expect(manager.runningPack([iosLocalLlmId, 'test-asr']), isNotNull);
+      expect(await pack, isNull);
+      await pumpEventQueue();
+      expect(manager.installed(iosLocalLlmId), isTrue);
+      expect(manager.installed('test-asr'), isTrue);
+      expect(manager.runningPack([iosLocalLlmId, 'test-asr']), isNull);
+      expect(phases, [
+        (iosLocalLlmId, LocalModelPhase.transferring),
+        (iosLocalLlmId, LocalModelPhase.verifying),
+        (iosLocalLlmId, LocalModelPhase.committing),
+        ('test-asr', LocalModelPhase.transferring),
+        ('test-asr', LocalModelPhase.verifying),
+        ('test-asr', LocalModelPhase.committing),
+      ]);
+    });
+
+    test(
+      'a pause during verification takes effect and nothing more starts',
+      () async {
+        final transport = packTransport()..hashHold = Completer<void>();
+        final manager = _manager(
+          transport,
+          models: [
+            _llm(),
+            _asr(['*']),
+          ],
+        );
+        final ids = ['test-asr', iosLocalLlmId];
+        final pack = manager.downloadPack(ids);
+        await transport.reachedHash.future;
+        expect(manager.phase('test-asr'), LocalModelPhase.verifying);
+        expect(manager.packPausable(ids), isTrue);
+        await manager.pausePack(ids);
+        transport.hashHold!.complete();
+        expect(await pack, isNull);
+        expect(manager.installed('test-asr'), isFalse);
+        expect(transport.fetches, ['$_ms/asr.tar.bz2']);
+        // The verified bytes are kept for the resume.
+        expect(
+          (await manager.status('test-asr')).state,
+          LocalModelState.paused,
+        );
+      },
+    );
+
+    test(
+      'a pause while the first model commits lets it finish but keeps the next from starting',
+      () async {
+        final transport = packTransport()..extractHold = Completer<void>();
+        final manager = _manager(
+          transport,
+          models: [
+            _llm(),
+            _asr(['*']),
+          ],
+        );
+        final ids = ['test-asr', iosLocalLlmId];
+        final pack = manager.downloadPack(ids);
+        await transport.reachedExtract.future;
+        expect(manager.phase('test-asr'), LocalModelPhase.committing);
+        // The commit cannot stop, but the next model has not started.
+        expect(manager.packPausable(ids), isTrue);
+        await manager.pausePack(ids);
+        expect(manager.packPausable(ids), isFalse);
+        transport.extractHold!.complete();
+        expect(await pack, isNull);
+        expect(manager.installed('test-asr'), isTrue);
+        expect(manager.installed(iosLocalLlmId), isFalse);
+        expect(transport.fetches, ['$_ms/asr.tar.bz2']);
+      },
+    );
+
+    test('a final commit is not pausable', () async {
+      final transport = packTransport()..extractHold = Completer<void>();
+      final manager = _manager(
+        transport,
+        models: [
+          _llm(),
+          _asr(['*']),
+        ],
+      );
+      final ids = [iosLocalLlmId, 'test-asr'];
+      final pack = manager.downloadPack(ids);
+      await transport.reachedExtract.future;
+      expect(manager.packPausable(ids), isFalse);
+      transport.extractHold!.complete();
+      expect(await pack, isNull);
+    });
+
+    test('a refusal comes back as the pack result, not an error', () async {
+      final manager = _manager(FakeTransport({}), models: [_llm()]);
+      final failure = await manager.downloadPack([iosLocalLlmId]);
+      expect(failure?.id, iosLocalLlmId);
+      expect(failure?.error.code, 'download_failed');
+    });
+
+    test('removing a running pack stops it before the next model', () async {
+      final transport = packTransport()..extractHold = Completer<void>();
+      final manager = _manager(
+        transport,
+        models: [
+          _llm(),
+          _asr(['*']),
+        ],
+      );
+      final ids = ['test-asr', iosLocalLlmId];
+      final pack = manager.downloadPack(ids);
+      await transport.reachedExtract.future;
+      final removal = manager.removePack(ids);
+      transport.extractHold!.complete();
+      await removal;
+      expect(await pack, isNull);
+      expect(manager.installed('test-asr'), isFalse);
+      expect(manager.installed(iosLocalLlmId), isFalse);
+      expect(transport.fetches, ['$_ms/asr.tar.bz2']);
+    });
+
+    test(
+      'installed size is measured on disk, not taken from the catalogue',
+      () async {
+        final manager = _manager(
+          packTransport(),
+          models: [
+            _asr(['*']),
+          ],
+        );
+        expect(await manager.installedBytes('test-asr'), isNull);
+        await manager.download('test-asr');
+        final onDisk = Directory(manager.modelDirectory('test-asr'))
+            .listSync(recursive: true)
+            .whereType<File>()
+            .fold<int>(0, (sum, file) => sum + file.lengthSync());
+        expect(await manager.installedBytes('test-asr'), onDisk);
+        expect(onDisk, isNot(manager.model('test-asr').iosDownloadBytes));
+      },
+    );
+  });
 }

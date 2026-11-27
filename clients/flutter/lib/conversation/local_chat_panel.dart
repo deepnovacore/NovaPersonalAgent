@@ -40,6 +40,7 @@ import '../ui/chatgpt_settings.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
+import '../local_models/local_runtime.dart';
 import '../agent_core/tool_registry.dart';
 import 'dart:convert';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -59,6 +60,9 @@ Future<void> showLocalModelSettings(
       ? () => clearConversationSelectionWithUndo(settings)
       : null;
   final chatGptActive = !support && await settings.chatGpt.active() != null;
+  // Null off iOS; background work never runs on device, so only the
+  // conversation lane offers it.
+  final localModels = support ? null : await LocalRuntime.instance.manager();
   if (!context.mounted) return;
   await showModelSettingsEditor(
     context,
@@ -82,6 +86,7 @@ Future<void> showLocalModelSettings(
             onActiveChanged: onActiveChanged,
           ),
     chatGptActive: chatGptActive,
+    localModels: localModels,
   );
 }
 

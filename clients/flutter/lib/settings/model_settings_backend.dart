@@ -26,6 +26,7 @@ class ModelSettingsView {
     this.notice,
     this.followLabel,
     this.securityText,
+    this.localModel,
   });
   final String? providerId;
   final String endpoint, model;
@@ -34,6 +35,9 @@ class ModelSettingsView {
   final bool customEndpoint, modelDiscovery, canFollow, following, readOnly;
   final bool allowKeyEntry;
   final String? notice, securityText, followLabel;
+
+  /// The on-device model (a catalog id) the conversation uses now, if any.
+  final String? localModel;
 
   /// Whether this view supports provider setup in the credential manager.
   /// Model editors do not route here automatically.
@@ -110,6 +114,9 @@ abstract class ModelSettingsBackend {
   Future<bool> hasCredential(String? providerId, String endpoint);
   Future<void> save(ModelSettingsInput input);
   Future<void> follow() => throw UnsupportedError('follow');
+
+  /// Makes the on-device model [modelId] the conversation model.
+  Future<void> useLocal(String modelId) => throw UnsupportedError('local');
   Future<List<String>> listModels(ModelSettingsInput input) =>
       throw UnsupportedError('modelDiscovery');
 
@@ -150,7 +157,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
         : await settings.readConversationDraft();
     // The on-device model is no provider selection: the editor starts as if
     // nothing were chosen and saving replaces it with a cloud model.
-    if (_draft?['protocol'] == ModelProtocol.local.name) _draft = null;
+    final local = _draft?['protocol'] == ModelProtocol.local.name;
+    final localModel = local ? _draft!['model'] as String? : null;
+    if (local) _draft = null;
     var draft = _draft ?? const <String, dynamic>{};
     final saved = await savedProviders();
     SavedProvider? match(Map<String, dynamic> draft, String address) => saved
@@ -220,6 +229,7 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
       canFollow: support,
       following: support && _draft == null,
       allowKeyEntry: credentialsOnly,
+      localModel: support ? null : localModel,
     );
   }
 
@@ -271,6 +281,12 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
 
   @override
   Future<void> follow() => settings.resetSupport();
+
+  @override
+  Future<void> useLocal(String modelId) {
+    if (support || credentialsOnly) throw UnsupportedError('local');
+    return settings.useLocal(modelId);
+  }
 
   Future<String> _key(ModelSettingsInput input) async => input.newKey.isNotEmpty
       ? input.newKey

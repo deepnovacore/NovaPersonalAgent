@@ -33,10 +33,30 @@ extension _ModelRoutes on _WorkbenchShellState {
     }
   }
 
+  /// Whether recognition or synthesis is set to the on-device voice pack.
+  Future<bool> _offlineVoiceInUse() async {
+    try {
+      final voice = await voiceSettings.readDraft();
+      return voice != null &&
+          (voice.asrProvider == SpeechProvider.local ||
+              voice.ttsProvider == SpeechProvider.local);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _modelServices() async {
     final settings = agentCore?.settings ?? ModelSettings();
     try {
       var support = await settings.readSupportDraft();
+      var offlineVoice = await _offlineVoiceInUse();
+      // Null off iOS: the on-device group is not shown at all there.
+      final localModels = await LocalRuntime.instance.manager();
+      // Deleting a model first undoes the choices that use it.
+      final selections = SettingsLocalModelSelections(
+        model: settings,
+        voice: voiceSettings,
+      );
       if (!mounted) return;
       await Navigator.of(context).push<void>(
         CupertinoPageRoute(
@@ -70,6 +90,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                               '独立配置 · ${support!['model']}',
                               'Separate model · ${support!['model']}',
                             ),
+                      if (offlineVoice)
+                        'voice': _t('本机离线语音', 'On-device voice'),
                     },
                     onSelected: (choice) async {
                       try {
@@ -89,7 +111,13 @@ extension _ModelRoutes on _WorkbenchShellState {
                             await _voiceSettings();
                         }
                         final next = await settings.readSupportDraft();
-                        if (context.mounted) update(() => support = next);
+                        final voice = await _offlineVoiceInUse();
+                        if (context.mounted) {
+                          update(() {
+                            support = next;
+                            offlineVoice = voice;
+                          });
+                        }
                       } catch (_) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -106,6 +134,31 @@ extension _ModelRoutes on _WorkbenchShellState {
                       }
                     },
                   ),
+                  if (localModels != null)
+                    NovaSection(
+                      key: const ValueKey('modelServices.local'),
+                      header: _t(
+                        '离线语音与本地对话',
+                        'Offline voice and on-device chat',
+                      ),
+                      surface: Nova.sheetCell,
+                      footer: _t(
+                        '本地模型只能聊天。查资料、记日程这些要办的事，仍然用云端模型。',
+                        'On-device models can only chat. For things to get done — looking things up, scheduling — Nova still uses a cloud model.',
+                      ),
+                      children: [
+                        LocalModelRow.voicePack(
+                          localModels,
+                          language: language,
+                          selections: selections,
+                        ),
+                        LocalModelRow.chat(
+                          localModels,
+                          language: language,
+                          selections: selections,
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),

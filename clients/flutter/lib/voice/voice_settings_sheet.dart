@@ -7,7 +7,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/model_client.dart';
 import '../agent_core/model_presets.dart';
+import '../local_models/local_model_catalog.dart';
+import '../local_models/local_model_manager.dart';
+import '../local_models/local_runtime.dart';
+import '../ui/components.dart' show NovaSection;
 import '../ui/local_dialog.dart';
+import '../ui/local_model_row.dart';
 import '../ui/provider_credentials_sheet.dart';
 import 'voice_settings.dart';
 import '../ui/theme.dart';
@@ -22,6 +27,8 @@ Future<bool?> showVoiceSettings(
   SpeechPlayer? speech,
 }) async {
   final existing = await settings.readDraft();
+  // Null off iOS, where no on-device voice is offered.
+  final localModels = await LocalRuntime.instance.manager();
   if (!context.mounted) return null;
   // A full page that slides up from the bottom: the provider, model, voice and
   // advanced fields need more room than a centred dialog gives them.
@@ -41,6 +48,7 @@ Future<bool?> showVoiceSettings(
         speechOnly: speechOnly,
         language: language,
         speech: speech,
+        localModels: localModels,
       ),
     ),
   );
@@ -58,7 +66,11 @@ class VoiceSettingsSheet extends StatefulWidget {
     this.speechOnly = false,
     this.language = 'zh',
     this.speech,
+    this.localModels,
   });
+
+  /// Offers the offline voice pack (on-device recognition and synthesis).
+  final LocalModelManager? localModels;
 
   /// Plays the voice preview; without it the sheet has no preview button.
   final SpeechPlayer? speech;
@@ -127,6 +139,95 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   static const _previewTag = 'voice-preview';
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   SpeechPlayer? get _speech => widget.speech;
+
+  late var _asrInstalled = _installed(iosDefaultAsrId);
+  late var _ttsInstalled = _installed(iosDefaultTtsId);
+  StreamSubscription<LocalModelEvent>? _localEvents;
+
+  bool _installed(String id) {
+    try {
+      return widget.localModels?.installed(id) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether this device can run the voice pack at all; where it cannot, no
+  /// download is offered.
+  bool get _voicePackFits {
+    final manager = widget.localModels;
+    if (manager == null) return false;
+    return [iosDefaultAsrId, iosDefaultTtsId].every((id) {
+      final model = manager.catalog.find(id);
+      return model != null &&
+          model.runsOnIos &&
+          model.iosFit(manager.ramBytes) != LocalModelFit.unsupported;
+    });
+  }
+
+  /// The pack's download row, while either half is missing.
+  List<Widget> _voicePackOffer() =>
+      _asrInstalled && _ttsInstalled || !_voicePackFits
+      ? const []
+      : [
+          NovaSection(
+            surface: Nova.sheetCell,
+            margin: const EdgeInsets.only(top: 12),
+            children: [
+              LocalModelRow.voicePack(
+                widget.localModels!,
+                language: widget.language,
+              ),
+            ],
+          ),
+        ];
+
+  /// The slot is set to on-device but its model is not on the phone (it was
+  /// deleted): kept for display, never saved as the provider in use.
+  bool _localMissing({required bool asr}) => asr
+      ? _draft.asrProvider == SpeechProvider.local && !_asrInstalled
+      : _draft.ttsProvider == SpeechProvider.local && !_ttsInstalled;
+
+  /// The on-device slots this page saves and shows.
+  bool get _savesAsr =>
+      widget.dictationOnly ||
+      (!widget.speechOnly && _draft.pipeline == VoicePipeline.cascaded);
+  bool get _savesTts => !widget.dictationOnly;
+
+  String get _missingSaveMessage => t(
+    '离线语音包已删除。下载完成后才能保存，或换一个语音服务。',
+    'The offline voice pack was deleted. Download it before saving, or choose another service.',
+  );
+
+  /// On-device recognition or synthesis has no address, key or voice to set.
+  Widget _localNote({required bool asr}) => _localMissing(asr: asr)
+      ? Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            t(
+              '离线语音包已删除，下载后才能用。',
+              'The offline voice pack was deleted. Download it to use it.',
+            ),
+            key: ValueKey(asr ? 'ASR.localMissing' : 'TTS.localMissing'),
+            style: NovaText.caption.copyWith(color: Nova.red),
+          ),
+        )
+      : Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            asr
+                ? t(
+                    '在这台手机上识别，录音不会离开手机。',
+                    'Recognized on this phone; audio never leaves it.',
+                  )
+                : t(
+                    '在这台手机上朗读，文字不会离开手机。',
+                    'Read aloud on this phone; text never leaves it.',
+                  ),
+            key: ValueKey(asr ? 'ASR.local' : 'TTS.local'),
+            style: NovaText.caption,
+          ),
+        );
   SpeechPhase get _previewPhase =>
       _speech?.tag == _previewTag ? _speech!.phase : SpeechPhase.idle;
 
@@ -305,6 +406,23 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     _forebrainPreset = ModelPreset.forEndpoint(_draft.fastLlm.endpoint);
     _speech?.addListener(_speechChanged);
     _opened = jsonEncode(_edited.toJson());
+    // A pack finishing its download here becomes selectable right away.
+    _localEvents = widget.localModels?.events.listen((event) {
+      if (event is! LocalModelStateEvent || !mounted) return;
+      final asr = _installed(iosDefaultAsrId),
+          tts = _installed(iosDefaultTtsId);
+      if (asr != _asrInstalled || tts != _ttsInstalled) {
+        setState(() {
+          _asrInstalled = asr;
+          _ttsInstalled = tts;
+          if (_error == _missingSaveMessage &&
+              !_localMissing(asr: true) &&
+              !_localMissing(asr: false)) {
+            _error = null;
+          }
+        });
+      }
+    });
   }
 
   late final String _opened;
@@ -322,6 +440,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   @override
   void dispose() {
+    unawaited(_localEvents?.cancel());
     _speech?.removeListener(_speechChanged);
     // A preview never outlives the page that started it.
     if (_speech?.tag == _previewTag) unawaited(_speech!.stop());
@@ -332,6 +451,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   }
 
   Future<void> _save() async {
+    if ((_savesAsr && _localMissing(asr: true)) ||
+        (_savesTts && _localMissing(asr: false))) {
+      setState(() => _error = _missingSaveMessage);
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -777,6 +901,13 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           value: SpeechProvider.selfHosted,
           child: Text(t('自部署服务', 'Self-hosted')),
         ),
+        // Offered once installed; a saved choice stays listed either way.
+        if ((asr ? _asrInstalled : _ttsInstalled) ||
+            selected == SpeechProvider.local)
+          DropdownMenuItem(
+            value: SpeechProvider.local,
+            child: Text(t('本机离线语音', 'On-device')),
+          ),
       ],
       onChanged: _saving
           ? null
@@ -804,25 +935,30 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   List<Widget> _asrFields() => [
     _speechSelector(asr: true),
-    const SizedBox(height: 12),
-    _fields(
-      'ASR',
-      _asr,
-      heading: false,
-      websocket:
-          _draft.asrProvider == SpeechProvider.selfHosted ||
-          _draft.asrProvider == SpeechProvider.volcengine,
-      resourceId: _draft.asrProvider == SpeechProvider.volcengine,
-      advanced: _draft.asrProvider == SpeechProvider.volcengine,
-      keyNote: _draft.asrProvider == SpeechProvider.volcengine
-          ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
-          : null,
-      model:
-          _draft.asrProvider != SpeechProvider.selfHosted &&
-          _draft.asrProvider != SpeechProvider.volcengine,
-      optionalKey: _draft.asrProvider == SpeechProvider.selfHosted,
-      geminiBase: _draft.asrProvider == SpeechProvider.gemini,
-    ),
+    if (_draft.asrProvider == SpeechProvider.local)
+      _localNote(asr: true)
+    else ...[
+      const SizedBox(height: 12),
+      _fields(
+        'ASR',
+        _asr,
+        heading: false,
+        websocket:
+            _draft.asrProvider == SpeechProvider.selfHosted ||
+            _draft.asrProvider == SpeechProvider.volcengine,
+        resourceId: _draft.asrProvider == SpeechProvider.volcengine,
+        advanced: _draft.asrProvider == SpeechProvider.volcengine,
+        keyNote: _draft.asrProvider == SpeechProvider.volcengine
+            ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
+            : null,
+        model:
+            _draft.asrProvider != SpeechProvider.selfHosted &&
+            _draft.asrProvider != SpeechProvider.volcengine,
+        optionalKey: _draft.asrProvider == SpeechProvider.selfHosted,
+        geminiBase: _draft.asrProvider == SpeechProvider.gemini,
+      ),
+    ],
+    ..._voicePackOffer(),
   ];
 
   String _providerLabel(IntegratedVoiceService provider) => switch (provider) {
@@ -1125,25 +1261,31 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   List<Widget> _ttsFields() => [
     _speechSelector(asr: false),
-    _fields(
-      'TTS',
-      _tts,
-      websocket: _draft.ttsProvider == SpeechProvider.volcengine,
-      resourceId: _draft.ttsProvider == SpeechProvider.volcengine,
-      advanced: _draft.ttsProvider == SpeechProvider.volcengine,
-      voicePresets: _draft.ttsProvider == SpeechProvider.volcengine
-          ? VoiceConfiguration.volcengineVoices
-          : const [],
-      keyNote: _draft.ttsProvider == SpeechProvider.volcengine
-          ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
-          : null,
-      model:
-          _draft.ttsProvider != SpeechProvider.selfHosted &&
-          _draft.ttsProvider != SpeechProvider.volcengine,
-      voice: _draft.ttsProvider != SpeechProvider.selfHosted,
-      optionalKey: _draft.ttsProvider == SpeechProvider.selfHosted,
-      geminiBase: _draft.ttsProvider == SpeechProvider.gemini,
-    ),
+    if (_draft.ttsProvider == SpeechProvider.local)
+      _localNote(asr: false)
+    else
+      _fields(
+        'TTS',
+        _tts,
+        websocket: _draft.ttsProvider == SpeechProvider.volcengine,
+        resourceId: _draft.ttsProvider == SpeechProvider.volcengine,
+        advanced: _draft.ttsProvider == SpeechProvider.volcengine,
+        voicePresets: _draft.ttsProvider == SpeechProvider.volcengine
+            ? VoiceConfiguration.volcengineVoices
+            : const [],
+        keyNote: _draft.ttsProvider == SpeechProvider.volcengine
+            ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
+            : null,
+        model:
+            _draft.ttsProvider != SpeechProvider.selfHosted &&
+            _draft.ttsProvider != SpeechProvider.volcengine,
+        voice: _draft.ttsProvider != SpeechProvider.selfHosted,
+        optionalKey: _draft.ttsProvider == SpeechProvider.selfHosted,
+        geminiBase: _draft.ttsProvider == SpeechProvider.gemini,
+      ),
+    // Recognition fields offer the pack already when they are on screen.
+    if (widget.speechOnly || _draft.pipeline == VoicePipeline.integrated)
+      ..._voicePackOffer(),
   ];
 
   @override

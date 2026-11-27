@@ -7,9 +7,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_presets.dart';
+import '../local_models/local_model_catalog.dart';
+import '../local_models/local_model_manager.dart';
 import '../settings/model_settings_backend.dart';
 import 'components.dart';
 import 'local_dialog.dart';
+import 'local_model_row.dart';
 import 'theme.dart';
 
 /// Builds the embedded ChatGPT subscription half of the page. The panel calls
@@ -20,7 +23,9 @@ typedef ChatGptPanelBuilder =
 /// One page for local secure storage and paired Host model settings.
 ///
 /// With [chatGpt], the page offers a ChatGPT subscription beside the API key
-/// form and opens on whichever is in use ([chatGptActive]).
+/// form and opens on whichever is in use ([chatGptActive]). With
+/// [localModels], it also offers the on-device chat model, where this device
+/// can run it.
 Future<void> showModelSettingsEditor(
   BuildContext context,
   ModelSettingsBackend backend, {
@@ -31,6 +36,7 @@ Future<void> showModelSettingsEditor(
   Future<void> Function(BuildContext)? onManageCredentials,
   ChatGptPanelBuilder? chatGpt,
   bool chatGptActive = false,
+  LocalModelManager? localModels,
 }) async {
   final view = await backend.load();
   if (!context.mounted) return;
@@ -46,6 +52,7 @@ Future<void> showModelSettingsEditor(
         onManageCredentials: onManageCredentials,
         chatGpt: chatGpt,
         chatGptActive: chatGptActive,
+        localModels: localModels,
       ),
     ),
   );
@@ -57,7 +64,7 @@ Future<void> showModelSettingsEditor(
 /// to restore.
 typedef ClearSelection = Future<Future<void> Function()?> Function();
 
-enum _Plan { chatGpt, api }
+enum _Plan { chatGpt, api, local }
 
 /// A key that could not be read is not a missing key: no new one is offered
 /// over it, and the read can be retried.
@@ -94,6 +101,7 @@ class ModelSettingsPage extends StatefulWidget {
     this.onManageCredentials,
     this.chatGpt,
     this.chatGptActive = false,
+    this.localModels,
   });
   final ModelSettingsBackend backend;
   final ModelSettingsView view;
@@ -103,6 +111,9 @@ class ModelSettingsPage extends StatefulWidget {
   final Future<void> Function(BuildContext)? onManageCredentials;
   final ChatGptPanelBuilder? chatGpt;
   final bool chatGptActive;
+
+  /// Offers the on-device chat model when this device can run it.
+  final LocalModelManager? localModels;
 
   @override
   State<ModelSettingsPage> createState() => _ModelSettingsPageState();
@@ -116,10 +127,44 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   late var _protocol = widget.view.protocol;
   late String? _providerId = widget.view.providerId;
   late var _following = widget.view.canFollow && widget.view.following;
+  // Opens on the provider in effect, in the order ModelSettings.read() uses:
+  // an active ChatGPT account wins over the stored record, local or API.
   late var _plan = widget.chatGpt != null && widget.chatGptActive
       ? _Plan.chatGpt
+      : _offersLocal && _localStored
+      ? _Plan.local
       : _Plan.api;
   late var _chatGptActive = widget.chatGptActive;
+
+  /// The stored record names the on-device model. It is dormant while a
+  /// ChatGPT account is active.
+  late var _localStored = widget.view.localModel == iosLocalLlmId;
+
+  /// Whether conversations run on the on-device model now.
+  bool get _localActive =>
+      _localStored && !(widget.chatGpt != null && _chatGptActive);
+
+  /// Only the conversation lane, and only where this device can run the model:
+  /// a device that cannot gets no segment at all, not a disabled one.
+  late final bool _offersLocal = () {
+    final manager = widget.localModels;
+    final model = manager?.catalog.find(iosLocalLlmId);
+    return manager != null &&
+        !widget.view.canFollow &&
+        model != null &&
+        model.runsOnIos &&
+        model.iosFit(manager.ramBytes) != LocalModelFit.unsupported;
+  }();
+  late var _localInstalled = _offersLocal && _localIsInstalled();
+  StreamSubscription<LocalModelEvent>? _localEvents;
+
+  bool _localIsInstalled() {
+    try {
+      return widget.localModels!.installed(iosLocalLlmId);
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// What the person has changed. An automatic suggestion moves this
   /// baseline along with it, so it never counts as an unsaved edit.
@@ -161,9 +206,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   bool get _custom => _view.customEndpoint && _providerId == null;
   bool get _chosen => _preset != null || _custom || _providerId != null;
   bool get _hasChoices => _view.providers.isNotEmpty || _view.customEndpoint;
-  bool get _formShown =>
-      !(_view.canFollow && _following) &&
-      (widget.chatGpt == null || _plan == _Plan.api);
+  bool get _formShown => !(_view.canFollow && _following) && _plan == _Plan.api;
   bool get _locked => _saving || _view.readOnly;
 
   /// Saving, or a ChatGPT account operation that must finish (or be
@@ -183,10 +226,26 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     super.initState();
     _dirty(); // Snapshot the opening state before anything changes it.
     _refreshCredential(initial: true);
+    if (_offersLocal) {
+      // A download finishing (here or elsewhere) makes the model selectable
+      // without leaving the page.
+      _localEvents = widget.localModels!.events.listen((event) {
+        if (event is! LocalModelStateEvent ||
+            event.id != iosLocalLlmId ||
+            !mounted) {
+          return;
+        }
+        final installed = _localIsInstalled();
+        if (installed != _localInstalled) {
+          setState(() => _localInstalled = installed);
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    unawaited(_localEvents?.cancel());
     _debounce?.cancel();
     _endpoint.dispose();
     _model.dispose();
@@ -386,6 +445,71 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
               );
       });
     }
+  }
+
+  Future<void> _selectLocal() async {
+    if (_held || _localActive) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.backend.useLocal(iosLocalLlmId);
+      if (!mounted) return;
+      // useLocal also leaves ChatGPT account mode, as saving an API key does.
+      setState(() {
+        _saving = false;
+        _localStored = true;
+        _chatGptActive = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = t(
+          '没能换成本地模型，请重试。',
+          'Could not switch to the on-device model. Try again.',
+        );
+      });
+    }
+  }
+
+  List<Widget> _localPanel() {
+    final manager = widget.localModels!;
+    final model = manager.model(iosLocalLlmId);
+    return [
+      NovaSection(
+        surface: Nova.sheetCell,
+        footer: t(
+          '只能聊天，办事请用云端模型。',
+          'Chat only. For things to get done, use a cloud model.',
+        ),
+        children: [
+          if (_localInstalled)
+            Semantics(
+              container: true,
+              selected: _localActive,
+              inMutuallyExclusiveGroup: true,
+              child: NovaTile(
+                key: const ValueKey('model.local.select'),
+                surface: Nova.sheetCell,
+                leading: NovaIconTile(LucideIcons.cpu),
+                title: model.name,
+                subtitle: Text(
+                  '${t('在这台手机上运行', 'Runs on this phone')} · '
+                  '${localModelSize(model.iosDownloadBytes)}',
+                ),
+                trailing: _localActive
+                    ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
+                    : null,
+                onTap: _held || _localActive ? null : _selectLocal,
+              ),
+            )
+          else
+            LocalModelRow.chat(manager, language: widget.language),
+        ],
+      ),
+    ];
   }
 
   /// Set from the first tap on, so a second tap before the row rebuilds
@@ -776,7 +900,14 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
             'This provider doesn’t list its models; type the name.',
           ),
         ),
-      if (_chatGptActive && widget.chatGpt != null)
+      if (_localActive && _offersLocal)
+        _caption(
+          t(
+            '现在使用的是本地模型；保存后改用这里的 API 密钥。',
+            'The on-device model is in use now; saving switches to this API key.',
+          ),
+        )
+      else if (_chatGptActive && widget.chatGpt != null)
         _caption(
           t(
             '现在使用的是 ChatGPT 订阅；保存后改用这里的 API 密钥。',
@@ -798,7 +929,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     final view = _view;
     final offersChatGpt = widget.chatGpt != null;
     final following = view.canFollow && _following;
-    final showSave = following || !offersChatGpt || _plan == _Plan.api;
+    final showSave = following || _plan == _Plan.api;
     return UnsavedGuard(
       dirty: () => _dirty(),
       // A pending sign-in is cancelled from the panel before leaving.
@@ -865,7 +996,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
               if (view.notice != null) _caption(view.notice!),
               if (_error != null) NovaNotice(_error!),
               if (!following) ...[
-                if (offersChatGpt)
+                if (offersChatGpt || _offersLocal)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                     child: SizedBox(
@@ -886,10 +1017,13 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                                 }
                               },
                         children: {
-                          _Plan.chatGpt: _segment(
-                            t('ChatGPT 订阅', 'ChatGPT plan'),
-                          ),
+                          if (offersChatGpt)
+                            _Plan.chatGpt: _segment(
+                              t('ChatGPT 订阅', 'ChatGPT plan'),
+                            ),
                           _Plan.api: _segment(t('API 密钥', 'API key')),
+                          if (_offersLocal)
+                            _Plan.local: _segment(t('本地', 'On-device')),
                         },
                       ),
                     ),
@@ -915,7 +1049,8 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                       ),
                     ),
                   ),
-                if (!offersChatGpt || _plan == _Plan.api) ..._apiForm(),
+                if (_plan == _Plan.api) ..._apiForm(),
+                if (_plan == _Plan.local) ..._localPanel(),
               ],
               if (widget.onClearSelection != null)
                 NovaSection(
