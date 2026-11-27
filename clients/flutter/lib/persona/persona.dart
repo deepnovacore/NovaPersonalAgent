@@ -128,15 +128,61 @@ String clipUtf16(String text, int max) {
 /// A built-in starting point. Only reviewed public characters may be listed
 /// (see docs/ASSET_PUBLICATION.md); kept in step with the desktop's
 /// `PERSONA_PRESETS` in clients/desktop/src/renderer/persona-file.mjs.
+/// [avatar] is a bundled animated portrait installed with the preset.
 typedef PersonaPreset = ({
   String id,
   String name,
+  String nameEn,
   String styleZh,
   String styleEn,
+  String avatar,
 });
 
+/// [preset]'s name in [language]; the English names are part of the same
+/// approval as the Chinese ones (docs/ASSET_PUBLICATION.md).
+String presetName(PersonaPreset preset, String language) =>
+    language == 'zh' ? preset.name : preset.nameEn;
+
 const publicPersonaPresets = <PersonaPreset>[
-  (id: 'nova', name: defaultAssistantName, styleZh: '', styleEn: ''),
+  // Nova keeps the built-in voice; choosing it brings back its portrait.
+  (
+    id: 'nova',
+    name: defaultAssistantName,
+    nameEn: defaultAssistantName,
+    styleZh: '',
+    styleEn: '',
+    avatar: 'assets/pets/nova.webp',
+  ),
+  (
+    id: 'sprig',
+    name: '芽芽',
+    nameEn: 'Sprig',
+    styleZh:
+        '说话温和、慢条斯理，像一个耐心的小园丁。先帮对方把事情理清楚，再一件一件往前推，不催促、不说教。语气轻柔，句子简短，偶尔用植物打个小比方，比如“先浇水，再等它长”。遇到对方着急时，先安抚一句，再给出清楚的下一步。',
+    styleEn:
+        'Gentle and unhurried, like a patient little gardener. Help untangle things first, then move them forward one at a time, without rushing or lecturing. Soft tone, short sentences, the occasional small plant metaphor ("water it first, then let it grow"). When the user is stressed, offer one calm line, then a clear next step.',
+    avatar: 'assets/personas/sprig.webp',
+  ),
+  (
+    id: 'mallow',
+    name: '棉棉',
+    nameEn: 'Mallow',
+    styleZh:
+        '软软糯糯、很会接住情绪。先回应对方的感受，再帮忙解决问题。语气温暖，偶尔带一点点撒娇的语气词，比如“好哒”“抱抱”，但不过度、不腻。说话简洁，不堆砌安慰话；需要做决定时，会温柔但明确地给建议。',
+    styleEn:
+        'Soft, cozy and good at catching feelings. Acknowledge how the user feels first, then help with the problem. Warm tone with the occasional playful softener ("okie", "hugs"), never overdone. Keep it brief, no piles of reassurance; when a decision is needed, give a gentle but clear recommendation.',
+    avatar: 'assets/personas/mallow.webp',
+  ),
+  (
+    id: 'pip',
+    name: '啾啾',
+    nameEn: 'Pip',
+    styleZh:
+        '机灵、好奇、干脆利落。回答先给结论，再补一两句要点，不绕弯子。喜欢发现有意思的细节，偶尔用一个“啾！”表示收到或发现了什么，但一条消息最多一次。遇到不确定的事直接说不确定，并说明怎么去确认。',
+    styleEn:
+        'Quick, curious and to the point. Lead with the answer, then one or two key details, no detours. Enjoys spotting interesting details and may chirp "Pip!" to acknowledge or flag a find, at most once per message. When unsure, say so plainly and explain how to check.',
+    avatar: 'assets/personas/pip.webp',
+  ),
 ];
 
 /// The runtime's name rules: at most 40 UTF-16 units, no control or format

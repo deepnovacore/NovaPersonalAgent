@@ -293,7 +293,7 @@ On 2026-11-23 the project owner reviewed and approved the desktop tray icons int
 
 ## Mobile call Star Beast clips (2026-11-23)
 
-On 2026-11-23 the project owner approved two animations of the already approved default Star Beast from the launch-film work, an idle loop and the chest star lighting up, as call-screen animations in the public mobile app. The files below are derived by `scripts/derive-pet-clips.py` (every second frame of the 480×480, 30 fps transparent PNG sequences, resized to 360×360, light green despill on soft edges, animated WebP at 15 fps). A user's own avatar photo is never animated. The approval covers these exact bytes; re-encoded, retimed or new clips need separate review.
+On 2026-11-23 the project owner approved two animations of the already approved default Star Beast from the launch-film work, an idle loop and the chest star lighting up, as call-screen animations in the public mobile app. The files below are derived by `scripts/derive-pet-clips.py` (every second frame of the 480×480, 30 fps transparent PNG sequences, resized to 360×360, light green despill on soft edges, animated WebP at 15 fps). The app never adds motion to a user's own avatar; a portrait the user supplies that is already an animated WebP or GIF (picked from their library or imported in a persona file) plays as it is, only on that device, and is never bundled, uploaded or synced. The approval covers these exact bytes; re-encoded, retimed or new clips need separate review.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
@@ -311,7 +311,25 @@ On 2026-11-23 the project owner asked for the default Star Beast call animation 
 
 ## Persona templates (2026-11-26)
 
-The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains only the default Nova, whose portrait is the approved default media above; no new character media was added. Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
+The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains the characters approved on 2026-11-27 (below). Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
+
+## Soft-vinyl Nova and persona templates (2026-11-27)
+
+On 2026-11-27 the project owner reviewed the generated candidates and approved them for public `v1.0.0dev` source: the three new persona templates 芽芽 (`sprig`), 棉棉 (`mallow`) and 啾啾 (`pip`), and a soft-vinyl Nova that replaces the default avatar everywhere in the mobile app, including the call screen and the iOS and Android native call views. The names and the style texts in `clients/flutter/lib/persona/persona.dart` are part of this approval, including the English names Sprig, Mallow and Pip shown in the English interface (approved the same day). All four are original characters; the owner's reference pictures only set the soft-vinyl and pixel-art styles.
+
+Reference portraits were made with Codex's built-in image generation (1024 px); each idle loop was made with MiniMax H3 (`fl2va`, the chosen portrait as both first and last frame, 480p, 4 s, seed 20261127), then centre-cropped, cut to 14 fps at 320×320 and saved as a looping WebP (quality 70, no audio). The Nova still is the loop's first frame at 512×512. Prompts and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/pets/nova.webp` | Nova idle loop | `1b7f07c12839f957ff11f7e4cc9335a39fae266b9d9195874cd1852be1e8d15b` |
+| `clients/flutter/assets/pets/nova.png` | Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
+| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
+| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
+| `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
+| `clients/flutter/assets/personas/mallow.webp` | 棉棉 idle loop | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
+| `clients/flutter/assets/personas/pip.webp` | 啾啾 idle loop | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
+
+The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
 
 ## Third-party service marks
 

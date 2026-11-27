@@ -203,7 +203,7 @@ void main() {
       await tester.pump();
       final provider = tester.widget<Image>(find.byType(Image)).image;
       final asset = provider is ResizeImage ? provider.imageProvider : provider;
-      expect((asset as AssetImage).assetName, petAvatarAsset);
+      expect((asset as AssetImage).assetName, petAvatarAnimatedAsset);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

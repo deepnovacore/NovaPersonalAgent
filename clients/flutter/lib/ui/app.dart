@@ -2415,7 +2415,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _taskPet?.dispose();
     phoneRun?.dispose();
     _chatReserve.dispose();
-    _petNudge.dispose();
     unawaited(browser?.dispose());
     phoneVoice?.removeListener(_phoneVoiceChanged);
     phoneVoice?.dispose();
@@ -2452,14 +2451,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// first, then the text lane.
   final _agentActivity = ValueNotifier<AgentActivity?>(null);
 
-  /// Bumped when a reply lands, so the header's pet moves once.
-  final _petNudge = ValueNotifier<int>(0);
-  bool _agentWasBusy = false;
-
   void _agentChanged() {
-    final busy = agentCore?.busy == true;
-    if (_agentWasBusy && !busy) _petNudge.value++;
-    _agentWasBusy = busy;
     if (_moreShared && agentCore?.busy == false) {
       _moreShared = false;
       unawaited(_takeShared());
@@ -2582,7 +2574,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
     language: language,
     calling: _voiceLive,
-    nudge: _petNudge,
     onMenu: _openDrawer,
     onCall: _openVoice,
   );

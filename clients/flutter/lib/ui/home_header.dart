@@ -3,7 +3,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../persona/persona.dart';
 import 'pet_avatar.dart';
-import 'pet_clip.dart';
 import 'theme.dart';
 
 /// Height of [NovaHomeHeader] below the status bar.
@@ -39,13 +38,8 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     this.callUnavailableReason,
     this.language = 'zh',
     this.compact = false,
-    this.nudge,
   });
   final PetAvatarStore avatar;
-
-  /// Each notification has the default pet move once more, e.g. when a reply
-  /// has landed.
-  final Listenable? nudge;
   final VoidCallback onMenu;
 
   /// A smaller pet for short windows (see [novaHomeHeaderCompact]).
@@ -135,7 +129,6 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                       calling: calling,
                       language: language,
                       size: compact ? 54 : 78,
-                      nudge: nudge,
                     ),
                   ),
                 ),
@@ -149,10 +142,6 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 }
 
 /// The pet with its name pill tucked under its chin.
-///
-/// The default pet moves once when the header appears and once per [nudge],
-/// then rests on its portrait: a greeting, not a spinner. A custom photo and
-/// reduced motion stay still.
 class _Presence extends StatefulWidget {
   const _Presence({
     required this.avatar,
@@ -161,7 +150,6 @@ class _Presence extends StatefulWidget {
     required this.language,
     required this.size,
     this.onTap,
-    this.nudge,
   });
   final PetAvatarStore avatar;
   final String name;
@@ -169,92 +157,25 @@ class _Presence extends StatefulWidget {
   final bool calling;
   final String language;
   final double size;
-  final Listenable? nudge;
 
   @override
   State<_Presence> createState() => _PresenceState();
 }
 
 class _PresenceState extends State<_Presence> {
-  bool _moving = true;
-
-  /// A nudge that arrived mid-move gets a move of its own afterwards.
-  int _queued = 0;
-  int _plays = 0;
-
   PetAvatarStore get avatar => widget.avatar;
   String get name => widget.name;
   bool get calling => widget.calling;
   String get language => widget.language;
   double get size => widget.size;
 
-  @override
-  void initState() {
-    super.initState();
-    widget.nudge?.addListener(_move);
-  }
-
-  @override
-  void didUpdateWidget(_Presence old) {
-    super.didUpdateWidget(old);
-    if (old.nudge != widget.nudge) {
-      old.nudge?.removeListener(_move);
-      widget.nudge?.addListener(_move);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.nudge?.removeListener(_move);
-    super.dispose();
-  }
-
-  void _move() {
-    if (!mounted) return;
-    if (_moving) {
-      // One is enough to say "something landed"; they never pile up.
-      _queued = 1;
-    } else {
-      setState(() => _moving = true);
-    }
-  }
-
-  Widget _pet(BuildContext context) {
-    final still = PetAvatar(
-      key: const ValueKey('home-pet'),
-      store: avatar,
-      size: size,
-      borderRadius: BorderRadius.circular(size),
-    );
-    if (!_moving ||
-        avatar.hasCustom ||
-        MediaQuery.disableAnimationsOf(context)) {
-      return still;
-    }
-    return PetClipStage(
-      size: size,
-      clip: PetClip(
-        asset: PetClips.connecting,
-        loop: false,
-        decodeWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
-        framePadding: petClipFramePadding(size),
-        placeholder: still,
-        // A queued nudge replays under a fresh key.
-        key: ValueKey(_plays),
-        onDone: () {
-          if (!mounted) return;
-          setState(() {
-            if (_queued > 0) {
-              _queued = 0;
-              _plays++;
-            } else {
-              _moving = false;
-            }
-          });
-        },
-      ),
-    );
-  }
+  // The default portrait loops by itself; reduced motion holds it still.
+  Widget _pet(BuildContext context) => PetAvatar(
+    key: const ValueKey('home-pet'),
+    store: avatar,
+    size: size,
+    borderRadius: BorderRadius.circular(size),
+  );
 
   @override
   Widget build(BuildContext context) => Semantics(
