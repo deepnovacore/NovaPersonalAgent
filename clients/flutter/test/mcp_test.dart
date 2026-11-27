@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
+import 'package:nova_mobile/agent_core/web_search.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 import 'package:nova_mobile/mcp/mcp_hub.dart';
 import 'package:nova_mobile/mcp/mcp_tool_source.dart';
@@ -399,6 +400,81 @@ void main() {
       await hub.removeServer(hub.sources.single.server.id);
       expect(hub.sources, isEmpty);
       expect(await hub.customServers(), isEmpty);
+    },
+  );
+
+  test(
+    'Bailian search answers web.search and is not shown as a second tool',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      fake.tools = [
+        {
+          'name': 'bailian_web_search',
+          'description': 'Search.',
+          'inputSchema': {
+            'type': 'object',
+            'properties': {
+              'query': {'type': 'string'},
+              'count': {'type': 'integer'},
+            },
+          },
+        },
+      ];
+      String? key;
+      final hub = McpHub(
+        directory: () async => temp,
+        bailianKey: () async => key,
+        // Both built-in services are served by the one fake.
+        connect: (server) => McpClient(fake.endpoint, headers: server.headers),
+      );
+      addTearDown(hub.dispose);
+      await hub.reload();
+      // No key: not set up, so the next source is asked.
+      expect(await hub.searchSource.search('q', 3), isNull);
+
+      key = 'sk-1';
+      await hub.reload();
+      for (final source in hub.sources) {
+        await source.refresh();
+      }
+      expect(hub.sources.map((s) => s.server.id), ['search', 'amap']);
+      expect(hub.definitions.map((d) => d.name), [
+        'mcp.amap.bailian_web_search',
+      ]);
+      fake.callText = '{"pages":[]}';
+      expect(await hub.searchSource.search('杭州', 3), '{"pages":[]}');
+      final call = fake.requests.last;
+      expect(call.body['params'], {
+        'name': 'bailian_web_search',
+        'arguments': {'query': '杭州', 'count': 3},
+      });
+      expect(call.headers.value('authorization'), 'Bearer sk-1');
+
+      // The whole answer comes back, so a long one is still parseable.
+      fake.callText = jsonEncode({
+        'pages': [
+          for (var i = 0; i < 40; i++)
+            {'title': 't', 'url': 'https://a.example/$i', 'snippet': '字' * 900},
+        ],
+      });
+      final long = await hub.searchSource.search('q', 3);
+      expect(long!.length, greaterThan(McpToolSource.resultLength));
+      expect(WebSearch.parse(long), hasLength(40));
+
+      // A key whose account has not switched search on is no key here.
+      fake.refuse = 401;
+      expect(await hub.searchSource.search('q', 3), isNull);
+      fake.refuse = 429;
+      await expectLater(
+        hub.searchSource.search('q', 3),
+        throwsA(
+          isA<SearchFailure>().having(
+            (e) => e.reason,
+            'reason',
+            'rate_limited',
+          ),
+        ),
+      );
     },
   );
 

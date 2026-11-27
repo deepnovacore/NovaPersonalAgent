@@ -213,11 +213,18 @@ void main() {
       final first = model.advertised.first;
       expect(
         first,
-        containsAll(['memory_recall', 'profile_read', 'web_fetch']),
+        containsAll([
+          'memory_recall',
+          'profile_read',
+          'web_search',
+          'web_fetch',
+        ]),
       );
       expect(first, isNot(contains('memory_remember')));
       expect(first, isNot(contains('memory_forget')));
       expect(model.advertised[1], isNot(contains('web_fetch')));
+      // A search query is free text that leaves the device, as an address is.
+      expect(model.advertised[1], isNot(contains('web_search')));
       expect(
         jsonEncode(model.prompts.first),
         isNot(contains('Local memory summary')),
