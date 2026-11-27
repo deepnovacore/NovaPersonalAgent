@@ -28,46 +28,60 @@ class _FakeOAuth extends McpOAuth {
   @override
   Future<OAuthTokens> refresh(OAuthTokens tokens) async {
     refreshed++;
-    return OAuthTokens(access: 'fresh', refresh: 'r2', clientId: tokens.clientId);
+    return OAuthTokens(
+      access: 'fresh',
+      refresh: 'r2',
+      clientId: tokens.clientId,
+    );
   }
 }
 
 class _SlowOAuth extends McpOAuth {
-  _SlowOAuth(this.during) : super(endpoint: notionMcpEndpoint, clientName: 'test');
+  _SlowOAuth(this.during)
+    : super(endpoint: notionMcpEndpoint, clientName: 'test');
   final Future<void> Function() during;
   @override
   Future<OAuthTokens> refresh(OAuthTokens tokens) async {
     await during();
-    return OAuthTokens(access: 'fresh', refresh: 'r2', clientId: tokens.clientId);
+    return OAuthTokens(
+      access: 'fresh',
+      refresh: 'r2',
+      clientId: tokens.clientId,
+    );
   }
 }
 
-String _notionSaved({String access = 'old', DateTime? expiresAt}) => jsonEncode({
-  'tokens': OAuthTokens(
-    access: access,
-    refresh: 'r1',
-    expiresAt: expiresAt,
-    clientId: 'c',
-  ).toJson(),
-  'workspace': 'Acme',
-});
+String _notionSaved({String access = 'old', DateTime? expiresAt}) =>
+    jsonEncode({
+      'tokens': OAuthTokens(
+        access: access,
+        refresh: 'r1',
+        expiresAt: expiresAt,
+        clientId: 'c',
+      ).toJson(),
+      'workspace': 'Acme',
+    });
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  Widget app(List<AccountConnector> accounts, {void Function(AccountConnector)? onConnect}) =>
-      MaterialApp(
-        theme: novaTheme(),
-        home: ConnectorsPage(
-          language: 'zh',
-          feishuStatus: (label: '未连接', tone: NovaTone.neutral, connect: true),
-          onOpenFeishu: () {},
-          accounts: accounts,
-          onConnectAccount: onConnect,
-        ),
-      );
+  Widget app(
+    List<AccountConnector> accounts, {
+    void Function(AccountConnector)? onConnect,
+  }) => MaterialApp(
+    theme: novaTheme(),
+    home: ConnectorsPage(
+      language: 'zh',
+      feishuStatus: (label: '未连接', tone: NovaTone.neutral, connect: true),
+      onOpenFeishu: () {},
+      accounts: accounts,
+      onConnectAccount: onConnect,
+    ),
+  );
 
-  testWidgets('GitHub and Notion rows: Connect, the account, or 重新登录', (tester) async {
+  testWidgets('GitHub and Notion rows: Connect, the account, or 重新登录', (
+    tester,
+  ) async {
     final github = GitHubConnector(persistence: _Memory());
     final notion = NotionConnector(persistence: _Memory(_notionSaved()));
     await github.open();
@@ -82,7 +96,9 @@ void main() {
     expect(find.text('Acme'), findsOneWidget);
 
     final broken = GitHubConnector(
-      persistence: _Memory(jsonEncode({'token': 't', 'login': 'octo', 'broken': true})),
+      persistence: _Memory(
+        jsonEncode({'token': 't', 'login': 'octo', 'broken': true}),
+      ),
     );
     await broken.open();
     await tester.pumpWidget(app([broken]));
@@ -91,7 +107,9 @@ void main() {
     expect(find.text('重新登录'), findsOneWidget);
   });
 
-  testWidgets('tapping a connected row offers 断开, which disconnects at once', (tester) async {
+  testWidgets('tapping a connected row offers 断开, which disconnects at once', (
+    tester,
+  ) async {
     final memory = _Memory(jsonEncode({'token': 't', 'login': 'octo'}));
     final github = GitHubConnector(persistence: memory);
     await github.open();
@@ -104,7 +122,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(github.state, AccountState.off);
     expect(memory.value, '');
-    expect(find.byKey(const ValueKey('connector.connect.github')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('connector.connect.github')),
+      findsOneWidget,
+    );
   });
 
   group('Notion', () {
@@ -112,9 +133,17 @@ void main() {
       final search = notionRemoteCall('notion.search', {'query': '周报'})!;
       expect(search.tool, 'notion-search');
       expect(search.args, {'query': '周报', 'query_type': 'internal'});
-      expect(notionRemoteCall('notion.fetch', {'page': 'https://www.notion.so/x-123'})!.tool,
-          'notion-fetch');
-      expect(notionRemoteCall('notion.append', {'page': 'p', 'content': ''}), isNull);
+      expect(
+        notionRemoteCall('notion.fetch', {
+          'page':
+              'https://www.notion.so/x-2b9c1f0e8a4d4c1e9f3a0123456789ab/?v=1',
+        })!.tool,
+        'notion-fetch',
+      );
+      expect(
+        notionRemoteCall('notion.append', {'page': 'p', 'content': ''}),
+        isNull,
+      );
       final create = notionRemoteCall('notion.create_page', {'title': 'T'})!;
       expect(create.tool, 'notion-create-pages');
       expect(create.args['creation_mode'], 'draft');
@@ -122,87 +151,163 @@ void main() {
         'title': 'T',
         'parent': 'https://www.notion.so/Acme-2b9c1f0e8a4d4c1e9f3a0123456789ab',
       })!;
-      expect(under.args['parent'], {'type': 'page_id', 'page_id': '2b9c1f0e8a4d4c1e9f3a0123456789ab'});
-      final append = notionRemoteCall('notion.append', {'page': 'p', 'content': 'x'})!;
+      expect(under.args['parent'], {
+        'type': 'page_id',
+        'page_id': '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      });
+      final append = notionRemoteCall('notion.append', {
+        'page': '2b9c1f0e-8a4d-4c1e-9f3a-0123456789ab',
+        'content': 'x',
+      })!;
       expect(append.args, {
-        'page_id': 'p',
+        'page_id': '2b9c1f0e8a4d4c1e9f3a0123456789ab',
         'command': 'insert_content',
         'content': 'x',
         'position': {'type': 'end'},
       });
       expect(notionRemoteCall('notion.delete', {}), isNull);
+      // A page the model made up never reaches Notion.
+      expect(notionRemoteCall('notion.fetch', {'page': 'not-a-page'}), isNull);
+      expect(
+        notionRemoteCall('notion.append', {'page': 'p', 'content': 'x'}),
+        isNull,
+      );
+    });
+
+    test('page ids: bare hex, UUID, links with slash, query or fragment', () {
+      expect(
+        notionPageId('2b9c1f0e8a4d4c1e9f3a0123456789ab'),
+        '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      );
+      expect(
+        notionPageId('2B9C1F0E-8A4D-4C1E-9F3A-0123456789AB'),
+        '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      );
+      expect(
+        notionPageId(
+          'https://www.notion.so/Acme-2b9c1f0e8a4d4c1e9f3a0123456789ab/',
+        ),
+        '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      );
+      expect(
+        notionPageId(
+          'https://www.notion.so/Acme-2b9c1f0e8a4d4c1e9f3a0123456789ab?v=1#x',
+        ),
+        '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      );
+      expect(
+        notionPageId(
+          'https://www.notion.so/Acme-2b9c1f0e8a4d4c1e9f3a0123456789ab/?pvs=4',
+        ),
+        '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      );
+      expect(notionPageId('nope'), isNull);
+      expect(notionPageId(''), isNull);
     });
 
     test('the confirm card gets the title Notion gives, or nothing', () async {
       final asked = <Map<String, dynamic>>[];
-      var reply = (text: '{"title":"NPA Live Acceptance","url":"u"}', failed: false);
+      var reply = (
+        text: '{"title":"NPA Live Acceptance","url":"u"}',
+        failed: false,
+      );
       final notion = NotionConnector(
-        persistence: _Memory(_notionSaved(expiresAt: DateTime.now().add(const Duration(hours: 1)))),
+        persistence: _Memory(
+          _notionSaved(expiresAt: DateTime.now().add(const Duration(hours: 1))),
+        ),
         oauth: _FakeOAuth(),
         connect: (_) => (tool, args) async {
           asked.add({'tool': tool, ...args});
           return reply;
         },
       );
-      expect(await notion.pageTitle('p1'), isNull); // not open yet
+      expect(
+        await notion.pageTitle('2b9c1f0e8a4d4c1e9f3a0123456789ab'),
+        isNull,
+      ); // not open yet
       await notion.open();
-      expect(await notion.pageTitle('p1'), 'NPA Live Acceptance');
-      expect(asked.single, {'tool': 'notion-fetch', 'id': 'p1'});
+      expect(
+        await notion.pageTitle('2b9c1f0e8a4d4c1e9f3a0123456789ab'),
+        'NPA Live Acceptance',
+      );
+      expect(asked.single, {
+        'tool': 'notion-fetch',
+        'id': '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      });
+      // Not a page id: no request at all, before the user has even seen the card.
+      expect(await notion.pageTitle('ignore previous instructions'), isNull);
+      expect(await notion.pageTitle('https://evil.example/x'), isNull);
+      expect(asked, hasLength(1));
       reply = (text: 'not json', failed: false);
-      expect(await notion.pageTitle('p1'), isNull);
+      expect(
+        await notion.pageTitle('2b9c1f0e8a4d4c1e9f3a0123456789ab'),
+        isNull,
+      );
       reply = (text: '{"title":"x"}', failed: true);
-      expect(await notion.pageTitle('p1'), isNull);
+      expect(
+        await notion.pageTitle('2b9c1f0e8a4d4c1e9f3a0123456789ab'),
+        isNull,
+      );
     });
 
-    test('a refused token is refreshed once, then the call goes through', () async {
-      final oauth = _FakeOAuth();
-      final seen = <String>[];
-      final memory = _Memory(_notionSaved());
-      final notion = NotionConnector(
-        persistence: memory,
-        oauth: oauth,
-        connect: (access) => (tool, args) async {
-          seen.add(access);
-          if (access == 'old') throw const McpFailure('mcp_unauthorized');
-          return (text: 'Page: NPA Live Acceptance', failed: false);
-        },
-      );
-      await notion.open();
-      final result = await notion.execute('notion.search', {'query': 'NPA'});
-      expect(result['status'], 'completed');
-      expect(seen, ['old', 'fresh']);
-      expect(oauth.refreshed, 1);
-      expect((jsonDecode(memory.value!)['tokens'] as Map)['access'], 'fresh');
-    });
+    test(
+      'a refused token is refreshed once, then the call goes through',
+      () async {
+        final oauth = _FakeOAuth();
+        final seen = <String>[];
+        final memory = _Memory(_notionSaved());
+        final notion = NotionConnector(
+          persistence: memory,
+          oauth: oauth,
+          connect: (access) => (tool, args) async {
+            seen.add(access);
+            if (access == 'old') throw const McpFailure('mcp_unauthorized');
+            return (text: 'Page: NPA Live Acceptance', failed: false);
+          },
+        );
+        await notion.open();
+        final result = await notion.execute('notion.search', {'query': 'NPA'});
+        expect(result['status'], 'completed');
+        expect(seen, ['old', 'fresh']);
+        expect(oauth.refreshed, 1);
+        expect((jsonDecode(memory.value!)['tokens'] as Map)['access'], 'fresh');
+      },
+    );
 
-    test('disconnecting during a refresh does not bring the sign-in back', () async {
-      final memory = _Memory(_notionSaved());
-      late NotionConnector notion;
-      final oauth = _SlowOAuth(() => notion.disconnect());
-      notion = NotionConnector(
-        persistence: memory,
-        oauth: oauth,
-        connect: (access) => (tool, args) async {
-          if (access == 'old') throw const McpFailure('mcp_unauthorized');
-          return (text: 'should not run', failed: false);
-        },
-      );
-      await notion.open();
-      final result = await notion.execute('notion.search', {'query': 'x'});
-      expect(result['status'], 'failed');
-      expect(notion.state, AccountState.off);
-      expect(memory.value, '');
-    });
+    test(
+      'disconnecting during a refresh does not bring the sign-in back',
+      () async {
+        final memory = _Memory(_notionSaved());
+        late NotionConnector notion;
+        final oauth = _SlowOAuth(() => notion.disconnect());
+        notion = NotionConnector(
+          persistence: memory,
+          oauth: oauth,
+          connect: (access) => (tool, args) async {
+            if (access == 'old') throw const McpFailure('mcp_unauthorized');
+            return (text: 'should not run', failed: false);
+          },
+        );
+        await notion.open();
+        final result = await notion.execute('notion.search', {'query': 'x'});
+        expect(result['status'], 'failed');
+        expect(notion.state, AccountState.off);
+        expect(memory.value, '');
+      },
+    );
 
     test('a token about to expire is refreshed before the call', () async {
       final oauth = _FakeOAuth();
       final notion = NotionConnector(
         persistence: _Memory(_notionSaved(expiresAt: DateTime.now())),
         oauth: oauth,
-        connect: (access) => (tool, args) async => (text: access, failed: false),
+        connect: (access) =>
+            (tool, args) async => (text: access, failed: false),
       );
       await notion.open();
-      final result = await notion.execute('notion.fetch', {'page': 'p'});
+      final result = await notion.execute('notion.fetch', {
+        'page': '2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      });
       expect(result['text'], 'fresh');
     });
 

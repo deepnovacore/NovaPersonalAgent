@@ -55,6 +55,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
 import '../voice/auto_read.dart';
 import '../voice/speech_player.dart';
+import '../voice/tts_failure_copy.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -681,10 +682,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       SnackBar(
         key: const ValueKey('autoRead.failed'),
         content: Text(
-          t(
-            '这条回复没能朗读出来，请在语音设置里检查朗读声音。',
-            'Couldn’t read that reply aloud. Check the read-aloud voice in voice settings.',
-          ),
+          ttsFailureText(result.code, t) ??
+              t(
+                '这条回复没能朗读出来，请在语音设置里检查朗读声音。',
+                'Couldn’t read that reply aloud. Check the read-aloud voice in voice settings.',
+              ),
         ),
       ),
     );
@@ -812,6 +814,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       args,
       widget.language,
       pageTitle: pageTitle,
+      priorUnknown: offer.priorUnknown,
     );
     try {
       return await showLocalDialog<bool>(
@@ -828,6 +831,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                             t('只对这一次有效', 'This time only'),
                             textAlign: TextAlign.center,
                           ),
+                          if (described.warning != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              described.warning!,
+                              key: const ValueKey('approval.prior_unknown'),
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ],
                           if (described.preview.isNotEmpty) ...[
                             const SizedBox(height: 12),
                             Container(
@@ -838,7 +851,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 ).colorScheme.surfaceContainerHighest,
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: Text(described.preview),
+                              child: ConnectorPreviewText(
+                                card: described,
+                                language: widget.language,
+                              ),
                             ),
                           ],
                         ],

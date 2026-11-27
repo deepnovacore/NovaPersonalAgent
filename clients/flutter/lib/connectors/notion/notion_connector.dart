@@ -17,7 +17,7 @@ class NotionConnector extends AccountConnector {
   NotionConnector({
     LifePersistence? persistence,
     McpOAuth? oauth,
-    this.connect = _defaultConnect,
+    NotionCall Function(String access)? connect,
     DateTime Function()? now,
   }) : persistence = persistence ?? SecureContextPersistence('nova.notion.v1'),
        oauth =
@@ -26,21 +26,35 @@ class NotionConnector extends AccountConnector {
              endpoint: notionMcpEndpoint,
              clientName: 'Nova Personal Agent',
            ),
+       _injected = connect,
        now = now ?? DateTime.now;
 
   final LifePersistence persistence;
   final McpOAuth oauth;
   final DateTime Function() now;
 
-  /// Opens an MCP session with the given access token.
-  final NotionCall Function(String access) connect;
+  final NotionCall Function(String access)? _injected;
+  McpClient? _client;
 
-  static NotionCall _defaultConnect(String access) {
+  /// Opens an MCP session with the given access token. The client is kept
+  /// so [_dropCall] can close its HTTP connections.
+  NotionCall connect(String access) {
+    final injected = _injected;
+    if (injected != null) return injected(access);
     final client = McpClient(
       notionMcpEndpoint,
       headers: {'Authorization': 'Bearer $access'},
     );
+    _client = client;
     return (tool, args) => client.callTool(tool, args);
+  }
+
+  /// Forgets the open session and closes its client.
+  void _dropCall() {
+    _call = null;
+    final client = _client;
+    _client = null;
+    client?.close();
   }
 
   @override
@@ -101,7 +115,7 @@ class NotionConnector extends AccountConnector {
       final tokens = await oauth.signIn();
       if (generation != _generation) return false;
       _tokens = tokens;
-      _call = null;
+      _dropCall();
       _workspace = await _workspaceName();
       if (generation != _generation) return false;
       await _save();
@@ -139,7 +153,7 @@ class NotionConnector extends AccountConnector {
     _refreshing = null;
     _tokens = null;
     _workspace = null;
-    _call = null;
+    _dropCall();
     await persistence.write('');
     _set(AccountState.off);
   }
@@ -154,7 +168,7 @@ class NotionConnector extends AccountConnector {
         throw const ConnectorFailure('unauthorized');
       }
       _tokens = next;
-      _call = null;
+      _dropCall();
       await _save();
     } on ConnectorFailure catch (failure) {
       if (generation == _generation && failure.code == 'unauthorized') {
@@ -205,6 +219,7 @@ class NotionConnector extends AccountConnector {
               'properties': {
                 'query': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description': 'Words to look for.',
                 },
               },
@@ -223,6 +238,7 @@ class NotionConnector extends AccountConnector {
               'properties': {
                 'page': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description': 'A Notion link or page id from notion.search.',
                 },
               },
@@ -241,15 +257,18 @@ class NotionConnector extends AccountConnector {
               'properties': {
                 'page': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description': 'A Notion link or page id.',
                 },
                 'page_title': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description':
                       'The page\'s title, shown to the user when they confirm.',
                 },
                 'content': {
                   'type': 'string',
+                  'maxLength': 50000,
                   'description': 'Markdown to add at the end of the page.',
                 },
               },
@@ -267,10 +286,15 @@ class NotionConnector extends AccountConnector {
             {
               'type': 'object',
               'properties': {
-                'title': {'type': 'string'},
-                'content': {'type': 'string', 'description': 'Markdown body.'},
+                'title': {'type': 'string', 'maxLength': 500},
+                'content': {
+                  'type': 'string',
+                  'maxLength': 50000,
+                  'description': 'Markdown body.',
+                },
                 'parent': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description':
                       'Optional Notion link or id of the page to put it under. Omit for a private top-level page.',
                 },
@@ -288,10 +312,12 @@ class NotionConnector extends AccountConnector {
   /// own label is never shown, so without this the card can only show an id.
   /// Null when Notion is off, slow or does not say.
   Future<String?> pageTitle(String page) async {
-    if (_state != AccountState.on || page.trim().isEmpty) return null;
+    // The model's text is checked before any request leaves the device.
+    final id = notionPageId(page);
+    if (_state != AccountState.on || id == null) return null;
     try {
       final result = await _invoke('notion-fetch', {
-        'id': page.trim(),
+        'id': id,
       }).timeout(const Duration(seconds: 4));
       if (result.failed) return null;
       final decoded = jsonDecode(result.text);
@@ -374,15 +400,15 @@ typedef NotionCall =
               args: {'query': s('query'), 'query_type': 'internal'},
             );
     case 'notion.fetch':
-      return s('page').isEmpty
-          ? null
-          : (tool: 'notion-fetch', args: {'id': s('page')});
+      final id = notionPageId(s('page'));
+      return id == null ? null : (tool: 'notion-fetch', args: {'id': id});
     case 'notion.append':
-      if (s('page').isEmpty || s('content').isEmpty) return null;
+      final page = notionPageId(s('page'));
+      if (page == null || s('content').isEmpty) return null;
       return (
         tool: 'notion-update-page',
         args: {
-          'page_id': s('page'),
+          'page_id': page,
           'command': 'insert_content',
           'content': s('content'),
           'position': {'type': 'end'},
@@ -410,9 +436,15 @@ typedef NotionCall =
   return null;
 }
 
-/// The 32-hex page id inside a Notion link or id, or null.
+/// The 32-hex page id inside a Notion link, a bare 32-hex id or a UUID, or
+/// null. A trailing slash, query string or fragment on a link is ignored.
 String? notionPageId(String raw) {
-  final hex = raw.replaceAll('-', '');
-  final match = RegExp(r'([0-9a-fA-F]{32})(?:[?#]|$)').firstMatch(hex);
+  var text = raw.trim();
+  final cut = text.indexOf(RegExp(r'[?#]'));
+  if (cut >= 0) text = text.substring(0, cut);
+  text = text.replaceAll(RegExp(r'/+$'), '');
+  final match = RegExp(
+    r'([0-9a-fA-F]{32})$',
+  ).firstMatch(text.replaceAll('-', ''));
   return match?[1]?.toLowerCase();
 }
