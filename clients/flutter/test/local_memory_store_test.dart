@@ -647,6 +647,235 @@ void main() {
     addTearDown(reopened.close);
     expect(reopened.recall('entry', limit: 50), hasLength(20));
   });
+
+  group('observed memories', () {
+    const observed = LocalMemoryEntry.observedOrigin;
+
+    Map<String, dynamic> json({Map<String, dynamic> extra = const {}}) => {
+      'id': 'a',
+      'kind': 'fact',
+      'text': 't',
+      'quote': 'q',
+      'createdAt': '2026-01-01T00:00:00Z',
+      'forgottenAt': null,
+      ...extra,
+    };
+
+    test('toJson omits origin and source when null, fromJson reads them', () {
+      final plain = LocalMemoryEntry.fromJson(json());
+      expect(plain.origin, isNull);
+      expect(plain.source, isNull);
+      expect(plain.toJson().containsKey('origin'), isFalse);
+      expect(plain.toJson().containsKey('source'), isFalse);
+      final entry = LocalMemoryEntry.fromJson(
+        json(extra: {'origin': observed, 'source': 'local:chat:1'}),
+      );
+      expect(entry.origin, observed);
+      expect(entry.source, 'local:chat:1');
+      expect(entry.toJson()['origin'], observed);
+      expect(entry.toJson()['source'], 'local:chat:1');
+    });
+
+    test('fromJson rejects another origin or a source over 512 chars', () {
+      expect(
+        () => LocalMemoryEntry.fromJson(json(extra: {'origin': 'user'})),
+        throwsFormatException,
+      );
+      expect(
+        () => LocalMemoryEntry.fromJson(
+          json(extra: {'origin': observed, 'source': 'x' * 513}),
+        ),
+        throwsFormatException,
+      );
+      expect(
+        LocalMemoryEntry.fromJson(
+          json(extra: {'origin': observed, 'source': 'x' * 512}),
+        ).source,
+        hasLength(512),
+      );
+    });
+
+    test('a ledger written without the fields still loads', () async {
+      final legacy = MemoryPersistence()
+        ..value = jsonEncode({
+          'schema_version': 1,
+          'entries': [json()],
+        });
+      final reopened = LocalMemoryStore(legacy);
+      await reopened.open();
+      addTearDown(reopened.close);
+      expect(reopened.available, isTrue);
+      expect(reopened.active.single.origin, isNull);
+    });
+
+    test('saveObserved saves a fact with origin and source', () async {
+      final entry = await store.saveObserved(
+        text: '手冲咖啡',
+        quote: '周末都在家练手冲咖啡',
+        source: 'local:chat:1',
+      );
+      expect(entry, isNotNull);
+      expect(entry!.kind, 'fact');
+      expect(entry.origin, observed);
+      expect(entry.source, 'local:chat:1');
+      expect(store.active.single.id, entry.id);
+      expect(store.recall('手冲').single.id, entry.id);
+    });
+
+    test('saveObserved declines duplicates after normalisation', () async {
+      expect(
+        await store.saveObserved(text: 'Rust Dev', quote: 'q', source: 's'),
+        isNotNull,
+      );
+      expect(
+        await store.saveObserved(text: 'rust dev', quote: 'q', source: 's2'),
+        isNull,
+      );
+      expect(
+        await store.saveObserved(
+          text: 'ＲＵＳＴ\u3000ＤＥＶ',
+          quote: 'q',
+          source: 's3',
+        ),
+        isNull,
+      );
+      // Also against a memory the user saved.
+      await save('green tea');
+      expect(
+        await store.saveObserved(text: 'GREEN TEA', quote: 'q', source: 's'),
+        isNull,
+      );
+      expect(store.active, hasLength(2));
+    });
+
+    test(
+      'saveObserved declines empty, over-long, full and unavailable',
+      () async {
+        expect(
+          await store.saveObserved(text: ' ', quote: 'q', source: 's'),
+          isNull,
+        );
+        expect(
+          await store.saveObserved(text: 't', quote: ' ', source: 's'),
+          isNull,
+        );
+        expect(
+          await store.saveObserved(text: '字' * 201, quote: 'q', source: 's'),
+          isNull,
+        );
+        expect(
+          await store.saveObserved(text: '字' * 200, quote: 'q', source: 's'),
+          isNotNull,
+        );
+        for (var i = 0; i < 199; i++) {
+          expect(
+            await store.saveObserved(text: 'item $i', quote: 'q', source: 's'),
+            isNotNull,
+          );
+        }
+        expect(store.active, hasLength(200));
+        expect(
+          await store.saveObserved(text: 'one more', quote: 'q', source: 's'),
+          isNull,
+        );
+        // A forgotten slot frees room again.
+        await store.forget(store.active.first.id);
+        expect(
+          await store.saveObserved(text: 'one more', quote: 'q', source: 's'),
+          isNotNull,
+        );
+
+        final unreadable = LocalMemoryStore(MemoryPersistence());
+        addTearDown(unreadable.close);
+        expect(
+          await unreadable.saveObserved(text: 't', quote: 'q', source: 's'),
+          isNull,
+        );
+        await store.close();
+        expect(
+          await store.saveObserved(text: 'late', quote: 'q', source: 's'),
+          isNull,
+        );
+      },
+    );
+
+    test('an observed memory survives reopen from disk', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'local-observed-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/local_memory.json');
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      await store.saveObserved(
+        text: '后端开发',
+        quote: '我做后端开发',
+        source: 'local:c:1',
+      );
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      final entry = store.active.single;
+      expect(entry.origin, observed);
+      expect(entry.source, 'local:c:1');
+      expect(entry.quote, '我做后端开发');
+    });
+
+    test(
+      'retireObserved forgets only observed entries of those sources',
+      () async {
+        final a = await store.saveObserved(
+          text: 'alpha',
+          quote: 'q',
+          source: 's1',
+        );
+        await store.saveObserved(text: 'beta', quote: 'q', source: 's2');
+        await store.saveObserved(text: 'gamma', quote: 'q', source: 's1');
+        final mine = await store.save(
+          kind: 'fact',
+          text: 'delta',
+          quote: 's1',
+          userUtterance: 's1',
+        );
+        expect(mine.source, isNull);
+        expect(await store.retireObserved({'s1'}), 2);
+        expect(store.active.map((e) => e.text), ['beta', 'delta']);
+        expect(await store.retireObserved({'s1'}), 0);
+        expect(await store.retireObserved({}), 0);
+        expect(store.recall('alpha'), isEmpty);
+        expect(a, isNotNull);
+      },
+    );
+
+    test(
+      'a forgotten observed entry keeps origin and source in its tombstone',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'local-observed-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final file = File('${directory.path}/local_memory.json');
+        await store.close();
+        store = LocalMemoryStore(FileLifePersistence(file));
+        await store.open();
+        await store.saveObserved(text: 'alpha', quote: 'quote', source: 's1');
+        expect(await store.retireObserved({'s1'}), 1);
+        final data = jsonDecode(await file.readAsString());
+        final tomb = data['entries'].single;
+        expect(tomb['text'], '');
+        expect(tomb['quote'], '');
+        expect(tomb['forgottenAt'], isNotNull);
+        expect(tomb['origin'], observed);
+        expect(tomb['source'], 's1');
+        await store.close();
+        store = LocalMemoryStore(FileLifePersistence(file));
+        await store.open();
+        expect(store.available, isTrue);
+        expect(store.active, isEmpty);
+      },
+    );
+  });
 }
 
 class _FailingPersistence implements LifePersistence {

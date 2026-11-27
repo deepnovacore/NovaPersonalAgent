@@ -13,6 +13,7 @@ import '../space/space_samples.dart';
 import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
+import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
@@ -363,6 +364,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   (int, String, bool)? _profileUiState;
   ProfileAgent? profileAgent;
   ProfileAcceptanceDiagnostics? _profileDiagnostics;
+  LocalMemoryObserver? _memoryObserver;
+  Timer? _memoryObserverTimer;
+
+  /// A round of on-device memory once the chat has been quiet for a moment,
+  /// never while a reply is streaming.
+  void _scheduleMemoryObserver() {
+    _memoryObserverTimer?.cancel();
+    if (ModelActivity.busy || _memoryObserver == null) return;
+    _memoryObserverTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && !ModelActivity.busy) unawaited(_memoryObserver?.run());
+    });
+  }
+
   ProfileGenerationCoordinator? profileGeneration;
 
   /// What the run under way last said, for Nova's progress line.
@@ -1153,6 +1167,45 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       return;
     }
     _profileDiagnostics = diagnostics;
+    if (_memoryObserver == null) {
+      _memoryObserver = LocalMemoryObserver(
+        // Memory extraction follows the conversation model unless a support
+        // model is set, which is always a cloud one.
+        localModel: () async {
+          if (await models.readSupportDraft() != null) return null;
+          final conversation = await models.read();
+          return conversation?.isLocal == true ? conversation!.model : null;
+        },
+        readMessages: () async => [
+          for (final record in await EvidenceHub(connector.sources).readLocal())
+            if (record['source'] == 'chat') record,
+        ],
+        store: () => _localMemory,
+        persistence: SecureContextPersistence('nova.memory.observer.v1'),
+        // Only on a model that is already in memory: noticing what to
+        // remember never loads 1.7 GB of weights by itself.
+        generate: (model, turns, maxTokens) async {
+          final runtime = LocalRuntime.instance;
+          if (runtime.loadedLlmDirectory == null) {
+            throw const LocalModelException('not_loaded', '本地模型未加载');
+          }
+          final epoch = runtime.epoch;
+          await runtime.ensureLlm(model, epoch: epoch);
+          return runtime.generateBackground(epoch, turns, maxTokens: maxTokens);
+        },
+        publishedEvidence: () => {
+          for (final entry
+              in profile.repository.value?['entries'] as List? ?? const [])
+            if (entry is Map) ...(entry['evidence_ids'] as List).cast<String>(),
+        },
+        busy: () => ModelActivity.busy,
+        onChanged: () {
+          if (mounted) _profileChanges.value++;
+        },
+      );
+      ModelActivity.streaming.addListener(_scheduleMemoryObserver);
+      _scheduleMemoryObserver();
+    }
     generation.addListener(_profileChanged);
     setState(() {
       profileAgent = profile;
@@ -2410,6 +2463,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     lifeHost.removeListener(_lifeChanged);
     PersonaStore.shared.removeListener(_personaChanged);
     profileGeneration?.removeListener(_profileChanged);
+    ModelActivity.streaming.removeListener(_scheduleMemoryObserver);
+    _memoryObserverTimer?.cancel();
     profileProgress?.dispose();
     profileGeneration?.dispose();
     profileAgent?.dispose();

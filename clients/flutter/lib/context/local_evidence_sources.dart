@@ -96,7 +96,12 @@ class MemoryEvidenceSource implements EvidenceSource {
   Duration? get retention => null;
 
   List<Map<String, dynamic>> _all() {
-    final active = store()?.active ?? const <LocalMemoryEntry>[];
+    // An observed memory restates a conversation message that is already
+    // evidence; reading it again would count the same sentence twice.
+    final active = [
+      for (final entry in store()?.active ?? const <LocalMemoryEntry>[])
+        if (entry.origin != LocalMemoryEntry.observedOrigin) entry,
+    ];
     return [
       for (final entry in active.skip(
         active.length > limit ? active.length - limit : 0,
@@ -134,11 +139,7 @@ String _short(String text, int limit) =>
 /// System Calendar events and Reminders, read without ever prompting: while
 /// access is not granted the source is simply not ready.
 class CalendarEvidenceSource implements EvidenceSource {
-  CalendarEvidenceSource(
-    this.query, {
-    this.language = 'en',
-    this.getLanguage,
-  });
+  CalendarEvidenceSource(this.query, {this.language = 'en', this.getLanguage});
 
   /// The native read (`scope`: `calendar` or `reminders`). It throws or
   /// reports `available: false` without access.

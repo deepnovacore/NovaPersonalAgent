@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:nova_local_ai/nova_local_ai.dart'
     show LocalLlmDone, LocalLlmEvent, LocalLlmReasoning, LocalLlmText;
 
+import '../agent_core/model_activity.dart';
 import '../agent_core/model_client.dart';
 import 'local_model_manager.dart';
 import 'local_runtime.dart';
@@ -262,6 +263,7 @@ class LocalModelClient extends ModelClient {
     var outputBytes = 0;
     void end([Object? error]) {
       if (out.isClosed) return;
+      ModelActivity.streaming.value--;
       deadline?.cancel();
       _stopLocal = null;
       if (error != null) out.addError(error);
@@ -336,6 +338,9 @@ class LocalModelClient extends ModelClient {
 
     out = StreamController<Map<String, dynamic>>(
       onListen: () {
+        // A reply on the on-device model is a reply to the user like any other: background
+        // work waits for it.
+        ModelActivity.streaming.value++;
         _stopLocal = () => end(const AgentFailure('cancelled'));
         deadline = Timer(
           maxDuration,

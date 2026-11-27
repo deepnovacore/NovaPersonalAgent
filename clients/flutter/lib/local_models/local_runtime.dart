@@ -388,7 +388,12 @@ class LocalRuntime with WidgetsBindingObserver {
     return contextTokens;
   }
 
-  /// Starts a generation on the LLM [ensureLlm] loaded for the request that read [epoch].
+  /// Completes when the background request in progress, if any, has left the engine.
+  Future<void>? _backgroundRequest;
+
+  /// Starts a generation on the LLM [ensureLlm] loaded for the request that read [epoch]. The
+  /// user's turn takes the engine from a [generateBackground] request in progress, which ends
+  /// with `cancelled` and is repeated by its caller later.
   Stream<LocalLlmEvent> generate(
     int epoch,
     List<Map<String, String>> messages, {
@@ -396,7 +401,46 @@ class LocalRuntime with WidgetsBindingObserver {
     bool thinking = false,
   }) {
     ensureCurrent(epoch);
-    return llm.generate(messages, maxTokens: maxTokens, thinking: thinking);
+    final background = _backgroundRequest;
+    if (background == null) {
+      return llm.generate(messages, maxTokens: maxTokens, thinking: thinking);
+    }
+    return () async* {
+      await _engine(llm.cancel).catchError((_) {});
+      await background;
+      ensureCurrent(epoch);
+      yield* llm.generate(messages, maxTokens: maxTokens, thinking: thinking);
+    }();
+  }
+
+  /// One whole request of background work (noticing what to remember) on the LLM already in
+  /// memory, answered as its full text. Throws [LocalModelException]: `busy` while another
+  /// background request runs, `cancelled` when the user's turn took the engine, otherwise the
+  /// engine's own code. The engine keeps one conversation cache, so the next chat turn after a
+  /// background request re-reads its history once.
+  Future<String> generateBackground(
+    int epoch,
+    List<Map<String, String>> messages, {
+    int maxTokens = 96,
+  }) async {
+    ensureCurrent(epoch);
+    if (_backgroundRequest != null) {
+      throw const LocalModelException('busy', '本地模型正在使用');
+    }
+    final done = Completer<void>();
+    _backgroundRequest = done.future;
+    try {
+      final text = StringBuffer();
+      await for (final event in llm.generate(messages, maxTokens: maxTokens)) {
+        if (event is LocalLlmText) text.write(event.text);
+      }
+      return '$text';
+    } on PlatformException catch (error) {
+      throw LocalModelException(error.code, error.message ?? error.code);
+    } finally {
+      _backgroundRequest = null;
+      done.complete();
+    }
   }
 
   /// The engine reported it holds no model; the next turn loads it again.

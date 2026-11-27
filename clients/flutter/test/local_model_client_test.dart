@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
+import 'package:nova_mobile/agent_core/model_activity.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
@@ -512,6 +513,78 @@ void main() {
         ),
       ),
     );
+  });
+
+  group('ModelActivity', () {
+    late int before;
+    setUp(() => before = ModelActivity.streaming.value);
+
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test('counts from listen until done, once', () async {
+      final client = LocalModelClient(_Cloud(), runtime: runtime);
+      final stream = client.stream(_local, [
+        {'role': 'user', 'content': 'q'},
+      ]);
+      expect(ModelActivity.streaming.value, before, reason: 'not listened');
+      final done = stream.toList();
+      expect(ModelActivity.streaming.value, before + 1);
+      await started();
+      llm.text('a');
+      await settle();
+      expect(ModelActivity.streaming.value, before + 1);
+      llm.done();
+      await done;
+      await settle();
+      expect(ModelActivity.streaming.value, before);
+    });
+
+    test('returns after an error, once', () async {
+      final client = LocalModelClient(_Cloud(), runtime: runtime);
+      final done = client.stream(_local, [
+        {'role': 'user', 'content': 'q'},
+      ]).toList();
+      final failed = expectLater(done, throwsA(isA<AgentFailure>()));
+      await started();
+      expect(ModelActivity.streaming.value, before + 1);
+      llm.fail('generation_failed');
+      await failed;
+      await settle();
+      expect(ModelActivity.streaming.value, before);
+    });
+
+    test('returns when the subscription is cancelled, once', () async {
+      final client = LocalModelClient(_Cloud(), runtime: runtime);
+      final subscription = client
+          .stream(_local, [
+            {'role': 'user', 'content': 'q'},
+          ])
+          .listen((_) {});
+      await started();
+      expect(ModelActivity.streaming.value, before + 1);
+      await subscription.cancel();
+      await settle();
+      expect(ModelActivity.streaming.value, before);
+      // Late engine events must not decrement again.
+      llm.text('late');
+      await settle();
+      expect(ModelActivity.streaming.value, before);
+    });
+
+    test('returns when the stream fails before the engine starts', () async {
+      final client = LocalModelClient(_Cloud(), runtime: runtime);
+      client.cancel();
+      await expectLater(
+        client.stream(_local, const []),
+        emitsError(isA<AgentFailure>()),
+      );
+      await settle();
+      expect(ModelActivity.streaming.value, before);
+    });
   });
 
   test('cancel stops the generation in the engine', () async {

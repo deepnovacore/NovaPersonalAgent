@@ -14,8 +14,19 @@ final class LocalMemoryEntry {
     required this.quote,
     required this.createdAt,
     this.forgottenAt,
+    this.origin,
+    this.source,
   });
   final String id, kind, text, quote;
+
+  /// [observedOrigin] for a memory the on-device model noticed in a
+  /// conversation; null for one the user asked for or a persona seeded. Only
+  /// an observed memory is ever replaced automatically.
+  final String? origin;
+
+  /// The evidence id of the message an observed memory quotes.
+  final String? source;
+  static const observedOrigin = 'observed';
   final DateTime createdAt;
   final DateTime? forgottenAt;
 
@@ -26,6 +37,8 @@ final class LocalMemoryEntry {
     'quote': quote,
     'createdAt': createdAt.toUtc().toIso8601String(),
     'forgottenAt': forgottenAt?.toUtc().toIso8601String(),
+    'origin': ?origin,
+    'source': ?source,
   };
 
   factory LocalMemoryEntry.fromJson(Map<String, dynamic> value) {
@@ -38,8 +51,12 @@ final class LocalMemoryEntry {
       forgottenAt: value['forgottenAt'] == null
           ? null
           : DateTime.parse(value['forgottenAt'] as String),
+      origin: value['origin'] as String?,
+      source: value['source'] as String?,
     );
     if (entry.id.isEmpty ||
+        (entry.origin != null && entry.origin != observedOrigin) ||
+        (entry.source?.length ?? 0) > 512 ||
         entry.id.length > 256 ||
         !['fact', 'preference'].contains(entry.kind) ||
         entry.text.runes.length > 200 ||
@@ -308,6 +325,72 @@ final class LocalMemoryStore {
     return entry;
   });
 
+  /// Saves a memory the on-device model noticed: [text] names it, [quote] is
+  /// what the user said and [source] the evidence id of that message. Null
+  /// (nothing saved) when the same text is already remembered or the store
+  /// is full or unavailable: an observation never fails the caller.
+  Future<LocalMemoryEntry?> saveObserved({
+    required String text,
+    required String quote,
+    required String source,
+  }) async {
+    try {
+      return await _serial(() async {
+        final active = _entries.where((e) => e.forgottenAt == null);
+        if (!available ||
+            text.trim().isEmpty ||
+            text.runes.length > 200 ||
+            quote.trim().isEmpty ||
+            source.isEmpty ||
+            source.length > 512 ||
+            active.length >= 200 ||
+            active.any((e) => _normalize(e.text) == _normalize(text))) {
+          return null;
+        }
+        final entry = LocalMemoryEntry(
+          id: requestId(),
+          kind: 'fact',
+          text: text,
+          quote: quote,
+          createdAt: DateTime.now().toUtc(),
+          origin: LocalMemoryEntry.observedOrigin,
+          source: source,
+        );
+        try {
+          await _commit([..._entries, entry]);
+        } on LocalMemoryFailure {
+          return null;
+        }
+        return entry;
+      });
+    } on LocalMemoryFailure {
+      // A closed store.
+      return null;
+    }
+  }
+
+  /// Forgets the observed memories that quote one of [sources]: something
+  /// better now stands for those messages. Memories the user asked for are
+  /// never touched. Returns how many were forgotten.
+  Future<int> retireObserved(Set<String> sources) async {
+    final ids = [
+      for (final entry in active)
+        if (entry.origin == LocalMemoryEntry.observedOrigin &&
+            sources.contains(entry.source))
+          entry.id,
+    ];
+    var retired = 0;
+    for (final id in ids) {
+      try {
+        await forget(id);
+        retired++;
+      } on LocalMemoryFailure {
+        // Left for the next pass.
+      }
+    }
+    return retired;
+  }
+
   /// Everything remembered and not forgotten, oldest first.
   List<LocalMemoryEntry> get active => available
       ? [
@@ -346,6 +429,8 @@ final class LocalMemoryStore {
         quote: '',
         createdAt: entry.createdAt,
         forgottenAt: DateTime.now().toUtc(),
+        origin: entry.origin,
+        source: entry.source,
       );
       await _commit(next);
     }

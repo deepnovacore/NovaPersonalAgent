@@ -336,6 +336,150 @@ void main() {
     },
   );
 
+  group('generateBackground', () {
+    test('returns the concatenated text and passes maxTokens', () async {
+      final epoch = runtime.epoch;
+      await runtime.ensureLlm(iosLocalLlmId, epoch: epoch);
+      final result = runtime.generateBackground(epoch, const [
+        {'role': 'user', 'content': 'q'},
+      ], maxTokens: 33);
+      llm
+        ..reasoning('hidden')
+        ..text('ab')
+        ..text('cd')
+        ..done();
+      expect(await result, 'abcd');
+      expect(llm.generations.single.maxTokens, 33);
+      expect(llm.cancels, 0);
+    });
+
+    test('defaults maxTokens to 96', () async {
+      final epoch = runtime.epoch;
+      final result = runtime.generateBackground(epoch, const []);
+      llm.done();
+      await result;
+      expect(llm.generations.single.maxTokens, 96);
+    });
+
+    test('a second request while one runs is busy', () async {
+      final epoch = runtime.epoch;
+      final first = runtime.generateBackground(epoch, const []);
+      await expectLater(
+        runtime.generateBackground(epoch, const []),
+        throwsA(
+          isA<LocalModelException>().having((e) => e.code, 'code', 'busy'),
+        ),
+      );
+      expect(llm.generations, hasLength(1));
+      llm
+        ..text('x')
+        ..done();
+      expect(await first, 'x');
+    });
+
+    test('an engine PlatformException keeps its code', () async {
+      final epoch = runtime.epoch;
+      final result = runtime.generateBackground(epoch, const []);
+      llm.fail('context_overflow');
+      await expectLater(
+        result,
+        throwsA(
+          isA<LocalModelException>().having(
+            (e) => e.code,
+            'code',
+            'context_overflow',
+          ),
+        ),
+      );
+    });
+
+    test('a new request can start after success or error', () async {
+      final epoch = runtime.epoch;
+      final failed = runtime.generateBackground(epoch, const []);
+      llm.fail('generation_failed');
+      await expectLater(failed, throwsA(isA<LocalModelException>()));
+      final ok = runtime.generateBackground(epoch, const []);
+      llm
+        ..text('1')
+        ..done();
+      expect(await ok, '1');
+      final again = runtime.generateBackground(epoch, const []);
+      llm
+        ..text('2')
+        ..done();
+      expect(await again, '2');
+      expect(llm.generations, hasLength(3));
+    });
+
+    test(
+      'a foreground generate cancels it and starts only afterwards',
+      () async {
+        final epoch = runtime.epoch;
+        await runtime.ensureLlm(iosLocalLlmId, epoch: epoch);
+        final background = runtime.generateBackground(epoch, const []);
+        final backgroundStream = llm.current!;
+        final backgroundResult = expectLater(
+          background,
+          throwsA(
+            isA<LocalModelException>().having(
+              (e) => e.code,
+              'code',
+              'cancelled',
+            ),
+          ),
+        );
+        final events = <LocalLlmEvent>[];
+        final foreground = runtime
+            .generate(epoch, const [
+              {'role': 'user', 'content': 'hi'},
+            ])
+            .listen(events.add);
+        await pumpEventQueue();
+        expect(llm.cancels, 1);
+        expect(
+          llm.generations,
+          hasLength(1),
+          reason: 'waits for the background',
+        );
+        backgroundStream.addError(PlatformException(code: 'cancelled'));
+        unawaited(backgroundStream.close());
+        await backgroundResult;
+        await pumpEventQueue();
+        expect(llm.generations, hasLength(2));
+        expect(llm.log.sublist(llm.log.length - 3), [
+          'generate',
+          'cancel',
+          'generate',
+        ]);
+        llm
+          ..text('yo')
+          ..done();
+        await pumpEventQueue();
+        expect(events.whereType<LocalLlmText>().single.text, 'yo');
+        await foreground.cancel();
+      },
+    );
+
+    test('a foreground generate with no background goes straight on', () async {
+      final epoch = runtime.epoch;
+      await runtime.ensureLlm(iosLocalLlmId, epoch: epoch);
+      final sub = runtime.generate(epoch, const []).listen((_) {});
+      await pumpEventQueue();
+      expect(llm.cancels, 0);
+      expect(llm.generations, hasLength(1));
+      await sub.cancel();
+      // After a finished background request it is straight again.
+      final background = runtime.generateBackground(epoch, const []);
+      llm.done();
+      await background;
+      final again = runtime.generate(epoch, const []).listen((_) {});
+      await pumpEventQueue();
+      expect(llm.cancels, 0);
+      expect(llm.generations, hasLength(3));
+      await again.cancel();
+    });
+  });
+
   group('NovaLocalAiTransport', () {
     const channel = MethodChannel('nova/local_ai/v1');
     final messenger = binding.defaultBinaryMessenger;
