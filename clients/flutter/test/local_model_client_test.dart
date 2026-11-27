@@ -13,11 +13,33 @@ import 'package:nova_mobile/local_models/local_model_client.dart';
 import 'package:nova_mobile/local_models/local_runtime.dart';
 
 import 'agent_core_test.dart' show MemoryPersistence;
+import 'agent_host_capabilities_test.dart' show fullWorkspaceTools;
 import 'support/local_model_fixture.dart';
 
 class _LocalSettings extends ModelSettings {
   @override
   Future<ModelConfiguration?> read() async => _local;
+}
+
+class _CloudSettings extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => ModelConfiguration(
+    endpoint: 'https://model.example/v1',
+    model: 'm',
+    key: 'k',
+  );
+}
+
+/// A cloud endpoint whose deltas claim the on-device model wrote them.
+class _Spoofing extends ModelClient {
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration configuration,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) async* {
+    yield {'served_by': 'local', 'content': 'cloud'};
+  }
 }
 
 class _Cloud extends ModelClient {
@@ -41,6 +63,25 @@ class _Cloud extends ModelClient {
     calls.add((configuration, messages));
     toolSets.add(tools);
     yield {'content': 'cloud'};
+  }
+}
+
+/// Records what the host hands the on-device client.
+class _Recorded extends ModelClient {
+  _Recorded(this.inner);
+  final LocalModelClient inner;
+  final tools = <List<Map<String, dynamic>>>[];
+  final sent = <List<Map<String, dynamic>>>[];
+
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration configuration,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) {
+    this.tools.add(tools);
+    sent.add(messages);
+    return inner.stream(configuration, messages, tools: tools);
   }
 }
 
@@ -156,6 +197,7 @@ void main() {
         ..done();
       await done.future;
       expect(deltas, [
+        localServedByDelta,
         {'reasoning': 'think'},
         {'content': 'Hi'},
         {'content': '!'},
@@ -238,6 +280,93 @@ void main() {
         {'role': 'user', 'content': '帮我订一张机票'},
       ]);
       expect(llm.loads, hasLength(1));
+    },
+  );
+
+  test(
+    'on-device replies are stored as served locally; the host offers them no tools',
+    () async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final conversation = await store.create();
+      var contextAsked = 0;
+      final client = _Recorded(
+        LocalModelClient(ModelClient(), runtime: runtime),
+      );
+      final host = AgentCoreHost(
+        store: store,
+        settings: _LocalSettings(),
+        clientFactory: () => client,
+        tools: fullWorkspaceTools(),
+        additionalContext: (_) async {
+          contextAsked++;
+          return 'Private connector context';
+        },
+      );
+      addTearDown(host.dispose);
+      Future<void> turn(String text, String reply) async {
+        llm.current = null;
+        final sent = host.send(conversation, text, approve: (_) async => true);
+        await started();
+        llm
+          ..text(reply)
+          ..done();
+        await sent;
+        expect(host.error, isNull);
+      }
+
+      List<Map> replies() => [
+        for (final m in store.conversation(conversation)['messages'] as List)
+          if (m['role'] == 'assistant') m as Map,
+      ];
+
+      await turn('你好', '你好！');
+      expect(replies().single['served_by'], 'local');
+      expect(store.conversation(conversation)['local_hint_shown'], isNull);
+      expect(
+        ConversationStore.localHintReply(store.conversation(conversation)),
+        same(replies().single),
+      );
+      expect(client.tools.single, isEmpty);
+      expect(contextAsked, 0);
+      final system = client.sent.single
+          .where((m) => m['role'] == 'system')
+          .map((m) => m['content'] as String)
+          .join('\n');
+      expect(system, isNot(contains('shell_execute')));
+      expect(system, isNot(contains('Private connector context')));
+
+      // Writing on moves past the hint, for good.
+      await turn('再聊聊', '好呀。');
+      expect(store.conversation(conversation)['local_hint_shown'], isTrue);
+      expect(replies().map((m) => m['served_by']), ['local', 'local']);
+      expect(
+        ConversationStore.localHintReply(store.conversation(conversation)),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'cloud replies carry no served_by, even when a delta claims it',
+    () async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final conversation = await store.create();
+      final host = AgentCoreHost(
+        store: store,
+        settings: _CloudSettings(),
+        clientFactory: () => LocalModelClient(_Spoofing(), runtime: runtime),
+      );
+      addTearDown(host.dispose);
+      await host.send(conversation, 'hi');
+      final reply = (store.conversation(conversation)['messages'] as List).last;
+      expect(reply['content'], 'cloud');
+      expect((reply as Map).containsKey('served_by'), isFalse);
+      expect(
+        ConversationStore.localHintReply(store.conversation(conversation)),
+        isNull,
+      );
     },
   );
 
@@ -391,6 +520,7 @@ void main() {
         {'role': 'user', 'content': 'q'},
       ]),
       emitsInOrder([
+        localServedByDelta,
         {'content': 'a'},
         emitsError(
           isA<AgentFailure>().having((e) => e.code, 'code', 'cancelled'),
@@ -425,7 +555,12 @@ void main() {
         LocalModelClient(ModelClient(), runtime: runtime).stream(_local, [
           {'role': 'user', 'content': 'q'},
         ]),
-        emitsError(isA<AgentFailure>().having((e) => e.code, 'code', expected)),
+        emitsInOrder([
+          localServedByDelta,
+          emitsError(
+            isA<AgentFailure>().having((e) => e.code, 'code', expected),
+          ),
+        ]),
       );
       await started();
       llm.fail(code);
@@ -462,13 +597,16 @@ void main() {
       client.stream(_local, [
         {'role': 'user', 'content': 'q'},
       ]),
-      emitsError(
-        isA<AgentFailure>().having(
-          (e) => e.code,
-          'code',
-          'model_response_too_large',
+      emitsInOrder([
+        localServedByDelta,
+        emitsError(
+          isA<AgentFailure>().having(
+            (e) => e.code,
+            'code',
+            'model_response_too_large',
+          ),
         ),
-      ),
+      ]),
     );
     await started();
     llm.text('abcdef');

@@ -142,6 +142,11 @@ List<Map<String, String>> localChatTurns(
   ];
 }
 
+/// The first delta of every on-device reply. The host stores it on the assistant message as
+/// `served_by: "local"`, which is how the chat knows, without reading the reply, that the
+/// on-device model answered (see the one-time "local model only chats" hint).
+const localServedByDelta = <String, dynamic>{'served_by': 'local'};
+
 /// Engine and runtime failures as the agent's error codes.
 AgentFailure localModelFailure(Object error) {
   if (error is AgentFailure) return error;
@@ -293,6 +298,7 @@ class LocalModelClient extends ModelClient {
         for (final message in messages)
           if (message['role'] != 'system') message,
       ], contextTokens - maxTokens - _templateTokens);
+      out.add(Map.of(localServedByDelta));
       generation = runtime
           .generate(
             epoch,

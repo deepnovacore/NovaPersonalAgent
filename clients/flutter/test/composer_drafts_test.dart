@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/conversation/composer_drafts.dart';
@@ -54,5 +55,63 @@ void main() {
     expect(restored.conversation(id)['draft'], 'unfinished');
     await restored.saveDraft(id, '');
     expect(restored.conversation(id).containsKey('draft'), isFalse);
+  });
+
+  test('the local-model hint is recorded once and outlives a clear', () async {
+    final disk = MemoryPersistence();
+    final store = ConversationStore(disk);
+    await store.open();
+    final id = await store.ensureMain();
+    await store.append(id, {'role': 'user', 'content': 'hi'});
+    await store.append(id, {
+      'role': 'assistant',
+      'content': 'hello',
+      'served_by': 'local',
+    });
+    final reply = ConversationStore.localHintReply(store.conversation(id));
+    expect(reply?['content'], 'hello');
+    await store.markLocalHintShown(id);
+    await store.markLocalHintShown('missing');
+    expect(ConversationStore.localHintReply(store.conversation(id)), isNull);
+    await store.clearConversation(id);
+    expect(store.conversation(id)['local_hint_shown'], isTrue);
+
+    // Validation and the backend migration on open keep it.
+    final raw = jsonDecode((await disk.read())!) as Map<String, dynamic>;
+    for (final row in raw['conversations'] as List) {
+      if (row['id'] == id) row['backend'] = 'computer';
+    }
+    await disk.write(jsonEncode(raw));
+    final restored = ConversationStore(disk);
+    await restored.open();
+    expect(restored.conversation(id)['backend'], 'local');
+    expect(restored.conversation(id)['local_hint_shown'], isTrue);
+    await restored.append(id, {
+      'role': 'assistant',
+      'content': 'again',
+      'served_by': 'local',
+    });
+    expect(ConversationStore.localHintReply(restored.conversation(id)), isNull);
+  });
+
+  test('a cloud reply or another conversation leaves the hint alone', () async {
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final local = await store.create();
+    final cloud = await store.create();
+    await store.append(cloud, {'role': 'assistant', 'content': 'cloud'});
+    await store.append(cloud, {'role': 'user', 'content': 'more'});
+    expect(store.conversation(cloud)['local_hint_shown'], isNull);
+    await store.append(local, {
+      'role': 'assistant',
+      'content': 'local',
+      'served_by': 'local',
+    });
+    await store.append(cloud, {'role': 'user', 'content': 'still cloud'});
+    expect(store.conversation(local)['local_hint_shown'], isNull);
+    expect(
+      ConversationStore.localHintReply(store.conversation(local)),
+      isNotNull,
+    );
   });
 }
