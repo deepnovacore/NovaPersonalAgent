@@ -33,7 +33,9 @@ extension _ModelRoutes on _WorkbenchShellState {
         pageContext ?? context,
         host.settings,
         language: language,
-        experienceDefault: _canUseExperience,
+        // 「改回体验模型」 only makes sense once a code has been redeemed.
+        experienceDefault:
+            _canUseExperience && await _experienceSession.enrolled(),
       );
       if (mounted) {
         _update(() => _modelRevision++);

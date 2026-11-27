@@ -191,6 +191,17 @@ final class ExperienceSession {
     return token;
   }
 
+  /// Whether an experience code was redeemed on this phone. Local only: it
+  /// says nothing about whether the server still honours it.
+  Future<bool> enrolled() async {
+    try {
+      final tester = await _storage.read(key: _testerKey);
+      return tester != null && _tester.hasMatch(tester);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<String> enrolledTester() async {
     final tester = await _storage.read(key: _testerKey);
     if (tester == null || !_tester.hasMatch(tester)) {
