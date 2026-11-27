@@ -17,6 +17,7 @@ import '../ui/provider_credentials_sheet.dart';
 import 'voice_settings.dart';
 import '../ui/theme.dart';
 import 'speech_player.dart';
+import 'voice_provider_factory.dart' show voiceTtsAvailable;
 import 'auto_read.dart';
 
 /// A speech service's name as people know it.
@@ -568,7 +569,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           tts: _tts.value,
         );
       } else {
-        await widget.settings.save(_edited);
+        await widget.settings.save(await _callConfiguration());
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
@@ -589,6 +590,28 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
               );
       });
     }
+  }
+
+  /// What the Calls page saves. Realtime leaves recognition and speech as
+  /// they were; outside on-device mode the reading voice is whatever the
+  /// 「朗读」 page last saved, so this page never undoes it.
+  Future<VoiceConfiguration> _callConfiguration() async {
+    final mode = callModeOf(_draft);
+    var config = _edited;
+    if (mode == CallMode.realtime) {
+      config = config.copyWith(
+        asrProvider: _opened.asrProvider,
+        asr: _opened.asr,
+      );
+    }
+    if (mode != CallMode.offline) {
+      final reading = await widget.settings.readDraft() ?? _opened;
+      config = config.copyWith(
+        ttsProvider: reading.ttsProvider,
+        tts: reading.tts,
+      );
+    }
+    return config;
   }
 
   bool get _offersOffline =>
@@ -629,8 +652,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         case CallMode.realtime:
           _draft = _draft.copyWith(pipeline: VoicePipeline.integrated);
         case CallMode.stepwise:
+          final bothLocal =
+              _draft.asrProvider == SpeechProvider.local &&
+              _draft.ttsProvider == SpeechProvider.local;
           _draft = _draft.copyWith(pipeline: VoicePipeline.cascaded);
-          if (current != CallMode.offline) return;
+          // Both halves still on the phone would read as on-device again.
+          if (current != CallMode.offline && !bothLocal) return;
           final before = _beforeOffline;
           _beforeOffline = null;
           if (before != null &&
@@ -650,7 +677,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             _switchProvider(SpeechProvider.gemini, asr: true);
           }
         case CallMode.offline:
-          if (current == CallMode.stepwise) {
+          if (_draft.asrProvider != SpeechProvider.local ||
+              _draft.ttsProvider != SpeechProvider.local) {
             _beforeOffline = (
               _draft.asrProvider,
               _asr.value,
@@ -1494,7 +1522,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     return [
       _autoReadSwitch(),
       _section(t('声音', 'Voice')),
-      if (_offersOffline) ...[
+      // A saved on-device voice always keeps the way back to the cloud.
+      if (_offersOffline || local) ...[
         _sourceTile(local: true),
         _sourceTile(local: false),
         const SizedBox(height: 8),
@@ -1589,6 +1618,19 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       usable = await widget.settings.readForSpeech() != null;
     } catch (_) {
       usable = false;
+    }
+    // On the reading page the voice being set up counts too: saving it
+    // follows, so the switch need not wait for a save and a reopen.
+    if (!usable && widget.speechOnly) {
+      if (_draft.ttsProvider == SpeechProvider.local) {
+        usable = !_localMissing(asr: false);
+      } else {
+        try {
+          usable = voiceTtsAvailable(
+            await widget.settings.resolveSpeechDraft(_edited),
+          );
+        } catch (_) {}
+      }
     }
     if (!mounted) return;
     setState(() => _autoReadNeedsVoice = !usable);

@@ -960,6 +960,83 @@ void main() {
       },
     );
 
+    testWidgets('trying on-device, then saving realtime, keeps the cloud '
+        'recognition and reading voice', (tester) async {
+      await VoiceSettings().save(
+        const VoiceConfiguration().copyWith(
+          integrated: const VoiceConfiguration().integrated.copyWith(
+            key: 'realtime-key',
+          ),
+          asr: const VoiceConfiguration().asr.copyWith(key: 'speech-key'),
+          tts: const VoiceConfiguration().tts.copyWith(key: 'speech-key'),
+        ),
+      );
+      final initial = await VoiceSettings().readDraft();
+      // The pack fits this phone but is not downloaded yet.
+      await openSheet(
+        tester,
+        _FakeManager(),
+        dictationOnly: false,
+        initial: initial,
+      );
+      await tester.tap(_key('pipeline.tab.offline'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('pipeline.tab.integrated'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('voice.save'));
+      await tester.pumpAndSettle();
+      final saved = (await VoiceSettings().readDraft())!;
+      expect(saved.pipeline, VoicePipeline.integrated);
+      expect(saved.asrProvider, initial!.asrProvider);
+      expect(saved.ttsProvider, initial.ttsProvider);
+      expect(saved.asrProvider, isNot(SpeechProvider.local));
+    });
+
+    testWidgets(
+      'on-device, realtime, then step by step lands on step by step',
+      (tester) async {
+        await openSheet(
+          tester,
+          packInstalled(),
+          dictationOnly: false,
+          initial: const VoiceConfiguration().copyWith(
+            pipeline: VoicePipeline.cascaded,
+          ),
+        );
+        await tester.tap(_key('pipeline.tab.offline'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('pipeline.tab.integrated'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('pipeline.tab.cascaded'));
+        await tester.pumpAndSettle();
+        expect(_key('asr.provider'), findsOneWidget);
+        expect(_key('ASR.local'), findsNothing);
+      },
+    );
+
+    testWidgets('a saved on-device reading voice keeps the way to the cloud', (
+      tester,
+    ) async {
+      // A phone that cannot run the pack, with on-device speech saved.
+      await openSheet(
+        tester,
+        _FakeManager(ramGB: 2),
+        dictationOnly: false,
+        speechOnly: true,
+        initial: const VoiceConfiguration().copyWith(
+          ttsProvider: SpeechProvider.local,
+          tts: VoiceConfiguration.speechDefaults(
+            SpeechProvider.local,
+            asr: false,
+          ),
+        ),
+      );
+      expect(_key('TTS.localMissing'), findsOneWidget);
+      await tester.tap(_key('tts.source.cloud'));
+      await tester.pumpAndSettle();
+      expect(_key('tts.provider'), findsOneWidget);
+    });
+
     testWidgets('calls hide the on-device mode until the phone can use it', (
       tester,
     ) async {
