@@ -37,7 +37,7 @@ ConnectorApproval? connectorApproval(
   // A page by the name Notion gave it, with the id it belongs to; the raw
   // text only when no title came.
   String page(String raw) => pageTitle == null || pageTitle.isEmpty
-      ? raw
+      ? (notionPageId(raw) ?? raw)
       : t(
           '「$pageTitle」(${notionPageId(raw) ?? raw})',
           '“$pageTitle” (${notionPageId(raw) ?? raw})',

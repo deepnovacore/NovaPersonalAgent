@@ -335,6 +335,9 @@ class PetAvatarStore extends ChangeNotifier {
     _error = null;
     _notify();
     try {
+      // Before anything is changed: a directory error must not leave the
+      // default persisted while reporting failure.
+      final directory = await _supportDirectory();
       _customPath = null;
       if (!await _persist()) {
         _customPath = previous;
@@ -343,7 +346,7 @@ class PetAvatarStore extends ChangeNotifier {
         return null;
       }
       _revision++;
-      final kept = await _setAside(previous, await _supportDirectory());
+      final kept = await _setAside(previous, directory);
       return (installed: null, kept: kept);
     } catch (_) {
       _error = 'image_failed';

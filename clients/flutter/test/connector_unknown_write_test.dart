@@ -49,6 +49,15 @@ class _Source implements ExternalToolSource {
   }
 }
 
+class _Counting extends MemoryPersistence {
+  int writes = 0;
+  @override
+  Future<void> write(String data) {
+    writes++;
+    return super.write(data);
+  }
+}
+
 void main() {
   late _Source source;
   late ToolJournal journal;
@@ -141,6 +150,48 @@ void main() {
     );
     expect(journal.hasUnresolved, isFalse);
   });
+
+  test('cancelled during approval leaves old records unknown', () async {
+    expect((await comment('t1'))['status'], 'outcome_unknown');
+    var cancelled = false;
+    final result = await runner.run(
+      turnId: 't2',
+      callId: 'c',
+      name: 'github_comment',
+      arguments: {'target': 'a/b#1', 'body': 'hi'},
+      isCancelled: () => cancelled,
+      approve: (offer) async {
+        cancelled = true;
+        return true;
+      },
+    );
+    expect(result['status'], 'cancelled');
+    expect(source.writes, 1);
+    expect(journal.hasUnresolved, isTrue);
+    // The next retry still carries the warning.
+    await comment('t3', allow: false);
+    expect(offers.last.priorUnknown, isTrue);
+  });
+
+  test(
+    'resolving old records and recording the new one is one commit',
+    () async {
+      final persistence = _Counting();
+      final j = ToolJournal(persistence);
+      await j.open();
+      await j.put('t1:fp', {'status': 'outcome_unknown', 'tool': 'x'});
+      await j.put('t2:fp', {'status': 'awaiting_approval', 'tool': 'x'});
+      final before = persistence.writes;
+      final changed = await j.resolveUnknownAndPut('fp', 't2:fp', {
+        'status': 'executing',
+        'tool': 'x',
+      });
+      expect(changed, 1);
+      expect(persistence.writes - before, 1);
+      expect(j.get('t1:fp')!['status'], 'user_confirmed');
+      expect(j.get('t2:fp')!['status'], 'executing');
+    },
+  );
 
   test('the warning reaches the card text', () {
     final card = connectorApproval(

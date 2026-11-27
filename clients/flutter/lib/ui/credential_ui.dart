@@ -154,6 +154,7 @@ Future<T?> showCredentialKeySheet<T>(
   above,
   bool Function()? extraDirty,
   List<ChangeNotifier> owned = const [],
+  VoidCallback? onDispose,
 }) async {
   final key = TextEditingController();
   final model = TextEditingController();
@@ -182,6 +183,7 @@ Future<T?> showCredentialKeySheet<T>(
         onBusy: (value) => busy = value,
         onSave: onSave,
         owned: owned,
+        onDispose: onDispose,
       ),
     ),
   );
@@ -205,6 +207,7 @@ class _CredentialKeySheet<T> extends StatefulWidget {
     required this.onBusy,
     required this.onSave,
     required this.owned,
+    required this.onDispose,
   });
   final String language, title;
   final CredentialState? state;
@@ -221,6 +224,10 @@ class _CredentialKeySheet<T> extends StatefulWidget {
   final TextEditingController keyField, modelField;
   final ValueChanged<bool> onBusy;
   final List<ChangeNotifier> owned;
+
+  /// Called synchronously when the sheet leaves the tree, before its
+  /// controllers are disposed, even if the route's future never completes.
+  final VoidCallback? onDispose;
   final Future<CredentialSaveOutcome<T>> Function(String key, String model)
   onSave;
 
@@ -236,13 +243,20 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
   void initState() {
     super.initState();
     widget.watch?.addListener(_restate);
+    // A key cleared in code (the address moved to another saved credential)
+    // must update Save and the hint too.
+    widget.keyField.addListener(_restate);
   }
 
-  void _restate() => setState(() {});
+  void _restate() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
+    widget.onDispose?.call();
     widget.watch?.removeListener(_restate);
+    widget.keyField.removeListener(_restate);
     widget.keyField.dispose();
     widget.modelField.dispose();
     for (final notifier in widget.owned) {

@@ -36,6 +36,13 @@ class _FakeOAuth extends McpOAuth {
   }
 }
 
+class _RejectingOAuth extends McpOAuth {
+  _RejectingOAuth() : super(endpoint: notionMcpEndpoint, clientName: 'test');
+  @override
+  Future<OAuthTokens> refresh(OAuthTokens tokens) async =>
+      throw const ConnectorFailure('unauthorized');
+}
+
 class _SlowOAuth extends McpOAuth {
   _SlowOAuth(this.during)
     : super(endpoint: notionMcpEndpoint, clientName: 'test');
@@ -310,6 +317,28 @@ void main() {
       });
       expect(result['text'], 'fresh');
     });
+
+    test(
+      'a rejected refresh drops the open session; dispose is safe',
+      () async {
+        var connects = 0;
+        final notion = NotionConnector(
+          persistence: _Memory(_notionSaved()),
+          oauth: _RejectingOAuth(),
+          connect: (access) {
+            connects++;
+            return (tool, args) async =>
+                throw const McpFailure('mcp_unauthorized');
+          },
+        );
+        await notion.open();
+        await notion.execute('notion.search', {'query': 'x'});
+        expect(notion.state, AccountState.broken);
+        expect(connects, 1);
+        expect(notion.hasOpenSession, isFalse);
+        notion.dispose();
+      },
+    );
 
     test('writes always ask; nothing is offered until connected', () async {
       final off = NotionConnector(persistence: _Memory());

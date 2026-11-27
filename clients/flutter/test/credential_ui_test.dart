@@ -25,6 +25,68 @@ Future<void> _open(
 }
 
 void main() {
+  testWidgets('onDispose runs when the sheet leaves without a result', (
+    tester,
+  ) async {
+    var disposed = 0;
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            key: key,
+            builder: (context) => TextButton(
+              onPressed: () => showCredentialKeySheet<String>(
+                context,
+                language: 'en',
+                title: 'x',
+                state: CredentialState.missing,
+                onDispose: () => disposed++,
+                onSave: (k, _) async => CredentialSaveOutcome.done(k),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(disposed, 0);
+    // The whole navigator goes away; the route's future never completes.
+    await tester.pumpWidget(const SizedBox());
+    expect(disposed, 1);
+  });
+
+  testWidgets('clearing the key in code updates Save and the hint', (
+    tester,
+  ) async {
+    late TextEditingController field;
+    await _open(
+      tester,
+      (context) => showCredentialKeySheet<String>(
+        context,
+        language: 'en',
+        title: 'x',
+        state: CredentialState.configured,
+        above: (setState, busy, key) {
+          field = key;
+          return const [];
+        },
+        onSave: (k, _) async => CredentialSaveOutcome.done(k),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('credential.secret')),
+      'k',
+    );
+    await tester.pump();
+    expect(find.text(CredentialCopy('en').replacing), findsOneWidget);
+    field.clear();
+    await tester.pump();
+    expect(find.text(CredentialCopy('en').replacing), findsNothing);
+  });
+
   testWidgets('a missing key shows one status line and no long notes', (
     tester,
   ) async {

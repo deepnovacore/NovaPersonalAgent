@@ -55,7 +55,9 @@ String _serviceName(String endpoint, String language, {String? label}) {
       label != endpoint) {
     return label;
   }
-  return Uri.tryParse(endpoint)?.host.replaceFirst(RegExp(r'^api\.'), '') ??
+  return Uri.tryParse(
+        endpoint.trim(),
+      )?.host.replaceFirst(RegExp(r'^api\.'), '') ??
       endpoint;
 }
 
@@ -254,7 +256,7 @@ Future<String?> _editCredential(
     try {
       return await credentials.resolve(
         address,
-        credentialId: address == url.text ? existing?.id : null,
+        credentialId: address.trim() == url.text.trim() ? existing?.id : null,
       );
     } catch (_) {
       return null;
@@ -299,6 +301,10 @@ Future<String?> _editCredential(
       watch: state,
       // Disposed by the sheet once its exit animation is over.
       owned: [state, url],
+      onDispose: () {
+        closed = true;
+        lookup++;
+      },
       onGetKey: () {
         if (closed) return null;
         final keyPage = ModelPreset.forEndpoint(url.text)?.keyUrl;
@@ -371,8 +377,9 @@ Future<String?> _editCredential(
                 ),
             ],
       onSave: (key, _) async {
+        final address = url.text.trim();
         try {
-          ProviderCredentials.scopeForEndpoint(url.text);
+          ProviderCredentials.scopeForEndpoint(address);
         } on AgentFailure {
           return CredentialSaveOutcome.failed(copy.badAddress);
         }
@@ -383,12 +390,12 @@ Future<String?> _editCredential(
         try {
           // The cached record can predate an address change whose lookup is
           // still running, so resolve the current address again.
-          final current = await resolve(url.text);
+          final current = await resolve(address);
           result = await credentials.save(
             id: current?.id,
-            endpoint: url.text,
+            endpoint: address,
             key: key,
-            label: current == null ? _serviceName(url.text, language) : null,
+            label: current == null ? _serviceName(address, language) : null,
           );
         } catch (_) {
           return CredentialSaveOutcome.failed(copy.storeFailed);
@@ -449,7 +456,9 @@ class _CredentialBackend extends LocalModelSettingsBackend {
       key: input.newKey,
       protocol: input.protocol,
     );
-    await onChanged?.call(saved.id);
+    // The key is stored; a failing projection must not read as a failed save.
+    // It is retried once and otherwise left for the next launch.
+    await _apply(onChanged, saved.id);
   }
 
   @override

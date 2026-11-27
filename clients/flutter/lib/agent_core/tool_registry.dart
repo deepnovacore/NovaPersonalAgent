@@ -1316,6 +1316,38 @@ class ToolJournal {
     return changed;
   });
 
+  /// [resolveUnknownWrites] and the write of [record] under [key] in one
+  /// commit, so a failure between them cannot leave the old attempts
+  /// released while the new one is not recorded.
+  Future<int> resolveUnknownAndPut(
+    String fingerprint,
+    String key,
+    Map<String, dynamic> record,
+  ) {
+    if (!_ready) throw StateError('tool_journal_not_open');
+    final copy = copyJson(record);
+    return _serial(() async {
+      final next = copyJson(_records);
+      var changed = 0;
+      for (final entry in next.entries) {
+        final old = entry.value;
+        if (entry.key != key &&
+            entry.key.endsWith(':$fingerprint') &&
+            !_isLive(entry.key, _records[entry.key]) &&
+            (old['status'] == 'outcome_unknown' ||
+                old['status'] == 'executing')) {
+          old['original_status'] = old['status'];
+          old['status'] = 'user_confirmed';
+          changed++;
+        }
+      }
+      next[key] = copy;
+      await _save(next);
+      _records = next;
+      return changed;
+    });
+  }
+
   /// The record blocking [fingerprint], with what native last reported.
   Map<String, dynamic>? unresolved(String fingerprint) {
     final entry = _records.entries
@@ -1487,7 +1519,9 @@ class ToolRunner {
         tool.risk == 'write';
     var priorUnknown = false;
     if (journal.hasUnknown(fingerprint)) {
-      if (accountWrite && !journal.hasPendingApproval(fingerprint)) {
+      if (accountWrite &&
+          registry.needsApproval(tool, args) &&
+          !journal.hasPendingApproval(fingerprint)) {
         priorUnknown = true;
       }
     }
@@ -1533,9 +1567,20 @@ class ToolRunner {
         return {'untrusted': true, 'status': 'denied'};
       }
     }
-    if (priorUnknown) await journal.resolveUnknownWrites(fingerprint);
-    record['status'] = 'executing';
-    await journal.put(key, record);
+    if (priorUnknown) {
+      // Cancelled here: the old attempts stay unknown, so the next retry
+      // still warns.
+      if (isCancelled()) {
+        record['status'] = 'cancelled';
+        await journal.put(key, record);
+        return {'untrusted': true, 'status': 'cancelled'};
+      }
+      record['status'] = 'executing';
+      await journal.resolveUnknownAndPut(fingerprint, key, record);
+    } else {
+      record['status'] = 'executing';
+      await journal.put(key, record);
+    }
     // A call running now in this process is not an unknown outcome to others.
     journal.markLive(key);
     try {

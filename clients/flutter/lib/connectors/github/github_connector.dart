@@ -693,6 +693,8 @@ class GitHubFileTarget extends GitHubTarget {
 
 /// Accepts a github.com link, owner/repo, owner/repo#12 or
 /// owner/repo/path. Throws [FormatException] otherwise.
+final _issueNumber = RegExp(r'^[1-9]\d*$');
+
 GitHubTarget parseGitHubTarget(String raw) {
   const bad = FormatException('github target');
   var text = raw.trim();
@@ -709,8 +711,8 @@ GitHubTarget parseGitHubTarget(String raw) {
     if (!_validRepo(repo)) throw bad;
     if (parts.length >= 4 &&
         (parts[2] == 'issues' || parts[2] == 'pull' || parts[2] == 'pulls')) {
-      final number = int.tryParse(parts[3]);
-      if (number == null) throw bad;
+      if (!_issueNumber.hasMatch(parts[3])) throw bad;
+      final number = int.parse(parts[3]);
       return GitHubIssueTarget(repo, number);
     }
     if (parts.length >= 5 && (parts[2] == 'blob' || parts[2] == 'tree')) {
@@ -720,7 +722,7 @@ GitHubTarget parseGitHubTarget(String raw) {
     }
     return GitHubRepoTarget(repo);
   }
-  final issue = RegExp(r'^([^#]+)#(\d+)$').firstMatch(text);
+  final issue = RegExp(r'^([^#]+)#([1-9]\d*)$').firstMatch(text);
   if (issue != null) {
     if (!_validRepo(issue[1]!)) throw bad;
     return GitHubIssueTarget(issue[1]!, int.parse(issue[2]!));
