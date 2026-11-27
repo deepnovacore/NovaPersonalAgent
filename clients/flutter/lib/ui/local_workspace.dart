@@ -14,9 +14,7 @@ class LifeControls extends StatelessWidget {
     listenable: host,
     builder: (context, _) => NovaSection(
       header: '本机事项',
-      footer:
-          host.error ??
-          (host.repo == null ? '正在打开本机事项' : '独立运行，事项保存在这个 Space。'),
+      footer: host.error ?? (host.repo == null ? '正在打开本机事项' : null),
       children: [
         NovaTile(
           leading: const NovaIconTile(LucideIcons.circlePlay),

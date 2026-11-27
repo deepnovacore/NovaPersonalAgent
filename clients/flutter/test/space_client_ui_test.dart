@@ -608,8 +608,15 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('drawer.settings')));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsGroup), findsAtLeastNWidgets(2));
-      for (final title in ['模型服务', 'API 密钥', '设备', '头像']) {
-        // 「我的」, behind the page, has its own avatar row.
+      // The portrait lives on the Nova card in 我的, not in Settings.
+      expect(
+        find.descendant(
+          of: find.byType(SettingsPage),
+          matching: find.text('头像'),
+        ),
+        findsNothing,
+      );
+      for (final title in ['模型服务', 'API 密钥', '设备']) {
         expect(
           find.descendant(
             of: find.byType(SettingsPage),
@@ -786,16 +793,17 @@ void main() {
     },
   );
 
-  testWidgets('Client pet avatar uses the same local settings as standalone', (
-    tester,
-  ) async {
+  testWidgets('Client pet opens the same Nova page as standalone, portrait '
+      'only', (tester) async {
     await pumpClient(tester, seededState());
     expect(find.byType(NovaHomeHeader), findsOneWidget);
-    await openClientSettings(tester);
-    await tester.tap(find.text('头像'));
+    await tester.tap(find.byKey(const ValueKey('home.avatar')));
     await tester.pumpAndSettle();
-    expect(find.text('仅保存在本机'), findsOneWidget);
-    expect(find.text('从相册选择'), findsOneWidget);
+    expect(find.text('Nova 的样子'), findsOneWidget);
+    expect(find.text('换形象'), findsOneWidget);
+    // The Host owns the persona: nothing here rewrites it.
+    expect(find.byKey(const ValueKey('persona.idea')), findsNothing);
+    expect(find.text('导入人设文件'), findsNothing);
   });
 
   testWidgets('keyboard hides the tab bar like the local app', (tester) async {

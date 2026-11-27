@@ -308,10 +308,7 @@ void main() {
     for (final host in ['example.com', 'example.net', 'example.org']) {
       expect(find.text(host), findsOneWidget);
     }
-    expect(
-      find.text('Sign-ins are stored on this device only.'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('this device only'), findsNothing);
     await tester.tap(
       find.byKey(const ValueKey('browser-sign-out-example.net')),
     );
@@ -337,6 +334,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('网站登录'), findsOneWidget);
     expect(find.text('还没有登录过网站。'), findsOneWidget);
-    expect(find.text('登录信息只保存在这台设备上。'), findsOneWidget);
+    expect(find.textContaining('只保存在这台设备'), findsNothing);
   });
 }

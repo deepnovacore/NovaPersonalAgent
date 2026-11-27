@@ -5,8 +5,8 @@ import 'components.dart';
 import 'diary_page.dart';
 import 'theme.dart';
 
-/// The 「我的」 tab: what Nova knows about you, what it wrote in its diary about
-/// your days together, then feeds and personal settings.
+/// The 「我的」 tab: Nova itself, what it knows about you, what it wrote in its
+/// diary about your days together, then feeds and personal settings.
 class MyOverview extends StatelessWidget {
   const MyOverview({
     super.key,
@@ -17,11 +17,11 @@ class MyOverview extends StatelessWidget {
     this.profile,
     this.avatar,
     this.onExperienceCode,
-    this.onPetAvatar,
+    this.onNova,
     this.onSettings,
     this.language = 'zh',
     this.assistantName = 'Nova',
-    this.personaEditable = false,
+    this.personaSummary,
   });
   final void Function(int) onOpen;
 
@@ -33,14 +33,15 @@ class MyOverview extends StatelessWidget {
   final String? diaryHint;
   final VoidCallback? onDiary;
 
-  /// The pet portrait beside 「Nova 对你的了解」.
+  /// Nova's portrait on the card that opens 「Nova 的样子」.
   final Widget? avatar;
-  final VoidCallback? onExperienceCode, onPetAvatar, onSettings;
+  final VoidCallback? onExperienceCode, onNova, onSettings;
   final String language;
   final String assistantName;
 
-  /// The avatar entry edits the whole persona, not just the picture.
-  final bool personaEditable;
+  /// How Nova comes across, in one line; null where this device doesn't
+  /// own the persona.
+  final String? personaSummary;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
@@ -49,12 +50,6 @@ class MyOverview extends StatelessWidget {
       (LucideIcons.newspaper, t('资讯', 'News'), () => onOpen(1)),
       if (onExperienceCode != null)
         (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
-      if (onPetAvatar != null)
-        (
-          LucideIcons.smile,
-          personaEditable ? t('我的样子', 'How I show up') : t('头像', 'Avatar'),
-          onPetAvatar!,
-        ),
       if (onSettings != null)
         (LucideIcons.settings2, t('设置', 'Settings'), onSettings!),
     ];
@@ -68,6 +63,7 @@ class MyOverview extends StatelessWidget {
           28 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
+          if (onNova != null) ...[_nova(), const SizedBox(height: 14)],
           _knowledge(context),
           const SizedBox(height: 14),
           if (onDiary != null) ...[_diary(), const SizedBox(height: 18)],
@@ -88,6 +84,58 @@ class MyOverview extends StatelessWidget {
     );
   }
 
+  /// Nova itself: the one way into its portrait, name and personality.
+  Widget _nova() => Semantics(
+    button: true,
+    child: Material(
+      color: Nova.wash,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('my-overview-nova'),
+        onTap: onNova,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              if (avatar != null) ...[
+                SizedBox.square(dimension: 64, child: avatar),
+                const SizedBox(width: 14),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      assistantName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: NovaText.heading,
+                    ),
+                    if (personaSummary case final summary?) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.secondary,
+                          fontSize: 13,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Icon(LucideIcons.chevronRight, size: 18, color: Nova.secondary),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
   /// The whole card is one button into 「关于你」.
   Widget _knowledge(BuildContext context) => Semantics(
     button: true,
@@ -105,10 +153,6 @@ class MyOverview extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  if (avatar != null) ...[
-                    SizedBox.square(dimension: 44, child: avatar),
-                    const SizedBox(width: 12),
-                  ],
                   Expanded(
                     child: Text(
                       // Same name as the drawer entry that opens it.

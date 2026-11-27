@@ -406,54 +406,66 @@ void main() {
     expect((image.image as ResizeImage).imageProvider, isA<AssetImage>());
   });
 
-  Future<PetAvatarStore> titleFixture(
-    WidgetTester tester, {
-    String language = 'en',
-  }) async {
-    SharedPreferences.setMockInitialValues({});
-    final store = storeWith();
+  test('an installed portrait undoes only while it is still showing, and '
+      'set-aside files never outlive their undo', () async {
+    final store = storeWith(pickImage: () async => _png(64, 64));
     await store.load();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          appBar: AppBar(
-            centerTitle: true,
-            title: PetAvatarTitle(store: store, language: language),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    return store;
-  }
+    expect(await store.pickCustomImage(), isTrue);
+    final first = store.customPath!;
+    final undo = (await store.installImage(await _png(32, 32)))!;
+    expect(undo.installed, store.customPath);
+    // Set aside under the undo prefix, not deleted.
+    expect(File(first).existsSync(), isFalse);
+    expect(File(undo.kept!).existsSync(), isTrue);
+    expect(undo.kept, contains(petAvatarUndoPrefix));
+    expect(await store.restore(undo), isTrue);
+    final restored = store.customPath!;
+    expect(restored, isNot(contains(petAvatarUndoPrefix)));
+    expect(await _pngSize(await File(restored).readAsBytes()), (64, 64));
+    expect((await _persisted())['path'], restored);
+    expect(File(undo.installed).existsSync(), isFalse);
+    // Once used, it is spent.
+    expect(await store.restore(undo), isFalse);
 
-  testWidgets('app-bar title merges a 30px pet avatar with the Nova name', (
-    tester,
-  ) async {
-    await titleFixture(tester);
-    expect(find.byType(PetAvatar), findsOneWidget);
-    expect(tester.widget<PetAvatar>(find.byType(PetAvatar)).size, 30);
-    expect(find.text('Nova'), findsOneWidget);
-    final avatar = tester.getRect(find.byType(PetAvatar));
-    final title = tester.getRect(find.text('Nova'));
-    expect(avatar.center.dy, closeTo(title.center.dy, 1));
-    expect(avatar.right, lessThan(title.left));
-  });
+    // A portrait chosen since wins: the older undo leaves it alone.
+    final second = (await store.installImage(await _png(16, 16)))!;
+    expect(await store.pickCustomImage(), isTrue);
+    final newest = store.customPath!;
+    expect(await store.restore(second), isFalse);
+    expect(store.customPath, newest);
+    expect(File(newest).existsSync(), isTrue);
+    await store.discard(second);
+    expect(File(second.kept!).existsSync(), isFalse);
 
-  testWidgets('tapping the merged title opens the pet avatar settings sheet', (
-    tester,
-  ) async {
-    await titleFixture(tester, language: 'zh');
-    await tester.tap(find.text('Nova'));
-    await tester.pumpAndSettle();
-    expect(find.text('头像'), findsOneWidget);
-    expect(find.text('从相册选择'), findsOneWidget);
-    expect(find.text('恢复默认'), findsOneWidget);
-    expect(find.text('仅保存在本机'), findsOneWidget);
-    // The sheet previews the same avatar store rendered in the title bar.
-    expect(find.byType(PetAvatar), findsNWidgets(2));
-    await tester.tap(find.text('完成'));
-    await tester.pumpAndSettle();
-    expect(find.text('从相册选择'), findsNothing);
+    // Over the default, undo goes back to the default.
+    await store.resetToDefault();
+    final fromDefault = (await store.installImage(await _png(8, 8)))!;
+    expect(fromDefault.kept, isNull);
+    expect(await store.restore(fromDefault), isTrue);
+    expect(store.hasCustom, isFalse);
+
+    // A current file the store did not write is never moved or deleted.
+    final foreign = File('${support.path}/someone-else.png')
+      ..writeAsBytesSync(await _png(4, 4));
+    SharedPreferences.setMockInitialValues({
+      petAvatarPreferenceKey: jsonEncode({
+        'mode': 'custom',
+        'path': foreign.path,
+      }),
+    });
+    final adopted = storeWith();
+    await adopted.load();
+    final over = (await adopted.installImage(await _png(8, 8)))!;
+    expect(over.kept, foreign.path);
+    await adopted.discard(over);
+    expect(foreign.existsSync(), isTrue);
+
+        // A set-aside file from an app that closed mid-undo goes on next load.
+    final stray = File('${support.path}/${petAvatarUndoPrefix}1.png')
+      ..writeAsBytesSync(await _png(4, 4));
+    final reopened = storeWith();
+    await reopened.load();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(stray.existsSync(), isFalse);
   });
 }

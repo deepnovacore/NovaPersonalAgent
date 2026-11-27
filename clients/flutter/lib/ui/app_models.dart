@@ -180,8 +180,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                             ),
                             surface: Nova.sheetCell,
                             footer: _t(
-                              '本地模型只能聊天。查资料、记日程这些要办的事，仍然用云端模型。',
-                              'On-device models can only chat. For things to get done — looking things up, scheduling — Nova still uses a cloud model.',
+                              '本地模型只陪聊，要办的事仍用云端模型。',
+                              'On-device models only chat; tasks still use a cloud model.',
                             ),
                             children: [
                               LocalModelRow.voicePack(

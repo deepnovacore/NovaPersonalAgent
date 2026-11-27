@@ -61,8 +61,8 @@ Future<void> _choose(WidgetTester tester, String choice) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('Message display'));
   await tester.pumpAndSettle();
-  expect(find.text('Full process'), findsOneWidget);
-  expect(find.text('Concise'), findsOneWidget);
+  expect(find.text('With thinking and steps'), findsOneWidget);
+  expect(find.text('Replies only'), findsOneWidget);
   await tester.tap(find.text(choice));
   await tester.pumpAndSettle();
   // The choice closes its sheet; settings stays until the owner goes back.
@@ -133,10 +133,10 @@ void main() {
       final prefs = await _openApp(tester, saved: false);
       expect(_showProcess(tester), isFalse);
       final panelState = tester.state(find.byType(LocalChatPanel));
-      await _choose(tester, 'Full process');
+      await _choose(tester, 'With thinking and steps');
       expect(_showProcess(tester), isTrue);
       expect(prefs.showProcess, isTrue);
-      await _choose(tester, 'Concise');
+      await _choose(tester, 'Replies only');
       expect(_showProcess(tester), isFalse);
       expect(prefs.showProcess, isFalse);
       expect(
@@ -154,7 +154,7 @@ void main() {
       final previous = SharedPreferencesStorePlatform.instance;
       SharedPreferencesStorePlatform.instance = FailingDisplayStore();
       addTearDown(() => SharedPreferencesStorePlatform.instance = previous);
-      await _choose(tester, 'Concise');
+      await _choose(tester, 'Replies only');
       expect(_showProcess(tester), isTrue);
       expect(prefs.showProcess, isTrue);
       expect(

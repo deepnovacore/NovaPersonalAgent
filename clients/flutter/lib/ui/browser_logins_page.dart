@@ -72,10 +72,6 @@ class _BrowserLoginsPageState extends State<BrowserLoginsPage> {
   @override
   Widget build(BuildContext context) {
     final list = sites;
-    final footnote = t(
-      '登录信息只保存在这台设备上。',
-      'Sign-ins are stored on this device only.',
-    );
     return NovaPage(
       title: t('网站登录', 'Website sign-ins'),
       body: list == null
@@ -90,23 +86,14 @@ class _BrowserLoginsPageState extends State<BrowserLoginsPage> {
                       'Couldn’t update sign-ins. Try again.',
                     ),
                   ),
-                if (list.isEmpty) ...[
+                if (list.isEmpty)
                   EmptyNote(
                     t('还没有登录过网站。', 'No sites signed in yet.'),
                     icon: LucideIcons.globe,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Text(
-                      footnote,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Nova.secondary, fontSize: 13),
-                    ),
-                  ),
-                ] else ...[
+                  )
+                else ...[
                   NovaSection(
                     header: t('已登录的网站', 'Signed-in sites'),
-                    footer: footnote,
                     children: [
                       for (final host in list)
                         NovaTile(
