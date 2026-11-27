@@ -19,7 +19,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nova uses the microphone only after you start a call or dictation.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Photos you pick become your Star Beast avatar, or are sent with a chat message to the model you chose.</string>
+	<string>Photos you pick become your Nova avatar, or are sent with a chat message to the model you chose.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

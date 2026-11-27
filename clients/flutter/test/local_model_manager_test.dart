@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/local_models/local_model_manager.dart';
+import 'package:nova_mobile/local_models/mirror_probe.dart';
 
 const _gib = 1024 * 1024 * 1024;
 const _ms = 'https://modelscope.cn/models/m/resolve/master';
@@ -228,6 +229,10 @@ LocalModelManager _manager(
   ramBytes: ram,
   language: () => language,
   clock: clock,
+  mirrorProber: MirrorLatencyProber(
+    probe: (_, {required timeout}) async => null,
+    clock: clock,
+  ),
 );
 
 Matcher _code(String code) => throwsA(

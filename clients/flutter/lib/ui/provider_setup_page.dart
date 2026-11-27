@@ -25,7 +25,7 @@ Future<void> showProviderSetupPage(
   BuildContext context,
   ModelSettingsBackend backend,
   ModelSettingsView view, {
-  String language = 'zh',
+  String language = 'en',
   String? title,
   Future<void> Function(BuildContext)? onManageCredentials,
   Future<bool> Function(BuildContext)? onChatGpt,
@@ -62,7 +62,7 @@ class ProviderSetupPage extends StatefulWidget {
     super.key,
     required this.backend,
     required this.view,
-    this.language = 'zh',
+    this.language = 'en',
     this.title,
     this.onManageCredentials,
     this.onChatGpt,
@@ -86,15 +86,23 @@ class _StaleTest implements Exception {
 
 class _ProviderSetupPageState extends State<ProviderSetupPage> {
   late ModelSettingsView _view = widget.view;
-  late final _endpoint = TextEditingController(text: widget.view.endpoint);
+  late String _presetId = widget.view.endpoint.isEmpty
+      ? (widget.view.providerId ??
+            orderedModelPresets(widget.language).first.id)
+      : (widget.view.providerId ??
+            ModelPreset.forEndpoint(widget.view.endpoint)?.id ??
+            customProviderId);
+  late final _endpoint = TextEditingController(
+    text: widget.view.endpoint.isNotEmpty
+        ? widget.view.endpoint
+        : (ModelPreset.byId(_presetId)?.endpoint ?? ''),
+  );
   final _key = TextEditingController();
   final _model = TextEditingController();
-  late String _presetId =
-      widget.view.providerId ??
-      (ModelPreset.forEndpoint(widget.view.endpoint) == null
-          ? customProviderId
-          : ModelPreset.forEndpoint(widget.view.endpoint)!.id);
-  late ModelProtocol _protocol = _keyProtocol(widget.view.protocol);
+  late ModelProtocol _protocol = widget.view.endpoint.isNotEmpty
+      ? _keyProtocol(widget.view.protocol)
+      : (ModelPreset.byId(_presetId)?.protocol ??
+            _keyProtocol(widget.view.protocol));
   late String _customEndpoint =
       ModelPreset.forEndpoint(widget.view.endpoint) == null
       ? widget.view.endpoint
@@ -110,6 +118,18 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
 
   ProviderSetupCopy get _copy => ProviderSetupCopy(widget.language);
   ModelPreset? get _preset => ModelPreset.byId(_presetId);
+
+  List<ModelPreset> _orderedProviders() {
+    final ordered = orderedModelPresets(widget.language);
+    final rank = {for (var i = 0; i < ordered.length; i++) ordered[i].id: i};
+    final index = {
+      for (var i = 0; i < _view.providers.length; i++) _view.providers[i].id: i,
+    };
+    return [..._view.providers]..sort((a, b) {
+      final cmp = (rank[a.id] ?? 999).compareTo(rank[b.id] ?? 999);
+      return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
+    });
+  }
   bool get _isCustom => _preset == null;
   bool get _urlEditable => _isCustom;
   bool get _showModel => _noList || _manual;
@@ -516,7 +536,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final p in _view.providers)
+                    for (final p in _orderedProviders())
                       // Providers iOS cannot chat with stay hidden, unless it is
                       // the one already chosen.
                       if (p.availableOn(defaultTargetPlatform) ||
@@ -805,7 +825,7 @@ class ProviderDetailPage extends StatefulWidget {
     required this.backend,
     required this.provider,
     required this.view,
-    this.language = 'zh',
+    this.language = 'en',
   });
   final ModelSettingsBackend backend;
   final SavedProvider provider;

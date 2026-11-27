@@ -19,7 +19,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SpaceSourcePanel(state: state, onSync: () async {}),
+            body: SpaceSourcePanel(
+              state: state,
+              onSync: () async {},
+              language: 'zh',
+            ),
           ),
         ),
       );
@@ -95,7 +99,11 @@ void main() {
           MaterialApp(
             home: Scaffold(
               body: SingleChildScrollView(
-                child: SpaceSourcePanel(state: state, onSync: () async {}),
+                child: SpaceSourcePanel(
+                  state: state,
+                  onSync: () async {},
+                  language: 'zh',
+                ),
               ),
             ),
           ),
@@ -133,7 +141,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SpaceSourcePanel(state: state, onSync: () async {}),
+            body: SpaceSourcePanel(
+              state: state,
+              onSync: () async {},
+              language: 'zh',
+            ),
           ),
         ),
       );

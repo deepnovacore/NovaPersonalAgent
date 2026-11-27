@@ -29,7 +29,7 @@ typedef ChatGptPanelBuilder =
 Future<void> showModelSettingsEditor(
   BuildContext context,
   ModelSettingsBackend backend, {
-  String language = 'zh',
+  String language = 'en',
   String? title,
   String? description,
   ClearSelection? onClearSelection,
@@ -94,7 +94,7 @@ class ModelSettingsPage extends StatefulWidget {
     super.key,
     required this.backend,
     required this.view,
-    this.language = 'zh',
+    this.language = 'en',
     this.title,
     this.description,
     this.onClearSelection,
@@ -592,8 +592,17 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       );
 
   Future<void> _pickProvider() async {
+    final ordered = orderedModelPresets(widget.language);
+    final rank = {for (var i = 0; i < ordered.length; i++) ordered[i].id: i};
+    final index = {
+      for (var i = 0; i < _view.providers.length; i++) _view.providers[i].id: i,
+    };
+    final providers = [..._view.providers]..sort((a, b) {
+      final cmp = (rank[a.id] ?? 999).compareTo(rank[b.id] ?? 999);
+      return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
+    });
     final options = <(String, String)>[
-      for (final p in _view.providers)
+      for (final p in providers)
         // Providers iOS cannot chat with stay hidden, unless already chosen.
         if (p.availableOn(defaultTargetPlatform) || p.id == _providerId)
           (p.id, p.label(widget.language)),

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'local_model_catalog.dart';
+import 'mirror_probe.dart';
+export 'mirror_probe_policy.dart' show orderSources;
 
 const localModelMarker = '.nova-installed.json';
 const _partial = '.partial';
@@ -106,23 +108,6 @@ class _Pack {
   late final Future<LocalModelPackFailure?> future;
 }
 
-const _preferredHosts = {'zh-CN': 'modelscope.cn', 'en': 'huggingface.co'};
-
-/// Chinese interfaces start at ModelScope (reachable from mainland China), English ones at Hugging
-/// Face; the others stay as fallbacks in catalog order.
-List<String> orderSources(List<String> sources, String language) {
-  final host = _preferredHosts[language == 'en' ? 'en' : 'zh-CN']!;
-  bool preferred(String source) {
-    final name = Uri.parse(source).host;
-    return name == host || name.endsWith('.$host');
-  }
-
-  return [
-    ...sources.where(preferred),
-    ...sources.where((source) => !preferred(source)),
-  ];
-}
-
 class _Transfer {
   late final Future<Map<String, String>> future;
   int receivedBytes = 0;
@@ -143,9 +128,12 @@ class LocalModelManager {
     required this.ramBytes,
     String Function()? language,
     DateTime Function()? clock,
+    MirrorLatencyProber? mirrorProber,
   }) : root = Directory(root).absolute.path,
-       language = language ?? (() => 'zh-CN'),
-       clock = clock ?? DateTime.now;
+       language = language ?? (() => 'en'),
+       clock = clock ?? DateTime.now,
+       _mirrorProber =
+           mirrorProber ?? MirrorLatencyProber(clock: clock ?? DateTime.now);
 
   final String root;
   final LocalModelCatalog catalog;
@@ -153,6 +141,7 @@ class LocalModelManager {
   final int ramBytes;
   final String Function() language;
   final DateTime Function() clock;
+  final MirrorLatencyProber _mirrorProber;
 
   final _events = StreamController<LocalModelEvent>.broadcast();
   final _active = <String, _Transfer>{};
@@ -615,14 +604,35 @@ class LocalModelManager {
     void Function(int) onBytes,
   ) async {
     Object? lastError;
-    for (final source in orderSources(file.sources, language())) {
+    // Native resume data only counts for the URL that produced it, so kept
+    // bytes pin the next attempt to that mirror before any faster one.
+    final pin = File('${_partPath(model.id, file)}.source');
+    final resumeFrom = await _kept(model.id, file) > 0 && await pin.exists()
+        ? (await pin.readAsString()).trim()
+        : null;
+    final probed = await _mirrorProber.orderSources(file.sources, language());
+    final ordered = file.sources.contains(resumeFrom)
+        ? [resumeFrom!, ...probed.where((source) => source != resumeFrom)]
+        : probed;
+    for (final source in ordered) {
       try {
+        await pin.writeAsString(source, flush: true);
         await _fetchFrom(model, file, Uri.parse(source), transfer, onBytes);
+        _mirrorProber.clearPenalty(source);
         return;
       } catch (error) {
         // A mirror serving different bytes has already had its partial file discarded; the next source
-        // starts from zero.
-        if (transfer.aborted) rethrow;
+        // starts from zero. Never penalize user-initiated pauses/cancellations.
+        if (transfer.aborted ||
+            (error is LocalModelException && error.code == 'cancelled')) {
+          rethrow;
+        }
+        final checksum =
+            error is LocalModelException && error.code == 'checksum_mismatch';
+        _mirrorProber.recordFailure(
+          source,
+          penalty: checksum ? const Duration(minutes: 10) : null,
+        );
         lastError = error;
       }
     }

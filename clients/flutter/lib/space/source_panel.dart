@@ -14,7 +14,7 @@ class SpaceSourcePanel extends StatefulWidget {
     super.key,
     required this.state,
     required this.onSync,
-    this.language = 'zh',
+    this.language = 'en',
   });
   final SpaceClientState state;
   final String language;

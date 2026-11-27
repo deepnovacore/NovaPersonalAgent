@@ -32,6 +32,7 @@ void main() {
                 onPressed: () => showModelSettingsEditor(
                   context,
                   LocalModelSettingsBackend(settings),
+                  language: 'zh',
                   onManageCredentials: (_) async {
                     await settings.credentials.save(
                       endpoint: 'https://relay.example/v1',

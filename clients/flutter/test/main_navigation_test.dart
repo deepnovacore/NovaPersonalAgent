@@ -134,7 +134,7 @@ void main() {
       await tester.tap(find.text('Connectors'));
       await tester.pumpAndSettle();
       expect(find.text('External services'), findsOneWidget);
-      expect(find.text('Feishu'), findsOneWidget);
+      expect(find.text('Feishu / Lark'), findsOneWidget);
       expect(find.text('Add a custom connector'), findsOneWidget);
       // This test host manages no OS permissions, so no system rows show.
       expect(find.text('Calendar & reminders'), findsNothing);
@@ -264,7 +264,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('drawer.connectors')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('nova.drawer')), findsNothing);
-    expect(find.text('Feishu'), findsOneWidget);
+    expect(find.text('Feishu / Lark'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     // Back from a tool returns to the chat; the drawer opens collapsed.

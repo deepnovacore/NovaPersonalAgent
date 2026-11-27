@@ -10,19 +10,26 @@ import '../agent_core/provider_credentials.dart';
 import 'local_dialog.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const _speechServices = [
-  ('Groq', 'https://api.groq.com/openai/v1'),
-  ('Together', 'https://api.together.ai/v1'),
-  ('Mistral', 'https://api.mistral.ai/v1'),
-  ('火山语音', 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel'),
-];
+List<(String, String)> _orderedSpeechServices(String language) {
+  final isZh = language.toLowerCase().startsWith('zh');
+  final volcengine = (
+    isZh ? '火山语音' : 'Volcengine Speech',
+    'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+  );
+  const global = [
+    ('Groq', 'https://api.groq.com/openai/v1'),
+    ('Together', 'https://api.together.ai/v1'),
+    ('Mistral', 'https://api.mistral.ai/v1'),
+  ];
+  return isZh ? [volcengine, ...global] : [...global, volcengine];
+}
 
 /// Reports saved presence only; a saved key has not been network-validated.
 class ProviderCredentialStatus extends StatelessWidget {
   const ProviderCredentialStatus({
     super.key,
     required this.configured,
-    this.language = 'zh',
+    this.language = 'en',
   });
   final Future<bool> configured;
   final String language;
@@ -54,7 +61,7 @@ Future<String?> showProviderCredentials(
   String? endpoint,
   String? credentialId,
   ModelSettings? modelSettings,
-  String language = 'zh',
+  String language = 'en',
   Future<void> Function(String credentialId)? onChanged,
 }) async {
   if (!context.mounted) return null;
@@ -110,7 +117,9 @@ Future<String?> _showSpeechCredentials(
             (entry) =>
                 entry.endpoint.startsWith('wss:') ||
                 entry.endpoint.startsWith('ws:') ||
-                _speechServices.any((s) => s.$2 == entry.endpoint),
+                _orderedSpeechServices(
+                  language,
+                ).any((s) => s.$2 == entry.endpoint),
           )
           .toList();
   final entries = await speechEntries();
@@ -232,7 +241,7 @@ Future<String?> _editCredential(
 }) async {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   final fixed = endpoint != null || existing != null;
-  final presets = [..._speechServices];
+  final presets = _orderedSpeechServices(language);
   final url = TextEditingController(
     text: endpoint ?? existing?.endpoint ?? presets.first.$2,
   );

@@ -22,6 +22,7 @@ void main() {
                   context,
                   ProviderCredentials(),
                   endpoint: endpoint,
+                  language: 'zh',
                 ),
                 child: const Text('Open'),
               ),

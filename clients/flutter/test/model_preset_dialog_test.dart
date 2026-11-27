@@ -64,8 +64,8 @@ Future<void> _open(
         body: Builder(
           builder: (context) => TextButton(
             onPressed: () => support
-                ? showLocalModelSettings(context, models, support: true)
-                : showProviderCredentials(context, models.credentials),
+                ? showLocalModelSettings(context, models, support: true, language: 'zh')
+                : showProviderCredentials(context, models.credentials, language: 'zh'),
             child: const Text('Open'),
           ),
         ),

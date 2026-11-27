@@ -257,10 +257,12 @@ class _ConnectorsPageState extends State<ConnectorsPage>
     );
   }
 
+  bool get _isZh => widget.language.toLowerCase().startsWith('zh');
+
   Widget _feishu() => NovaTile(
     key: const ValueKey('connector.feishu'),
     leading: const ConnectorLogo('assets/connectors/feishu.png'),
-    title: t('飞书', 'Feishu'),
+    title: t('飞书', 'Feishu / Lark'),
     subtitle: Text(widget.feishuStatus.subtitle),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
@@ -278,6 +280,10 @@ class _ConnectorsPageState extends State<ConnectorsPage>
 
   Widget _bailianFooter(McpServerRows mcp) {
     final availability = mcp.bailianAvailability();
+    final text = !_isZh && !mcp.hub.hasBailianKey
+        ? 'Built-in web search works without a key. Optional Bailian services (Amap) can be enabled by tapping here to add a Bailian key.'
+        : '${t('联网搜索、高德地图随百炼密钥提供。', 'Web search and Amap come with a Bailian key.')}'
+              '${t('', ' ')}${availability.text}';
     return GestureDetector(
       key: const ValueKey('connectors.bailian'),
       behavior: HitTestBehavior.opaque,
@@ -290,8 +296,7 @@ class _ConnectorsPageState extends State<ConnectorsPage>
       child: Padding(
         padding: const EdgeInsets.fromLTRB(32, 4, 32, 0),
         child: Text(
-          '${t('联网搜索、高德地图随百炼密钥提供。', 'Web search and Amap come with a Bailian key.')}'
-          '${t('', ' ')}${availability.text}',
+          text,
           style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
         ),
       ),
@@ -306,21 +311,10 @@ class _ConnectorsPageState extends State<ConnectorsPage>
       body: SafeArea(
         child: ListenableBuilder(
           listenable: Listenable.merge([widget.mcpHub, mcp?.adding]),
-          builder: (context, _) => ListView(
-            padding: const EdgeInsets.only(top: 8, bottom: 32),
-            children: [
-              if (widget.systemServices.isNotEmpty)
-                NovaSection(
-                  header: t('系统服务', 'System services'),
-                  children: [
-                    for (final item in widget.systemServices) _system(item),
-                  ],
-                ),
-              NovaSection(
-                header: t('外部服务', 'External services'),
-                children: [
-                  _feishu(),
-                  if (mcp != null) ...[
+          builder: (context, _) {
+            final mcpRows = mcp == null
+                ? const <Widget>[]
+                : [
                     for (final source in mcp.builtinUpdates)
                       mcp.tile(context, source),
                     for (final source in mcp.custom) mcp.tile(context, source),
@@ -333,12 +327,28 @@ class _ConnectorsPageState extends State<ConnectorsPage>
                       titleLines: 1,
                       onTap: mcp.canAdd ? () => mcp.add(context) : null,
                     ),
-                  ],
-                ],
-              ),
-              if (mcp != null) _bailianFooter(mcp),
-            ],
-          ),
+                  ];
+            final externalChildren = _isZh
+                ? [_feishu(), ...mcpRows]
+                : [...mcpRows, _feishu()];
+            return ListView(
+              padding: const EdgeInsets.only(top: 8, bottom: 32),
+              children: [
+                if (widget.systemServices.isNotEmpty)
+                  NovaSection(
+                    header: t('系统服务', 'System services'),
+                    children: [
+                      for (final item in widget.systemServices) _system(item),
+                    ],
+                  ),
+                NovaSection(
+                  header: t('外部服务', 'External services'),
+                  children: externalChildren,
+                ),
+                if (mcp != null) _bailianFooter(mcp),
+              ],
+            );
+          },
         ),
       ),
     );

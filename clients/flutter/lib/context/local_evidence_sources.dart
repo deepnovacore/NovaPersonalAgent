@@ -134,15 +134,21 @@ String _short(String text, int limit) =>
 /// System Calendar events and Reminders, read without ever prompting: while
 /// access is not granted the source is simply not ready.
 class CalendarEvidenceSource implements EvidenceSource {
-  CalendarEvidenceSource(this.query, {this.language = 'zh'});
+  CalendarEvidenceSource(
+    this.query, {
+    this.language = 'en',
+    this.getLanguage,
+  });
 
   /// The native read (`scope`: `calendar` or `reminders`). It throws or
   /// reports `available: false` without access.
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) query;
   final String language;
+  final String Function()? getLanguage;
   List<Map<String, dynamic>> _latest = const [];
 
-  String _t(String zh, String en) => language == 'zh' ? zh : en;
+  String get _language => getLanguage?.call() ?? language;
+  String _t(String zh, String en) => _language == 'zh' ? zh : en;
 
   @override
   String get id => 'calendar';
@@ -308,7 +314,12 @@ class DiaryEvidenceSource implements EvidenceSource {
 /// The todos, goals and ideas kept in Nova. Open ones are standing: they are
 /// read whatever their age.
 class ItemsEvidenceSource implements EvidenceSource {
-  ItemsEvidenceSource(this.life, {this.language = 'zh', this.cards = false});
+  ItemsEvidenceSource(
+    this.life, {
+    this.language = 'en',
+    this.getLanguage,
+    this.cards = false,
+  });
 
   /// Whether todos carry a host-written timeline card. Off where the
   /// timeline already lists the todos themselves, so nothing shows twice.
@@ -317,8 +328,10 @@ class ItemsEvidenceSource implements EvidenceSource {
   /// The life snapshot, or null while it cannot be read.
   final Map<String, dynamic>? Function() life;
   final String language;
+  final String Function()? getLanguage;
 
-  String _t(String zh, String en) => language == 'zh' ? zh : en;
+  String get _language => getLanguage?.call() ?? language;
+  String _t(String zh, String en) => _language == 'zh' ? zh : en;
 
   @override
   String get id => 'items';

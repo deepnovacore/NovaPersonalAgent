@@ -4,5 +4,5 @@
 "NSRemindersFullAccessUsageDescription" = "When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.";
 "NSRemindersUsageDescription" = "When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.";
 "NSMicrophoneUsageDescription" = "Nova uses the microphone only after you start a call or dictation.";
-"NSPhotoLibraryUsageDescription" = "Photos you pick become your Star Beast avatar, or are sent with a chat message to the model you chose.";
+"NSPhotoLibraryUsageDescription" = "Photos you pick become your Nova avatar, or are sent with a chat message to the model you chose.";
 "NSCameraUsageDescription" = "Take a photo to send in chat, or scan a Nova host pairing code.";
