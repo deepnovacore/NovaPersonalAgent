@@ -42,6 +42,22 @@ class _FakeBackend implements PermissionBackend {
   }
 }
 
+/// The first request is lost (the app was not active when iOS was asked);
+/// the next one is answered.
+class _FailingOnceBackend extends _FakeBackend {
+  _FailingOnceBackend(super.current);
+  @override
+  Future<Map<PermissionPart, PermissionStatus>> request(
+    SystemPermission permission,
+  ) async {
+    if (requested.isEmpty) {
+      requested.add(permission);
+      return const {};
+    }
+    return super.request(permission);
+  }
+}
+
 const _calendarUndecided = {
   PermissionPart.calendar: PermissionStatus.notDetermined,
   PermissionPart.reminders: PermissionStatus.notDetermined,
@@ -266,44 +282,106 @@ void main() {
     expect(backend.requested, isEmpty);
   });
 
-  testWidgets('calendar off but reminders undecided still offers Connect, '
-      'then the fix', (tester) async {
-    final backend = _FakeBackend({
-      PermissionPart.calendar: PermissionStatus.denied,
-      PermissionPart.reminders: PermissionStatus.notDetermined,
-    });
+  testWidgets('Connect asks for calendar only and leaves reminders for its '
+      'first use', (tester) async {
+    final backend = _FakeBackend({..._calendarUndecided});
     final permissions = await _permissions(backend.current, backend);
-    var settings = 0;
     await tester.pumpWidget(
       ListenableBuilder(
         listenable: permissions,
-        builder: (_, _) => _app(
-          system: systemConnectorItems(
-            permissions,
-            language: 'zh',
-            onOpenSettings: () => settings++,
-          ),
+        builder: (_, _) =>
+            _app(system: systemConnectorItems(permissions, language: 'zh')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(_end('connect', 'calendar'));
+    await tester.pumpAndSettle();
+    expect(backend.requested, [SystemPermission.calendar]);
+    expect(_state(tester, 'calendar'), '已连接');
+    expect(
+      permissions.part(PermissionPart.reminders),
+      PermissionStatus.notDetermined,
+    );
+  });
+
+  testWidgets('calendar off goes to Settings', (tester) async {
+    final permissions = await _permissions({
+      PermissionPart.calendar: PermissionStatus.denied,
+      PermissionPart.reminders: PermissionStatus.notDetermined,
+    });
+    var settings = 0;
+    await tester.pumpWidget(
+      _app(
+        system: systemConnectorItems(
+          permissions,
+          language: 'zh',
+          onOpenSettings: () => settings++,
         ),
       ),
     );
     await tester.pumpAndSettle();
-    // Reminders can still be asked right here.
-    await tester.tap(_end('connect', 'calendar'));
-    await tester.pumpAndSettle();
-    expect(backend.requested, [SystemPermission.calendar]);
-    expect(
-      permissions.part(PermissionPart.reminders),
-      PermissionStatus.granted,
-    );
-    // Now only calendar is off: the row goes to Settings.
+    expect(_end('connect', 'calendar'), findsNothing);
     await tester.tap(_end('fix', 'calendar'));
     expect(settings, 1);
   });
 
+  testWidgets(
+    'add-only calendar access is limited, with a way to full access',
+    (tester) async {
+      final permissions = await _permissions({
+        PermissionPart.calendar: PermissionStatus.writeOnly,
+      });
+      var settings = 0;
+      final rows = systemConnectorItems(
+        permissions,
+        language: 'zh',
+        onOpenSettings: () => settings++,
+      );
+      expect(rows.single.access, ConnectorAccess.limited);
+      await tester.pumpWidget(_app(system: rows));
+      await tester.pumpAndSettle();
+      expect(find.text('仅可添加日程'), findsOneWidget);
+      final fix = tester.widget<Text>(
+        find.descendant(
+          of: _end('fix', 'calendar'),
+          matching: find.text('去开启完整权限'),
+        ),
+      );
+      expect(fix.style?.color, Nova.amber);
+      expect(_end('connect', 'calendar'), findsNothing);
+      await tester.tap(_end('fix', 'calendar'));
+      expect(settings, 1);
+    },
+  );
+
+  testWidgets('a Connect that got no answer says so and can be tried again', (
+    tester,
+  ) async {
+    final backend = _FailingOnceBackend({..._calendarUndecided});
+    final permissions = await _permissions(backend.current, backend);
+    await tester.pumpWidget(
+      ListenableBuilder(
+        listenable: permissions,
+        builder: (_, _) =>
+            _app(system: systemConnectorItems(permissions, language: 'zh')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('没连上，再试一次'), findsNothing);
+    await tester.tap(_end('connect', 'calendar'));
+    await tester.pumpAndSettle();
+    expect(find.text('没连上，再试一次'), findsOneWidget);
+    expect(_end('connect', 'calendar'), findsOneWidget);
+    await tester.tap(_end('connect', 'calendar'));
+    await tester.pumpAndSettle();
+    expect(backend.requested, hasLength(2));
+    expect(find.text('没连上，再试一次'), findsNothing);
+    expect(_state(tester, 'calendar'), '已连接');
+  });
+
   testWidgets('restricted says so and offers nothing to tap', (tester) async {
     final permissions = await _permissions({
-      PermissionPart.calendar: PermissionStatus.granted,
-      PermissionPart.reminders: PermissionStatus.restricted,
+      PermissionPart.calendar: PermissionStatus.restricted,
       PermissionPart.notifications: PermissionStatus.restricted,
     });
     await tester.pumpWidget(

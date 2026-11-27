@@ -25,6 +25,10 @@ enum ConnectorAccess {
   notRequested,
   connected,
   turnedOff,
+
+  /// Allowed, but less than Nova needs (Calendar: add events, no reading).
+  /// Only Settings can raise it.
+  limited,
   restricted,
   askLater,
 }
@@ -47,7 +51,8 @@ class ConnectorItem {
   final ConnectorAccess? access;
 
   /// Only rows that stand for a page rather than a connector (a paired
-  /// computer's settings) say what they are for.
+  /// computer's settings) say what they are for, and a row that is not in
+  /// its plain state says why in a few words (limited, last try failed).
   final String? detail;
   final VoidCallback? onTap;
 
@@ -83,14 +88,27 @@ List<ConnectorItem> systemConnectorItems(
     final status = permissions.status(SystemPermission.calendar);
     if (status == PermissionStatus.unavailable) return null;
     final access = _access(status);
+    // The last Connect got no answer from iOS: say so, and Connect stays.
+    final failed =
+        access == ConnectorAccess.notRequested &&
+        permissions.failed(SystemPermission.calendar);
     return ConnectorItem(
       id: SystemPermission.calendar.name,
       title: t('日历', 'Calendar'),
       icon: AppIconTile.calendar(now: now, language: language),
       access: access,
+      detail: switch (access) {
+        ConnectorAccess.limited => t('仅可添加日程', 'Can only add events'),
+        _ when failed => t('没连上，再试一次', 'Could not connect. Try again'),
+        _ => null,
+      },
       end: switch (access) {
         ConnectorAccess.connected => connected,
         ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
+        ConnectorAccess.limited => ConnectorFix(
+          t('去开启完整权限', 'Allow full access'),
+          onOpenSettings,
+        ),
         ConnectorAccess.restricted => restricted,
         _ => ConnectorConnect(
           () => unawaited(permissions.request(SystemPermission.calendar)),
@@ -189,6 +207,7 @@ ConnectorAccess _access(PermissionStatus status) => switch (status) {
   PermissionStatus.granted => ConnectorAccess.connected,
   PermissionStatus.notDetermined => ConnectorAccess.notRequested,
   PermissionStatus.restricted => ConnectorAccess.restricted,
+  PermissionStatus.writeOnly => ConnectorAccess.limited,
   _ => ConnectorAccess.turnedOff,
 };
 
