@@ -46,7 +46,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ),
         ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
         ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
-        ('mcp', _t('联网工具', 'Online tools'), LucideIcons.plug),
+        ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
       ], disabled: locked),
       SettingsSection(_t('对话', 'Conversation'), [
         (
@@ -137,28 +137,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await Navigator.of(context).push<void>(
           CupertinoPageRoute(
             builder: (_) => QuickEntryPage(language: language),
-          ),
-        );
-      case 'mcp':
-        await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) => McpPage(
-              hub: _mcp,
-              language: language,
-              onAddBailianKey: () async {
-                final settings = agentCore?.settings ?? ModelSettings();
-                await showProviderCredentials(
-                  context,
-                  settings.credentials,
-                  endpoint: McpHub.bailianEndpoint,
-                  modelSettings: settings,
-                  language: language,
-                  onChanged: settings.refreshApiKeyProjection,
-                );
-                await _mcp.reload();
-                if (mounted) _update(() => _modelRevision++);
-              },
-            ),
           ),
         );
       case 'experience_code':

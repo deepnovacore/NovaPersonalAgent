@@ -86,6 +86,9 @@ flutter:
     - assets/licenses/NovaDocumentSansSC-OFL.txt
     # Agent browser page script, adapted from Mika (Apache-2.0).
     - assets/browser/page.js
+    # Third-party service marks shown beside their connector; see
+    # docs/ASSET_PUBLICATION.md.
+    - assets/connectors/feishu.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

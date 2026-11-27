@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../mcp/mcp_hub.dart';
+import '../mcp/mcp_tool_source.dart';
+import '../permissions/system_permissions.dart';
 import 'components.dart';
+import 'mcp_page.dart';
 import 'theme.dart';
 
 /// Projected state of the Feishu connector, resolved by the caller from the
@@ -12,102 +18,350 @@ typedef FeishuConnectorStatus = ({
   NovaTone tone,
 });
 
-/// Settings surface listing everything Nova can read from the phone and apps.
-/// Today that is Feishu (chat messages) and the phone calendar. Every connector
-/// is read-only and the copy here is what users see before granting access.
-class ConnectorsPage extends StatelessWidget {
+/// Where an OS-permission connector stands, as the user sees it.
+/// `restricted` is parental controls or device management: nothing the user
+/// can switch on, so it offers no action.
+enum ConnectorAccess { notRequested, connected, turnedOff, restricted }
+
+/// One row of the Connectors page. A row with [access] shows the permission
+/// controls; without it, [detail] and an optional [onTap] make a plain row.
+class ConnectorItem {
+  const ConnectorItem({
+    required this.id,
+    required this.title,
+    required this.icon,
+    this.detail,
+    this.access,
+    this.note,
+    this.onConnect,
+    this.onTurnOn,
+    this.onTap,
+  });
+  final String id, title;
+  final IconData icon;
+  final String? detail;
+
+  /// Names the part that is off or restricted when only one of a row's
+  /// permissions is (calendar and reminders share one row).
+  final String? note;
+  final ConnectorAccess? access;
+  final VoidCallback? onConnect, onTurnOn, onTap;
+}
+
+/// The phone's own services that Nova can use right now. A permission this
+/// platform does not manage has no row: what does not work does not appear.
+List<ConnectorItem> systemConnectorItems(
+  PermissionCoordinator permissions, {
+  required String language,
+  VoidCallback? onOpenSettings,
+}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final rows = [
+    (
+      permission: SystemPermission.calendar,
+      title: t('日历与提醒事项', 'Calendar & reminders'),
+      icon: LucideIcons.calendar,
+      detail: t(
+        '你问到日程或提醒时读取，改动前先问你。',
+        'Read when you ask about your schedule. Nova asks before changing it.',
+      ),
+    ),
+    (
+      permission: SystemPermission.notifications,
+      title: t('通知', 'Notifications'),
+      icon: LucideIcons.bell,
+      detail: t(
+        '定时任务完成或需要你确认时告诉你。',
+        'Hear back when a scheduled task finishes or needs you.',
+      ),
+    ),
+  ];
+  String partName(PermissionPart part) => switch (part) {
+    PermissionPart.calendar => t('日历', 'Calendar'),
+    PermissionPart.reminders => t('提醒事项', 'Reminders'),
+    PermissionPart.notifications => t('通知', 'Notifications'),
+  };
+  // The single part of a shared row that is in [status] while the rest are not.
+  PermissionPart? alone(SystemPermission permission, PermissionStatus status) {
+    final matching = [
+      for (final part in permission.parts)
+        if (permissions.part(part) == status) part,
+    ];
+    return permission.parts.length > 1 && matching.length == 1
+        ? matching.single
+        : null;
+  }
+
+  return [
+    for (final row in rows)
+      if (permissions.status(row.permission) case final status
+          when status != PermissionStatus.unavailable)
+        ConnectorItem(
+          id: row.permission.name,
+          title: row.title,
+          icon: row.icon,
+          detail: row.detail,
+          access: switch (status) {
+            PermissionStatus.granted => ConnectorAccess.connected,
+            PermissionStatus.notDetermined => ConnectorAccess.notRequested,
+            PermissionStatus.restricted => ConnectorAccess.restricted,
+            _ => ConnectorAccess.turnedOff,
+          },
+          note: switch ((status, alone(row.permission, status))) {
+            (PermissionStatus.denied, final PermissionPart part) => t(
+              '${partName(part)}已在系统设置里关闭',
+              '${partName(part)} turned off in system Settings',
+            ),
+            (PermissionStatus.restricted, final PermissionPart part) => t(
+              '${partName(part)}受系统限制，无法开启',
+              '${partName(part)} restricted on this device',
+            ),
+            _ => null,
+          },
+          onConnect: () => unawaited(permissions.request(row.permission)),
+          onTurnOn: onOpenSettings,
+        ),
+  ];
+}
+
+/// Everything Nova can reach beyond the chat: the phone's own services and
+/// outside ones. One page, opened from Settings and from the drawer.
+class ConnectorsPage extends StatefulWidget {
   const ConnectorsPage({
     super.key,
     required this.language,
     required this.feishuStatus,
     required this.onOpenFeishu,
-    this.onOpenSystem,
-    this.systemTitle,
-    this.systemSubtitle,
+    this.systemServices = const [],
+    this.mcpHub,
+    this.onAddBailianKey,
   });
   final String language;
   final FeishuConnectorStatus feishuStatus;
   final VoidCallback? onOpenFeishu;
-  final VoidCallback? onOpenSystem;
-  final String? systemTitle, systemSubtitle;
+  final List<ConnectorItem> systemServices;
 
-  String t(String zh, String en) => language == 'zh' ? zh : en;
+  /// Custom MCP servers and the Bailian lookups; absent where this phone does
+  /// not run them (a paired computer does).
+  final McpHub? mcpHub;
+
+  /// Opens the Bailian key field. The hub is reloaded by the caller after.
+  final Future<void> Function()? onAddBailianKey;
 
   @override
-  Widget build(BuildContext context) => NovaPage(
-    title: t('连接器', 'Connectors'),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.only(top: 12, bottom: 24),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-            child: Text(
-              t(
-                '飞书连接仅读取你授权的数据，用于近况、时间线和个人资料。',
-                'The Feishu connector only reads authorized data for updates, timeline and personal info.',
-              ),
-              style: TextStyle(
-                color: Nova.secondary,
-                fontSize: 13,
-                height: 1.45,
-              ),
+  State<ConnectorsPage> createState() => _ConnectorsPageState();
+}
+
+class _ConnectorsPageState extends State<ConnectorsPage>
+    with WidgetsBindingObserver {
+  McpServerRows? _mcp;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _syncMcp();
+  }
+
+  @override
+  void didUpdateWidget(ConnectorsPage old) {
+    super.didUpdateWidget(old);
+    if (old.mcpHub != widget.mcpHub || old.language != widget.language) {
+      _syncMcp();
+    }
+  }
+
+  void _syncMcp() {
+    _mcp?.dispose();
+    final hub = widget.mcpHub;
+    _mcp = hub == null ? null : McpServerRows(hub, language: widget.language);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _mcp?.dispose();
+    super.dispose();
+  }
+
+  /// Back from the Bailian console (or anywhere): what was switched on there
+  /// shows without a manual retry.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final hub = widget.mcpHub;
+    if (state == AppLifecycleState.resumed &&
+        hub != null &&
+        hub.sources.any((s) => s.status != McpStatus.ready)) {
+      unawaited(hub.reload());
+    }
+  }
+
+  Widget _action(String key, String label, VoidCallback? onPressed) =>
+      CupertinoButton(
+        key: ValueKey(key),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        minimumSize: const Size(44, 44),
+        onPressed: onPressed,
+        child: Text(label, style: TextStyle(color: Nova.accent, fontSize: 15)),
+      );
+
+  Widget _system(ConnectorItem item) {
+    final (subtitle, color, trailing) = switch (item.access) {
+      ConnectorAccess.notRequested => (
+        item.detail,
+        null,
+        _action(
+          'connector.connect.${item.id}',
+          t('连接', 'Connect'),
+          item.onConnect,
+        ),
+      ),
+      ConnectorAccess.connected => (t('已连接', 'Connected'), Nova.ok, null),
+      ConnectorAccess.turnedOff => (
+        item.note ?? t('已在系统设置里关闭', 'Turned off in system Settings'),
+        Nova.amber,
+        _action(
+          'connector.turn_on.${item.id}',
+          t('去开启', 'Turn on'),
+          item.onTurnOn,
+        ),
+      ),
+      ConnectorAccess.restricted => (
+        item.note ?? t('受系统限制，无法开启', 'Restricted on this device'),
+        null,
+        null,
+      ),
+      null => (
+        item.detail,
+        null,
+        item.onTap == null ? null : const CupertinoListTileChevron(),
+      ),
+    };
+    return NovaTile(
+      key: ValueKey('connector.${item.id}'),
+      leading: NovaIconTile(item.icon),
+      title: item.title,
+      titleLines: 1,
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: color == null ? null : TextStyle(color: color),
             ),
-          ),
-          NovaSection(
-            header: t('聊天与资料', 'CHAT & DOCUMENTS'),
+      trailing: trailing,
+      onTap: item.access == null ? item.onTap : null,
+    );
+  }
+
+  Widget _feishu() => NovaTile(
+    key: const ValueKey('connector.feishu'),
+    leading: const ConnectorLogo('assets/connectors/feishu.png'),
+    title: t('飞书', 'Feishu'),
+    subtitle: Text(widget.feishuStatus.subtitle),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        NovaStatusChip(
+          widget.feishuStatus.label,
+          tone: widget.feishuStatus.tone,
+        ),
+        const SizedBox(width: 6),
+        const CupertinoListTileChevron(),
+      ],
+    ),
+    onTap: widget.onOpenFeishu,
+  );
+
+  Widget _bailianFooter(McpServerRows mcp) {
+    final availability = mcp.bailianAvailability();
+    return GestureDetector(
+      key: const ValueKey('connectors.bailian'),
+      behavior: HitTestBehavior.opaque,
+      onTap: switch (availability.fix) {
+        BailianFix.addKey || BailianFix.replaceKey => widget.onAddBailianKey,
+        BailianFix.switchOn => () => unawaited(mcp.openBailianConsole()),
+        BailianFix.retry => () => unawaited(mcp.hub.reload()),
+        null => null,
+      },
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(32, 4, 32, 0),
+        child: Text(
+          '${t('联网搜索、高德地图随百炼密钥提供。', 'Web search and Amap come with a Bailian key.')}'
+          '${t('', ' ')}${availability.text}',
+          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mcp = _mcp;
+    return NovaPage(
+      title: t('连接器', 'Connectors'),
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([widget.mcpHub, mcp?.adding]),
+          builder: (context, _) => ListView(
+            padding: const EdgeInsets.only(top: 8, bottom: 32),
             children: [
-              NovaTile(
-                leading: const NovaIconTile(LucideIcons.messagesSquare),
-                title: t('飞书', 'Feishu'),
-                subtitle: Text(feishuStatus.subtitle),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
+              if (widget.systemServices.isNotEmpty)
+                NovaSection(
+                  header: t('系统服务', 'System services'),
                   children: [
-                    NovaStatusChip(feishuStatus.label, tone: feishuStatus.tone),
-                    const SizedBox(width: 6),
-                    const CupertinoListTileChevron(),
+                    for (final item in widget.systemServices) _system(item),
                   ],
                 ),
-                onTap: onOpenFeishu,
+              NovaSection(
+                header: t('外部服务', 'External services'),
+                children: [
+                  _feishu(),
+                  if (mcp != null) ...[
+                    for (final source in mcp.builtinUpdates)
+                      mcp.tile(context, source),
+                    for (final source in mcp.custom) mcp.tile(context, source),
+                    NovaTile(
+                      key: const ValueKey('mcp-add'),
+                      leading: const NovaIconTile(LucideIcons.plus),
+                      title: mcp.adding.value
+                          ? t('正在连接…', 'Connecting…')
+                          : t('添加自定义连接器', 'Add a custom connector'),
+                      titleLines: 1,
+                      onTap: mcp.canAdd ? () => mcp.add(context) : null,
+                    ),
+                  ],
+                ],
               ),
+              if (mcp != null) _bailianFooter(mcp),
             ],
           ),
-          NovaSection(
-            header: t('手机系统', 'SYSTEM'),
-            children: [
-              NovaTile(
-                leading: const NovaIconTile(LucideIcons.calendar),
-                title: systemTitle ?? t('日历与提醒事项', 'Calendar & reminders'),
-                subtitle: Text(
-                  systemSubtitle ??
-                      t(
-                        '授权后可读取，并按你的请求创建或更新日历与提醒事项。系统权限可在手机设置中管理。',
-                        'With permission, Nova can read, create and update events and reminders at your request. Manage permissions in your phone settings.',
-                      ),
-                ),
-                trailing: onOpenSystem == null
-                    ? NovaStatusChip(t('系统授权', 'System permission'))
-                    : const CupertinoListTileChevron(),
-                onTap: onOpenSystem,
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-            child: Text(
-              t(
-                '你可以随时在相应服务或系统设置中关闭授权。更多连接器会逐步开放。',
-                'You can revoke access in the service or system settings at any time. More connectors are coming.',
-              ),
-              style: TextStyle(
-                color: Nova.tertiary,
-                fontSize: 12.5,
-                height: 1.45,
-              ),
-            ),
-          ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A service's own logo in the icon-tile slot. The tile stays white in both
+/// palettes, the ground these marks are drawn for.
+class ConnectorLogo extends StatelessWidget {
+  const ConnectorLogo(this.asset, {super.key});
+  final String asset;
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(NovaRadius.control),
+    child: ColoredBox(
+      color: CupertinoColors.white,
+      child: ExcludeSemantics(
+        child: Image.asset(
+          asset,
+          width: 30,
+          height: 30,
+          filterQuality: FilterQuality.medium,
+        ),
       ),
     ),
   );

@@ -35,6 +35,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   final McpClient Function(McpServer)? connect;
   List<McpToolSource> _sources = const [];
   var _generation = 0;
+  bool _disposed = false;
   bool hasBailianKey = false;
 
   List<McpToolSource> get sources => List.unmodifiable(_sources);
@@ -120,6 +121,8 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     } finally {
       probe.close();
     }
+    // The Space may have changed during the probe: this hub is gone.
+    if (_disposed) return;
     await _write([...servers, server]);
     await reload();
   }
@@ -155,6 +158,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   /// server for its current list in the background. Never throws: without
   /// storage (or a key) there are simply no remote tools.
   Future<void> reload() async {
+    if (_disposed) return;
     final generation = ++_generation;
     String? key;
     var sources = <McpToolSource>[];
@@ -179,7 +183,12 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     } catch (_) {
       sources = [];
     }
-    if (generation != _generation) return;
+    if (generation != _generation || _disposed) {
+      for (final source in sources) {
+        source.close();
+      }
+      return;
+    }
     for (final old in _sources) {
       old.close();
     }
@@ -188,14 +197,21 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     notifyListeners();
     unawaited(
       Future.wait(sources.map((source) => source.refresh())).then((_) {
-        if (generation == _generation) notifyListeners();
+        if (generation == _generation && !_disposed) notifyListeners();
       }),
     );
   }
 
-  Future<void> acceptUpdate(McpToolSource source) async {
-    await source.acceptUpdate();
-    notifyListeners();
+  /// Pins the tools the user reviewed on [source]. A reload may have replaced
+  /// the source since, so the live one for that server is used; false when
+  /// its offer is no longer the one [reviewed] (default: what [source] offered).
+  Future<bool> acceptUpdate(McpToolSource source, [String? reviewed]) async {
+    final digest = reviewed ?? source.offerDigest;
+    final live = _sources.where((s) => s.server.id == source.server.id);
+    if (digest == null || live.isEmpty) return false;
+    final accepted = await live.first.acceptUpdate(digest);
+    if (accepted && !_disposed) notifyListeners();
+    return accepted;
   }
 
   @override
@@ -212,7 +228,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       if (name.startsWith('mcp.${source.server.id}.')) {
         final before = source.status;
         final result = await source.execute(name, arguments);
-        if (source.status != before) notifyListeners();
+        if (source.status != before && !_disposed) notifyListeners();
         return result;
       }
     }
@@ -221,6 +237,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
 
   @override
   void dispose() {
+    _disposed = true;
     _generation++;
     for (final source in _sources) {
       source.close();

@@ -2640,21 +2640,29 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     t('飞书', 'Feishu'),
                     () => _hostSection(c, 'feishu'),
                   ),
-                  systemTitle: t('手机采集与授权', 'Phone input & permissions'),
-                  systemSubtitle: t(
-                    '手动提交内容，管理上传与处理授权。',
-                    'Submit content manually and manage upload and processing permissions.',
-                  ),
-                  onOpenSystem: () => _openPersonalPage(
-                    t('手机采集与授权', 'Phone input & permissions'),
-                    () => SingleChildScrollView(
-                      child: SpaceSourcePanel(
-                        state: c.state,
-                        onSync: c.sync,
-                        language: language,
+                  // The computer runs the tools; the phone only decides what
+                  // it uploads, so that is its one system row.
+                  systemServices: [
+                    ConnectorItem(
+                      id: 'phone_input',
+                      title: t('手机采集与授权', 'Phone input & permissions'),
+                      icon: LucideIcons.smartphone,
+                      detail: t(
+                        '手动提交内容，管理上传与处理授权。',
+                        'Submit content manually and manage upload and processing permissions.',
+                      ),
+                      onTap: () => _openPersonalPage(
+                        t('手机采集与授权', 'Phone input & permissions'),
+                        () => SingleChildScrollView(
+                          child: SpaceSourcePanel(
+                            state: c.state,
+                            onSync: c.sync,
+                            language: language,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 );
               },
             ),

@@ -64,7 +64,7 @@ import 'profile/profile_page.dart';
 import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
-import 'permission_primer.dart';
+import '../permissions/system_permissions.dart';
 import 'local_tasks.dart';
 import '../agent_core/model_settings.dart';
 import 'dart:async';
@@ -101,7 +101,6 @@ import '../browser/browser_overlay.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
-import 'mcp_page.dart';
 import 'quick_entry_page.dart';
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
@@ -348,6 +347,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         (await ProviderCredentials().resolve(McpHub.bailianEndpoint))?.key,
   );
 
+  /// Calendar, reminders and notifications, asked for only when needed: a tap
+  /// on Connect, or the first task that would use them.
+  late final PermissionCoordinator _permissions = PermissionCoordinator()
+    ..observeLifecycle();
+
   /// The Bailian key the remote lookups last loaded with: a key saved from
   /// any screen (models, voice, settings) reconnects search and maps.
   StreamSubscription<void>? _credentialChanges;
@@ -571,8 +575,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         : 'en';
     unawaited(_openAgentCore());
     unawaited((feishu ??= FeishuHost()).open().catchError((Object _) {}));
-    if (defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.android) {
+    // iOS asks nothing at launch: calendar, reminders and notifications are
+    // requested from Connectors or by the first task that needs them.
+    if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_prepareStartupPermissions());
       });
@@ -593,36 +598,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await saved.retireRuntimeConnection();
   }
 
+  /// Android only: the one-time notification request it has always made.
   Future<void> _prepareStartupPermissions() async {
     try {
       final preferences = await SharedPreferences.getInstance();
       if (!mounted) return;
-      final firstLaunch =
-          preferences.getBool('notifications_requested_v1') != true;
-      if (firstLaunch &&
-          defaultTargetPlatform == TargetPlatform.iOS &&
-          preferences.getBool('permission_primer_v1') != true) {
-        // Read the saved language here: _restorePreferences may still be
-        // loading it.
-        await showPermissionPrimer(
-          context,
-          Preferences(preferences).language(language),
-        );
-        // Only an answered primer counts; quitting mid-way shows it again.
-        if (!mounted) return;
-        await preferences.setBool('permission_primer_v1', true);
-      }
-      if (firstLaunch) {
+      if (preferences.getBool('notifications_requested_v1') != true) {
         await ScheduleWake.requestNotifications();
         await preferences.setBool('notifications_requested_v1', true);
       }
     } catch (_) {
       // A native channel failure can be retried on the next app launch.
-    }
-    if (mounted && defaultTargetPlatform == TargetPlatform.iOS) {
-      await const NativeLocalAgent()
-          .call('preparePermissions')
-          .catchError((Object _) => null);
     }
   }
 
@@ -812,6 +798,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _taskNotifier = TaskOutcomeNotifier(
           host,
           onForeground: _showTaskNotice,
+          onTaskStarted: () =>
+              unawaited(_permissions.request(SystemPermission.notifications)),
           language: () => language,
         );
         phoneVoice = call;
@@ -964,6 +952,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         scheduler.dispose();
         return;
       }
+      scheduler.repository.onCreated = () =>
+          unawaited(_permissions.request(SystemPermission.notifications));
       setState(() => localSchedules = scheduler);
     } catch (_) {
       // Chat and voice remain available when a cold background engine owns the
@@ -1995,6 +1985,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_credentialChanges?.cancel());
     ScheduleWake.onOpened(null);
     _mcp.dispose();
+    _permissions.dispose();
     // The call channel is app-wide; a space left behind must stop listening.
     callController?.dispose();
     callRecords?.dispose();

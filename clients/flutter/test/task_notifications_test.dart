@@ -102,6 +102,36 @@ void main() {
     expect(h.shown.single.id, id);
   });
 
+  test('a task started in the foreground asks for notifications once; '
+      'the main chat and background starts do not', () async {
+    final host = AgentCoreHost(
+      store: store,
+      settings: settings,
+      clientFactory: () => ScriptedModel(),
+    );
+    var foreground = true, asked = 0;
+    final notifier = TaskOutcomeNotifier(
+      host,
+      onForeground: (_) {},
+      post: (_) {},
+      isForeground: () => foreground,
+      onTaskStarted: () => asked++,
+    );
+    addTearDown(() {
+      notifier.dispose();
+      host.dispose();
+    });
+    await store.ensureMain();
+    await host.send(ConversationStore.mainId, 'hello');
+    expect(asked, 0);
+    final id = await store.create();
+    await host.send(id, 'Book dinner');
+    expect(asked, 1);
+    foreground = false;
+    await host.send(await store.create(), 'Book lunch');
+    expect(asked, 1);
+  });
+
   test('the main chat is not a task', () async {
     final h = harness(ScriptedModel());
     await store.ensureMain();

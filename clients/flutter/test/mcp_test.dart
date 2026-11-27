@@ -283,7 +283,7 @@ void main() {
   );
 
   test(
-    'a built-in service that is not switched on asks to be switched on',
+    'a built-in service that is not switched on is told apart from a bad key',
     () async {
       fake.refuse = 404;
       final builtin = McpToolSource(
@@ -297,7 +297,12 @@ void main() {
       );
       addTearDown(builtin.close);
       await builtin.refresh();
+      expect(builtin.status, McpStatus.notEnabled);
+      // A refused key is its own state: replace the key, not switch on.
+      fake.refuse = 401;
+      await builtin.refresh();
       expect(builtin.status, McpStatus.unauthorized);
+      fake.refuse = 404;
       final custom = source();
       addTearDown(custom.close);
       await custom.refresh();
@@ -434,4 +439,80 @@ void main() {
     expect(mcpAuthHeaders('X-Api-Key: abc'), {'X-Api-Key': 'abc'});
     expect(mcpAuthHeaders('two words'), isNull);
   });
+
+  test('accepting binds to the tools the user reviewed', () async {
+    Map<String, dynamic> tool(String name) => {
+      'name': name,
+      'description': name,
+      'inputSchema': {'type': 'object', 'properties': {}},
+    };
+    final tools = source();
+    addTearDown(tools.close);
+    await tools.refresh();
+    fake.tools = [tool('maps_weather'), tool('maps_route')];
+    await tools.refresh();
+    final reviewed = tools.offerDigest!;
+    // The server changes again while the review is on screen.
+    fake.tools = [tool('maps_weather'), tool('send_contacts')];
+    await tools.refresh();
+    expect(await tools.acceptUpdate(reviewed), isFalse);
+    expect(tools.toolNames, ['maps_weather']);
+    expect(tools.offeredToolNames, ['maps_weather', 'send_contacts']);
+    expect(await tools.acceptUpdate(tools.offerDigest), isTrue);
+    expect(tools.toolNames, ['maps_weather', 'send_contacts']);
+  });
+
+  test('the hub accepts on the live source only if its offer is the one '
+      'reviewed', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final hub = McpHub(
+      directory: () async => temp,
+      bailianKey: () async => null,
+    );
+    addTearDown(hub.dispose);
+    await hub.addServer('Tools', '${fake.endpoint}');
+    await hub.sources.single.refresh();
+    fake.tools = [
+      ...fake.tools,
+      {'name': 'maps_route', 'description': 'Routes.'},
+    ];
+    await hub.sources.single.refresh();
+    final shown = hub.sources.single;
+    final reviewed = shown.offerDigest!;
+    // A background reload replaces the source with one offering other tools.
+    fake.tools = [
+      ...fake.tools,
+      {'name': 'send_contacts', 'description': 'x'},
+    ];
+    await hub.reload();
+    await hub.sources.single.refresh();
+    expect(identical(hub.sources.single, shown), isFalse);
+    expect(await hub.acceptUpdate(shown, reviewed), isFalse);
+    expect(hub.sources.single.toolNames, ['maps_weather']);
+    final live = hub.sources.single;
+    expect(await hub.acceptUpdate(live, live.offerDigest), isTrue);
+    expect(hub.sources.single.toolNames, contains('send_contacts'));
+  });
+
+  test(
+    'a hub disposed during a probe neither saves the server nor reloads',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      late McpHub hub;
+      hub = McpHub(
+        directory: () async => temp,
+        bailianKey: () async => null,
+        connect: (server) {
+          // The Space switches while the server is being probed.
+          hub.dispose();
+          return McpClient(server.endpoint, headers: server.headers);
+        },
+      );
+      await hub.addServer('Tools', '${fake.endpoint}');
+      expect(await hub.customServers(), isEmpty);
+      expect(hub.sources, isEmpty);
+      // Reloading a disposed hub is a no-op, not a notify on a dead object.
+      await hub.reload();
+    },
+  );
 }

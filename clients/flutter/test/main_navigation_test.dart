@@ -133,8 +133,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Connectors'));
       await tester.pumpAndSettle();
+      expect(find.text('External services'), findsOneWidget);
       expect(find.text('Feishu'), findsOneWidget);
-      expect(find.text('Calendar & reminders'), findsOneWidget);
+      expect(find.text('Add a custom connector'), findsOneWidget);
+      // This test host manages no OS permissions, so no system rows show.
+      expect(find.text('Calendar & reminders'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

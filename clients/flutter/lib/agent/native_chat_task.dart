@@ -123,6 +123,8 @@ class NativeChatTaskRunner {
       if (reason is String) 'reason': reason,
       if (!settled && status == 'cancelled')
         'reason': 'cancelled_after_dispatch',
+      // Nothing reached the device, so the request can simply be retried.
+      if (settled) 'effects': 'none',
       'summary': task['summary'] ?? '',
       for (final key in [
         'dispatched_actions',

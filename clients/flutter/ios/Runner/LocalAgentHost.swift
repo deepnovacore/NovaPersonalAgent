@@ -1,6 +1,60 @@
+import EventKit
 import Flutter
 import Foundation
 import UIKit
+import UserNotifications
+
+/// One OS permission dialog at a time. Concurrent asks for the same permission
+/// share one dialog; different ones wait in order. Never asks unless Nova is
+/// on screen.
+@MainActor final class NovaPermissionPrompts {
+  static let shared = NovaPermissionPrompts()
+  private var tail: Task<Void, Never>?
+  private var pending: [String: Task<Bool, Never>] = [:]
+  func prompt(_ key: String, _ body: @escaping @MainActor () async -> Bool) async -> Bool {
+    if let running = pending[key] { return await running.value }
+    guard Self.onScreen else { return false }
+    let previous = tail
+    let task = Task { @MainActor () -> Bool in
+      _ = await previous?.value
+      // Nova may have left the screen while the earlier dialog was up.
+      guard Self.onScreen else { return false }
+      return await body()
+    }
+    pending[key] = task
+    tail = Task { _ = await task.value }
+    let allowed = await task.value
+    if pending[key] == task { pending[key] = nil }
+    return allowed
+  }
+  func requestNotifications() async -> Bool {
+    guard await Self.notificationStatus() == "not_determined" else { return false }
+    return await prompt("notifications") {
+      (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    }
+  }
+  static var onScreen: Bool { UIApplication.shared.applicationState == .active }
+  /// Calendar and reminders share one row on the Connectors page, but each
+  /// keeps its own answer so the row can say which one is off.
+  static func eventStatus(_ entity: EKEntityType) -> String {
+    switch EKEventStore.authorizationStatus(for: entity) {
+    case .fullAccess: return "granted"
+    case .notDetermined: return "not_determined"
+    case .restricted: return "restricted"
+    default: return "denied" // denied, or write-only, which cannot read
+    }
+  }
+  static func statuses() async -> [String: String] {
+    ["calendar": eventStatus(.event), "reminders": eventStatus(.reminder), "notifications": await notificationStatus()]
+  }
+  static func notificationStatus() async -> String {
+    switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+    case .notDetermined: return "not_determined"
+    case .denied: return "denied"
+    default: return "granted"
+    }
+  }
+}
 
 /// Main-actor single writer. User-started work shares the chat background lease.
 @available(iOS 15.0, *)
@@ -34,7 +88,9 @@ import UIKit
     lifeChannel = FlutterMethodChannel(name: "nova/local_life/v1", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, reply in
       Task { @MainActor in
-        guard let self = self else { return }
+        // A host released by a Space switch still answers, or the Dart caller
+        // (and every request queued behind it) would wait forever.
+        guard let self = self else { reply(FlutterError(code: "local_runtime_unavailable", message: nil, details: nil)); return }
         do {
           let input = try JSONSerialization.jsonObject(with: Data((call.arguments as? String ?? "{}").utf8)) as? [String: Any] ?? [:]
           let result = try await self.command(call.method, input)
@@ -73,23 +129,24 @@ import UIKit
     case "capabilities": return ["platform": "ios", "model_runtime": true, "model_configured": try settings.read() != nil,
       "native_tools": ["nova", "calendar", "reminders"], "foreground_only": false, "background_execution": "system_managed"]
     case "apps": return [["package": "nova", "label": "Nova 待办与目标"], ["package": "calendar", "label": "系统日历"], ["package": "reminders", "label": "系统提醒事项"]]
-    case "preparePermissions":
-      guard UIApplication.shared.applicationState != .background else { return ["deferred": true] }
-      let key = "nova.native-permissions-prompted.v1"
-      var statuses: [String:String] = [:]
-      if !UserDefaults.standard.bool(forKey:key) {
-        UserDefaults.standard.set(true,forKey:key)
-        for scope in ["calendar","reminders"] {
-          do { try await tools.permission(scope); statuses[scope]="available" }
-          catch { statuses[scope]=(error as? LocalAgentError)?.code ?? "unavailable" }
-        }
+    case "permissionStatus":
+      return await NovaPermissionPrompts.statuses()
+    case "requestPermission":
+      // Connectors → Connect. Prompts only while Nova is on screen, and only
+      // for what is still undecided (calendar asks for whichever of calendar
+      // and reminders is); either way it replies with every current status.
+      guard let name = input["permission"] as? String, ["calendar", "notifications"].contains(name) else { throw LocalAgentError("invalid_permission") }
+      if NovaPermissionPrompts.onScreen {
+        if name == "calendar" {
+          for scope in ["calendar", "reminders"] { try? await tools.permission(scope) }
+        } else { _ = await NovaPermissionPrompts.shared.requestNotifications() }
       }
-      return statuses
-
+      return await NovaPermissionPrompts.statuses()
     case "query":
       guard let scope = input["scope"] as? String, ["calendar", "reminders"].contains(scope) else { throw LocalAgentError("invalid_native_scope") }
       do {
-        try await tools.permission(scope, requestIfNeeded: false)
+        // First use in the foreground asks; a background wake never does.
+        try await tools.permission(scope, requestIfNeeded: UIApplication.shared.applicationState == .active)
         return try await tools.observe(scope, input: input)
       } catch {
         return ["scope": scope, "available": false, "error": (error as? LocalAgentError)?.code ?? "native_query_failed"]
@@ -143,7 +200,8 @@ import UIKit
     worker = Task { [weak self] in
       guard let self = self else { return }
       do {
-        if scope != "nova" { try await tools.permission(scope, requestIfNeeded: !chat) }
+        // Chat or manual, first use asks while Nova is on screen; never from the background.
+        if scope != "nova" { try await tools.permission(scope) }
         try check(id)
         for _ in 0..<30 {
           let observation = try await observe(scope)
@@ -213,7 +271,13 @@ import UIKit
             "device_busy": "手机正忙"
           ][code] ?? "本机服务或模型暂时没能继续"
           let stopped = code == "task_stopped" || code == "cancelled"
-          try? stop(id, phase: "interrupted", summary: stopped ? "\(reason)。请查看任务进展；我没有自动重复操作。" : "已暂停：\(reason)。请查看任务进展；我没有自动重复操作。")
+          // No action intent recorded yet means nothing reached the device:
+          // keep the code and say so, so the caller can retry cleanly.
+          let dispatched = !((journal.task(id)?["operations"] as? [Any])?.isEmpty ?? true)
+          end(id)
+          try? journal.end(id, phase: "interrupted", summary: dispatched
+            ? (stopped ? "\(reason)。请查看任务进展；我没有自动重复操作。" : "已暂停：\(reason)。请查看任务进展；我没有自动重复操作。")
+            : "没有执行：\(reason)。", reason: dispatched ? nil : code)
         }
       }
     }

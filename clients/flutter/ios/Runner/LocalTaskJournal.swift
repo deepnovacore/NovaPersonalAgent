@@ -112,10 +112,15 @@ final class LocalTaskJournal {
       operations[i]["state"] = "applied"; operations[i]["result"] = result; task["operations"] = operations
     }
   }
-  func end(_ id: String, phase: String, summary: String) throws {
+  /// A [reason] marks a task that ended before any action intent was written:
+  /// it keeps the structured code and records that nothing was dispatched.
+  func end(_ id: String, phase: String, summary: String, reason: String? = nil) throws {
     try edit(id) { task in
       guard ["running", "waiting_approval", "verifying"].contains(task["phase"] as? String ?? "") else { return }
       task["phase"] = phase; task["summary"] = summary; task.removeValue(forKey: "proposal")
+      if let reason = reason, (task["operations"] as? [Any] ?? []).isEmpty {
+        task["reason"] = reason; task["dispatched_actions"] = 0; task["unresolved_actions"] = 0; task["action_in_flight"] = false
+      }
       if phase == "interrupted" || phase == "cancelled" {
         var operations = task["operations"] as? [[String: Any]] ?? []
         for i in operations.indices where operations[i]["state"] as? String == "intent" { operations[i]["state"] = "unknown" }

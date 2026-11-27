@@ -20,7 +20,9 @@ final class McpServer {
   static final idPattern = RegExp(r'^[a-z0-9]{1,12}$');
 }
 
-enum McpStatus { unknown, ready, unauthorized, unreachable }
+/// [unauthorized]: the key or token was refused (401/403). [notEnabled]: a
+/// built-in Bailian service the account has not switched on (404).
+enum McpStatus { unknown, ready, unauthorized, unreachable, notEnabled }
 
 /// One remote server's tools as Nova tools named `mcp.<server>.<tool>`.
 ///
@@ -78,11 +80,11 @@ final class McpToolSource implements ExternalToolSource {
       listed = _clean(await (_client ??= _connect(server)).listTools());
     } on McpFailure catch (failure) {
       // Bailian answers 404 for a service the account has not switched on.
-      status =
-          failure.code == 'mcp_unauthorized' ||
-              (server.builtin && failure.code == 'mcp_not_found')
-          ? McpStatus.unauthorized
-          : McpStatus.unreachable;
+      status = switch (failure.code) {
+        'mcp_unauthorized' => McpStatus.unauthorized,
+        'mcp_not_found' when server.builtin => McpStatus.notEnabled,
+        _ => McpStatus.unreachable,
+      };
       return;
     }
     status = McpStatus.ready;
@@ -95,12 +97,20 @@ final class McpToolSource implements ExternalToolSource {
     await _save();
   }
 
-  Future<void> acceptUpdate() async {
+  /// Identifies the offered list exactly, so acceptance binds to what the
+  /// user reviewed.
+  String? get offerDigest => _offered == null ? null : jsonEncode(_offered);
+
+  /// Pins the offered list, but only if it is still the one [reviewed] (an
+  /// [offerDigest]); false when it changed meanwhile or there is none.
+  Future<bool> acceptUpdate([String? reviewed]) async {
     final offered = _offered;
-    if (offered == null) return;
+    if (offered == null) return false;
+    if (reviewed != null && jsonEncode(offered) != reviewed) return false;
     _pinned = offered;
     _offered = null;
     await _save();
+    return true;
   }
 
   Future<void> _save() async {

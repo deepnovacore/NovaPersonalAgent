@@ -46,20 +46,48 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     }
   }
 
+  /// Settings → Connectors and drawer → Abilities → Connectors: one page.
   Future<void> _openConnectors() async {
     final connector = feishu;
+    unawaited(_permissions.refresh());
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => ListenableBuilder(
-          listenable: Listenable.merge([?connector, ?profileGeneration]),
+          listenable: Listenable.merge([
+            ?connector,
+            ?profileGeneration,
+            _permissions,
+          ]),
           builder: (context, _) => ConnectorsPage(
             language: language,
             feishuStatus: _feishuConnectorStatus(),
             onOpenFeishu: () => unawaited(_openFeishu()),
+            systemServices: systemConnectorItems(
+              _permissions,
+              language: language,
+              onOpenSettings: () => unawaited(openAppSystemSettings()),
+            ),
+            mcpHub: _mcp,
+            onAddBailianKey: _addBailianKey,
           ),
         ),
       ),
     );
+  }
+
+  /// The key field opened at Bailian, the key web search and Amap ride on.
+  Future<void> _addBailianKey() async {
+    final settings = agentCore?.settings ?? ModelSettings();
+    await showProviderCredentials(
+      context,
+      settings.credentials,
+      endpoint: McpHub.bailianEndpoint,
+      modelSettings: settings,
+      language: language,
+      onChanged: settings.refreshApiKeyProjection,
+    );
+    await _mcp.reload();
+    if (mounted) _update(() => _modelRevision++);
   }
 
   FeishuConnectorStatus _feishuConnectorStatus() {
