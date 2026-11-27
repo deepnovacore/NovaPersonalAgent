@@ -43,7 +43,7 @@ Future<void> _pump(
 void main() {
   group('DraftExamples', () {
     test('both languages carry about a dozen complete lines per kind', () {
-      for (final kind in ['goal', 'idea']) {
+      for (final kind in ['todo', 'goal', 'idea']) {
         for (final language in ['zh', 'en']) {
           final list = DraftExamples.examples[kind]![language]!;
           expect(list.length, greaterThanOrEqualTo(10));
@@ -52,6 +52,7 @@ void main() {
       }
       expect(DraftExamples.pick('goal', 'zh'), startsWith('帮我定个目标：'));
       expect(DraftExamples.pick('idea', 'zh'), startsWith('记个想法：'));
+      expect(DraftExamples.pick('todo', 'zh'), startsWith('记个待办：'));
       expect(
         DraftExamples.pick('idea', 'en'),
         startsWith('Note down an idea: '),
@@ -122,7 +123,7 @@ void main() {
     });
   });
 
-  testWidgets('new goals and ideas go to the chat instead of a form', (
+  testWidgets('new to-dos, goals and ideas go to the chat instead of a form', (
     tester,
   ) async {
     final (:life, :store) = await _local();
@@ -142,6 +143,17 @@ void main() {
     await tester.tap(find.text('记个想法'));
     await tester.pump();
     expect(delegated.last, startsWith('记个想法：'));
+
+    // To-dos start the same way, from the empty page and from the + key.
+    await _pump(tester, store, 2, delegated, language: 'zh');
+    final before = delegated.length;
+    await tester.tap(find.text('记一件事'));
+    await tester.tap(find.byTooltip('新建待办'));
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
+    expect(delegated.skip(before), hasLength(2));
+    expect(delegated.skip(before), everyElement(startsWith('记个待办：')));
+    expect(life.life['todos'], isEmpty);
     expect(life.life['goals'], isEmpty);
     expect(life.life['ideas'], isEmpty);
     await tester.pumpWidget(const SizedBox());

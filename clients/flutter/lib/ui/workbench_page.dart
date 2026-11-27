@@ -176,11 +176,12 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         lines: limit > 200 ? 4 : 1,
       );
 
-  /// Goals and ideas start as a whole example sentence in the main chat,
-  /// left for the user to change and send. To-dos keep their own sheet.
+  /// To-dos, goals and ideas all start the same way: a whole example
+  /// sentence in the main chat, left for the user to change and send. The
+  /// sheet is only for hosts without a chat to hand it to.
   Future<void> _create() async {
     final kind = _kind, delegate = widget.onDelegate;
-    if (kind != 'todo' && delegate != null) {
+    if (delegate != null) {
       delegate(DraftExamples.pick(kind, widget.language));
       return;
     }

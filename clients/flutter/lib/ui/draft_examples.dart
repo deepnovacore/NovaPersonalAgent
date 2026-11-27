@@ -1,12 +1,13 @@
 import 'dart:math';
 
-/// Whole sentences put into the main chat when the user starts or changes a
-/// goal or idea. Nothing is sent: the user reads the line, changes it if they
+/// Whole sentences put into the main chat when the user starts a to-do, or
+/// starts or changes a goal or idea. Nothing is sent: the user reads the line, changes it if they
 /// like, and sends it to Nova themselves.
 abstract final class DraftExamples {
   static const _prefix = {
     'goal': {'zh': '帮我定个目标：', 'en': 'Help me set a goal: '},
     'idea': {'zh': '记个想法：', 'en': 'Note down an idea: '},
+    'todo': {'zh': '记个待办：', 'en': 'Remind me to '},
   };
 
   static const examples = {
@@ -38,6 +39,36 @@ abstract final class DraftExamples {
         'call my family once a week',
         'get my driving licence within six months',
         'practise guitar 20 minutes a day until the end of the year',
+      ],
+    },
+    'todo': {
+      'zh': [
+        '明天下午三点去取快递',
+        '周五前交季度报告',
+        '今晚八点给妈妈打电话',
+        '周六上午去超市买菜',
+        '下周一前续交房租',
+        '明早出门前带上雨伞',
+        '这周末把衣柜整理一下',
+        '周三晚上去健身房',
+        '月底前约牙医洗牙',
+        '明天中午前回复客户邮件',
+        '后天给车加油',
+        '下班路上买一束花',
+      ],
+      'en': [
+        'pick up the parcel at 3 pm tomorrow',
+        'hand in the quarterly report by Friday',
+        'call Mum at 8 tonight',
+        'do the grocery shopping on Saturday morning',
+        'pay the rent before next Monday',
+        'take an umbrella when I leave tomorrow morning',
+        'tidy the wardrobe this weekend',
+        'go to the gym on Wednesday evening',
+        'book a dental cleaning before the end of the month',
+        'reply to the client email by noon tomorrow',
+        'fill up the car the day after tomorrow',
+        'buy flowers on the way home from work',
       ],
     },
     'idea': {
@@ -77,7 +108,7 @@ abstract final class DraftExamples {
 
   static String _language(String language) => language == 'zh' ? 'zh' : 'en';
 
-  /// A random example for [kind] (`goal` or `idea`), never the one picked
+  /// A random example for [kind] (`todo`, `goal` or `idea`), never the one picked
   /// last time for the same kind and language.
   static String pick(String kind, String language, {Random? random}) {
     final lang = _language(language);
