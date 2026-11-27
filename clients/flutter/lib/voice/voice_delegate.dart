@@ -621,7 +621,9 @@ class VoiceDelegateBridge extends ChangeNotifier {
                 '任务已停止，没有完成。已经做过的修改会保留，未做完的部分没有继续。',
                 'The task was stopped and did not finish. Changes already made are kept; the rest was not done.',
               );
-      } else if (worker.error != null) {
+      } else if (worker.error != null && worker.error != 'empty_response') {
+        // An empty final reply has no reason to give: the fallback below
+        // says there is no confirmed result.
         final detail = worker.errorDetail;
         final reason = reasonCopy(
           detail != null && hasReasonCopy(detail) ? detail : worker.error,

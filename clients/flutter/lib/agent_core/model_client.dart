@@ -43,6 +43,10 @@ enum ModelProtocol { chatCompletions, responses, chatgptResponses, local }
 /// The fixed endpoint of every [ModelProtocol.local] configuration; never a network address.
 const localModelEndpoint = 'local://on-device';
 
+/// Delta key the on-device route sets (to true) while it reads the model into memory before it can
+/// generate; any later delta of the turn means the model is ready.
+const localWakingDelta = '_nova_local_waking';
+
 class ModelConfiguration {
   ModelConfiguration({
     required this.endpoint,

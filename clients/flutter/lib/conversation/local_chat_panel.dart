@@ -110,13 +110,6 @@ Future<Future<void> Function()?> clearConversationSelectionWithUndo(
       settings.restoreConversationSelection(snapshot, onlyIfCleared: true);
 }
 
-/// A spoken message just sent, which the user may still take back.
-class _Spoken {
-  _Spoken(this.conversationId, this.text, this.expiry);
-  final String conversationId, text;
-  final Timer expiry;
-}
-
 class _TurnActions {
   const _TurnActions({required this.copy, required this.regenerate});
   final String copy;
@@ -219,9 +212,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   int _readyCheck = 0;
   AppLifecycleListener? _lifecycle;
   String? _spokenPending;
-  _Spoken? _spoken;
-  Timer? _tooLate;
-  static const _undoWindow = Duration(seconds: 5);
   bool atBottom = true;
   Map<String, _TurnActions> _actions = const {};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
@@ -297,7 +287,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   }
 
   void _draftChanged() {
-    if (input.text.isNotEmpty) _dismissUndo();
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 800), _saveDrafts);
   }
@@ -333,12 +322,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _spokenPending = null;
     input.text = spoken;
     // Unless something else took the lane while the words were recognized.
-    if (_sendsOnRelease('')) unawaited(_send(spoken: true));
+    if (_sendsOnRelease('')) unawaited(_send());
   }
 
   /// Releasing the pad sends straight away only when nothing else is in the
-  /// composer and the words go to this chat's own lane, where an undo can
-  /// take them back. Otherwise they wait in the text field, as typed text.
+  /// composer and the words go to this chat's own lane. Otherwise they wait
+  /// in the text field, as typed text.
   bool _sendsOnRelease(String base) =>
       mounted &&
       base.isEmpty &&
@@ -410,64 +399,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _mode.open();
   }
 
-  void _offerUndo(String conversationId, String text) {
-    _dismissUndo();
-    _tooLate?.cancel();
-    _tooLate = null;
-    _spoken = _Spoken(
-      conversationId,
-      text,
-      Timer(_undoWindow, () {
-        _spoken = null;
-        if (mounted) setState(() {});
-      }),
-    );
-    if (mounted) setState(() {});
-  }
-
-  void _dismissUndo() {
-    final spoken = _spoken;
-    if (spoken == null) return;
-    spoken.expiry.cancel();
-    _spoken = null;
-    if (mounted) setState(() {});
-  }
-
-  /// The spoken message goes back into the text field, its turn removed, so
-  /// a misheard word can be fixed before sending again.
-  Future<void> _undo() async {
-    final spoken = _spoken;
-    if (spoken == null) return;
-    _dismissUndo();
-    final taken = await widget.host.retract(spoken.conversationId, spoken.text);
-    if (!mounted) return;
-    if (!taken) {
-      _tooLate?.cancel();
-      _tooLate = Timer(const Duration(seconds: 3), () {
-        _tooLate = null;
-        if (mounted) setState(() {});
-      });
-      setState(() {});
-      return;
-    }
-    // A failed send may already have put the words back.
-    if (drafts.text(spoken.conversationId).trim().isEmpty) {
-      drafts.put(spoken.conversationId, spoken.text);
-    }
-    if (spoken.conversationId != widget.conversationId) return;
-    unawaited(dictation?.cancel());
-    _mode.close();
-    setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _inputFocus.requestFocus();
-    });
-  }
-
   void _beginDictation() {
     if (widget.voiceBusy || !widget.active || widget.host.busy) return;
-    _dismissUndo();
-    _tooLate?.cancel();
-    _tooLate = null;
     FocusManager.instance.primaryFocus?.unfocus();
     _dictationBase = input.text;
     unawaited(dictation?.begin(widget.language));
@@ -599,7 +532,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     if (oldWidget.conversationId != widget.conversationId) {
       unawaited(dictation?.cancel());
-      _dismissUndo();
       _mode.reset();
       drafts.show(widget.conversationId);
       _settleComposer();
@@ -625,8 +557,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.host.store.removeListener(_changed);
     _modelSub?.cancel();
     _accountSub?.cancel();
-    _spoken?.expiry.cancel();
-    _tooLate?.cancel();
     _lifecycle?.dispose();
     VoiceSettings.saved.removeListener(_checkDictation);
     dictation?.removeListener(_dictationChanged);
@@ -640,11 +570,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   /// The one approval path of this composer: typed, spoken and shared
   /// messages all reach tools through it, so a misheard utterance can change
-  /// nothing on its own that a typed one could not. Being asked to confirm
-  /// means the message was read, which ends its undo.
+  /// nothing on its own that a typed one could not.
   Future<bool> _approve(ApprovalOffer offer) async {
     if (!mounted) return false;
-    _dismissUndo();
     // The dialog waits in the app; outside it nobody would see the request.
     String? noticeId;
     if (!appInForeground()) {
@@ -1023,8 +951,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     await widget.host.send(ConversationStore.mainId, text, approve: _approve);
   }
 
-  /// [spoken]: the text was dictated and sent on release, so it may be undone.
-  Future<void> _send({bool spoken = false}) async {
+  Future<void> _send() async {
     final host = widget.host;
     if (host.busy && host.activeConversationId == widget.conversationId) {
       host.cancel();
@@ -1093,7 +1020,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     // and come back only if the message never reached the conversation.
     attachmentDrafts[origin]?.removeWhere(files.contains);
     _settleComposer();
-    if (spoken) _offerUndo(origin, draft);
     setState(() {});
     void restoreAttachments() {
       final kept = attachmentDrafts.putIfAbsent(origin, () => []);
@@ -1224,6 +1150,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'The operation did not complete. See its result.',
     ),
     'cancelled' => t('已停止生成', 'Response stopped'),
+    'empty_response' => t(
+      '模型这次没有写出文字回复。',
+      'The model didn’t write a text reply this time.',
+    ),
     'model_timeout' => t(
       '模型半天没回应，我先停下了。说「继续」我接着做。',
       'The model went quiet, so I stopped. Say “continue” and I’ll pick it up.',
@@ -2122,7 +2052,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   host.activeConversationId ==
                                       widget.conversationId)
                                 ChatActivity(
-                                  label: !widget.showProcess
+                                  label: host.localModelWaking
+                                      ? t(
+                                          '正在唤醒本地模型',
+                                          'Waking the on-device model',
+                                        )
+                                      : !widget.showProcess
                                       ? t('正在回复', 'Waiting for reply')
                                       : switch (host.activeTool) {
                                           'file_write' || 'file_edit' => t(
@@ -2233,7 +2168,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                               )
                                             else if (liveReasoning.isEmpty)
                                               Text(
-                                                host.draft.isEmpty
+                                                host.localModelWaking
+                                                    ? t(
+                                                        '正在把模型读进内存，第一次要多等一会儿。',
+                                                        'Loading the model into memory; the first reply takes a little longer.',
+                                                      )
+                                                    : host.draft.isEmpty
                                                     ? t(
                                                         '正在等待模型输出；收到内容后会显示在这里。',
                                                         'Waiting for model output; received content will appear here.',
@@ -2344,11 +2284,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     sends: _sendsOnRelease(
                       dictation!.busy ? _dictationBase : input.text,
                     ),
-                    onUndo: _spoken?.conversationId == widget.conversationId
-                        ? () => unawaited(_undo())
-                        : null,
-                    undoFor: _undoWindow,
-                    tooLate: _tooLate != null,
                   ),
                 SafeArea(
                   top: false,

@@ -46,13 +46,30 @@ final class LlmEngine {
     private var transcript: [LlmTurn] = []
     private var sessionKey = ""
     private var sessionContext = 0
+    /// A memory warning arrived during the running generation: its KV cache is not kept for the next turn. Reset when a
+    /// generation starts and read only by the current one's completion, so a stale completion never consumes it.
+    private var shedSession = false
+    /// MLX's buffer cache limit while memory is plentiful; a memory warning turns the cache off until the next load.
+    private static let cacheLimit = 20 * 1024 * 1024
 
     private init() {
-        // iOS forbids GPU work in the background, and a memory warning precedes a jetsam kill. Registered once, for
-        // the life of the process.
-        for (name, reason) in [(UIApplication.didEnterBackgroundNotification, "background"), (UIApplication.didReceiveMemoryWarningNotification, "memory")] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.unload(reason: reason) }
+        // iOS forbids GPU work in the background: leaving the foreground is the one thing that unloads. Registered
+        // once, for the life of the process.
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.unload(reason: "background")
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.relieveMemory()
+        }
+    }
+
+    /// A memory warning in the foreground. Unloading here ended the reply being written with `cancelled`, a "stopped"
+    /// message nobody asked for, so the weights and any generation stay: what goes is MLX's buffer cache (off until the
+    /// next load) and the KV cache retained between turns, at once when idle or once the running reply is done.
+    private func relieveMemory() {
+        MLX.Memory.cacheLimit = 0
+        if operations.isGenerating { shedSession = true } else { session = nil; transcript = [] }
+        MLX.Memory.clearCache()
     }
 
     /// Adds (or with nil removes) the event observer of one plugin instance.
@@ -72,7 +89,7 @@ final class LlmEngine {
         release()
         let token = operations.beginLoad(request, completion)
         // The buffer cache is not counted against the app until it grows; keep it small on a phone.
-        MLX.Memory.cacheLimit = 20 * 1024 * 1024
+        MLX.Memory.cacheLimit = Self.cacheLimit
         loading = Task { [weak self] in
             let outcome: Result<ModelContainer, Error>
             do { outcome = .success(try await loadModelContainer(from: URL(fileURLWithPath: directory, isDirectory: true), using: TokenizerDirectory())) }
@@ -124,6 +141,7 @@ final class LlmEngine {
             }
             // Until the turn completes the session's cache no longer matches any transcript we know.
             self.session = nil
+            self.shedSession = false
             let task = Task { [weak self] in
                 var reply = ""
                 var failure: String?
@@ -148,8 +166,9 @@ final class LlmEngine {
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.operations.retire(serial, failure: finalFailure, promptTokens: finalCounts.prompt, outputTokens: finalCounts.output) {
-                        // Keep the cache only for the same weights and the context now in effect.
-                        guard self.container === container, self.operations.loaded?.contextTokens == contextTokens else { return }
+                        // Keep the cache only for the same weights and the context now in effect, and not after a
+                        // memory warning.
+                        guard !self.shedSession, self.container === container, self.operations.loaded?.contextTokens == contextTokens else { return }
                         self.session = active
                         self.sessionContext = contextTokens
                         self.transcript = prior + [prompt, LlmTurn(role: "assistant", content: finalReply)]
@@ -179,6 +198,7 @@ final class LlmEngine {
         waiters.forEach { $0(LocalAiError("cancelled", "The model was unloaded while loading")) }
         session = nil
         transcript = []
+        shedSession = false
         container = nil
         MLX.Memory.clearCache()
     }

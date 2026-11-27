@@ -39,7 +39,7 @@ Future<({String directory, String kind})> _installed(
 ) async {
   try {
     final (:model, :directory) = await runtime.installedModel(id, stage);
-    runtime.ensureCurrent(epoch);
+    runtime.ensureSpeechCurrent(epoch);
     runtime.speechUsed();
     return (directory: directory, kind: model.kind!);
   } catch (error) {
@@ -51,7 +51,7 @@ Future<({String directory, String kind})> _installed(
 /// engine returned: a result that outlived an unload is never delivered.
 void _ensureCurrent(LocalRuntime runtime, int epoch) {
   try {
-    runtime.ensureCurrent(epoch);
+    runtime.ensureSpeechCurrent(epoch);
   } catch (error) {
     throw _failure(error);
   }
@@ -72,7 +72,7 @@ class LocalAsr implements CascadeAsr {
       throw const CascadeFailure('invalid_input_audio');
     }
     cancel.check();
-    final epoch = runtime.epoch;
+    final epoch = runtime.speechEpoch;
     final (:directory, :kind) = await _installed(runtime, model, 'asr', epoch);
     cancel.check();
     _ensureCurrent(runtime, epoch);
@@ -127,7 +127,7 @@ class LocalTts implements CascadeTts {
       throw const CascadeFailure('invalid_tts_segment');
     }
     cancel.check();
-    final epoch = runtime.epoch;
+    final epoch = runtime.speechEpoch;
     final (:directory, :kind) = await _installed(runtime, model, 'tts', epoch);
     cancel.check();
     _ensureCurrent(runtime, epoch);
