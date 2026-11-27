@@ -122,17 +122,41 @@ class RemotePersonalAdapter {
     if (utf8.encode(jsonEncode(input)).length > maxScheduleIntentBytes) {
       throw const PersonalCommandError('schedule_too_large');
     }
+    return _awaited(
+      requestId,
+      kind,
+      input,
+      code: 'schedule',
+      // "Run now" is about now: a Host that returns much later must not run it.
+      expiresAt: op == 'run_now'
+          ? DateTime.now().millisecondsSinceEpoch + 15 * 60 * 1000
+          : null,
+    );
+  }
+
+  /// Sends one intent and waits for the Host's receipt, so the caller gets the
+  /// Host's result or its refusal. [requestId] is the op id: a retry of the
+  /// same request joins the same op and the Host never runs it twice. Error
+  /// codes are prefixed with [code] (`<code>_not_sent`, `<code>_unconfirmed`).
+  Future<Object?> _awaited(
+    String requestId,
+    String kind,
+    Map<String, dynamic> input, {
+    required String code,
+    int? baseVersion,
+    int? expiresAt,
+  }) async {
     Object? answer(Map<String, dynamic> receipt) {
       if (receipt['status'] != 'accepted') {
         throw PersonalCommandError(
-          receipt['error'] as String? ?? 'schedule_rejected',
+          receipt['error'] as String? ?? '${code}_rejected',
         );
       }
       return receipt['result'] ?? <String, dynamic>{};
     }
 
     // A request the Host already answered is never queued again.
-    final known = state.scheduleReceipts[requestId];
+    final known = state.awaitedReceipts[requestId];
     if (known != null) return answer(known);
     if (state.completedOperations.contains(requestId)) {
       throw const PersonalCommandError('op_expired');
@@ -142,21 +166,19 @@ class RemotePersonalAdapter {
           SpaceLinkStatus.disconnected,
           SpaceLinkStatus.blocked,
         ].contains(state.linkStatus())) {
-      throw const PersonalCommandError('schedule_not_sent');
+      throw PersonalCommandError('${code}_not_sent');
     }
     await state.enqueue(
       kind,
       input,
       operationId: requestId,
-      // "Run now" is about now: a Host that returns much later must not run it.
-      expiresAt: op == 'run_now'
-          ? DateTime.now().millisecondsSinceEpoch + 15 * 60 * 1000
-          : null,
+      baseVersion: baseVersion,
+      expiresAt: expiresAt,
     );
     unawaited(onSync().catchError((Object _) {}));
     final settled = Completer<Map<String, dynamic>?>();
     void check() {
-      final receipt = state.scheduleReceipts[requestId];
+      final receipt = state.awaitedReceipts[requestId];
       if (receipt != null && !settled.isCompleted) settled.complete(receipt);
     }
 
@@ -176,13 +198,39 @@ class RemotePersonalAdapter {
       // the user's back. A sealed intent may already be at the Host, so it
       // stays queued and a retry of this request joins it.
       if (await state.discardUnsent(requestId)) {
-        throw const PersonalCommandError('schedule_not_sent');
+        throw PersonalCommandError('${code}_not_sent');
       }
-      final late = state.scheduleReceipts[requestId];
+      final late = state.awaitedReceipts[requestId];
       if (late != null) return answer(late);
-      throw const PersonalCommandError('schedule_unconfirmed');
+      throw PersonalCommandError('${code}_unconfirmed');
     }
     return answer(receipt);
+  }
+
+  /// Profile edits from this phone, open to every paired device. A Host that
+  /// does not advertise them never gets the intent; the page hides the
+  /// buttons there anyway.
+  Future<Object?> _profile(
+    String requestId,
+    String method,
+    Map<String, dynamic> params,
+  ) {
+    final capability = method == 'memory.forget'
+        ? 'memory.forget.v1'
+        : 'profile.edit.v1';
+    if (!state.hostCapability(capability)) {
+      throw const PersonalCommandError('computer_only');
+    }
+    if (method == 'profile.about') {
+      return _awaited(
+        requestId,
+        method,
+        {'about': params['about'] as String},
+        code: 'profile',
+        baseVersion: params['expected_version'] as int,
+      );
+    }
+    return _awaited(requestId, method, params, code: 'profile');
   }
 
   Future<void> _command(Map<String, dynamic> frame) async {
@@ -218,6 +266,10 @@ class RemotePersonalAdapter {
         unawaited(onSync().catchError((Object _) {}));
       } else if (method is String && method.startsWith('schedules.')) {
         data = await _schedule(frame['request_id'] as String, method, params);
+      } else if (method == 'profile.suppress' ||
+          method == 'profile.about' ||
+          method == 'memory.forget') {
+        data = await _profile(frame['request_id'] as String, method, params);
       } else {
         throw StateError(spaceText('请在电脑上完成这项操作', 'Do this on your computer'));
       }

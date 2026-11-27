@@ -36,6 +36,7 @@ import '../ui/home_tab_bar.dart';
 import '../ui/components.dart';
 import '../ui/theme.dart';
 import '../ui/my_overview.dart';
+import '../ui/profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import '../ui/profile/profile_page.dart';
 import '../ui/profile/profile_view.dart';
 import '../ui/settings_sheet.dart';
@@ -2442,25 +2443,83 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     );
   }
 
-  /// The Host's profile presentation; [personal] is the projection of it.
+  /// The Host's profile presentation ([personal] is the projection of it)
+  /// and memory. What this phone may change is what the Host advertises.
   ProfileView _profileView(SpaceClientController c) {
     final snapshot = personal?.store.snapshot;
-    final remark = c.state.snapshot['profile_remark'];
-    final processing = c.state.snapshot['source_processing'];
+    final host = c.state.snapshot;
+    final remark = host['profile_remark'];
+    final processing = host['source_processing'];
     return ProfileView.space(
       (snapshot?.object('profile_preparation')['draft'] as Map?)
               ?.cast<String, dynamic>() ??
           const {},
       written:
           '${((snapshot?.object('life') ?? const {})['profile'] as Map?)?['about'] ?? ''}',
+      memory: host['profile_memory'] as List? ?? const [],
+      canEdit: personal != null && c.state.hostCapability('profile.edit.v1'),
+      canForgetMemory:
+          personal != null && c.state.hostCapability('memory.forget.v1'),
+      canSeeSources: host['owner'] == true && host['profile_sources'] is Map,
       organizing: processing is Map && processing['status'] == 'working',
     ).withRemark(remark is String ? remark : null);
   }
 
-  /// 「关于你」 on a paired phone: read-only in this phase (no sources,
-  /// editing or forgetting), with the same layout as local mode.
+  /// The newest version of the user's own introduction this phone knows of:
+  /// a receipt can arrive before the snapshot that carries it.
+  int _aboutVersion = 0;
+
+  int _aboutBase(SpaceClientState state) {
+    final draft = state.snapshot['profile_presentation'];
+    final shown = draft is Map && draft['about_version'] is int
+        ? draft['about_version'] as int
+        : 0;
+    return shown > _aboutVersion ? shown : _aboutVersion;
+  }
+
+  /// What the Host read an item from (owner devices only).
+  List<ProfileSourceRow> _profileSources(
+    SpaceClientState state,
+    ProfileItem item,
+  ) {
+    final all = state.snapshot['profile_sources'];
+    if (all is! Map) return const [];
+    String label(Map row) => switch (row['type']) {
+      'im' =>
+        row['provider'] == null || row['provider'] == 'feishu'
+            ? t('飞书', 'Feishu')
+            : '${row['provider']}',
+      'conversation' => t('对话', 'Chat'),
+      'mail' => t('邮件', 'Mail'),
+      'task' => t('任务', 'Task'),
+      'file' => t('文件', 'File'),
+      final type => '$type',
+    };
+    return [
+      for (final id in item.ids)
+        for (final row in all[id] as List? ?? const [])
+          if (row is Map && '${row['text'] ?? ''}'.trim().isNotEmpty)
+            (
+              meta: [
+                label(row),
+                if (DateTime.tryParse('${row['observed_at']}')?.toLocal()
+                    case final at?)
+                  t(
+                    '${at.month}月${at.day}日',
+                    '${at.year}-${at.month}-${at.day}',
+                  ),
+              ].join(' · '),
+              text: '${row['text']}'.trim(),
+            ),
+    ];
+  }
+
+  /// 「关于你」 on a paired phone: the same page as local mode. Forgetting
+  /// and editing go to the Host as intents; sources show on the owner's
+  /// devices only.
   Future<void> _openProfile(SpaceClientController c) {
     final shell = ModalRoute.of(context);
+    final store = personal?.store;
     return Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => ListenableBuilder(
@@ -2475,6 +2534,33 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               size: 52,
               borderRadius: BorderRadius.circular(26),
             ),
+            sourcesFor: (item) => _profileSources(c.state, item),
+            onForget: store == null
+                ? null
+                : (item) async {
+                    if (item.memoryId case final String id) {
+                      await store.command('memory.forget', {
+                        'id': id,
+                        'expected_version': item.version,
+                      });
+                    } else {
+                      await store.command('profile.suppress', {
+                        'section': item.section,
+                        'names': item.names,
+                      });
+                    }
+                  },
+            onEditAbout: store == null
+                ? null
+                : (text) async {
+                    final result = await store.command('profile.about', {
+                      'about': text,
+                      'expected_version': _aboutBase(c.state),
+                    });
+                    if (result is Map && result['version'] is int) {
+                      _aboutVersion = result['version'] as int;
+                    }
+                  },
             onChat: () {
               Navigator.of(
                 context,

@@ -22,6 +22,28 @@ const profileActionCodes = {
   'profile_checkpoint_storage_full': ProfileAction.settings,
 };
 
+/// Memory kinds in the order the page groups them, with their headings.
+/// A kind the Host adds later falls under the last group.
+const profileMemoryKinds = [
+  ('preference', '偏好', 'Preferences'),
+  ('fact', '事实', 'Facts'),
+  ('plan', '计划', 'Plans'),
+  ('goal', '目标', 'Goals'),
+  ('commitment', '答应的事', 'Commitments'),
+  ('concern', '在意的事', 'Concerns'),
+  ('todo', '待办', 'To-dos'),
+  ('idea', '想法', 'Ideas'),
+  ('topic', '话题', 'Topics'),
+  ('entity', '人和事', 'People and things'),
+  ('profile', '关于你', 'About you'),
+];
+
+/// The group a memory kind is shown under.
+String profileMemoryGroup(String? kind) =>
+    profileMemoryKinds.any((group) => group.$1 == kind)
+    ? kind!
+    : profileMemoryKinds.last.$1;
+
 /// One thing the page can show and open: the introduction, the work
 /// section, an interest, a keyword or a memory.
 class ProfileItem {
@@ -36,6 +58,9 @@ class ProfileItem {
     this.addedAt,
     this.quote,
     this.author = ProfileAuthor.nova,
+    this.ids = const [],
+    this.version,
+    this.editable = true,
   });
 
   /// `about`, `work`, `interests`, `keywords` or `memory`.
@@ -50,6 +75,15 @@ class ProfileItem {
   final List<String> refs;
   final String? memoryId, kind, addedAt, quote;
   final ProfileAuthor author;
+
+  /// The Host's entry ids this item stands for (Space mode), for its sources.
+  final List<String> ids;
+
+  /// A Host memory's version, the base for forgetting it (Space mode).
+  final Object? version;
+
+  /// False for a memory the Host will not let anyone change.
+  final bool editable;
 
   /// Stable within one profile: what the page hides while a forget waits.
   String get key => memoryId != null
@@ -70,6 +104,10 @@ class ProfileView {
     this.running = false,
     this.action,
     this.local = false,
+    this.canSeeSources = false,
+    this.canForget = false,
+    this.canEditAbout = false,
+    this.canForgetMemory = false,
     this.remark,
   });
 
@@ -90,6 +128,7 @@ class ProfileView {
           title: '工作',
           text: [for (final item in workItems) workLine(item)].join('\n'),
           names: [for (final item in workItems) ...item.names],
+          ids: [for (final item in workItems) ...item.ids],
           refs: {for (final item in workItems) ...item.refs}.toList(),
           addedAt: workItems.first.addedAt,
         );
@@ -107,7 +146,7 @@ class ProfileView {
   /// Every keyword, newest first (exported; the page shows [coreTags]).
   final List<ProfileItem> keywords;
 
-  /// Remembered facts and preferences, newest first (local mode only).
+  /// Remembered entries, newest first.
   final List<ProfileItem> memory;
 
   /// Nothing to show yet, but Nova is reading: sections fill in place.
@@ -123,8 +162,12 @@ class ProfileView {
   /// Set only when the user has to act for the profile to move on.
   final ProfileAction? action;
 
-  /// Local mode: sources, forgetting and editing the introduction work.
+  /// The device's own profile, not a paired Host's.
   final bool local;
+
+  /// What this device can do here; a paired phone gets what its Host
+  /// advertises, and a button it cannot use is never drawn.
+  final bool canSeeSources, canForget, canEditAbout, canForgetMemory;
 
   /// The persona's one line about the user; display only, never a fact.
   final String? remark;
@@ -149,6 +192,10 @@ class ProfileView {
     running: running,
     action: action,
     local: local,
+    canSeeSources: canSeeSources,
+    canForget: canForget,
+    canEditAbout: canEditAbout,
+    canForgetMemory: canForgetMemory,
     remark: value == null || value.trim().isEmpty ? null : value.trim(),
   );
 
@@ -163,10 +210,6 @@ class ProfileView {
 
   /// Truly nothing: no content, nothing being read and nothing to fix.
   bool get isEmpty => !hasContent && !organizing && action == null;
-
-  bool get canSeeSources => local;
-  bool get canForget => local;
-  bool get canEditAbout => local;
 
   /// The same view without what is waiting to be forgotten.
   ProfileView without(Set<String> hidden) {
@@ -186,6 +229,10 @@ class ProfileView {
       running: running,
       action: action,
       local: local,
+      canSeeSources: canSeeSources,
+      canForget: canForget,
+      canEditAbout: canEditAbout,
+      canForgetMemory: canForgetMemory,
       remark: remark,
     );
   }
@@ -304,13 +351,24 @@ class ProfileView {
           profileActionCodes[code] ??
           (reconnect ? ProfileAction.connectors : null),
       local: true,
+      canSeeSources: true,
+      canForget: true,
+      canEditAbout: true,
+      canForgetMemory: true,
     );
   }
 
-  /// Space mode: the Host's profile presentation. Read-only in this phase.
+  /// Space mode: the Host's profile presentation and memory. What the phone
+  /// may change comes from the Host's capabilities ([canEdit] for profile
+  /// entries and the introduction, [canForgetMemory] for memory); [sources]
+  /// is set only on the owner's devices.
   factory ProfileView.space(
     Map<String, dynamic> draft, {
     String written = '',
+    List<Object?> memory = const [],
+    bool canEdit = false,
+    bool canForgetMemory = false,
+    bool canSeeSources = false,
     bool organizing = false,
   }) {
     final generated =
@@ -326,24 +384,44 @@ class ProfileView {
               ? value.trim().isNotEmpty
               : value is List && value.isNotEmpty,
         );
-    // A generated profile replaces the introduction typed before manual
-    // editing was removed; before one exists the Host projects that text.
-    final typed = '${draft['about'] ?? ''}'.trim().isNotEmpty
-        ? '${draft['about']}'.trim()
-        : written.trim();
-    final novaAbout = generated ? '${draft['about'] ?? ''}'.trim() : '';
-    final about = generated
-        ? novaAbout.isEmpty
-              ? null
-              : ProfileItem(section: 'about', title: '', text: novaAbout)
-        : typed.isEmpty
-        ? null
-        : ProfileItem(
-            section: 'about',
-            title: '',
-            text: typed,
-            author: ProfileAuthor.you,
-          );
+    final shown = '${draft['about'] ?? ''}'.trim();
+    final ProfileItem? about;
+    if (draft['about_author'] case final String author) {
+      // A Host that says who wrote the introduction decides it.
+      about = shown.isEmpty
+          ? null
+          : author == 'you'
+          ? ProfileItem(
+              section: 'about',
+              title: '',
+              text: shown,
+              author: ProfileAuthor.you,
+            )
+          : ProfileItem(
+              section: 'about',
+              title: '',
+              text: shown,
+              names: [shown],
+              ids: const ['about'],
+            );
+    } else {
+      // Older Hosts: a generated profile replaces the introduction typed
+      // before manual editing was removed; before one exists the Host
+      // projects that text.
+      final typed = shown.isNotEmpty ? shown : written.trim();
+      about = generated
+          ? shown.isEmpty
+                ? null
+                : ProfileItem(section: 'about', title: '', text: shown)
+          : typed.isEmpty
+          ? null
+          : ProfileItem(
+              section: 'about',
+              title: '',
+              text: typed,
+              author: ProfileAuthor.you,
+            );
+    }
     final work = generated
         ? [
             for (final item in draft['work'] as List? ?? const [])
@@ -362,6 +440,17 @@ class ProfileView {
     final keywords = generated
         ? profileKeywordItems(draft['keywords'])
         : const <Map<String, dynamic>>[];
+    List<String> ids(Iterable<Map> items) => [
+      for (final item in items)
+        if (item['id'] case final String id) id,
+    ];
+    final remembered = [
+      for (final entry in memory)
+        if (entry is Map &&
+            entry['id'] is String &&
+            '${entry['text'] ?? ''}'.trim().isNotEmpty)
+          entry,
+    ]..sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
     return ProfileView._assemble(
       about: about,
       work: [
@@ -370,6 +459,8 @@ class ProfileView {
             section: 'work',
             title: '${item['title'] ?? ''}'.trim(),
             text: '${item['text'] ?? ''}'.trim(),
+            names: ['${item['title'] ?? ''}'],
+            ids: ids([item]),
             addedAt: item['added_at'] as String?,
           ),
       ],
@@ -381,6 +472,7 @@ class ProfileView {
             title: item['label'] as String,
             text: item['detail'] as String? ?? '',
             names: [item['label'] as String],
+            ids: ids([item]),
             addedAt: item['added_at'] as String?,
           ),
       ],
@@ -391,9 +483,27 @@ class ProfileView {
             title: item['text'] as String,
             text: '',
             names: [item['text'] as String],
+            ids: ids([item]),
             addedAt: item['added_at'] as String?,
           ),
       ],
+      memory: [
+        for (final entry in remembered)
+          ProfileItem(
+            section: 'memory',
+            title: '${entry['text']}'.trim(),
+            text: '${entry['text']}'.trim(),
+            memoryId: entry['id'] as String,
+            kind: '${entry['kind'] ?? ''}',
+            version: entry['version'],
+            editable: entry['editable'] != false,
+            addedAt: entry['created_at'] as String?,
+          ),
+      ],
+      canSeeSources: canSeeSources,
+      canForget: canEdit,
+      canEditAbout: canEdit,
+      canForgetMemory: canForgetMemory,
     );
   }
 
@@ -409,6 +519,10 @@ class ProfileView {
     bool running = false,
     ProfileAction? action,
     bool local = false,
+    bool canSeeSources = false,
+    bool canForget = false,
+    bool canEditAbout = false,
+    bool canForgetMemory = false,
   }) {
     final interestNames = {
       for (final item in interests) profileEntryKey(item.title),
@@ -437,6 +551,10 @@ class ProfileView {
       running: running,
       action: action,
       local: local,
+      canSeeSources: canSeeSources,
+      canForget: canForget,
+      canEditAbout: canEditAbout,
+      canForgetMemory: canForgetMemory,
     );
   }
 }
