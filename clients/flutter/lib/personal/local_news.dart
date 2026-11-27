@@ -692,15 +692,27 @@ class LocalNews extends ChangeNotifier {
 }
 
 /// Whether a feed redirect from [from] to [to] stays on the same site: the
-/// same host give or take a leading `www.`, never downgraded from https.
+/// same host give or take a leading `www.` and the same port, never
+/// downgraded from https. An `http` feed may move to `https` on its default
+/// port, the usual upgrade.
 @visibleForTesting
 bool sameNewsSite(Uri from, Uri to) {
-  String bare(String host) =>
-      host.toLowerCase().startsWith('www.') ? host.substring(4) : host;
-  if (to.scheme != 'https' && !(to.scheme == 'http' && from.scheme == 'http')) {
-    return false;
+  String bare(String host) {
+    final lower = host.toLowerCase();
+    return lower.startsWith('www.') ? lower.substring(4) : lower;
   }
-  return bare(from.host) == bare(to.host);
+
+  final fromScheme = from.scheme.toLowerCase(),
+      toScheme = to.scheme.toLowerCase();
+  if (bare(from.host) != bare(to.host)) return false;
+  // `Uri.port` is the effective port: an absent one reads as the scheme's own.
+  if (toScheme == fromScheme) {
+    return (toScheme == 'https' || toScheme == 'http') && from.port == to.port;
+  }
+  return fromScheme == 'http' &&
+      toScheme == 'https' &&
+      from.port == 80 &&
+      to.port == 443;
 }
 
 /// How well [item] matches one interest [phrase], from 0 to 1: the whole

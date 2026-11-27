@@ -319,11 +319,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
     selected: selected,
     onSelected: onSelected,
     disabled: {
-      if (agentCore?.busy == true) ...{
-        'chat_model',
-        'experience_code',
-        'credentials',
-      },
+      if (_chatModelBlock != null) 'chat_model',
+      if (agentCore?.busy == true) ...{'experience_code', 'credentials'},
     },
   );
 }

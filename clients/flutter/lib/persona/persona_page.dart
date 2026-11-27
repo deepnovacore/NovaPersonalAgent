@@ -112,10 +112,18 @@ typedef _Import = ({PersonaFile file, String? summary, String? sample});
 class _PersonaPageState extends State<PersonaPage> {
   final _hint = TextEditingController();
   final _cancel = Completer<void>();
+
+  /// The import being read; its sample line is asked for with this token, and
+  /// [_importRun] tells a finished older read from the current one.
+  Completer<void>? _importCancel;
+  var _importRun = 0;
   _Idea? _idea;
   _Import? _import;
   String? _importError;
   bool _reading = false;
+
+  /// A change is being written; every way of starting another is held.
+  bool _applying = false;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -128,6 +136,7 @@ class _PersonaPageState extends State<PersonaPage> {
   @override
   void dispose() {
     if (!_cancel.isCompleted) _cancel.complete();
+    _cancelImport();
     _hint.dispose();
     super.dispose();
   }
@@ -156,7 +165,10 @@ class _PersonaPageState extends State<PersonaPage> {
                 label: undoLabel,
                 onPressed: () => unawaited(
                   undo().catchError((Object _) {
-                    messenger.showSnackBar(SnackBar(content: Text(failed)));
+                    // The page may be long gone by the time undo is refused.
+                    if (messenger.mounted) {
+                      messenger.showSnackBar(SnackBar(content: Text(failed)));
+                    }
                   }),
                 ),
               ),
@@ -165,8 +177,24 @@ class _PersonaPageState extends State<PersonaPage> {
     if (closed != null) unawaited(bar.closed.then((_) => closed()));
   }
 
-  /// Every change goes in whole and can be taken back from the same bar.
+  /// One change at a time: a second tap while the first is being written is
+  /// ignored, never raced against it.
   Future<bool> _apply(
+    Persona next, {
+    required String done,
+    Uint8List? image,
+  }) async {
+    if (_applying) return false;
+    setState(() => _applying = true);
+    try {
+      return await _applyWhole(next, done: done, image: image);
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
+  }
+
+  /// Every change goes in whole and can be taken back from the same bar.
+  Future<bool> _applyWhole(
     Persona next, {
     required String done,
     Uint8List? image,
@@ -265,6 +293,7 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Future<void> _editName() async {
+    if (_applying) return;
     final current = _current!;
     final value = await editTextSheet(
       context,
@@ -290,6 +319,7 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Future<void> _editStyle() async {
+    if (_applying) return;
     final current = _current!;
     final value = await editTextSheet(
       context,
@@ -360,7 +390,7 @@ class _PersonaPageState extends State<PersonaPage> {
     final applied = await _apply(
       Persona(
         name: current.name,
-        style: style.substring(0, style.length.clamp(0, personaStyleMax)),
+        style: clipUtf16(style, personaStyleMax),
         summary: summary,
       ),
       done: t('已换成新性格', 'New personality in place'),
@@ -373,6 +403,10 @@ class _PersonaPageState extends State<PersonaPage> {
 
   Future<void> _readFile() async {
     if (_reading) return;
+    final run = ++_importRun;
+    final cancel = _importCancel = Completer<void>();
+    // False once the page is gone or this import was dropped or used.
+    bool live() => mounted && run == _importRun;
     setState(() {
       _reading = true;
       _importError = null;
@@ -382,7 +416,7 @@ class _PersonaPageState extends State<PersonaPage> {
       final bytes = await pickPersonaFile();
       if (bytes == null) return;
       final file = parsePersonaFile(bytes, widget.language);
-      if (!mounted) return;
+      if (!live()) return;
       setState(() => _import = (file: file, summary: null, sample: null));
       final model = widget.model;
       if (model == null || file.style.isEmpty) return;
@@ -392,9 +426,9 @@ class _PersonaPageState extends State<PersonaPage> {
           language: widget.language,
           assistantName: file.name,
           style: file.style,
-          cancelled: _cancel.future,
+          cancelled: cancel.future,
         );
-        if (mounted && _import?.file == file) {
+        if (live() && _import?.file == file) {
           setState(
             () => _import = (
               file: file,
@@ -407,7 +441,7 @@ class _PersonaPageState extends State<PersonaPage> {
         // The preview line is a nicety; the file is usable without it.
       }
     } on FormatException catch (error) {
-      if (mounted) {
+      if (live()) {
         setState(
           () => _importError = error.message == 'persona_file_too_large'
               ? t('这个人设文件太大了。', 'That persona file is too large.')
@@ -415,15 +449,29 @@ class _PersonaPageState extends State<PersonaPage> {
         );
       }
     } catch (_) {
-      if (mounted) {
+      if (live()) {
         setState(() => _importError = t('这个文件打不开。', 'That file won’t open.'));
       }
     } finally {
-      if (mounted) setState(() => _reading = false);
+      if (live()) setState(() => _reading = false);
     }
   }
 
+  /// Drops the import in flight: its sample line is no longer asked for, and
+  /// what it still brings back is ignored. Call inside setState.
+  void _cancelImport() {
+    _importRun++;
+    if (_importCancel case final cancel? when !cancel.isCompleted) {
+      cancel.complete();
+    }
+    _importCancel = null;
+    _reading = false;
+  }
+
   Future<void> _useImport(_Import preview) async {
+    if (_applying) return;
+    // The card is being acted on; its sample line no longer matters.
+    setState(_cancelImport);
     final applied = await _apply(
       Persona(
         name: preview.file.name,
@@ -433,7 +481,10 @@ class _PersonaPageState extends State<PersonaPage> {
       image: preview.file.avatar,
       done: t('已换成${preview.file.name}', 'Switched to ${preview.file.name}'),
     );
-    if (applied && mounted) setState(() => _import = null);
+    // Only its own card goes: another file may have been read meanwhile.
+    if (applied && mounted && _import?.file == preview.file) {
+      setState(() => _import = null);
+    }
   }
 
   String _avatarError(String code) => switch (code) {
@@ -541,16 +592,21 @@ class _PersonaPageState extends State<PersonaPage> {
             child: ChoiceChip(
               label: Text(preset.name),
               selected: persona.preset == preset.id,
-              onSelected: (_) => _apply(
-                Persona(
-                  name: preset.name,
-                  style: widget.language == 'zh'
-                      ? preset.styleZh
-                      : preset.styleEn,
-                  preset: preset.id,
-                ),
-                done: t('已换成${preset.name}', 'Switched to ${preset.name}'),
-              ),
+              onSelected: _applying
+                  ? null
+                  : (_) => _apply(
+                      Persona(
+                        name: preset.name,
+                        style: widget.language == 'zh'
+                            ? preset.styleZh
+                            : preset.styleEn,
+                        preset: preset.id,
+                      ),
+                      done: t(
+                        '已换成${preset.name}',
+                        'Switched to ${preset.name}',
+                      ),
+                    ),
             ),
           ),
       ],
@@ -643,7 +699,7 @@ class _PersonaPageState extends State<PersonaPage> {
 
   Widget _buttons({
     required String primary,
-    required VoidCallback onPrimary,
+    required VoidCallback? onPrimary,
     String? secondary,
     VoidCallback? onSecondary,
     String keyPrefix = 'persona.idea',
@@ -709,7 +765,7 @@ class _PersonaPageState extends State<PersonaPage> {
         ),
         _buttons(
           primary: t('就用这个', 'Use this'),
-          onPrimary: () => _use(draft.style, draft.summary),
+          onPrimary: _applying ? null : () => _use(draft.style, draft.summary),
           secondary: t('换一个', 'Another'),
           onSecondary: () {
             if (_hint.text.trim().isEmpty) _hint.text = hint;
@@ -729,7 +785,7 @@ class _PersonaPageState extends State<PersonaPage> {
         ),
         _buttons(
           primary: t('就用这句', 'Use this line'),
-          onPrimary: () => _use(hint, null),
+          onPrimary: _applying ? null : () => _use(hint, null),
           secondary: widget.onModelServices == null
               ? null
               : t('配置模型', 'Set up a model'),
@@ -760,7 +816,7 @@ class _PersonaPageState extends State<PersonaPage> {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : null,
-      onTap: _reading ? null : _readFile,
+      onTap: _reading || _applying ? null : _readFile,
     ),
   );
 
@@ -817,9 +873,12 @@ class _PersonaPageState extends State<PersonaPage> {
         _buttons(
           keyPrefix: 'persona.import',
           primary: t('就用这个', 'Use this'),
-          onPrimary: () => _useImport(preview),
+          onPrimary: _applying ? null : () => _useImport(preview),
           secondary: t('不用了', 'Not now'),
-          onSecondary: () => setState(() => _import = null),
+          onSecondary: () => setState(() {
+            _cancelImport();
+            _import = null;
+          }),
         ),
       ]),
     ];

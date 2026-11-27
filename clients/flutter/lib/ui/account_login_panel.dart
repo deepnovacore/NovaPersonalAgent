@@ -109,7 +109,15 @@ class _AccountLoginPanelState extends State<AccountLoginPanel> {
   final _subscriptions = <StreamSubscription<void>>[];
   var _revision = 0;
 
+  /// A details page is opening; a second tap must not push another.
+  var _opening = false;
+
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  String get _readNotice => t(
+    '暂时无法读取账号信息，请稍后重试。',
+    'Can’t read the accounts right now. Try again later.',
+  );
 
   @override
   void initState() {
@@ -164,13 +172,12 @@ class _AccountLoginPanelState extends State<AccountLoginPanel> {
       _loaded = true;
       if (unreadable) {
         _readFailed = true;
-        _message = t(
-          '暂时无法读取账号信息，请稍后重试。',
-          'Can’t read the accounts right now. Try again later.',
-        );
+        // An operation's own failure stays; the cards already say unreadable.
+        _message ??= _readNotice;
       } else if (_readFailed) {
         _readFailed = false;
-        _message = null;
+        // Only the read notice goes; a failure of an operation does not.
+        if (_message == _readNotice) _message = null;
       }
     });
     // Nothing is told from a read that partly failed.
@@ -289,7 +296,13 @@ class _AccountLoginPanelState extends State<AccountLoginPanel> {
   }
 
   Future<void> _details(LoginService service) async {
-    await service.openDetails(context, widget.language);
+    if (_opening) return;
+    _opening = true;
+    try {
+      await service.openDetails(context, widget.language);
+    } finally {
+      _opening = false;
+    }
     if (mounted) await _reload();
   }
 
@@ -815,10 +828,16 @@ class LoginDetailPage extends StatefulWidget {
 class _LoginDetailPageState extends State<LoginDetailPage> {
   LoginStatus? _status;
   var _busy = false;
+  var _revision = 0;
   String? _message;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   OpenRouterLogin get _service => widget.service;
+
+  String get _readNotice => t(
+    '暂时无法读取账号信息，请稍后重试。',
+    'Can’t read the account right now. Try again later.',
+  );
 
   @override
   void initState() {
@@ -827,23 +846,26 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
   }
 
   Future<void> _reload() async {
+    // Only the newest read counts: an older answer can't undo a newer one.
+    final revision = ++_revision;
     LoginStatus? status;
     try {
       status = await _service.status();
     } catch (_) {}
-    if (!mounted) return;
+    if (!mounted || revision != _revision) return;
     setState(() {
-      _status = status ?? const LoginStatus(LoginPhase.signedOut);
+      // A failed read is not "signed out": the page offers reading again.
+      _status = status ?? const LoginStatus(LoginPhase.unreadable);
       if (status == null) {
-        _message = t(
-          '暂时无法读取账号信息，请稍后重试。',
-          'Can’t read the account right now. Try again later.',
-        );
+        _message ??= _readNotice;
+      } else if (_message == _readNotice) {
+        _message = null;
       }
     });
   }
 
   Future<void> _run(Future<void> Function() operation) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _message = null;
@@ -863,8 +885,12 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
   }
 
   Future<void> _pickModel() async {
+    if (_busy) return;
     LoginModels models;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
     try {
       models = await _service.models();
     } catch (_) {
@@ -881,6 +907,15 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
     }
     if (!mounted) return;
     setState(() => _busy = false);
+    if (models.all.isEmpty && models.recommended.isEmpty) {
+      setState(
+        () => _message = t(
+          '暂时读不到模型列表，请重试。',
+          'Couldn’t load the models. Try again.',
+        ),
+      );
+      return;
+    }
     final picked = await showChoiceSheet<String>(
       context,
       title: t('全部模型', 'All models'),
@@ -949,7 +984,21 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
                     surface: Nova.sheetCell,
                     footer: _service.tagline(widget.language),
                     children: [
-                      if (status.phase == LoginPhase.inUse)
+                      if (status.phase == LoginPhase.unreadable)
+                        NovaTile(
+                          key: const ValueKey('account.detail.retry'),
+                          surface: Nova.sheetCell,
+                          leading: NovaIconTile(
+                            LucideIcons.refreshCw,
+                            color: Nova.amber,
+                          ),
+                          title: t('重试', 'Retry'),
+                          subtitle: Text(
+                            t('暂时读不到账号状态', 'Can’t read the account'),
+                          ),
+                          onTap: _busy ? null : _reload,
+                        )
+                      else if (status.phase == LoginPhase.inUse)
                         NovaTile(
                           key: const ValueKey('account.detail.model'),
                           surface: Nova.sheetCell,
@@ -972,7 +1021,9 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
                         ),
                     ],
                   ),
-                  if (status.phase != LoginPhase.signedOut)
+                  // Signing out waits for a state that could be read.
+                  if (status.phase != LoginPhase.signedOut &&
+                      status.phase != LoginPhase.unreadable)
                     NovaSection(
                       surface: Nova.sheetCell,
                       margin: const EdgeInsets.fromLTRB(16, 24, 16, 10),

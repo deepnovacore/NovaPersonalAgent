@@ -122,6 +122,56 @@ void main() {
   );
 
   testWidgets(
+    'the conversation model row says why it is held while a reply runs, and follows the host',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'language': 'en'});
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = ConversationStore(MemoryLifePersistence());
+      await store.open();
+      final host = AgentCoreHost(store: store, settings: ModelSettings())
+        ..busy = true;
+      addTearDown(host.dispose);
+      await tester.pumpWidget(
+        NovaApp(
+          audio: FakeAudio(),
+          requestMicrophone: () async => false,
+          agentCore: host,
+          lifeHost: LifeHost(repository: LocalLife(MemoryLifePersistence())),
+          preferences: Preferences(await SharedPreferences.getInstance()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Model services'));
+      await tester.pumpAndSettle();
+      const reason = 'Replying now. Change it afterwards.';
+      expect(find.text(reason), findsOneWidget);
+      await tester.tap(find.text('Conversation model'));
+      await tester.pumpAndSettle();
+      // Held: no page opened over the list.
+      expect(find.text('Model services'), findsOneWidget);
+      expect(find.text('Provider'), findsNothing);
+      // The reply ends; the row frees itself without leaving the page.
+      host.busy = false;
+      // ignore: invalid_use_of_protected_member
+      host.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text(reason), findsNothing);
+      await tester.tap(find.text('Conversation model'));
+      await tester.pumpAndSettle();
+      expect(find.text('Model services'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'model services lists the offline voice pack and on-device chat on a supported phone',
     (tester) async {
       SharedPreferences.setMockInitialValues({'language': 'en'});

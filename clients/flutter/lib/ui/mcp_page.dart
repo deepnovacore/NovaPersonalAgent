@@ -60,7 +60,7 @@ class McpServerRows {
 
   String _name(McpToolSource source) => switch (source.server.id) {
     'search' when source.server.builtin => t('联网搜索', 'Web search'),
-    'amap' when source.server.builtin => t('高德地图', 'Amap maps'),
+    'amap' when source.server.builtin => t('高德地图', 'Amap'),
     _ => source.server.name,
   };
 
@@ -186,111 +186,51 @@ class McpServerRows {
   }
 
   Future<void> add(BuildContext context) async {
-    final name = TextEditingController();
-    final address = TextEditingController();
-    final header = TextEditingController();
+    var form = (name: '', address: '', header: '');
     String? problem;
-    try {
-      // A refused server reopens the form with what was typed and why.
-      while (context.mounted) {
-        final shown = problem;
-        final confirmed = await showCupertinoDialog<bool>(
-          context: context,
-          builder: (context) => CupertinoAlertDialog(
-            title: Text(t('添加服务器', 'Add a server')),
-            content: Column(
-              children: [
-                if (shown != null) ...[
-                  const SizedBox(height: 8),
-                  Text(shown, style: TextStyle(color: Nova.red, fontSize: 13)),
-                ],
-                const SizedBox(height: 6),
-                Text(
-                  t(
-                    '只添加你信任的服务器：Nova 会把查询内容发给它，并读取它返回的结果。',
-                    'Add only servers you trust: Nova sends them your lookups and reads what they return.',
-                  ),
-                  style: TextStyle(color: Nova.secondary, fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                CupertinoTextField(
-                  key: const ValueKey('mcp-name'),
-                  controller: name,
-                  placeholder: t('名称', 'Name'),
-                ),
-                const SizedBox(height: 8),
-                CupertinoTextField(
-                  key: const ValueKey('mcp-address'),
-                  controller: address,
-                  placeholder: 'https://…/mcp',
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                ),
-                const SizedBox(height: 8),
-                CupertinoTextField(
-                  key: const ValueKey('mcp-header'),
-                  controller: header,
-                  placeholder: t('访问令牌（可不填）', 'Access token (optional)'),
-                  autocorrect: false,
-                  obscureText: true,
-                ),
-              ],
-            ),
-            actions: [
-              CupertinoDialogAction(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(t('取消', 'Cancel')),
-              ),
-              CupertinoDialogAction(
-                isDefaultAction: true,
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(t('添加', 'Add')),
-              ),
-            ],
-          ),
-        );
-        if (confirmed != true || !context.mounted || _disposed) return;
-        _setAdding(true);
-        problem = null;
-        try {
-          final headers = mcpAuthHeaders(header.text.trim());
-          if (headers == null) throw const McpFailure('mcp_invalid_endpoint');
-          await hub.addServer(name.text, address.text, headers: headers);
-        } on McpFailure catch (failure) {
-          problem = switch (failure.code) {
-            'mcp_invalid_endpoint' => t(
-              '名称、地址或令牌不对。地址要以 https:// 开头。',
-              'The name, address or token isn’t right. The address must start with https://.',
-            ),
-            'mcp_blocked_address' => t(
-              '这个地址指向本机网络的保留区（如云服务器元数据），不能作为 MCP 服务器。',
-              'That address points into a reserved network range (such as cloud metadata) and can’t be an MCP server.',
-            ),
-            'mcp_unauthorized' => t(
-              '服务器拒绝了访问，检查访问令牌。',
-              'The server refused access. Check the access token.',
-            ),
-            _ => t(
-              '连不上这个服务器，或者它不是 MCP 服务器。',
-              'Couldn’t reach that server, or it isn’t an MCP server.',
-            ),
-          };
-        } catch (_) {
-          problem = t('没能保存，请重试。', 'Couldn’t save. Try again.');
-        }
-        _setAdding(false);
-        if (_disposed || !context.mounted) return;
-        if (problem == null) return;
-      }
-    } finally {
-      // The dialog may still be animating out with these fields on screen.
-      unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 600), () {
-          name.dispose();
-          address.dispose();
-          header.dispose();
-        }),
+    // A refused server reopens the form with what was typed and why.
+    while (context.mounted) {
+      final typed = await showCupertinoDialog<_ServerForm>(
+        context: context,
+        builder: (_) => _AddServerDialog(
+          language: language,
+          initial: form,
+          problem: problem,
+        ),
       );
+      if (typed == null || !context.mounted || _disposed) return;
+      form = typed;
+      _setAdding(true);
+      problem = null;
+      try {
+        final headers = mcpAuthHeaders(form.header.trim());
+        if (headers == null) throw const McpFailure('mcp_invalid_endpoint');
+        await hub.addServer(form.name, form.address, headers: headers);
+      } on McpFailure catch (failure) {
+        problem = switch (failure.code) {
+          'mcp_invalid_endpoint' => t(
+            '名称、地址或令牌不对。地址要以 https:// 开头。',
+            'The name, address or token isn’t right. The address must start with https://.',
+          ),
+          'mcp_blocked_address' => t(
+            '这个地址指向本机网络的保留区（如云服务器元数据），不能作为 MCP 服务器。',
+            'That address points into a reserved network range (such as cloud metadata) and can’t be an MCP server.',
+          ),
+          'mcp_unauthorized' => t(
+            '服务器拒绝了访问，检查访问令牌。',
+            'The server refused access. Check the access token.',
+          ),
+          _ => t(
+            '连不上这个服务器，或者它不是 MCP 服务器。',
+            'Couldn’t reach that server, or it isn’t an MCP server.',
+          ),
+        };
+      } catch (_) {
+        problem = t('没能保存，请重试。', 'Couldn’t save. Try again.');
+      }
+      _setAdding(false);
+      if (_disposed || !context.mounted) return;
+      if (problem == null) return;
     }
   }
 
@@ -316,7 +256,28 @@ class McpServerRows {
     );
     if (choice == 'review' && context.mounted) await review(context, source);
     if (choice == 'retry') await hub.reload();
-    if (choice == 'remove') await hub.removeServer(source.server.id);
+    if (choice == 'remove') {
+      try {
+        await hub.removeServer(source.server.id);
+      } catch (_) {
+        // Storage refused: the server is still there, and the tap that asked
+        // for it gone must not end in silence (or an unhandled error).
+        if (!context.mounted || _disposed) return;
+        await showCupertinoDialog<void>(
+          context: context,
+          builder: (context) => CupertinoAlertDialog(
+            content: Text(t('没能移除，请重试。', 'Couldn’t remove it. Try again.')),
+            actions: [
+              CupertinoDialogAction(
+                isDefaultAction: true,
+                onPressed: () => Navigator.pop(context),
+                child: Text(t('好', 'OK')),
+              ),
+            ],
+          ),
+        );
+      }
+    }
   }
 
   Widget tile(BuildContext context, McpToolSource source) => ConnectorRow(
@@ -327,4 +288,99 @@ class McpServerRows {
     end: ConnectorState(_state(source)),
     onTap: () => unawaited(_options(context, source)),
   );
+}
+
+typedef _ServerForm = ({String name, String address, String header});
+
+/// The add-a-server form. It owns its fields, so they go with the dialog
+/// itself once it has left the screen, however long that takes.
+class _AddServerDialog extends StatefulWidget {
+  const _AddServerDialog({
+    required this.language,
+    required this.initial,
+    this.problem,
+  });
+  final String language;
+  final _ServerForm initial;
+  final String? problem;
+
+  @override
+  State<_AddServerDialog> createState() => _AddServerDialogState();
+}
+
+class _AddServerDialogState extends State<_AddServerDialog> {
+  late final _name = TextEditingController(text: widget.initial.name);
+  late final _address = TextEditingController(text: widget.initial.address);
+  late final _header = TextEditingController(text: widget.initial.header);
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _address.dispose();
+    _header.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = widget.problem;
+    return CupertinoAlertDialog(
+      title: Text(t('添加服务器', 'Add a server')),
+      content: Column(
+        children: [
+          if (shown != null) ...[
+            const SizedBox(height: 8),
+            Text(shown, style: TextStyle(color: Nova.red, fontSize: 13)),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            t(
+              '只添加你信任的服务器：Nova 会把查询内容发给它，并读取它返回的结果。',
+              'Add only servers you trust: Nova sends them your lookups and reads what they return.',
+            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          CupertinoTextField(
+            key: const ValueKey('mcp-name'),
+            controller: _name,
+            placeholder: t('名称', 'Name'),
+          ),
+          const SizedBox(height: 8),
+          CupertinoTextField(
+            key: const ValueKey('mcp-address'),
+            controller: _address,
+            placeholder: 'https://…/mcp',
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+          ),
+          const SizedBox(height: 8),
+          CupertinoTextField(
+            key: const ValueKey('mcp-header'),
+            controller: _header,
+            placeholder: t('访问令牌（可不填）', 'Access token (optional)'),
+            autocorrect: false,
+            obscureText: true,
+          ),
+        ],
+      ),
+      actions: [
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t('取消', 'Cancel')),
+        ),
+        CupertinoDialogAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(context, (
+            name: _name.text,
+            address: _address.text,
+            header: _header.text,
+          )),
+          child: Text(t('添加', 'Add')),
+        ),
+      ],
+    );
+  }
 }

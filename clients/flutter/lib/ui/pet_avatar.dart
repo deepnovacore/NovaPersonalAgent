@@ -372,11 +372,14 @@ class PetAvatarStore extends ChangeNotifier {
   Future<bool> restore(PetAvatarUndo undo) async {
     if (_busy || _disposed || _customPath != undo.installed) return false;
     final kept = undo.kept;
-    if (kept != null && (!_kept.contains(kept) || !await File(kept).exists())) {
-      return false;
-    }
+    // Held from here on: the check below awaits, and no other change may slip
+    // in between it and the swap.
     _busy = true;
     try {
+      if (kept != null &&
+          (!_kept.contains(kept) || !await File(kept).exists())) {
+        return false;
+      }
       String? path = kept;
       final name = kept?.split(Platform.pathSeparator).last ?? '';
       if (kept != null && name.startsWith(petAvatarUndoPrefix)) {
