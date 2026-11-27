@@ -215,7 +215,22 @@ class ProviderCredentials {
     required String key,
     String? label,
     ModelProtocol? protocol,
-  }) => _run((entries) async {
+  }) async {
+    // The on-device model has no endpoint or key to keep. Checked before the
+    // registry is opened, which would report any failure as unavailable.
+    if (protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
+    return _save(id, endpoint, key, label, protocol);
+  }
+
+  Future<ProviderCredential> _save(
+    String? id,
+    String endpoint,
+    String key,
+    String? label,
+    ModelProtocol? protocol,
+  ) => _run((entries) async {
     if (readOnly) throw const AgentFailure(_readOnlyFailure);
     final (value, changed) = _saveIn(
       entries,
@@ -268,6 +283,11 @@ class ProviderCredentials {
     String? label,
     ModelProtocol? protocol,
   }) {
+    // The on-device model has no endpoint or key to keep (also guards
+    // [CredentialTransaction.save], whose failures reach the caller as is).
+    if (protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
     final requested = scopeForEndpoint(endpoint);
     final byId = entries.where((e) => e.id == id).firstOrNull;
     if (id != null && byId == null) {

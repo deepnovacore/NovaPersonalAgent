@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../agent_core/model_client.dart';
+import '../agent_core/model_settings.dart';
 import '../persona/persona.dart';
 import 'fact_fidelity.dart';
 import 'local_life.dart';
@@ -58,6 +60,74 @@ typedef DiaryModel =
       List<Map<String, dynamic>> messages,
       Future<void> cancelled,
     );
+
+/// [DiaryModel] over [settings]. Diary and remarks run unattended, so they use the background
+/// route ([ModelPurpose.support], which never resolves to the on-device model): a configured cloud
+/// support route serves them even while on-device chat is selected, and with none they fail with
+/// `no_model`. [client] builds the model client (tests).
+DiaryModel settingsDiaryModel(
+  ModelSettings settings, {
+  ModelClient Function(ModelConfiguration model)? client,
+}) =>
+    (messages, cancelled) => _settingsDiaryRequest(
+      settings,
+      client,
+      messages,
+      cancelled,
+      null,
+    );
+
+/// [settingsDiaryModel] reporting the reply so far as it streams (see
+/// [LocalDiary.streamModel]); with [onText] the reply is line by line, so the
+/// single-object response format is left off.
+Future<String> Function(
+  List<Map<String, dynamic>> messages,
+  Future<void> cancelled,
+  void Function(String soFar) onText,
+)
+settingsDiaryStreamModel(
+  ModelSettings settings, {
+  ModelClient Function(ModelConfiguration model)? client,
+}) =>
+    (messages, cancelled, onText) => _settingsDiaryRequest(
+      settings,
+      client,
+      messages,
+      cancelled,
+      onText,
+    );
+
+Future<String> _settingsDiaryRequest(
+  ModelSettings settings,
+  ModelClient Function(ModelConfiguration model)? client,
+  List<Map<String, dynamic>> messages,
+  Future<void> cancelled,
+  void Function(String soFar)? onText,
+) async {
+  var withdrawn = false;
+  unawaited(cancelled.then((_) => withdrawn = true));
+  final model = await settings.readForPurpose(ModelPurpose.support);
+  if (withdrawn) throw StateError('stale');
+  if (model == null || model.isLocal) throw StateError('no_model');
+  final completion =
+      client?.call(model) ??
+      ModelClient(
+        disableThinking: true,
+        jsonObject: onText == null && model.supportsJsonObject,
+      );
+  unawaited(cancelled.then((_) => completion.cancel()));
+  try {
+    var text = '';
+    await for (final delta in completion.stream(model, messages)) {
+      if (delta['_nova_replace'] == true) text = '';
+      text += delta['content'] as String? ?? '';
+      onText?.call(text);
+    }
+    return text;
+  } finally {
+    completion.cancel();
+  }
+}
 
 String diaryDay(DateTime time) {
   final local = time.toLocal();

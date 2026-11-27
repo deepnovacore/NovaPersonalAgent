@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent_core/model_client.dart';
+import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/personal/diary_material.dart';
@@ -74,7 +77,73 @@ class _Fixture {
   }
 }
 
+/// On-device chat selected; the support route is whatever is saved in storage.
+class _OnDeviceChat extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => ModelConfiguration(
+    endpoint: localModelEndpoint,
+    model: 'qwen3.5-2b-mlx',
+    key: '',
+    protocol: ModelProtocol.local,
+  );
+}
+
+class _Recorder extends ModelClient {
+  final used = <ModelConfiguration>[];
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration configuration,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) async* {
+    used.add(configuration);
+    yield {'content': 'entry'};
+  }
+}
+
 void main() {
+  group('settingsDiaryModel', () {
+    setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+    test(
+      'uses the cloud support route while on-device chat is selected',
+      () async {
+        final settings = _OnDeviceChat();
+        final credential = await settings.credentials.save(
+          endpoint: 'https://support.example/v1',
+          key: 'sk-support',
+        );
+        await settings.saveSupport(
+          endpoint: 'https://support.example/v1',
+          model: 'support',
+          credentialId: credential.id,
+        );
+        final client = _Recorder();
+        final text = await settingsDiaryModel(settings, client: (_) => client)(
+          const [],
+          Completer<void>().future,
+        );
+        expect(text, 'entry');
+        expect(client.used.single.endpoint, 'https://support.example/v1');
+        expect(client.used.single.isLocal, isFalse);
+      },
+    );
+
+    test('with no cloud route it is no_model, never on-device', () async {
+      final client = _Recorder();
+      await expectLater(
+        settingsDiaryModel(_OnDeviceChat(), client: (_) => client)(
+          const [],
+          Completer<void>().future,
+        ),
+        throwsA(
+          isA<StateError>().having((e) => e.message, 'message', 'no_model'),
+        ),
+      );
+      expect(client.used, isEmpty);
+    });
+  });
+
   test('writes yesterday in first person from what the user said', () async {
     final f = _Fixture(
       [

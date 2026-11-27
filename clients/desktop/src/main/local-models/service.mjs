@@ -1,6 +1,6 @@
 import {totalmem} from 'node:os'
 import {resolve} from 'node:path'
-import {assessModel, defaultLocalSelection, findModel, loadCatalog, modelDownloadBytes} from './catalog.mjs'
+import {assessModel, defaultLocalSelection, findModel, loadDesktopCatalog, modelDownloadBytes} from './catalog.mjs'
 import {LlamaServerSupervisor, engineFailureReason, resolveLlamaServerBinary} from './llama-server.mjs'
 import {LocalModelManager, localModelRoot} from './manager.mjs'
 import {localLlmRequired} from './settings.mjs'
@@ -10,7 +10,7 @@ const CRASH_WINDOW_MS = 10 * 60_000
 
 /** Main-process facade over the catalog, the download manager and the LLM sidecar. */
 export function createLocalModelService({userData, isPackaged, resourcesPath, packageRoot, fetchImpl, language, platform = process.platform, arch = process.arch, notify = () => {}, onEngineFailure = () => {}, log = () => {}, supervisor: suppliedSupervisor}) {
-  const catalog = loadCatalog()
+  const catalog = loadDesktopCatalog()
   const device = {platform: platform === 'darwin' ? 'macos' : platform, ramBytes: totalmem(), arch}
   // This release ships the engine for Apple silicon Macs only.
   const supported = platform === 'darwin' && arch === 'arm64'

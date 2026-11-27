@@ -59,6 +59,10 @@ class IosModelClient extends ModelClient {
     List<Map<String, dynamic>> messages, {
     List<Map<String, dynamic>> tools = const [],
   }) {
+    // The on-device model never goes through the native network transfer.
+    if (configuration.isLocal) {
+      return Stream.error(const AgentFailure('local_model_unsupported'));
+    }
     if (configuration.isExperienceGateway) {
       return super.stream(configuration, messages, tools: tools);
     }

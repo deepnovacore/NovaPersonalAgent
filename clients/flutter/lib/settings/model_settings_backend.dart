@@ -148,6 +148,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
     _draft = support
         ? await settings.readSupportDraft()
         : await settings.readConversationDraft();
+    // The on-device model is no provider selection: the editor starts as if
+    // nothing were chosen and saving replaces it with a cloud model.
+    if (_draft?['protocol'] == ModelProtocol.local.name) _draft = null;
     var draft = _draft ?? const <String, dynamic>{};
     final saved = await savedProviders();
     SavedProvider? match(Map<String, dynamic> draft, String address) => saved
@@ -240,6 +243,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
   @override
   Future<void> save(ModelSettingsInput input) async {
     if (credentialsOnly) throw UnsupportedError('model selection');
+    if (input.protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
     if (!support) {
       await settings.save(
         endpoint: input.endpoint,

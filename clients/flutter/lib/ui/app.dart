@@ -97,6 +97,7 @@ import '../agent_core/ios_model_client.dart';
 import '../agent_core/model_activity.dart';
 import '../context/evidence_source.dart';
 import '../context/local_evidence_sources.dart';
+import '../local_models/local_model_client.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
@@ -715,9 +716,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 ? null
                 : BackgroundExecution(),
             // Replies to the user count as activity, so the profile and
-            // timeline work waits instead of competing with them.
-            clientFactory: () => ModelActivity.track(
-              iosTasks == null ? ModelClient() : IosModelClient(),
+            // timeline work waits instead of competing with them. Tracking
+            // sits inside the on-device wrapper so `withoutLocal` can still
+            // unwrap it for task and background clients.
+            clientFactory: LocalModelClient.wrap(
+              () => ModelActivity.track(
+                iosTasks == null ? ModelClient() : IosModelClient(),
+              ),
             ),
             registry: _experience
                 ? ToolRegistry(
@@ -1308,40 +1313,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _openDiary(AgentCoreHost host, LocalMemoryStore? memory) async {
     final directory = await SpaceStorage.directory();
     if (!mounted) return;
-    // [onText] gets the reply so far; with it the reply is line by line, so
-    // the single-object response format is left off.
-    Future<String> request(
-      List<Map<String, dynamic>> messages,
-      Future<void> cancelled, [
-      void Function(String soFar)? onText,
-    ]) async {
-      var withdrawn = false;
-      unawaited(cancelled.then((_) => withdrawn = true));
-      final model = await host.settings.read();
-      if (withdrawn) throw StateError('stale');
-      if (model == null) throw StateError('no_model');
-      final client = ModelClient(
-        disableThinking: true,
-        jsonObject: onText == null && model.supportsJsonObject,
-      );
-      unawaited(cancelled.then((_) => client.cancel()));
-      try {
-        var text = '';
-        await for (final delta in client.stream(model, messages)) {
-          if (delta['_nova_replace'] == true) text = '';
-          text += delta['content'] as String? ?? '';
-          onText?.call(text);
-        }
-        return text;
-      } finally {
-        client.cancel();
-      }
-    }
-
-    Future<String> complete(
-      List<Map<String, dynamic>> messages,
-      Future<void> cancelled,
-    ) => request(messages, cancelled);
+    // Diary and remarks run in the background: the cloud support route, never
+    // on-device. The streaming form shows each paragraph as it is written.
+    final complete = settingsDiaryModel(host.settings);
+    final request = settingsDiaryStreamModel(host.settings);
 
     final diary = LocalDiary(
       persistence: FileLifePersistence(

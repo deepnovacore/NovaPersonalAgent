@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/provider_credentials.dart';
+import '../local_models/local_model_catalog.dart';
 
 enum VoicePipeline { integrated, cascaded }
 
@@ -26,6 +27,10 @@ enum SpeechProvider {
   together,
   togetherKokoro,
   mistral,
+
+  /// On-device sherpa-onnx: no endpoint or key; `model` is the catalog id and a TTS `voice`, if
+  /// any, is the speaker id.
+  local,
 }
 
 enum FastLlmProtocol { chatCompletions, arkResponses, responses }
@@ -194,6 +199,18 @@ class VoiceServiceConfiguration {
         credentialId: value['credentialId'] as String?,
       );
 
+  void validateLocal() {
+    if (endpoint.isNotEmpty ||
+        key.isNotEmpty ||
+        resourceId.isNotEmpty ||
+        model.trim().isEmpty ||
+        model.length > 200 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch('$model$voice') ||
+        (voice.isNotEmpty && int.tryParse(voice) == null)) {
+      throw const AgentFailure('invalid_voice_settings');
+    }
+  }
+
   void validate({
     required bool websocket,
     bool requireKey = true,
@@ -342,6 +359,9 @@ class VoiceConfiguration {
               resourceId: 'seed-tts-2.0',
               voice: 'zh_female_vv_uranus_bigtts',
             ),
+    SpeechProvider.local => VoiceServiceConfiguration(
+      model: asr ? iosDefaultAsrId : iosDefaultTtsId,
+    ),
     _ => const VoiceServiceConfiguration(),
   };
 
@@ -386,26 +406,30 @@ class VoiceConfiguration {
         : ModelProtocol.chatCompletions,
   );
 
-  void validateAsr() => asr.validate(
-    websocket:
-        asrProvider == SpeechProvider.selfHosted ||
-        asrProvider == SpeechProvider.volcengine,
-    requireKey: asrProvider != SpeechProvider.selfHosted,
-    requireResourceId: asrProvider == SpeechProvider.volcengine,
-    requireModel:
-        asrProvider != SpeechProvider.selfHosted &&
-        asrProvider != SpeechProvider.volcengine,
-  );
+  void validateAsr() => asrProvider == SpeechProvider.local
+      ? asr.validateLocal()
+      : asr.validate(
+          websocket:
+              asrProvider == SpeechProvider.selfHosted ||
+              asrProvider == SpeechProvider.volcengine,
+          requireKey: asrProvider != SpeechProvider.selfHosted,
+          requireResourceId: asrProvider == SpeechProvider.volcengine,
+          requireModel:
+              asrProvider != SpeechProvider.selfHosted &&
+              asrProvider != SpeechProvider.volcengine,
+        );
 
-  void validateTts() => tts.validate(
-    websocket: ttsProvider == SpeechProvider.volcengine,
-    requireKey: ttsProvider != SpeechProvider.selfHosted,
-    requireResourceId: ttsProvider == SpeechProvider.volcengine,
-    requireModel:
-        ttsProvider != SpeechProvider.selfHosted &&
-        ttsProvider != SpeechProvider.volcengine,
-    requireVoice: ttsProvider != SpeechProvider.selfHosted,
-  );
+  void validateTts() => ttsProvider == SpeechProvider.local
+      ? tts.validateLocal()
+      : tts.validate(
+          websocket: ttsProvider == SpeechProvider.volcengine,
+          requireKey: ttsProvider != SpeechProvider.selfHosted,
+          requireResourceId: ttsProvider == SpeechProvider.volcengine,
+          requireModel:
+              ttsProvider != SpeechProvider.selfHosted &&
+              ttsProvider != SpeechProvider.volcengine,
+          requireVoice: ttsProvider != SpeechProvider.selfHosted,
+        );
 
   void validate() {
     if (pipeline == VoicePipeline.integrated) {
@@ -598,8 +622,24 @@ class VoiceSettings {
     }
   }
 
+  /// On-device stages are checked before any credential is saved or resolved: a local stage
+  /// carrying a leftover endpoint or key from a cloud draft is refused without side effects.
+  static void _validateLocalStages(
+    VoiceConfiguration value, {
+    bool asr = true,
+    bool tts = true,
+  }) {
+    if (asr && value.asrProvider == SpeechProvider.local) {
+      value.asr.validateLocal();
+    }
+    if (tts && value.ttsProvider == SpeechProvider.local) {
+      value.tts.validateLocal();
+    }
+  }
+
   Future<VoiceConfiguration> save(VoiceConfiguration draft) async {
     final merged = _mergeDraft(draft, await readDraft());
+    _validateLocalStages(merged);
     return _stage((tx) async {
       final value = _prepare(tx, merged);
       final resolved = await _resolve(value, tx);
@@ -680,6 +720,7 @@ class VoiceSettings {
       asr: asr,
     );
     final merged = _mergeDraft(draft, old, asrOnly: true);
+    _validateLocalStages(merged, tts: false);
     return _stage((tx) async {
       final value = _prepare(tx, merged, asrOnly: true);
       final resolved = value.copyWith(
@@ -707,6 +748,7 @@ class VoiceSettings {
       ),
       old,
     );
+    _validateLocalStages(merged, asr: false);
     return _stage((tx) async {
       final value = (old ?? const VoiceConfiguration()).copyWith(
         ttsProvider: provider,

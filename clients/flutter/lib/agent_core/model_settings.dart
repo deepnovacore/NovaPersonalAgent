@@ -67,14 +67,20 @@ class ModelSettings {
       _changes.stream.where((key) => key == _scopedKey).map((_) {});
   void _changed() => _changes.add(_scopedKey);
 
-  /// An unset support route follows the current conversation, including OAuth.
+  /// An unset support route follows the current conversation, including OAuth,
+  /// but never the on-device model: background and profile work must not run
+  /// there, so that case reads as "no model" and callers report it unconfigured.
   Future<ModelConfiguration?> readForPurpose(ModelPurpose purpose) async {
     if (purpose == ModelPurpose.conversationText) return read();
     final draft = await readSupportDraft();
-    if (draft == null) return read();
+    if (draft == null) {
+      final conversation = await read();
+      return conversation?.isLocal == true ? null : conversation;
+    }
     try {
       final protocol = ModelProtocol.values.byName(draft['protocol'] as String);
-      if (protocol == ModelProtocol.chatgptResponses) {
+      if (protocol == ModelProtocol.chatgptResponses ||
+          protocol == ModelProtocol.local) {
         throw const AgentFailure('invalid_model_settings');
       }
       final credential = await credentials.resolve(
@@ -114,7 +120,8 @@ class ModelSettings {
     required String credentialId,
     ModelProtocol protocol = ModelProtocol.chatCompletions,
   }) async {
-    if (protocol == ModelProtocol.chatgptResponses) {
+    if (protocol == ModelProtocol.chatgptResponses ||
+        protocol == ModelProtocol.local) {
       throw const AgentFailure('invalid_model_settings');
     }
     final address = endpoint.trim();
@@ -340,6 +347,14 @@ class ModelSettings {
     try {
       final value = await _readRecord();
       if (value == null) return null;
+      if (value['protocol'] == ModelProtocol.local.name) {
+        return ModelConfiguration(
+          endpoint: localModelEndpoint,
+          model: value['model'] as String,
+          key: '',
+          protocol: ModelProtocol.local,
+        );
+      }
       final endpoint = value['endpoint'] as String;
       final credential = await credentials.resolve(
         endpoint,
@@ -368,10 +383,15 @@ class ModelSettings {
         final projection = jsonEncode(config.toJson());
         if (_projection == projection || await chatGpt.active() != null) return;
         if (jsonEncode((await readApiKey())?.toJson()) != projection) return;
-        await native.call('saveModelSettings', {
-          ...config.toJson(),
-          ..._nativeScope,
-        });
+        // Native tasks cannot use the on-device model; they see no model.
+        if (config.isLocal) {
+          await native.call('clearModelSettings', _nativeScope);
+        } else {
+          await native.call('saveModelSettings', {
+            ...config.toJson(),
+            ..._nativeScope,
+          });
+        }
         _projection = projection;
       });
 
@@ -409,10 +429,14 @@ class ModelSettings {
     String? credentialId,
     ModelProtocol protocol = ModelProtocol.chatCompletions,
   }) async {
+    if (protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
     final address = endpoint.trim();
     final old = await _readRecord();
     final sameScope =
         old != null &&
+        old['protocol'] != ModelProtocol.local.name &&
         ProviderCredentials.scopeForEndpoint(old['endpoint'] as String) ==
             ProviderCredentials.scopeForEndpoint(address);
     final credential = await credentials.resolve(
@@ -454,5 +478,29 @@ class ModelSettings {
     } catch (_) {
       throw const AgentFailure('model_settings_projection_failed');
     }
+  }
+
+  /// Selects the on-device model [modelId] (a catalog id) for conversations.
+  /// Like [useApiKey] it leaves ChatGPT account mode; no credential is involved.
+  Future<void> useLocal(String modelId) async {
+    final value = ModelConfiguration(
+      endpoint: localModelEndpoint,
+      model: modelId.trim(),
+      key: '',
+      protocol: ModelProtocol.local,
+    );
+    await storage.write(
+      key: _scopedKey,
+      value: jsonEncode({
+        'endpoint': value.endpoint,
+        'model': value.model,
+        'protocol': value.protocol.name,
+      }),
+    );
+    await chatGpt.useApiKey();
+    _projection = null;
+    _changed();
+    await clearNativeChatGpt();
+    await _projectApiKey(value);
   }
 }

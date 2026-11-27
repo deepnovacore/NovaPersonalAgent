@@ -30,6 +30,8 @@ environment:
 dependencies:
   nova_audio:
     path: packages/nova_audio
+  nova_local_ai:
+    path: packages/nova_local_ai
   flutter:
     sdk: flutter
 
@@ -87,6 +89,7 @@ flutter:
     - assets/licenses/NovaDocumentSansSC-OFL.txt
     # Agent browser page script, adapted from Mika (Apache-2.0).
     - assets/browser/page.js
+    - assets/local_models/catalog.json
     # Third-party service marks shown beside their connector; see
     # docs/ASSET_PUBLICATION.md.
     - assets/connectors/feishu.png

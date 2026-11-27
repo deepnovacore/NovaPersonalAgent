@@ -61,6 +61,16 @@ class ScheduleModel extends ModelClient {
   }
 }
 
+class LocalSettings extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => ModelConfiguration(
+    endpoint: localModelEndpoint,
+    model: 'qwen3.5-2b-mlx',
+    key: '',
+    protocol: ModelProtocol.local,
+  );
+}
+
 class BrokenSettings extends ModelSettings {
   @override
   Future<ModelConfiguration?> read() async => throw StateError('keychain');
@@ -528,6 +538,42 @@ void main() {
       expect(repo.runs.single['reason'], 'initialization_failed');
       expect(value.wakeError, isNull);
     });
+    for (final (name, provider, settings) in [
+      (
+        'bound to the on-device model',
+        '$localModelEndpoint|qwen3.5-2b-mlx',
+        LocalSettings(),
+      ),
+      (
+        'whose selected model is now on-device',
+        'https://model.invalid|fixture',
+        LocalSettings(),
+      ),
+    ]) {
+      test('a schedule $name fails before any task exists', () async {
+        await repo.create({
+          'title': 'Fixture',
+          'goal': 'Work',
+          'acceptance': 'Summary',
+          'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+          'provider': provider,
+          'context': {'life': true, 'web': false},
+        });
+        final model = ScheduleModel();
+        now = DateTime.utc(2026, 10, 17, 9);
+        await runner(model, settings: settings).wake();
+        final run = repo.runs.single;
+        expect(run['status'], 'failed');
+        expect(run['reason'], 'local_model_unsupported');
+        expect(run['task_id'], isNull, reason: 'no task created or bound');
+        expect(model.calls, 0);
+        final id = run['run_id'] as String;
+        expect(
+          await SecureContextPersistence('nova.schedule.task.$id').read(),
+          isNull,
+        );
+      });
+    }
     test('deleting a rule removes each run\'s keychain entries', () async {
       await create('auto');
       final value = runner(ScheduleModel());

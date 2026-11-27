@@ -1,0 +1,205 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/local_models/local_model_catalog.dart';
+import 'package:nova_mobile/local_models/local_runtime.dart';
+
+const _gib = 1024 * 1024 * 1024;
+
+Map<String, Object?> _model({
+  String stage = 'llm',
+  String engine = 'llama.cpp',
+  List<Map<String, Object?>>? files,
+}) => {
+  'id': 'test-model',
+  'stage': stage,
+  'engine': engine,
+  'name': 'Test',
+  'tier': '1B',
+  'languages': ['zh'],
+  'license': {'name': 'MIT', 'url': 'https://example.com/l'},
+  'capabilities': {},
+  'requirements': {
+    'macos': {'minRamGB': 8, 'recommendedRamGB': 8},
+    'ios': {'minRamGB': 6, 'recommendedRamGB': 8},
+  },
+  'files': files ?? [_file()],
+};
+
+Map<String, Object?> _file({
+  Object? sources,
+  String role = 'model',
+  String name = 'model.gguf',
+  Object? extract,
+}) => {
+  'role': role,
+  'name': name,
+  'bytes': 1,
+  'sha256': 'a' * 64,
+  'sources': sources ?? ['https://example.com/m'],
+  'extract': ?extract,
+};
+
+LocalModelCatalog _parse(List<Map<String, Object?>> models) =>
+    LocalModelCatalog.parse(
+      jsonEncode({
+        'schema': 'nova.local-models',
+        'version': 1,
+        'models': models,
+      }),
+    );
+
+void main() {
+  test(
+    'the Flutter asset is byte-identical to the desktop catalog and parses',
+    () {
+      final asset = File('assets/local_models/catalog.json').readAsBytesSync();
+      final desktop = File(
+        '../desktop/src/main/local-models/catalog.json',
+      ).readAsBytesSync();
+      expect(asset, desktop);
+      final catalog = LocalModelCatalog.parse(utf8.decode(asset));
+      expect(catalog.models.length, greaterThanOrEqualTo(9));
+      expect(catalog.find(iosLocalLlmId)!.stage, 'llm');
+      expect(catalog.find(iosDefaultAsrId)!.stage, 'asr');
+      expect(catalog.find(iosDefaultTtsId)!.stage, 'tts');
+      expect(
+        catalog.models
+            .where((model) => model.stage == 'llm' && model.runsOnIos)
+            .map((model) => model.id),
+        [iosLocalLlmId],
+      );
+    },
+  );
+
+  test('the iOS LLM is the MLX entry and GGUF LLMs are never offered', () {
+    final catalog = LocalModelCatalog.parse(
+      File('assets/local_models/catalog.json').readAsStringSync(),
+    );
+    final llm = catalog.find(iosLocalLlmId)!;
+    expect(llm.engine, 'mlx');
+    expect(llm.iosFiles.map((file) => file.role), [
+      'model',
+      'config',
+      'template',
+      'tokenizer',
+      'tokenizer-config',
+    ]);
+    expect(llm.iosDownloadBytes, llm.downloadBytes);
+    expect(localContextTokens(llm), 4096);
+    expect(catalog.find('qwen3.5-2b')!.runsOnIos, isFalse);
+    expect(
+      catalog.models.where((m) => m.engine == 'llama.cpp' && m.runsOnIos),
+      isEmpty,
+    );
+    final asr = catalog.find(iosDefaultAsrId)!;
+    expect(asr.iosFiles.single.extract, ['model.int8.onnx', 'tokens.txt']);
+  });
+
+  test('only SenseVoice ASR and Kokoro TTS run on iOS among speech models', () {
+    final catalog = LocalModelCatalog.parse(
+      File('assets/local_models/catalog.json').readAsStringSync(),
+    );
+    expect(catalog.find(iosDefaultAsrId)!.kind, 'sense-voice');
+    expect(catalog.find(iosDefaultTtsId)!.kind, 'kokoro');
+    expect(
+      catalog.models.where((m) => m.runsOnIos).map((m) => m.id),
+      unorderedEquals([iosLocalLlmId, iosDefaultAsrId, iosDefaultTtsId]),
+    );
+    for (final id in [
+      'paraformer-zh-en-streaming-int8',
+      'qwen3-asr-0.6b-int8',
+      'matcha-zh-en',
+    ]) {
+      expect(catalog.find(id)!.runsOnIos, isFalse, reason: id);
+    }
+    expect(
+      () => _parse([
+        {..._model(stage: 'asr', engine: 'sherpa-onnx'), 'kind': 3},
+      ]),
+      throwsFormatException,
+    );
+  });
+
+  test('validation refuses unsafe sources, archive rules and engines', () {
+    expect(() => _parse([_model()]), returnsNormally);
+    for (final sources in [
+      ['http://example.com/m'],
+      ['https://example.com/m?token=1'],
+      ['https://example.com/m#x'],
+      ['https://user:pw@example.com/m'],
+      <String>[],
+    ]) {
+      expect(
+        () => _parse([
+          _model(files: [_file(sources: sources)]),
+        ]),
+        throwsA(isA<FormatException>()),
+        reason: '$sources',
+      );
+    }
+    expect(
+      () => _parse([
+        _model(
+          files: [
+            _file(role: 'archive', name: 'm.tar.bz2', extract: ['../x']),
+          ],
+        ),
+      ]),
+      throwsFormatException,
+    );
+    expect(
+      () => _parse([
+        _model(
+          files: [
+            _file(role: 'archive', name: 'm.zip', extract: ['*']),
+          ],
+        ),
+      ]),
+      throwsFormatException,
+    );
+    expect(
+      () => _parse([
+        _model(
+          files: [
+            _file(extract: ['*']),
+          ],
+        ),
+      ]),
+      throwsFormatException,
+    );
+    expect(
+      () => _parse([
+        _model(files: [_file(role: 'mmproj')]),
+      ]),
+      throwsFormatException,
+      reason: 'an LLM needs a model file',
+    );
+    expect(
+      () => _parse([_model(), _model()]),
+      throwsFormatException,
+      reason: 'duplicate id',
+    );
+    expect(() => _parse([_model(engine: 'mlx')]), returnsNormally);
+    expect(
+      () => _parse([_model(stage: 'asr', engine: 'mlx')]),
+      throwsFormatException,
+    );
+    expect(
+      () => LocalModelCatalog.parse(
+        '{"schema":"nova.local-models","version":2,"models":[]}',
+      ),
+      throwsFormatException,
+    );
+    expect(() => LocalModelCatalog.parse('not json'), throwsFormatException);
+  });
+
+  test('device fit follows physical memory with a quarter-GiB tolerance', () {
+    final model = _parse([_model()]).models.single;
+    expect(model.iosFit(4 * _gib), LocalModelFit.unsupported);
+    expect(model.iosFit(6 * _gib), LocalModelFit.supported);
+    expect(model.iosFit((7.8 * _gib).round()), LocalModelFit.recommended);
+    expect(model.iosFit((7.7 * _gib).round()), LocalModelFit.supported);
+  });
+}

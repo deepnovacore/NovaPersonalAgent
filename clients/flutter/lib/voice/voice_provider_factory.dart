@@ -7,6 +7,7 @@ import 'cascaded/speech_adapters.dart';
 import 'cascaded/model_llm.dart';
 import 'cascaded/volc_speech.dart';
 import 'cascaded/ark_llm.dart';
+import '../local_models/local_speech.dart';
 
 VoiceProvider createVoiceProvider(VoiceConfiguration config) {
   config.validate();
@@ -82,6 +83,7 @@ CascadeTts createVoiceTts(VoiceConfiguration config) {
       resourceId: t.resourceId,
       voice: t.voice,
     ),
+    SpeechProvider.local => LocalTts(model: t.model, voice: t.voice),
   };
 }
 
@@ -130,5 +132,6 @@ CascadeAsr createVoiceAsr(VoiceConfiguration config) {
       apiKey: a.key,
       resourceId: a.resourceId,
     ),
+    SpeechProvider.local => LocalAsr(model: a.model),
   };
 }
