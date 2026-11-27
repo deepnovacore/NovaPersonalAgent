@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../agent_core/tool_registry.dart';
 import '../../context/secure_persistence.dart';
@@ -49,12 +50,21 @@ class NotionConnector extends AccountConnector {
     return (tool, args) => client.callTool(tool, args);
   }
 
+  @visibleForTesting
+  bool get hasOpenSession => _call != null;
+
   /// Forgets the open session and closes its client.
   void _dropCall() {
     _call = null;
     final client = _client;
     _client = null;
     client?.close();
+  }
+
+  @override
+  void dispose() {
+    _dropCall();
+    super.dispose();
   }
 
   @override
@@ -172,6 +182,7 @@ class NotionConnector extends AccountConnector {
       await _save();
     } on ConnectorFailure catch (failure) {
       if (generation == _generation && failure.code == 'unauthorized') {
+        _dropCall();
         await _save(broken: true);
         _set(AccountState.broken);
       }

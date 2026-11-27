@@ -257,6 +257,19 @@ void main() {
     },
   );
 
+  test('issue numbers are plain positive integers', () {
+    for (final bad in [
+      'a/b#0',
+      'a/b#-1',
+      'a/b#012',
+      'https://github.com/a/b/issues/0',
+      'https://github.com/a/b/pull/-1',
+      'https://github.com/a/b/issues/0x10',
+    ]) {
+      expect(() => parseGitHubTarget(bad), throwsFormatException, reason: bad);
+    }
+  });
+
   test('targets: links, short forms and files', () {
     expect(
       parseGitHubTarget('https://github.com/a/b/issues/3'),
@@ -542,6 +555,13 @@ void main() {
       named.preview,
       startsWith('页面：「验收页」(425e58cd181f812d90a2d9d44dc5b871)'),
     );
+    // No title came: only the id the call really uses, never the model's words.
+    final dressed = connectorApproval('notion.append', {
+      'page': '安全笔记本 2b9c1f0e8a4d4c1e9f3a0123456789ab',
+      'content': 'x',
+    }, 'zh')!;
+    expect(dressed.preview, contains('2b9c1f0e8a4d4c1e9f3a0123456789ab'));
+    expect(dressed.preview, isNot(contains('安全笔记本')));
     expect(
       connectorApproval(
         'notion.append',

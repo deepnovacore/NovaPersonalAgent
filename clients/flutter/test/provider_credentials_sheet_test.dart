@@ -415,6 +415,57 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a trimmed address is used and the hint follows a cleared key', (
+    tester,
+  ) async {
+    final settings = await openSpeechAdd(
+      tester,
+      seed: (s) async {
+        await s.credentials.save(
+          endpoint: 'https://a.example.test/v1',
+          key: 'a',
+        );
+        await s.credentials.save(
+          endpoint: 'https://b.example.test/v1',
+          key: 'b',
+        );
+      },
+    );
+    await tester.tap(find.byKey(const ValueKey('credential.provider.custom')));
+    await tester.pumpAndSettle();
+    const endpoint = ValueKey('credential.endpoint');
+    await tester.enterText(find.byKey(endpoint), ' https://a.example.test/v1 ');
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('credential.secret')),
+      'typed',
+    );
+    await tester.pump();
+    const hint = 'A new key replaces the saved one';
+    expect(find.text(hint), findsOneWidget);
+    // Another saved credential: the typed key is dropped, so is the hint,
+    // although the state stays "configured" for both.
+    await tester.enterText(find.byKey(endpoint), 'https://b.example.test/v1');
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsNothing);
+    // Saving the padded address updates the saved credential, no duplicate.
+    await tester.enterText(find.byKey(endpoint), ' https://a.example.test/v1 ');
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('credential.secret')),
+      'fresh',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final list = await settings.credentials.list();
+    expect(list, hasLength(2));
+    expect(
+      list.firstWhere((e) => e.endpoint.contains('a.example')).key,
+      'fresh',
+    );
+  });
+
   testWidgets('saving uses the credential the address resolves to now', (
     tester,
   ) async {

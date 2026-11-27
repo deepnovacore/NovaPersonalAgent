@@ -194,6 +194,9 @@ class McpOAuth {
       final clientId = await _registerClient(server, redirect);
       final state = _random(), pkce = OpenRouterPkce.generate();
       final returned = Completer<Uri>();
+      // A `closed` event can fail this before anything awaits it (the
+      // browser failed to open); that error must not escape unhandled.
+      returned.future.ignore();
       listener.listen((incoming) async {
         final uri = incoming.uri;
         if (incoming.method == 'GET' &&
