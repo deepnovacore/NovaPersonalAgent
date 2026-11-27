@@ -384,13 +384,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   ConversationStore? _memoryObserverStore;
 
-  /// How long the chat must stay quiet before a round of on-device memory.
-  static const _memoryObserverIdle = Duration(minutes: 5);
+  /// How long the chat must stay quiet before a round of on-device memory:
+  /// short enough to come before a phone's auto-lock, since the engine never
+  /// runs in the background, and long enough not to interrupt a conversation.
+  static const _memoryObserverIdle = Duration(seconds: 45);
 
   /// A round of on-device memory once the chat has been idle for
   /// [_memoryObserverIdle] (every streaming change, new message or selection
-  /// restarts the wait), or when the app leaves the foreground. Never while a
-  /// reply is streaming.
+  /// restarts the wait), or right away when the user leaves or switches the
+  /// conversation on screen. Never while a reply is streaming.
   void _scheduleMemoryObserver() {
     _memoryObserverTimer?.cancel();
     if (_memoryObserver == null) return;
@@ -404,6 +406,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void _memoryObserverNow() {
     _memoryObserverTimer?.cancel();
     if (mounted && !ModelActivity.busy) unawaited(_memoryObserver?.run());
+  }
+
+  /// The conversation on screen at the last build, null when none was.
+  String? _chatOnScreen;
+
+  /// Leaving a conversation (another tab, closing it, or opening another)
+  /// is a natural pause: remember from it now instead of waiting.
+  void _noteChatOnScreen(String? id) {
+    final left = _chatOnScreen != null && _chatOnScreen != id;
+    _chatOnScreen = id;
+    if (left) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _memoryObserverNow());
+    }
   }
 
   ProfileGenerationCoordinator? profileGeneration;
@@ -512,7 +527,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Until that run has checked the index, readers get nothing: the
     // selection may have shrunk while Nova was away.
     if (_photos case final photos?) photos.recheck();
-  }, onBackground: _memoryObserverNow);
+  });
   bool _takingShared = false;
 
   /// More was shared than one message: the next goes once this one is sent.
@@ -1246,6 +1261,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   const <String>[],
         },
         busy: () => ModelActivity.busy,
+        cancel: LocalRuntime.instance.cancelBackground,
         onChanged: () {
           if (mounted) _profileChanges.value++;
         },
@@ -2972,6 +2988,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final chatShown =
         hasChat &&
         (_tab == HomeTab.chat || (_tab == HomeTab.tasks && _taskOpen));
+    _noteChatOnScreen(chatShown ? chatId : null);
     final fullCall = _phoneVoiceExpanded && phoneVoice != null;
     final connector = feishu;
     final profileHint = _profileHint();
@@ -3306,17 +3323,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 /// Runs [onResume] each time the app comes to the foreground, whatever state
 /// it comes from.
 class _ResumeObserver with WidgetsBindingObserver {
-  _ResumeObserver(this.onResume, {this.onBackground});
+  _ResumeObserver(this.onResume);
   final VoidCallback onResume;
-
-  /// Runs when the app leaves the foreground (hidden or paused).
-  final VoidCallback? onBackground;
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) onResume();
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      onBackground?.call();
-    }
   }
 }

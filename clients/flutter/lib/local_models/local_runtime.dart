@@ -453,6 +453,15 @@ class LocalRuntime with WidgetsBindingObserver {
     }
   }
 
+  /// Ends the [generateBackground] request in progress, if any, with
+  /// `cancelled`. A foreground turn is never cancelled: with no background
+  /// request this does nothing.
+  void cancelBackground() {
+    if (_backgroundRequest != null) {
+      unawaited(_engine(llm.cancel).catchError((_) {}));
+    }
+  }
+
   /// The engine reported it holds no model; the next turn loads it again.
   void forgetLlm() => _loadedLlm = null;
 

@@ -577,6 +577,20 @@ void main() {
     for (final source in read().sources()) {
       expect(read().ids, contains(source.id));
     }
+    final noticed = await memory.saveObserved(
+      text: 'Likes coffee',
+      quote: 'coffee',
+      source: 'local:chat:1',
+    );
+    expect(read().ids, isNot(contains('memory:${noticed!.id}')));
+    expect(
+      read().sources().map((row) => row.text),
+      isNot(contains('Likes coffee')),
+    );
+    // Retiring it changes nothing a diary entry could cite.
+    final before = read().ids;
+    expect(await memory.retireObserved({'local:chat:1'}), 1);
+    expect(read().ids, before);
     await memory.forget(kept.id);
     expect(read().ids, isNot(contains('memory:${kept.id}')));
     await conversations.clearConversation(ConversationStore.mainId);

@@ -27,6 +27,7 @@ class LocalMemoryObserver {
     this.publishedEvidence,
     this.busy,
     this.onChanged,
+    this.cancel,
     DateTime Function()? now,
     this.maxBatches = 6,
     this.backlog = const Duration(days: 14),
@@ -57,6 +58,9 @@ class LocalMemoryObserver {
   /// True while a reply is streaming to the user.
   final bool Function()? busy;
   final void Function()? onChanged;
+
+  /// Cancels the background request in flight, if any. Called by [dispose].
+  final void Function()? cancel;
   final DateTime Function() now;
 
   /// Batches read per [run]: a round stays a few seconds of the engine.
@@ -71,9 +75,14 @@ class LocalMemoryObserver {
   bool _running = false;
   bool _disposed = false;
 
-  /// Stops any round in progress at its next step and refuses later ones. Call
-  /// before the store is closed.
-  void dispose() => _disposed = true;
+  /// Stops any round in progress at its next step, cancels the request on the
+  /// engine and refuses later rounds. Call before the store is closed.
+  void dispose() {
+    _disposed = true;
+    try {
+      cancel?.call();
+    } catch (_) {}
+  }
 
   Future<int?> _through() async {
     try {
@@ -111,6 +120,15 @@ class LocalMemoryObserver {
     return result;
   }
 
+  Future<List<Map<String, dynamic>>> _selfMessages() async => [
+    for (final message in await readMessages())
+      if (message['relation'] == 'self' &&
+          message['created_at'] is int &&
+          message['evidence_id'] is String &&
+          '${message['text'] ?? ''}'.trim().isNotEmpty)
+        message,
+  ]..sort((a, b) => (a['created_at'] as int).compareTo(b['created_at']));
+
   /// One round. Never throws: whatever stops it (the user's turn, the app
   /// leaving the foreground, a full store) leaves the rest for the next one.
   Future<void> run() async {
@@ -121,26 +139,28 @@ class LocalMemoryObserver {
       if (_disposed || memory == null || !memory.available) return;
       final model = await localModel();
       if (_disposed || !memory.available) return;
-      final all = [
-        for (final message in await readMessages())
-          if (message['relation'] == 'self' &&
-              message['created_at'] is int &&
-              message['evidence_id'] is String &&
-              '${message['text'] ?? ''}'.trim().isNotEmpty)
-            message,
-      ]..sort((a, b) => (a['created_at'] as int).compareTo(b['created_at']));
-      final saved = await _through();
-      if (_disposed || !memory.available) return;
       if (model == null) {
         if (busy?.call() ?? false) return;
+        // Nothing to step aside from: no published evidence, or no observed
+        // memory to retire. Skip reading every conversation.
         final cited = publishedEvidence?.call() ?? const <String>{};
-        if (cited.isNotEmpty && await memory.retireObserved(cited) > 0) {
-          onChanged?.call();
+        if (cited.isEmpty ||
+            !memory.active.any(
+              (e) => e.origin == LocalMemoryEntry.observedOrigin,
+            )) {
+          return;
         }
+        final all = await _selfMessages();
+        final saved = await _through();
+        if (_disposed || !memory.available) return;
+        if (await memory.retireObserved(cited) > 0) onChanged?.call();
         final latest = all.isEmpty ? null : all.last['created_at'] as int;
         if (latest != null && latest > (saved ?? 0)) await _save(latest);
         return;
       }
+      final all = await _selfMessages();
+      final saved = await _through();
+      if (_disposed || !memory.available) return;
       var through = saved ?? now().subtract(backlog).millisecondsSinceEpoch;
       final pending = [
         for (final message in all)
@@ -152,7 +172,16 @@ class LocalMemoryObserver {
                   : message['text'],
             },
       ];
-      for (final batch in batches(pending).take(maxBatches)) {
+      final groups = batches(pending);
+      for (var index = 0; index < groups.length; index++) {
+        // A round ends only between milliseconds: it finishes a group of
+        // batches that share one, so the watermark never has to stop inside.
+        if (index >= maxBatches &&
+            groups[index].first['created_at'] !=
+                groups[index - 1].last['created_at']) {
+          break;
+        }
+        final batch = groups[index];
         if (_disposed || !memory.available || (busy?.call() ?? false)) return;
         final Map<String, dynamic> observed;
         try {
@@ -193,7 +222,14 @@ class LocalMemoryObserver {
           added = added || result == ObservedSave.saved;
         }
         if (_disposed || !memory.available) return;
-        through = batch.last['created_at'] as int;
+        // Messages of one millisecond may span two batches (another chat, or
+        // the size limit): until the next batch has begun, stay just before
+        // that millisecond so a stop in between never skips its rest.
+        final last = batch.last['created_at'] as int;
+        final shared =
+            index + 1 < groups.length &&
+            groups[index + 1].first['created_at'] == last;
+        through = shared ? last - 1 : last;
         await _save(through);
         if (added) onChanged?.call();
       }

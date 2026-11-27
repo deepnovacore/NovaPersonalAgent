@@ -13,7 +13,7 @@ DiaryMaterial diaryMaterial({
   ids: {
     for (final key in conversations.messageKeys) 'message:$key',
     for (final entry in memory?.active ?? const <LocalMemoryEntry>[])
-      'memory:${entry.id}',
+      if (entry.origin != LocalMemoryEntry.observedOrigin) 'memory:${entry.id}',
     for (final (kind, row) in _items(life)) '$kind:${row['id']}',
   },
   sources: () => [
@@ -35,12 +35,15 @@ DiaryMaterial diaryMaterial({
                 time: time,
               ),
     for (final entry in memory?.active ?? const <LocalMemoryEntry>[])
-      DiarySource(
-        id: 'memory:${entry.id}',
-        kind: 'remembered_${entry.kind}',
-        text: entry.text,
-        time: entry.createdAt,
-      ),
+      // An observed memory restates a message the diary already reads, and
+      // it can be retired at any time: a diary entry must never depend on it.
+      if (entry.origin != LocalMemoryEntry.observedOrigin)
+        DiarySource(
+          id: 'memory:${entry.id}',
+          kind: 'remembered_${entry.kind}',
+          text: entry.text,
+          time: entry.createdAt,
+        ),
     for (final (kind, row) in _items(life))
       if (DateTime.tryParse('${row['updated_at'] ?? row['created_at']}')
           case final time?)

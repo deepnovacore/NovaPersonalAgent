@@ -955,33 +955,62 @@ void main() {
       },
     );
 
-    test(
-      'a forgotten observed entry keeps origin and source in its tombstone',
-      () async {
-        final directory = await Directory.systemTemp.createTemp(
-          'local-observed-',
-        );
-        addTearDown(() => directory.delete(recursive: true));
-        final file = File('${directory.path}/local_memory.json');
-        await store.close();
-        store = LocalMemoryStore(FileLifePersistence(file));
-        await store.open();
-        await store.saveObserved(text: 'alpha', quote: 'quote', source: 's1');
-        expect(await store.retireObserved({'s1'}), 1);
-        final data = jsonDecode(await file.readAsString());
-        final tomb = data['entries'].single;
-        expect(tomb['text'], '');
-        expect(tomb['quote'], '');
-        expect(tomb['forgottenAt'], isNotNull);
-        expect(tomb['origin'], observed);
-        expect(tomb['source'], 's1');
-        await store.close();
-        store = LocalMemoryStore(FileLifePersistence(file));
-        await store.open();
-        expect(store.available, isTrue);
-        expect(store.active, isEmpty);
-      },
-    );
+    test('retired and evicted observed entries leave no tombstone', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'local-observed-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/local_memory.json');
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      await store.saveObserved(text: 'alpha', quote: 'quote', source: 's1');
+      expect(await store.retireObserved({'s1'}), 1);
+      expect(jsonDecode(await file.readAsString())['entries'], isEmpty);
+      for (var i = 0; i < 51; i++) {
+        await store.saveObserved(text: 'item $i', quote: 'q', source: 'e$i');
+      }
+      expect(jsonDecode(await file.readAsString())['entries'], hasLength(50));
+    });
+
+    test('existing observed tombstones are dropped on load', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'local-observed-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/local_memory.json');
+      await file.writeAsString(
+        jsonEncode({
+          'schema_version': 1,
+          'entries': [
+            {
+              'id': 'old',
+              'kind': 'fact',
+              'text': '',
+              'quote': '',
+              'createdAt': '2026-11-01T00:00:00Z',
+              'forgottenAt': '2026-11-02T00:00:00Z',
+              'origin': 'observed',
+              'source': 's1',
+            },
+            {
+              'id': 'mine',
+              'kind': 'fact',
+              'text': '',
+              'quote': '',
+              'createdAt': '2026-11-01T00:00:00Z',
+              'forgottenAt': '2026-11-02T00:00:00Z',
+            },
+          ],
+        }),
+      );
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      expect(store.available, isTrue);
+      await expectLater(store.forget('old'), throwsA(anything));
+      await store.forget('mine');
+    });
   });
 }
 
