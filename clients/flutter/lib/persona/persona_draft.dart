@@ -77,16 +77,9 @@ List<Map<String, dynamic>> personaDraftMessages({
             ? assistantName
             : defaultAssistantName,
         if (expand)
-          'idea': _modelSafe(
-            (hint ?? '').substring(
-              0,
-              (hint ?? '').length.clamp(0, personaHintMax),
-            ),
-          )
+          'idea': _modelSafe(clipUtf16(hint ?? '', personaHintMax))
         else
-          'style': _modelSafe(
-            style.substring(0, style.length.clamp(0, personaStyleMax)),
-          ),
+          'style': _modelSafe(clipUtf16(style, personaStyleMax)),
         if (expand && previous != null) 'previous': _modelSafe(previous),
       }),
     },

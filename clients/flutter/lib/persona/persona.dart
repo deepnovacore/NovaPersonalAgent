@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../context/profile_text.dart';
@@ -57,9 +58,7 @@ class Persona {
       name: name is String && personaNameValid(name)
           ? name.trim()
           : defaultAssistantName,
-      style: style is String
-          ? style.substring(0, style.length.clamp(0, personaStyleMax))
-          : '',
+      style: style is String ? clipUtf16(style, personaStyleMax) : '',
       summary: summary is String && personaSummaryValid(summary)
           ? summary.trim()
           : null,
@@ -106,7 +105,24 @@ String personaSummary(Persona persona, String language) {
   if (first.isEmpty) {
     return language == 'zh' ? '温和、直接，偶尔开个玩笑' : 'Warm, direct, the odd joke';
   }
-  return first.length <= 24 ? first : '${first.substring(0, 24)}…';
+  // Counted in characters as seen, so an emoji or a flag is never cut open.
+  final shown = first.characters;
+  return shown.length <= 24 ? first : '${shown.take(24)}…';
+}
+
+/// [text] cut to at most [max] UTF-16 units (the runtime's measure) without
+/// splitting a character the reader sees as one: a surrogate pair, a flag, an
+/// emoji with its modifiers all stay whole or go whole.
+String clipUtf16(String text, int max) {
+  if (text.length <= max) return text;
+  var used = 0;
+  final kept = StringBuffer();
+  for (final character in text.characters) {
+    used += character.length;
+    if (used > max) break;
+    kept.write(character);
+  }
+  return kept.toString();
 }
 
 /// A built-in starting point. Only reviewed public characters may be listed
@@ -152,8 +168,15 @@ class PersonaStore extends ChangeNotifier {
   Persona get persona => _persona;
   bool get loaded => _loaded;
 
-  /// Never throws: unreadable preferences leave the default persona.
-  Future<void> load() async {
+  /// Never throws: unreadable preferences leave the default persona. Runs
+  /// behind any write already queued, so it can't put an older value over it.
+  Future<void> load() {
+    final run = _tail.then((_) => _load());
+    _tail = run;
+    return run;
+  }
+
+  Future<void> _load() async {
     try {
       final raw = (await _preferences()).getString(personaPreferenceKey);
       _persona = raw == null
@@ -234,7 +257,7 @@ String _canonical(Object? value) {
 /// background that never grants authority. Kept byte-identical; the shared
 /// fixture in tests/fixtures/persona checks both sides.
 String? personaStyleContext(String style) {
-  final raw = style.substring(0, style.length.clamp(0, personaStyleMax));
+  final raw = clipUtf16(style, personaStyleMax);
   // A credential pasted into the style never reaches a model: it is redacted
   // like the runtime does, and a style left with nothing else is dropped.
   final scrubbed = profileSafeText(raw);

@@ -93,25 +93,28 @@ void main() {
     expect(preferences.getString(petAvatarPreferenceKey), isNull);
   });
 
-  test('installs a picked image as a bounded PNG and persists the path', () async {
-    final source = await _png(1200, 600);
-    final store = storeWith(pickImage: () async => source);
-    await store.load();
-    expect(await store.pickCustomImage(), isTrue);
-    expect(store.mode, 'custom');
-    expect(store.hasCustom, isTrue);
-    expect(store.error, isNull);
-    final path = store.customPath!;
-    expect(path, startsWith('${support.path}/$petAvatarFilePrefix'));
-    expect(path, endsWith('.png'));
-    expect(File(path).existsSync(), isTrue);
-    expect(await _pngSize(await File(path).readAsBytes()), (512, 256));
-    final preferences = await SharedPreferences.getInstance();
-    expect(jsonDecode(preferences.getString(petAvatarPreferenceKey)!), {
-      'mode': 'custom',
-      'path': path,
-    });
-  });
+  test(
+    'installs a picked image as a bounded PNG and persists the path',
+    () async {
+      final source = await _png(1200, 600);
+      final store = storeWith(pickImage: () async => source);
+      await store.load();
+      expect(await store.pickCustomImage(), isTrue);
+      expect(store.mode, 'custom');
+      expect(store.hasCustom, isTrue);
+      expect(store.error, isNull);
+      final path = store.customPath!;
+      expect(path, startsWith('${support.path}/$petAvatarFilePrefix'));
+      expect(path, endsWith('.png'));
+      expect(File(path).existsSync(), isTrue);
+      expect(await _pngSize(await File(path).readAsBytes()), (512, 256));
+      final preferences = await SharedPreferences.getInstance();
+      expect(jsonDecode(preferences.getString(petAvatarPreferenceKey)!), {
+        'mode': 'custom',
+        'path': path,
+      });
+    },
+  );
 
   test('does not upscale images already within the bound', () async {
     final store = storeWith(pickImage: () async => _png(128, 128));
@@ -123,20 +126,23 @@ void main() {
     ));
   });
 
-  test('replacing a photo installs a new versioned file and deletes the old one', () async {
-    var image = await _png(120, 60);
-    final store = storeWith(pickImage: () async => image);
-    await store.load();
-    expect(await store.pickCustomImage(), isTrue);
-    final first = store.customPath!;
-    image = await _png(80, 80);
-    expect(await store.pickCustomImage(), isTrue);
-    final second = store.customPath!;
-    expect(second, isNot(first));
-    expect(File(first).existsSync(), isFalse);
-    expect(File(second).existsSync(), isTrue);
-    expect(await _pngSize(await File(second).readAsBytes()), (80, 80));
-  });
+  test(
+    'replacing a photo installs a new versioned file and deletes the old one',
+    () async {
+      var image = await _png(120, 60);
+      final store = storeWith(pickImage: () async => image);
+      await store.load();
+      expect(await store.pickCustomImage(), isTrue);
+      final first = store.customPath!;
+      image = await _png(80, 80);
+      expect(await store.pickCustomImage(), isTrue);
+      final second = store.customPath!;
+      expect(second, isNot(first));
+      expect(File(first).existsSync(), isFalse);
+      expect(File(second).existsSync(), isTrue);
+      expect(await _pngSize(await File(second).readAsBytes()), (80, 80));
+    },
+  );
 
   test('a failed replacement keeps the previous file and path', () async {
     var directory = support;
@@ -224,10 +230,9 @@ void main() {
     expect(store.error, 'image_too_large');
     expect(store.hasCustom, isFalse);
     expect(
-      support
-          .listSync()
-          .whereType<File>()
-          .where((file) => file.path.split('/').last.startsWith(petAvatarFilePrefix)),
+      support.listSync().whereType<File>().where(
+        (file) => file.path.split('/').last.startsWith(petAvatarFilePrefix),
+      ),
       isEmpty,
     );
   });
@@ -250,20 +255,23 @@ void main() {
     expect(store.mode, 'default');
   });
 
-  test('reset deletes the custom file and restores default preferences', () async {
-    final store = storeWith(pickImage: () async => _png(300, 300));
-    await store.load();
-    expect(await store.pickCustomImage(), isTrue);
-    final path = store.customPath!;
-    await store.resetToDefault();
-    expect(store.mode, 'default');
-    expect(store.customPath, isNull);
-    expect(File(path).existsSync(), isFalse);
-    expect(await _persisted(), {'mode': 'default', 'path': null});
-    // Resetting twice is safe.
-    await store.resetToDefault();
-    expect(store.mode, 'default');
-  });
+  test(
+    'reset deletes the custom file and restores default preferences',
+    () async {
+      final store = storeWith(pickImage: () async => _png(300, 300));
+      await store.load();
+      expect(await store.pickCustomImage(), isTrue);
+      final path = store.customPath!;
+      await store.resetToDefault();
+      expect(store.mode, 'default');
+      expect(store.customPath, isNull);
+      expect(File(path).existsSync(), isFalse);
+      expect(await _persisted(), {'mode': 'default', 'path': null});
+      // Resetting twice is safe.
+      await store.resetToDefault();
+      expect(store.mode, 'default');
+    },
+  );
 
   test('loads a stored custom path from preferences', () async {
     final file = File('${support.path}/${petAvatarFilePrefix}seed.png')
@@ -308,32 +316,35 @@ void main() {
     expect(store.customPath, isNull);
   });
 
-  testWidgets('PetAvatar renders the default asset with rounded decode bounds', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final store = storeWith();
-    await store.load();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: Center(child: PetAvatar(store: store, size: 64))),
-      ),
-    );
-    final image = tester.widget<Image>(find.byType(Image));
-    final resized = image.image as ResizeImage;
-    expect((resized.imageProvider as AssetImage).assetName, petAvatarAsset);
-    expect(resized.width, 64);
-    expect(image.width, 64);
-    expect(image.height, 64);
-    final clip = tester.widget<ClipRRect>(
-      find.descendant(
-        of: find.byType(PetAvatar),
-        matching: find.byType(ClipRRect),
-      ),
-    );
-    expect(clip.borderRadius, BorderRadius.circular(64 * .28));
-  });
+  testWidgets(
+    'PetAvatar renders the default asset with rounded decode bounds',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final store = storeWith();
+      await store.load();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(child: PetAvatar(store: store, size: 64)),
+          ),
+        ),
+      );
+      final image = tester.widget<Image>(find.byType(Image));
+      final resized = image.image as ResizeImage;
+      expect((resized.imageProvider as AssetImage).assetName, petAvatarAsset);
+      expect(resized.width, 64);
+      expect(image.width, 64);
+      expect(image.height, 64);
+      final clip = tester.widget<ClipRRect>(
+        find.descendant(
+          of: find.byType(PetAvatar),
+          matching: find.byType(ClipRRect),
+        ),
+      );
+      expect(clip.borderRadius, BorderRadius.circular(64 * .28));
+    },
+  );
 
   testWidgets('PetAvatar uses the installed custom file', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -345,7 +356,9 @@ void main() {
     expect(await tester.runAsync(store.pickCustomImage), isTrue);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: Center(child: PetAvatar(store: store, size: 96))),
+        home: Scaffold(
+          body: Center(child: PetAvatar(store: store, size: 96)),
+        ),
       ),
     );
     final image = tester.widget<Image>(find.byType(Image));
@@ -371,15 +384,14 @@ void main() {
     expect(store.hasCustom, isTrue);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: Center(child: PetAvatar(store: store, size: 64))),
+        home: Scaffold(
+          body: Center(child: PetAvatar(store: store, size: 64)),
+        ),
       ),
     );
     // The file exists but cannot decode; the error builder owns the fallback.
     final image = tester.widget<Image>(find.byType(Image));
-    expect(
-      (image.image as ResizeImage).imageProvider,
-      isA<FileImage>(),
-    );
+    expect((image.image as ResizeImage).imageProvider, isA<FileImage>());
     expect(image.errorBuilder, isNotNull);
     await tester.pump();
     expect(tester.takeException(), isNull);
@@ -399,12 +411,34 @@ void main() {
     expect(store.hasCustom, isFalse);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: Center(child: PetAvatar(store: store, size: 64))),
+        home: Scaffold(
+          body: Center(child: PetAvatar(store: store, size: 64)),
+        ),
       ),
     );
     final image = tester.widget<Image>(find.byType(Image));
     expect((image.image as ResizeImage).imageProvider, isA<AssetImage>());
   });
+
+  test(
+    'two undos at once: the second is refused before it touches anything',
+    () async {
+      final store = storeWith(pickImage: () async => _png(64, 64));
+      await store.load();
+      expect(await store.pickCustomImage(), isTrue);
+      final undo = (await store.installImage(await _png(32, 32)))!;
+      final both = await Future.wait([
+        store.restore(undo),
+        store.restore(undo),
+      ]);
+      expect(both, [true, false]);
+      expect(store.error, isNull);
+      expect(await _pngSize(await File(store.customPath!).readAsBytes()), (
+        64,
+        64,
+      ));
+    },
+  );
 
   test('an installed portrait undoes only while it is still showing, and '
       'set-aside files never outlive their undo', () async {
@@ -460,7 +494,7 @@ void main() {
     await adopted.discard(over);
     expect(foreign.existsSync(), isTrue);
 
-        // A set-aside file from an app that closed mid-undo goes on next load.
+    // A set-aside file from an app that closed mid-undo goes on next load.
     final stray = File('${support.path}/${petAvatarUndoPrefix}1.png')
       ..writeAsBytesSync(await _png(4, 4));
     final reopened = storeWith();

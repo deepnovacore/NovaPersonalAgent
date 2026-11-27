@@ -688,8 +688,9 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       (ModelProtocol.chatCompletions, 'Chat Completions'),
       (ModelProtocol.responses, 'Responses'),
     ], _protocol);
-    if (picked != null && mounted) setState(() => _protocol = picked);
-    if (picked != null) _scheduleModels(now: true);
+    if (picked == null || !mounted || picked == _protocol) return;
+    setState(() => _protocol = picked);
+    _scheduleModels(now: true);
   }
 
   List<String> get _modelOptions =>
@@ -1234,7 +1235,11 @@ class _ChoiceSheetState<T> extends State<_ChoiceSheet<T>> {
     final pinned = query.isEmpty ? widget.recommended : <(T, String)>[];
     final shown = [
       for (final option in widget.options)
-        if (query.isEmpty || option.$2.toLowerCase().contains(query)) option,
+        if (query.isEmpty ||
+            option.$2.toLowerCase().contains(query) ||
+            (option.$1 is String &&
+                (option.$1 as String).toLowerCase().contains(query)))
+          option,
     ];
     return ConstrainedBox(
       constraints: BoxConstraints(

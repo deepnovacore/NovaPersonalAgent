@@ -365,7 +365,12 @@ void main() {
       tester,
     ) async {
       final backend = _Backend();
-      await _open(tester, backend, chatGpt: panel, accountInUse: AccountRoute.chatGpt);
+      await _open(
+        tester,
+        backend,
+        chatGpt: panel,
+        accountInUse: AccountRoute.chatGpt,
+      );
       expect(_key('model.segments'), findsOneWidget);
       expect(find.text('chatgpt-panel'), findsOneWidget);
       expect(_key('model.name'), findsNothing);
@@ -515,6 +520,52 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('beta-large'), findsOneWidget);
       expect(find.text('alpha-large'), findsNothing);
+    });
+
+    testWidgets('picking the protocol already chosen asks for no new list', (
+      tester,
+    ) async {
+      final backend = _CustomDiscovery();
+      await _open(tester, backend);
+      expect(backend.calls, 1);
+      await tester.tap(_key('model.protocol'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chat Completions').last);
+      await tester.pumpAndSettle();
+      expect(backend.calls, 1, reason: 'same protocol: nothing to reload');
+      await tester.tap(_key('model.protocol'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Responses'));
+      await tester.pumpAndSettle();
+      expect(backend.calls, 2);
+    });
+
+    testWidgets('a long list is searched by id as well as by name', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        (context) => showChoiceSheet<String>(
+          context,
+          title: 'Pick',
+          options: [
+            for (var i = 0; i < 20; i++) ('vendor/model-$i', 'Name $i'),
+          ],
+          current: null,
+        ),
+      );
+      expect(find.text('Name 7'), findsOneWidget);
+      await tester.enterText(
+        find.byType(CupertinoSearchTextField),
+        'vendor/model-7',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Name 7'), findsOneWidget);
+      expect(find.text('Name 3'), findsNothing);
+      await tester.enterText(find.byType(CupertinoSearchTextField), 'name 3');
+      await tester.pumpAndSettle();
+      expect(find.text('Name 3'), findsOneWidget);
+      expect(find.text('Name 7'), findsNothing);
     });
 
     testWidgets('a failed fetch offers an inline retry', (tester) async {
@@ -913,6 +964,32 @@ class _Unreadable extends _KeyEntry {
 }
 
 /// [_Discovery] behind a form that takes a typed key.
+/// A custom OpenAI-compatible endpoint with a saved key, so its model list
+/// is fetched; counts the fetches.
+class _CustomDiscovery extends ModelSettingsBackend {
+  var calls = 0;
+
+  @override
+  Future<ModelSettingsView> load() async => const ModelSettingsView(
+    providerId: null,
+    endpoint: 'https://custom.example/v1',
+    model: 'm',
+    providers: [],
+  );
+
+  @override
+  Future<bool> hasCredential(String? providerId, String endpoint) async => true;
+
+  @override
+  Future<List<String>> listModels(ModelSettingsInput input) async {
+    calls++;
+    return ['m', 'n'];
+  }
+
+  @override
+  Future<void> save(ModelSettingsInput input) async {}
+}
+
 class _KeyEntry extends ModelSettingsBackend {
   _KeyEntry(this.inner);
   final _Discovery inner;

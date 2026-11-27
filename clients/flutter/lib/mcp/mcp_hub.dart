@@ -57,32 +57,39 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       ),
   ];
 
+  /// The saved servers; storage that can't be read or parsed reads as none.
   Future<List<McpServer>> customServers() async {
     try {
-      final saved = jsonDecode(await storage.read(key: storageKey) ?? '[]');
-      return [
-        for (final entry in saved is List ? saved : const [])
-          if (entry is Map &&
-              entry['id'] is String &&
-              McpServer.idPattern.hasMatch(entry['id'] as String) &&
-              entry['name'] is String &&
-              entry['endpoint'] is String &&
-              Uri.tryParse(entry['endpoint'] as String) != null)
-            McpServer(
-              id: entry['id'] as String,
-              name: entry['name'] as String,
-              endpoint: Uri.parse(entry['endpoint'] as String),
-              headers: {
-                for (final header
-                    in (entry['headers'] as Map? ?? const {}).entries)
-                  if (header.value is String)
-                    '${header.key}': header.value as String,
-              },
-            ),
-      ].take(serverLimit).toList();
+      return await _savedServers();
     } catch (_) {
       return const [];
     }
+  }
+
+  /// Like [customServers], but a failed read throws: a write built on it
+  /// must never take an unreadable list for an empty one.
+  Future<List<McpServer>> _savedServers() async {
+    final saved = jsonDecode(await storage.read(key: storageKey) ?? '[]');
+    return [
+      for (final entry in saved is List ? saved : const [])
+        if (entry is Map &&
+            entry['id'] is String &&
+            McpServer.idPattern.hasMatch(entry['id'] as String) &&
+            entry['name'] is String &&
+            entry['endpoint'] is String &&
+            Uri.tryParse(entry['endpoint'] as String) != null)
+          McpServer(
+            id: entry['id'] as String,
+            name: entry['name'] as String,
+            endpoint: Uri.parse(entry['endpoint'] as String),
+            headers: {
+              for (final header
+                  in (entry['headers'] as Map? ?? const {}).entries)
+                if (header.value is String)
+                  '${header.key}': header.value as String,
+            },
+          ),
+    ].take(serverLimit).toList();
   }
 
   /// Saves a server by address after one successful read of its tools.
@@ -94,7 +101,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   }) async {
     final uri = Uri.tryParse(endpoint.trim());
     final label = name.trim();
-    final servers = await customServers();
+    final servers = await _savedServers();
     if (uri == null ||
         label.isEmpty ||
         label.length > 40 ||
@@ -129,8 +136,9 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   }
 
   Future<void> removeServer(String id) async {
+    // Unreadable storage refuses the removal rather than saving an empty list.
     await _write([
-      for (final server in await customServers())
+      for (final server in await _savedServers())
         if (server.id != id) server,
     ]);
     try {

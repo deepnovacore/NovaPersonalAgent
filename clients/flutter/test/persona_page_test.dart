@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/cupertino.dart' show CupertinoListTile;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/persona/persona.dart';
@@ -41,6 +43,8 @@ void main() {
     WidgetTester tester, {
     PersonaStore? store,
     Future<String> Function(List<Map<String, dynamic>>)? model,
+    Future<String> Function(List<Map<String, dynamic>>, Future<void>)?
+    cancellable,
     VoidCallback? onModelServices,
     void Function(BuildContext)? onSamples,
   }) async {
@@ -50,7 +54,9 @@ void main() {
           avatar: avatar,
           persona: store,
           name: 'Nova',
-          model: model == null ? null : (messages, _) => model(messages),
+          model:
+              cancellable ??
+              (model == null ? null : (messages, _) => model(messages)),
           onModelServices: onModelServices,
           onSamples: onSamples,
         ),
@@ -262,6 +268,135 @@ void main() {
         .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
         .removeCurrentSnackBar();
     await tester.pumpAndSettle();
+  });
+
+  Uint8List importFile() => Uint8List.fromList(
+    utf8.encode(
+      jsonEncode({
+        'format': 'nova-persona',
+        'version': 1,
+        'name': '小满',
+        'style': {'zh-CN': '慢条斯理，爱讲道理', 'en': 'Unhurried'},
+      }),
+    ),
+  );
+
+  for (final accept in [false, true]) {
+    testWidgets(
+      '${accept ? 'using' : 'dismissing'} an import cancels its sample line',
+      (tester) async {
+        await stores();
+        final previous = pickPersonaFile;
+        addTearDown(() => pickPersonaFile = previous);
+        pickPersonaFile = () async => importFile();
+        final reply = Completer<String>();
+        var cancelled = false;
+        await pump(
+          tester,
+          store: persona,
+          cancellable: (messages, signal) {
+            unawaited(signal.then((_) => cancelled = true));
+            return reply.future;
+          },
+        );
+        await tester.tap(find.text('导入人设文件'));
+        await tester.pump();
+        await tester.pump();
+        // The card is up while its sample line is still being written.
+        expect(find.text('小满'), findsOneWidget);
+        expect(
+          tester
+              .widget<CupertinoListTile>(
+                find.byKey(const ValueKey('persona.import')),
+              )
+              .onTap,
+          isNull,
+          reason: 'still reading',
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('persona.import.other')),
+        );
+        // The spinner is still turning; step, don't settle.
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(
+          find.byKey(
+            ValueKey(accept ? 'persona.import.use' : 'persona.import.other'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(cancelled, isTrue);
+        // Reading is over: the row can be used again.
+        expect(
+          tester
+              .widget<CupertinoListTile>(
+                find.byKey(const ValueKey('persona.import')),
+              )
+              .onTap,
+          isNotNull,
+        );
+        // A late answer for the dropped import changes nothing.
+        reply.complete('{"summary":"慢条斯理","sample":"别急。"}');
+        await tester.pumpAndSettle();
+        expect(find.text('「别急。」'), findsNothing);
+        await settleBar(tester);
+      },
+    );
+  }
+
+  testWidgets('a second tap while a change is being written is held', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    avatar = PetAvatarStore(supportDirectory: () async => support);
+    Completer<void>? gate;
+    persona = PersonaStore(
+      preferences: () async {
+        await gate?.future;
+        return SharedPreferences.getInstance();
+      },
+    );
+    await persona.load();
+    await pump(
+      tester,
+      store: persona,
+      model: (_) async => throw StateError('no_model'),
+    );
+    await idea(tester, '老派绅士');
+    FilledButton use() => tester.widget<FilledButton>(
+      find.byKey(const ValueKey('persona.idea.use')),
+    );
+    expect(use().onPressed, isNotNull);
+    gate = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('persona.idea.use')));
+    await tester.pump();
+    expect(use().onPressed, isNull, reason: 'being written');
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(persona.persona.style, '老派绅士');
+    expect(persona.persona.version, 1);
+    expect(find.text('已换成新性格'), findsOneWidget);
+    await settleBar(tester);
+  });
+
+  testWidgets('an undo refused after the page is gone says nothing to it', (
+    tester,
+  ) async {
+    await stores();
+    await pump(tester, store: persona);
+    await tester.tap(find.byKey(const ValueKey('persona.name')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '阿简');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final undo = tester
+        .widget<SnackBarAction>(find.byType(SnackBarAction))
+        .onPressed;
+    // The persona moves on, so this undo will be refused as stale.
+    await persona.apply(name: '小满', style: '');
+    await tester.pumpWidget(const SizedBox());
+    undo();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('renaming goes through the sheet and can be undone', (

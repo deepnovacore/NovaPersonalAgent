@@ -29,6 +29,8 @@ class _Service implements LoginService {
   Object? signInFailure;
   final chosen = <String>[];
   var details = 0, uses = 0;
+  Object? useFailure;
+  Completer<void>? detailsGate;
   final _changes = StreamController<void>.broadcast();
 
   @override
@@ -72,6 +74,7 @@ class _Service implements LoginService {
   @override
   Future<void> use() async {
     uses++;
+    if (useFailure case final failure?) throw failure;
     phase = LoginPhase.inUse;
   }
 
@@ -89,8 +92,10 @@ class _Service implements LoginService {
   }
 
   @override
-  Future<void> openDetails(BuildContext context, String language) async =>
-      details++;
+  Future<void> openDetails(BuildContext context, String language) async {
+    details++;
+    await detailsGate?.future;
+  }
 }
 
 Finder _key(String name) => find.byKey(ValueKey(name));
@@ -247,6 +252,54 @@ void main() {
     expect(reports, [null]);
   });
 
+  testWidgets('a failed operation is not wiped by the reload after it', (
+    tester,
+  ) async {
+    final broken = _Service(AccountRoute.chatGpt)
+      ..statusFailure = StateError('keychain');
+    final other = _Service(AccountRoute.openRouter, phase: LoginPhase.signedIn)
+      ..useFailure = StateError('nope');
+    await _pump(tester, [broken, other]);
+    expect(find.text('暂时无法读取账号信息，请稍后重试。'), findsOneWidget);
+    // The other account answers again just as the operation fails.
+    broken.statusFailure = null;
+    await tester.tap(_key('account.openRouter.use'));
+    await tester.pumpAndSettle();
+    expect(find.text('操作没有完成，请重试。'), findsOneWidget);
+    expect(find.text('暂时无法读取账号信息，请稍后重试。'), findsNothing);
+  });
+
+  testWidgets('the read notice does not replace a failed operation', (
+    tester,
+  ) async {
+    final broken = _Service(AccountRoute.chatGpt)
+      ..statusFailure = StateError('keychain');
+    final other = _Service(AccountRoute.openRouter, phase: LoginPhase.signedIn)
+      ..useFailure = StateError('nope');
+    await _pump(tester, [broken, other]);
+    await tester.tap(_key('account.openRouter.use'));
+    await tester.pumpAndSettle();
+    expect(find.text('操作没有完成，请重试。'), findsOneWidget);
+  });
+
+  testWidgets('a second tap on the header opens one details page', (
+    tester,
+  ) async {
+    final chatGpt = _Service(AccountRoute.chatGpt, remembers: true)
+      ..detailsGate = Completer<void>();
+    await _pump(tester, [chatGpt]);
+    await tester.tap(_key('account.chatGpt.header'));
+    await tester.pump();
+    await tester.tap(_key('account.chatGpt.header'));
+    await tester.pump();
+    expect(chatGpt.details, 1);
+    chatGpt.detailsGate!.complete();
+    await tester.pumpAndSettle();
+    await tester.tap(_key('account.chatGpt.header'));
+    await tester.pumpAndSettle();
+    expect(chatGpt.details, 2);
+  });
+
   testWidgets('remembered accounts keep the details one tap away', (
     tester,
   ) async {
@@ -335,6 +388,61 @@ void main() {
       expect(service.signOuts, 1);
       // The details page closes once signed out.
       expect(find.text('open'), findsOneWidget);
+    });
+
+    Future<void> openDetails(
+      WidgetTester tester,
+      _DetailService service,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => service.openDetails(context, 'zh'),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('an unreadable account shows a retry, not a signed-out page', (
+      tester,
+    ) async {
+      final service = _DetailService()..statusFailure = StateError('keychain');
+      await openDetails(tester, service);
+      expect(_key('account.detail.retry'), findsOneWidget);
+      expect(_key('account.detail.model'), findsNothing);
+      // Nothing destructive is offered over a state that couldn't be read.
+      expect(_key('account.detail.signout'), findsNothing);
+      expect(find.text('暂时无法读取账号信息，请稍后重试。'), findsOneWidget);
+      service.statusFailure = null;
+      await tester.tap(_key('account.detail.retry'));
+      await tester.pumpAndSettle();
+      expect(_key('account.detail.retry'), findsNothing);
+      expect(_key('account.detail.model'), findsOneWidget);
+      expect(find.text('暂时无法读取账号信息，请稍后重试。'), findsNothing);
+    });
+
+    testWidgets('an empty model list says so instead of an empty sheet', (
+      tester,
+    ) async {
+      final service = _DetailService()
+        ..modelList = const LoginModels([], recommended: []);
+      await openDetails(tester, service);
+      await tester.tap(_key('account.detail.model'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂时读不到模型列表，请重试。'), findsOneWidget);
+      expect(find.text('全部模型'), findsNothing);
+      // The old message goes as soon as the next try starts.
+      service.modelList = const LoginModels([('a', 'A')]);
+      await tester.tap(_key('account.detail.model'));
+      await tester.pumpAndSettle();
+      expect(find.text('全部模型'), findsOneWidget);
+      expect(find.text('暂时读不到模型列表，请重试。'), findsNothing);
     });
   });
 
@@ -446,10 +554,17 @@ class _Native implements LocalAgent {
 class _DetailService extends OpenRouterLogin {
   _DetailService() : super(OpenRouterAccount(ModelSettings(native: _Native())));
   var signOuts = 0;
+  Object? statusFailure;
+  LoginModels modelList = const LoginModels([('a', 'A')]);
 
   @override
-  Future<LoginStatus> status() async =>
-      const LoginStatus(LoginPhase.inUse, model: 'openai/gpt-4.1-mini');
+  Future<LoginStatus> status() async {
+    if (statusFailure case final failure?) throw failure;
+    return const LoginStatus(LoginPhase.inUse, model: 'openai/gpt-4.1-mini');
+  }
+
+  @override
+  Future<LoginModels> models() async => modelList;
 
   @override
   Future<void> signOut() async => signOuts++;

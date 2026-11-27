@@ -2,9 +2,32 @@ part of 'app.dart';
 
 /// Model and model-service pages of the standalone shell.
 extension _ModelRoutes on _WorkbenchShellState {
+  /// Why the conversation model can't be changed right now, or null when it
+  /// can: no conversation host yet, or a reply under way that it would
+  /// change under.
+  String? get _chatModelBlock {
+    final host = agentCore;
+    if (host == null) {
+      return _t('正在准备，稍后再试', 'Getting ready. Try again in a moment.');
+    }
+    if (host.busy) {
+      return _t('正在回复，结束后再改', 'Replying now. Change it afterwards.');
+    }
+    return null;
+  }
+
   Future<void> _chooseConversationModel([BuildContext? pageContext]) async {
     final host = agentCore;
-    if (host == null || host.busy) return;
+    if (host == null || host.busy) {
+      // Said, never swallowed: a tap that does nothing reads as broken.
+      final why = _chatModelBlock;
+      if (why != null && mounted) {
+        ScaffoldMessenger.maybeOf(
+          pageContext ?? context,
+        )?.showSnackBar(SnackBar(content: Text(why)));
+      }
+      return;
+    }
     try {
       await showLocalModelSettings(
         pageContext ?? context,
@@ -75,8 +98,13 @@ extension _ModelRoutes on _WorkbenchShellState {
       final packChanges = localModels?.events.listen((event) {
         if (event is LocalModelStateEvent) voiceSaved();
       });
+      // The conversation going busy or idle redraws the rows at once.
+      void Function()? redraw;
+      void coreChanged() => redraw?.call();
+      final core = agentCore?..addListener(coreChanged);
       void stopWatching() {
         VoiceSettings.saved.removeListener(voiceSaved);
+        core?.removeListener(coreChanged);
         unawaited(packChanges?.cancel());
       }
 
@@ -89,6 +117,9 @@ extension _ModelRoutes on _WorkbenchShellState {
             CupertinoPageRoute(
               builder: (context) => StatefulBuilder(
                 builder: (context, update) {
+                  redraw = () {
+                    if (context.mounted) update(() {});
+                  };
                   refreshVoice = () async {
                     final voice = await _offlineVoiceNote(localModels);
                     if (context.mounted) update(() => offlineVoice = voice);
@@ -127,6 +158,7 @@ extension _ModelRoutes on _WorkbenchShellState {
                                     'Separate model · ${support!['model']}',
                                   ),
                             if (offlineVoice != null) 'voice': offlineVoice!,
+                            'chat_model': ?_chatModelBlock,
                           },
                           onSelected: (choice) async {
                             try {
