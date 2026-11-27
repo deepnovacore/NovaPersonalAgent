@@ -43,8 +43,11 @@ final class McpClient {
   final Map<String, String> _headers;
   late final _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8)
-    // [_connect] opens the socket to the server itself, so a proxy picked up
-    // from the environment would send its CONNECT to the server and fail.
+    // Deliberately DIRECT. [_connect] resolves the host and checks the
+    // address it dials ([blockedAddress]); a proxy would resolve and connect
+    // on its own and bypass that check, and an environment proxy would get
+    // the CONNECT sent to the server itself. On iOS Dart's HttpClient never
+    // sees the system proxy settings anyway, so nothing is lost there.
     ..findProxy = ((_) => 'DIRECT')
     ..connectionFactory = _connect;
 

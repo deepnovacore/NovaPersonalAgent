@@ -284,6 +284,14 @@ String toolLabel(String raw, {String language = 'zh'}) {
     'source_read' => t('读取资料', 'Read sources'),
     'profile_publish' => t('更新个人资料', 'Update profile'),
     'workspace_shell' => t('执行命令', 'Run command'),
+    'github_search' => t('搜索 GitHub', 'Search GitHub'),
+    'github_read' => t('读取 GitHub', 'Read GitHub'),
+    'github_create_issue' => t('创建 GitHub issue', 'Create GitHub issue'),
+    'github_comment' => t('评论 GitHub', 'Comment on GitHub'),
+    'notion_search' => t('搜索 Notion', 'Search Notion'),
+    'notion_fetch' => t('读取 Notion 页面', 'Read Notion page'),
+    'notion_append' => t('追加到 Notion', 'Add to Notion'),
+    'notion_create_page' => t('新建 Notion 页面', 'Create Notion page'),
     _ => t('使用工具', 'Use tool'),
   };
 }

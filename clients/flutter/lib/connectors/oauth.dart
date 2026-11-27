@@ -68,7 +68,9 @@ class McpOAuth {
     Future<void> Function()? closeBrowser,
     DateTime Function()? now,
     this.timeout = const Duration(minutes: 5),
-  }) : http = http ?? connectorHttp,
+    bool? checkNativeAllowlist,
+  }) : checkNativeAllowlist = checkNativeAllowlist ?? Platform.isIOS,
+       http = http ?? connectorHttp,
        openBrowser = openBrowser ?? _openBrowser,
        closeBrowser = closeBrowser ?? _closeBrowser,
        now = now ?? DateTime.now;
@@ -80,6 +82,21 @@ class McpOAuth {
   final Future<void> Function() closeBrowser;
   final DateTime Function() now;
   final Duration timeout;
+
+  /// Whether the authorize URL must be one the iOS app delegate will open
+  /// (`ios/Runner/AppDelegate.swift`): refused here with a clear error
+  /// instead of a silent `false` from the native side.
+  final bool checkNativeAllowlist;
+
+  /// Hosts besides the MCP endpoint's own that may serve its OAuth
+  /// metadata and endpoints.
+  static const trustedHosts = {'mcp.notion.com', 'api.notion.com'};
+
+  bool _trusted(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty &&
+      (uri.host == endpoint.host || trustedHosts.contains(uri.host));
 
   static const _browserChannel = MethodChannel('nova/chatgpt_browser/v1');
 
@@ -99,8 +116,11 @@ class McpOAuth {
     }
     final servers = resource?['authorization_servers'];
     final issuer = servers is List && servers.isNotEmpty
-        ? Uri.parse(servers.first as String)
+        ? Uri.tryParse('${servers.first}')
         : origin;
+    if (issuer == null || !_trusted(issuer)) {
+      throw const ConnectorFailure('oauth_metadata_invalid');
+    }
     final meta = await http(
       'GET',
       issuer.replace(path: '/.well-known/oauth-authorization-server'),
@@ -117,10 +137,28 @@ class McpOAuth {
     if (methods is List && !methods.contains('S256')) {
       throw const ConnectorFailure('oauth_pkce_unsupported');
     }
+    final authorize = Uri.tryParse(m['authorization_endpoint'] as String);
+    final token = Uri.tryParse(m['token_endpoint'] as String);
+    final register = Uri.tryParse(m['registration_endpoint'] as String);
+    // The tokens and the consent page go only where the MCP server's own
+    // metadata says, and only to https hosts we expect.
+    if (authorize == null ||
+        token == null ||
+        register == null ||
+        !_trusted(authorize) ||
+        !_trusted(token) ||
+        !_trusted(register)) {
+      throw const ConnectorFailure('oauth_metadata_untrusted');
+    }
+    if (checkNativeAllowlist &&
+        !(authorize.host == 'mcp.notion.com' &&
+            authorize.path == '/authorize')) {
+      throw const ConnectorFailure('oauth_authorize_unsupported');
+    }
     return McpOAuthServer(
-      authorize: Uri.parse(m['authorization_endpoint'] as String),
-      token: Uri.parse(m['token_endpoint'] as String),
-      register: Uri.parse(m['registration_endpoint'] as String),
+      authorize: authorize,
+      token: token,
+      register: register,
       resource: (resource?['resource'] as String?) ?? origin.toString(),
     );
   }
@@ -173,6 +211,14 @@ class McpOAuth {
         }
         await incoming.response.close();
       });
+      // Before the browser opens, so a `closed` sent at once is not lost.
+      if (Platform.isIOS) {
+        _browserChannel.setMethodCallHandler((call) async {
+          if (call.method == 'closed' && !returned.isCompleted) {
+            returned.completeError(const ConnectorFailure('cancelled'));
+          }
+        });
+      }
       opened = await openBrowser(
         server.authorize.replace(
           queryParameters: {
@@ -188,13 +234,6 @@ class McpOAuth {
         ),
       );
       if (!opened) throw const ConnectorFailure('browser_unavailable');
-      if (Platform.isIOS) {
-        _browserChannel.setMethodCallHandler((call) async {
-          if (call.method == 'closed' && !returned.isCompleted) {
-            returned.completeError(const ConnectorFailure('cancelled'));
-          }
-        });
-      }
       final Uri answer;
       try {
         answer = await returned.future.timeout(timeout);
@@ -221,8 +260,8 @@ class McpOAuth {
         try {
           await closeBrowser();
         } catch (_) {}
-        if (Platform.isIOS) _browserChannel.setMethodCallHandler(null);
       }
+      if (Platform.isIOS) _browserChannel.setMethodCallHandler(null);
     }
   }
 

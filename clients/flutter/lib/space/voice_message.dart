@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ui/theme.dart';
 import '../voice/speech_player.dart';
+import '../voice/tts_failure_copy.dart';
 import '../voice/voice_provider_factory.dart';
 
 /// A proactive message the Host also wants spoken. The Host sends only the
@@ -210,10 +211,9 @@ class _SpaceVoiceBubbleState extends State<SpaceVoiceBubble> {
       case SpeechOutcome.failed:
         setState(() {
           _expanded = true;
-          _notice = t(
-            '语音合成失败，已显示文字',
-            'Speech synthesis failed; showing the text',
-          );
+          _notice =
+              ttsFailureText(result.code, t) ??
+              t('语音合成失败，已显示文字', 'Speech synthesis failed; showing the text');
         });
     }
   }

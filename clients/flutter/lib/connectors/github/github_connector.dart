@@ -128,33 +128,53 @@ class GitHubConnector extends AccountConnector {
     }
   }
 
+  static const _maxTransient = 5;
+  static bool _transient(ConnectorFailure f) =>
+      f.code == 'unreachable' || f.code == 'invalid_response';
+
   /// Waits until the user confirms [code] on GitHub, then keeps the token.
   /// Returns false when the user declined, the code expired or [cancel] ran.
   Future<bool> finish(GitHubDeviceCode code) async {
     final attempt = code.attempt;
     var interval = code.interval;
+    var transient = 0;
     try {
       while (attempt == _attempt) {
         if (now().isAfter(code.expiresAt)) return false;
         await sleep(interval);
         if (attempt != _attempt) return false;
-        final response = await http(
-          'POST',
-          Uri.parse('https://github.com/login/oauth/access_token'),
-          headers: const {'Accept': 'application/json'},
-          form: {
-            'client_id': clientId,
-            'device_code': code.deviceCode,
-            'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
-          },
-        );
+        final ConnectorResponse response;
+        try {
+          response = await http(
+            'POST',
+            Uri.parse('https://github.com/login/oauth/access_token'),
+            headers: const {'Accept': 'application/json'},
+            form: {
+              'client_id': clientId,
+              'device_code': code.deviceCode,
+              'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+            },
+          );
+        } on ConnectorFailure catch (failure) {
+          if (!_transient(failure) || ++transient > _maxTransient) rethrow;
+          continue;
+        }
         final body = response.body;
-        if (body is! Map) throw const ConnectorFailure('invalid_response');
+        if (body is! Map) {
+          if (++transient > _maxTransient) {
+            throw const ConnectorFailure('invalid_response');
+          }
+          continue;
+        }
+        transient = 0;
         final token = body['access_token'];
         if (token is String && token.isNotEmpty) {
           if (attempt != _attempt) return false;
-          final user = await _request('GET', '/user', token: token);
-          final login = (user as Map)['login'] as String;
+          final user = await _request('GET', const ['user'], token: token);
+          final login = user is Map ? user['login'] : null;
+          if (login is! String || login.isEmpty) {
+            throw const ConnectorFailure('invalid_response');
+          }
           // Closed, restarted or disconnected while GitHub answered.
           if (attempt != _attempt) return false;
           await persistence.write(jsonEncode({'token': token, 'login': login}));
@@ -203,7 +223,7 @@ class GitHubConnector extends AccountConnector {
 
   Future<Object?> _request(
     String method,
-    String path, {
+    List<String> segments, {
     Map<String, String>? query,
     Object? json,
     String? token,
@@ -213,7 +233,12 @@ class GitHubConnector extends AccountConnector {
     if (bearer == null) throw const ConnectorFailure('unauthorized');
     final response = await http(
       method,
-      Uri.parse('$_api$path').replace(queryParameters: query),
+      Uri(
+        scheme: 'https',
+        host: 'api.github.com',
+        pathSegments: segments,
+        queryParameters: query == null || query.isEmpty ? null : query,
+      ),
       headers: {
         'Authorization': 'Bearer $bearer',
         'Accept': accept,
@@ -243,7 +268,14 @@ class GitHubConnector extends AccountConnector {
     if (status < 200 || status >= 300) {
       throw ConnectorFailure('unreachable', status);
     }
-    return response.body;
+    final body = response.body;
+    // Raw file and README reads come back as text; everything else is JSON.
+    if (body is Map ||
+        body is List ||
+        (body is String && accept.contains('raw'))) {
+      return body;
+    }
+    throw const ConnectorFailure('invalid_response');
   }
 
   // ---- Tools ------------------------------------------------------------
@@ -271,6 +303,7 @@ class GitHubConnector extends AccountConnector {
                 },
                 'query': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description':
                       'Keywords, optionally with GitHub qualifiers such as repo:owner/name, is:open, author:login. Leave empty with kind repos to list the user\'s repositories.',
                 },
@@ -291,6 +324,7 @@ class GitHubConnector extends AccountConnector {
               'properties': {
                 'target': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description':
                       'A github.com link, owner/repo, owner/repo#123, or owner/repo/path/to/file.',
                 },
@@ -308,9 +342,13 @@ class GitHubConnector extends AccountConnector {
             {
               'type': 'object',
               'properties': {
-                'repo': {'type': 'string', 'description': 'owner/repo'},
-                'title': {'type': 'string'},
-                'body': {'type': 'string'},
+                'repo': {
+                  'type': 'string',
+                  'maxLength': 200,
+                  'description': 'owner/repo',
+                },
+                'title': {'type': 'string', 'maxLength': 256},
+                'body': {'type': 'string', 'maxLength': 60000},
               },
               'required': ['repo', 'title'],
               'additionalProperties': false,
@@ -328,10 +366,11 @@ class GitHubConnector extends AccountConnector {
               'properties': {
                 'target': {
                   'type': 'string',
+                  'maxLength': 500,
                   'description':
                       'The issue or PR: a github.com link or owner/repo#123.',
                 },
-                'body': {'type': 'string'},
+                'body': {'type': 'string', 'maxLength': 60000},
               },
               'required': ['target', 'body'],
               'additionalProperties': false,
@@ -350,7 +389,8 @@ class GitHubConnector extends AccountConnector {
     if (_state != AccountState.on) {
       return connectorFailed(
         'github_not_connected',
-        message: 'GitHub is not connected. Tell the user to connect it under Connectors.',
+        message:
+            'GitHub is not connected. Tell the user to connect it under Connectors.',
       );
     }
     try {
@@ -382,34 +422,56 @@ class GitHubConnector extends AccountConnector {
     } on FormatException {
       return connectorFailed(
         'github_target_invalid',
-        message: 'Give a github.com link, owner/repo, owner/repo#123 or owner/repo/path.',
+        message:
+            'Give a github.com link, owner/repo, owner/repo#123 or owner/repo/path.',
       );
     }
   }
 
   static const _scopeQualifiers = [
-    'repo:', 'org:', 'user:', 'involves:', 'author:', 'assignee:',
-    'mentions:', 'commenter:', 'review-requested:', 'owner:',
+    'repo:',
+    'org:',
+    'user:',
+    'involves:',
+    'author:',
+    'assignee:',
+    'mentions:',
+    'commenter:',
+    'review-requested:',
+    'owner:',
   ];
 
   Future<String> _searchText(Map<String, dynamic> args) async {
-    final kind = argText(args, 'kind').isEmpty ? 'issues' : argText(args, 'kind');
+    final kind = argText(args, 'kind').isEmpty
+        ? 'issues'
+        : argText(args, 'kind');
     final query = argText(args, 'query').trim();
-    final page = '${(args['page'] is num ? (args['page'] as num).toInt().clamp(1, 10) : 1)}';
+    final page =
+        '${(args['page'] is num ? (args['page'] as num).toInt().clamp(1, 10) : 1)}';
     final scoped = _scopeQualifiers.any(query.contains);
     if (kind == 'repos') {
-      final listed = await _request('GET', '/user/repos', query: {
-        'sort': 'updated',
-        'per_page': '100',
-        'page': page,
-        'affiliation': 'owner,collaborator,organization_member',
-      }) as List;
+      final listed =
+          await _request(
+                'GET',
+                const ['user', 'repos'],
+                query: {
+                  'sort': 'updated',
+                  'per_page': '100',
+                  'page': page,
+                  'affiliation': 'owner,collaborator,organization_member',
+                },
+              )
+              as List;
       final words = query.toLowerCase().split(RegExp(r'\s+'))
         ..removeWhere((w) => w.isEmpty);
-      final hits = listed.whereType<Map>().where((r) {
-        final hay = '${r['full_name']} ${r['description'] ?? ''}'.toLowerCase();
-        return words.every(hay.contains);
-      }).take(20);
+      final hits = listed
+          .whereType<Map>()
+          .where((r) {
+            final hay = '${r['full_name']} ${r['description'] ?? ''}'
+                .toLowerCase();
+            return words.every(hay.contains);
+          })
+          .take(20);
       final lines = [
         for (final r in hits)
           '${r['full_name']}${r['private'] == true ? ' (private)' : ''} — ${clip('${r['description'] ?? ''}', 100)} · updated ${('${r['updated_at']}').split('T').first}',
@@ -418,11 +480,13 @@ class GitHubConnector extends AccountConnector {
     }
     if (kind == 'code') {
       final q = scoped ? query : '$query user:$_login';
-      final body = await _request('GET', '/search/code', query: {
-        'q': q,
-        'per_page': '20',
-        'page': page,
-      }) as Map;
+      final body =
+          await _request(
+                'GET',
+                const ['search', 'code'],
+                query: {'q': q, 'per_page': '20', 'page': page},
+              )
+              as Map;
       final items = (body['items'] as List? ?? []).whereType<Map>();
       final lines = [
         for (final i in items)
@@ -438,12 +502,18 @@ class GitHubConnector extends AccountConnector {
       if (!query.contains('is:pr') && !query.contains('is:issue')) type,
       if (!scoped) 'involves:$_login',
     ].where((e) => e.isNotEmpty).join(' ');
-    final body = await _request('GET', '/search/issues', query: {
-      'q': q,
-      'per_page': '20',
-      'page': page,
-      'sort': 'updated',
-    }) as Map;
+    final body =
+        await _request(
+              'GET',
+              const ['search', 'issues'],
+              query: {
+                'q': q,
+                'per_page': '20',
+                'page': page,
+                'sort': 'updated',
+              },
+            )
+            as Map;
     final items = (body['items'] as List? ?? []).whereType<Map>();
     final lines = [
       for (final i in items)
@@ -461,14 +531,18 @@ class GitHubConnector extends AccountConnector {
     final t = parseGitHubTarget(target);
     switch (t) {
       case GitHubIssueTarget(:final repo, :final number):
-        final issue = await _request('GET', '/repos/$repo/issues/$number') as Map;
+        final issue =
+            await _request('GET', [..._repoPath(repo), 'issues', '$number'])
+                as Map;
         final isPr = issue['pull_request'] != null;
         final buffer = StringBuffer(
           '${isPr ? 'PR' : 'Issue'} $repo#$number [${issue['state']}] ${issue['title']}\n'
           'by ${(issue['user'] as Map?)?['login']} · opened ${('${issue['created_at']}').split('T').first} · ${issue['comments']} comments\n',
         );
         if (isPr) {
-          final pr = await _request('GET', '/repos/$repo/pulls/$number') as Map;
+          final pr =
+              await _request('GET', [..._repoPath(repo), 'pulls', '$number'])
+                  as Map;
           buffer.writeln(
             '${pr['merged'] == true ? 'merged' : 'not merged'} · ${(pr['head'] as Map?)?['ref']} → ${(pr['base'] as Map?)?['ref']} · ${pr['changed_files']} files, +${pr['additions']} −${pr['deletions']}',
           );
@@ -477,11 +551,13 @@ class GitHubConnector extends AccountConnector {
         final count = (issue['comments'] as num?)?.toInt() ?? 0;
         if (count > 0) {
           final last = ((count - 1) ~/ 10) + 1;
-          final comments = await _request(
-            'GET',
-            '/repos/$repo/issues/$number/comments',
-            query: {'per_page': '10', 'page': '$last'},
-          ) as List;
+          final comments =
+              await _request(
+                    'GET',
+                    [..._repoPath(repo), 'issues', '$number', 'comments'],
+                    query: {'per_page': '10', 'page': '$last'},
+                  )
+                  as List;
           buffer.writeln('\nLatest comments:');
           for (final c in comments.whereType<Map>()) {
             buffer.writeln(
@@ -491,14 +567,13 @@ class GitHubConnector extends AccountConnector {
         }
         return buffer.toString();
       case GitHubRepoTarget(:final repo):
-        final r = await _request('GET', '/repos/$repo') as Map;
+        final r = await _request('GET', _repoPath(repo)) as Map;
         var readme = '';
         try {
-          final raw = await _request(
-            'GET',
-            '/repos/$repo/readme',
-            accept: 'application/vnd.github.raw+json',
-          );
+          final raw = await _request('GET', [
+            ..._repoPath(repo),
+            'readme',
+          ], accept: 'application/vnd.github.raw+json');
           readme = clip('$raw', 2000);
         } on ConnectorFailure catch (f) {
           if (f.code != 'not_found') rethrow;
@@ -509,7 +584,7 @@ class GitHubConnector extends AccountConnector {
       case GitHubFileTarget(:final repo, :final path, :final ref):
         final raw = await _request(
           'GET',
-          '/repos/$repo/contents/${path.split('/').map(Uri.encodeComponent).join('/')}',
+          [..._repoPath(repo), 'contents', ...path.split('/')],
           query: {'ref': ?ref},
           accept: 'application/vnd.github.raw+json',
         );
@@ -520,37 +595,81 @@ class GitHubConnector extends AccountConnector {
     }
   }
 
-  Future<Map<String, dynamic>> _createIssueRun(Map<String, dynamic> args) async {
+  Future<Map<String, dynamic>> _createIssueRun(
+    Map<String, dynamic> args,
+  ) async {
     final repo = argText(args, 'repo').trim();
     final title = argText(args, 'title').trim();
-    if (!_repoPattern.hasMatch(repo) || title.isEmpty) {
-      return connectorFailed('github_arguments_invalid',
-          message: 'repo must be owner/repo and title must not be empty.');
+    if (!_validRepo(repo) || title.isEmpty) {
+      return connectorFailed(
+        'github_arguments_invalid',
+        message: 'repo must be owner/repo and title must not be empty.',
+      );
     }
-    final issue = await _request('POST', '/repos/$repo/issues', json: {
-      'title': title,
-      if (argText(args, 'body').isNotEmpty) 'body': args['body'],
-    }) as Map;
-    return connectorText('Opened $repo#${issue['number']}: ${issue['html_url']}');
+    final issue =
+        await _request(
+              'POST',
+              [..._repoPath(repo), 'issues'],
+              json: {
+                'title': title,
+                if (argText(args, 'body').isNotEmpty) 'body': args['body'],
+              },
+            )
+            as Map;
+    return connectorText(
+      'Opened $repo#${issue['number']}: ${issue['html_url']}',
+    );
   }
 
   Future<Map<String, dynamic>> _commentRun(Map<String, dynamic> args) async {
     final target = parseGitHubTarget(argText(args, 'target'));
     final body = argText(args, 'body').trim();
     if (target is! GitHubIssueTarget || body.isEmpty) {
-      return connectorFailed('github_arguments_invalid',
-          message: 'target must be an issue or PR (owner/repo#123 or link) and body must not be empty.');
+      return connectorFailed(
+        'github_arguments_invalid',
+        message:
+            'target must be an issue or PR (owner/repo#123 or link) and body must not be empty.',
+      );
     }
-    final comment = await _request(
-      'POST',
-      '/repos/${target.repo}/issues/${target.number}/comments',
-      json: {'body': body},
-    ) as Map;
-    return connectorText('Commented on ${target.repo}#${target.number}: ${comment['html_url']}');
+    final comment =
+        await _request(
+              'POST',
+              [
+                ..._repoPath(target.repo),
+                'issues',
+                '${target.number}',
+                'comments',
+              ],
+              json: {'body': body},
+            )
+            as Map;
+    return connectorText(
+      'Commented on ${target.repo}#${target.number}: ${comment['html_url']}',
+    );
   }
 }
 
-final _repoPattern = RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$');
+final _ownerPattern = RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9_.-]*$');
+// A repository may start with a dot (`.github`); `.` and `..` are refused below.
+final _repoNamePattern = RegExp(r'^[A-Za-z0-9_.-]+$');
+
+bool _plainSegment(String s) =>
+    s.isNotEmpty && !s.contains(RegExp(r'[/#?%\\]'));
+
+bool _validRepo(String text) {
+  final parts = text.split('/');
+  return parts.length == 2 &&
+      _ownerPattern.hasMatch(parts[0]) &&
+      _repoNamePattern.hasMatch(parts[1]) &&
+      parts[1] != '.' &&
+      parts[1] != '..';
+}
+
+/// The path segments of a validated `owner/repo`, under `/repos`.
+List<String> _repoPath(String repo) => ['repos', ...repo.split('/')];
+
+bool _validFilePath(String path) =>
+    path.split('/').every((s) => _plainSegment(s) && s != '.' && s != '..');
 
 sealed class GitHubTarget {
   const GitHubTarget(this.repo);
@@ -575,30 +694,45 @@ class GitHubFileTarget extends GitHubTarget {
 /// Accepts a github.com link, owner/repo, owner/repo#12 or
 /// owner/repo/path. Throws [FormatException] otherwise.
 GitHubTarget parseGitHubTarget(String raw) {
+  const bad = FormatException('github target');
   var text = raw.trim();
-  final link = RegExp(r'^(?:https?://)?(?:www\.)?github\.com/').firstMatch(text);
+  final link = RegExp(
+    r'^(?:https?://)?(?:www\.)?github\.com/',
+  ).firstMatch(text);
   if (link != null) {
     final uri = Uri.parse(text.startsWith('http') ? text : 'https://$text');
+    // pathSegments are percent-decoded: %2F, %23 and %2E%2E show up as what
+    // they spell, and are refused rather than followed.
     final parts = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-    if (parts.length < 2) throw const FormatException('github target');
+    if (parts.length < 2 || !parts.every(_plainSegment)) throw bad;
     final repo = '${parts[0]}/${parts[1]}';
+    if (!_validRepo(repo)) throw bad;
     if (parts.length >= 4 &&
         (parts[2] == 'issues' || parts[2] == 'pull' || parts[2] == 'pulls')) {
       final number = int.tryParse(parts[3]);
-      if (number == null) throw const FormatException('github target');
+      if (number == null) throw bad;
       return GitHubIssueTarget(repo, number);
     }
     if (parts.length >= 5 && (parts[2] == 'blob' || parts[2] == 'tree')) {
-      return GitHubFileTarget(repo, parts.sublist(4).join('/'), parts[3]);
+      final path = parts.sublist(4).join('/');
+      if (!_validFilePath(path)) throw bad;
+      return GitHubFileTarget(repo, path, parts[3]);
     }
     return GitHubRepoTarget(repo);
   }
-  final issue = RegExp(r'^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)$').firstMatch(text);
+  final issue = RegExp(r'^([^#]+)#(\d+)$').firstMatch(text);
   if (issue != null) {
+    if (!_validRepo(issue[1]!)) throw bad;
     return GitHubIssueTarget(issue[1]!, int.parse(issue[2]!));
   }
-  if (_repoPattern.hasMatch(text)) return GitHubRepoTarget(text);
-  final file = RegExp(r'^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(.+)$').firstMatch(text);
-  if (file != null) return GitHubFileTarget(file[1]!, file[2]!);
-  throw const FormatException('github target');
+  if (_validRepo(text)) return GitHubRepoTarget(text);
+  final parts = text.split('/');
+  if (parts.length >= 3) {
+    final repo = '${parts[0]}/${parts[1]}';
+    final path = parts.sublist(2).join('/');
+    if (_validRepo(repo) && _validFilePath(path)) {
+      return GitHubFileTarget(repo, path);
+    }
+  }
+  throw bad;
 }

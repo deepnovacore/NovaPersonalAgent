@@ -25,11 +25,19 @@ typedef LifeMutation =
 typedef ToolApproval = Future<bool> Function(ApprovalOffer offer);
 
 class ApprovalOffer {
-  ApprovalOffer(this.tool, Map<String, dynamic> arguments, this.expires)
-    : _arguments = copyJson(arguments),
-      fingerprint = lifeFingerprint({'tool': tool, 'arguments': arguments});
+  ApprovalOffer(
+    this.tool,
+    Map<String, dynamic> arguments,
+    this.expires, {
+    this.priorUnknown = false,
+  }) : _arguments = copyJson(arguments),
+       fingerprint = lifeFingerprint({'tool': tool, 'arguments': arguments});
   final String tool, fingerprint;
   final DateTime expires;
+
+  /// An earlier identical write to the user's GitHub or Notion timed out and
+  /// may already have gone through; the card says so.
+  final bool priorUnknown;
   final Map<String, dynamic> _arguments;
   Map<String, dynamic> get arguments => copyJson(_arguments);
 }
@@ -38,8 +46,16 @@ class ApprovalGate {
   ApprovalGate({DateTime Function()? now}) : now = now ?? DateTime.now;
   final DateTime Function() now;
   final Set<ApprovalOffer> _used = {};
-  ApprovalOffer offer(String tool, Map<String, dynamic> arguments) =>
-      ApprovalOffer(tool, arguments, now().add(const Duration(minutes: 2)));
+  ApprovalOffer offer(
+    String tool,
+    Map<String, dynamic> arguments, {
+    bool priorUnknown = false,
+  }) => ApprovalOffer(
+    tool,
+    arguments,
+    now().add(const Duration(minutes: 2)),
+    priorUnknown: priorUnknown,
+  );
   bool consume(
     ApprovalOffer offer,
     String tool,
@@ -821,7 +837,9 @@ class ToolRegistry {
         .where((e) => e.wireName == wireName)
         .firstOrNull;
     if (definition == null) throw const AgentFailure('tool_not_allowed');
-    if (isExternalToolName(definition.name)) return definition;
+    // An MCP server's own schema is its server's business; Nova's account
+    // connectors (GitHub, Notion) are checked like built-in tools.
+    if (definition.name.startsWith('mcp.')) return definition;
     final properties = definition.parameters['properties'] as Map;
     final issues = <ToolArgumentIssue>[
       for (final key in arguments.keys)
@@ -881,15 +899,15 @@ class ToolRegistry {
   bool needsApproval(ToolDefinition tool, Map<String, dynamic> args) =>
       tool.alwaysConfirm ||
       !automaticExecution &&
-      ((requireApproval?.call(tool, args) ?? false) ||
-          (!(tool.name == 'device.run_task' &&
-                  requestDeviceTask != null &&
-                  runChatTask == null) &&
-              (tool.eachApproval ||
-                  (tool.name == 'web.fetch' &&
-                      !allowedWebDomains.contains(
-                        Uri.parse(args['url'] as String).host.toLowerCase(),
-                      )))));
+          ((requireApproval?.call(tool, args) ?? false) ||
+              (!(tool.name == 'device.run_task' &&
+                      requestDeviceTask != null &&
+                      runChatTask == null) &&
+                  (tool.eachApproval ||
+                      (tool.name == 'web.fetch' &&
+                          !allowedWebDomains.contains(
+                            Uri.parse(args['url'] as String).host.toLowerCase(),
+                          )))));
 
   Future<Map<String, dynamic>> execute(
     ToolDefinition tool,
@@ -1268,6 +1286,36 @@ class ToolJournal {
         ].contains(entry.value['status']),
   );
 
+  /// Whether another call with these arguments waits for its approval now.
+  bool hasPendingApproval(String fingerprint) => _records.entries.any(
+    (e) =>
+        e.key.endsWith(':$fingerprint') &&
+        e.value['status'] == 'awaiting_approval',
+  );
+
+  /// The user saw the warning and confirmed the same write again: earlier
+  /// unknown records for [fingerprint] stop blocking; they are kept.
+  Future<int> resolveUnknownWrites(String fingerprint) => _serial(() async {
+    final next = copyJson(_records);
+    var changed = 0;
+    for (final entry in next.entries) {
+      final record = entry.value;
+      if (entry.key.endsWith(':$fingerprint') &&
+          !_isLive(entry.key, _records[entry.key]) &&
+          (record['status'] == 'outcome_unknown' ||
+              record['status'] == 'executing')) {
+        record['original_status'] = record['status'];
+        record['status'] = 'user_confirmed';
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      await _save(next);
+      _records = next;
+    }
+    return changed;
+  });
+
   /// The record blocking [fingerprint], with what native last reported.
   Map<String, dynamic>? unresolved(String fingerprint) {
     final entry = _records.entries
@@ -1430,7 +1478,20 @@ class ToolRunner {
         return {'untrusted': true, 'status': previous['status']};
       }
     }
+    // A write to the user's GitHub or Notion that timed out is not blocked
+    // for good: the retry goes through the confirm card, which warns that
+    // the last attempt may have landed.
+    final accountWrite =
+        isExternalToolName(tool.name) &&
+        !tool.name.startsWith('mcp.') &&
+        tool.risk == 'write';
+    var priorUnknown = false;
     if (journal.hasUnknown(fingerprint)) {
+      if (accountWrite && !journal.hasPendingApproval(fingerprint)) {
+        priorUnknown = true;
+      }
+    }
+    if (!priorUnknown && journal.hasUnknown(fingerprint)) {
       final prior = tool.name == 'device.run_task'
           ? journal.unresolved(fingerprint)
           : null;
@@ -1459,7 +1520,7 @@ class ToolRunner {
     };
     await journal.put(key, record);
     if (registry.needsApproval(tool, args)) {
-      final offer = gate.offer(tool.name, args);
+      final offer = gate.offer(tool.name, args, priorUnknown: priorUnknown);
       bool accepted;
       try {
         accepted = await approve(offer);
@@ -1472,6 +1533,7 @@ class ToolRunner {
         return {'untrusted': true, 'status': 'denied'};
       }
     }
+    if (priorUnknown) await journal.resolveUnknownWrites(fingerprint);
     record['status'] = 'executing';
     await journal.put(key, record);
     // A call running now in this process is not an unknown outcome to others.
