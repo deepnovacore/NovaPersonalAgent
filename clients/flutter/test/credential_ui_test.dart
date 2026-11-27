@@ -189,4 +189,50 @@ void main() {
     expect(find.text('未配置'), findsOneWidget);
     expect(find.text('需修复：Key 被拒绝'), findsOneWidget);
   });
+
+  testWidgets('a throwing save unsticks the sheet', (tester) async {
+    var calls = 0;
+    await _open(
+      tester,
+      (context) => showCredentialKeySheet<String>(
+        context,
+        language: 'en',
+        title: 'Service',
+        state: CredentialState.missing,
+        onSave: (key, _) async {
+          if (calls++ == 0) throw StateError('keychain');
+          return CredentialSaveOutcome.done(key);
+        },
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('credential.secret')),
+      'k',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('credential.error')), findsOneWidget);
+    // Not busy any more: it can be saved again, and dismissed.
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(find.text('Service'), findsNothing);
+  });
+
+  testWidgets('the Get one link is asked for at build time', (tester) async {
+    final link = ValueNotifier<VoidCallback?>(() {});
+    await _open(
+      tester,
+      (context) => showCredentialKeySheet<String>(
+        context,
+        language: 'en',
+        title: 'Service',
+        watch: ValueNotifier(CredentialState.missing),
+        onGetKey: () => link.value,
+        onSave: (key, _) async => CredentialSaveOutcome.done(key),
+      ),
+    );
+    expect(find.byKey(const ValueKey('credential.keyLink')), findsOneWidget);
+  });
 }

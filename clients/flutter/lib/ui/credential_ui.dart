@@ -145,7 +145,7 @@ Future<T?> showCredentialKeySheet<T>(
   ValueListenable<CredentialState?>? watch,
   bool keyRequired = true,
   String? modelHint,
-  VoidCallback? onGetKey,
+  VoidCallback? Function()? onGetKey,
   List<Widget> Function(
     StateSetter setState,
     bool busy,
@@ -211,7 +211,7 @@ class _CredentialKeySheet<T> extends StatefulWidget {
   final ValueListenable<CredentialState?>? watch;
   final bool keyRequired;
   final String? modelHint;
-  final VoidCallback? onGetKey;
+  final VoidCallback? Function()? onGetKey;
   final List<Widget> Function(
     StateSetter setState,
     bool busy,
@@ -271,11 +271,17 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
       _error = null;
     });
     widget.onBusy(true);
-    final outcome = await widget.onSave(
-      widget.keyField.text.trim(),
-      widget.modelField.text.trim(),
-    );
-    widget.onBusy(false);
+    CredentialSaveOutcome<T> outcome;
+    try {
+      outcome = await widget.onSave(
+        widget.keyField.text.trim(),
+        widget.modelField.text.trim(),
+      );
+    } catch (_) {
+      outcome = CredentialSaveOutcome.failed(_copy.storeFailed);
+    } finally {
+      widget.onBusy(false);
+    }
     if (!mounted) return;
     if (outcome.error == null) {
       Navigator.of(context).pop(outcome.value);
@@ -292,6 +298,7 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
   Widget build(BuildContext context) {
     final copy = _copy;
     final typing = widget.keyField.text.isNotEmpty;
+    final getKey = _saved ? null : widget.onGetKey?.call();
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Column(
@@ -354,7 +361,7 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
                     )
                   else if (_saved && typing)
                     _line(copy.replacing),
-                  if (widget.onGetKey != null && !_saved)
+                  if (getKey != null)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Padding(
@@ -362,7 +369,7 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
                         child: LinkAction(
                           copy.getKey,
                           key: const ValueKey('credential.keyLink'),
-                          onPressed: widget.onGetKey,
+                          onPressed: getKey,
                         ),
                       ),
                     ),

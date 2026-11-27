@@ -939,6 +939,26 @@ void main() {
       expect(backend.saves, isEmpty);
     });
 
+    testWidgets('a key with a control character is rejected before any call', (
+      tester,
+    ) async {
+      final backend = withProviders();
+      await _open(tester, backend);
+      await tester.tap(find.byKey(const ValueKey('provider.saved.b')));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('provider.key.row'));
+      await tester.pumpAndSettle();
+      final listed = backend.listCalls.length;
+      await tester.enterText(_key('credential.secret'), 'sk_a\tsk_b');
+      await tester.pump();
+      await tester.tap(_saveKey);
+      await tester.pumpAndSettle();
+      expect(backend.listCalls, hasLength(listed));
+      expect(backend.probeCalls, isEmpty);
+      expect(backend.credentialSaves, isEmpty);
+      expect(find.byKey(const ValueKey('credential.error')), findsOneWidget);
+    });
+
     testWidgets('a new key the provider rejects does not replace the old', (
       tester,
     ) async {

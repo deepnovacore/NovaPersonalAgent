@@ -691,6 +691,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                 footer: copy.keysStayHere,
                 children: [
                   NovaTile(
+                    surface: Nova.sheetCell,
                     key: const ValueKey('model.credentials'),
                     title: copy.t('语音专用密钥', 'Speech-only keys'),
                     trailing: const CupertinoListTileChevron(),
@@ -1055,6 +1056,11 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
       state: CredentialState.configured,
       modelHint: copy.testModelHint,
       onSave: (value, typedModel) async {
+        if (!ProviderCredentials.acceptsKey(value)) {
+          return CredentialSaveOutcome.failed(
+            CredentialCopy(widget.language).badKey,
+          );
+        }
         try {
           final check = await _checkKey(value, typedModel: typedModel);
           if (check.needsModel) {

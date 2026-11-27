@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/chatgpt_accounts.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
+import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/ui/provider_credentials_sheet.dart';
 import 'package:nova_mobile/ui/provider_setup_page.dart';
 import 'support/fake_model_http.dart';
@@ -347,5 +348,144 @@ void main() {
     expect(find.byKey(const ValueKey('credential.error')), findsOneWidget);
     expect(find.textContaining('控制字符'), findsOneWidget);
     expect(await settings.credentials.list(), isEmpty);
+  });
+
+  Future<ModelSettings> openSpeechAdd(
+    WidgetTester tester, {
+    String language = 'en',
+    Future<void> Function(ModelSettings)? seed,
+    bool add = true,
+  }) async {
+    tester.view.physicalSize = const Size(480, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final settings = ModelSettings(native: _Native());
+    await seed?.call(settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showProviderCredentials(
+                context,
+                settings.credentials,
+                language: language,
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final entry = language == 'zh' ? '语音专用密钥' : 'Speech-only keys';
+    await tester.ensureVisible(find.text(entry));
+    await tester.tap(find.text(entry));
+    await tester.pumpAndSettle();
+    if (add) {
+      await tester.tap(find.byKey(const ValueKey('speech.add')));
+      await tester.pumpAndSettle();
+    }
+    return settings;
+  }
+
+  testWidgets('closing the sheet while a lookup runs does not throw', (
+    tester,
+  ) async {
+    await openSpeechAdd(
+      tester,
+      seed: (s) async => s.credentials.save(
+        endpoint: 'https://api.example.test/v1',
+        key: 'saved-secret',
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('credential.provider.custom')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('credential.endpoint')),
+      'https://api.example.test/v1',
+    );
+    // The lookup is still in flight when the sheet goes away.
+    Navigator.of(
+      tester.element(find.byKey(const ValueKey('credential.endpoint'))),
+    ).pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('saving uses the credential the address resolves to now', (
+    tester,
+  ) async {
+    final settings = await openSpeechAdd(
+      tester,
+      seed: (s) async => s.credentials.save(
+        endpoint: 'https://api.groq.com/openai/v1',
+        key: 'old',
+      ),
+    );
+    // The record the sheet cached is replaced behind its back.
+    final stale = (await settings.credentials.list()).single;
+    await settings.credentials.delete(stale.id);
+    final fresh = await settings.credentials.save(
+      endpoint: 'https://api.groq.com/openai/v1',
+      key: 'other',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('credential.secret')),
+      'new-key',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('credential.error')), findsNothing);
+    final list = await settings.credentials.list();
+    expect(list.single.id, fresh.id);
+    expect(list.single.key, 'new-key');
+  });
+
+  testWidgets('the Get one link follows the chosen service', (tester) async {
+    await openSpeechAdd(tester);
+    const link = ValueKey('credential.keyLink');
+    expect(find.byKey(link), findsOneWidget, reason: 'Groq has a key page.');
+    await tester.tap(
+      find.byKey(
+        const ValueKey('credential.provider.https://api.elevenlabs.io/v1'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(link), findsNothing);
+    await tester.tap(
+      find.byKey(
+        const ValueKey('credential.provider.https://api.groq.com/openai/v1'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(link), findsOneWidget);
+  });
+
+  testWidgets('ElevenLabs and Volcengine TTS keys are speech-only and named', (
+    tester,
+  ) async {
+    final settings = await openSpeechAdd(
+      tester,
+      add: false,
+      seed: (s) async {
+        await s.credentials.save(
+          endpoint: 'https://api.elevenlabs.io/v1',
+          key: 'el',
+        );
+        await s.credentials.save(
+          endpoint: 'wss://openspeech.bytedance.com/api/v3/tts/bidirection',
+          key: 'volc',
+        );
+      },
+    );
+    expect(find.text('ElevenLabs'), findsOneWidget);
+    expect(find.text('Volcengine Speech'), findsOneWidget);
+    expect(find.textContaining('openspeech'), findsNothing);
+    final backend = LocalModelSettingsBackend(settings, credentialsOnly: true);
+    expect(await backend.savedProviders(), isEmpty);
   });
 }

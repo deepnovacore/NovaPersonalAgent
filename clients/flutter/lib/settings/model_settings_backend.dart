@@ -343,7 +343,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
   @override
   Future<List<SavedProvider>> savedProviders() async => [
     for (final entry in await settings.credentials.list())
-      if (entry.endpoint.startsWith('http')) _savedProvider(entry),
+      if (entry.endpoint.startsWith('http') &&
+          !ProviderCredentials.isSpeechEndpoint(entry.endpoint))
+        _savedProvider(entry),
   ];
 
   @override

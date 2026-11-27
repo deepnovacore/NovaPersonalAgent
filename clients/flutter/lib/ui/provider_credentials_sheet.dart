@@ -18,12 +18,13 @@ List<(String, String)> _orderedSpeechServices(String language) {
   final isZh = language.toLowerCase().startsWith('zh');
   final volcengine = (
     isZh ? '火山语音' : 'Volcengine Speech',
-    'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+    ProviderCredentials.volcengineAsrEndpoint,
   );
   const global = [
     ('Groq', 'https://api.groq.com/openai/v1'),
     ('Together', 'https://api.together.ai/v1'),
     ('Mistral', 'https://api.mistral.ai/v1'),
+    ('ElevenLabs', ProviderCredentials.elevenLabsEndpoint),
   ];
   return isZh ? [volcengine, ...global] : [...global, volcengine];
 }
@@ -39,7 +40,10 @@ String _serviceName(String endpoint, String language, {String? label}) {
   }
   for (final (name, address) in [
     ..._orderedSpeechServices(language),
-    ('ElevenLabs', 'https://api.elevenlabs.io/v1'),
+    (
+      language.toLowerCase().startsWith('zh') ? '火山语音' : 'Volcengine Speech',
+      ProviderCredentials.volcengineTtsEndpoint,
+    ),
   ]) {
     if (address == endpoint || address == scope) return name;
   }
@@ -152,8 +156,7 @@ class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
       final entries = (await widget.credentials.list())
           .where(
             (entry) =>
-                entry.endpoint.startsWith('wss:') ||
-                entry.endpoint.startsWith('ws:') ||
+                ProviderCredentials.isSpeechEndpoint(entry.endpoint) ||
                 services.any((s) => s.$2 == entry.endpoint),
           )
           .toList();
@@ -197,6 +200,7 @@ class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
               children: [
                 for (final entry in entries ?? const <ProviderCredential>[])
                   NovaTile(
+                    surface: Nova.sheetCell,
                     key: ValueKey('speech.key.${entry.id}'),
                     title: _serviceName(
                       entry.endpoint,
@@ -214,6 +218,7 @@ class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
                     onTap: () => _edit(entry),
                   ),
                 NovaTile(
+                  surface: Nova.sheetCell,
                   key: const ValueKey('speech.add'),
                   leading: const NovaIconTile(LucideIcons.plus),
                   title: t('添加服务', 'Add a service'),
@@ -265,11 +270,13 @@ Future<String?> _editCredential(
     saved == null ? CredentialState.missing : CredentialState.configured,
   );
   var lookup = 0;
+  // Set once the sheet is done: its controllers are disposed by then.
+  var closed = false;
   Future<void> refresh(TextEditingController key) async {
     final ticket = ++lookup;
     final previous = saved?.id;
     final next = await resolve(url.text);
-    if (ticket != lookup) return;
+    if (closed || ticket != lookup) return;
     saved = next;
     state.value = next == null
         ? CredentialState.missing
@@ -282,7 +289,6 @@ Future<String?> _editCredential(
   final title = fixed
       ? _serviceName(url.text, language, label: existing?.label)
       : copy.t('添加语音服务', 'Add a speech service');
-  final keyPage = ModelPreset.forEndpoint(url.text)?.keyUrl;
   var sheetOwns = false;
   try {
     sheetOwns = true;
@@ -293,12 +299,13 @@ Future<String?> _editCredential(
       watch: state,
       // Disposed by the sheet once its exit animation is over.
       owned: [state, url],
-      onGetKey: keyPage == null || keyPage.isEmpty
-          ? null
-          : () => launchUrl(
-              Uri.parse(keyPage),
-              mode: LaunchMode.externalApplication,
-            ),
+      onGetKey: () {
+        if (closed) return null;
+        final keyPage = ModelPreset.forEndpoint(url.text)?.keyUrl;
+        if (keyPage == null || keyPage.isEmpty) return null;
+        return () =>
+            launchUrl(Uri.parse(keyPage), mode: LaunchMode.externalApplication);
+      },
       extraDirty: () => selection != picked,
       above: fixed
           ? null
@@ -345,7 +352,10 @@ Future<String?> _editCredential(
                     enabled: !busy,
                     autocorrect: false,
                     keyboardType: TextInputType.url,
-                    onChanged: (_) => refresh(key),
+                    onChanged: (_) {
+                      setState(() {});
+                      refresh(key);
+                    },
                     decoration: InputDecoration(
                       hintText: copy.t(
                         '服务地址 https://…',
@@ -371,11 +381,14 @@ Future<String?> _editCredential(
         }
         final ProviderCredential result;
         try {
+          // The cached record can predate an address change whose lookup is
+          // still running, so resolve the current address again.
+          final current = await resolve(url.text);
           result = await credentials.save(
-            id: saved?.id,
+            id: current?.id,
             endpoint: url.text,
             key: key,
-            label: saved == null ? _serviceName(url.text, language) : null,
+            label: current == null ? _serviceName(url.text, language) : null,
           );
         } catch (_) {
           return CredentialSaveOutcome.failed(copy.storeFailed);
@@ -391,6 +404,8 @@ Future<String?> _editCredential(
       },
     );
   } finally {
+    closed = true;
+    lookup++;
     if (!sheetOwns) {
       state.dispose();
       url.dispose();
