@@ -14,7 +14,7 @@ class ModelSettings {
     this.storage = const FlutterSecureStorage(),
     this.native = const NativeLocalAgent(),
     this.headless = false,
-  }) : credentials = ProviderCredentials(storage: storage),
+  }) : credentials = ProviderCredentials(storage: storage, readOnly: headless),
        chatGpt = ChatGptAccounts(storage: storage);
   final ProviderCredentials credentials;
   final ChatGptAccounts chatGpt;
@@ -100,6 +100,7 @@ class ModelSettings {
   /// This editable selection contains references only, never API or OAuth keys.
   Future<Map<String, dynamic>?> readSupportDraft() async {
     try {
+      await credentials.ensureMigrated();
       final raw = await storage.read(key: _supportKey);
       return raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {
@@ -164,7 +165,9 @@ class ModelSettings {
     _changed();
   });
 
-  Future<ModelConfiguration?> read() async {
+  Future<ModelConfiguration?> read() => _read(retry: true);
+
+  Future<ModelConfiguration?> _read({required bool retry}) async {
     try {
       final account = await chatGpt.active();
       if (account != null) {
@@ -208,7 +211,15 @@ class ModelSettings {
         await validateSelection();
         return config;
       }
-      return await readApiKey();
+      final config = await readApiKey();
+      // An account that became active while the API record was read (Undo
+      // restores the account before the record) means that record is dormant:
+      // resolve the route again, once.
+      if (config != null && await chatGpt.active() != null) {
+        if (retry) return await _read(retry: false);
+        throw const AgentFailure('chatgpt_account_changed');
+      }
+      return config;
     } on AgentFailure {
       rethrow;
     } catch (_) {
@@ -217,12 +228,113 @@ class ModelSettings {
   }
 
   Future<Map<String, dynamic>?> _readRecord() async {
-    await credentials.list(); // Completes registry-first legacy migration.
+    await credentials.ensureMigrated();
     final raw = await storage.read(key: _scopedKey);
     return raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>?> readConversationDraft() => _readRecord();
+
+  /// What selects the conversation model in this Space: the stored API record
+  /// verbatim and which ChatGPT account was active (never its tokens, which
+  /// may rotate before Undo), with the keys they were read from. Null when
+  /// nothing is selected. Opaque to callers; hand it back to
+  /// [restoreConversationSelection].
+  Future<Object?> snapshotConversationSelection() async {
+    await credentials.ensureMigrated();
+    final api = await storage.read(key: _scopedKey);
+    final active = (await chatGpt.active())?['client_id'] as String?;
+    if (api == null && active == null) return null;
+    return (
+      modelKey: _scopedKey,
+      accountsKey: chatGpt.resolvedStorageKey,
+      spaceId: _spaceId,
+      api: api,
+      active: active,
+    );
+  }
+
+  /// Makes [clientId] the active ChatGPT account (none when null) in the
+  /// latest stored accounts document, leaving every token as it is now. Fails
+  /// if that account is gone or signed out.
+  Future<void> _selectAccount(String? clientId) async {
+    if (clientId != null) return chatGpt.select(clientId);
+    // Nothing to undo: a sign-in in progress is left alone.
+    if (await chatGpt.active() != null) await chatGpt.useApiKey();
+  }
+
+  /// Puts back a [snapshotConversationSelection] in the Space it was taken in.
+  /// The account choice is made first and the API record written second, as a
+  /// dormant raw write, so an API route that was not in use is never live, not
+  /// even between writes. If any step fails (say the account was signed out
+  /// meanwhile), the selection is put back as it was before this call and the
+  /// error is rethrown.
+  Future<void> restoreConversationSelection(Object snapshot) async {
+    if (snapshot
+        is! ({
+          String modelKey,
+          String accountsKey,
+          String? spaceId,
+          String? api,
+          String? active,
+        })) {
+      throw ArgumentError.value(snapshot, 'snapshot');
+    }
+    // Keys are resolved when this instance is built, so it addresses the
+    // snapshot's Space whatever Space is ambient when Undo runs.
+    if (snapshot.modelKey != _scopedKey ||
+        snapshot.accountsKey != chatGpt.resolvedStorageKey ||
+        snapshot.spaceId != _spaceId) {
+      throw StateError('conversation_snapshot_space_mismatch');
+    }
+    String? beforeApi, beforeActive;
+    // Back to the state before this call: the API record first, so it is never
+    // the route while a restored account is still active. Each step is tried
+    // even when the other fails: a write that failed forward usually fails
+    // again here, and its key never changed. Only the account choice is put
+    // back, so tokens rotated meanwhile are kept.
+    Future<void> rollBack() async {
+      try {
+        await storage.write(key: snapshot.modelKey, value: beforeApi);
+      } catch (_) {}
+      try {
+        await _selectAccount(beforeActive);
+      } catch (_) {
+        // The original failure is what the caller reports.
+      } finally {
+        _projection = null;
+        _changed();
+        ChatGptAccounts.changes.add(null);
+      }
+    }
+
+    await _serializeProjection(() async {
+      beforeApi = await storage.read(key: snapshot.modelKey);
+      beforeActive = (await chatGpt.active())?['client_id'] as String?;
+      try {
+        await _selectAccount(snapshot.active);
+        await storage.write(key: snapshot.modelKey, value: snapshot.api);
+      } catch (_) {
+        await rollBack();
+        rethrow;
+      }
+      _projection = null;
+      _changed();
+      ChatGptAccounts.changes.add(null);
+    });
+    if (headless) return;
+    try {
+      // Projects whichever route is now active; an API record behind an
+      // active account is never sent.
+      await syncNative();
+    } catch (_) {
+      await _serializeProjection(rollBack);
+      try {
+        await syncNative();
+      } catch (_) {}
+      rethrow;
+    }
+  }
 
   Future<ModelConfiguration?> readApiKey() async {
     try {

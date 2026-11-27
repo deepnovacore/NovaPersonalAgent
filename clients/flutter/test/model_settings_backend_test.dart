@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -215,52 +216,52 @@ void main() {
   });
 
   test(
-    'same endpoint keys retain the selected reference in every model lane',
+    'a new key for a saved provider replaces it in every model lane',
     () async {
       final settings = ModelSettings(native: _Native());
       const endpoint = 'https://api.openai.com/v1';
-      final first = await settings.credentials.save(
-        endpoint: endpoint,
-        key: 'first',
-      );
       for (final support in [false, true]) {
-        final second = await settings.credentials.save(
+        final purpose = support
+            ? ModelPurpose.support
+            : ModelPurpose.conversationText;
+        final first = await settings.credentials.save(
           endpoint: endpoint,
-          key: 'second',
+          key: 'first',
         );
         final backend = LocalModelSettingsBackend(settings, support: support);
         await backend.load();
         await backend.save(
           ModelSettingsInput(
-            providerId: second.id,
+            providerId: first.id,
             endpoint: endpoint,
             model: 'chosen',
             protocol: ModelProtocol.chatCompletions,
           ),
         );
-        expect((await backend.load()).providerId, second.id);
-        expect(
-          (await settings.readForPurpose(
-            support ? ModelPurpose.support : ModelPurpose.conversationText,
-          ))!.key,
-          'second',
+        // Typed without naming the record: it still lands on the same one.
+        final second = await settings.credentials.save(
+          endpoint: endpoint,
+          key: 'second',
         );
+        expect(second.id, first.id);
+        expect((await backend.load()).providerId, first.id);
+        expect((await settings.readForPurpose(purpose))!.key, 'second');
         await backend.saveCredential(
-          ModelSettingsInput(
-            providerId: second.id,
+          const ModelSettingsInput(
+            providerId: null,
             endpoint: endpoint,
             model: '',
             protocol: ModelProtocol.chatCompletions,
-            newKey: 'second',
+            newKey: 'third',
           ),
         );
-        expect((await settings.credentials.get(first.id))!.key, 'first');
-        await settings.credentials.delete(second.id);
-        expect(await backend.hasCredential(second.id, endpoint), isFalse);
+        expect((await settings.credentials.list()).single.id, first.id);
+        expect((await settings.readForPurpose(purpose))!.key, 'third');
+        expect(await backend.savedProviders(), hasLength(1));
+        await settings.credentials.delete(first.id);
+        expect(await backend.hasCredential(first.id, endpoint), isFalse);
         await expectLater(
-          settings.readForPurpose(
-            support ? ModelPurpose.support : ModelPurpose.conversationText,
-          ),
+          settings.readForPurpose(purpose),
           throwsA(isA<AgentFailure>()),
         );
       }
@@ -477,6 +478,8 @@ void main() {
       expect(view.protocol, ModelProtocol.responses);
       expect(await backend.hasCredential(null, view.endpoint), true);
       await settings.credentials.delete(credential.id);
+      // A key saved for the endpoint again is a new record: the deleted
+      // reference stays unresolvable rather than binding to it.
       await settings.credentials.save(
         endpoint: credential.endpoint,
         key: 'replacement',
@@ -512,8 +515,7 @@ void main() {
       expect(view.providers.single.label('zh'), '阿里云百炼 (Qwen)');
     });
 
-    test('keys sharing an endpoint end with their last four characters, '
-        'never more', () async {
+    test('typing a new key for a saved provider keeps one row', () async {
       final settings = ModelSettings(native: _Native());
       await settings.credentials.save(endpoint: qwen, key: 'sk-first-key-a3f9');
       await settings.credentials.save(
@@ -525,113 +527,88 @@ void main() {
         key: 'sk-deepseek-1234',
       );
       final backend = LocalModelSettingsBackend(settings);
-      final labels = [
-        for (final p in await backend.savedProviders()) p.labelFor('zh'),
-      ];
-      expect(labels, [
-        '阿里云百炼 (Qwen) · 尾号 a3f9',
-        '阿里云百炼 (Qwen) · 尾号 77b2',
-        'DeepSeek',
-      ]);
       expect(
-        [for (final p in await backend.savedProviders()) p.labelFor('en')],
-        [
-          'Alibaba Bailian (Qwen) · …a3f9',
-          'Alibaba Bailian (Qwen) · …77b2',
-          'DeepSeek',
-        ],
+        [for (final p in await backend.savedProviders()) p.labelFor('zh')],
+        ['阿里云百炼 (Qwen)', 'DeepSeek'],
       );
-      for (final label in labels) {
-        expect(label, isNot(contains('key-')));
-      }
-      // The conversation model's provider list reads the same, without
-      // duplicates.
-      final names = [
-        for (final p in (await backend.load()).providers) p.label('zh'),
-      ];
-      expect(names.toSet(), hasLength(names.length));
-      expect(names, containsAll(labels));
-    });
-
-    test('a stored label suffix names the key before its last characters', () {
-      final rows = distinguishSavedProviders(const [
-        ProviderCredential(
-          id: 'asr',
-          endpoint: qwen,
-          label: '阿里云百炼 (Qwen) · 语音识别',
-          key: 'sk-speech-key-0001',
-        ),
-        ProviderCredential(
-          id: 'chat',
-          endpoint: qwen,
-          label: '阿里云百炼 (Qwen)',
-          key: 'sk-chat-key-0002',
-        ),
-      ]);
-      expect(rows.map((p) => p.labelFor('zh')), [
-        '阿里云百炼 (Qwen) · 语音识别',
-        '阿里云百炼 (Qwen) · 尾号 0002',
-      ]);
-      // The migration's role names are Nova's own words, so they translate.
       expect(
-        rows.first.labelFor('en'),
-        'Alibaba Bailian (Qwen) · Speech recognition',
+        [for (final p in (await backend.load()).providers) p.label('en')],
+        ['Alibaba Bailian (Qwen)', 'DeepSeek'],
+      );
+      expect(
+        (await settings.credentials.resolve(qwen))!.key,
+        'sk-second-key-77b2',
       );
     });
 
-    test('short or colliding keys are numbered, and custom labels already '
-        'carry their suffix', () {
-      const relay = 'https://relay.example/v1';
-      final rows = distinguishSavedProviders(const [
-        ProviderCredential(id: 'a', endpoint: qwen, label: 'x', key: 'short'),
-        ProviderCredential(id: 'b', endpoint: qwen, label: 'x', key: 'tiny'),
-        ProviderCredential(
-          id: 'c',
-          endpoint: relay,
-          label: '$relay · 对话',
-          key: 'sk-relay-aaaa-1111',
-        ),
-        ProviderCredential(
-          id: 'd',
-          endpoint: relay,
-          label: relay,
-          key: 'sk-relay-bbbb-1111',
-        ),
-      ]);
-      expect(rows.map((p) => p.labelFor('zh')), [
-        '阿里云百炼 (Qwen) · 密钥 1',
-        '阿里云百炼 (Qwen) · 密钥 2',
-        '$relay · 对话',
-        '$relay · 密钥 2',
-      ]);
-      expect(rows[1].labelFor('en'), 'Alibaba Bailian (Qwen) · Key 2');
-      expect(rows[2].labelFor('en'), '$relay · Chat');
-      expect(
-        rows.map((p) => p.labelFor('zh')).join(),
-        isNot(contains('short')),
-      );
-    });
+    test(
+      'a migrated role suffix is dropped; a person\'s own label stays',
+      () async {
+        const relay = 'https://relay.example/v1';
+        const other = 'https://other.example/v1';
+        FlutterSecureStorage.setMockInitialValues({
+          ProviderCredentials.storageKey: jsonEncode({
+            'version': 1,
+            'credentials': [
+              {
+                'id': 'asr',
+                'endpoint': qwen,
+                'label': '阿里云百炼 (Qwen) · 语音识别',
+                'key': 'sk-speech-key-0001',
+              },
+              {
+                'id': 'mine',
+                'endpoint': relay,
+                'label': 'Relay · 工作用',
+                'key': 'sk-relay-aaaa-1111',
+              },
+              {
+                'id': 'old',
+                'endpoint': other,
+                'label': '$other · 语音识别',
+                'key': 'sk-other-bbbb-2222',
+              },
+            ],
+          }),
+        });
+        final rows = await LocalModelSettingsBackend(
+          ModelSettings(native: _Native()),
+        ).savedProviders();
+        expect(rows.map((p) => p.labelFor('zh')), [
+          '阿里云百炼 (Qwen)',
+          'Relay · 工作用',
+          other,
+        ]);
+        expect(rows.map((p) => p.labelFor('en')), [
+          'Alibaba Bailian (Qwen)',
+          'Relay · 工作用',
+          other,
+        ]);
+      },
+    );
+  });
 
-    test('a person\'s own label stays as written; a lone migrated key reads '
-        'as its plain provider', () {
-      const relay = 'https://relay.example/v1';
-      final rows = distinguishSavedProviders(const [
-        ProviderCredential(
-          id: 'mine',
-          endpoint: relay,
-          label: 'Relay · 工作用',
-          key: 'sk-relay-aaaa-1111',
+  test('a rejected model save leaves the shared key untouched', () async {
+    const endpoint = 'https://api.openai.com/v1';
+    const storage = FlutterSecureStorage();
+    final settings = ModelSettings(native: _Native());
+    await settings.credentials.save(endpoint: endpoint, key: 'working-key');
+    final before = await storage.read(key: ProviderCredentials.storageKey);
+    final backend = LocalModelSettingsBackend(settings);
+    await backend.load();
+    await expectLater(
+      backend.save(
+        const ModelSettingsInput(
+          providerId: 'openai',
+          endpoint: endpoint,
+          model: '',
+          protocol: ModelProtocol.chatCompletions,
+          newKey: 'replacement-key',
         ),
-        ProviderCredential(
-          id: 'old',
-          endpoint: 'https://other.example/v1',
-          label: 'https://other.example/v1 · 语音识别',
-          key: 'sk-other-bbbb-2222',
-        ),
-      ]);
-      expect(rows[0].labelFor('en'), 'Relay · 工作用');
-      expect(rows[1].labelFor('en'), 'https://other.example/v1');
-      expect(rows[1].labelFor('zh'), 'https://other.example/v1');
-    });
+      ),
+      throwsA(isA<AgentFailure>()),
+    );
+    expect(await storage.read(key: ProviderCredentials.storageKey), before);
+    expect(await storage.read(key: ModelSettings.storageKey), isNull);
   });
 }

@@ -96,6 +96,10 @@ class ChatGptAccounts {
     value: jsonEncode(data),
     iOptions: _iosStorage,
   );
+
+  /// The Space-resolved key this instance keeps its accounts document under.
+  String get resolvedStorageKey => _scopedKey;
+
   Future<Map<String, dynamic>> metadata() async {
     final data = await read();
     return {
@@ -419,11 +423,12 @@ class ChatGptAccounts {
   Future<void> _select(String clientId, {String? model}) =>
       _exclusive(() async {
         final data = await read();
-        final account =
-            (data['accounts'] as List).singleWhere(
-                  (a) => a['client_id'] == clientId,
-                )
-                as Map;
+        final account = (data['accounts'] as List)
+            .where((a) => a['client_id'] == clientId)
+            .firstOrNull;
+        if (account is! Map) {
+          throw const AgentFailure('chatgpt_account_missing');
+        }
         if (account['access_token'] == null) {
           throw const AgentFailure('chatgpt_sign_in_required');
         }

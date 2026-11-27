@@ -56,7 +56,7 @@ Future<void> showLocalModelSettings(
 }) async {
   final clearSelection =
       !support && experienceDefault && await settings.hasConversationSelection()
-      ? settings.clearConversationSelection
+      ? () => clearConversationSelectionWithUndo(settings)
       : null;
   final chatGptActive = !support && await settings.chatGpt.active() != null;
   if (!context.mounted) return;
@@ -83,6 +83,23 @@ Future<void> showLocalModelSettings(
           ),
     chatGptActive: chatGptActive,
   );
+}
+
+/// Clears the conversation selection and returns what puts back exactly the
+/// selection that was in use, in the Space it was cleared in: the stored API
+/// record verbatim and which ChatGPT account was active (its current tokens
+/// are kept, never an older copy), with the account restored
+/// first so an Undo never moves a subscription user onto API billing, not even
+/// briefly. A failed Undo leaves the trial model in place. Null when nothing
+/// was selected. The snapshot is taken before the clear; if it cannot be read,
+/// nothing is cleared.
+Future<Future<void> Function()?> clearConversationSelectionWithUndo(
+  ModelSettings settings,
+) async {
+  final snapshot = await settings.snapshotConversationSelection();
+  await settings.clearConversationSelection();
+  if (snapshot == null) return null;
+  return () => settings.restoreConversationSelection(snapshot);
 }
 
 /// A spoken message just sent, which the user may still take back.

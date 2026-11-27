@@ -9,7 +9,9 @@ void main() {
     'model key status follows the selected provider and edited endpoint',
     (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
-      final settings = ModelSettings(headless: true);
+      // The key sheet is foreground UI: a headless (scheduled-run) store is
+      // read-only and could not save the key below.
+      final settings = ModelSettings();
       await settings.credentials.save(
         endpoint: 'https://openrouter.ai/api/v1',
         key: 'saved-secret',

@@ -77,7 +77,8 @@ void main() {
         asr: const VoiceConfiguration().asr.copyWith(key: 'saved-asr-secret'),
         // Deliberately incomplete fast model: ASR editing must still be available.
         fastLlm: const VoiceServiceConfiguration(model: 'incomplete'),
-        tts: const VoiceConfiguration().tts.copyWith(key: 'saved-tts-secret'),
+        // One key per provider: recognition and synthesis share Gemini's.
+        tts: const VoiceConfiguration().tts.copyWith(key: 'saved-asr-secret'),
       );
       FlutterSecureStorage.setMockInitialValues({
         VoiceSettings.storageKey: jsonEncode(initial.toJson()),

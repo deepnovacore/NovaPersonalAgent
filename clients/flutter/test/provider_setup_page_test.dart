@@ -37,6 +37,14 @@ class _Backend extends ModelSettingsBackend {
   ProbeResult Function(ModelSettingsInput) prober = (_) =>
       const ProbeToolCalled();
   Future<void>? gate;
+  var mergeNotice = false;
+
+  @override
+  Future<bool> takeMergeNotice() async {
+    final merged = mergeNotice;
+    mergeNotice = false;
+    return merged;
+  }
 
   @override
   Future<ModelSettingsView> load() async => ModelSettingsView(
@@ -193,6 +201,26 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byType(ProviderSetupPage), findsNothing);
+  });
+
+  testWidgets('merged keys are mentioned once, quietly', (tester) async {
+    final backend = _Backend()..mergeNotice = true;
+    await _open(tester, backend);
+    expect(_key('provider.mergeNotice'), findsOneWidget);
+    expect(find.text('同一厂商的多把密钥已合并为一把。'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(_key('provider.mergeNotice'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await _open(tester, _Backend()..mergeNotice = true, language: 'en');
+    expect(
+      find.text('Several keys for one provider were merged into one.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('English readers get English provider names', (tester) async {

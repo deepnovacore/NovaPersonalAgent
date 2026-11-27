@@ -27,7 +27,7 @@ Future<void> showModelSettingsEditor(
   String language = 'zh',
   String? title,
   String? description,
-  Future<void> Function()? onClearSelection,
+  ClearSelection? onClearSelection,
   Future<void> Function(BuildContext)? onManageCredentials,
   ChatGptPanelBuilder? chatGpt,
   bool chatGptActive = false,
@@ -50,6 +50,12 @@ Future<void> showModelSettingsEditor(
     ),
   );
 }
+
+/// Puts the conversation back on the trial model. The owner of the stored
+/// selection snapshots it first and returns what writes that exact selection
+/// back (the ChatGPT account route included), or null when there was nothing
+/// to restore.
+typedef ClearSelection = Future<Future<void> Function()?> Function();
 
 enum _Plan { chatGpt, api }
 
@@ -93,7 +99,7 @@ class ModelSettingsPage extends StatefulWidget {
   final ModelSettingsView view;
   final String language;
   final String? title, description;
-  final Future<void> Function()? onClearSelection;
+  final ClearSelection? onClearSelection;
   final Future<void> Function(BuildContext)? onManageCredentials;
   final ChatGptPanelBuilder? chatGpt;
   final bool chatGptActive;
@@ -382,47 +388,66 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     }
   }
 
+  /// Set from the first tap on, so a second tap before the row rebuilds
+  /// disabled cannot clear twice.
+  var _clearing = false;
+
   Future<void> _clearSelection() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(t('移除自配模型？', 'Remove your own model?')),
-        content: Text(
-          t(
-            '这个 Space 将改回使用体验模型。已保存的密钥和 ChatGPT 账号不会删除。',
-            'This Space goes back to the trial model. Saved keys and ChatGPT accounts are kept.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          TextButton(
-            key: const ValueKey('model.clear.confirm'),
-            style: TextButton.styleFrom(foregroundColor: Nova.red),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('移除', 'Remove')),
-          ),
-        ],
-      ),
+    if (_clearing || _held) return;
+    _clearing = true;
+    // Everything the snack bars need is taken now: once the page has popped,
+    // this State may be gone before Undo is tapped.
+    final messenger = ScaffoldMessenger.of(context);
+    final done = t('已改回体验模型', 'Back on the trial model');
+    final undoLabel = t('撤销', 'Undo');
+    final undoFailed = t(
+      '没能恢复，请重新选择模型。',
+      'Could not restore it. Choose the model again.',
     );
-    if (confirmed != true || !mounted) return;
     setState(() {
       _saving = true;
       _error = null;
     });
+    final Future<void> Function()? restore;
     try {
-      await widget.onClearSelection!();
-      if (mounted) Navigator.of(context).pop();
+      restore = await widget.onClearSelection!();
     } catch (_) {
       if (mounted) {
         setState(() {
+          _clearing = false;
           _saving = false;
-          _error = t('无法移除模型，请重试。', 'Could not remove the model. Try again.');
+          _error = t('没能改回，请重试。', 'Could not switch back. Try again.');
         });
       }
+      return;
     }
+    if (mounted) Navigator.of(context).pop();
+    if (!messenger.mounted) return;
+    var undone = false;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(done),
+        duration: const Duration(seconds: 5),
+        action: restore == null
+            ? null
+            : SnackBarAction(
+                label: undoLabel,
+                onPressed: () async {
+                  if (undone) return;
+                  undone = true;
+                  try {
+                    await restore!();
+                  } catch (_) {
+                    if (messenger.mounted) {
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(undoFailed)),
+                      );
+                    }
+                  }
+                },
+              ),
+      ),
+    );
   }
 
   // --- pickers -------------------------------------------------------------
@@ -596,7 +621,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     switch (_keyState) {
       _KeyState.checking => t('正在读取…', 'Checking…'),
       _KeyState.saved => t('已配置', 'Configured'),
-      _KeyState.missing => t('未配置', 'Not configured'),
+      _KeyState.missing => t('未配置', 'Not set'),
       _KeyState.unreadable => t('无法读取', 'Can’t read'),
     },
     style: TextStyle(
@@ -897,15 +922,18 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                   surface: Nova.sheetCell,
                   margin: const EdgeInsets.fromLTRB(16, 24, 16, 10),
                   footer: t(
-                    '改回体验模型，已保存的密钥不受影响。',
-                    'Goes back to the trial model; saved keys are kept.',
+                    '不再用自己的密钥，继续用体验额度。已保存的密钥不会删除。',
+                    'Stops using your own key and continues on the trial quota. Saved keys are kept.',
                   ),
                   children: [
                     NovaTile(
                       key: const ValueKey('model.clear'),
                       surface: Nova.sheetCell,
-                      leading: NovaIconTile(LucideIcons.undo2, color: Nova.red),
-                      title: t('移除自配模型', 'Remove your own model'),
+                      leading: NovaIconTile(
+                        LucideIcons.undo2,
+                        color: Nova.accent,
+                      ),
+                      title: t('改回体验模型', 'Go back to the trial model'),
                       onTap: _held ? null : _clearSelection,
                     ),
                   ],

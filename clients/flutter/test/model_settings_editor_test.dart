@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
+import 'package:nova_mobile/ui/components.dart' show NovaTile;
 import 'package:nova_mobile/ui/model_settings_editor.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
@@ -147,7 +148,7 @@ Future<void> _pumpHost(
 Future<void> _open(
   WidgetTester tester,
   ModelSettingsBackend backend, {
-  Future<void> Function()? onClearSelection,
+  ClearSelection? onClearSelection,
   ChatGptPanelBuilder? chatGpt,
   bool chatGptActive = false,
 }) => _pumpHost(
@@ -462,7 +463,7 @@ void main() {
       await tester.tap(find.text('Beta').last);
       await tester.pumpAndSettle();
       expect(backend.calls, hasLength(1), reason: 'beta has no key yet');
-      expect(find.text('Not configured'), findsOneWidget);
+      expect(find.text('Not set'), findsOneWidget);
       expect(_key('model.pick'), findsOneWidget, reason: 'recommended models');
       await tester.enterText(_key('model.key'), 'sk-b');
       await tester.pump(const Duration(milliseconds: 100));
@@ -541,7 +542,10 @@ void main() {
         backend,
         chatGpt: (context, _) => const _FakeSignIn(),
         chatGptActive: true,
-        onClearSelection: () async => cleared++,
+        onClearSelection: () async {
+          cleared++;
+          return null;
+        },
       );
       await tester.tap(find.text('start sign-in'));
       await tester.pumpAndSettle();
@@ -553,7 +557,7 @@ void main() {
       await tester.ensureVisible(_key('model.clear'));
       await tester.tap(_key('model.clear'));
       await tester.pumpAndSettle();
-      expect(find.text('Remove your own model?'), findsNothing);
+      expect(find.text('Back on the trial model'), findsNothing);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(find.text('Host chat model'), findsOneWidget);
@@ -606,7 +610,7 @@ void main() {
       final backend = _Unreadable(inner);
       await _open(tester, backend);
       expect(find.text('Can’t read'), findsOneWidget);
-      expect(find.text('Not configured'), findsNothing);
+      expect(find.text('Not set'), findsNothing);
       // No new key is offered over one that merely failed to read.
       expect(_key('model.key'), findsNothing);
       expect(inner.calls, isEmpty);
@@ -656,26 +660,115 @@ void main() {
     });
   });
 
-  testWidgets('removing the own model is separated and confirmed', (
+  testWidgets(
+    'going back to the trial model applies at once and can be undone',
+    (tester) async {
+      var cleared = 0, restored = 0;
+      final backend = _Backend();
+      await _open(
+        tester,
+        backend,
+        onClearSelection: () async {
+          cleared++;
+          return () async => restored++;
+        },
+      );
+      await tester.ensureVisible(_key('model.clear'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('model.clear'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(cleared, 1);
+      expect(find.text('Host chat model'), findsNothing);
+      expect(find.text('Back on the trial model'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      // The owner of the selection restores it; nothing is rebuilt from the
+      // form.
+      expect(restored, 1);
+      expect(backend.saved, isNull);
+    },
+  );
+
+  testWidgets('undo with a ChatGPT account in use restores that route, never '
+      'an API key', (tester) async {
+    var restored = 0;
+    final backend = _Backend();
+    await _open(
+      tester,
+      backend,
+      chatGpt: (context, _) => const Text('panel'),
+      chatGptActive: true,
+      onClearSelection: () async =>
+          () async => restored++,
+    );
+    await tester.ensureVisible(_key('model.clear'));
+    await tester.tap(_key('model.clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Undo'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(restored, 1);
+    expect(backend.saved, isNull);
+    expect(backend.followed, isFalse);
+  });
+
+  testWidgets('a failed undo after the page is gone says so', (tester) async {
+    final backend = _Backend();
+    await _open(
+      tester,
+      backend,
+      onClearSelection: () async =>
+          () async => throw StateError('restore failed'),
+    );
+    await tester.ensureVisible(_key('model.clear'));
+    await tester.tap(_key('model.clear'));
+    // Well past the pop: the editor State is disposed before Undo.
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelSettingsPage), findsNothing);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text('Could not restore it. Choose the model again.'),
+      findsOneWidget,
+    );
+    expect(backend.saved, isNull);
+  });
+
+  testWidgets('there is nothing to undo when no own model was saved', (
     tester,
   ) async {
+    await _open(tester, _Backend(), onClearSelection: () async => null);
+    await tester.ensureVisible(_key('model.clear'));
+    await tester.tap(_key('model.clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Back on the trial model'), findsOneWidget);
+    expect(find.text('Undo'), findsNothing);
+  });
+
+  testWidgets('a double tap clears once', (tester) async {
     var cleared = 0;
-    await _open(tester, _Backend(), onClearSelection: () async => cleared++);
+    final gate = Completer<void>();
+    await _open(
+      tester,
+      _Backend(),
+      onClearSelection: () async {
+        cleared++;
+        await gate.future;
+        return null;
+      },
+    );
     await tester.ensureVisible(_key('model.clear'));
     await tester.pumpAndSettle();
-    await tester.tap(_key('model.clear'));
-    await tester.pumpAndSettle();
-    expect(find.text('Remove your own model?'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(cleared, 0);
-    expect(find.text('Host chat model'), findsOneWidget);
-    await tester.tap(_key('model.clear'));
-    await tester.pumpAndSettle();
-    await tester.tap(_key('model.clear.confirm'));
+    final row = tester.widget<NovaTile>(_key('model.clear'));
+    // Both taps land before the row can rebuild disabled.
+    row.onTap!();
+    row.onTap!();
+    gate.complete();
     await tester.pumpAndSettle();
     expect(cleared, 1);
-    expect(find.text('Host chat model'), findsNothing);
+    expect(find.text('Back on the trial model'), findsOneWidget);
   });
 
   for (final brightness in Brightness.values) {
@@ -704,7 +797,7 @@ void main() {
                     context,
                     _KeyEntry(_Discovery()),
                     language: language,
-                    onClearSelection: () async {},
+                    onClearSelection: () async => null,
                     onManageCredentials: (_) async {},
                     chatGpt: (context, _) => const Text('panel'),
                   ),

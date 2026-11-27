@@ -53,18 +53,8 @@ class SavedProvider {
     required this.label,
     this.presetId,
     this.protocol = ModelProtocol.chatCompletions,
-    this.variant,
-    this.variantEn,
   });
   final String id, endpoint, label;
-
-  /// Tells this key apart from others saved for the same endpoint: the
-  /// record's own label suffix or the key's last four characters. Null when
-  /// the endpoint has only this key, which keeps the plain provider name.
-  final String? variant;
-
-  /// [variant] for English readers, when it differs.
-  final String? variantEn;
 
   /// The preset this endpoint belongs to, if any: its name can be shown in the
   /// reader's language, unlike [label].
@@ -74,94 +64,31 @@ class SavedProvider {
   /// preset's protocol, or Chat Completions.
   final ModelProtocol protocol;
 
-  /// [label], or the preset's name in [language] when there is a preset,
-  /// followed by [variant] when another key shares the endpoint.
-  String labelFor(String language) {
-    final name = ModelPreset.byId(presetId ?? '')?.label(language) ?? label;
-    final extra = language == 'zh' ? variant : variantEn ?? variant;
-    return extra == null ? name : '$name · $extra';
-  }
+  /// [label], or the preset's name in [language] when there is a preset.
+  String labelFor(String language) =>
+      ModelPreset.byId(presetId ?? '')?.label(language) ?? label;
 }
 
-/// Saved keys as rows a person can tell apart. Several keys may share one
-/// endpoint on purpose; those are named by the label suffix their record
-/// already carries (a migrated "… · 语音识别"), else by the key's last four
-/// characters and never more. A key too short to hint at safely, or whose
-/// hint would still collide, is numbered instead.
-List<SavedProvider> distinguishSavedProviders(
-  List<ProviderCredential> entries,
-) {
-  String? suffix(ProviderCredential entry) {
-    final at = entry.label.indexOf(' · ');
-    final text = at < 0 ? '' : entry.label.substring(at + 3).trim();
-    return text.isEmpty ? null : text;
-  }
+/// The role names [ProviderCredentials] appended (" · 语音识别") when it moved
+/// keys out of older settings. They are Nova's words, not the person's, and a
+/// provider has one key now, so they are dropped from the name.
+const _migratedRoles = {'对话', '端到端语音', '语音识别', '语音合成', '前脑'};
 
-  String? tail(ProviderCredential entry) {
-    final key = entry.key.trim();
-    return key.length < 8 ? null : key.substring(key.length - 4);
-  }
-
-  final groups = <String, List<ProviderCredential>>{};
-  for (final entry in entries) {
-    groups.putIfAbsent(entry.endpoint, () => []).add(entry);
-  }
-  SavedProvider saved(ProviderCredential entry) {
-    final preset = ModelPreset.forEndpoint(entry.endpoint);
-    final group = groups[entry.endpoint]!;
-    final own = suffix(entry);
-    // The migration wrote its role in Chinese; that part is Nova's, so it is
-    // translated and, on a custom record, split off the stored label. Any
-    // other label is the person's own and stays as written.
-    final migrated = migratedCredentialRoles[own];
-    final label = preset != null
-        ? preset.name
-        : migrated != null
-        ? entry.label.substring(0, entry.label.indexOf(' · '))
-        : entry.label;
-    String? zh, en;
-    if (group.length > 1) {
-      final hint = tail(entry);
-      if (own != null && group.where((e) => suffix(e) == own).length == 1) {
-        // A custom record's own label already ends with its suffix.
-        if (preset != null || migrated != null) {
-          zh = own;
-          en = migrated;
-        }
-      } else if (hint != null &&
-          group.where((e) => tail(e) == hint).length == 1) {
-        zh = '尾号 $hint';
-        en = '…$hint';
-      } else {
-        final n = group.indexOf(entry) + 1;
-        zh = '密钥 $n';
-        en = 'Key $n';
-      }
-    }
-    return SavedProvider(
-      id: entry.id,
-      endpoint: entry.endpoint,
-      label: label,
-      presetId: preset?.id,
-      protocol:
-          entry.protocol ?? preset?.protocol ?? ModelProtocol.chatCompletions,
-      variant: zh,
-      variantEn: en,
-    );
-  }
-
-  return [for (final entry in entries) saved(entry)];
+SavedProvider _savedProvider(ProviderCredential entry) {
+  final preset = ModelPreset.forEndpoint(entry.endpoint);
+  final at = entry.label.lastIndexOf(' · ');
+  final migrated =
+      at >= 0 && _migratedRoles.contains(entry.label.substring(at + 3).trim());
+  return SavedProvider(
+    id: entry.id,
+    endpoint: entry.endpoint,
+    label:
+        preset?.name ?? (migrated ? entry.label.substring(0, at) : entry.label),
+    presetId: preset?.id,
+    protocol:
+        entry.protocol ?? preset?.protocol ?? ModelProtocol.chatCompletions,
+  );
 }
-
-/// The role suffixes [ProviderCredentials] wrote when it moved keys out of
-/// older settings, with their English names.
-const migratedCredentialRoles = {
-  '对话': 'Chat',
-  '端到端语音': 'End-to-end voice',
-  '语音识别': 'Speech recognition',
-  '语音合成': 'Speech synthesis',
-  '前脑': 'Fast model',
-};
 
 /// A newly typed key is write-only and must never be copied into a view.
 class ModelSettingsInput {
@@ -195,6 +122,9 @@ abstract class ModelSettingsBackend {
       throw UnsupportedError('probe');
 
   Future<List<SavedProvider>> savedProviders() async => const [];
+
+  /// True once after several keys for one provider were merged into one.
+  Future<bool> takeMergeNotice() async => false;
 
   /// Stores or replaces a provider's key without choosing a model.
   Future<void> saveCredential(ModelSettingsInput input) =>
@@ -389,11 +319,13 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
   }
 
   @override
-  Future<List<SavedProvider>> savedProviders() async =>
-      distinguishSavedProviders([
-        for (final entry in await settings.credentials.list())
-          if (entry.endpoint.startsWith('http')) entry,
-      ]);
+  Future<List<SavedProvider>> savedProviders() async => [
+    for (final entry in await settings.credentials.list())
+      if (entry.endpoint.startsWith('http')) _savedProvider(entry),
+  ];
+
+  @override
+  Future<bool> takeMergeNotice() => settings.credentials.takeMergeNotice();
 
   @override
   Future<void> saveCredential(ModelSettingsInput input) async {
