@@ -19,6 +19,11 @@ class FakeTransport implements LocalModelTransport {
   final Map<String, List<int>> bodies;
   final archives = <String, Map<String, String>>{};
   final fetches = <String>[];
+  final policies = <bool>[];
+  bool expensive = false;
+
+  @override
+  Future<bool> expensiveNetwork() async => expensive;
   final starts = <int>[];
   final extracts = <(String, List<String>)>[];
   final excluded = <String>[];
@@ -42,8 +47,10 @@ class FakeTransport implements LocalModelTransport {
     required String partPath,
     required int expectedBytes,
     required void Function(int receivedBytes) onBytes,
+    bool allowExpensive = true,
   }) async {
     fetches.add('$url');
+    policies.add(allowExpensive);
     _cancelled.remove(key);
     final body = bodies['$url'];
     if (body == null) {
@@ -806,6 +813,61 @@ void main() {
       expect(manager.packPausable(ids), isFalse);
       transport.extractHold!.complete();
       expect(await pack, isNull);
+    });
+
+    test(
+      'a pack held until Wi-Fi passes the policy and waits for bytes',
+      () async {
+        final transport = packTransport()
+          ..holdAt = 1
+          ..hold = Completer<void>();
+        final manager = _manager(transport, models: [_llm()]);
+        final ids = [iosLocalLlmId];
+        expect(await manager.onExpensiveNetwork(), isFalse);
+        transport.expensive = true;
+        expect(await manager.onExpensiveNetwork(), isTrue);
+        final pack = manager.downloadPack(
+          ids,
+          allowExpensive: false,
+          waitingForWifi: true,
+        );
+        expect(manager.packWaitingForWifi(ids), isTrue);
+        await transport.reachedHold.future;
+        expect(transport.policies, [false]);
+        // Bytes arrived: the system found Wi-Fi.
+        expect(manager.packWaitingForWifi(ids), isFalse);
+        transport.release();
+        expect(await pack, isNull);
+        expect(manager.installed(iosLocalLlmId), isTrue);
+      },
+    );
+
+    test('joining under the other policy pauses and starts again', () async {
+      final transport = packTransport()
+        ..holdAt = 1
+        ..hold = Completer<void>();
+      final manager = _manager(transport, models: [_llm()]);
+      final ids = [iosLocalLlmId];
+      final waiting = manager.downloadPack(ids, allowExpensive: false);
+      await transport.reachedHold.future;
+      final cellular = manager.downloadPack(ids);
+      expect(await waiting, isNull);
+      expect(await cellular, isNull);
+      expect(transport.policies, [false, true]);
+      // The second attempt resumed from the bytes the first one kept.
+      expect(transport.starts.last, greaterThan(0));
+      expect(manager.installed(iosLocalLlmId), isTrue);
+    });
+
+    test('joining under the same policy shares the pack', () async {
+      final transport = packTransport();
+      final manager = _manager(transport, models: [_llm()]);
+      final ids = [iosLocalLlmId];
+      final first = manager.downloadPack(ids, allowExpensive: false);
+      final second = manager.downloadPack(ids, allowExpensive: false);
+      expect(identical(first, second), isTrue);
+      expect(await first, isNull);
+      expect(transport.policies, [false]);
     });
 
     test('a refusal comes back as the pack result, not an error', () async {

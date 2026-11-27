@@ -55,7 +55,10 @@ public final class NovaLocalAiPlugin: NSObject, FlutterPlugin, FlutterStreamHand
         switch call.method {
         case "fetch":
             guard let key = string("key"), let url = string("url"), let partPath = string("partPath"), let expected = (args["expectedBytes"] as? NSNumber)?.int64Value else { return invalid() }
-            downloads.fetch(DownloadJob(key: key, url: url, partPath: partPath, expectedBytes: expected)) { error in result(error.map(Self.flutterError)) }
+            let job = DownloadJob(key: key, url: url, partPath: partPath, expectedBytes: expected, allowsExpensive: args["allowExpensive"] as? Bool ?? true)
+            downloads.fetch(job) { error in result(error.map(Self.flutterError)) }
+        case "networkPath":
+            NetworkPath.current { result($0) }
         case "cancelFetch":
             guard let key = string("key") else { return invalid() }
             downloads.cancel(key: key) { result(nil) }

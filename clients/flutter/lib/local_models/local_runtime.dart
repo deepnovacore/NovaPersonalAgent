@@ -140,6 +140,7 @@ class NovaLocalAiTransport implements LocalModelTransport {
     required String partPath,
     required int expectedBytes,
     required void Function(int receivedBytes) onBytes,
+    bool allowExpensive = true,
   }) async {
     final progress = ai.downloadProgress
         .where((event) => event.key == key)
@@ -151,6 +152,7 @@ class NovaLocalAiTransport implements LocalModelTransport {
           url: url,
           partPath: partPath,
           expectedBytes: expectedBytes,
+          allowExpensive: allowExpensive,
         ),
       );
     } finally {
@@ -166,6 +168,10 @@ class NovaLocalAiTransport implements LocalModelTransport {
       if (error.code != 'cancelled') rethrow;
     }
   }
+
+  @override
+  Future<bool> expensiveNetwork() async =>
+      (await _mapped(ai.networkPath)).expensive;
 
   @override
   Future<int> receivedBytes(String partPath) =>

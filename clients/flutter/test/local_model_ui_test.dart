@@ -102,9 +102,23 @@ class _FakeManager extends LocalModelManager {
   Future<LocalModelStatus> status(String id) async =>
       states[id] ?? LocalModelStatus(id, LocalModelState.absent, 0, total(id));
 
+  /// What [onExpensiveNetwork] answers: cellular or a hotspot when true.
+  bool expensive = false;
+  final policies = <bool>[];
+  final arrivals = <String, void Function()>{};
+
   @override
-  Future<Map<String, String>> download(String id) {
+  Future<bool> onExpensiveNetwork() async => expensive;
+
+  @override
+  Future<Map<String, String>> download(
+    String id, {
+    bool allowExpensive = true,
+    void Function()? onArrived,
+  }) {
     calls.add('download $id');
+    policies.add(allowExpensive);
+    if (onArrived != null) arrivals[id] = onArrived;
     put(
       id,
       LocalModelState.downloading,
@@ -240,6 +254,92 @@ void main() {
       await tester.tap(_key('localModels.voicePack.download'));
       await tester.pump();
       expect(manager.calls, ['download $iosDefaultAsrId']);
+    });
+
+    testWidgets('on Wi-Fi Download starts at once, kept off cellular', (
+      tester,
+    ) async {
+      final manager = _FakeManager();
+      await _pumpRow(tester, LocalModelRow.chat(manager));
+      await tester.tap(_key('localModels.chat.download'));
+      await tester.pumpAndSettle();
+      expect(_key('localModels.cellularSheet'), findsNothing);
+      expect(manager.policies, [false]);
+      expect(_key('localModels.chat.waiting'), findsNothing);
+    });
+
+    testWidgets('on cellular Download asks; waiting for Wi-Fi hands it over', (
+      tester,
+    ) async {
+      final manager = _FakeManager()..expensive = true;
+      await _pumpRow(tester, LocalModelRow.chat(manager));
+      await tester.tap(_key('localModels.chat.download'));
+      await tester.pumpAndSettle();
+      expect(_key('localModels.cellularSheet'), findsOneWidget);
+      expect(find.text('现在用的是蜂窝网络'), findsOneWidget);
+      expect(
+        find.text('本地对话模型约 $llmSize，用流量下载会用掉这么多。可以等连上 Wi-Fi 再自动下载。'),
+        findsOneWidget,
+      );
+      await tester.tap(_key('localModels.cellular.wait'));
+      await tester.pumpAndSettle();
+      expect(manager.calls, ['download $iosLocalLlmId']);
+      expect(manager.policies, [false]);
+      expect(_key('localModels.chat.waiting'), findsOneWidget);
+      expect(find.text('等连上 Wi-Fi 自动开始 · $llmSize'), findsOneWidget);
+      // The first bytes mean the system found Wi-Fi.
+      manager.arrivals[iosLocalLlmId]!();
+      manager.progress(iosLocalLlmId, 1000000);
+      await tester.pumpAndSettle();
+      expect(_key('localModels.chat.waiting'), findsNothing);
+      expect(_key('localModels.chat.progress'), findsOneWidget);
+    });
+
+    testWidgets('a waiting download can switch to cellular', (tester) async {
+      final manager = _FakeManager()..expensive = true;
+      await _pumpRow(tester, LocalModelRow.chat(manager));
+      await tester.tap(_key('localModels.chat.download'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('localModels.cellular.wait'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('localModels.chat.useCellular'));
+      await tester.pumpAndSettle();
+      expect(manager.calls.last, 'cancel $iosLocalLlmId');
+      // The paused attempt ends; the pack starts again allowed on cellular.
+      manager._pending
+          .remove(iosLocalLlmId)!
+          .completeError(const LocalModelException('cancelled', ''));
+      await tester.pumpAndSettle();
+      expect(manager.policies, [false, true]);
+      expect(_key('localModels.chat.waiting'), findsNothing);
+    });
+
+    testWidgets('on cellular, choosing cellular downloads right away', (
+      tester,
+    ) async {
+      final manager = _FakeManager()..expensive = true;
+      await _pumpRow(tester, LocalModelRow.voicePack(manager));
+      await tester.tap(_key('localModels.voicePack.download'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('离线语音包约'), findsOneWidget);
+      await tester.tap(_key('localModels.cellular.use'));
+      await tester.pumpAndSettle();
+      expect(manager.policies, [true]);
+      expect(_key('localModels.voicePack.waiting'), findsNothing);
+      expect(_key('localModels.voicePack.progress'), findsOneWidget);
+    });
+
+    testWidgets('dismissing the cellular sheet downloads nothing', (
+      tester,
+    ) async {
+      final manager = _FakeManager()..expensive = true;
+      await _pumpRow(tester, LocalModelRow.chat(manager));
+      await tester.tap(_key('localModels.chat.download'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(_key('localModels.cellularSheet'), findsNothing);
+      expect(manager.calls, isEmpty);
     });
 
     testWidgets('progress updates live and Pause cancels', (tester) async {
