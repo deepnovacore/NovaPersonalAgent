@@ -44,6 +44,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
       ]),
+      SettingsSection(
+        appearanceSectionTitle(language),
+        appearanceSettingsRows(language, browser: browser != null),
+      ),
       SettingsSection(_t('手机与设备', 'Phone and devices'), [
         ...phoneControlSettingsRows(language, available: phoneChannel != null),
         if (browser != null)
@@ -154,6 +158,13 @@ extension _SettingsRoutes on _WorkbenchShellState {
               body: SingleChildScrollView(child: LifeControls(host: lifeHost)),
             ),
           ),
+        );
+      default:
+        await openAppearanceSetting(
+          context,
+          choice,
+          language: language,
+          preferences: preferences,
         );
     }
   }

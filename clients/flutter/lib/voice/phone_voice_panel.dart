@@ -7,7 +7,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import '../ui/theme.dart';
 import '../ui/pet_avatar.dart';
-import '../ui/pet_clip.dart';
 import '../ui/virtual_screen_pip.dart';
 import 'phone_voice_session.dart';
 import 'tts_failure_copy.dart';
@@ -317,7 +316,9 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     final palette = _palette;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
-          (palette.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+          (palette.dark
+                  ? SystemUiOverlayStyle.light
+                  : SystemUiOverlayStyle.dark)
               .copyWith(
                 statusBarColor: Colors.transparent,
                 systemNavigationBarColor: palette.bottom,
@@ -715,11 +716,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     child: Text(
       text,
       textAlign: TextAlign.center,
-      style: TextStyle(
-        color: _palette.soft(.78),
-        fontSize: 13,
-        height: 1.4,
-      ),
+      style: TextStyle(color: _palette.soft(.78), fontSize: 13, height: 1.4),
     ),
   );
 
@@ -909,8 +906,6 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   );
   bool _reduced = false;
 
-  /// True from the moment a call stops connecting until the star clip ends.
-  bool _greeting = false;
   bool get _moving =>
       !_reduced &&
       const [
@@ -965,7 +960,6 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
-    if (_reduced) _greeting = false;
     _sync();
   }
 
@@ -975,44 +969,9 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   void didUpdateWidget(covariant VoicePetVisual oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.status == 'connecting' && _live.contains(widget.status)) {
-      _greeting = !_reduced;
       unawaited(HapticFeedback.lightImpact());
-    } else if (!_live.contains(widget.status)) {
-      // Hanging up, muting, failing or reconnecting ends the greeting.
-      _greeting = false;
     }
     _sync();
-  }
-
-  /// The default pet acts out the call: an idle loop while connecting, then
-  /// the chest star lights once on connect. A custom photo stays still, and so
-  /// does everything under reduced motion.
-  Widget _pet(Widget still) {
-    if (_reduced || widget.petAvatar.hasCustom) return still;
-    final String asset;
-    if (widget.status == 'connecting') {
-      asset = PetClips.connecting;
-    } else if (_greeting) {
-      asset = PetClips.connected;
-    } else {
-      return still;
-    }
-    final decode = (130 * MediaQuery.devicePixelRatioOf(context)).ceil();
-    return PetClipStage(
-      size: 148,
-      // One clip widget for both assets, so connecting hands over to the
-      // star without a gap.
-      clip: PetClip(
-        asset: asset,
-        loop: asset == PetClips.connecting,
-        decodeWidth: decode,
-        framePadding: petClipFramePadding(148),
-        placeholder: still,
-        onDone: () {
-          if (mounted) setState(() => _greeting = false);
-        },
-      ),
-    );
   }
 
   @override
@@ -1040,12 +999,11 @@ class _VoicePetVisualState extends State<VoicePetVisual>
             builder: (context, _) => AnimatedBuilder(
               animation: Listenable.merge([_pulse, _rings, _waves]),
               builder: _aura,
-              child: _pet(
-                PetAvatar(
-                  store: widget.petAvatar,
-                  size: 148,
-                  borderRadius: BorderRadius.circular(74),
-                ),
+              // The portrait loops by itself; reduced motion holds it still.
+              child: PetAvatar(
+                store: widget.petAvatar,
+                size: 148,
+                borderRadius: BorderRadius.circular(74),
               ),
             ),
           ),

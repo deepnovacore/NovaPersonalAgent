@@ -13,8 +13,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'theme.dart';
 
-/// Approved public character media, kept byte-identical to the reviewed copy.
+/// Approved public character media, kept byte-identical to the reviewed copy:
+/// the soft-vinyl Nova's first frame, for native views and image bytes.
 const petAvatarAsset = 'assets/pets/nova.png';
+
+/// The same Nova's idle loop, shown wherever the default avatar is drawn.
+const petAvatarAnimatedAsset = 'assets/pets/nova.webp';
 
 /// Preference key holding `{"mode":"default"|"custom","path":...}` as JSON.
 const petAvatarPreferenceKey = 'nova.petAvatar';
@@ -25,6 +29,12 @@ const petAvatarMaxInputBytes = 8 * 1024 * 1024;
 /// Longest edge of the PNG written to the app-support directory.
 const petAvatarMaxDimension = 512;
 
+/// An animated WebP or GIF within these bounds is kept as it is, so the
+/// avatar moves; anything larger is flattened to its first frame like a photo.
+/// The byte limit matches the runtime's persona avatar limit.
+const petAvatarMaxAnimatedBytes = 1500000;
+const petAvatarMaxAnimatedDimension = 1024;
+
 /// Versioned prefix written under the application-support directory. A new
 /// file name makes Flutter's FileImage cache see a new provider identity.
 const petAvatarFilePrefix = 'pet-avatar-';
@@ -34,9 +44,10 @@ const petAvatarFilePrefix = 'pet-avatar-';
 /// app are removed on the next load.
 const petAvatarUndoPrefix = 'pet-avatar-undo-';
 
-/// What [PetAvatarStore.installImage] put in place and what it set aside:
-/// [kept] is the replaced file, or null when the default was showing.
-typedef PetAvatarUndo = ({String installed, String? kept});
+/// What [PetAvatarStore.installImage] or [PetAvatarStore.installDefault] put
+/// in place and what it set aside: [installed] is null for the default
+/// avatar, [kept] is the replaced file, or null when the default was showing.
+typedef PetAvatarUndo = ({String? installed, String? kept});
 
 /// Legacy fixed name from before versioned writes; still cleaned up on reset.
 const petAvatarLegacyFileName = 'pet-avatar.png';
@@ -101,6 +112,43 @@ Future<Uint8List> scalePetAvatarPng(Uint8List bytes) async {
     image?.dispose();
     codec?.dispose();
   }
+}
+
+/// The file extension of an animated WebP or GIF within the animated
+/// bounds, or null when [bytes] should be flattened to a still PNG.
+Future<String?> petAvatarAnimatedExtension(Uint8List bytes) async {
+  if (bytes.length > petAvatarMaxAnimatedBytes || bytes.length < 12) {
+    return null;
+  }
+  final String ext;
+  if (ascii.decode(bytes.sublist(0, 4), allowInvalid: true) == 'GIF8') {
+    ext = 'gif';
+  } else if (ascii.decode(bytes.sublist(0, 4), allowInvalid: true) == 'RIFF' &&
+      ascii.decode(bytes.sublist(8, 12), allowInvalid: true) == 'WEBP') {
+    ext = 'webp';
+  } else {
+    return null;
+  }
+  ui.Codec? codec;
+  ui.Image? image;
+  try {
+    codec = await ui.instantiateImageCodec(bytes);
+    if (codec.frameCount < 2) return null;
+    image = (await codec.getNextFrame()).image;
+    final longest = math.max(image.width, image.height);
+    return longest > 0 && longest <= petAvatarMaxAnimatedDimension ? ext : null;
+  } catch (_) {
+    return null;
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+  }
+}
+
+String _extensionOf(String path) {
+  final name = path.split(Platform.pathSeparator).last;
+  final dot = name.lastIndexOf('.');
+  return dot < 0 ? 'png' : name.substring(dot + 1);
 }
 
 /// Owns the selected pet avatar, persisted locally as JSON in
@@ -277,6 +325,35 @@ class PetAvatarStore extends ChangeNotifier {
     return undo;
   }
 
+  /// Shows the default avatar, setting the custom file aside for [restore]
+  /// until [discard]. Null on failure.
+  Future<PetAvatarUndo?> installDefault() async {
+    if (_busy || _disposed) return null;
+    final previous = _customPath;
+    if (previous == null) return (installed: null, kept: null);
+    _busy = true;
+    _error = null;
+    _notify();
+    try {
+      _customPath = null;
+      if (!await _persist()) {
+        _customPath = previous;
+        _error = 'image_failed';
+        await _persist();
+        return null;
+      }
+      _revision++;
+      final kept = await _setAside(previous, await _supportDirectory());
+      return (installed: null, kept: kept);
+    } catch (_) {
+      _error = 'image_failed';
+      return null;
+    } finally {
+      _busy = false;
+      _notify();
+    }
+  }
+
   Future<bool> _install(
     Future<Uint8List?> Function() read, {
     void Function(PetAvatarUndo undo)? keep,
@@ -292,13 +369,16 @@ class PetAvatarStore extends ChangeNotifier {
         _error = 'image_too_large';
         return false;
       }
-      final png = await scalePetAvatarPng(bytes);
+      // An animated portrait is kept byte for byte; everything else becomes
+      // a bounded still PNG.
+      final animated = await petAvatarAnimatedExtension(bytes);
+      final png = animated == null ? await scalePetAvatarPng(bytes) : bytes;
       final directory = await _supportDirectory();
       await directory.create(recursive: true);
       // Write a brand-new versioned file first: a failed write never truncates
       // the current avatar, and a successful one gives FileImage a new identity.
       final next = File(
-        '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.png',
+        '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.${animated ?? 'png'}',
       );
       try {
         await next.writeAsBytes(png, flush: true);
@@ -359,7 +439,7 @@ class PetAvatarStore extends ChangeNotifier {
     }
     try {
       kept = (await File(path).rename(
-        '${directory.path}${Platform.pathSeparator}$petAvatarUndoPrefix${DateTime.now().microsecondsSinceEpoch}.png',
+        '${directory.path}${Platform.pathSeparator}$petAvatarUndoPrefix${DateTime.now().microsecondsSinceEpoch}.${_extensionOf(path)}',
       )).path;
     } catch (_) {}
     _kept.add(kept);
@@ -385,7 +465,7 @@ class PetAvatarStore extends ChangeNotifier {
       if (kept != null && name.startsWith(petAvatarUndoPrefix)) {
         final directory = await _supportDirectory();
         path = (await File(kept).rename(
-          '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.png',
+          '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.${_extensionOf(kept)}',
         )).path;
         _kept.remove(kept);
       }
@@ -405,7 +485,9 @@ class PetAvatarStore extends ChangeNotifier {
       }
       if (kept != null) _kept.remove(kept);
       _revision++;
-      await _deleteAvatarFile(undo.installed);
+      if (undo.installed case final installed?) {
+        await _deleteAvatarFile(installed);
+      }
       return true;
     } catch (_) {
       _error = 'image_failed';
@@ -479,6 +561,10 @@ class PetAvatarStore extends ChangeNotifier {
   }
 }
 
+/// Smallest [PetAvatar] size that plays an animated portrait; smaller ones,
+/// and every size under reduced motion, hold the first frame.
+const petAvatarAnimatedMinSize = 52.0;
+
 /// Renders the configured pet avatar at a fixed [size], falling back to the
 /// approved default asset when no custom file exists or the file is corrupt.
 class PetAvatar extends StatelessWidget {
@@ -508,32 +594,45 @@ class PetAvatar extends StatelessWidget {
       // A missing file falls back immediately; a corrupt file fails inside
       // Image.file and uses the same error builder.
       if (path != null && store.customFileExists) {
-        image = Image.file(
-          File(path),
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          cacheWidth: decodeWidth,
-          gaplessPlayback: true,
-          filterQuality: FilterQuality.medium,
-          errorBuilder: (_, _, _) => fallback,
+        // Image itself pauses on the first frame under reduced motion.
+        image = TickerMode(
+          enabled: size >= petAvatarAnimatedMinSize,
+          child: Image.file(
+            File(path),
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            cacheWidth: decodeWidth,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => fallback,
+          ),
         );
       } else {
         image = fallback;
       }
+      final clipped = ClipRRect(
+        borderRadius: borderRadius ?? BorderRadius.circular(size * .28),
+        child: SizedBox.square(dimension: size, child: image),
+      );
       return Semantics(
         image: true,
         label: 'Nova',
-        child: ClipRRect(
-          borderRadius: borderRadius ?? BorderRadius.circular(size * .28),
-          child: SizedBox.square(dimension: size, child: image),
-        ),
+        // A looping portrait repaints every frame; keep that to its own layer.
+        child: size >= petAvatarAnimatedMinSize
+            ? RepaintBoundary(child: clipped)
+            : clipped,
       );
     },
   );
 
-  Widget _defaultImage(int decodeWidth) => Image.asset(
-    petAvatarAsset,
+  Widget _defaultImage(int decodeWidth) => TickerMode(
+    enabled: size >= petAvatarAnimatedMinSize,
+    child: _defaultLoop(decodeWidth),
+  );
+
+  Widget _defaultLoop(int decodeWidth) => Image.asset(
+    petAvatarAnimatedAsset,
     width: size,
     height: size,
     fit: BoxFit.cover,

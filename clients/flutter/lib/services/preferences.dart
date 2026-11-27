@@ -46,6 +46,25 @@ final class Preferences {
     }
   }
 
+  /// `system`, `light` or `dark`; absent means follow the system.
+  String? get themeMode => storage.getString('theme_mode');
+  Future<void> saveThemeMode(String wire) => _saveString('theme_mode', wire);
+
+  /// `small`, `medium` or `large` for the browser picture-in-picture.
+  String? get pipSize => storage.getString('pip_size');
+  Future<void> savePipSize(String wire) => _saveString('pip_size', wire);
+
+  Future<void> _saveString(String key, String value) async {
+    try {
+      if (!await storage.setString(key, value)) {
+        throw StateError('preference_save_failed');
+      }
+    } catch (_) {
+      await storage.reload();
+      rethrow;
+    }
+  }
+
   /// The chat composer opens on hold-to-talk unless the user last chose the
   /// keyboard. Only the user's own choice is stored, never a fallback.
   bool get composerVoice => storage.getBool('composer_voice') ?? true;

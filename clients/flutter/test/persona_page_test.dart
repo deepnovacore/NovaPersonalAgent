@@ -87,6 +87,10 @@ void main() {
 
   testWidgets('a line becomes a personality only after a preview, and undo '
       'takes it back', (tester) async {
+    // Room for the preset row above the idea card.
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await stores();
     final asked = <List<Map<String, dynamic>>>[];
     await pump(
@@ -100,8 +104,8 @@ void main() {
     expect(find.text('Nova 的样子'), findsOneWidget);
     expect(find.text('换形象'), findsOneWidget);
     expect(find.text('温和、直接，偶尔开个玩笑'), findsOneWidget);
-    // Only reviewed public presets exist, and one is not a choice.
-    expect(find.byType(ChoiceChip), findsNothing);
+    // Every reviewed public preset is offered.
+    expect(find.byType(ChoiceChip), findsNWidgets(publicPersonaPresets.length));
     await idea(tester, '像个靠谱的老同学，说话简短，偶尔损我两句');
     expect(
       jsonDecode(asked.single.last['content'] as String)['idea'],
@@ -113,6 +117,10 @@ void main() {
     // Nothing changes until it is chosen.
     expect(persona.persona.style, '');
 
+    // The preset row sits above, so the card may start below the fold.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('persona.idea.other')),
+    );
     await tester.tap(find.byKey(const ValueKey('persona.idea.other')));
     await tester.pumpAndSettle();
     expect(
@@ -439,8 +447,75 @@ void main() {
     expect(personaSummary(const Persona(style: '温柔耐心。说话慢。'), 'zh'), '温柔耐心');
     expect(personaSummary(Persona(style: '长' * 30), 'zh'), '${'长' * 24}…');
     expect(personaSummary(Persona.initial, 'en'), 'Warm, direct, the odd joke');
-    // Only Nova is a reviewed public preset.
-    expect(publicPersonaPresets.map((p) => p.id), ['nova']);
+    // Only reviewed public characters (docs/ASSET_PUBLICATION.md).
+    expect(publicPersonaPresets.map((p) => p.id), [
+      'nova',
+      'sprig',
+      'mallow',
+      'pip',
+    ]);
+  });
+
+  test('presets are named in the interface language', () {
+    final names = {
+      for (final p in publicPersonaPresets)
+        p.id: (presetName(p, 'zh'), presetName(p, 'en')),
+    };
+    expect(names['sprig'], ('芽芽', 'Sprig'));
+    expect(names['mallow'], ('棉棉', 'Mallow'));
+    expect(names['pip'], ('啾啾', 'Pip'));
+    expect(names['nova'], (defaultAssistantName, defaultAssistantName));
+  });
+
+  testWidgets('choosing Nova brings back the default portrait, and undo '
+      'brings the template back', (tester) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await stores();
+    await pump(tester, store: persona);
+    Future<void> choose(String label, bool Function() done) async {
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(ChoiceChip, label));
+        for (var i = 0; i < 100 && !done(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await tester.pump();
+        }
+      });
+      await tester.pump();
+    }
+
+    await choose('芽芽', () => persona.persona.preset == 'sprig');
+    expect(persona.persona.name, '芽芽');
+    expect(avatar.hasCustom, isTrue);
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+
+    await choose('Nova', () => persona.persona.preset == 'nova');
+    expect(persona.persona.name, defaultAssistantName);
+    // The built-in default, not a copy of it.
+    expect(avatar.hasCustom, isFalse);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('撤销'));
+      for (
+        var i = 0;
+        i < 100 && (persona.persona.preset != 'sprig' || !avatar.hasCustom);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    await tester.pump();
+    expect(persona.persona.preset, 'sprig');
+    expect(avatar.hasCustom, isTrue);
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+    await tester.pumpAndSettle();
   });
 
   test('the summary survives a round trip and a bad one is dropped', () {

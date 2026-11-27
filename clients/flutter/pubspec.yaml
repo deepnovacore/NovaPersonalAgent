@@ -85,8 +85,10 @@ flutter:
   # docs/ASSET_PUBLICATION.md.
   assets:
     - assets/pets/nova.png
-    - assets/pets/anim/connecting.webp
-    - assets/pets/anim/connected.webp
+    - assets/pets/nova.webp
+    - assets/personas/sprig.webp
+    - assets/personas/mallow.webp
+    - assets/personas/pip.webp
     - assets/licenses/NovaDocumentSansSC-OFL.txt
     # Agent browser page script, adapted from Mika (Apache-2.0).
     - assets/browser/page.js

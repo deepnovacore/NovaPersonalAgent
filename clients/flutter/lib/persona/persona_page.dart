@@ -183,11 +183,17 @@ class _PersonaPageState extends State<PersonaPage> {
     Persona next, {
     required String done,
     Uint8List? image,
+    bool defaultPortrait = false,
   }) async {
     if (_applying) return false;
     setState(() => _applying = true);
     try {
-      return await _applyWhole(next, done: done, image: image);
+      return await _applyWhole(
+        next,
+        done: done,
+        image: image,
+        defaultPortrait: defaultPortrait,
+      );
     } finally {
       if (mounted) setState(() => _applying = false);
     }
@@ -198,12 +204,17 @@ class _PersonaPageState extends State<PersonaPage> {
     Persona next, {
     required String done,
     Uint8List? image,
+    bool defaultPortrait = false,
   }) async {
     final store = widget.persona;
     if (store == null) return false;
     final avatar = widget.avatar;
-    final portrait = image == null ? null : await avatar.installImage(image);
-    if (image != null && portrait == null) {
+    final portrait = image != null
+        ? await avatar.installImage(image)
+        : defaultPortrait
+        ? await avatar.installDefault()
+        : null;
+    if ((image != null || defaultPortrait) && portrait == null) {
       if (mounted) {
         _say(
           t('这张形象用不了，人设没有换。', 'That portrait can’t be used; nothing changed.'),
@@ -580,6 +591,40 @@ class _PersonaPageState extends State<PersonaPage> {
     );
   }
 
+  Future<void> _applyPreset(PersonaPreset preset) async {
+    final name = presetName(preset, widget.language);
+    // Nova's portrait is the built-in default, not a copy of it, so it keeps
+    // following the app's own artwork.
+    Uint8List? image;
+    if (preset.id != 'nova') {
+      try {
+        final data = await DefaultAssetBundle.of(context).load(preset.avatar);
+        image = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      } catch (_) {
+        if (mounted) {
+          _say(
+            t(
+              '这张形象用不了，人设没有换。',
+              'That portrait can’t be used; nothing changed.',
+            ),
+          );
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+    await _apply(
+      Persona(
+        name: name,
+        style: widget.language == 'zh' ? preset.styleZh : preset.styleEn,
+        preset: preset.id,
+      ),
+      done: t('已换成$name', 'Switched to $name'),
+      image: image,
+      defaultPortrait: image == null,
+    );
+  }
+
   Widget _presets(Persona persona) => SizedBox(
     height: 52,
     child: ListView(
@@ -590,23 +635,15 @@ class _PersonaPageState extends State<PersonaPage> {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
-              label: Text(preset.name),
+              avatar: ClipOval(
+                child: TickerMode(
+                  enabled: false,
+                  child: Image.asset(preset.avatar, cacheWidth: 72),
+                ),
+              ),
+              label: Text(presetName(preset, widget.language)),
               selected: persona.preset == preset.id,
-              onSelected: _applying
-                  ? null
-                  : (_) => _apply(
-                      Persona(
-                        name: preset.name,
-                        style: widget.language == 'zh'
-                            ? preset.styleZh
-                            : preset.styleEn,
-                        preset: preset.id,
-                      ),
-                      done: t(
-                        '已换成${preset.name}',
-                        'Switched to ${preset.name}',
-                      ),
-                    ),
+              onSelected: _applying ? null : (_) => _applyPreset(preset),
             ),
           ),
       ],
