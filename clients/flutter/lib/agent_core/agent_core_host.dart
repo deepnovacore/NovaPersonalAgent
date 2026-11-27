@@ -714,6 +714,7 @@ class AgentCoreHost extends ChangeNotifier {
       // read could carry that content out.
       final personalReads = {
         'profile_read',
+        'photos_summary',
         if (!allowLocalMemory) 'memory_recall',
       };
       final imageCache = <String, String?>{};

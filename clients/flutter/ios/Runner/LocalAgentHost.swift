@@ -76,7 +76,8 @@ import UserNotifications
     }
   }
   static func statuses() async -> [String: String] {
-    ["calendar": eventStatus(.event), "reminders": eventStatus(.reminder), "notifications": await notificationStatus()]
+    ["calendar": eventStatus(.event), "reminders": eventStatus(.reminder), "notifications": await notificationStatus(),
+     "photos": PhotoInsight.permissionStatus()]
   }
   static func notificationStatus() async -> String {
     switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
@@ -166,12 +167,13 @@ import UserNotifications
       // Connectors → Connect. Prompts only while Nova is on screen, and only
       // for what is still undecided (calendar asks for whichever of calendar
       // and reminders is); either way it replies with every current status.
-      guard let name = input["permission"] as? String, ["calendar", "notifications"].contains(name) else { throw LocalAgentError("invalid_permission") }
+      guard let name = input["permission"] as? String, ["calendar", "notifications", "photos"].contains(name) else { throw LocalAgentError("invalid_permission") }
       // A request queued behind an earlier dialog may arrive while that one
       // still leaves Nova inactive.
       if await NovaPermissionPrompts.readyToPrompt() {
         if name == "calendar" {
           for scope in ["calendar", "reminders"] { try? await tools.permission(scope) }
+        } else if name == "photos" { await PhotoInsight.request()
         } else { _ = await NovaPermissionPrompts.shared.requestNotifications() }
       }
       return await NovaPermissionPrompts.statuses()

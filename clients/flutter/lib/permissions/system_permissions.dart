@@ -10,7 +10,11 @@ import '../agent/local_agent.dart';
 /// reminders together: they are one row and one decision for the user.
 enum SystemPermission {
   calendar([PermissionPart.calendar, PermissionPart.reminders]),
-  notifications([PermissionPart.notifications]);
+  notifications([PermissionPart.notifications]),
+
+  /// The photo library, read only to tag it on this phone. Limited access
+  /// counts as granted here; [PhotoIndexer.access] tells the two apart.
+  photos([PermissionPart.photos]);
 
   const SystemPermission(this.parts);
 
@@ -20,7 +24,7 @@ enum SystemPermission {
 
 /// One OS answer. Calendar and reminders are separate EventKit grants, so a
 /// row can be half on.
-enum PermissionPart { calendar, reminders, notifications }
+enum PermissionPart { calendar, reminders, notifications, photos }
 
 enum PermissionStatus {
   notDetermined,

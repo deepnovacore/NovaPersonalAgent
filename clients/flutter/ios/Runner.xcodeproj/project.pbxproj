@@ -19,6 +19,7 @@
 		A11234567890ABCDEF000009 /* NovaScheduleCalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000009 /* NovaScheduleCalendar.swift */; };
 		A11234567890ABCDEF000003 /* LocalAgentHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000003 /* LocalAgentHost.swift */; };
 		A11234567890ABCDEF000002 /* LocalEventTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000002 /* LocalEventTools.swift */; };
+		A11234567890ABCDEF0000F1 /* PhotoInsight.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF0000F1 /* PhotoInsight.swift */; };
 		A11234567890ABCDEF000001 /* LocalNativeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000001 /* LocalNativeModel.swift */; };
 		A11234567890ABCDEF000000 /* LocalTaskJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000000 /* LocalTaskJournal.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
@@ -92,6 +93,7 @@
 		A01234567890ABCDEF000009 /* NovaScheduleCalendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaScheduleCalendar.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000003 /* LocalAgentHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalAgentHost.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000002 /* LocalEventTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalEventTools.swift; sourceTree = "<group>"; };
+		A01234567890ABCDEF0000F1 /* PhotoInsight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoInsight.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000001 /* LocalNativeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNativeModel.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000000 /* LocalTaskJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalTaskJournal.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
@@ -225,6 +227,7 @@
 				A01234567890ABCDEF000009 /* NovaScheduleCalendar.swift */,
 				A01234567890ABCDEF000003 /* LocalAgentHost.swift */,
 				A01234567890ABCDEF000002 /* LocalEventTools.swift */,
+				A01234567890ABCDEF0000F1 /* PhotoInsight.swift */,
 				A01234567890ABCDEF000001 /* LocalNativeModel.swift */,
 				A01234567890ABCDEF000000 /* LocalTaskJournal.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
@@ -435,6 +438,7 @@
 				A11234567890ABCDEF000009 /* NovaScheduleCalendar.swift in Sources */,
 				A11234567890ABCDEF000003 /* LocalAgentHost.swift in Sources */,
 				A11234567890ABCDEF000002 /* LocalEventTools.swift in Sources */,
+				A11234567890ABCDEF0000F1 /* PhotoInsight.swift in Sources */,
 				A11234567890ABCDEF000001 /* LocalNativeModel.swift in Sources */,
 				A11234567890ABCDEF000000 /* LocalTaskJournal.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,

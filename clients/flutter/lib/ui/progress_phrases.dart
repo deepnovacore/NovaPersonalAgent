@@ -71,6 +71,17 @@ String? progressPhrase(ProfileStageEvent event, String language) {
       return zh ? '排好了：${labels.first}' : 'Placed: ${labels.first}';
     case 'timeline_reviewing':
       return zh ? '快好了，再核对一下日期' : 'Almost done, checking the dates';
+
+    // Tagging the photo library on this phone.
+    case 'indexing':
+      final day = _day(event.date, zh);
+      if (day == null) return zh ? '在看你的照片…' : 'Looking through your photos…';
+      if (count == null || count <= 0) {
+        return zh ? '翻到 $day' : 'Up to $day';
+      }
+      return zh
+          ? '翻到 $day，那天拍了 $count 张'
+          : 'Up to $day: $count ${count == 1 ? 'photo' : 'photos'} that day';
   }
   return null;
 }
