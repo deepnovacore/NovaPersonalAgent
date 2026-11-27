@@ -10,9 +10,13 @@ class ExperienceChooser extends StatefulWidget {
     super.key,
     required this.catalog,
     this.language = 'en',
+    this.leave,
   });
   final SpaceCatalog catalog;
   final String language;
+
+  /// Asked before switching away from the Space this was opened from.
+  final Future<bool> Function()? leave;
   @override
   State<ExperienceChooser> createState() => _ExperienceChooserState();
 }
@@ -44,6 +48,8 @@ class _ExperienceChooserState extends State<ExperienceChooser> {
 
   Future<void> select(ExperiencePersona persona) async {
     if (busy) return;
+    if (widget.leave case final leave? when !await leave()) return;
+    if (!mounted) return;
     setState(() {
       busy = true;
       notice = null;
@@ -66,7 +72,8 @@ class _ExperienceChooserState extends State<ExperienceChooser> {
         if (!mounted) return;
         await widget.catalog.add(space);
       }
-      if (mounted) Navigator.pop(context);
+      // Back to the root: pages pushed from the Space being left go too.
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (_) {
       if (mounted) {
         setState(
@@ -83,16 +90,10 @@ class _ExperienceChooserState extends State<ExperienceChooser> {
 
   @override
   Widget build(BuildContext context) => NovaPage(
-    title: t('体验 Space', 'Experience Spaces'),
+    title: t('示例人物', 'Sample people'),
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Text(
-          t(
-            '选择示例人物，浏览示例资料。',
-            'Choose a sample persona and browse the sample data.',
-          ),
-        ),
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton(

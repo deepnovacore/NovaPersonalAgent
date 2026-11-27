@@ -1,11 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/call/call_task.dart';
 import 'package:nova_mobile/persona/persona.dart';
-import 'package:nova_mobile/persona/persona_fields.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -103,37 +101,6 @@ void main() {
       );
     },
   );
-
-  testWidgets('saving the persona can be undone in place', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final store = PersonaStore();
-    await store.load();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: PersonaFields(store: store)),
-      ),
-    );
-    final save = find.byKey(const ValueKey('persona.save'));
-    expect(tester.widget<FilledButton>(save).onPressed, isNull);
-    await tester.enterText(find.byKey(const ValueKey('persona.name')), '阿简');
-    await tester.enterText(find.byKey(const ValueKey('persona.style')), '温和幽默');
-    await tester.pump();
-    await tester.tap(save);
-    await tester.pumpAndSettle();
-    expect(store.persona.name, '阿简');
-    expect(store.persona.style, '温和幽默');
-    await tester.tap(find.byKey(const ValueKey('persona.undo')));
-    await tester.pumpAndSettle();
-    expect(store.persona.name, defaultAssistantName);
-    expect(store.persona.style, '');
-    expect(find.byKey(const ValueKey('persona.undo')), findsNothing);
-    await tester.enterText(
-      find.byKey(const ValueKey('persona.name')),
-      'a\u200bb',
-    );
-    await tester.pump();
-    expect(tester.widget<FilledButton>(save).onPressed, isNull);
-  });
 
   test('a third-party call speaks only a plain persona name', () {
     expect(callAssistantName(' 阿简 '), '阿简');

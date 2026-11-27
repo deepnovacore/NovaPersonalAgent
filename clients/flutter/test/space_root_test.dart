@@ -215,8 +215,8 @@ void main() {
           }
           expect(experienceStarts, 0);
           expect(ExperiencePersona.choices, isEmpty);
-          expect(find.text('体验 Space 暂不可用'), findsOneWidget);
-          expect(find.text('选择示例人物或兑换体验码'), findsNothing);
+          // Samples are reached from 「Nova 的样子」, never from here.
+          expect(find.textContaining('体验 Space'), findsNothing);
           expect(find.text('My Space'), findsOneWidget);
           expect(catalog.spaces, hasLength(2));
           await tester.pumpWidget(const SizedBox.shrink());

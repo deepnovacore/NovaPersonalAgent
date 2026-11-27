@@ -25,8 +25,11 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () =>
-                    showProviderCredentials(context, settings.credentials, language: 'zh'),
+                onPressed: () => showProviderCredentials(
+                  context,
+                  settings.credentials,
+                  language: 'zh',
+                ),
                 child: const Text('Open'),
               ),
             ),
@@ -38,7 +41,7 @@ void main() {
       // The provider already has a key, so its list comes first.
       await tester.tap(find.byKey(const ValueKey('provider.add')));
       await tester.pumpAndSettle();
-      const saved = '已保存的密钥不会回显；留空时使用此服务已保存的密钥';
+      const saved = '留空则沿用已保存的密钥';
       final secret = find.byKey(const ValueKey('provider.key'));
       expect(find.text(saved), findsOneWidget);
       expect(tester.widget<TextField>(secret).controller!.text, isEmpty);

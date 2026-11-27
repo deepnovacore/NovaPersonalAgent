@@ -1,0 +1,889 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../personal/local_diary.dart' show DiaryModel;
+import '../ui/components.dart';
+import '../ui/pet_avatar.dart';
+import '../ui/theme.dart';
+import 'persona.dart';
+import 'persona_draft.dart';
+import 'persona_file.dart';
+
+/// Opens 「Nova 的样子」: the one place the assistant's portrait, name and
+/// personality are changed. Without [persona] (a connected or sample Space)
+/// only the portrait is this device's to change.
+Future<void> openPersonaPage(
+  BuildContext context, {
+  required PetAvatarStore avatar,
+  PersonaStore? persona,
+  String name = defaultAssistantName,
+  DiaryModel? model,
+  VoidCallback? onModelServices,
+  void Function(BuildContext page)? onSamples,
+  String language = 'zh',
+}) => Navigator.of(context).push<void>(
+  CupertinoPageRoute(
+    builder: (_) => PersonaPage(
+      avatar: avatar,
+      persona: persona,
+      name: name,
+      model: model,
+      onModelServices: onModelServices,
+      onSamples: onSamples,
+      language: language,
+    ),
+  ),
+);
+
+/// Which file picker reads a `.nova-persona`; replaced in tests.
+@visibleForTesting
+Future<Uint8List?> Function() pickPersonaFile = () async {
+  final file = await FilePicker.pickFile(type: FileType.any);
+  final path = file?.path;
+  if (path == null) return null;
+  final handle = File(path);
+  if (await handle.length() > personaFileMaxBytes) {
+    throw const FormatException('persona_file_too_large');
+  }
+  return handle.readAsBytes();
+};
+
+class PersonaPage extends StatefulWidget {
+  const PersonaPage({
+    super.key,
+    required this.avatar,
+    this.persona,
+    this.name = defaultAssistantName,
+    this.model,
+    this.onModelServices,
+    this.onSamples,
+    this.language = 'zh',
+  });
+
+  final PetAvatarStore avatar;
+  final PersonaStore? persona;
+
+  /// Shown when there is no [persona] to read the name from.
+  final String name;
+
+  /// The cloud model that writes a personality from one line.
+  final DiaryModel? model;
+  final VoidCallback? onModelServices;
+
+  /// Opens the sample people; null hides the card.
+  final void Function(BuildContext page)? onSamples;
+  final String language;
+
+  @override
+  State<PersonaPage> createState() => _PersonaPageState();
+}
+
+/// What the one-line idea has produced so far.
+sealed class _Idea {}
+
+class _Drafting extends _Idea {}
+
+class _Drafted extends _Idea {
+  _Drafted(this.hint, this.draft);
+  final String hint;
+  final PersonaDraft draft;
+}
+
+/// No cloud model: the line itself can still become the personality.
+class _Plain extends _Idea {
+  _Plain(this.hint);
+  final String hint;
+}
+
+class _Failed extends _Idea {
+  _Failed(this.message);
+  final String message;
+}
+
+/// A shared persona read from a file, waiting to be used or dropped.
+typedef _Import = ({PersonaFile file, String? summary, String? sample});
+
+class _PersonaPageState extends State<PersonaPage> {
+  final _hint = TextEditingController();
+  final _cancel = Completer<void>();
+  _Idea? _idea;
+  _Import? _import;
+  String? _importError;
+  bool _reading = false;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    _hint.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    if (!_cancel.isCompleted) _cancel.complete();
+    _hint.dispose();
+    super.dispose();
+  }
+
+  Persona? get _current => widget.persona?.persona;
+  String get _name => _current?.name ?? widget.name;
+
+  /// Shows [text]; with [undo], a 撤销 that stays usable after this page
+  /// closes (its strings are read now). [closed] runs once it can no longer
+  /// be tapped.
+  void _say(
+    String text, {
+    Future<void> Function()? undo,
+    VoidCallback? closed,
+  }) {
+    final messenger = ScaffoldMessenger.of(context);
+    final undoLabel = t('撤销', 'Undo');
+    final failed = t('没能撤销，它刚刚又被改过。', 'Couldn’t undo; it changed again since.');
+    messenger.hideCurrentSnackBar();
+    final bar = messenger.showSnackBar(
+      SnackBar(
+        content: Text(text),
+        action: undo == null
+            ? null
+            : SnackBarAction(
+                label: undoLabel,
+                onPressed: () => unawaited(
+                  undo().catchError((Object _) {
+                    messenger.showSnackBar(SnackBar(content: Text(failed)));
+                  }),
+                ),
+              ),
+      ),
+    );
+    if (closed != null) unawaited(bar.closed.then((_) => closed()));
+  }
+
+  /// Every change goes in whole and can be taken back from the same bar.
+  Future<bool> _apply(
+    Persona next, {
+    required String done,
+    Uint8List? image,
+  }) async {
+    final store = widget.persona;
+    if (store == null) return false;
+    final avatar = widget.avatar;
+    final portrait = image == null ? null : await avatar.installImage(image);
+    if (image != null && portrait == null) {
+      if (mounted) {
+        _say(
+          t('这张形象用不了，人设没有换。', 'That portrait can’t be used; nothing changed.'),
+        );
+      }
+      return false;
+    }
+    try {
+      final previous = await store.apply(
+        name: next.name,
+        style: next.style,
+        summary: next.summary,
+        preset: next.preset,
+        expectedVersion: store.persona.version,
+      );
+      final version = store.persona.version;
+      if (!mounted) {
+        if (portrait != null) await avatar.discard(portrait);
+        return true;
+      }
+      var undoing = false;
+      _say(
+        done,
+        // Whole or not at all: the persona goes back first (refused if it
+        // changed since), then the portrait; a portrait that won't go back
+        // puts the persona forward again.
+        undo: () async {
+          undoing = true;
+          try {
+            await store.apply(
+              name: previous.name,
+              style: previous.style,
+              summary: previous.summary,
+              preset: previous.preset,
+              expectedVersion: version,
+            );
+            if (portrait != null && !await avatar.restore(portrait)) {
+              await store.apply(
+                name: next.name,
+                style: next.style,
+                summary: next.summary,
+                preset: next.preset,
+                expectedVersion: version + 1,
+              );
+              throw StateError('stale');
+            }
+          } finally {
+            if (portrait != null) await avatar.discard(portrait);
+          }
+        },
+        // Tapping 撤销 also closes the bar; only an untouched bar discards.
+        closed: portrait == null
+            ? null
+            : () {
+                if (!undoing) unawaited(avatar.discard(portrait));
+              },
+      );
+      return true;
+    } catch (_) {
+      if (portrait != null) await avatar.restore(portrait);
+      if (mounted) _say(t('没保存成功，请再试一次。', 'Couldn’t save. Please try again.'));
+      return false;
+    }
+  }
+
+  Future<void> _changePortrait() async {
+    final avatar = widget.avatar;
+    final choice = await showNovaActions(
+      context,
+      language: widget.language,
+      actions: [
+        (
+          value: 'pick',
+          label: t('从相册选择', 'Choose from photos'),
+          destructive: false,
+        ),
+        if (avatar.hasCustom)
+          (
+            value: 'reset',
+            label: t('用默认形象', 'Use the default'),
+            destructive: false,
+          ),
+      ],
+    );
+    if (choice == 'pick') await avatar.pickCustomImage();
+    if (choice == 'reset') await avatar.resetToDefault();
+  }
+
+  Future<void> _editName() async {
+    final current = _current!;
+    final value = await editTextSheet(
+      context,
+      language: widget.language,
+      title: t('名字', 'Name'),
+      value: current.name,
+      limit: personaNameMax,
+    );
+    if (value == null || value == current.name || !mounted) return;
+    if (!personaNameValid(value)) {
+      _say(t('这个名字用不了，换一个试试。', 'That name can’t be used. Try another.'));
+      return;
+    }
+    await _apply(
+      Persona(
+        name: value,
+        style: current.style,
+        summary: current.summary,
+        preset: current.preset,
+      ),
+      done: t('已改名', 'Name changed'),
+    );
+  }
+
+  Future<void> _editStyle() async {
+    final current = _current!;
+    final value = await editTextSheet(
+      context,
+      language: widget.language,
+      title: t('性格', 'Personality'),
+      value: current.style,
+      hint: t(
+        '比如：毒舌但心软的猫；像老派绅士一样讲究',
+        'For example: a sharp-tongued cat with a soft heart',
+      ),
+      limit: personaStyleMax,
+      lines: 4,
+    );
+    if (value == null || value == current.style || !mounted) return;
+    if (value.contains('<!--')) {
+      _say(t('这段性格里有用不了的字符。', 'That text has characters that can’t be used.'));
+      return;
+    }
+    // A hand-written style has no written gist; it is read off the text.
+    await _apply(
+      Persona(name: current.name, style: value, preset: current.preset),
+      done: t('已换成新性格', 'New personality in place'),
+    );
+  }
+
+  Future<void> _draft({String? previous}) async {
+    final hint = _hint.text.trim();
+    if (hint.isEmpty || _idea is _Drafting) return;
+    FocusScope.of(context).unfocus();
+    final model = widget.model;
+    if (model == null) {
+      setState(() => _idea = _Plain(hint));
+      return;
+    }
+    setState(() => _idea = _Drafting());
+    _Idea result;
+    try {
+      result = _Drafted(
+        hint,
+        await draftPersona(
+          model,
+          language: widget.language,
+          assistantName: _name,
+          hint: hint,
+          previous: previous,
+          cancelled: _cancel.future,
+        ),
+      );
+    } on StateError catch (error) {
+      if (!mounted) return;
+      result = error.message == 'no_model'
+          ? _Plain(hint)
+          : _Failed(t('没生成出来，再试一次。', 'Nothing came back. Try again.'));
+    } on ArgumentError {
+      if (!mounted) return;
+      result = _Failed(
+        t('这句话里没有能用的描述。', 'There’s nothing usable in that line.'),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      result = _Failed(t('没生成出来，再试一次。', 'Nothing came back. Try again.'));
+    }
+    if (mounted) setState(() => _idea = result);
+  }
+
+  Future<void> _use(String style, String? summary) async {
+    final current = _current!;
+    final applied = await _apply(
+      Persona(
+        name: current.name,
+        style: style.substring(0, style.length.clamp(0, personaStyleMax)),
+        summary: summary,
+      ),
+      done: t('已换成新性格', 'New personality in place'),
+    );
+    if (applied && mounted) {
+      _hint.clear();
+      setState(() => _idea = null);
+    }
+  }
+
+  Future<void> _readFile() async {
+    if (_reading) return;
+    setState(() {
+      _reading = true;
+      _importError = null;
+      _import = null;
+    });
+    try {
+      final bytes = await pickPersonaFile();
+      if (bytes == null) return;
+      final file = parsePersonaFile(bytes, widget.language);
+      if (!mounted) return;
+      setState(() => _import = (file: file, summary: null, sample: null));
+      final model = widget.model;
+      if (model == null || file.style.isEmpty) return;
+      try {
+        final draft = await draftPersona(
+          model,
+          language: widget.language,
+          assistantName: file.name,
+          style: file.style,
+          cancelled: _cancel.future,
+        );
+        if (mounted && _import?.file == file) {
+          setState(
+            () => _import = (
+              file: file,
+              summary: draft.summary,
+              sample: draft.sample,
+            ),
+          );
+        }
+      } catch (_) {
+        // The preview line is a nicety; the file is usable without it.
+      }
+    } on FormatException catch (error) {
+      if (mounted) {
+        setState(
+          () => _importError = error.message == 'persona_file_too_large'
+              ? t('这个人设文件太大了。', 'That persona file is too large.')
+              : t('这不是一个能用的人设文件。', 'That isn’t a usable persona file.'),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _importError = t('这个文件打不开。', 'That file won’t open.'));
+      }
+    } finally {
+      if (mounted) setState(() => _reading = false);
+    }
+  }
+
+  Future<void> _useImport(_Import preview) async {
+    final applied = await _apply(
+      Persona(
+        name: preview.file.name,
+        style: preview.file.style,
+        summary: preview.summary,
+      ),
+      image: preview.file.avatar,
+      done: t('已换成${preview.file.name}', 'Switched to ${preview.file.name}'),
+    );
+    if (applied && mounted) setState(() => _import = null);
+  }
+
+  String _avatarError(String code) => switch (code) {
+    'image_too_large' => t(
+      '图片超过 8 MB，请选择更小的图片。',
+      'The image is larger than 8 MB. Choose a smaller one.',
+    ),
+    'image_decode_failed' || 'image_encode_failed' => t(
+      '无法读取这张图片，请换一张。',
+      'Could not read this image. Try another one.',
+    ),
+    _ => t('未能保存形象，请重试。', 'Could not save the portrait. Please retry.'),
+  };
+
+  /// 「Nova 的样子」 but 「阿简的样子」: a space only after a Latin name.
+  String _of(String name, String zh) =>
+      RegExp(r'[A-Za-z0-9]$').hasMatch(name) ? '$name $zh' : '$name$zh';
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.avatar, ?widget.persona]),
+    builder: (context, _) => NovaPage(
+      title: t(_of(_name, '的样子'), 'How $_name shows up'),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          0,
+          8,
+          0,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: [
+          _portrait(),
+          const SizedBox(height: 12),
+          if (_current case final persona?) ...[
+            if (publicPersonaPresets.length >= 2) _presets(persona),
+            NovaSection(
+              surface: Nova.sheetCell,
+              children: [
+                _field(
+                  'persona.name',
+                  t('名字', 'Name'),
+                  persona.name,
+                  _editName,
+                ),
+                _field(
+                  'persona.style',
+                  t('性格', 'Personality'),
+                  personaSummary(persona, widget.language),
+                  _editStyle,
+                ),
+              ],
+            ),
+            _ideaField(),
+            ..._ideaResult(),
+            _importRow(),
+            ..._importResult(),
+          ] else
+            NovaSection(
+              surface: Nova.sheetCell,
+              children: [_field('persona.name', t('名字', 'Name'), _name, null)],
+            ),
+          if (widget.onSamples case final open?) _samples(open),
+        ],
+      ),
+    ),
+  );
+
+  Widget _portrait() {
+    final error = widget.avatar.error;
+    return Column(
+      children: [
+        PetAvatar(
+          store: widget.avatar,
+          size: 96,
+          borderRadius: BorderRadius.circular(48),
+        ),
+        CupertinoButton(
+          key: const ValueKey('persona.portrait'),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          minimumSize: const Size(44, 44),
+          onPressed: widget.avatar.busy ? null : _changePortrait,
+          child: Text(
+            t('换形象', 'Change portrait'),
+            style: TextStyle(
+              color: Nova.accent,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        if (error != null) NovaNotice(_avatarError(error)),
+      ],
+    );
+  }
+
+  Widget _presets(Persona persona) => SizedBox(
+    height: 52,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      children: [
+        for (final preset in publicPersonaPresets)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: Text(preset.name),
+              selected: persona.preset == preset.id,
+              onSelected: (_) => _apply(
+                Persona(
+                  name: preset.name,
+                  style: widget.language == 'zh'
+                      ? preset.styleZh
+                      : preset.styleEn,
+                  preset: preset.id,
+                ),
+                done: t('已换成${preset.name}', 'Switched to ${preset.name}'),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _field(String key, String label, String value, VoidCallback? onTap) =>
+      CupertinoListTile(
+        key: ValueKey(key),
+        backgroundColor: Nova.sheetCell,
+        backgroundColorActivated: Nova.cellPressed,
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 14, 12),
+        leading: Text(
+          label,
+          style: TextStyle(color: Nova.secondary, fontSize: 15),
+        ),
+        leadingSize: 56,
+        leadingToTitle: 8,
+        title: Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: Nova.text, fontSize: 15, height: 1.35),
+        ),
+        trailing: onTap == null ? null : const CupertinoListTileChevron(),
+        onTap: onTap,
+      );
+
+  Widget _box({required Widget child, Color? border}) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: Nova.sheetCell,
+        borderRadius: BorderRadius.circular(NovaRadius.panel + 2),
+        border: border == null ? null : Border.all(color: border, width: 2),
+      ),
+      child: child,
+    ),
+  );
+
+  Widget _ideaField() {
+    final drafting = _idea is _Drafting;
+    final ready = _hint.text.trim().isNotEmpty && !drafting;
+    return _box(
+      border: _idea is _Drafted ? Nova.voice : null,
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 14),
+            child: Icon(LucideIcons.sparkles, size: 18, color: Nova.voice),
+          ),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('persona.idea'),
+              controller: _hint,
+              maxLength: personaHintMax,
+              textInputAction: TextInputAction.go,
+              onSubmitted: (_) => _draft(),
+              style: const TextStyle(fontSize: 15, height: 1.4),
+              decoration: InputDecoration(
+                hintText: t('用一句话描述它…', 'Describe it in one line…'),
+                counterText: '',
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.fromLTRB(10, 13, 6, 13),
+              ),
+            ),
+          ),
+          if (drafting)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else if (ready)
+            IconButton(
+              key: const ValueKey('persona.idea.go'),
+              tooltip: t('生成', 'Write it'),
+              icon: Icon(LucideIcons.arrowUp, size: 20, color: Nova.accent),
+              onPressed: _draft,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buttons({
+    required String primary,
+    required VoidCallback onPrimary,
+    String? secondary,
+    VoidCallback? onSecondary,
+    String keyPrefix = 'persona.idea',
+  }) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: Row(
+      children: [
+        Expanded(
+          child: FilledButton(
+            key: ValueKey('$keyPrefix.use'),
+            onPressed: onPrimary,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(44),
+              shape: const StadiumBorder(),
+            ),
+            child: Text(primary),
+          ),
+        ),
+        if (secondary != null) ...[
+          const SizedBox(width: 10),
+          TextButton(
+            key: ValueKey('$keyPrefix.other'),
+            onPressed: onSecondary,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(96, 44),
+              backgroundColor: Nova.inset,
+              foregroundColor: Nova.text,
+              shape: const StadiumBorder(),
+            ),
+            child: Text(secondary),
+          ),
+        ],
+      ],
+    ),
+  );
+
+  Widget _preview(List<Widget> children) => _box(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    ),
+  );
+
+  List<Widget> _ideaResult() => switch (_idea) {
+    _Drafted(:final hint, :final draft) => [
+      _preview([
+        Text(
+          t('它会这样跟你说话', 'It would talk to you like this'),
+          style: NovaText.caption,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          t('「${draft.sample}」', '“${draft.sample}”'),
+          style: TextStyle(color: Nova.text, fontSize: 16, height: 1.55),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          t('性格：${draft.summary}', 'Personality: ${draft.summary}'),
+          style: NovaText.caption,
+        ),
+        _buttons(
+          primary: t('就用这个', 'Use this'),
+          onPrimary: () => _use(draft.style, draft.summary),
+          secondary: t('换一个', 'Another'),
+          onSecondary: () {
+            if (_hint.text.trim().isEmpty) _hint.text = hint;
+            unawaited(_draft(previous: draft.style));
+          },
+        ),
+      ]),
+    ],
+    _Plain(:final hint) => [
+      _preview([
+        Text(
+          t(
+            '没有配置云端模型，写不了示范台词。可以先把这句话直接当性格用。',
+            'No cloud model is set up, so there’s no sample line. You can use the line itself as the personality.',
+          ),
+          style: NovaText.caption,
+        ),
+        _buttons(
+          primary: t('就用这句', 'Use this line'),
+          onPrimary: () => _use(hint, null),
+          secondary: widget.onModelServices == null
+              ? null
+              : t('配置模型', 'Set up a model'),
+          onSecondary: widget.onModelServices,
+        ),
+      ]),
+    ],
+    _Failed(:final message) => [NovaNotice(message)],
+    _ => const [],
+  };
+
+  Widget _importRow() => _box(
+    child: CupertinoListTile(
+      key: const ValueKey('persona.import'),
+      backgroundColor: Colors.transparent,
+      backgroundColorActivated: Nova.cellPressed,
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 14, 12),
+      leading: Icon(LucideIcons.upload, size: 18, color: Nova.text),
+      leadingSize: 18,
+      leadingToTitle: 10,
+      title: Text(
+        t('导入人设文件', 'Import a persona file'),
+        style: TextStyle(color: Nova.text, fontSize: 15),
+      ),
+      trailing: _reading
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : null,
+      onTap: _reading ? null : _readFile,
+    ),
+  );
+
+  List<Widget> _importResult() {
+    if (_importError case final error?) return [NovaNotice(error)];
+    final preview = _import;
+    if (preview == null) return const [];
+    final file = preview.file;
+    return [
+      _preview([
+        Row(
+          children: [
+            if (file.avatar case final image?) ...[
+              ClipOval(
+                child: Image(
+                  // Untrusted bytes: decoded no larger than they are shown,
+                  // on both axes.
+                  image: ResizeImage(
+                    MemoryImage(image),
+                    width: (44 * MediaQuery.devicePixelRatioOf(context)).ceil(),
+                    height: (44 * MediaQuery.devicePixelRatioOf(context))
+                        .ceil(),
+                    policy: ResizeImagePolicy.fit,
+                  ),
+                  width: 44,
+                  height: 44,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) =>
+                      const SizedBox.square(dimension: 44),
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(child: Text(file.name, style: NovaText.heading)),
+          ],
+        ),
+        if (preview.sample case final sample?) ...[
+          const SizedBox(height: 10),
+          Text(
+            t('「$sample」', '“$sample”'),
+            style: TextStyle(color: Nova.text, fontSize: 16, height: 1.55),
+          ),
+        ],
+        if (file.style.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            t(
+              '性格：${preview.summary ?? personaSummary(Persona(style: file.style), widget.language)}',
+              'Personality: ${preview.summary ?? personaSummary(Persona(style: file.style), widget.language)}',
+            ),
+            style: NovaText.caption,
+          ),
+        ],
+        _buttons(
+          keyPrefix: 'persona.import',
+          primary: t('就用这个', 'Use this'),
+          onPrimary: () => _useImport(preview),
+          secondary: t('不用了', 'Not now'),
+          onSecondary: () => setState(() => _import = null),
+        ),
+      ]),
+    ];
+  }
+
+  Widget _samples(void Function(BuildContext) open) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+    child: Material(
+      color: Nova.sheetCell,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Nova.separator),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('persona.samples'),
+        onTap: () => open(context),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Nova.voice.withValues(alpha: Nova.dark ? .2 : .12),
+                  shape: BoxShape.circle,
+                ),
+                child: SizedBox.square(
+                  dimension: 40,
+                  child: Icon(
+                    LucideIcons.usersRound,
+                    size: 19,
+                    color: Nova.voice,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t('换个示例人物看看', 'Try a sample person'),
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      t(
+                        '在体验 Space 里，不动你的数据',
+                        'In a sample Space; your data stays as is',
+                      ),
+                      style: TextStyle(color: Nova.secondary, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(LucideIcons.chevronRight, size: 16, color: Nova.tertiary),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}

@@ -1,4 +1,5 @@
 import '../persona/persona.dart';
+import '../persona/persona_page.dart';
 import '../persona/profile_remark.dart';
 import '../space/space_root.dart';
 import '../experience/persona.dart';
@@ -8,6 +9,7 @@ import '../experience/experience_code_dialog.dart';
 import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
+import '../space/space_samples.dart';
 import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -1695,8 +1697,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               ],
               subtitles: {
                 'on': _t(
-                  'Nova 会在打开应用时，把最近几天你说的话和事项发给当前对话模型，写成日记',
-                  'When the app is open, Nova sends what you said and kept over the last few days to your current chat model to write its diary',
+                  '用最近几天的对话和事项，交给云端模型来写',
+                  'Written by a cloud model from the last few days’ chats and items',
                 ),
                 'off': _t('已写的日记会保留', 'Entries already written are kept'),
               },
@@ -1768,23 +1770,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return MyOverview(
       onSettings: () => unawaited(_settings()),
       assistantName: _assistantName,
-      personaEditable: _ownPersona != null,
+      personaSummary: switch (_ownPersona) {
+        final persona? => personaSummary(persona.persona, language),
+        null => null,
+      },
       avatar: PetAvatar(
         store: petAvatarStore,
-        size: 44,
-        borderRadius: BorderRadius.circular(22),
+        size: 64,
+        borderRadius: BorderRadius.circular(32),
       ),
       onExperienceCode: _canUseExperience
           ? () => unawaited(_openExperienceCode())
           : null,
-      onPetAvatar: () => unawaited(
-        showPetAvatarSettings(
-          context,
-          petAvatarStore,
-          language: language,
-          persona: _ownPersona,
-        ),
-      ),
+      onNova: () => unawaited(_openNova()),
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
@@ -2533,6 +2531,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PreferredSizeWidget _novaBar() => NovaHomeHeader(
     avatar: petAvatarStore,
     persona: _ownPersona,
+    onAvatar: () => unawaited(_openNova()),
     compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
     language: language,
     calling: _voiceLive,

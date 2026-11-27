@@ -139,13 +139,6 @@ Future<String?> _showSpeechCredentials(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  t(
-                    '仅配置不支持对话模型测试的语音服务。对话服务密钥请返回「配置密钥」管理。',
-                    'For speech services without chat model testing. Manage chat service keys in Configure keys.',
-                  ),
-                ),
-                const SizedBox(height: 12),
                 if (current.isEmpty)
                   Text(t('服务密钥：未配置', 'Provider credentials: Not configured')),
                 for (final entry in current)
@@ -358,8 +351,8 @@ Future<String?> _editCredential(
                   decoration: InputDecoration(
                     labelText: t('API 密钥', 'API key'),
                     helperText: t(
-                      '已保存的密钥不会回显；留空时保留此服务已配置的密钥',
-                      'Saved keys stay hidden. Leave blank to keep this provider’s configured key.',
+                      '留空则沿用已保存的密钥',
+                      'Leave blank to keep the saved key',
                     ),
                     helperMaxLines: 2,
                   ),
@@ -378,14 +371,6 @@ Future<String?> _editCredential(
                       child: Text(t('还没有密钥？去获取', 'No key yet? Get one')),
                     ),
                   ),
-                const SizedBox(height: 12),
-                Text(
-                  t(
-                    '密钥保存在本机安全存储中，由这台设备上的所有 Space 共用。修改密钥会影响所有使用它的 Space。ChatGPT 登录不能代替语音服务所需的 API 密钥。',
-                    'Credentials stay in secure storage on this device and are shared by all Spaces. Editing a key affects every Space using it. ChatGPT sign-in does not provide a voice API key.',
-                  ),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
                 if (error != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),

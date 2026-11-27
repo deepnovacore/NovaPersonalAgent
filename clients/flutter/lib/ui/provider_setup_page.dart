@@ -130,6 +130,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
       return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
     });
   }
+
   bool get _isCustom => _preset == null;
   bool get _urlEditable => _isCustom;
   bool get _showModel => _noList || _manual;
@@ -470,14 +471,8 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         child: ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 32),
           children: [
-            _text(
-              _view.securityText ??
-                  copy.t(
-                    '对话和任务所需内容会发送给所选模型服务。API 密钥保存在本机安全存储中，由这台设备上的所有 Space 共用；模型选择各自独立。修改密钥会影响所有使用它的 Space。',
-                    'Content needed for conversations and tasks is sent to the selected model provider. API keys stay in secure storage on this device and are shared by all Spaces; model choices remain separate. Editing a key affects every Space using it.',
-                  ),
-              pad: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-            ),
+            if (_view.securityText case final security?)
+              _text(security, pad: const EdgeInsets.fromLTRB(20, 4, 20, 14)),
             if (_merged)
               _text(
                 copy.t(
@@ -704,7 +699,6 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   ),
                 ),
               ),
-            _text(copy.keyNote),
           ],
         ),
       ),
@@ -1309,14 +1303,6 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 child: Text(
                   copy.truncatedNote(listing.models.length),
                   key: const ValueKey('provider.truncated'),
-                  style: TextStyle(color: Nova.secondary, fontSize: 13),
-                ),
-              ),
-            if (options.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: Text(
-                  copy.modelsNote,
                   style: TextStyle(color: Nova.secondary, fontSize: 13),
                 ),
               ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -10,8 +11,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../persona/persona.dart';
-import '../persona/persona_fields.dart';
 import 'theme.dart';
 
 /// Approved public character media, kept byte-identical to the reviewed copy.
@@ -29,6 +28,15 @@ const petAvatarMaxDimension = 512;
 /// Versioned prefix written under the application-support directory. A new
 /// file name makes Flutter's FileImage cache see a new provider identity.
 const petAvatarFilePrefix = 'pet-avatar-';
+
+/// A portrait replaced by [PetAvatarStore.installImage] while its undo is
+/// open. Never the current avatar of any Space, so leftovers from a closed
+/// app are removed on the next load.
+const petAvatarUndoPrefix = 'pet-avatar-undo-';
+
+/// What [PetAvatarStore.installImage] put in place and what it set aside:
+/// [kept] is the replaced file, or null when the default was showing.
+typedef PetAvatarUndo = ({String installed, String? kept});
 
 /// Legacy fixed name from before versioned writes; still cleaned up on reset.
 const petAvatarLegacyFileName = 'pet-avatar.png';
@@ -120,6 +128,9 @@ class PetAvatarStore extends ChangeNotifier {
   final Future<bool> Function(String value)? _writePreference;
 
   bool _loaded = false, _busy = false, _disposed = false;
+
+  /// Files set aside by [installImage] for [restore].
+  final _kept = <String>{};
   String? _customPath, _error;
   int _revision = 0;
 
@@ -178,6 +189,26 @@ class PetAvatarStore extends ChangeNotifier {
     _customPath = path;
     _loaded = true;
     _notify();
+    unawaited(_pruneUndo());
+  }
+
+  /// Removes portraits set aside for an undo that a closed app never used.
+  Future<void> _pruneUndo() async {
+    try {
+      final directory = await _supportDirectory();
+      if (!await directory.exists()) return;
+      await for (final entry in directory.list()) {
+        final name = entry.path.split(Platform.pathSeparator).last;
+        if (entry is File &&
+            name.startsWith(petAvatarUndoPrefix) &&
+            !_kept.contains(entry.path) &&
+            entry.path != _customPath) {
+          await _deleteAvatarFile(entry.path);
+        }
+      }
+    } catch (_) {
+      // Leftovers are harmless; the next load tries again.
+    }
   }
 
   Future<String?> _pathFromPreferences(
@@ -235,13 +266,27 @@ class PetAvatarStore extends ChangeNotifier {
   ///
   /// Returns true only when a new avatar was written. Cancelling the picker
   /// returns false without an error; failures set [error].
-  Future<bool> pickCustomImage() async {
+  Future<bool> pickCustomImage() => _install(_pickImage ?? _pickFromGallery);
+
+  /// Installs [bytes] (e.g. a shared persona's portrait) like a picked image,
+  /// setting the replaced file aside for [restore] until [discard]. Null on
+  /// failure.
+  Future<PetAvatarUndo?> installImage(Uint8List bytes) async {
+    PetAvatarUndo? undo;
+    await _install(() async => bytes, keep: (value) => undo = value);
+    return undo;
+  }
+
+  Future<bool> _install(
+    Future<Uint8List?> Function() read, {
+    void Function(PetAvatarUndo undo)? keep,
+  }) async {
     if (_busy || _disposed) return false;
     _busy = true;
     _error = null;
     _notify();
     try {
-      final bytes = await (_pickImage ?? _pickFromGallery)();
+      final bytes = await read();
       if (bytes == null) return false;
       if (bytes.length > petAvatarMaxInputBytes) {
         _error = 'image_too_large';
@@ -276,9 +321,15 @@ class PetAvatarStore extends ChangeNotifier {
         return false;
       }
       _revision++;
+      String? kept;
       if (previous != null && previous != next.path) {
-        await _deleteAvatarFile(previous);
+        if (keep != null) {
+          kept = await _setAside(previous, directory);
+        } else {
+          await _deleteAvatarFile(previous);
+        }
       }
+      keep?.call((installed: next.path, kept: kept));
       return true;
     } on PetAvatarFailure catch (failure) {
       _error = failure.code;
@@ -290,6 +341,83 @@ class PetAvatarStore extends ChangeNotifier {
       _busy = false;
       _notify();
     }
+  }
+
+  /// Moves [path] under the undo prefix. Only a file this store wrote in
+  /// its own directory is moved; anything else, or a file that won't move,
+  /// stays where it is.
+  Future<String> _setAside(String path, Directory directory) async {
+    var kept = path;
+    final name = path.split(Platform.pathSeparator).last;
+    final owned =
+        File(path).parent.absolute.path == directory.absolute.path &&
+        name.startsWith(petAvatarFilePrefix) &&
+        !name.startsWith(petAvatarUndoPrefix);
+    if (!owned) {
+      _kept.add(kept);
+      return kept;
+    }
+    try {
+      kept = (await File(path).rename(
+        '${directory.path}${Platform.pathSeparator}$petAvatarUndoPrefix${DateTime.now().microsecondsSinceEpoch}.png',
+      )).path;
+    } catch (_) {}
+    _kept.add(kept);
+    return kept;
+  }
+
+  /// Puts back what [undo] replaced, only while its portrait is still the
+  /// one showing. The restored file gets a fresh name, so it never carries
+  /// the undo prefix as a current avatar.
+  Future<bool> restore(PetAvatarUndo undo) async {
+    if (_busy || _disposed || _customPath != undo.installed) return false;
+    final kept = undo.kept;
+    if (kept != null && (!_kept.contains(kept) || !await File(kept).exists())) {
+      return false;
+    }
+    _busy = true;
+    try {
+      String? path = kept;
+      final name = kept?.split(Platform.pathSeparator).last ?? '';
+      if (kept != null && name.startsWith(petAvatarUndoPrefix)) {
+        final directory = await _supportDirectory();
+        path = (await File(kept).rename(
+          '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.png',
+        )).path;
+        _kept.remove(kept);
+      }
+      _customPath = path;
+      _error = null;
+      if (!await _persist()) {
+        _customPath = undo.installed;
+        _error = 'image_failed';
+        if (path != null) {
+          try {
+            _kept.add((await File(path).rename(kept!)).path);
+          } catch (_) {
+            _kept.add(path);
+          }
+        }
+        return false;
+      }
+      if (kept != null) _kept.remove(kept);
+      _revision++;
+      await _deleteAvatarFile(undo.installed);
+      return true;
+    } catch (_) {
+      _error = 'image_failed';
+      return false;
+    } finally {
+      _busy = false;
+      _notify();
+    }
+  }
+
+  /// Gives up the chance to undo [undo]: its set-aside file goes.
+  Future<void> discard(PetAvatarUndo undo) async {
+    final kept = undo.kept;
+    if (kept == null || !_kept.remove(kept) || kept == _customPath) return;
+    await _deleteAvatarFile(kept);
   }
 
   Future<Uint8List?> _pickFromGallery() async {
@@ -340,6 +468,10 @@ class PetAvatarStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final path in _kept) {
+      if (path != _customPath) unawaited(_deleteAvatarFile(path));
+    }
+    _kept.clear();
     super.dispose();
   }
 }
@@ -415,233 +547,4 @@ class PetAvatar extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// The app-bar identity: the pet avatar and the assistant name on one row.
-/// Tapping it opens the same avatar settings as the Settings entry.
-class PetAvatarTitle extends StatelessWidget {
-  const PetAvatarTitle({
-    super.key,
-    required this.store,
-    this.language = 'zh',
-    this.title = 'Nova',
-    this.subtitle,
-  });
-
-  final PetAvatarStore store;
-  final String language;
-  final String title;
-
-  /// A second line under the name, e.g. the Space this chat belongs to.
-  final String? subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = language == 'zh' ? '$title · 头像' : '$title · Avatar';
-    return Semantics(
-      button: true,
-      label: label,
-      child: Tooltip(
-        message: language == 'zh' ? '头像' : 'Avatar',
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () =>
-              showPetAvatarSettings(context, store, language: language),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PetAvatar(store: store, size: 30),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: subtitle == null
-                      ? Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: -.5,
-                          ),
-                        )
-                      // Two lines must fit the 64 pt toolbar at large text
-                      // sizes too.
-                      : MediaQuery.withClampedTextScaling(
-                          maxScaleFactor: 1.3,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: NovaText.heading.copyWith(
-                                  letterSpacing: -.2,
-                                ),
-                              ),
-                              Text(
-                                subtitle!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Nova.secondary,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Opens the pet avatar settings sheet.
-/// With [persona], the sheet is the whole "我的样子": portrait, name and
-/// style. Connected to a Space the Host owns the persona, so it is omitted.
-Future<void> showPetAvatarSettings(
-  BuildContext context,
-  PetAvatarStore store, {
-  String language = 'zh',
-  PersonaStore? persona,
-}) => showModalBottomSheet<void>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  builder: (context) => _PetAvatarSettingsSheet(
-    store: store,
-    language: language,
-    persona: persona,
-  ),
-);
-
-class _PetAvatarSettingsSheet extends StatelessWidget {
-  const _PetAvatarSettingsSheet({
-    required this.store,
-    required this.language,
-    this.persona,
-  });
-
-  final PetAvatarStore store;
-  final String language;
-  final PersonaStore? persona;
-
-  String _errorText(String code, String Function(String, String) t) =>
-      switch (code) {
-        'image_too_large' => t(
-          '图片超过 8 MB，请选择更小的图片。',
-          'The image is larger than 8 MB. Choose a smaller one.',
-        ),
-        'image_decode_failed' || 'image_encode_failed' => t(
-          '无法读取这张图片，请换一张。',
-          'Could not read this image. Try another one.',
-        ),
-        _ => t('未能保存头像，请重试。', 'Could not save the avatar. Please retry.'),
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    String t(String zh, String en) => language == 'zh' ? zh : en;
-    return SingleChildScrollView(
-      child: ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final error = store.error;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              10,
-              20,
-              16 + MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: Nova.separator,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  persona == null
-                      ? t('头像', 'Avatar')
-                      : t('我的样子', 'How I show up'),
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                PetAvatar(store: store, size: 96),
-                const SizedBox(height: 10),
-                Text(
-                  t('仅保存在本机', 'Saved on this device only'),
-                  style: TextStyle(fontSize: 12, color: Nova.secondary),
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      _errorText(error, t),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: Nova.red),
-                    ),
-                  ),
-                const SizedBox(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: store.busy ? null : store.pickCustomImage,
-                    icon: const Icon(LucideIcons.image, size: 18),
-                    label: Text(t('从相册选择', 'Choose image')),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: store.busy || !store.hasCustom
-                        ? null
-                        : store.resetToDefault,
-                    icon: const Icon(LucideIcons.rotateCcw, size: 18),
-                    label: Text(t('恢复默认', 'Restore default')),
-                  ),
-                ),
-                if (store.busy)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 12),
-                    child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                if (persona case final persona?) ...[
-                  const SizedBox(height: 20),
-                  PersonaFields(store: persona, language: language),
-                ],
-                const SizedBox(height: 4),
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(t('完成', 'Done')),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
 }

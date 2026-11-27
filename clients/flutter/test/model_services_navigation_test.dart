@@ -170,10 +170,7 @@ void main() {
       expect(find.text('Offline voice'), findsOneWidget);
       expect(find.text('Installed'), findsOneWidget);
       expect(find.text('On-device chat model'), findsOneWidget);
-      expect(
-        find.textContaining('On-device models can only chat.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('On-device models only chat'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());

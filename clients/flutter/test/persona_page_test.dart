@@ -1,0 +1,398 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/persona/persona.dart';
+import 'package:nova_mobile/persona/persona_draft.dart';
+import 'package:nova_mobile/persona/persona_file.dart';
+import 'package:nova_mobile/persona/persona_page.dart';
+import 'package:nova_mobile/ui/pet_avatar.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _reply =
+    '{"style":"像个靠谱的老同学：说话简短务实，偶尔损你两句，但时间和结果照常说清楚。","summary":"简短、务实、有点毒舌","sample":"又熬到这个点？明早九点有会。"}';
+
+void main() {
+  late Directory support;
+  late PetAvatarStore avatar;
+  late PersonaStore persona;
+
+  setUp(() async {
+    support = await Directory.systemTemp.createTemp('nova-persona-page-');
+  });
+
+  /// Stores are made inside each widget test, so their futures belong to
+  /// its fake-async zone.
+  Future<void> stores() async {
+    SharedPreferences.setMockInitialValues({});
+    avatar = PetAvatarStore(supportDirectory: () async => support);
+    persona = PersonaStore();
+    await persona.load();
+  }
+
+  tearDown(() async {
+    if (support.existsSync()) await support.delete(recursive: true);
+  });
+
+  Future<void> pump(
+    WidgetTester tester, {
+    PersonaStore? store,
+    Future<String> Function(List<Map<String, dynamic>>)? model,
+    VoidCallback? onModelServices,
+    void Function(BuildContext)? onSamples,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PersonaPage(
+          avatar: avatar,
+          persona: store,
+          name: 'Nova',
+          model: model == null ? null : (messages, _) => model(messages),
+          onModelServices: onModelServices,
+          onSamples: onSamples,
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> idea(WidgetTester tester, String text) async {
+    await tester.enterText(find.byKey(const ValueKey('persona.idea')), text);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('persona.idea.go')));
+    await tester.pumpAndSettle();
+  }
+
+  /// Lets the undo bar time out so no timer outlives the test.
+  Future<void> settleBar(WidgetTester tester) async {
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a line becomes a personality only after a preview, and undo '
+      'takes it back', (tester) async {
+    await stores();
+    final asked = <List<Map<String, dynamic>>>[];
+    await pump(
+      tester,
+      store: persona,
+      model: (messages) async {
+        asked.add(messages);
+        return _reply;
+      },
+    );
+    expect(find.text('Nova 的样子'), findsOneWidget);
+    expect(find.text('换形象'), findsOneWidget);
+    expect(find.text('温和、直接，偶尔开个玩笑'), findsOneWidget);
+    // Only reviewed public presets exist, and one is not a choice.
+    expect(find.byType(ChoiceChip), findsNothing);
+    await idea(tester, '像个靠谱的老同学，说话简短，偶尔损我两句');
+    expect(
+      jsonDecode(asked.single.last['content'] as String)['idea'],
+      '像个靠谱的老同学，说话简短，偶尔损我两句',
+    );
+    expect(find.text('它会这样跟你说话'), findsOneWidget);
+    expect(find.text('「又熬到这个点？明早九点有会。」'), findsOneWidget);
+    expect(find.text('性格：简短、务实、有点毒舌'), findsOneWidget);
+    // Nothing changes until it is chosen.
+    expect(persona.persona.style, '');
+
+    await tester.tap(find.byKey(const ValueKey('persona.idea.other')));
+    await tester.pumpAndSettle();
+    expect(
+      jsonDecode(asked.last.last['content'] as String)['previous'],
+      startsWith('像个靠谱的老同学'),
+    );
+
+    await tester.tap(find.text('就用这个'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.style, startsWith('像个靠谱的老同学'));
+    expect(persona.persona.summary, '简短、务实、有点毒舌');
+    expect(find.text('已换成新性格'), findsOneWidget);
+    expect(find.text('简短、务实、有点毒舌'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.style, '');
+    expect(persona.persona.summary, isNull);
+    await settleBar(tester);
+  });
+
+  testWidgets('without a cloud model the line itself can be used', (
+    tester,
+  ) async {
+    await stores();
+    var setup = 0;
+    await pump(
+      tester,
+      store: persona,
+      model: (_) async => throw StateError('no_model'),
+      onModelServices: () => setup++,
+    );
+    await idea(tester, '毒舌但心软的猫');
+    expect(find.textContaining('没有配置云端模型'), findsOneWidget);
+    await tester.tap(find.text('配置模型'));
+    expect(setup, 1);
+    await tester.tap(find.text('就用这句'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.style, '毒舌但心软的猫');
+    expect(persona.persona.summary, isNull);
+    await settleBar(tester);
+  });
+
+  testWidgets('a reply that is not a draft says so and changes nothing', (
+    tester,
+  ) async {
+    await stores();
+    await pump(tester, store: persona, model: (_) async => 'sure!');
+    await idea(tester, '老派绅士');
+    expect(find.text('没生成出来，再试一次。'), findsOneWidget);
+    expect(persona.persona.style, '');
+  });
+
+  testWidgets('a persona file is previewed, then applied with undo', (
+    tester,
+  ) async {
+    await stores();
+    final previous = pickPersonaFile;
+    addTearDown(() => pickPersonaFile = previous);
+    pickPersonaFile = () async => Uint8List.fromList(
+      utf8.encode(
+        jsonEncode({
+          'format': 'nova-persona',
+          'version': 1,
+          'name': '小满',
+          'style': {'zh-CN': '慢条斯理，爱讲道理', 'en': 'Unhurried'},
+          'extra': 'ignored',
+        }),
+      ),
+    );
+    await pump(
+      tester,
+      store: persona,
+      model: (_) async => '{"summary":"慢条斯理","sample":"别急，我们一件一件来。"}',
+    );
+    await tester.tap(find.text('导入人设文件'));
+    await tester.pumpAndSettle();
+    expect(find.text('小满'), findsOneWidget);
+    expect(find.text('「别急，我们一件一件来。」'), findsOneWidget);
+    expect(find.text('性格：慢条斯理'), findsOneWidget);
+    await tap(tester, find.byKey(const ValueKey('persona.import.use')));
+    expect(persona.persona.name, '小满');
+    expect(persona.persona.style, '慢条斯理，爱讲道理');
+    expect(find.text('已换成小满'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.name, defaultAssistantName);
+    await settleBar(tester);
+
+    pickPersonaFile = () async => Uint8List.fromList(utf8.encode('{}'));
+    await tester.tap(find.text('导入人设文件'));
+    await tester.pumpAndSettle();
+    expect(find.text('这不是一个能用的人设文件。'), findsOneWidget);
+  });
+
+  testWidgets('undoing an import puts the portrait back too', (tester) async {
+    await stores();
+    final previous = pickPersonaFile;
+    addTearDown(() => pickPersonaFile = previous);
+    final png = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawRect(
+        const Rect.fromLTWH(0, 0, 8, 8),
+        Paint()..color = const Color(0xff237c68),
+      );
+      final image = await recorder.endRecording().toImage(8, 8);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data!.buffer.asUint8List();
+    });
+    pickPersonaFile = () async => Uint8List.fromList(
+      utf8.encode(
+        jsonEncode({
+          'format': 'nova-persona',
+          'version': 1,
+          'name': '小满',
+          'avatar': 'data:image/png;base64,${base64Encode(png!)}',
+        }),
+      ),
+    );
+    await pump(tester, store: persona);
+    await tester.tap(find.text('导入人设文件'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('persona.import.use')),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('persona.import.use')));
+      for (var i = 0; i < 50 && persona.persona.name != '小满'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    await tester.pump();
+    expect(persona.persona.name, '小满');
+    expect(avatar.hasCustom, isTrue);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('撤销'));
+      for (
+        var i = 0;
+        i < 50 && persona.persona.name != defaultAssistantName;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    await tester.pump();
+    expect(avatar.hasCustom, isFalse);
+    expect(persona.persona.name, defaultAssistantName);
+    // The bar went up in real time; take it down so its timer goes too.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('renaming goes through the sheet and can be undone', (
+    tester,
+  ) async {
+    await stores();
+    await pump(tester, store: persona);
+    await tester.tap(find.byKey(const ValueKey('persona.name')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '阿简');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.name, '阿简');
+    expect(find.text('阿简的样子'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.name, defaultAssistantName);
+    await settleBar(tester);
+  });
+
+  testWidgets('a Space that owns its persona elsewhere shows the portrait and '
+      'the name only; the sample card shows only when there are samples', (
+    tester,
+  ) async {
+    await stores();
+    await pump(tester);
+    expect(find.text('换形象'), findsOneWidget);
+    expect(find.byKey(const ValueKey('persona.idea')), findsNothing);
+    expect(find.text('导入人设文件'), findsNothing);
+    expect(find.text('换个示例人物看看'), findsNothing);
+    var opened = 0;
+    await pump(tester, onSamples: (_) => opened++);
+    await tester.tap(find.text('换个示例人物看看'));
+    expect(opened, 1);
+    expect(find.text('在体验 Space 里，不动你的数据'), findsOneWidget);
+  });
+
+  test('a summary is written, else read off the style, else the default', () {
+    expect(personaSummary(const Persona(summary: '简短'), 'zh'), '简短');
+    expect(personaSummary(const Persona(style: '温柔耐心。说话慢。'), 'zh'), '温柔耐心');
+    expect(personaSummary(Persona(style: '长' * 30), 'zh'), '${'长' * 24}…');
+    expect(personaSummary(Persona.initial, 'en'), 'Warm, direct, the odd joke');
+    // Only Nova is a reviewed public preset.
+    expect(publicPersonaPresets.map((p) => p.id), ['nova']);
+  });
+
+  test('the summary survives a round trip and a bad one is dropped', () {
+    const value = Persona(name: '阿简', style: 's', summary: '简短');
+    expect(Persona.fromJson(value.toJson()), value);
+    expect(
+      Persona.fromJson({'name': '阿简', 'summary': 'x' * 80}).summary,
+      isNull,
+    );
+  });
+
+  test('a draft reply is checked before it is shown', () {
+    expect(acceptPersonaDraft('```json\n$_reply\n```').summary, '简短、务实、有点毒舌');
+    expect(
+      () => acceptPersonaDraft('{"style":"a","sample":"b"}'),
+      throwsFormatException,
+    );
+    expect(
+      acceptPersonaDraft(
+        '{"summary":"慢","sample":"嗯"}',
+        style: '慢条斯理<!--x',
+      ).style,
+      '慢条斯理x',
+    );
+    // A pasted key never reaches the model, and a line of only a key is
+    // nothing to draft.
+    expect(
+      () => personaDraftMessages(
+        language: 'zh',
+        assistantName: 'Nova',
+        hint: 'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789',
+      ),
+      throwsArgumentError,
+    );
+    final named = personaDraftMessages(
+      language: 'zh',
+      assistantName: 'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789',
+      style: '慢条斯理',
+    );
+    expect(
+      jsonDecode(named.last['content'] as String)['assistant_name'],
+      defaultAssistantName,
+    );
+  });
+
+  test('persona files are read as untrusted data', () {
+    List<int> bytes(Map<String, Object?> value) =>
+        utf8.encode(jsonEncode(value));
+    final file = parsePersonaFile(
+      bytes({
+        'format': 'nova-persona',
+        'version': 1,
+        'name': ' 小满 ',
+        'style': {'zh-CN': ' 慢 ', 'en': 'Slow'},
+      }),
+      'en',
+    );
+    expect(file.name, '小满');
+    expect(file.style, 'Slow');
+    expect(file.avatar, isNull);
+    for (final bad in [
+      {'format': 'other', 'version': 1, 'name': 'a'},
+      {'format': 'nova-persona', 'version': 2, 'name': 'a'},
+      {'format': 'nova-persona', 'version': 1, 'name': ''},
+      {'format': 'nova-persona', 'version': 1, 'name': 'a', 'style': '<!--'},
+      {'format': 'nova-persona', 'version': 1, 'name': 'a', 'avatar': 'x'},
+      {
+        'format': 'nova-persona',
+        'version': 1,
+        'name': 'sk-proj-abcdefghijklmnopqrstuvwxyz0123',
+      },
+    ]) {
+      expect(
+        () => parsePersonaFile(bytes(bad), 'zh'),
+        throwsFormatException,
+        reason: '$bad',
+      );
+    }
+    expect(
+      () => parsePersonaFile(List.filled(personaFileMaxBytes + 1, 32), 'zh'),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          'persona_file_too_large',
+        ),
+      ),
+    );
+  });
+}
