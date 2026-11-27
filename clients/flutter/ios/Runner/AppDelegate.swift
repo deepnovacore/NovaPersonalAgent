@@ -122,7 +122,10 @@ import Network
         }
         guard call.method == "open", let args = call.arguments as? [String:Any],
               let text = args["url"] as? String, let url = URL(string:text),
-              url.scheme == "https", url.host == "auth.openai.com", url.path == "/api/accounts/authorize",
+              // Only the account sign-in pages Nova starts: ChatGPT and OpenRouter.
+              url.scheme == "https",
+              (url.host == "auth.openai.com" && url.path == "/api/accounts/authorize")
+                || (url.host == "openrouter.ai" && url.path == "/auth"),
               self.chatGptBrowser == nil,
               let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow })?.rootViewController else { reply(false); return }
         var presenter = root

@@ -93,6 +93,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('退出此账号'));
       await tester.pumpAndSettle();
+      // Signing out asks once more; dismissing keeps the account.
+      expect(find.text('退出后要重新登录才能用这个账号对话。'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect((await accounts.active())!['access_token'], isNotNull);
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('退出此账号'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('退出此账号').last);
+      await tester.pumpAndSettle();
 
       final notice = tester.widget<NovaNotice>(find.byType(NovaNotice));
       expect(notice.text, '已在本机退出，远程撤销未确认。可在 ChatGPT 设置中断开应用。');
