@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,15 +16,24 @@ class AutoRead {
   static final enabled = ValueNotifier<bool>(false);
   static Future<void>? _loading;
 
-  /// Reads the saved switch once; later calls reuse the first read.
+  /// A [set] has been made: whatever [load] read before it is stale.
+  static bool _touched = false;
+
+  /// Set once the first failed automatic reading was told to the user, so the
+  /// notice shows at most once per app run.
+  static bool failureNoticed = false;
+
+  /// Reads the saved switch once; later calls reuse the first read. A [set]
+  /// made before the read finishes wins over it.
   static Future<void> load() => _loading ??= () async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      enabled.value = prefs.getBool(prefsKey) ?? false;
+      if (!_touched) enabled.value = prefs.getBool(prefsKey) ?? false;
     } catch (_) {}
   }();
 
   static Future<void> set(bool value) async {
+    _touched = true;
     enabled.value = value;
     try {
       await (await SharedPreferences.getInstance()).setBool(prefsKey, value);
@@ -33,6 +43,8 @@ class AutoRead {
   @visibleForTesting
   static void reset() {
     _loading = null;
+    _touched = false;
+    failureNoticed = false;
     enabled.value = false;
   }
 
@@ -60,22 +72,28 @@ class AutoRead {
   }
 
   /// Splits [text] at sentence ends into pieces short enough to synthesize
-  /// one at a time (a clip holds at most about 50 seconds).
+  /// one at a time (a clip holds at most about 50 seconds). A '.' ends a
+  /// sentence only before whitespace or the end, so numbers and addresses stay
+  /// whole; an over-long sentence is cut by characters, never inside an emoji
+  /// or other grapheme cluster.
   static List<String> pieces(String text, {int max = 160}) {
     final out = <String>[];
     var current = '';
-    for (final m in RegExp(r'[^。！？!?；;\n]+[。！？!?；;\n]*').allMatches(text)) {
+    for (final m in _sentence.allMatches(text)) {
       var sentence = m.group(0)!.trim();
       if (sentence.isEmpty) continue;
-      while (sentence.length > max) {
+      var chars = sentence.characters;
+      while (chars.length > max) {
         if (current.isNotEmpty) {
           out.add(current);
           current = '';
         }
-        out.add(sentence.substring(0, max));
-        sentence = sentence.substring(max);
+        out.add(chars.take(max).toString());
+        chars = chars.skip(max);
       }
-      if (current.isNotEmpty && current.length + 1 + sentence.length > max) {
+      sentence = chars.toString();
+      if (current.isNotEmpty &&
+          current.characters.length + 1 + chars.length > max) {
         out.add(current);
         current = '';
       }
@@ -84,4 +102,8 @@ class AutoRead {
     if (current.isNotEmpty) out.add(current);
     return out;
   }
+
+  static final _sentence = RegExp(
+    r'(?:[^。！？!?；;\n.]|\.(?!\s|$))+(?:[。！？!?；;\n]|\.(?=\s|$))*',
+  );
 }

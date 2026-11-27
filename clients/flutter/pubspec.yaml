@@ -39,6 +39,7 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   mobile_scanner: 7.4.2
+  characters: ^1.4.1
   crypto: ^3.0.7
   cryptography: ^2.7.0
   pointycastle: ^4.0.0

@@ -135,11 +135,14 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Speaks [text]. [id] names the clip for caching; null never caches (a
   /// preview). [config] overrides the saved settings (an unsaved draft).
+  /// [proceed] is asked once more after any wait for an earlier clip to stop,
+  /// right before this one takes over; false means it is no longer wanted.
   Future<SpeechResult> speak(
     Object ownerTag,
     String text, {
     String? id,
     VoiceConfiguration? config,
+    bool Function()? proceed,
   }) async {
     final yields = _yields, other = _current;
     if (other != null && other != this) await other.stop();
@@ -147,7 +150,7 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
     do {
       await stop();
     } while (_run != null);
-    if (_disposed || yields != _yields) {
+    if (_disposed || yields != _yields || proceed?.call() == false) {
       return const SpeechResult(SpeechOutcome.stopped);
     }
     final run = _run = _Run(ownerTag);
