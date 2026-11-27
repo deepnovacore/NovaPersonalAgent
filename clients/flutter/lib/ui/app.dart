@@ -390,6 +390,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     };
     final previous = _evidenceGrants;
     _evidenceGrants = granted;
+    // The empty Timeline offers Connectors only while no calendar is allowed.
+    if (previous != null &&
+        (previous.length != granted.length || !previous.containsAll(granted)) &&
+        mounted) {
+      setState(() {});
+    }
     if (previous != null && !previous.containsAll(granted)) {
       profileGeneration?.wake();
     }
@@ -1221,6 +1227,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     syncing: feishu?.collection.running ?? false,
     language: language,
   );
+
+  /// Whether the empty Timeline should send the user to Connectors: Feishu
+  /// needs reconnecting, or nothing feeds it yet (no Feishu, no calendar and
+  /// no Photos connected on this phone).
+  bool _timelineNeedsSource(({String hint, bool connect}) hint) {
+    if (!hint.connect) return false;
+    if (feishu?.auth.configured ?? false) return true;
+    final calendar =
+        _permissions.part(PermissionPart.calendar) == PermissionStatus.granted;
+    final photos =
+        (_photos?.index.enabled ?? false) &&
+        _permissions.status(SystemPermission.photos) ==
+            PermissionStatus.granted;
+    return !calendar && !photos;
+  }
 
   /// The pet portrait beside Nova's progress lines.
   Widget get _progressAvatar => PetAvatar(
@@ -2993,7 +3014,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           emptyHint: profileHint.hint,
                                           onAction: (draft) =>
                                               unawaited(_delegate(draft)),
-                                          onOpenConnectors: profileHint.connect
+                                          connectHint:
+                                              (feishu?.auth.configured ?? false)
+                                              ? profileHint.hint
+                                              : null,
+                                          onOpenConnectors:
+                                              _timelineNeedsSource(profileHint)
                                               ? () =>
                                                     unawaited(_openConnectors())
                                               : null,

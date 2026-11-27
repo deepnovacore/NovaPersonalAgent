@@ -167,7 +167,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('On-device voice'), findsOneWidget);
       expect(find.text('Offline voice and on-device chat'), findsOneWidget);
-      expect(find.text('Offline voice pack'), findsOneWidget);
+      expect(find.text('Offline voice'), findsOneWidget);
       expect(find.text('Installed'), findsOneWidget);
       expect(find.text('On-device chat model'), findsOneWidget);
       expect(

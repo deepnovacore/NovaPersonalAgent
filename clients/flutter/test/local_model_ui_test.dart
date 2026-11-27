@@ -250,7 +250,7 @@ void main() {
         manager.total(iosDefaultAsrId) + manager.total(iosDefaultTtsId),
       );
       await _pumpRow(tester, LocalModelRow.voicePack(manager));
-      expect(find.text('听写和朗读不用联网 · 约 $size'), findsOneWidget);
+      expect(find.text('没网也能语音输入和朗读 · $size'), findsOneWidget);
       await tester.tap(_key('localModels.voicePack.download'));
       await tester.pump();
       expect(manager.calls, ['download $iosDefaultAsrId']);
@@ -347,7 +347,7 @@ void main() {
       await _pumpRow(tester, LocalModelRow.voicePack(manager));
       await tester.tap(_key('localModels.voicePack.download'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('离线语音包约'), findsOneWidget);
+      expect(find.textContaining('离线语音约'), findsOneWidget);
       await tester.tap(_key('localModels.cellular.use'));
       await tester.pumpAndSettle();
       expect(manager.policies, [true]);
@@ -696,10 +696,10 @@ void main() {
     testWidgets('a phone with too little memory gets a greyed row, no action', (
       tester,
     ) async {
-      final manager = _FakeManager(ramGB: 6);
+      final manager = _FakeManager(ramGB: 4);
       await _pumpRow(tester, LocalModelRow.chat(manager));
       expect(find.text('这台手机内存不够'), findsOneWidget);
-      expect(find.text('本地对话需要 8 GB 内存，离线语音仍可用'), findsOneWidget);
+      expect(find.text('本地对话需要 6 GB 内存，离线语音仍可用'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
       // Offline voice needs less and stays available.
       await _pumpRow(tester, LocalModelRow.voicePack(manager));
@@ -725,7 +725,7 @@ void main() {
       await _openEditor(
         tester,
         _LocalBackend(),
-        localModels: _FakeManager(ramGB: 6),
+        localModels: _FakeManager(ramGB: 4),
       );
       expect(find.text('On-device'), findsNothing);
     });
@@ -982,7 +982,7 @@ void main() {
         expect(settings.asrSaves, 0);
         expect(
           find.text(
-            'The offline voice pack was deleted. Download it before saving, or choose another service.',
+            'Offline voice was deleted. Download it before saving, or choose another service.',
           ),
           findsOneWidget,
         );

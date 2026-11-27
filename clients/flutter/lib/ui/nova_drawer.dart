@@ -135,23 +135,6 @@ class NovaDrawer extends StatelessWidget {
                 ],
               ),
             ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: Nova.separator, width: .5),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-                child: _Row(
-                  key: const ValueKey('drawer.settings'),
-                  icon: LucideIcons.settings2,
-                  label: _t('设置', 'Settings'),
-                  chevron: true,
-                  onTap: () => _closeThen(context, onSettings),
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -200,6 +183,12 @@ class NovaDrawer extends StatelessWidget {
               ? null
               : () => _closeThen(context, action.onTap!),
         ),
+      IconButton(
+        key: const ValueKey('drawer.settings'),
+        tooltip: _t('设置', 'Settings'),
+        icon: const Icon(LucideIcons.settings, size: 20),
+        onPressed: () => _closeThen(context, onSettings),
+      ),
     ],
   );
 

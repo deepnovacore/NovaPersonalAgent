@@ -112,7 +112,7 @@
       "capabilities": {"vision": false, "tools": false, "taskExecution": "unsupported", "mobileUse": "unsupported"},
       "requirements": {
         "macos": {"minRamGB": 8, "recommendedRamGB": 8},
-        "ios": {"minRamGB": 8, "recommendedRamGB": 8}
+        "ios": {"minRamGB": 6, "recommendedRamGB": 8}
       },
       "runtime": {"contextTokens": 4096},
       "files": [

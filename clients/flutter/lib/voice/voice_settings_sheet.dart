@@ -200,8 +200,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           _speech != null);
 
   String get _missingSaveMessage => t(
-    '离线语音包已删除。下载完成后才能保存，或换一个语音服务。',
-    'The offline voice pack was deleted. Download it before saving, or choose another service.',
+    '离线语音已删除。下载完成后才能保存，或换一个语音服务。',
+    'Offline voice was deleted. Download it before saving, or choose another service.',
   );
 
   /// On-device recognition or synthesis has no address, key or voice to set.
@@ -210,8 +210,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           padding: const EdgeInsets.only(top: 12),
           child: Text(
             t(
-              '离线语音包已删除，下载后才能用。',
-              'The offline voice pack was deleted. Download it to use it.',
+              '离线语音已删除，下载后才能用。',
+              'Offline voice was deleted. Download it to use it.',
             ),
             key: ValueKey(asr ? 'ASR.localMissing' : 'TTS.localMissing'),
             style: NovaText.caption.copyWith(color: Nova.red),

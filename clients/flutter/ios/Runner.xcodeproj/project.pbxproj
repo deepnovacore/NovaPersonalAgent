@@ -492,9 +492,11 @@
 		249021D3217E4FDB00AE95B9 /* Profile */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_PUSH_SHARED_IDENTIFIER = com.nova.novaMobile.push.shared;
-				NOVA_PUSH_EXTENSION_IDENTIFIER = com.nova.novaMobile.NotificationService;
-				NOVA_SHARE_EXTENSION_IDENTIFIER = com.nova.novaMobile.ShareExtension;
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
+				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
+				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
+				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
 				NOVA_APNS_ENVIRONMENT = production;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -559,7 +561,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.nova.novaMobile;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
@@ -575,7 +577,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.nova.novaMobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).RunnerTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -592,7 +594,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.nova.novaMobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).RunnerTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
@@ -607,7 +609,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.nova.novaMobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).RunnerTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
@@ -617,9 +619,11 @@
 		97C147031CF9000F007C117D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_PUSH_SHARED_IDENTIFIER = com.nova.novaMobile.push.shared;
-				NOVA_PUSH_EXTENSION_IDENTIFIER = com.nova.novaMobile.NotificationService;
-				NOVA_SHARE_EXTENSION_IDENTIFIER = com.nova.novaMobile.ShareExtension;
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
+				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
+				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
+				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
 				NOVA_APNS_ENVIRONMENT = development;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -678,9 +682,11 @@
 		97C147041CF9000F007C117D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_PUSH_SHARED_IDENTIFIER = com.nova.novaMobile.push.shared;
-				NOVA_PUSH_EXTENSION_IDENTIFIER = com.nova.novaMobile.NotificationService;
-				NOVA_SHARE_EXTENSION_IDENTIFIER = com.nova.novaMobile.ShareExtension;
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
+				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
+				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
+				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
 				NOVA_APNS_ENVIRONMENT = production;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -747,7 +753,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.nova.novaMobile;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -770,7 +776,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.nova.novaMobile;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;

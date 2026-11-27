@@ -21,7 +21,6 @@ final _id = RegExp(r'^[a-z0-9][a-z0-9.-]{0,63}$');
 final _fileName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
 final _sha256 = RegExp(r'^[0-9a-f]{64}$');
 final _extractEntry = RegExp(r'^(?:\*|[A-Za-z0-9][A-Za-z0-9._-]{0,127}/?)$');
-const _gib = 1024 * 1024 * 1024;
 
 enum LocalModelFit { unsupported, supported, recommended }
 
@@ -127,8 +126,9 @@ class LocalModel {
 
   /// Device fit from physical memory alone, as the desktop `assessModel` does for iOS.
   LocalModelFit iosFit(int ramBytes) {
-    // Marketing "8 GB" devices report slightly less than 8 GiB of physical memory.
-    final ramGB = ramBytes / _gib + 0.25;
+    // iPhones report physical memory below their marketed size (a "6 GB"
+    // phone reports about 5.5 GiB), so compare in nominal decimal gigabytes.
+    final ramGB = (ramBytes / 1e9).round();
     if (ramGB < ios.minRamGB) return LocalModelFit.unsupported;
     return ramGB < ios.recommendedRamGB
         ? LocalModelFit.supported

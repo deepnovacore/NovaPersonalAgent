@@ -7,6 +7,12 @@ See docs/acceptance.md, docs/parity.md and docs/environment.md for actual eviden
 and missing gates. The former native iOS client has been removed; this is the only iPhone client.
 No Apple development team is committed; select yours in Xcode or pass `DEVELOPMENT_TEAM`.
 
+The iOS project builds as **Nova Dev** (`com.nova.novaMobile.dev`) by default, so
+development and device builds install beside the TestFlight app instead of replacing it.
+All app, extension, App Group and keychain identifiers derive from `NOVA_BUNDLE_ID_BASE`.
+TestFlight builds come only from `tool/ios/archive_testflight.sh`, which switches back to
+`com.nova.novaMobile` / NovaCore; see the script header for its environment.
+
 Run `flutter pub get`, `flutter test`, and `flutter analyze` from this directory. `flutter test` skips
 the `live` and `golden` suites (see `dart_test.yaml`); opt in with `flutter test --run-skipped --tags live <file>`.
 Use external SDK/cache/build storage as documented in the approved migration design.

@@ -210,7 +210,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
 
   Future<String?> _askAboutCellular() {
     final name = widget.voicePack
-        ? t('离线语音包', 'The offline voice pack')
+        ? t('离线语音', 'Offline voice')
         : t('本地对话模型', 'The on-device chat model');
     final size = localModelSize(_total);
     return showModalBottomSheet<String>(
@@ -529,14 +529,14 @@ class _LocalModelRowState extends State<LocalModelRow> {
   @override
   Widget build(BuildContext context) {
     final title = widget.voicePack
-        ? t('离线语音包', 'Offline voice pack')
+        ? t('离线语音', 'Offline voice')
         : t('本地对话模型', 'On-device chat model');
     final icon = widget.voicePack ? LucideIcons.mic : LucideIcons.cpu;
     final size = localModelSize(_total);
     final summary = widget.voicePack
         ? t(
-            '听写和朗读不用联网 · 约 $size',
-            'Dictation and read-aloud offline · about $size',
+            '没网也能语音输入和朗读 · $size',
+            'Voice input and read-aloud without a network · $size',
           )
         : '${_models.single.name} · $size';
     final key = widget.voicePack ? 'voicePack' : 'chat';
