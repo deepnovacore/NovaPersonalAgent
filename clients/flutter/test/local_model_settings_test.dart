@@ -168,6 +168,74 @@ void main() {
       },
     );
 
+    test(
+      'switching back restores the cloud model the local one replaced',
+      () async {
+        final native = _Native();
+        final settings = ModelSettings(native: native);
+        // Nothing was ever left for the local model: nothing to go back to.
+        expect(await settings.useLastCloud(), isFalse);
+        await settings.useLocal(iosLocalLlmId);
+        expect(await settings.useLastCloud(), isFalse);
+        expect((await settings.read())!.isLocal, isTrue);
+
+        await settings.save(
+          endpoint: 'https://model.example/v1',
+          model: 'cloud',
+          key: 'secret',
+        );
+        await settings.useLocal(iosLocalLlmId);
+        // Choosing local again keeps the cloud model it first replaced.
+        await settings.useLocal(iosLocalLlmId);
+        native.calls.clear();
+        expect(await settings.useLastCloud(), isTrue);
+        final read = (await settings.read())!;
+        expect(read.model, 'cloud');
+        expect(read.key, 'secret');
+        expect(read.isLocal, isFalse);
+        expect(native.methods, contains('saveModelSettings'));
+      },
+    );
+
+    test('a cloud model picked since is kept, not replaced', () async {
+      final settings = ModelSettings(native: _Native());
+      await settings.save(
+        endpoint: 'https://model.example/v1',
+        model: 'first',
+        key: 'secret',
+      );
+      await settings.useLocal(iosLocalLlmId);
+      await settings.save(
+        endpoint: 'https://model.example/v1',
+        model: 'second',
+        key: 'secret',
+      );
+      expect(await settings.useLastCloud(), isTrue);
+      expect((await settings.read())!.model, 'second');
+      // A clear made since is kept too: nothing to go back to.
+      await settings.useLocal(iosLocalLlmId);
+      await settings.clearConversationSelection();
+      expect(await settings.useLastCloud(), isFalse);
+      expect(await settings.hasConversationSelection(), isFalse);
+    });
+
+    test(
+      'switching back fails, changing nothing, once its key is gone',
+      () async {
+        final settings = ModelSettings(native: _Native());
+        await settings.save(
+          endpoint: 'https://model.example/v1',
+          model: 'cloud',
+          key: 'secret',
+        );
+        await settings.useLocal(iosLocalLlmId);
+        final [credential] = await settings.credentials.list();
+        await settings.credentials.delete(credential.id);
+        expect(await settings.useLastCloud(), isFalse);
+        expect((await settings.read())!.isLocal, isTrue);
+      },
+    );
+
     test('a cloud model can be chosen again after the local one', () async {
       final native = _Native();
       final settings = ModelSettings(native: native);

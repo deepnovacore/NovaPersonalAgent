@@ -19,18 +19,34 @@ class NovaLocalAi {
       .map((event) => event as Map<Object?, Object?>);
 
   /// Downloads [url] to [partPath] in a background URLSession, resuming paused data for the same URL.
-  /// Completes once [partPath] holds exactly [expectedBytes].
+  /// Completes once [partPath] holds exactly [expectedBytes]. With [allowExpensive] false the task
+  /// never uses cellular or a personal hotspot: the system holds it until Wi-Fi. A running download
+  /// of [key] keeps the policy it started with until it is paused with [cancelFetch].
   Future<void> fetch({
     required String key,
     required Uri url,
     required String partPath,
     required int expectedBytes,
+    bool allowExpensive = true,
   }) => _channel.invokeMethod<void>('fetch', {
     'key': key,
     'url': url.toString(),
     'partPath': partPath,
     'expectedBytes': expectedBytes,
+    'allowExpensive': allowExpensive,
   });
+
+  /// The network right now: [expensive] is cellular or a personal hotspot, [constrained] is Low
+  /// Data Mode. An unknown path reads as neither, and not [satisfied].
+  Future<({bool expensive, bool constrained, bool satisfied})>
+  networkPath() async {
+    final path = await _channel.invokeMapMethod<String, Object?>('networkPath');
+    return (
+      expensive: path?['expensive'] == true,
+      constrained: path?['constrained'] == true,
+      satisfied: path?['satisfied'] == true,
+    );
+  }
 
   /// Throttled to at most five events per second per key.
   Stream<({String key, int receivedBytes})> get downloadProgress => events

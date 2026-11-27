@@ -68,6 +68,8 @@ class ModelSettings {
 
   final String _scopedKey = SpaceStorage.secureKey(storageKey);
   final String _supportKey = SpaceStorage.secureKey(supportStorageKey);
+  final String _lastCloudKey = SpaceStorage.secureKey(lastCloudStorageKey);
+  static const lastCloudStorageKey = 'nova.dart-model.last-cloud.v1';
   static const supportStorageKey = 'nova.model-support.v1';
   static final _changes = StreamController<String>.broadcast(sync: true);
   Stream<void> get changes =>
@@ -295,10 +297,13 @@ class ModelSettings {
   /// even between writes. If any step fails (say the account was signed out
   /// meanwhile), the selection is put back as it was before this call and the
   /// error is rethrown. With [onlyIfCleared] (Undo of a clear) it fails with
-  /// `conversation_selection_changed` if a model was picked meanwhile.
+  /// `conversation_selection_changed` if a model was picked meanwhile; with
+  /// [onlyIfLocal] (back from the on-device model) it fails the same way
+  /// unless the on-device model is still the selection when the write runs.
   Future<void> restoreConversationSelection(
     Object snapshot, {
     bool onlyIfCleared = false,
+    bool onlyIfLocal = false,
   }) async {
     if (snapshot
         is! ({
@@ -344,6 +349,13 @@ class ModelSettings {
       beforeApi = await storage.read(key: snapshot.modelKey);
       beforeActive = (await chatGpt.active())?['client_id'] as String?;
       if (onlyIfCleared && (beforeApi != null || beforeActive != null)) {
+        throw StateError('conversation_selection_changed');
+      }
+      if (onlyIfLocal &&
+          (beforeActive != null ||
+              beforeApi == null ||
+              (jsonDecode(beforeApi!) as Map)['protocol'] !=
+                  ModelProtocol.local.name)) {
         throw StateError('conversation_selection_changed');
       }
       _bump();
@@ -526,6 +538,25 @@ class ModelSettings {
   /// Selects the on-device model [modelId] (a catalog id) for conversations.
   /// Like [useApiKey] it leaves ChatGPT account mode; no credential is involved.
   Future<void> useLocal(String modelId) async {
+    // Remember the cloud route being left, so the chat can switch back to it.
+    final current = await snapshotConversationSelection();
+    if (current
+        case (
+          :final String? api,
+          :final String? active,
+          modelKey: _,
+          accountsKey: _,
+          spaceId: _,
+        )
+        when active != null ||
+            (api != null &&
+                (jsonDecode(api) as Map)['protocol'] !=
+                    ModelProtocol.local.name)) {
+      await storage.write(
+        key: _lastCloudKey,
+        value: jsonEncode({'api': api, 'active': active}),
+      );
+    }
     final value = ModelConfiguration(
       endpoint: localModelEndpoint,
       model: modelId.trim(),
@@ -548,5 +579,56 @@ class ModelSettings {
     _changed();
     await clearNativeChatGpt();
     await _projectApiKey(value);
+  }
+
+  Future<bool> _onLocal() async =>
+      await chatGpt.active() == null &&
+      (await _readRecord())?['protocol'] == ModelProtocol.local.name;
+
+  /// Switches the conversation back to the cloud route that [useLocal] last
+  /// left, in this Space. True with nothing changed when a cloud model is
+  /// already in use (chosen since, say). False with nothing changed when no
+  /// model is selected at all. False, with nothing changed, when
+  /// there is none or it no longer works (its account signed out, its
+  /// credential deleted).
+  Future<bool> useLastCloud() async {
+    if (!await _onLocal()) return hasConversationSelection();
+    final raw = await storage.read(key: _lastCloudKey);
+    if (raw == null) return false;
+    try {
+      final saved = jsonDecode(raw) as Map;
+      final api = saved['api'] as String?;
+      final active = saved['active'] as String?;
+      if (active == null) {
+        final record = jsonDecode(api!) as Map;
+        if (record['protocol'] == ModelProtocol.local.name ||
+            await credentials.resolve(
+                  record['endpoint'] as String,
+                  credentialId: record['credentialId'] as String?,
+                ) ==
+                null) {
+          return false;
+        }
+      }
+      // Checked again inside the serialized write: a pick or a clear queued
+      // meanwhile wins.
+      await restoreConversationSelection((
+        modelKey: _scopedKey,
+        accountsKey: chatGpt.resolvedStorageKey,
+        spaceId: _spaceId,
+        api: api,
+        active: active,
+      ), onlyIfLocal: true);
+      return true;
+    } on StateError catch (error) {
+      if (error.message != 'conversation_selection_changed') return false;
+      try {
+        return await hasConversationSelection();
+      } catch (_) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
   }
 }

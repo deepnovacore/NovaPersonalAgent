@@ -523,13 +523,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (mounted) setState(() {});
   }
 
+  /// Whether the conversation model is the on-device one; null until read or
+  /// when unreadable. The local-model hint shows only while it is.
+  bool? _onLocalModel;
+
   Future<void> _readModel() async {
     final host = widget.host;
     final seq = ++_readSeq;
-    bool? selected;
+    bool? selected, onLocal;
     try {
       final value = await host.settings.read();
       selected = value != null;
+      onLocal = value?.isLocal;
     } catch (_) {
       if (host.experienceModel != null) {
         try {
@@ -542,6 +547,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (mounted && identical(widget.host, host) && seq == _readSeq) {
       setState(() {
         hasCustomModel = selected;
+        _onLocalModel = onLocal;
       });
     }
   }
@@ -605,6 +611,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     if (oldWidget.host != widget.host ||
         oldWidget.modelRevision != widget.modelRevision) {
+      // Another host's model is unknown until read: no hint meanwhile.
+      if (oldWidget.host != widget.host) _onLocalModel = null;
       _readModel();
     }
   }
@@ -1549,6 +1557,85 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     };
   }
 
+  /// Once per conversation, under the first reply the on-device model wrote:
+  /// what it cannot do, and the way back to a cloud model.
+  Widget _localHint() {
+    final id = widget.conversationId;
+    final store = widget.host.store;
+    return Padding(
+      key: ValueKey('chat.localHint:$id'),
+      padding: const EdgeInsets.only(bottom: 14),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Nova.inset,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(LucideIcons.cpu, size: 16, color: Nova.tertiary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t(
+                        '现在用的是手机上的本地模型，只能聊天。查资料、记日程这些事，要换成云端模型。',
+                        'This is the on-device model, which can only chat. To look things up or add to your calendar, switch to a cloud model.',
+                      ),
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 14,
+                        height: 1.45,
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        LinkAction(
+                          t('换成云端模型', 'Switch to a cloud model'),
+                          key: const ValueKey('chat.localHint.cloud'),
+                          onPressed: () => unawaited(_switchToCloud()),
+                        ),
+                        LinkAction(
+                          t('知道了', 'Got it'),
+                          key: const ValueKey('chat.localHint.dismiss'),
+                          muted: true,
+                          onPressed: () =>
+                              unawaited(store.markLocalHintShown(id)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Back to the cloud model used before the on-device one; with none to go
+  /// back to, the conversation model page.
+  Future<void> _switchToCloud() async {
+    // Captured first: the panel may show another conversation or Space by the
+    // time a write returns.
+    final host = widget.host, id = widget.conversationId;
+    bool same() =>
+        mounted && identical(widget.host, host) && widget.conversationId == id;
+    await host.store.markLocalHintShown(id);
+    if (!same()) return;
+    final switched = await host.settings.useLastCloud();
+    if (!switched && same()) widget.onChooseModel?.call();
+  }
+
   Widget _message(Map message) {
     final reasoning =
         widget.showProcess &&
@@ -1752,6 +1839,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
+      final hintReply = _onLocalModel == true
+          ? ConversationStore.localHintReply(conversation)
+          : null;
       if (messages.isEmpty && canSendSharedIdea) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openChat());
       }
@@ -1960,6 +2050,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       (message['tool_calls'] as List).isNotEmpty ||
                   (message['content'] as String? ?? '').isEmpty)) {
             runInternalWidgets++;
+          }
+          // Widgets run newest first: the hint goes in before its reply.
+          if (hintReply != null &&
+              message['role'] == 'assistant' &&
+              message['time'] == hintReply['time']) {
+            messageWidgets.add(_localHint());
           }
           messageWidgets.add(_message(message));
         }

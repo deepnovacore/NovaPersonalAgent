@@ -180,13 +180,127 @@ class _LocalModelRowState extends State<LocalModelRow> {
     }
   }
 
-  /// Starts (or joins) the manager's pack download; the row only shows it.
+  /// Download, Resume and Retry. On an expensive network (cellular, a
+  /// personal hotspot) it asks first; on Wi-Fi it just starts. Only an explicit
+  /// "use cellular" lets the download spend mobile data: otherwise the system
+  /// holds it until Wi-Fi, also if the phone leaves Wi-Fi midway.
   Future<void> _download() async {
+    if (_checkingNetwork) return;
+    _checkingNetwork = true;
+    final bool expensive;
+    try {
+      expensive = await _manager.onExpensiveNetwork();
+    } finally {
+      _checkingNetwork = false;
+    }
+    if (!mounted) return;
+    var allowExpensive = false;
+    if (expensive) {
+      final choice = await _askAboutCellular();
+      if (choice == null || !mounted) return;
+      allowExpensive = choice == 'cellular';
+    }
+    await _start(
+      allowExpensive: allowExpensive,
+      waitingForWifi: expensive && !allowExpensive,
+    );
+  }
+
+  bool _checkingNetwork = false;
+
+  Future<String?> _askAboutCellular() {
+    final name = widget.voicePack
+        ? t('离线语音包', 'The offline voice pack')
+        : t('本地对话模型', 'The on-device chat model');
+    final size = localModelSize(_total);
+    return showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            key: const ValueKey('localModels.cellularSheet'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  t('现在用的是蜂窝网络', "You're on cellular data"),
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 16),
+                child: Text(
+                  t(
+                    '$name约 $size，用流量下载会用掉这么多。可以等连上 Wi-Fi 再自动下载。',
+                    '$name is about $size, and downloading it now uses that much data. It can download by itself once you are on Wi-Fi.',
+                  ),
+                  style: TextStyle(
+                    color: Nova.secondary,
+                    fontSize: 15,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+              FilledButton(
+                key: const ValueKey('localModels.cellular.wait'),
+                onPressed: () => Navigator.pop(context, 'wifi'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: const StadiumBorder(),
+                ),
+                child: Text(t('连上 Wi-Fi 再下', 'Wait for Wi-Fi')),
+              ),
+              const SizedBox(height: 8),
+              FilledButton(
+                key: const ValueKey('localModels.cellular.use'),
+                onPressed: () => Navigator.pop(context, 'cellular'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Nova.inset,
+                  foregroundColor: Nova.text,
+                  minimumSize: const Size.fromHeight(48),
+                  shape: const StadiumBorder(),
+                ),
+                child: Text(t('用流量下载', 'Download with cellular')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Starts (or joins) the manager's pack download; the row only shows it.
+  Future<void> _start({
+    required bool allowExpensive,
+    bool waitingForWifi = false,
+  }) async {
     setState(_refused.clear);
-    final pack = _manager.downloadPack(widget.ids);
+    final pack = _manager.downloadPack(
+      widget.ids,
+      allowExpensive: allowExpensive,
+      waitingForWifi: waitingForWifi,
+    );
     _watchPack();
     final failure = await pack;
-    if (failure == null || !mounted) return;
+    if (!mounted) return;
+    if (failure == null) {
+      // A pack started again under another policy ends after the one watched.
+      setState(() {});
+      for (final id in widget.ids) {
+        unawaited(_refresh(id));
+      }
+      return;
+    }
     // Most failures arrive as events; a refusal before starting does not.
     final status = _status[failure.id];
     if (status == null || status.state != LocalModelState.error) {
@@ -489,6 +603,25 @@ class _LocalModelRowState extends State<LocalModelRow> {
     }
 
     final running = _manager.runningPack(widget.ids) != null;
+    if (running && failed == null && _manager.packWaitingForWifi(widget.ids)) {
+      return NovaTile(
+        key: ValueKey('localModels.$key.waiting'),
+        surface: Nova.sheetCell,
+        leading: NovaIconTile(icon),
+        title: title,
+        subtitle: Text(
+          widget.voicePack
+              ? t('等连上 Wi-Fi 自动开始 · 约 $size', 'Starts on Wi-Fi · about $size')
+              : t('等连上 Wi-Fi 自动开始 · $size', 'Starts on Wi-Fi · $size'),
+        ),
+        trailing: _pill(
+          t('用流量', 'Use cellular'),
+          () => unawaited(_start(allowExpensive: true)),
+          key: ValueKey('localModels.$key.useCellular'),
+          quiet: true,
+        ),
+      );
+    }
     if (states.contains(LocalModelState.downloading) ||
         (running && failed == null)) {
       final received = _received, total = _total;

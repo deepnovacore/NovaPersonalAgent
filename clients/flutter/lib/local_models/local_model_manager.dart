@@ -24,14 +24,22 @@ abstract interface class LocalModelTransport {
   /// Completes when [partPath] holds the whole file. Resumes a previous attempt for the same
   /// [partPath] when it can; a different [url] may restart from zero. Throws LocalModelException
   /// ('cancelled' after [cancel], otherwise 'download_failed').
+  ///
+  /// With [allowExpensive] false the download never uses an expensive network (cellular, a
+  /// personal hotspot): the system holds it until Wi-Fi and pauses it whenever only an expensive
+  /// network is left.
   Future<void> fetch({
     required String key,
     required Uri url,
     required String partPath,
     required int expectedBytes,
     required void Function(int receivedBytes) onBytes,
+    bool allowExpensive = true,
   });
   Future<void> cancel(String key);
+
+  /// Whether the device is on an expensive network (cellular, a personal hotspot) right now.
+  Future<bool> expensiveNetwork();
 
   /// Bytes already kept for [partPath] (finished part file or resumable progress).
   Future<int> receivedBytes(String partPath);
@@ -102,6 +110,12 @@ enum LocalModelPhase { transferring, verifying, committing }
 typedef LocalModelPackFailure = ({String id, LocalModelException error});
 
 class _Pack {
+  _Pack(this.allowExpensive, this.waitingForWifi);
+  final bool allowExpensive;
+
+  /// Started on an expensive network without leave to use it: the system is holding it until
+  /// Wi-Fi. Cleared by the first bytes that arrive.
+  bool waitingForWifi;
   bool paused = false;
   late final Future<LocalModelPackFailure?> future;
 }
@@ -124,6 +138,9 @@ List<String> orderSources(List<String> sources, String language) {
 }
 
 class _Transfer {
+  _Transfer(this.allowExpensive);
+  final bool allowExpensive;
+  void Function()? onArrived;
   late final Future<Map<String, String>> future;
   int receivedBytes = 0;
   LocalModelPhase phase = LocalModelPhase.transferring;
@@ -266,14 +283,34 @@ class LocalModelManager {
   /// here, not in a page, so closing the page never strands the pack half done. Calling it again
   /// while it runs joins it (and lifts a [pausePack] that has not taken effect yet). Never throws:
   /// completes with the first failure, or null once every model is installed or the pack was paused.
-  Future<LocalModelPackFailure?> downloadPack(List<String> ids) {
+  ///
+  /// [allowExpensive] false keeps it off expensive networks (see [LocalModelTransport.fetch]);
+  /// [waitingForWifi] says the device is on one now, so the pack starts out waiting
+  /// ([packWaitingForWifi]). Joining a pack under the other policy pauses it, keeping its bytes,
+  /// and starts it again under this one.
+  Future<LocalModelPackFailure?> downloadPack(
+    List<String> ids, {
+    bool allowExpensive = true,
+    bool waitingForWifi = false,
+  }) {
     final key = _packKey(ids);
     final running = _packs[key];
     if (running != null) {
-      running.paused = false;
-      return running.future;
+      if (running.allowExpensive == allowExpensive) {
+        running.paused = false;
+        return running.future;
+      }
+      return () async {
+        await pausePack(ids);
+        await running.future;
+        return downloadPack(
+          ids,
+          allowExpensive: allowExpensive,
+          waitingForWifi: waitingForWifi,
+        );
+      }();
     }
-    final pack = _Pack();
+    final pack = _Pack(allowExpensive, waitingForWifi && !allowExpensive);
     _packs[key] = pack;
     pack.future = () async {
       try {
@@ -281,7 +318,15 @@ class LocalModelManager {
           if (pack.paused) return null;
           try {
             if (installed(id)) continue;
-            await download(id);
+            await download(
+              id,
+              allowExpensive: allowExpensive,
+              onArrived: () {
+                if (!pack.waitingForWifi) return;
+                pack.waitingForWifi = false;
+                _emit(LocalModelStateEvent(id, LocalModelState.downloading));
+              },
+            );
           } on LocalModelException catch (error) {
             return error.code == 'cancelled' ? null : (id: id, error: error);
           } catch (error) {
@@ -297,6 +342,19 @@ class LocalModelManager {
       }
     }();
     return pack.future;
+  }
+
+  /// Whether the running [downloadPack] of [ids] is held until Wi-Fi and has not received a byte.
+  bool packWaitingForWifi(List<String> ids) =>
+      _packs[_packKey(ids)]?.waitingForWifi ?? false;
+
+  /// Whether the device is on an expensive network right now; false when that cannot be told.
+  Future<bool> onExpensiveNetwork() async {
+    try {
+      return await transport.expensiveNetwork();
+    } catch (_) {
+      return false;
+    }
   }
 
   /// The running [downloadPack] of [ids], if any.
@@ -361,8 +419,13 @@ class LocalModelManager {
     return (installedBytes: installedBytes, freeBytes: freeBytes);
   }
 
-  /// Starts or resumes a download; concurrent calls for the same model share one transfer.
-  Future<Map<String, String>> download(String id) => Future.sync(() {
+  /// Starts or resumes a download; concurrent calls for the same model share one transfer, under
+  /// the policy the first one set. [onArrived] runs when the transport reports bytes.
+  Future<Map<String, String>> download(
+    String id, {
+    bool allowExpensive = true,
+    void Function()? onArrived,
+  }) => Future.sync(() {
     final model = this.model(id);
     if (!model.runsOnIos) {
       throw const LocalModelException('unsupported_model', '这个模型不能在这台设备上运行');
@@ -373,11 +436,14 @@ class LocalModelManager {
     }
     if (installed(id)) return installedFiles(id)!;
     final existing = _active[id];
-    if (existing != null) return existing.future;
+    if (existing != null) {
+      if (onArrived != null) existing.onArrived = onArrived;
+      return existing.future;
+    }
     if (model.iosFit(ramBytes) == LocalModelFit.unsupported) {
       throw const LocalModelException('unsupported_device', '这台设备的内存不足以运行该模型');
     }
-    final transfer = _Transfer();
+    final transfer = _Transfer(allowExpensive)..onArrived = onArrived;
     _errors.remove(id);
     transfer.future = _run(model, transfer).then(
       (files) {
@@ -656,7 +722,11 @@ class LocalModelManager {
         url: url,
         partPath: partPath,
         expectedBytes: file.bytes,
-        onBytes: onBytes,
+        allowExpensive: transfer.allowExpensive,
+        onBytes: (bytes) {
+          transfer.onArrived?.call();
+          onBytes(bytes);
+        },
       );
     }
     if (!await part.exists() || await part.length() != file.bytes) {

@@ -100,7 +100,7 @@ final class ModelDownloads: NSObject, URLSessionDownloadDelegate {
         let config = URLSessionConfiguration.background(withIdentifier: Self.identifier)
         config.sessionSendsLaunchEvents = true
         config.isDiscretionary = false
-        config.allowsCellularAccess = true
+        config.allowsCellularAccess = true // each task's request decides whether an expensive network may be used
         return URLSession(configuration: config, delegate: self, delegateQueue: .main)
     }()
 
@@ -136,21 +136,38 @@ final class ModelDownloads: NSObject, URLSessionDownloadDelegate {
         if DownloadSidecars.fileSize(job.partPath) == job.expectedBytes { finish(job.partPath, ledger.settleAll(job.partPath), nil); return }
         // Adopt one restored task of exactly this download; every other task for the path is passed over for good.
         var adopted: URLSessionTask?
+        var repolicy: URLSessionDownloadTask? // the same download under the other network policy
         for task in tasks {
             guard let other = DownloadJob.decode(task.taskDescription), other.partPath == job.partPath else { continue }
             let id = task.taskIdentifier
             if ledger.isCancelling(task: id) { continue } // a pause on its way out; its resume data is still welcome
-            if adopted == nil, other.isSameDownload(as: job), isActive(task), !ledger.isRetired(id) { adopted = task; continue }
+            if adopted == nil, repolicy == nil, other.isSameDownload(as: job), isActive(task), !ledger.isRetired(id) {
+                if other.allowsExpensive == job.allowsExpensive { adopted = task; continue }
+                if let download = task as? URLSessionDownloadTask { repolicy = download; continue }
+            }
             ledger.retire(id)
             if isActive(task) { task.cancel() }
+        }
+        if let download = repolicy, let other = DownloadJob.decode(download.taskDescription) {
+            // A task's policy is fixed once it runs: pause it, keeping its bytes, then start again under this policy.
+            let id = download.taskIdentifier
+            ledger.cancelling(task: id)
+            download.cancel { data in
+                DispatchQueue.main.async {
+                    if let data, self.ledger.role(of: id, other) != .stale { self.persist(other, data) }
+                    _ = self.ledger.resumeDataArrived(job.partPath, task: id) // it owned no fetch: answers nobody
+                    self.start(job, generation, existing: [])
+                }
+            }
+            return
         }
         if let task = adopted {
             ledger.claim(job.partPath, generation: generation, task: task.taskIdentifier)
             if task.state == .suspended { task.resume() }
             return
         }
-        guard let url = URL(string: job.url) else { finish(job.partPath, ledger.settleAll(job.partPath), LocalAiError("download_failed", "Invalid URL")); return }
-        let task = DownloadSidecars(partPath: job.partPath).resumeData(for: job).map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: url)
+        guard let request = job.request else { finish(job.partPath, ledger.settleAll(job.partPath), LocalAiError("download_failed", "Invalid URL")); return }
+        let task = DownloadSidecars(partPath: job.partPath).resumeData(for: job).map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: request)
         task.taskDescription = job.encoded
         task.countOfBytesClientExpectsToReceive = job.expectedBytes
         ledger.claim(job.partPath, generation: generation, task: task.taskIdentifier)
@@ -222,7 +239,8 @@ final class ModelDownloads: NSObject, URLSessionDownloadDelegate {
     private func persist(_ job: DownloadJob, _ data: Data) {
         let sidecars = DownloadSidecars(partPath: job.partPath)
         sidecars.save(ResumeRecord(url: job.url, expectedBytes: job.expectedBytes,
-                                   receivedBytes: written[job.partPath] ?? sidecars.storedReceivedBytes(), data: data))
+                                   receivedBytes: written[job.partPath] ?? sidecars.storedReceivedBytes(), data: data,
+                                   allowsExpensive: job.allowsExpensive))
     }
 
     private static let cancelled = LocalAiError("cancelled", "Download cancelled")
@@ -244,6 +262,10 @@ final class ModelDownloads: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let job = DownloadJob.decode(downloadTask.taskDescription), ledger.role(of: downloadTask.taskIdentifier, job) != .stale else { return }
         written[job.partPath] = totalBytesWritten
+        // Only the task that serves the pending fetch reports progress. Any other (restored but not adopted yet, paused,
+        // replaced under another policy) keeps its count for the resume: its bytes are not the progress of what runs.
+        let id = downloadTask.taskIdentifier
+        guard ledger.owner(job.partPath) == id, !ledger.isCancelling(task: id) else { return }
         let now = Date.timeIntervalSinceReferenceDate
         guard now - (lastEmit[job.key] ?? 0) >= 0.2 else { return }
         lastEmit[job.key] = now
