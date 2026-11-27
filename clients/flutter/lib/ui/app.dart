@@ -46,6 +46,7 @@ import '../voice/phone_voice_panel.dart';
 import '../voice/voice_delegate.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
+import '../voice/auto_read.dart';
 import '../voice/voice_provider_factory.dart';
 import '../agent/native_chat_task.dart';
 import '../agent/phone_channel.dart';
@@ -1892,6 +1893,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await showVoiceSettings(
       context,
       voiceSettings,
+      language: language,
+      speech: speechPlayer,
+    );
+  }
+
+  /// The reading voice and auto-read, apart from how calls connect.
+  Future<void> _readAloudSettings() async {
+    await showVoiceSettings(
+      context,
+      voiceSettings,
+      speechOnly: true,
       language: language,
       speech: speechPlayer,
     );

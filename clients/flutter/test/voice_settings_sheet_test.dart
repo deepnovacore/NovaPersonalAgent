@@ -19,8 +19,8 @@ const _keyKey = ValueKey('integrated.key');
 const _asrProviderKey = ValueKey('asr.provider');
 const _ttsProviderKey = ValueKey('tts.provider');
 const _fastLlmProtocolKey = ValueKey('fastLlm.protocol');
-const _zhIntegratedTab = '端到端';
-const _zhCascadedTab = '级联';
+const _zhIntegratedTab = '实时';
+const _zhCascadedTab = '分步';
 
 VoiceServiceConfiguration _builtIn(
   IntegratedVoiceService provider, {
@@ -62,6 +62,7 @@ Future<void> _openSettings(
   String language = 'zh',
   Size surfaceSize = const Size(1000, 1800),
   Map<String, String> storageValues = const {},
+  bool speechOnly = false,
 }) async {
   tester.view.physicalSize = surfaceSize;
   tester.view.devicePixelRatio = 1;
@@ -85,6 +86,7 @@ Future<void> _openSettings(
                 context,
                 VoiceSettings(),
                 language: language,
+                speechOnly: speechOnly,
               ),
               child: const Text('Open'),
             ),
@@ -99,6 +101,14 @@ Future<void> _openSettings(
 
 Future<void> _switchTab(WidgetTester tester, Key tab) async {
   await tester.tap(find.byKey(tab));
+  await tester.pumpAndSettle();
+}
+
+/// Known services keep the model and address behind 「高级」.
+Future<void> _openAdvanced(WidgetTester tester, String slot) async {
+  final tile = find.byKey(ValueKey('$slot.advanced'));
+  await tester.ensureVisible(tile);
+  await tester.tap(tile);
   await tester.pumpAndSettle();
 }
 
@@ -158,12 +168,11 @@ void main() {
     expect(find.byKey(const ValueKey('pipeline.tabs')), findsOneWidget);
     expect(find.byKey(_tabIntegrated), findsOneWidget);
     expect(find.byKey(_tabCascaded), findsOneWidget);
-    expect(find.byType(ExpansionTile), findsNothing);
     expect(find.text('高级：分步处理'), findsNothing);
     expect(find.text('语音模式'), findsNothing);
-    // Default integrated pipeline: tab 1 fields only.
+    // Default realtime: service, voice and key; the model waits behind 高级.
     expect(find.byKey(_providerKey), findsOneWidget);
-    expect(find.byKey(_modelKey), findsOneWidget);
+    expect(find.byKey(_modelKey), findsNothing);
     expect(find.byKey(_voiceKey), findsOneWidget);
     expect(find.byKey(_keyKey), findsNothing);
     expect(find.byKey(_asrProviderKey), findsNothing);
@@ -174,6 +183,7 @@ void main() {
     expect(find.text('实时模型'), findsNothing);
     expect(find.text('实时语音'), findsNothing);
     expect(find.text('当前使用分步处理'), findsNothing);
+    await _openAdvanced(tester, 'integrated');
     // Model and voice are closed dropdowns, not free-text fields.
     expect(
       find.byWidgetPredicate(
@@ -199,7 +209,9 @@ void main() {
     await _switchTab(tester, _tabCascaded);
     expect(find.byKey(_asrProviderKey), findsOneWidget);
     expect(find.byKey(_fastLlmProtocolKey), findsOneWidget);
-    expect(find.byKey(_ttsProviderKey), findsOneWidget);
+    // Speaking uses the reading voice, set on its own page.
+    expect(find.byKey(_ttsProviderKey), findsNothing);
+    expect(find.byKey(const ValueKey('call.readingVoice')), findsOneWidget);
     expect(find.byKey(_providerKey), findsNothing);
     expect(find.byKey(_modelKey), findsNothing);
     expect(find.byKey(_keyKey), findsNothing);
@@ -209,6 +221,8 @@ void main() {
     expect(find.byKey(_keyKey), findsNothing);
     expect(find.byKey(_asrProviderKey), findsNothing);
     expect(find.byKey(_ttsProviderKey), findsNothing);
+    // Realtime no longer carries a 「语音消息」 block of its own.
+    expect(find.byKey(const ValueKey('call.readingVoice')), findsNothing);
   });
 
   testWidgets('switching away and back keeps a custom Volcengine setup', (
@@ -226,6 +240,7 @@ void main() {
           resourceId: 'my-resource',
         ),
       ),
+      speechOnly: true,
     );
     await _selectDropdown(tester, _ttsProviderKey, 'Gemini');
     await _selectDropdown(tester, _ttsProviderKey, '火山语音');
@@ -242,6 +257,7 @@ void main() {
 
   testWidgets('Qwen catalog drives per-model default voices', (tester) async {
     await _openSettings(tester);
+    await _openAdvanced(tester, 'integrated');
     await _openDropdown(tester, _modelKey);
     for (final model in IntegratedVoiceCatalog.models(
       IntegratedVoiceService.qwen,
@@ -284,6 +300,7 @@ void main() {
     (tester) async {
       await _openSettings(tester);
       expect(find.byType(TextField), findsNothing);
+      await _openAdvanced(tester, 'integrated');
 
       await _selectDropdown(tester, _providerKey, 'OpenAI');
       expect(
@@ -359,6 +376,7 @@ void main() {
       ),
     );
     await _openSettings(tester, initial: initial);
+    await _openAdvanced(tester, 'integrated');
     expect(find.text(savedModel), findsOneWidget);
     expect(find.text(savedVoice), findsOneWidget);
 
@@ -429,7 +447,7 @@ void main() {
     );
     await _openSettings(tester, initial: initial);
     expect(find.text('WSS 服务地址'), findsNothing);
-    expect(find.textContaining('已切换为官方地址'), findsOneWidget);
+    expect(find.textContaining('已改用官方地址'), findsOneWidget);
     // The key saved for the custom address is not silently reused.
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -453,14 +471,14 @@ void main() {
     // Saved cascaded pipeline starts on tab 2 and hides the integrated fields.
     expect(find.byKey(_asrProviderKey), findsOneWidget);
     expect(find.byKey(_fastLlmProtocolKey), findsOneWidget);
-    expect(find.byKey(_ttsProviderKey), findsOneWidget);
+    expect(find.byKey(const ValueKey('call.readingVoice')), findsOneWidget);
     expect(find.byKey(_providerKey), findsNothing);
     expect(find.byKey(_modelKey), findsNothing);
     expect(find.byKey(_keyKey), findsNothing);
     // No duplicate mode dropdown, status card or advanced heading.
     expect(find.text('语音模式'), findsNothing);
     expect(find.text('当前使用分步处理'), findsNothing);
-    expect(find.byType(ExpansionTile), findsNothing);
+    expect(find.text('高级：分步处理'), findsNothing);
 
     await _switchTab(tester, _tabIntegrated);
     expect(find.byKey(_providerKey), findsOneWidget);
@@ -506,14 +524,15 @@ void main() {
   ) async {
     await _openSettings(tester, language: 'en');
     // Tabs and integrated fields are bilingual; no hidden Chinese copy.
-    expect(find.text('End-to-end'), findsOneWidget);
-    expect(find.text('Cascaded'), findsOneWidget);
-    expect(find.text('Realtime service'), findsOneWidget);
-    expect(find.text('Model'), findsOneWidget);
+    expect(find.text('Realtime'), findsOneWidget);
+    expect(find.text('Step by step'), findsOneWidget);
+    expect(find.text('Service'), findsOneWidget);
+    expect(find.text('Model'), findsNothing);
+    expect(find.text('Advanced'), findsOneWidget);
     expect(find.text('Voice'), findsOneWidget);
     expect(find.text('API key'), findsNothing);
-    expect(find.text('Configure keys'), findsOneWidget);
-    expect(find.text('Standalone voice'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
+    expect(find.text('Calls'), findsOneWidget);
     expect(find.text('WSS endpoint'), findsNothing);
     expect(find.text('高级：分步处理'), findsNothing);
     expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(_visibleText(tester)), isFalse);
@@ -521,10 +540,10 @@ void main() {
 
   testWidgets('English labels cover the step-by-step tab', (tester) async {
     await _openSettings(tester, initial: _validCascaded(), language: 'en');
-    expect(find.text('Speech recognition service'), findsOneWidget);
-    expect(find.text('Speech synthesis service'), findsOneWidget);
+    expect(find.text('Service'), findsOneWidget);
+    expect(find.text('The reading voice'), findsOneWidget);
     expect(find.text('API protocol'), findsOneWidget);
-    expect(find.text('Forebrain'), findsOneWidget);
+    expect(find.text('Think'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(_visibleText(tester)), isFalse);
   });
@@ -556,10 +575,10 @@ void main() {
           }),
         },
       );
-      expect(find.text('语音识别服务'), findsOneWidget);
+      expect(find.text('服务'), findsOneWidget);
       expect(find.text('ASR'), findsNothing);
-      expect(find.byKey(const ValueKey('ASR.endpoint')), findsOneWidget);
-      expect(find.text('前脑'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ASR.endpoint')), findsNothing);
+      expect(find.text('想'), findsOneWidget);
       expect(find.text('快速前脑模型'), findsNothing);
       expect(
         _textField(tester, const ValueKey('fastLlm.endpoint')).controller!.text,
@@ -624,6 +643,7 @@ void main() {
     expect(find.text(_zhIntegratedTab), findsOneWidget);
     expect(find.text(_zhCascadedTab), findsOneWidget);
     // Long Qwen model ids must ellipsize instead of overflowing the row.
+    await _openAdvanced(tester, 'integrated');
     await _openDropdown(tester, _modelKey);
     await tester.tap(find.text(IntegratedVoiceCatalog.qwenV31Model).last);
     await tester.pumpAndSettle();

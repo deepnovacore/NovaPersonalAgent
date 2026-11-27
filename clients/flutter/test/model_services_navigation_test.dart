@@ -62,7 +62,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Conversation model'), findsOneWidget);
       expect(find.text('Information processing'), findsOneWidget);
-      expect(find.text('Voice services'), findsOneWidget);
+      expect(find.text('Calls'), findsOneWidget);
+      expect(find.text('Read aloud'), findsOneWidget);
       expect(find.text('Provider credentials'), findsNothing);
       expect(find.text('Configure keys'), findsNothing);
       expect(find.text('Separate model · organizer'), findsOneWidget);
@@ -94,7 +95,8 @@ void main() {
       expect(find.text('Follow chat model'), findsOneWidget);
       for (final (entry, leave) in [
         ('Conversation model', find.byType(BackButton)),
-        ('Voice services', find.text('Cancel')),
+        ('Calls', find.text('Cancel')),
+        ('Read aloud', find.text('Cancel')),
       ]) {
         await tester.tap(find.text(entry));
         await tester.pumpAndSettle();
@@ -165,7 +167,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model services'));
       await tester.pumpAndSettle();
-      expect(find.text('On-device voice'), findsOneWidget);
+      expect(find.text('Step by step · On-device'), findsOneWidget);
       expect(find.text('Offline voice and on-device chat'), findsOneWidget);
       expect(find.text('Offline voice'), findsOneWidget);
       expect(find.text('Installed'), findsOneWidget);

@@ -321,8 +321,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Model services'));
     await settle(tester);
-    expect(find.text('On-device voice available'), findsOneWidget);
-    expect(find.text('On-device voice'), findsNothing);
+    // Both rows keep the cloud voice and say the phone's own is ready.
+    expect(find.textContaining('on-device available'), findsNWidgets(2));
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());

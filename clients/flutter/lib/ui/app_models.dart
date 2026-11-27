@@ -33,22 +33,37 @@ extension _ModelRoutes on _WorkbenchShellState {
     }
   }
 
-  /// The voice row's note on the on-device voice pack: in use, or installed
-  /// but not chosen (a cloud voice of the user's own is kept); null otherwise.
-  Future<String?> _offlineVoiceNote(LocalModelManager? localModels) async {
+  /// What the 「通话」 and 「朗读」 rows say they use, read from the saved
+  /// voice settings. A row not on the phone's own voice says when that voice
+  /// is ready, and 「自动朗读开」 joins the reading row when it is on.
+  Future<(String, String)> _voiceNotes(LocalModelManager? localModels) async {
+    VoiceConfiguration? voice;
     try {
-      final voice = await voiceSettings.readDraft();
-      if (voice != null &&
-          (voice.asrProvider == SpeechProvider.local ||
-              voice.ttsProvider == SpeechProvider.local)) {
-        return _t('本机离线语音', 'On-device voice');
-      }
-      if (localModels != null &&
-          OfflineVoiceAutoEnable.pack.every(localModels.installed)) {
-        return _t('本机离线语音可用', 'On-device voice available');
-      }
+      voice = await voiceSettings.readDraft();
     } catch (_) {}
-    return null;
+    var packReady = false;
+    try {
+      packReady =
+          localModels != null &&
+          OfflineVoiceAutoEnable.pack.every(localModels.installed);
+    } catch (_) {}
+    var (call, read) = voiceSummary(voice, language);
+    final available = _t('本机离线可用', 'on-device available');
+    if (packReady && voice != null) {
+      // A call already using part of the phone's voice needs no hint.
+      final callUsesPhone =
+          callModeOf(voice) != CallMode.realtime &&
+          (voice.asrProvider == SpeechProvider.local ||
+              voice.ttsProvider == SpeechProvider.local);
+      if (!callUsesPhone) call = '$call · $available';
+      if (voice.ttsProvider != SpeechProvider.local) {
+        read = '$read · $available';
+      }
+    }
+    if (AutoRead.enabled.value) {
+      read = _t('$read · 自动朗读开', '$read · reads replies');
+    }
+    return (call, read);
   }
 
   Future<void> _modelServices() async {
@@ -57,7 +72,7 @@ extension _ModelRoutes on _WorkbenchShellState {
       var support = await settings.readSupportDraft();
       // Null off iOS: the on-device group is not shown at all there.
       final localModels = await LocalRuntime.instance.manager();
-      var offlineVoice = await _offlineVoiceNote(localModels);
+      var voiceNotes = await _voiceNotes(localModels);
       // Deleting a model first undoes the choices that use it.
       final selections = SettingsLocalModelSelections(
         model: settings,
@@ -71,12 +86,14 @@ extension _ModelRoutes on _WorkbenchShellState {
       void Function()? refreshVoice;
       void voiceSaved() => refreshVoice?.call();
       VoiceSettings.saved.addListener(voiceSaved);
+      AutoRead.enabled.addListener(voiceSaved);
       // A pack finishing (or going) here changes the note too.
       final packChanges = localModels?.events.listen((event) {
         if (event is LocalModelStateEvent) voiceSaved();
       });
       void stopWatching() {
         VoiceSettings.saved.removeListener(voiceSaved);
+        AutoRead.enabled.removeListener(voiceSaved);
         unawaited(packChanges?.cancel());
       }
 
@@ -90,8 +107,8 @@ extension _ModelRoutes on _WorkbenchShellState {
               builder: (context) => StatefulBuilder(
                 builder: (context, update) {
                   refreshVoice = () async {
-                    final voice = await _offlineVoiceNote(localModels);
-                    if (context.mounted) update(() => offlineVoice = voice);
+                    final notes = await _voiceNotes(localModels);
+                    if (context.mounted) update(() => voiceNotes = notes);
                   };
                   return Scaffold(
                     backgroundColor: Nova.sheet,
@@ -113,10 +130,11 @@ extension _ModelRoutes on _WorkbenchShellState {
                               _t('信息整理', 'Information processing'),
                               LucideIcons.sparkles,
                             ),
+                            ('call', _t('通话', 'Calls'), LucideIcons.phone),
                             (
-                              'voice',
-                              _t('语音服务', 'Voice services'),
-                              LucideIcons.mic,
+                              'read',
+                              _t('朗读', 'Read aloud'),
+                              LucideIcons.volume2,
                             ),
                           ],
                           subtitles: {
@@ -126,7 +144,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                                     '独立配置 · ${support!['model']}',
                                     'Separate model · ${support!['model']}',
                                   ),
-                            if (offlineVoice != null) 'voice': offlineVoice!,
+                            'call': voiceNotes.$1,
+                            'read': voiceNotes.$2,
                           },
                           onSelected: (choice) async {
                             try {
@@ -142,17 +161,17 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   );
                                   if (mounted) _update(() => _modelRevision++);
                                   profileGeneration?.wake();
-                                case 'voice':
+                                case 'call':
                                   await _voiceSettings();
+                                case 'read':
+                                  await _readAloudSettings();
                               }
                               final next = await settings.readSupportDraft();
-                              final voice = await _offlineVoiceNote(
-                                localModels,
-                              );
+                              final notes = await _voiceNotes(localModels);
                               if (context.mounted) {
                                 update(() {
                                   support = next;
-                                  offlineVoice = voice;
+                                  voiceNotes = notes;
                                 });
                               }
                             } catch (_) {

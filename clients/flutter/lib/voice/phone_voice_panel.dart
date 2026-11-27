@@ -42,11 +42,65 @@ class PhoneVoicePanel extends StatefulWidget {
   State<PhoneVoicePanel> createState() => _PhoneVoicePanelState();
 }
 
-/// The call screen's own night: dark in both themes, lit from above.
-const _callTop = Color(0xff23366e);
-const _callMid = Color(0xff121a2b);
-const _callBottom = Color(0xff0b1018);
 const _callHangUp = Color(0xffe5484d);
+
+/// The call screen's room, lit from above: a soft blue morning in the light
+/// theme, a night in the dark one. Everything else on the screen takes its
+/// colour from here, so the two never mix.
+@immutable
+class CallPalette {
+  const CallPalette._({
+    required this.dark,
+    required this.top,
+    required this.mid,
+    required this.bottom,
+    required this.ink,
+    required this.key,
+    required this.wave,
+    required this.glow,
+  });
+
+  /// Whether the room is dark, for the status bar's icons.
+  final bool dark;
+  final Color top, mid, bottom;
+
+  /// Text and icons.
+  final Color ink;
+
+  /// A key at rest; a key that is on swaps [key] and [ink].
+  final Color key;
+
+  /// The rings and waves around the pet, and Nova's glow.
+  final Color wave, glow;
+
+  static const light = CallPalette._(
+    dark: false,
+    top: Color(0xffdce6ff),
+    mid: Color(0xffeef2fa),
+    bottom: Color(0xfff7f8fb),
+    ink: Color(0xff1b2027),
+    key: Color(0x121b2027),
+    wave: Color(0xff2f62de),
+    glow: Color(0xff2f62de),
+  );
+
+  static const night = CallPalette._(
+    dark: true,
+    top: Color(0xff23366e),
+    mid: Color(0xff121a2b),
+    bottom: Color(0xff0b1018),
+    ink: Colors.white,
+    key: Color(0x29ffffff),
+    wave: Color(0xffa9c4ff),
+    glow: Color(0xff6b9cff),
+  );
+
+  static CallPalette of(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? night : light;
+
+  /// [ink] at [alpha], for quieter text.
+  Color soft(double alpha) => ink.withValues(alpha: alpha);
+}
 
 /// A sentence: text up to its closing marks, which keep any closing quote
 /// that follows them. A full stop only ends a sentence before a space or the
@@ -256,15 +310,23 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     ),
   );
 
-  Widget _full() => AnnotatedRegion<SystemUiOverlayStyle>(
-    // The call screen is dark in both themes, like a phone call.
-    value: SystemUiOverlayStyle.light.copyWith(
-      statusBarColor: Colors.transparent,
-      systemNavigationBarColor: _callBottom,
-      systemNavigationBarIconBrightness: Brightness.light,
-    ),
-    child: _fullSurface(),
-  );
+  CallPalette get _palette => CallPalette.of(context);
+
+  Widget _full() {
+    final palette = _palette;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value:
+          (palette.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+              .copyWith(
+                statusBarColor: Colors.transparent,
+                systemNavigationBarColor: palette.bottom,
+                systemNavigationBarIconBrightness: palette.dark
+                    ? Brightness.light
+                    : Brightness.dark,
+              ),
+      child: _fullSurface(),
+    );
+  }
 
   bool get _reduced => MediaQuery.disableAnimationsOf(context);
 
@@ -277,34 +339,36 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     onPressed: onPressed,
     style: IconButton.styleFrom(
       fixedSize: const Size(44, 44),
-      backgroundColor: Colors.white.withValues(alpha: .12),
-      foregroundColor: Colors.white,
+      backgroundColor: _palette.key,
+      foregroundColor: _palette.ink,
     ),
     icon: Icon(icon, size: 22),
   );
 
   Widget _fullSurface() {
     final live = _since != null && session.error == null;
+    final palette = _palette;
     return Material(
       key: const ValueKey('voice-fullscreen'),
-      color: _callBottom,
+      color: palette.bottom,
       child: Stack(
         children: [
-          // The room lights up once the call connects.
+          // The room lights up once the call connects, and dims while
+          // Nova can't hear you.
           Positioned.fill(
             child: AnimatedOpacity(
-              opacity: live ? 1 : .5,
+              opacity: live && !session.muted ? 1 : .5,
               duration: _reduced
                   ? Duration.zero
                   : const Duration(milliseconds: 700),
               curve: Curves.easeOut,
-              child: const DecoratedBox(
+              child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: Alignment(0, -.45),
+                    center: const Alignment(0, -.45),
                     radius: 1.1,
-                    colors: [_callTop, _callMid, _callBottom],
-                    stops: [0, .6, 1],
+                    colors: [palette.top, palette.mid, palette.bottom],
+                    stops: const [0, .6, 1],
                   ),
                 ),
               ),
@@ -405,7 +469,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                   Text(
                     'Nova',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: _palette.ink,
                       fontSize: tight ? 20 : 26,
                       fontWeight: FontWeight.w600,
                     ),
@@ -413,7 +477,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                   const SizedBox(height: 4),
                   DefaultTextStyle.merge(
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: .72),
+                      color: _palette.soft(_palette.dark ? .72 : .74),
                       fontSize: 15,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
@@ -529,7 +593,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                                 style: TextStyle(
                                   fontSize: 18,
                                   height: 1.5,
-                                  color: Colors.white.withValues(alpha: .92),
+                                  color: _palette.soft(.92),
                                 ),
                               ),
                       ),
@@ -650,7 +714,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
       text,
       textAlign: TextAlign.center,
       style: TextStyle(
-        color: Colors.white.withValues(alpha: .78),
+        color: _palette.soft(.78),
         fontSize: 13,
         height: 1.4,
       ),
@@ -675,19 +739,21 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
             fixedSize: const Size(66, 66),
             // Starting a call is the one primary action here, so it carries
             // the voice colour; ending carries danger. A switch that is on
-            // turns white, like a lit key.
+            // swaps its colours, like a lit key.
             backgroundColor: end
                 ? _callHangUp
                 : start
                 ? Nova.voice
                 : selected
+                ? _palette.ink
+                : _palette.key,
+            foregroundColor: end || start
                 ? Colors.white
-                : Colors.white.withValues(alpha: .16),
-            foregroundColor: selected && !end && !start
-                ? _callMid
-                : Colors.white,
-            disabledBackgroundColor: Colors.white.withValues(alpha: .08),
-            disabledForegroundColor: Colors.white.withValues(alpha: .35),
+                : selected
+                ? _palette.mid
+                : _palette.ink,
+            disabledBackgroundColor: _palette.soft(.06),
+            disabledForegroundColor: _palette.soft(.35),
           ),
           icon: Icon(icon, size: 26),
         ),
@@ -697,10 +763,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 13,
-            color: Colors.white.withValues(alpha: .8),
-          ),
+          style: TextStyle(fontSize: 13, color: _palette.soft(.8)),
         ),
       ],
     ),
@@ -724,7 +787,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                     ? () => unawaited(_action(session.interruptPlayback))
                     : null,
                 style: TextButton.styleFrom(
-                  foregroundColor: Colors.white.withValues(alpha: .85),
+                  foregroundColor: _palette.soft(.85),
                 ),
                 child: Text(t('打断播放', 'Interrupt playback')),
               ),
@@ -785,23 +848,20 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   Widget _task() {
     final delegate = session.delegates!;
     if (!delegate.busy) return const SizedBox.shrink();
+    final palette = _palette;
     return Material(
-      color: Colors.white.withValues(alpha: .10),
+      color: palette.soft(palette.dark ? .10 : .06),
       borderRadius: BorderRadius.circular(NovaRadius.panel),
       child: ListTile(
         key: const ValueKey('voice-task'),
-        leading: const Icon(
-          LucideIcons.sparkles,
-          color: Color(0xffa9c4ff),
-          size: 19,
-        ),
+        leading: Icon(LucideIcons.sparkles, color: palette.wave, size: 19),
         title: Text(
           _taskLabel(delegate.activeTool),
-          style: const TextStyle(fontSize: 13, color: Colors.white),
+          style: TextStyle(fontSize: 13, color: palette.ink),
         ),
         trailing: TextButton(
           onPressed: session.cancelDelegate,
-          style: TextButton.styleFrom(foregroundColor: Colors.white),
+          style: TextButton.styleFrom(foregroundColor: palette.ink),
           child: Text(t('停止任务', 'Stop task')),
         ),
       ),
@@ -1016,6 +1076,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
     return CustomPaint(
       key: const ValueKey('voice-pet-rings'),
       painter: _CallAura(
+        palette: CallPalette.of(context),
         closing: widget.status == 'connecting'
             ? (_reduced ? -1 : _rings.value)
             : null,
@@ -1039,12 +1100,22 @@ const double _auraRoom = 40;
 /// talks. Each is null when not shown; a negative [closing] (reduced motion)
 /// draws one still ring.
 class _CallAura extends CustomPainter {
-  _CallAura({this.closing, this.waves, this.level = 0, this.glow});
+  _CallAura({
+    required this.palette,
+    this.closing,
+    this.waves,
+    this.level = 0,
+    this.glow,
+  });
+  final CallPalette palette;
   final double? closing, waves, glow;
   final double level;
 
-  static const _wave = Color(0xffa9c4ff);
-  static const _glow = Color(0xff6b9cff);
+  Color get _wave => palette.wave;
+  Color get _glow => palette.glow;
+
+  /// Blue on a light room reads stronger than on a dark one.
+  double get _strength => palette.dark ? 1 : .75;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1060,7 +1131,7 @@ class _CallAura extends CustomPainter {
         Paint()
           ..shader = RadialGradient(
             colors: [
-              _glow.withValues(alpha: .55 * (.6 + .4 * glow)),
+              _glow.withValues(alpha: .55 * _strength * (.6 + .4 * glow)),
               _glow.withValues(alpha: 0),
             ],
           ).createShader(Rect.fromCircle(center: center, radius: radius)),
@@ -1106,6 +1177,7 @@ class _CallAura extends CustomPainter {
 
   @override
   bool shouldRepaint(_CallAura old) =>
+      old.palette != palette ||
       old.closing != closing ||
       old.waves != waves ||
       old.level != level ||
