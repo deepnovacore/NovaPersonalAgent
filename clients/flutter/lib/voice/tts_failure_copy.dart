@@ -28,7 +28,7 @@ String? ttsFailureText(
     '语音合成服务拒绝了这段文字，请重试或换一个模型。',
     'The speech service rejected this text. Retry or pick another model.',
   ),
-  'speech_request_failed' || 'speech_timeout' => t(
+  'speech_request_failed' || 'speech_timeout' || 'tts_timeout' => t(
     '无法连接语音服务，请检查网络后重试。',
     'Cannot reach the speech service. Check your connection and retry.',
   ),

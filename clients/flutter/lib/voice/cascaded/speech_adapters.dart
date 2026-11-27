@@ -584,6 +584,9 @@ Future<(Uint8List, String)> _speechHttpRequest(
     rethrow;
   } catch (_) {
     cancel.check();
+    // The deadline closed the socket under the request: a timeout, not a
+    // generic failure.
+    if (expired) throw const CascadeFailure('speech_timeout');
     throw const CascadeFailure('speech_request_failed');
   } finally {
     timer.cancel();
