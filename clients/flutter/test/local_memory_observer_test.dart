@@ -289,6 +289,35 @@ void main() {
       expect(calls, hasLength(3));
     });
 
+    test(
+      'a stop between two batches of one millisecond skips nothing',
+      () async {
+        messages = [
+          _msg(1, 'chat:a', _t0 - _minute, '我是做后端开发的'),
+          _msg(2, 'chat:b', _t0 - _minute, '周末练手冲咖啡'),
+          _msg(3, 'chat:c', _t0, '最近在学古诗词朗诵'),
+        ];
+        // A round never ends inside a millisecond: it runs past maxBatches.
+        await observer(maxBatches: 1).run();
+        expect(calls, hasLength(2));
+        expect(through(), _t0 - _minute);
+        // Interrupted between the two: the millisecond is read again.
+        watermark.value = null;
+        calls.clear();
+        busy = () => calls.length == 1;
+        await observer().run();
+        expect(calls, hasLength(1));
+        expect(through(), _t0 - _minute - 1);
+        busy = null;
+        await observer().run();
+        expect(
+          calls.any((c) => '${c.turns.last['content']}'.contains('手冲咖啡')),
+          isTrue,
+        );
+        expect(through(), _t0);
+      },
+    );
+
     test('busy stops before the next batch without skipping it', () async {
       threeChats();
       var asked = 0;
@@ -504,13 +533,36 @@ void main() {
       await observer().run();
       expect(memory.active, hasLength(1));
       expect(changed, 0);
-      expect(through(), _t0 - 10 * _minute);
+      // Nothing to step aside from: no conversation is even read.
+      expect(reads, 0);
+      expect(watermark.value, isNull);
+    });
+
+    test('no observed memories: nothing is read even if published', () async {
+      threeChats();
+      await memory.save(
+        kind: 'fact',
+        text: '用户自己存的',
+        quote: 'q',
+        userUtterance: 'q',
+      );
+      published = {'local:chat:1'};
+      await observer().run();
+      expect(reads, 0);
+      expect(watermark.value, isNull);
+      expect(changed, 0);
     });
 
     test(
       'switching back to local reads only messages newer than that',
       () async {
         threeChats();
+        await memory.saveObserved(
+          text: '后端开发',
+          quote: 'q',
+          source: 'local:chat:1',
+        );
+        published = {'local:chat:1'};
         await observer().run();
         expect(calls, isEmpty);
 
@@ -531,6 +583,29 @@ void main() {
   });
 
   group('guards', () {
+    test('dispose cancels the request in flight', () async {
+      var cancelled = 0;
+      final o = LocalMemoryObserver(
+        localModel: () async => model,
+        readMessages: () async => messages,
+        store: () => memory,
+        persistence: watermark,
+        generate: (_, _, _) async => '无',
+        cancel: () => cancelled++,
+      );
+      o.dispose();
+      expect(cancelled, 1);
+      final broken = LocalMemoryObserver(
+        localModel: () async => model,
+        readMessages: () async => messages,
+        store: () => memory,
+        persistence: watermark,
+        generate: (_, _, _) async => '无',
+        cancel: () => throw StateError('x'),
+      );
+      broken.dispose();
+    });
+
     test('no store, or an unavailable one, does nothing', () async {
       threeChats();
       storeFn = () => null;

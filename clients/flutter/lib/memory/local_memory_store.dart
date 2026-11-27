@@ -274,7 +274,12 @@ final class LocalMemoryStore {
                 explicitLimit) {
           throw const FormatException('invalid_memory');
         }
-        _entries = entries;
+        // Observed memories leave no tombstone: their ids are random and
+        // nothing refers to them, so a retired one is simply dropped.
+        _entries = [
+          for (final entry in entries)
+            if (!(_observed(entry) && entry.forgottenAt != null)) entry,
+        ];
       }
     } catch (_) {
       // Fail closed: preserve the entire corrupt document for explicit recovery.
@@ -409,15 +414,18 @@ final class LocalMemoryStore {
         );
         final next = List<LocalMemoryEntry>.of(_entries);
         var evicted = false;
-        // Oldest first: _entries is in creation order.
+        // Oldest first: _entries is in creation order. An evicted entry is
+        // removed outright, not tombstoned.
         var observed = next
             .where((e) => e.forgottenAt == null && _observed(e))
             .length;
-        for (var i = 0; i < next.length && observed >= observedLimit; i++) {
+        for (var i = 0; i < next.length && observed >= observedLimit;) {
           if (next[i].forgottenAt == null && _observed(next[i])) {
-            next[i] = _tombstone(next[i]);
+            next.removeAt(i);
             observed--;
             evicted = true;
+          } else {
+            i++;
           }
         }
         try {
@@ -452,19 +460,14 @@ final class LocalMemoryStore {
     try {
       final retired = await _serial(() async {
         if (!available) return 0;
-        var count = 0;
         final next = [
           for (final entry in _entries)
-            if (entry.forgottenAt == null &&
+            if (!(entry.forgottenAt == null &&
                 _observed(entry) &&
-                sources.contains(entry.source))
-              () {
-                count++;
-                return _tombstone(entry);
-              }()
-            else
+                sources.contains(entry.source)))
               entry,
         ];
+        final count = _entries.length - next.length;
         if (count == 0) return 0;
         await _commit(next);
         return count;
