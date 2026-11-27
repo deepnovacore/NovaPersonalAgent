@@ -162,7 +162,7 @@ import UserNotifications
     switch method {
     case "capabilities": return ["platform": "ios", "model_runtime": true, "model_configured": try settings.read() != nil,
       "native_tools": ["nova", "calendar", "reminders"], "foreground_only": false, "background_execution": "system_managed"]
-    case "apps": return [["package": "nova", "label": tr("Nova 待办与目标", "Nova to-dos & goals")], ["package": "calendar", "label": tr("系统日历", "Calendar")], ["package": "reminders", "label": tr("系统提醒事项", "Reminders")]]
+    case "apps": return [["package": "nova", "label": tr("Nova 待办、想法与目标", "Nova to-dos, ideas & goals")], ["package": "calendar", "label": tr("系统日历", "Calendar")], ["package": "reminders", "label": tr("系统提醒事项", "Reminders")]]
     case "permissionStatus":
       return await NovaPermissionPrompts.statuses()
     case "requestPermission":
@@ -372,7 +372,7 @@ import UserNotifications
   }
   private func schema(_ scope: String) -> [String: Any] {
     let detail = scope == "nova"
-      ? "Nova input: op create or update; kind todo or goal; title, note, importance normal/high, todo due YYYY-MM-DD or goal_id, goal success_criteria. Update requires observed id and integer expected_version; status todo open/doing/waiting/done/cancelled or goal active/paused/completed/archived."
+      ? "Nova input: op create or update; kind todo, idea or goal; title, note, importance normal/high, todo due YYYY-MM-DD, todo or idea goal_id, goal success_criteria. Update requires observed id and integer expected_version; status todo open/doing/waiting/done/cancelled, idea active/archived or goal active/paused/completed/archived."
       : "Native input: op create or update; title, note. Create requires observed calendar_id. Update requires observed id and string expected_version; cannot move calendar or edit recurring/shared attendee events. Calendar create requires ISO8601 start and end with timezone. Calendar events also take location (the place name or address as text) and alarm_minutes (whole minutes before the start to alert, 0 to 10080); set them when the request names a place or asks to be reminded. Reminders supports ISO8601 due and boolean completed."
     return ["type": "object", "additionalProperties": false, "required": ["kind", "summary"], "properties": [
       "kind": ["type": "string", "enum": ["action", "complete", "wait"]], "summary": ["type": "string"],

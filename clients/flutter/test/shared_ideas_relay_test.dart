@@ -40,7 +40,7 @@ class _TopicRelay extends SpaceClientController {
 
 void main() {
   testWidgets(
-    'Ideas sends one topic back to main chat without clearing its draft',
+    'Ideas leaves a topic after the main chat draft without sending it',
     (tester) async {
       SharedPreferences.setMockInitialValues({'language': 'zh'});
       const text = '怎么泡一杯好茶？';
@@ -111,21 +111,15 @@ void main() {
       await tester.tap(card);
       repeat();
       await tester.pumpAndSettle();
-      expect(relay.sent, [('chat:main', text)]);
-      relay.release.complete();
-      await tester.pumpAndSettle();
-
-      // Sending from the tab lands on the chat; the root page is still there.
+      // Left for the user to send, once, after what they already wrote.
+      expect(relay.sent, isEmpty);
       expect(find.byType(GoalsPage), findsNothing);
       expect(find.byType(BottomAppBarTabs), findsOneWidget);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
-        '没发出去的草稿',
+        '没发出去的草稿\n\n$text',
       );
-      // Once in the opening, now plain text, and once as the user's message.
-      expect(find.text(text), findsNWidgets(2));
-      expect(find.byKey(const ValueKey('nova-opening-send')), findsNothing);
-      expect(next, findsNothing);
+      relay.release.complete();
       await tester.pumpWidget(const SizedBox());
       ideas.dispose();
     },

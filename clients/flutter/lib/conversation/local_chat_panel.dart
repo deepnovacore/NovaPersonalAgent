@@ -430,10 +430,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
   }
 
+  /// Leaves [text], offered by another page, after the unsent draft.
   void appendDraft(String text, {required String conversationId}) {
     final current = conversationId == widget.conversationId;
     if (current) unawaited(dictation?.cancel());
-    drafts.append(conversationId, text);
+    drafts.append(conversationId, text, offered: true);
     _draftChanged();
     if (current && mounted) setState(() {});
   }
