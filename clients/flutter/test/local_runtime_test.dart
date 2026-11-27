@@ -69,23 +69,32 @@ void main() {
     );
   }
 
-  test('memory pressure unloads, and the next turn loads again', () async {
-    await runtime.ensureLlm(iosLocalLlmId);
-    binding.handleMemoryPressure();
-    await pumpEventQueue();
-    expect(llm.unloads, 1);
-    expect(speech.unloads, 0, reason: 'speech was never used');
-    await runtime.ensureLlm(iosLocalLlmId);
-    expect(llm.loads, hasLength(2));
-  });
+  test(
+    'memory pressure keeps the LLM loaded and frees only used speech',
+    () async {
+      await runtime.ensureLlm(iosLocalLlmId);
+      binding.handleMemoryPressure();
+      await pumpEventQueue();
+      expect([llm.cancels, llm.unloads], [0, 0]);
+      expect(speech.unloads, 0, reason: 'speech was never used');
+      await useSpeech();
+      binding.handleMemoryPressure();
+      await pumpEventQueue();
+      expect(speech.unloads, 1);
+      expect(llm.unloads, 0);
+      await runtime.ensureLlm(iosLocalLlmId);
+      expect(llm.loads, hasLength(1), reason: 'still loaded');
+      runtime.generate(runtime.epoch, const []);
+    },
+  );
 
   test(
     'a request admitted after an unload is never aborted by that unload',
     () async {
       await runtime.ensureLlm(iosLocalLlmId);
       llm.cancelGate = Completer<void>();
-      // Memory pressure with no lifecycle transition: the app stays in the foreground.
-      binding.handleMemoryPressure();
+      // An unload with no lifecycle transition: the app stays in the foreground.
+      unawaited(runtime.unloadAll());
       await pumpEventQueue();
       final epoch = runtime.epoch;
       final loading = runtime.ensureLlm(iosLocalLlmId, epoch: epoch);
@@ -151,7 +160,7 @@ void main() {
 
   test('the engine unloading on its own is tracked', () async {
     await runtime.ensureLlm(iosLocalLlmId);
-    llm.unloadedEvents.add('memory');
+    llm.unloadedEvents.add('request');
     await pumpEventQueue();
     expect(runtime.loadedLlmDirectory, isNull);
   });

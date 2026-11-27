@@ -208,7 +208,9 @@ Future<LocalModelManager> _openPlatformManager() async {
 }
 
 /// App-side owner of on-device model state: the download manager, which LLM is loaded, and
-/// unloading everything when the app leaves the foreground or memory runs low. Nothing happens
+/// unloading everything when the app leaves the foreground. Low memory frees only the speech
+/// models; the engine itself sheds its buffer cache and keeps the LLM, so a reply in progress
+/// goes on (see `LlmEngine`). Nothing happens
 /// until first use; off iOS every entry point reports `local_model_unavailable`.
 class LocalRuntime with WidgetsBindingObserver {
   LocalRuntime({
@@ -240,7 +242,7 @@ class LocalRuntime with WidgetsBindingObserver {
   bool _observing = false, _disposed = false, _speechUsed = false;
   StreamSubscription<String>? _unloadedEvents;
   String? _loadedLlm;
-  int _epoch = 0;
+  int _epoch = 0, _speechEpoch = 0;
 
   /// Serializes every LLM load and unload: a teardown waits for the load in progress and a load
   /// admitted after a teardown runs after it, so an unload never aborts a newer request's model.
@@ -315,24 +317,48 @@ class LocalRuntime with WidgetsBindingObserver {
   /// `local_model_background` in the background, otherwise `cancelled`. Called immediately before
   /// every engine call (load, generate, transcribe, synthesize), so a request that lost a race
   /// with [unloadAll] never starts the engine.
-  void ensureCurrent(int epoch) {
+  void ensureCurrent(int epoch) => _ensure(epoch, _epoch);
+
+  /// [epoch] for speech requests: it also moves when low memory frees only the speech models.
+  int get speechEpoch => _speechEpoch;
+
+  /// [ensureCurrent] for a request that read [speechEpoch].
+  void ensureSpeechCurrent(int epoch) => _ensure(epoch, _speechEpoch);
+
+  void _ensure(int read, int current) {
     if (_background) {
       throw const LocalModelException('local_model_background', '本地模型只在前台运行');
     }
-    if (epoch != _epoch) {
+    if (read != current) {
       throw const LocalModelException('cancelled', '本地模型已卸载');
     }
   }
 
   /// Loads the installed LLM [id] unless it is already loaded; returns its context size.
   /// [epoch] defaults to the current one; pass the value read when the request began.
+  /// [onLoading] runs once if the weights are not in memory when this is called (or a teardown
+  /// takes them before this request's turn), never for a model that is already loaded.
   /// Throws [LocalModelException] with `local_model_*` codes or the engine's own code.
-  Future<int> ensureLlm(String id, {int? epoch}) async {
+  Future<int> ensureLlm(
+    String id, {
+    int? epoch,
+    void Function()? onLoading,
+  }) async {
     final started = epoch ?? _epoch;
     ensureCurrent(started);
     final (:model, :directory) = await installedModel(id, 'llm');
     final contextTokens = localContextTokens(model);
     ensureCurrent(started);
+    // Waking is said as soon as the model is known not to be in memory, also while this request
+    // waits behind a load or teardown already in progress.
+    var waking = false;
+    void wake() {
+      if (waking) return;
+      waking = true;
+      onLoading?.call();
+    }
+
+    if (_loadedLlm != directory) wake();
     final result = _llmQueue.then((_) async {
       // A request queued behind a load that outlived the foreground must not load now.
       ensureCurrent(started);
@@ -344,6 +370,7 @@ class LocalRuntime with WidgetsBindingObserver {
       // A load replaces whatever the engine held, and a failed or superseded one (`cancelled`)
       // may leave nothing: nothing counts as loaded until this load succeeds.
       _loadedLlm = null;
+      wake();
       await _engine(
         () => llm.load(directory: directory, contextTokens: contextTokens),
       );
@@ -386,6 +413,7 @@ class LocalRuntime with WidgetsBindingObserver {
   /// with nothing loaded, and a request that begins afterwards loads only once the teardown is done.
   Future<void> unloadAll() async {
     _epoch++;
+    _speechEpoch++;
     final freeSpeech = _speechUsed;
     _speechUsed = false;
     final teardown = _llmQueue.then((_) async {
@@ -409,8 +437,16 @@ class LocalRuntime with WidgetsBindingObserver {
     }
   }
 
+  /// Never tears down the LLM: that would end the reply being written with `cancelled`, the
+  /// "stopped" message nobody asked for. The engine frees MLX's buffer cache on the same warning.
   @override
-  void didHaveMemoryPressure() => unawaited(unloadAll());
+  void didHaveMemoryPressure() {
+    // Speech requests that began before this see `cancelled`, as after [unloadAll].
+    _speechEpoch++;
+    if (!_speechUsed) return;
+    _speechUsed = false;
+    unawaited(speech.unload().catchError((_) {}));
+  }
 
   void dispose() {
     if (_disposed) return;

@@ -173,17 +173,6 @@ String stripToolCallMarkup(String text) {
   return removed ? kept.join('\n').trim() : text;
 }
 
-/// The newest turn a host started, for [AgentCoreHost.retract].
-class _Turn {
-  _Turn(this.conversationId, this.text, {required this.retractable});
-  final String conversationId, text;
-  final bool retractable;
-
-  /// Set once the user message is stored.
-  bool written = false;
-  String? userTime;
-}
-
 class AgentCoreHost extends ChangeNotifier {
   AgentCoreHost({
     required this.store,
@@ -250,6 +239,10 @@ class AgentCoreHost extends ChangeNotifier {
   /// `invalid_tool_arguments`, when the tool result named one.
   String? errorDetail;
   String? activeTool;
+
+  /// The on-device model is being read into memory before this turn's reply
+  /// can start (first use, or after iOS took it back in the background).
+  bool localModelWaking = false;
   String? _executingTool;
 
   @visibleForTesting
@@ -353,91 +346,6 @@ class AgentCoreHost extends ChangeNotifier {
       busy = false;
       _changed();
     }
-  }
-
-  _Turn? _turn;
-
-  /// Takes back the newest turn when it was started by sending [text] to
-  /// [conversationId]: stops it if it still runs, waits (bounded) for the lane
-  /// to come free, then removes its user message and everything it wrote
-  /// after it. Refused while another conversation owns the lane, after any
-  /// later turn, for a regeneration, or once the user message is no longer
-  /// the newest one. Like [clearConversation] it leaves the tool journal and
-  /// long-term memory alone: what a tool already did stays done.
-  /// Returns whether the turn is now absent from the conversation.
-  Future<bool> retract(String conversationId, String text) async {
-    final turn = _turn;
-    if (_disposed ||
-        turn == null ||
-        !turn.retractable ||
-        turn.conversationId != conversationId ||
-        turn.text != text.trim()) {
-      return false;
-    }
-    if (busy) {
-      if (activeConversationId != conversationId || !identical(_turn, turn)) {
-        return false;
-      }
-      // The lane is this turn's own; only now may it be stopped.
-      cancel();
-      if (!await _idle(const Duration(seconds: 10))) return false;
-    }
-    if (busy || _disposed || !identical(_turn, turn)) return false;
-    final time = turn.userTime;
-    // Still this turn's start: nothing has been sent since.
-    final since = turnStartedAt;
-    if (!turn.written) {
-      // Stopped before its message was stored: nothing reached the chat.
-      if (error == 'cancelled') error = null;
-      _turn = null;
-      _changed();
-      return true;
-    }
-    if (time == null) return false;
-    // Reserved before the first await, as send and clearConversation do.
-    busy = true;
-    _changed();
-    try {
-      final removed = await store.retractTurn(conversationId, time);
-      if (removed) {
-        if (errorConversationId == conversationId) {
-          error = null;
-          errorDetail = null;
-        }
-        lastTurnCompleted = false;
-        _turn = null;
-        // memory_remember asks nobody, so a misheard sentence may already
-        // be remembered; what this turn remembered goes with it.
-        final memory = tools?.registry.standaloneMemory;
-        if (memory != null && since != null) {
-          for (final entry in memory.active) {
-            if (entry.createdAt.isBefore(since.toUtc())) continue;
-            try {
-              await memory.forget(entry.id);
-            } catch (_) {}
-          }
-        }
-      }
-      return removed;
-    } catch (_) {
-      return false;
-    } finally {
-      busy = false;
-      _changed();
-    }
-  }
-
-  Future<bool> _idle(Duration limit) {
-    final done = Completer<bool>();
-    void check() {
-      if (!busy && !done.isCompleted) done.complete(true);
-    }
-
-    addListener(check);
-    check();
-    return done.future
-        .timeout(limit, onTimeout: () => false)
-        .whenComplete(() => removeListener(check));
   }
 
   /// Newest photos first, within [_imageBudget] and the last [_imageTurns]
@@ -576,11 +484,6 @@ class AgentCoreHost extends ChangeNotifier {
         : null;
     var memoryListening = false;
     busy = true;
-    final turn = _turn = _Turn(
-      conversationId,
-      text.trim(),
-      retractable: userAuthored && prepare == null,
-    );
     pendingUserText = text.trim();
     activeConversationId = conversationId;
     turnStartedAt = DateTime.now();
@@ -682,14 +585,7 @@ class AgentCoreHost extends ChangeNotifier {
           ],
         if (textOnly) 'experience_pending': turnId,
       });
-      userWritten = turn.written = true;
-      turn.userTime =
-          (store.conversation(conversationId)['messages'] as List)
-                  .where(
-                    (m) => m['role'] == 'user' && m['content'] == text.trim(),
-                  )
-                  .lastOrNull?['time']
-              as String?;
+      userWritten = true;
       pendingUserText = '';
       _changed();
       await saveProgress(force: true);
@@ -872,6 +768,10 @@ class AgentCoreHost extends ChangeNotifier {
           if (requestConfig.isLocal && delta['served_by'] == 'local') {
             servedBy = 'local';
           }
+          // Waking lasts until the model is in memory, which the on-device
+          // route says with its next delta.
+          localModelWaking =
+              requestConfig.isLocal && delta[localWakingDelta] == true;
           if (delta['_nova_replace'] == true) {
             draft = '';
             calls.clear();
@@ -947,11 +847,16 @@ class AgentCoreHost extends ChangeNotifier {
           throw const AgentFailure('invalid_tool_calls');
         }
         final visible = stripToolCallMarkup(draft);
-        var draftWasOnlyMarkup = false;
         if (visible.length != draft.length) {
           debugPrint('[NovaAgent] dropped tool-call markup written as text');
-          draftWasOnlyMarkup = visible.trim().isEmpty;
           draft = visible;
+        }
+        // Nothing to read: no text and no call, even if the model reasoned
+        // (a small on-device model can think through its whole budget).
+        // Stored, it would be an empty bubble claiming the turn was answered.
+        // That includes a reply that was only leaked call markup.
+        if (calls.isEmpty && draft.trim().isEmpty) {
+          throw const AgentFailure('empty_response');
         }
         final assistantMessage = <String, dynamic>{
           'role': 'assistant',
@@ -982,8 +887,6 @@ class AgentCoreHost extends ChangeNotifier {
         draft = '';
         reasoning = '';
         if (calls.isEmpty) {
-          // A reply that was only leaked call markup did nothing.
-          if (draftWasOnlyMarkup) throw const AgentFailure('empty_response');
           delivered = true;
           return;
         }
@@ -1240,6 +1143,7 @@ class AgentCoreHost extends ChangeNotifier {
       activeTool = null;
       activeToolArguments = '';
       receivedToolCharacters = 0;
+      localModelWaking = false;
       draft = '';
       reasoning = '';
       _changed();
