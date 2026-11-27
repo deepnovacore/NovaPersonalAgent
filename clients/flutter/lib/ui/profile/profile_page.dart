@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../appear_once.dart';
 import '../components.dart';
 import '../theme.dart';
 import 'pending_forget.dart';
@@ -34,9 +35,13 @@ class ProfilePage extends StatefulWidget {
     this.now,
     this.forgotten = const [],
     this.onRestore,
+    this.progress,
   });
 
   final ProfileView view;
+
+  /// Nova's progress line, shown above everything while it organizes.
+  final Widget? progress;
   final String language;
   final String assistantName;
 
@@ -301,7 +306,21 @@ class _ProfilePageState extends State<ProfilePage> {
         title: Text(t('关于你', 'About you')),
         actions: [_menu(view)],
       ),
-      body: view.isEmpty ? _empty() : _content(view),
+      // One scope for both states, so what the first round writes into an
+      // empty page still counts as new.
+      body: NovaAppearScope(
+        ids: [
+          for (final item in [
+            ...view.coreTags,
+            ...view.workItems,
+            ...view.interests,
+            ...view.memory.take(ProfileView.shownMemory),
+          ])
+            item.key,
+        ],
+        live: view.fillingIn,
+        child: view.isEmpty ? _empty() : _content(view),
+      ),
     );
   }
 
@@ -383,13 +402,24 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         );
 
-  Widget _empty() => Center(
-    child: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [_emptyNote(), ?_forgottenEntry()],
+  /// Nothing to show. The progress line still sits on top: a round paused
+  /// or cut short before it wrote anything keeps its Continue or Retry.
+  Widget _empty() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (widget.progress case final progress?)
+        Padding(padding: const EdgeInsets.only(top: 6), child: progress),
+      Expanded(
+        child: Center(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [_emptyNote(), ?_forgottenEntry()],
+            ),
+          ),
+        ),
       ),
-    ),
+    ],
   );
 
   Widget _emptyNote() => EmptyNote(
@@ -430,6 +460,7 @@ class _ProfilePageState extends State<ProfilePage> {
         32 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
+        ?widget.progress,
         if (view.action case final action?) _actionCard(action),
         _hero(view),
         if (view.work case final work?)
@@ -447,21 +478,24 @@ class _ProfilePageState extends State<ProfilePage> {
                 for (final item in view.workItems.take(
                   _allWork ? view.workItems.length : 3,
                 ))
-                  InkWell(
-                    onTap: view.workItems.length == 1
-                        ? null
-                        : () => _open(item),
-                    child: Text(
-                      ProfileView.workLine(
-                        item,
-                        english: widget.language != 'zh',
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Nova.text,
-                        fontSize: 15,
-                        height: 1.6,
+                  NovaAppear.keyed(
+                    id: item.key,
+                    child: InkWell(
+                      onTap: view.workItems.length == 1
+                          ? null
+                          : () => _open(item),
+                      child: Text(
+                        ProfileView.workLine(
+                          item,
+                          english: widget.language != 'zh',
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 15,
+                          height: 1.6,
+                        ),
                       ),
                     ),
                   ),
@@ -483,11 +517,11 @@ class _ProfilePageState extends State<ProfilePage> {
               ],
             ),
           )
-        else if (view.organizing)
+        else if (view.fillingIn)
           const ProfileSkeleton(lines: 2),
         if (view.interests.isNotEmpty)
           _interests(view)
-        else if (view.organizing)
+        else if (view.fillingIn)
           const ProfileSkeleton(chips: true),
         if (memory.isNotEmpty) _memory(view, memory),
         ?_forgottenEntry(),
@@ -713,7 +747,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: Nova.text, fontSize: 15, height: 1.65),
               )
-            else if (view.organizing)
+            else if (view.fillingIn)
               const _Bars(widths: [1, .8, .55])
             else
               Text(
@@ -726,30 +760,46 @@ class _ProfilePageState extends State<ProfilePage> {
                   height: 1.65,
                 ),
               ),
-            if (view.coreTags.isNotEmpty) ...[
+            if (view.coreTags.isNotEmpty || view.fillingIn) ...[
               const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   for (final tag in view.coreTags)
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Nova.wash,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+                    NovaAppear.keyed(
+                      id: tag.key,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Nova.wash,
+                          borderRadius: BorderRadius.circular(999),
                         ),
-                        child: Text(
-                          tag.title,
-                          style: TextStyle(
-                            color: Nova.accentInk,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
                           ),
+                          child: Text(
+                            tag.title,
+                            style: TextStyle(
+                              color: Nova.accentInk,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // More keywords may still come.
+                  if (view.fillingIn)
+                    ExcludeSemantics(
+                      child: Container(
+                        key: const ValueKey('profile-tag-skeleton'),
+                        width: 62,
+                        height: 29,
+                        decoration: BoxDecoration(
+                          color: Nova.cellPressed,
+                          borderRadius: BorderRadius.circular(999),
                         ),
                       ),
                     ),
@@ -773,10 +823,13 @@ class _ProfilePageState extends State<ProfilePage> {
         runSpacing: 8,
         children: [
           for (final item in shown)
-            _chip(
-              label: item.title,
-              fresh: _isNew(item),
-              onTap: () => _open(item),
+            NovaAppear.keyed(
+              id: item.key,
+              child: _chip(
+                label: item.title,
+                fresh: _isNew(item),
+                onTap: () => _open(item),
+              ),
             ),
           if (view.interests.length > ProfileView.shownInterests)
             _chip(
@@ -1062,7 +1115,7 @@ class ProfileSummary extends StatelessWidget {
       for (final item in [...view.coreTags, ...view.interests]) item.title,
       if (view.work case final work?) work.text.split('\n').first,
     ].where((text) => text.trim().isNotEmpty).take(6).join(' · ');
-    if (about.isEmpty && topics.isEmpty && view.organizing) {
+    if (about.isEmpty && topics.isEmpty && view.fillingIn) {
       return const _Bars(widths: [1, .8, .55]);
     }
     final empty = about.isEmpty && topics.isEmpty;

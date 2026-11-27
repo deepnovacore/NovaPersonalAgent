@@ -67,6 +67,7 @@ class ProfileView {
     this.keywords = const [],
     this.memory = const [],
     this.organizing = false,
+    this.running = false,
     this.action,
     this.local = false,
     this.remark,
@@ -112,6 +113,13 @@ class ProfileView {
   /// Nothing to show yet, but Nova is reading: sections fill in place.
   final bool organizing;
 
+  /// A round is writing right now, whatever is already shown: sections it
+  /// has not reached yet wait as skeletons and what it adds fades in.
+  final bool running;
+
+  /// Missing sections wait as skeletons and new items fade in.
+  bool get fillingIn => organizing || running;
+
   /// Set only when the user has to act for the profile to move on.
   final ProfileAction? action;
 
@@ -138,6 +146,7 @@ class ProfileView {
     keywords: keywords,
     memory: memory,
     organizing: organizing,
+    running: running,
     action: action,
     local: local,
     remark: value == null || value.trim().isEmpty ? null : value.trim(),
@@ -174,6 +183,7 @@ class ProfileView {
       keywords: list(keywords),
       memory: list(memory),
       organizing: organizing,
+      running: running,
       action: action,
       local: local,
       remark: remark,
@@ -187,6 +197,7 @@ class ProfileView {
     String written = '',
     List<LocalMemoryEntry> memory = const [],
     bool organizing = false,
+    bool running = false,
     String? code,
     bool reconnect = false,
   }) {
@@ -288,6 +299,7 @@ class ProfileView {
           ),
       ],
       organizing: organizing,
+      running: running,
       action:
           profileActionCodes[code] ??
           (reconnect ? ProfileAction.connectors : null),
@@ -394,6 +406,7 @@ class ProfileView {
     List<ProfileItem> keywords = const [],
     List<ProfileItem> memory = const [],
     bool organizing = false,
+    bool running = false,
     ProfileAction? action,
     bool local = false,
   }) {
@@ -421,6 +434,7 @@ class ProfileView {
           work.isEmpty &&
           interests.isEmpty &&
           keywords.isEmpty,
+      running: running,
       action: action,
       local: local,
     );

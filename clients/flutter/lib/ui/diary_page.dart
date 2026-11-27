@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_diary.dart';
+import 'appear_once.dart';
 import 'local_dialog.dart';
+import 'nova_progress_line.dart';
 import 'theme.dart';
 
 export '../personal/local_diary.dart' show DiaryEntry;
@@ -70,8 +72,17 @@ class DiaryPage extends StatelessWidget {
     this.onDelete,
     this.language = 'zh',
     this.assistantName = 'Nova',
+    this.writing,
+    this.avatar,
   });
   final Listenable changes;
+
+  /// Whether an entry is still being written: its paragraphs show as they
+  /// arrive. Null where nothing is written on this device.
+  final bool Function(DiaryEntry entry)? writing;
+
+  /// The pet portrait beside the writing line.
+  final Widget? avatar;
   final String assistantName;
   final List<DiaryEntry> Function() entries;
   final String Function() emptyText;
@@ -91,53 +102,71 @@ class DiaryPage extends StatelessWidget {
       listenable: changes,
       builder: (context, _) {
         final rows = entries();
-        return ListView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            8,
-            20,
-            28 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: [
-            Text(
-              t(
-                '由 $assistantName 整理，可能不完整；只给你看，不会作为新的事实输入模型。',
-                'Written by $assistantName and may be incomplete. For your eyes only; it never becomes model memory.',
-              ),
-              style: TextStyle(color: Nova.tertiary, fontSize: 12, height: 1.5),
+        final live = rows.any((entry) => writing?.call(entry) ?? false);
+        return NovaAppearScope(
+          ids: [
+            for (final entry in rows)
+              for (final (index, _) in _paragraphs(entry).indexed)
+                '${entry.id}:$index',
+          ],
+          live: live,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              8,
+              20,
+              28 + MediaQuery.paddingOf(context).bottom,
             ),
-            if (rows.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 80),
-                child: Column(
-                  children: [
-                    Icon(
-                      LucideIcons.notebookPen,
-                      size: 30,
-                      color: Nova.tertiary,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      emptyText(),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 15,
-                        height: 1.6,
-                      ),
-                    ),
-                  ],
+            children: [
+              Text(
+                t(
+                  '由 $assistantName 整理，可能不完整；只给你看，不会作为新的事实输入模型。',
+                  'Written by $assistantName and may be incomplete. For your eyes only; it never becomes model memory.',
+                ),
+                style: TextStyle(
+                  color: Nova.tertiary,
+                  fontSize: 12,
+                  height: 1.5,
                 ),
               ),
-            for (final (index, entry) in rows.indexed) ...[
-              if (index > 0) Divider(color: Nova.separator, height: 1),
-              _entry(context, entry),
+              if (rows.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 80),
+                  child: Column(
+                    children: [
+                      Icon(
+                        LucideIcons.notebookPen,
+                        size: 30,
+                        color: Nova.tertiary,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        emptyText(),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Nova.secondary,
+                          fontSize: 15,
+                          height: 1.6,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              for (final (index, entry) in rows.indexed) ...[
+                if (index > 0) Divider(color: Nova.separator, height: 1),
+                _entry(context, entry),
+              ],
             ],
-          ],
+          ),
         );
       },
     ),
   );
+
+  static List<String> _paragraphs(DiaryEntry entry) => [
+    for (final paragraph in entry.text.split('\n\n'))
+      if (paragraph.trim().isNotEmpty) paragraph.trim(),
+  ];
 
   Widget _entry(BuildContext context, DiaryEntry entry) => Padding(
     key: ValueKey('diary:${entry.id}'),
@@ -153,7 +182,7 @@ class DiaryPage extends StatelessWidget {
                 style: NovaText.heading,
               ),
             ),
-            if (onDelete != null)
+            if (onDelete != null && !(writing?.call(entry) ?? false))
               IconButton(
                 tooltip: t('删除日记', 'Delete entry'),
                 icon: Icon(LucideIcons.trash2, size: 18, color: Nova.tertiary),
@@ -162,10 +191,26 @@ class DiaryPage extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 6),
-        SelectableText(
-          entry.text,
-          style: TextStyle(color: Nova.text, fontSize: 16, height: 1.75),
-        ),
+        for (final (index, paragraph) in _paragraphs(entry).indexed)
+          Padding(
+            padding: EdgeInsets.only(top: index == 0 ? 0 : 12),
+            child: NovaAppear(
+              id: '${entry.id}:$index',
+              child: SelectableText(
+                paragraph,
+                style: TextStyle(color: Nova.text, fontSize: 16, height: 1.75),
+              ),
+            ),
+          ),
+        if (writing?.call(entry) ?? false)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: NovaSaying(
+              t('还在写这一天…', 'Still writing about this day…'),
+              key: ValueKey('diary-writing:${entry.id}'),
+              avatar: avatar,
+            ),
+          ),
       ],
     ),
   );

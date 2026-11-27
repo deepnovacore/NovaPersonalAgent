@@ -23,6 +23,7 @@ import '../context/source_store.dart';
 import '../context/secure_persistence.dart';
 import 'feishu_direct_page.dart';
 import 'local_profile_results.dart';
+import 'nova_progress_line.dart';
 import 'local_schedules_page.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
@@ -98,6 +99,9 @@ import '../agent_core/model_activity.dart';
 import '../context/evidence_source.dart';
 import '../context/local_evidence_sources.dart';
 import '../local_models/local_model_client.dart';
+import '../local_models/local_runtime.dart';
+import '../local_models/local_model_selections.dart';
+import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
@@ -136,11 +140,13 @@ part 'app_settings.dart';
   if (!restored) {
     return (hint: zh ? '正在读取本机资料…' : 'Opening local data…', connect: false);
   }
+  // Chats, events, memory and items on this phone are sources already;
+  // Feishu is one optional source among those in Connectors.
   if (!configured) {
     return (
       hint: zh
-          ? '打开连接器并连接数据源，之后会自动整理到这里。'
-          : 'Connect a source in Connectors and your updates will appear here.',
+          ? '和我聊聊，或记下日程和事项，我会自动整理到这里。也可以在连接器里接入更多数据源。'
+          : 'Chat with me or add events and items, and I’ll organize them here. You can connect more sources in Connectors.',
       connect: true,
     );
   }
@@ -332,6 +338,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   ProfileAgent? profileAgent;
   ProfileAcceptanceDiagnostics? _profileDiagnostics;
   ProfileGenerationCoordinator? profileGeneration;
+
+  /// What the run under way last said, for Nova's progress line.
+  ProfileProgress? profileProgress;
   final _profileChanges = ValueNotifier<int>(0);
   Future<void>? _profileOpening;
   ScheduledAgentRunner? localSchedules;
@@ -965,6 +974,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     setState(() {
       profileAgent = profile;
       profileGeneration = generation;
+      profileProgress = ProfileProgress(profile.events, generation);
     });
     _profileChanges.value++;
     await generation.start();
@@ -1114,6 +1124,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     authorized: feishu?.auth.authorized ?? false,
     syncing: feishu?.collection.running ?? false,
     language: language,
+  );
+
+  /// The pet portrait beside Nova's progress lines.
+  Widget get _progressAvatar => PetAvatar(
+    store: petAvatarStore,
+    size: 24,
+    borderRadius: BorderRadius.circular(12),
   );
 
   /// Created on first use so the settings sheet and the chat avatar share one
@@ -1436,6 +1453,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           language: language,
           assistantName: _assistantName,
           entries: () => diary.entries,
+          // An entry shown but not yet saved is still being written.
+          writing: (entry) =>
+              !diary.writtenEntries.any((written) => written.id == entry.id),
+          avatar: _progressAvatar,
           emptyText: () => diaryEmptyText(
             diary.state,
             language,
@@ -1793,15 +1814,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         value: value,
         written: '${(life['profile'] as Map?)?['about'] ?? ''}',
         memory: _localMemory?.active ?? const [],
+        // A round under way fills the profile from any source on this
+        // phone; only waiting depends on the Feishu connection.
         organizing:
             (connector != null && !connector.restored) ||
-            ready &&
-                generation != null &&
-                const {
-                  ProfileGenerationPhase.waiting,
-                  ProfileGenerationPhase.working,
-                  ProfileGenerationPhase.continuing,
-                }.contains(generation.phase),
+            generation != null &&
+                (const {
+                      ProfileGenerationPhase.working,
+                      ProfileGenerationPhase.continuing,
+                    }.contains(generation.phase) ||
+                    ready &&
+                        generation.phase == ProfileGenerationPhase.waiting),
+        // A round is writing now, whatever is already shown.
+        running: generation?.phase == ProfileGenerationPhase.working,
         code:
             const {
               ProfileGenerationPhase.blocked,
@@ -1846,8 +1871,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     } catch (_) {
       space = '';
     }
+    final generation = profileGeneration, progress = profileProgress;
     return ProfilePage(
       view: _localProfileView(value),
+      progress: generation == null || progress == null
+          ? null
+          : NovaProgressLine(
+              generation: generation,
+              progress: progress,
+              language: language,
+              avatar: _progressAvatar,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+            ),
       language: language,
       assistantName: _assistantName,
       avatar: PetAvatar(
@@ -2063,6 +2098,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     lifeHost.removeListener(_lifeChanged);
     PersonaStore.shared.removeListener(_personaChanged);
     profileGeneration?.removeListener(_profileChanged);
+    profileProgress?.dispose();
     profileGeneration?.dispose();
     profileAgent?.dispose();
     _profileChanges.dispose();
@@ -2756,6 +2792,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           kind: 'timeline',
                                           repository: profileAgent?.repository,
                                           generation: profileGeneration,
+                                          progress: profileProgress,
+                                          avatar: _progressAvatar,
                                           language: language,
                                           revision: _profileRevision,
                                           emptyHint: profileHint.hint,

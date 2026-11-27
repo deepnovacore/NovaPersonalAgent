@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/theme.dart';
+import 'package:nova_mobile/ui/timeline_briefs.dart';
 import 'package:nova_mobile/ui/timeline_page.dart';
 
 PersonalStore timelineStore(List<Map<String, dynamic>> rows) {
@@ -138,38 +139,45 @@ void main() {
         find.byKey(const ValueKey('timeline-morning-brief-label')),
         findsNothing,
       );
-      expect(find.text('近期简报'), findsNothing);
+      expect(find.text('近期'), findsNothing);
       expect(
         tester.getTopLeft(header).dy,
         lessThan(tester.getTopLeft(find.text('我的安排')).dy),
       );
 
+      // Todos share the generated cards' day groups and card face. Overdue
+      // work is still today's: it waits under today, oldest first.
       final firstDate = find.byKey(
-        const ValueKey('timeline-date-overdue-2020-01-01'),
+        const ValueKey('brief-timeline-date-2026-10-19T00:00:00.000'),
       );
       final marker = find.byKey(
-        const ValueKey('timeline-marker-overdue-2020-01-01'),
+        const ValueKey('brief-timeline-marker-2026-10-19T00:00:00.000'),
       );
-      final line = find.byKey(const ValueKey('timeline-line-overdue'));
+      final line = find.byKey(const ValueKey('brief-timeline-line'));
       expect(firstDate, findsOneWidget);
-      expect(find.text('2020年1月1日 · 周三'), findsOneWidget);
-      expect(find.text('2020年1月2日 · 周四'), findsOneWidget);
-      expect(find.byType(ListTile), findsNWidgets(3));
+      expect(find.text('今天 · 2026年10月19日'), findsOneWidget);
+      expect(find.text('2020年1月1日'), findsNothing);
+      final cards = find.byType(TimelineCardFace);
+      expect(cards, findsNWidgets(3));
+      expect(find.text('来自事项'), findsNWidgets(3));
+      expect(find.text('已逾期 · 1月1日'), findsNWidgets(2));
+      expect(find.text('已逾期 · 1月2日'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('已逾期 · 1月1日').last).dy,
+        lessThan(tester.getTopLeft(find.text('已逾期 · 1月2日')).dy),
+      );
       expect(
         tester.getTopLeft(marker).dx,
         lessThan(tester.getTopLeft(firstDate).dx),
       );
       expect(
         tester.getTopLeft(marker).dx,
-        lessThan(tester.getTopLeft(find.byType(ListTile).first).dx),
+        lessThan(tester.getTopLeft(cards.first).dx),
       );
       expect(tester.getSize(line).width, 1);
       expect(tester.getSize(line).height, greaterThan(150));
-      // The white rounded cards must keep the marker/line gutter on 320px.
-      expect(
-        tester.getSize(find.byType(ListTile).first).width,
-        lessThanOrEqualTo(width),
-      );
+      // The cards must keep the marker/line gutter on 320px.
+      expect(tester.getSize(cards.first).width, lessThanOrEqualTo(width));
       expect(tester.takeException(), isNull);
       if (previewPath != null && previewPath.isNotEmpty) {
         await tester.pumpAndSettle();
@@ -244,10 +252,7 @@ void main() {
           const ValueKey('timeline-morning-brief-label'),
         );
         expect(label, findsOneWidget);
-        expect(
-          find.text(language == 'zh' ? '近期简报' : 'Recent briefing'),
-          findsOneWidget,
-        );
+        expect(find.text(language == 'zh' ? '近期' : 'Recent'), findsOneWidget);
         expect(find.text('FAKE BRIEF BODY'), findsOneWidget);
         expect(
           tester.getTopLeft(label).dy,
@@ -339,9 +344,9 @@ void main() {
     );
     expect(find.text('Today'), findsOneWidget);
     expect(find.text('Oct 19 · Monday'), findsOneWidget);
-    expect(find.text('Past due'), findsOneWidget);
-    expect(find.text('Jan 1, 2020 · Wed'), findsOneWidget);
-    expect(find.text('2020年1月1日 · 周三'), findsNothing);
+    expect(find.text('Past due · Jan 1'), findsOneWidget);
+    expect(find.text('Today · 2026-10-19'), findsOneWidget);
+    expect(find.text('2026年10月19日'), findsNothing);
     // The card carries the note summary, so the sheet makes it a second copy.
     expect(find.text('Recorded context'), findsOneWidget);
     await tester.tap(find.text('Plan'));
@@ -351,7 +356,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(prompt, 'Let’s discuss this plan: Plan');
     expect(find.text('Recorded context'), findsOneWidget);
-    expect(find.byKey(const ValueKey('timeline-axis-overdue')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brief-timeline-line')), findsOneWidget);
   });
 
   testWidgets(
@@ -393,6 +398,18 @@ void main() {
           ),
         ),
       );
+      // Open plans always show; older completed ones are one tap further.
+      for (final title in [
+        'Past plan',
+        'Future plan',
+        'Waiting plan',
+        'Unscheduled plan',
+      ]) {
+        expect(find.text(title), findsOneWidget);
+      }
+      await scrollToText(tester, 'Show more updates (4 left)');
+      await tester.tap(find.text('Show more updates (4 left)'));
+      await tester.pump();
       for (final title in [
         'Future plan',
         'Waiting plan',
@@ -403,19 +420,13 @@ void main() {
         expect(find.text(title), findsOneWidget);
       }
       expect(
-        find.byKey(const ValueKey('timeline-marker-completed-2019-01-01')),
+        find.byKey(
+          const ValueKey('brief-timeline-marker-2019-01-01T00:00:00.000'),
+        ),
         findsOneWidget,
       );
-      expect(
-        find
-            .byType(ListTile)
-            .evaluate()
-            .where(
-              (element) => ((element.widget as ListTile).title as Text).data!
-                  .startsWith('Old completed'),
-            ),
-        hasLength(12),
-      );
+      expect(find.textContaining('Old completed'), findsNWidgets(12));
+      expect(find.text('Done'), findsNWidgets(12));
       expect(tester.takeException(), isNull);
     },
   );

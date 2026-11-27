@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../context/profile_generation_coordinator.dart';
+import 'nova_progress_line.dart';
 import 'theme.dart';
 
 class ProfileGenerationStatus extends StatelessWidget {
@@ -12,6 +13,7 @@ class ProfileGenerationStatus extends StatelessWidget {
     this.emptyLabel,
     this.waitingHint,
     this.onOpenConnectors,
+    this.progressShown = false,
   });
   final ProfileGenerationCoordinator generation;
   final String language;
@@ -21,13 +23,18 @@ class ProfileGenerationStatus extends StatelessWidget {
   /// Replaces the default waiting copy with the reason that applies now.
   final String? waitingHint;
   final VoidCallback? onOpenConnectors;
+
+  /// A [NovaProgressLine] elsewhere on the page already speaks for the
+  /// phases it covers; this then shows only the others.
+  final bool progressShown;
   String t(String zh, String en) => language == 'zh' ? zh : en;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: generation,
     builder: (context, _) {
       final phase = generation.phase, code = generation.code;
-      if (phase == ProfileGenerationPhase.ready && !empty) {
+      if (phase == ProfileGenerationPhase.ready && !empty ||
+          progressShown && NovaProgressLine.phases.contains(phase)) {
         return const SizedBox.shrink();
       }
       final title = switch (phase) {

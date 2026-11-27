@@ -169,6 +169,13 @@ void main() {
         ProfileView.local(value: _value(), organizing: true).organizing,
         isFalse,
       );
+      // A round writing now keeps filling in, whatever is already shown.
+      final running = ProfileView.local(value: _value(), running: true);
+      expect(running.running, isTrue);
+      expect(running.fillingIn, isTrue);
+      expect(running.without({'x'}).running, isTrue);
+      expect(running.withRemark('r').running, isTrue);
+      expect(ProfileView.local(value: _value()).fillingIn, isFalse);
       // Memory alone does not stop the profile sections from filling in.
       expect(
         ProfileView.local(

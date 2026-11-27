@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'appear_once.dart';
 import 'components.dart';
 import 'home_tab_icons.dart';
 import 'theme.dart';
@@ -52,25 +53,31 @@ DateTime _observed(Map entry) =>
         : null) ??
     DateTime.fromMillisecondsSinceEpoch(0);
 
-/// Dated cards newest first, then the undated ones; ties by observation time.
-List<Map> sortTimelineEntries(Iterable<Map> entries) {
-  final rows = [for (final entry in entries) (entry, timelineEntryDay(entry))];
-  rows.sort((a, b) {
-    final (ad, bd) = (a.$2, b.$2);
-    if (ad == null || bd == null) {
-      if (ad != bd) return ad == null ? 1 : -1;
-    } else {
-      final day = bd.compareTo(ad);
-      if (day != 0) return day;
-    }
-    return _observed(b.$1).compareTo(_observed(a.$1));
-  });
-  return [for (final row in rows) row.$1];
+/// The fade identity of a generated card, apart from the user's todos.
+String timelineCardAppearId(Map entry) => 'card:${entry['key']}';
+
+/// The fade identity of a todo shown among the cards.
+String timelineTodoAppearId(Map row) => 'todo:${row['id']}';
+
+/// The calendar day of a todo's `due`, or null.
+DateTime? timelineTodoDue(Map row) {
+  final due = row['due'] is String
+      ? DateTime.tryParse(row['due'] as String)
+      : null;
+  return due == null ? null : DateTime(due.year, due.month, due.day);
 }
+
+/// Whole calendar days from [from] to [to], by year, month and day only, so
+/// a daylight-saving change never shortens or lengthens a day.
+int timelineDaysBetween(DateTime from, DateTime to) => DateTime.utc(
+  to.year,
+  to.month,
+  to.day,
+).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
 
 /// The same dated brief cards for local publications and Host snapshots.
 class TimelineBriefs extends StatefulWidget
-    implements TimelineBriefSummary, TimelineOpeningSource {
+    implements TimelineBriefSummary, TimelineOpeningSource, TimelineTodoHost {
   const TimelineBriefs({
     super.key,
     required this.entries,
@@ -80,7 +87,13 @@ class TimelineBriefs extends StatefulWidget
     this.historicalKeys = const [],
     this.onOpenSources,
     this.onAction,
+    this.sourceCaption,
   });
+
+  /// Where a card's material came from (「来自日历」), when known.
+  final String? Function(Map entry)? sourceCaption;
+  @override
+  bool get hostsTodos => true;
   final List<Map> entries;
   final String language;
   final List availableEvidenceIds;
@@ -123,20 +136,134 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
       onOpenSources != null &&
       (entry['evidence_ids'] is List ? entry['evidence_ids'] as List : [])
           .every(availableEvidenceIds.contains);
+
+  /// Todos folded into the card that cites them, by card key.
+  var _folded = <String, List<Map<String, dynamic>>>{};
+
+  /// Today, as the page sees it.
+  DateTime _today = DateTime.now();
+
+  static bool _openTodo(Map row) =>
+      row['status'] != 'done' && row['status'] != 'cancelled';
+
+  /// The day group an item sits in. An open todo past its due day is still
+  /// today's work, so it sits under today.
+  DateTime? _itemDay(Map item) {
+    final todo = item[_todo];
+    if (todo is! Map) return timelineEntryDay(item);
+    final due = timelineTodoDue(todo);
+    if (due != null && _openTodo(todo) && due.isBefore(_today)) return _today;
+    return due;
+  }
+
+  /// Day groups: today, then the days ahead (nearest first), then the days
+  /// behind (newest first), then the undated group.
+  int _compareDays(DateTime? a, DateTime? b) {
+    if (a == null || b == null) return a == b ? 0 : (a == null ? 1 : -1);
+    int bucket(DateTime day) => DateUtils.isSameDay(day, _today)
+        ? 0
+        : day.isAfter(_today)
+        ? 1
+        : 2;
+    final (ba, bb) = (bucket(a), bucket(b));
+    if (ba != bb) return ba - bb;
+    return ba == 1 ? a.compareTo(b) : b.compareTo(a);
+  }
+
+  /// Within a day: open todos (overdue first), then the generated cards,
+  /// then completed todos.
+  int _rank(Map item) {
+    final todo = item[_todo];
+    if (todo is! Map) return 2;
+    if (!_openTodo(todo)) return 3;
+    final due = timelineTodoDue(todo);
+    return due != null && due.isBefore(_today) ? 0 : 1;
+  }
+
+  List<Map> _ordered(Iterable<Map> items) {
+    final rows = [
+      for (final item in items) (item, _itemDay(item), _rank(item)),
+    ];
+    rows.sort((a, b) {
+      final day = _compareDays(a.$2, b.$2);
+      if (day != 0) return day;
+      if (a.$3 != b.$3) return a.$3 - b.$3;
+      if (a.$1[_todo] is Map && b.$1[_todo] is Map) {
+        final (ad, bd) = (
+          timelineTodoDue(a.$1[_todo] as Map),
+          timelineTodoDue(b.$1[_todo] as Map),
+        );
+        if (ad != null && bd != null && ad != bd) return ad.compareTo(bd);
+        return 0;
+      }
+      return _observed(b.$1).compareTo(_observed(a.$1));
+    });
+    return [for (final row in rows) row.$1];
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (entries.isEmpty) {
+    final todos = TimelineTodos.maybeOf(context);
+    final rows = todos?.rows ?? const <Map<String, dynamic>>[];
+    if (entries.isEmpty && rows.isEmpty) {
       return EmptyNote(
         t('还没有近况', 'No updates yet'),
         glyph: DayArcIcon(color: Nova.tertiary, size: 34),
       );
     }
-    final sorted = sortTimelineEntries(entries);
-    final rest = sorted.length - visible;
+    final now = todos?.now ?? DateTime.now();
+    _today = DateTime(now.year, now.month, now.day);
+    Map todoItem(Map<String, dynamic> row) => {
+      'key': timelineTodoAppearId(row),
+      _todo: row,
+    };
+    // Generated cards and completed todos share the pages; open todos are
+    // always shown and never take a place on a page.
+    final open = [
+      for (final row in rows)
+        if (_openTodo(row)) row,
+    ];
+    final paged = _ordered([
+      ...entries,
+      for (final row in rows)
+        if (!_openTodo(row)) todoItem(row),
+    ]);
+    final shown = paged.take(visible).toList();
+    // Only a card on screen takes in the todos it cites, so nothing shows
+    // twice and nothing hides behind a card that is not shown. When several
+    // cards on screen cite one todo, the first one shown takes it.
+    final byId = {for (final row in rows) '${row['id']}': row};
+    final folded = <String, List<Map<String, dynamic>>>{};
+    final taken = <String>{};
+    for (final entry in shown) {
+      if (entry[_todo] is Map) continue;
+      final refs = entry['evidence_ids'] is List
+          ? entry['evidence_ids'] as List
+          : const [];
+      for (final ref in refs) {
+        if (ref is! String || !ref.startsWith(timelineTodoEvidencePrefix)) {
+          continue;
+        }
+        final id = ref.substring(timelineTodoEvidencePrefix.length);
+        final row = byId[id];
+        if (row != null && taken.add(id)) {
+          folded.putIfAbsent('${entry['key']}', () => []).add(row);
+        }
+      }
+    }
+    _folded = folded;
+    bool standalone(Map item) =>
+        item[_todo] is! Map || !taken.contains('${(item[_todo] as Map)['id']}');
+    final items = _ordered([
+      ...shown.where(standalone),
+      for (final row in open)
+        if (!taken.contains('${row['id']}')) todoItem(row),
+    ]);
+    final rest = paged.skip(visible).where(standalone).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _timeline(context, sorted.take(visible).toList()),
+        _timeline(context, items),
         if (rest > 0)
           TextButton(
             onPressed: () => setState(() => visible += 8),
@@ -158,13 +285,12 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
   }
 
   Widget _timeline(BuildContext context, List<Map> entries) {
-    // Already ordered: dated days newest first, then the undated group.
+    // Already ordered: today, the days ahead, the days behind, undated.
     final days = <DateTime?, List<Map>>{};
     for (final entry in entries) {
-      days.putIfAbsent(timelineEntryDay(entry), () => []).add(entry);
+      days.putIfAbsent(_itemDay(entry), () => []).add(entry);
     }
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final today = _today;
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
@@ -201,6 +327,8 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     final scheme = Theme.of(context).colorScheme;
     final id = day?.toIso8601String() ?? 'unclear';
     return Stack(
+      // Keyed by its day, so a day inserted ahead takes no other day's state.
+      key: ValueKey('brief-timeline-day-$id'),
       children: [
         Positioned(
           left: 5,
@@ -283,30 +411,49 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                 ),
               for (final entry in cards)
                 Padding(
+                  // Keyed by identity: fade state follows the item, not its
+                  // place in the list.
+                  key: ValueKey('brief-item:${_appearId(entry)}'),
                   padding: const EdgeInsets.only(bottom: 16),
-                  child: Material(
-                    key: ValueKey('timeline-card-${entry['key']}'),
-                    color: scheme.surface,
-                    elevation: 1,
-                    shadowColor: const Color(0x18203248),
-                    borderRadius: BorderRadius.circular(16),
-                    clipBehavior: Clip.antiAlias,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
-                      child: entry['brief'] is Map
-                          ? _briefCard(context, entry)
-                          : TimelineSourceEntry(
-                              entry: entry,
-                              language: language,
-                              sourceAvailable: _sourceAvailable(entry),
-                              onOpenSources: onOpenSources == null
-                                  ? null
-                                  : () => onOpenSources!(entry),
+                  child: NovaAppear(
+                    id: _appearId(entry),
+                    child: entry[_todo] is Map<String, dynamic>
+                        ? TimelineTodos.maybeOf(
+                            context,
+                          )!.card(context, entry[_todo] as Map<String, dynamic>)
+                        : TimelineCardFace(
+                            key: ValueKey('timeline-card-${entry['key']}'),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (entry['brief'] is Map)
+                                    _briefCard(context, entry)
+                                  else
+                                    TimelineSourceEntry(
+                                      entry: entry,
+                                      language: language,
+                                      sourceAvailable: _sourceAvailable(entry),
+                                      onOpenSources: onOpenSources == null
+                                          ? null
+                                          : () => onOpenSources!(entry),
+                                    ),
+                                  for (final row
+                                      in _folded['${entry['key']}'] ??
+                                          const <Map<String, dynamic>>[])
+                                    TimelineTodos.maybeOf(
+                                      context,
+                                    )!.folded(context, row),
+                                  if (_folded.containsKey('${entry['key']}'))
+                                    const SizedBox(height: 8),
+                                ],
+                              ),
                             ),
-                    ),
+                          ),
                   ),
                 ),
             ],
@@ -315,6 +462,10 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
       ],
     );
   }
+
+  static String _appearId(Map item) => item[_todo] is Map
+      ? timelineTodoAppearId(item[_todo] as Map)
+      : timelineCardAppearId(item);
 
   /// At most two: the date that matters, then how far off it is.
   List<String> _timeLabels(Object? value) {
@@ -339,12 +490,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     if (due != null) {
       final raw = time['due_on'] as String;
       labels.add(t('截止 ${dateLabel(due, raw)}', 'Due ${dateLabel(due, raw)}'));
-      final now = DateTime.now();
-      final days = DateTime.utc(
-        due.year,
-        due.month,
-        due.day,
-      ).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
+      final days = timelineDaysBetween(_today, due);
       countdown = days > 0
           ? t('距截止 $days 天', 'Due in $days days')
           : days == 0
@@ -795,6 +941,16 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                 height: 1.5,
               ),
             ),
+          if (widget.sourceCaption?.call(entry) case final caption?)
+            Text(
+              caption,
+              key: ValueKey('timeline-source-$key'),
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 12,
+                height: 1.6,
+              ),
+            ),
           if (observed.isNotEmpty)
             Text(
               t('更新依据 · $observed', 'Based on messages · $observed'),
@@ -855,6 +1011,68 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     '关于「$question」，我的回答是：$option',
     'About "$question", my answer is: $option',
   );
+}
+
+/// Marks a todo row placed among the cards.
+const _todo = '_todo';
+
+/// The face every timeline card shares: the page colour, a hairline, no
+/// shadow.
+class TimelineCardFace extends StatelessWidget {
+  const TimelineCardFace({super.key, required this.child, this.onTap});
+  final Widget child;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: Theme.of(context).brightness == Brightness.dark
+          ? scheme.surfaceContainer
+          : scheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null ? child : InkWell(onTap: onTap, child: child),
+    );
+  }
+}
+
+/// The next card while it is still being written: static bars, no shimmer.
+class TimelineSkeletonCard extends StatelessWidget {
+  const TimelineSkeletonCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget bar(double width, double height) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: Nova.inset,
+        borderRadius: BorderRadius.circular(4),
+      ),
+    );
+    return ExcludeSemantics(
+      child: TimelineCardFace(
+        key: const ValueKey('timeline-skeleton'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              bar(72, 10),
+              const SizedBox(height: 9),
+              FractionallySizedBox(widthFactor: .7, child: bar(210, 14)),
+              const SizedBox(height: 9),
+              bar(150, 10),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class TimelineSourceEntry extends StatelessWidget {
