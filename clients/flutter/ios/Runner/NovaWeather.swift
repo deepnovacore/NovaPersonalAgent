@@ -1,0 +1,152 @@
+import CoreLocation
+import Foundation
+import WeatherKit
+
+/// The Weather connector's native half: location while in use, asked for
+/// only when the user taps Connect; one rough position fix and one WeatherKit
+/// request, kept for an hour. Reading the weather never prompts.
+@MainActor final class NovaWeather: NSObject, CLLocationManagerDelegate {
+  static let shared = NovaWeather()
+  private let manager = CLLocationManager()
+  private var answered: [CheckedContinuation<Void, Never>] = []
+  private var fixes: [CheckedContinuation<CLLocation, Error>] = []
+  private var cached: (at: Date, value: [String: Any])?
+  /// Bumped by every disconnect, so a lookup already under way neither sends
+  /// its position nor keeps what it got.
+  private var generation = 0
+  private static let lifetime: TimeInterval = 60 * 60
+
+  override private init() {
+    super.init()
+    manager.delegate = self
+    // A town is enough for the weather, and the fix comes faster.
+    manager.desiredAccuracy = kCLLocationAccuracyKilometer
+  }
+
+  /// The permission row's status, in the shared vocabulary.
+  var status: String {
+    switch manager.authorizationStatus {
+    case .notDetermined: return "not_determined"
+    case .authorizedWhenInUse, .authorizedAlways: return "granted"
+    case .restricted: return "restricted"
+    default: return "denied"
+    }
+  }
+
+  /// Connect: asks for location while in use, once, through the shared
+  /// one-at-a-time prompts. Already answered, it asks nothing.
+  func request() async {
+    guard manager.authorizationStatus == .notDetermined else { return }
+    _ = await NovaPermissionPrompts.shared.prompt("location") { [self] in
+      // Answered while waiting behind another dialog: nothing to ask.
+      guard manager.authorizationStatus == .notDetermined else { return status == "granted" }
+      await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        answered.append(done)
+        manager.requestWhenInUseAuthorization()
+      }
+      return status == "granted"
+    }
+    // The prompt gave up (timed out, or Nova left the screen before iOS
+    // showed it): nobody waits for an answer that may never come.
+    if manager.authorizationStatus == .notDetermined {
+      let waiting = answered
+      answered = []
+      for done in waiting { done.resume() }
+    }
+  }
+
+  /// Disconnect: what was looked up is forgotten.
+  func clear() {
+    cached = nil
+    generation += 1
+  }
+
+  /// Current weather and today's forecast here. Throws when location is not
+  /// allowed, no fix comes, or WeatherKit refuses.
+  func now() async throws -> [String: Any] {
+    guard status == "granted" else { throw LocalAgentError("location_not_authorized") }
+    if let cached, Date().timeIntervalSince(cached.at) < Self.lifetime { return cached.value }
+    let started = generation
+    let fix = try await position()
+    guard generation == started else { throw LocalAgentError("weather_disconnected") }
+    // Rounded to about a kilometre before it leaves the phone.
+    let here = CLLocation(latitude: (fix.coordinate.latitude * 100).rounded() / 100,
+                          longitude: (fix.coordinate.longitude * 100).rounded() / 100)
+    let (current, daily) = try await WeatherService.shared.weather(for: here, including: .current, .daily)
+    let attribution = try? await WeatherService.shared.attribution
+    func celsius(_ value: Measurement<UnitTemperature>) -> Double {
+      (value.converted(to: .celsius).value * 10).rounded() / 10
+    }
+    var value: [String: Any] = [
+      "source": attribution?.serviceName ?? "Apple Weather",
+      "legal_url": attribution?.legalPageURL.absoluteString ?? "https://weatherkit.apple.com/legal-attribution.html",
+      "as_of": ISO8601DateFormatter().string(from: current.date),
+      "now": [
+        "condition": current.condition.description,
+        "temperature_c": celsius(current.temperature),
+        "feels_like_c": celsius(current.apparentTemperature),
+        "humidity_percent": Int((current.humidity * 100).rounded()),
+        "wind_kmh": Int(current.wind.speed.converted(to: .kilometersPerHour).value.rounded()),
+        "uv_index": current.uvIndex.value,
+        "daylight": current.isDaylight,
+      ],
+    ]
+    if let attribution {
+      // Apple's own artwork of the Weather mark, for the attribution line.
+      value["mark_light_url"] = attribution.combinedMarkLightURL.absoluteString
+      value["mark_dark_url"] = attribution.combinedMarkDarkURL.absoluteString
+    }
+    let calendar = Calendar.current
+    if let today = daily.forecast.first(where: { calendar.isDateInToday($0.date) }) ?? daily.forecast.first {
+      value["today"] = [
+        "condition": today.condition.description,
+        "high_c": celsius(today.highTemperature),
+        "low_c": celsius(today.lowTemperature),
+        "precipitation_chance_percent": Int((today.precipitationChance * 100).rounded()),
+        "uv_index_max": today.uvIndex.value,
+      ]
+    }
+    guard generation == started else { throw LocalAgentError("weather_disconnected") }
+    cached = (Date(), value)
+    return value
+  }
+
+  /// A recent fix when there is one, else one new request.
+  private func position() async throws -> CLLocation {
+    if let last = manager.location, -last.timestamp.timeIntervalSinceNow < 30 * 60,
+       last.horizontalAccuracy >= 0, last.horizontalAccuracy <= 5_000 {
+      return last
+    }
+    return try await withCheckedThrowingContinuation { (fix: CheckedContinuation<CLLocation, Error>) in
+      fixes.append(fix)
+      // One request answers every caller waiting for it.
+      if fixes.count == 1 { manager.requestLocation() }
+    }
+  }
+
+  private func deliver(_ result: Result<CLLocation, Error>) {
+    let waiting = fixes
+    fixes = []
+    for fix in waiting { fix.resume(with: result) }
+  }
+
+  nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    Task { @MainActor in
+      // Called once with the current status when the delegate is set.
+      guard self.manager.authorizationStatus != .notDetermined else { return }
+      let waiting = self.answered
+      self.answered = []
+      for done in waiting { done.resume() }
+      if self.status != "granted" { self.deliver(.failure(LocalAgentError("location_not_authorized"))) }
+    }
+  }
+
+  nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard let last = locations.last else { return }
+    Task { @MainActor in self.deliver(.success(last)) }
+  }
+
+  nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    Task { @MainActor in self.deliver(.failure(error)) }
+  }
+}

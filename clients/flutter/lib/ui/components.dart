@@ -77,18 +77,23 @@ class NovaTile extends StatelessWidget {
     this.onTap,
     this.titleLines = 3,
     this.surface,
+    this.leadingSize = 26,
   });
   final String title;
   final Widget? subtitle, leading, trailing;
   final VoidCallback? onTap;
   final int titleLines;
   final Color? surface;
+
+  /// The box the leading widget is fitted into; [AppIconTile] rows use its
+  /// own size.
+  final double leadingSize;
   @override
   Widget build(BuildContext context) => CupertinoListTile(
     backgroundColor: surface ?? Nova.cell,
     backgroundColorActivated: Nova.cellPressed,
     padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 14, 11),
-    leadingSize: 26,
+    leadingSize: leadingSize,
     leadingToTitle: 12,
     leading: leading,
     title: Text(
@@ -373,6 +378,327 @@ class NovaIconTile extends StatelessWidget {
       child: Icon(icon, size: 17, color: color ?? Nova.text),
     ),
   );
+}
+
+/// An iOS-style app icon: a continuous-corner square (22.5% radius) filled
+/// with one colour, its mark taking about 55% of it. A white square gets a
+/// hairline so it holds its edge on a light row. The colours are the
+/// service's own and stay the same in the dark palette.
+class AppIconTile extends StatelessWidget {
+  const AppIconTile({
+    super.key,
+    required this.color,
+    required this.child,
+    this.size = 30,
+    this.glyph = .55,
+  });
+
+  /// Calendar: the weekday in red over today's date, as of [now].
+  factory AppIconTile.calendar({
+    Key? key,
+    DateTime? now,
+    String language = 'zh',
+    double size = 30,
+  }) {
+    final day = now ?? DateTime.now();
+    final weekday = language == 'zh'
+        ? '周${const ['一', '二', '三', '四', '五', '六', '日'][day.weekday - 1]}'
+        : const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][day.weekday -
+              1];
+    return AppIconTile(
+      key: key,
+      color: _white,
+      size: size,
+      glyph: .82,
+      child: FittedBox(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              weekday,
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                color: Color(0xffd93a3f),
+                fontSize: 12,
+                height: 1.1,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Text(
+              '${day.day}',
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                color: Color(0xff1b2027),
+                fontSize: 31,
+                height: 1,
+                fontWeight: FontWeight.w300,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Photos: six translucent petals, drawn here rather than copied.
+  factory AppIconTile.photos({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: _white,
+    size: size,
+    glyph: .72,
+    child: const CustomPaint(painter: _FlowerPainter()),
+  );
+
+  factory AppIconTile.notifications({Key? key, double size = 30}) =>
+      AppIconTile(
+        key: key,
+        color: const Color(0xffe5484d),
+        size: size,
+        child: const CustomPaint(painter: _GlyphPainter(_Glyph.bell)),
+      );
+
+  /// Weather: a yellow sun behind a white cloud on blue sky.
+  factory AppIconTile.weather({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff3d8bf2),
+    size: size,
+    glyph: 1,
+    child: const CustomPaint(painter: _WeatherPainter()),
+  );
+
+  factory AppIconTile.search({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff2f62de),
+    size: size,
+    child: const CustomPaint(painter: _GlyphPainter(_Glyph.search)),
+  );
+
+  /// Amap: its brand blue with a white location pin.
+  factory AppIconTile.amap({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff1f6fff),
+    size: size,
+    child: const CustomPaint(painter: _GlyphPainter(_Glyph.pin)),
+  );
+
+  /// A custom MCP server, or adding one: a plug on grey.
+  factory AppIconTile.mcp({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff656e79),
+    size: size,
+    child: const CustomPaint(painter: _GlyphPainter(_Glyph.plug)),
+  );
+
+  /// A service's own logo on white, the ground it is drawn for.
+  factory AppIconTile.asset(String asset, {Key? key, double size = 30}) =>
+      AppIconTile(
+        key: key,
+        color: _white,
+        size: size,
+        glyph: .8,
+        child: Image.asset(asset, filterQuality: FilterQuality.medium),
+      );
+
+  /// Any other row: a white symbol on [color].
+  factory AppIconTile.symbol(
+    IconData icon, {
+    Key? key,
+    Color color = const Color(0xff656e79),
+    double size = 30,
+  }) => AppIconTile(
+    key: key,
+    color: color,
+    size: size,
+    child: FittedBox(child: Icon(icon, color: _white)),
+  );
+
+  static const _white = Color(0xffffffff);
+  final Color color;
+  final Widget child;
+  final double size;
+
+  /// The share of the side the mark takes.
+  final double glyph;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox.square(
+      dimension: size,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: color,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(size * .225),
+            side: color == _white
+                ? const BorderSide(
+                    color: Color(0xffdde2ea),
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  )
+                : BorderSide.none,
+          ),
+        ),
+        child: ClipRSuperellipse(
+          borderRadius: BorderRadius.circular(size * .225),
+          child: Center(
+            child: SizedBox.square(dimension: size * glyph, child: child),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+enum _Glyph { bell, search, pin, plug }
+
+/// White line marks drawn on a 24-unit grid.
+class _GlyphPainter extends CustomPainter {
+  const _GlyphPainter(this.glyph);
+  final _Glyph glyph;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    Paint stroke(double width) => Paint()
+      ..color = const Color(0xffffffff)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final fill = Paint()..color = const Color(0xffffffff);
+    switch (glyph) {
+      case _Glyph.bell:
+        final body = Path()
+          ..moveTo(6, 8)
+          ..arcToPoint(const Offset(18, 8), radius: const Radius.circular(6))
+          ..cubicTo(18, 15, 21, 17, 21, 17)
+          ..lineTo(3, 17)
+          ..cubicTo(3, 17, 6, 15, 6, 8)
+          ..close();
+        canvas
+          ..drawPath(body, fill)
+          ..drawPath(body, stroke(1.6))
+          ..drawPath(
+            Path()
+              ..moveTo(10.3, 21)
+              ..arcToPoint(
+                const Offset(13.7, 21),
+                radius: const Radius.circular(1.94),
+                clockwise: false,
+              ),
+            stroke(1.6),
+          );
+      case _Glyph.search:
+        canvas
+          ..drawCircle(const Offset(11, 11), 7, stroke(2.4))
+          ..drawLine(
+            const Offset(20, 20),
+            const Offset(16.5, 16.5),
+            stroke(2.4),
+          );
+      case _Glyph.pin:
+        final pin = Path()
+          ..fillType = PathFillType.evenOdd
+          ..moveTo(20, 10)
+          ..cubicTo(20, 16, 12, 22, 12, 22)
+          ..cubicTo(12, 22, 4, 16, 4, 10)
+          ..arcToPoint(const Offset(20, 10), radius: const Radius.circular(8))
+          ..close()
+          ..addOval(Rect.fromCircle(center: const Offset(12, 10), radius: 3));
+        canvas.drawPath(pin, fill);
+      case _Glyph.plug:
+        final line = stroke(2.2);
+        canvas
+          ..drawLine(const Offset(12, 22), const Offset(12, 17), line)
+          ..drawLine(const Offset(9, 8), const Offset(9, 2), line)
+          ..drawLine(const Offset(15, 8), const Offset(15, 2), line)
+          ..drawPath(
+            Path()
+              ..moveTo(18, 8)
+              ..lineTo(18, 13)
+              ..arcToPoint(
+                const Offset(14, 17),
+                radius: const Radius.circular(4),
+              )
+              ..lineTo(10, 17)
+              ..arcToPoint(
+                const Offset(6, 13),
+                radius: const Radius.circular(4),
+              )
+              ..lineTo(6, 8)
+              ..close(),
+            line,
+          );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GlyphPainter old) => old.glyph != glyph;
+}
+
+/// Six overlapping translucent circles, multiplied where they meet.
+class _FlowerPainter extends CustomPainter {
+  const _FlowerPainter();
+  static const _petals = [
+    (20.0, 11.0, 0xfff6b73c),
+    (27.8, 15.5, 0xff7cc864),
+    (27.8, 24.5, 0xff3fb6c0),
+    (20.0, 29.0, 0xff4b7fe0),
+    (12.2, 24.5, 0xff9b6ad8),
+    (12.2, 15.5, 0xffec6a6a),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 40, size.height / 40);
+    for (final (x, y, color) in _petals) {
+      canvas.drawCircle(
+        Offset(x, y),
+        7,
+        Paint()
+          ..color = Color(color).withValues(alpha: .9)
+          ..blendMode = BlendMode.multiply,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FlowerPainter old) => false;
+}
+
+/// The whole tile on a 64-unit grid: the sun up left, a cloud in front.
+class _WeatherPainter extends CustomPainter {
+  const _WeatherPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 64, size.height / 64);
+    canvas.drawCircle(
+      const Offset(23, 23),
+      11,
+      Paint()..color = const Color(0xffffd24a),
+    );
+    // A 24-unit cloud scaled into the box 16…58.
+    canvas
+      ..translate(16, 16)
+      ..scale(42 / 24);
+    canvas.drawPath(
+      Path()
+        ..moveTo(17, 19)
+        ..lineTo(8, 19)
+        ..arcToPoint(
+          const Offset(9, 9.1),
+          radius: const Radius.circular(5),
+          largeArc: true,
+        )
+        ..arcToPoint(const Offset(19.5, 11), radius: const Radius.circular(5.5))
+        ..arcToPoint(const Offset(17, 19), radius: const Radius.circular(4))
+        ..close(),
+      Paint()..color = const Color(0xffffffff),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_WeatherPainter old) => false;
 }
 
 enum NovaTone { neutral, active, success, warning, danger }

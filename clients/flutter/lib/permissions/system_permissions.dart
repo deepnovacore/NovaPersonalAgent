@@ -14,7 +14,10 @@ enum SystemPermission {
 
   /// The photo library, read only to tag it on this phone. Limited access
   /// counts as granted here; [PhotoIndexer.access] tells the two apart.
-  photos([PermissionPart.photos]);
+  photos([PermissionPart.photos]),
+
+  /// Approximate location while Nova is in use, for the Weather connector.
+  location([PermissionPart.location]);
 
   const SystemPermission(this.parts);
 
@@ -24,7 +27,7 @@ enum SystemPermission {
 
 /// One OS answer. Calendar and reminders are separate EventKit grants, so a
 /// row can be half on.
-enum PermissionPart { calendar, reminders, notifications, photos }
+enum PermissionPart { calendar, reminders, notifications, photos, location }
 
 enum PermissionStatus {
   notDetermined,

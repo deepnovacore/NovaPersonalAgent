@@ -2709,18 +2709,16 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     : t('未连接', 'Not connected');
                 return ConnectorsPage(
                   language: language,
+                  // Set up on the computer; the row opens its page there.
                   feishuStatus: (
                     label: label,
-                    subtitle: connected
-                        ? t(
-                            '从电脑同步已授权的消息与资料',
-                            'Syncs authorized messages and documents from the computer',
-                          )
-                        : t(
-                            '在电脑上完成飞书授权',
-                            'Complete Feishu authorization on the computer',
-                          ),
-                    tone: connected ? NovaTone.success : NovaTone.warning,
+                    tone: connected
+                        ? NovaTone.success
+                        : feishu['login_pending'] == true ||
+                              feishu['unverified'] == true
+                        ? NovaTone.warning
+                        : NovaTone.neutral,
+                    connect: false,
                   ),
                   onOpenFeishu: () => _openPersonalPage(
                     t('飞书', 'Feishu'),
@@ -2732,7 +2730,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     ConnectorItem(
                       id: 'phone_input',
                       title: t('手机采集与授权', 'Phone input & permissions'),
-                      icon: LucideIcons.smartphone,
+                      icon: AppIconTile.symbol(LucideIcons.smartphone),
                       detail: t(
                         '手动提交内容，管理上传与处理授权。',
                         'Submit content manually and manage upload and processing permissions.',

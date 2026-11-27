@@ -30,7 +30,9 @@ import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
 import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/schedule_wake.dart';
@@ -145,10 +147,16 @@ class LocalChatPanel extends StatefulWidget {
     this.floating,
     this.bottomReserve,
     this.speech,
+    this.onConnectWeather,
   });
 
   /// Reads finished replies aloud while [AutoRead] is on.
   final SpeechPlayer? speech;
+
+  /// Connects the Weather connector from under a reply that needed it;
+  /// answers whether weather can be read now. Null while it is connected
+  /// or where this phone has no Weather connector.
+  final Future<bool> Function()? onConnectWeather;
 
   /// Extra room below the last message while something drawn over the list
   /// (the browser's question strip) would otherwise cover it.
@@ -183,6 +191,12 @@ class LocalChatPanel extends StatefulWidget {
 }
 
 class LocalChatPanelState extends State<LocalChatPanel> {
+  /// Opens an outside page (Apple Weather's attribution); swapped in tests.
+  @visibleForTesting
+  static Future<bool> Function(Uri) openExternal = (url) =>
+      launchUrl(url, mode: LaunchMode.externalApplication);
+
+  bool _connectingWeather = false;
   final input = TextEditingController();
   final scroll = ScrollController();
   late final ComposerDrafts drafts;
@@ -1454,6 +1468,168 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         messages[reply]['time'] == message['time'];
   }
 
+  /// Why the latest turn could not read the weather, when connecting Weather
+  /// would fix it: `weather_not_connected` or `location_off`.
+  String? _weatherBlocked(List messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message is! Map || message['role'] == 'user') return null;
+      if (message['tool_name'] != 'weather_now') continue;
+      try {
+        final result = jsonDecode(message['content'] as String) as Map;
+        final data = result['data'] is Map ? result['data'] as Map : result;
+        final reason = data['reason'];
+        if (data['available'] == false &&
+            (reason == 'weather_not_connected' || reason == 'location_off')) {
+          return reason as String;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// The final reply of each turn that read the weather, with where Apple
+  /// Weather's legal attribution lives. WeatherKit data is shown with it.
+  Map<int, Map> _weatherReplies(List messages) {
+    final replies = <int, Map>{};
+    Map? legal;
+    int? reply;
+    void close() {
+      if (legal != null && reply != null) replies[reply!] = legal!;
+      legal = null;
+      reply = null;
+    }
+
+    for (var i = 0; i < messages.length; i++) {
+      final m = messages[i];
+      if (m is! Map) continue;
+      if (m['role'] == 'user') {
+        close();
+      } else if (m['tool_name'] == 'weather_now') {
+        try {
+          final result = jsonDecode(m['content'] as String) as Map;
+          final data = result['data'] is Map ? result['data'] as Map : result;
+          if (data['available'] == true) legal = data;
+        } catch (_) {}
+      } else if (m['role'] == 'assistant' &&
+          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['tool_calls'] as List? ?? []).isEmpty) {
+        reply = i;
+      }
+    }
+    close();
+    return replies;
+  }
+
+  Widget _weatherAttribution(Map data) {
+    Uri? https(Object? value) => switch (value) {
+      final String text when Uri.tryParse(text)?.scheme == 'https' => Uri.parse(
+        text,
+      ),
+      _ => null,
+    };
+    final legal =
+        https(data['legal_url']) ??
+        Uri.parse('https://weatherkit.apple.com/legal-attribution.html');
+    final mark = https(data[Nova.dark ? 'mark_dark_url' : 'mark_light_url']);
+    final style = TextStyle(color: Nova.tertiary, fontSize: 12);
+    const fallback = '\uF8FF Weather';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: GestureDetector(
+          key: const ValueKey('chat.weather.attribution'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => unawaited(openExternal(legal)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Apple's artwork of the mark; its name in text until it loads
+              // or where it cannot.
+              if (mark == null)
+                Text(fallback, style: style)
+              else
+                Image.network(
+                  mark.toString(),
+                  height: 12,
+                  semanticLabel: 'Apple Weather',
+                  errorBuilder: (_, _, _) => Text(fallback, style: style),
+                ),
+              Text(' · ${t('数据来源', 'Data sources')}', style: style),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Connects Weather, then answers the question that needed it again.
+  Future<void> _connectWeather() async {
+    final connect = widget.onConnectWeather;
+    if (connect == null || _connectingWeather) return;
+    // The reply under the button, fixed before the permission dialog: only
+    // it is answered again, and only if it is still the latest here.
+    final id = widget.conversationId;
+    final messages = widget.host.store.conversation(id)['messages'] as List;
+    final reply = messages.cast<Map>().lastWhere(
+      (m) =>
+          m['role'] == 'assistant' &&
+          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['tool_calls'] as List? ?? []).isEmpty,
+      orElse: () => const {},
+    );
+    setState(() => _connectingWeather = true);
+    try {
+      if (!await connect() || !mounted) return;
+      if (reply.isNotEmpty &&
+          id == widget.conversationId &&
+          _weatherBlocked(
+                widget.host.store.conversation(id)['messages'] as List,
+              ) !=
+              null &&
+          _latestReply(reply)) {
+        await _regenerate(reply);
+      }
+    } finally {
+      if (mounted) setState(() => _connectingWeather = false);
+    }
+  }
+
+  Widget _weatherConnect(String reason) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: CupertinoButton(
+        key: const ValueKey('chat.weather.connect'),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 14, 8),
+        minimumSize: const Size(44, 44),
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        onPressed: _connectingWeather
+            ? null
+            : () => unawaited(_connectWeather()),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppIconTile.weather(size: 24),
+            const SizedBox(width: 8),
+            Text(
+              reason == 'location_off'
+                  ? t('开启定位', 'Turn on location')
+                  : t('连接天气', 'Connect Weather'),
+              style: TextStyle(
+                color: Nova.accent,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   Future<void> _regenerate(Map message) async {
     if (!_canRegenerate) return;
     final id = widget.conversationId;
@@ -1851,6 +2027,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
+      final weatherReplies = _weatherReplies(messages);
       final hintReply = _onLocalModel == true
           ? ConversationStore.localHintReply(conversation)
           : null;
@@ -1942,6 +2119,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           ),
         );
         runInternalWidgets++;
+      }
+
+      // Under the reply that could not read the weather: connect it here.
+      if (!runningHere && widget.onConnectWeather != null) {
+        if (_weatherBlocked(messages) case final reason?) {
+          messageWidgets.add(_weatherConnect(reason));
+        }
       }
 
       // Walk backwards so each user turn keeps its last successful preview.
@@ -2069,6 +2253,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               message['time'] == hintReply['time']) {
             messageWidgets.add(_localHint());
           }
+          // Newest first: the attribution goes in before (under) its reply.
+          if (weatherReplies[index] case final legal?) {
+            messageWidgets.add(_weatherAttribution(legal));
+          }
           messageWidgets.add(_message(message));
         }
       }
@@ -2161,6 +2349,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                           'reminders_list' => t(
                                             '正在读取提醒事项',
                                             'Reading Reminders',
+                                          ),
+                                          'weather_now' => t(
+                                            '正在看天气',
+                                            'Checking the weather',
                                           ),
                                           'device_run_task' => t(
                                             '正在执行手机任务',

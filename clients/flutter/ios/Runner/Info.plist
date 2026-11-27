@@ -84,6 +84,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Weather uses your approximate location while Nova is open. It goes to Apple Weather, rounded to about a kilometre.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo to send in chat, or scan a Nova host pairing code.</string>
 </dict>
