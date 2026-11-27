@@ -119,14 +119,14 @@ void main() {
         await _emit(tester, s, stepEvent());
         expect(_screen, findsOneWidget);
         final viewport = Offset.zero & size;
-        final end = tester.getRect(find.text('结束通话'));
+        final end = tester.getRect(find.text('挂断'));
         expect(viewport.contains(end.center), isTrue);
         expect(end.bottom, lessThanOrEqualTo(size.height));
         // The call controls live outside the scrolling content.
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('voice-call-content')),
-            matching: find.text('结束通话'),
+            matching: find.text('挂断'),
           ),
           findsNothing,
         );
@@ -154,7 +154,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('静音'), findsOneWidget);
-    expect(find.text('结束通话'), findsOneWidget);
+    expect(find.text('挂断'), findsOneWidget);
   });
 
   testWidgets('the task ending falls back to the character alone', (

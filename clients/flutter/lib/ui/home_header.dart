@@ -229,32 +229,27 @@ class _PresenceState extends State<_Presence> {
         MediaQuery.disableAnimationsOf(context)) {
       return still;
     }
-    return ClipOval(
-      child: ColoredBox(
-        color: petClipBackdrop,
-        child: SizedBox.square(
-          dimension: size,
-          child: PetClip(
-            asset: PetClips.connecting,
-            loop: false,
-            decodeWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
-            framePadding: petClipFramePadding(size),
-            placeholder: still,
-            // A queued nudge replays under a fresh key.
-            key: ValueKey(_plays),
-            onDone: () {
-              if (!mounted) return;
-              setState(() {
-                if (_queued > 0) {
-                  _queued = 0;
-                  _plays++;
-                } else {
-                  _moving = false;
-                }
-              });
-            },
-          ),
-        ),
+    return PetClipStage(
+      size: size,
+      clip: PetClip(
+        asset: PetClips.connecting,
+        loop: false,
+        decodeWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+        framePadding: petClipFramePadding(size),
+        placeholder: still,
+        // A queued nudge replays under a fresh key.
+        key: ValueKey(_plays),
+        onDone: () {
+          if (!mounted) return;
+          setState(() {
+            if (_queued > 0) {
+              _queued = 0;
+              _plays++;
+            } else {
+              _moving = false;
+            }
+          });
+        },
       ),
     );
   }
