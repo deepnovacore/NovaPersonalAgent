@@ -35,6 +35,12 @@ class SnapshotReaderTest {
         assertFalse(isListed(named = false, interactive = false, selectedOrChecked = false))
     }
 
+    // Amap's 联系商家 sheet on a Xiaomi 14: drawn last, its numbers were listed elements 403 and 409 of 410.
+    @Test fun aDenseScreenKeepsItsLastDrawnSheet() {
+        assertTrue(hasRoomFor(listed = 409))
+        assertFalse(hasRoomFor(listed = 1000))
+    }
+
     @Test fun otherNodesAreNamedByTextThenDescriptionThenHint() {
         assertEquals("Buy", nodeName(" Buy ", "Purchase", "hint", field = false) { "label" })
         assertEquals("Purchase", nodeName("", "Purchase", "hint", field = false) { "label" })

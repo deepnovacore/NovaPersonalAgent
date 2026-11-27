@@ -32,8 +32,6 @@ internal object SnapshotReader {
     private const val MIN_SIZE = 5
     private const val MAX_DEPTH = 80
     private const val AGGREGATE_MAX = 60
-    /** Bounds model context; later nodes still count for [ScreenRead.hash]. */
-    private const val MAX_ELEMENTS = 300
     private const val MAX_NAME = 200
 
     // The keyboard and accessibility overlays are not part of the operated app.
@@ -75,7 +73,7 @@ internal object SnapshotReader {
                 clip(rect, width, height)
                 val usable = rect.width() >= MIN_SIZE && rect.height() >= MIN_SIZE
                 val interactive = n.isClickable || n.isEditable || n.isScrollable
-                if (usable && isListed(own != null, interactive, n.isSelected || n.isChecked) && entries.size < MAX_ELEMENTS) {
+                if (usable && isListed(own != null, interactive, n.isSelected || n.isChecked) && hasRoomFor(entries.size)) {
                     val label = labelOf(n, own)
                     val role = roleOf(n)
                     if (seen.add("$role|$label|${rect.flattenToString()}")) {
@@ -270,6 +268,14 @@ internal fun inputState(text: CharSequence?, typed: String?): String {
  * secure, even when system windows on the display have elements.
  */
 internal fun isSecureFrame(black: Boolean, appWindowElements: Int): Boolean = black && appWindowElements > 0
+
+/**
+ * Only visible nodes of usable size are listed, so the screen itself bounds the list; this cap only stops a
+ * pathological tree. Sheets and dialogs are drawn last: a low cap cut off Amap's 联系商家 sheet (elements 396-410),
+ * so its numbers were in the screenshot but not in the elements a lookup must quote. Later nodes still count for
+ * [ScreenRead.hash].
+ */
+internal fun hasRoomFor(listed: Int): Boolean = listed < 1000
 
 /**
  * Named or interactive nodes are elements. An unnamed node that is selected or checked is listed
