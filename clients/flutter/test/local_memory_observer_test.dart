@@ -29,6 +29,15 @@ Map<String, dynamic> _msg(
   'source': 'chat',
 };
 
+class _FlakyPersistence extends MemoryPersistence {
+  bool fail = false;
+  @override
+  Future<void> write(String data) async {
+    if (fail) throw StateError('disk full');
+    await super.write(data);
+  }
+}
+
 void main() {
   late LocalMemoryStore memory;
   late MemoryPersistence watermark;
@@ -296,6 +305,69 @@ void main() {
       expect(through(), _t0 - 10 * _minute);
     });
 
+    test(
+      'dispose during generation saves nothing and keeps the mark',
+      () async {
+        threeChats();
+        final gate = Completer<String>();
+        engine = (_, _, _) => gate.future;
+        final o = observer();
+        final run = o.run();
+        await Future<void>.delayed(Duration.zero);
+        o.dispose();
+        gate.complete('后端开发｜1');
+        await run;
+        expect(memory.active, isEmpty);
+        expect(watermark.value, isNull);
+        expect(calls, hasLength(1));
+        await o.run();
+        expect(calls, hasLength(1), reason: 'a disposed observer never runs');
+      },
+    );
+
+    test('a store closed mid-run stops the round without saving', () async {
+      threeChats();
+      engine = (_, _, _) async {
+        await memory.close();
+        return '后端开发｜1';
+      };
+      await observer().run();
+      expect(calls, hasLength(1));
+      expect(watermark.value, isNull);
+    });
+
+    test('a failing store does not advance the watermark', () async {
+      threeChats();
+      final failing = _FlakyPersistence();
+      final flaky = LocalMemoryStore(failing);
+      await flaky.open();
+      addTearDown(flaky.close);
+      storeFn = () => flaky;
+      engine = (_, _, _) async {
+        failing.fail = true;
+        return '后端开发｜1';
+      };
+      await observer().run();
+      expect(calls, hasLength(1));
+      expect(flaky.active, isEmpty);
+      expect(watermark.value, isNull);
+
+      failing.fail = false;
+      engine = (_, _, _) async => '后端开发｜1';
+      await observer().run();
+      expect(flaky.active.single.text, '后端开发');
+      expect(through(), _t0 - 10 * _minute);
+    });
+
+    test('a duplicate still advances the watermark', () async {
+      messages = [_msg(1, 'chat:a', _t0 - _minute, '我是做后端开发的')];
+      await memory.saveObserved(text: '后端开发', quote: 'q', source: 'other');
+      engine = (_, _, _) async => '后端开发｜1';
+      await observer().run();
+      expect(memory.active, hasLength(1));
+      expect(through(), _t0 - _minute);
+    });
+
     test('busy from the start reads nothing and keeps no watermark', () async {
       threeChats();
       busy = () => true;
@@ -405,6 +477,21 @@ void main() {
       expect(memory.active.any((e) => e.id == seen!.id), isFalse);
       expect(memory.active.any((e) => e.id == mine.id), isTrue);
       expect(changed, 1);
+    });
+
+    test('busy (a reply streaming) leaves the cloud route untouched', () async {
+      threeChats();
+      await memory.saveObserved(
+        text: '后端开发',
+        quote: 'q',
+        source: 'local:chat:1',
+      );
+      published = {'local:chat:1'};
+      busy = () => true;
+      await observer().run();
+      expect(memory.active, hasLength(1));
+      expect(watermark.value, isNull);
+      expect(changed, 0);
     });
 
     test('nothing published, nothing forgotten, no change signal', () async {

@@ -69,6 +69,11 @@ class LocalMemoryObserver {
   static const maxMessageCharacters = 600;
 
   bool _running = false;
+  bool _disposed = false;
+
+  /// Stops any round in progress at its next step and refuses later ones. Call
+  /// before the store is closed.
+  void dispose() => _disposed = true;
 
   Future<int?> _through() async {
     try {
@@ -113,8 +118,9 @@ class LocalMemoryObserver {
     _running = true;
     try {
       final memory = store();
-      if (memory == null || !memory.available) return;
+      if (_disposed || memory == null || !memory.available) return;
       final model = await localModel();
+      if (_disposed || !memory.available) return;
       final all = [
         for (final message in await readMessages())
           if (message['relation'] == 'self' &&
@@ -124,7 +130,9 @@ class LocalMemoryObserver {
             message,
       ]..sort((a, b) => (a['created_at'] as int).compareTo(b['created_at']));
       final saved = await _through();
+      if (_disposed || !memory.available) return;
       if (model == null) {
+        if (busy?.call() ?? false) return;
         final cited = publishedEvidence?.call() ?? const <String>{};
         if (cited.isNotEmpty && await memory.retireObserved(cited) > 0) {
           onChanged?.call();
@@ -145,7 +153,7 @@ class LocalMemoryObserver {
             },
       ];
       for (final batch in batches(pending).take(maxBatches)) {
-        if (busy?.call() ?? false) return;
+        if (_disposed || !memory.available || (busy?.call() ?? false)) return;
         final Map<String, dynamic> observed;
         try {
           observed = await observeLocally(
@@ -156,6 +164,7 @@ class LocalMemoryObserver {
         } on LocalModelException {
           return;
         }
+        if (_disposed || !memory.available) return;
         // A malformed answer is read as nothing to remember: the batch is not
         // worth holding every later message back for.
         var added = false;
@@ -170,13 +179,20 @@ class LocalMemoryObserver {
                   message['relation'] == 'self',
             ),
           );
-          final entry = await memory.saveObserved(
+          final result = await memory.observe(
             text: item['label'] as String,
             quote: item['detail'] as String,
             source: source,
           );
-          added = added || entry != null;
+          // Lost to a full, closed or failing store: leave this batch (and
+          // everything after it) unread rather than skip it for good.
+          if (result == ObservedSave.failed) {
+            if (added) onChanged?.call();
+            return;
+          }
+          added = added || result == ObservedSave.saved;
         }
+        if (_disposed || !memory.available) return;
         through = batch.last['created_at'] as int;
         await _save(through);
         if (added) onChanged?.call();

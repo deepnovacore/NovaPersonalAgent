@@ -261,9 +261,10 @@ class LocalModelClient extends ModelClient {
     StreamSubscription<LocalLlmEvent>? generation;
     Timer? deadline;
     var outputBytes = 0;
+    var ended = false;
     void end([Object? error]) {
-      if (out.isClosed) return;
-      ModelActivity.streaming.value--;
+      if (ended || out.isClosed) return;
+      ended = true;
       deadline?.cancel();
       _stopLocal = null;
       if (error != null) out.addError(error);
@@ -272,6 +273,9 @@ class LocalModelClient extends ModelClient {
       generation = null;
       // Cancelling the subscription cancels the generation in the engine.
       unawaited(running?.cancel());
+      // Last: a listener that cancels synchronously while the error above is
+      // delivered re-enters end() and must find it already ended.
+      ModelActivity.streaming.value--;
     }
 
     Future<void> start() async {

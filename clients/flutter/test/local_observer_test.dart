@@ -259,6 +259,30 @@ void main() {
         }
         expect(_labels(_parse('画画｜1', messages: said)), ['画画']);
       });
+
+      test('a reference too large for an int is skipped, not thrown', () {
+        final said = [_message('e1', 'self', '周末练手冲咖啡')];
+        expect(
+          _labels(_parse('手冲咖啡｜99999999999999999999999 1', messages: said)),
+          ['手冲咖啡'],
+        );
+        expect(
+          _labels(_parse('手冲咖啡｜99999999999999999999999', messages: said)),
+          isEmpty,
+        );
+      });
+
+      test('an English name needs the whole name or most of its words', () {
+        final said = [_message('e1', 'self', 'I went to the market with Marc')];
+        // Shares letter pairs with the text, but names nothing said.
+        expect(_labels(_parse('Marcus Aurelius｜1', messages: said)), isEmpty);
+        expect(_labels(_parse('Marcus｜1', messages: said)), isEmpty);
+        expect(_labels(_parse('the market｜1', messages: said)), ['the market']);
+        final two = [_message('e1', 'self', 'I study machine learning daily')];
+        expect(_labels(_parse('machine learning ops｜1', messages: two)), [
+          'machine learning ops',
+        ]);
+      });
     });
 
     test('every empty name is dropped while the answer still parses', () {

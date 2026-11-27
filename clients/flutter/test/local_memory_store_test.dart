@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/memory/local_memory_tools.dart';
@@ -748,54 +750,159 @@ void main() {
       expect(store.active, hasLength(2));
     });
 
-    test(
-      'saveObserved declines empty, over-long, full and unavailable',
-      () async {
-        expect(
-          await store.saveObserved(text: ' ', quote: 'q', source: 's'),
-          isNull,
-        );
-        expect(
-          await store.saveObserved(text: 't', quote: ' ', source: 's'),
-          isNull,
-        );
-        expect(
-          await store.saveObserved(text: '字' * 201, quote: 'q', source: 's'),
-          isNull,
-        );
-        expect(
-          await store.saveObserved(text: '字' * 200, quote: 'q', source: 's'),
-          isNotNull,
-        );
-        for (var i = 0; i < 199; i++) {
-          expect(
-            await store.saveObserved(text: 'item $i', quote: 'q', source: 's'),
-            isNotNull,
-          );
-        }
-        expect(store.active, hasLength(200));
-        expect(
-          await store.saveObserved(text: 'one more', quote: 'q', source: 's'),
-          isNull,
-        );
-        // A forgotten slot frees room again.
-        await store.forget(store.active.first.id);
-        expect(
-          await store.saveObserved(text: 'one more', quote: 'q', source: 's'),
-          isNotNull,
-        );
+    test('saveObserved declines empty, over-long and unavailable', () async {
+      expect(
+        await store.saveObserved(text: ' ', quote: 'q', source: 's'),
+        isNull,
+      );
+      expect(
+        await store.saveObserved(text: 't', quote: ' ', source: 's'),
+        isNull,
+      );
+      expect(
+        await store.saveObserved(text: '字' * 201, quote: 'q', source: 's'),
+        isNull,
+      );
+      expect(
+        await store.saveObserved(text: '字' * 200, quote: 'q', source: 's'),
+        isNotNull,
+      );
+      final unreadable = LocalMemoryStore(MemoryPersistence());
+      addTearDown(unreadable.close);
+      expect(
+        await unreadable.saveObserved(text: 't', quote: 'q', source: 's'),
+        isNull,
+      );
+      await store.close();
+      expect(
+        await store.saveObserved(text: 'late', quote: 'q', source: 's'),
+        isNull,
+      );
+    });
 
-        final unreadable = LocalMemoryStore(MemoryPersistence());
-        addTearDown(unreadable.close);
-        expect(
-          await unreadable.saveObserved(text: 't', quote: 'q', source: 's'),
-          isNull,
+    test('observe reports a tri-state and never throws', () async {
+      expect(
+        await store.observe(text: 'a', quote: 'q', source: 's'),
+        ObservedSave.saved,
+      );
+      expect(
+        await store.observe(text: 'A', quote: 'q', source: 's2'),
+        ObservedSave.duplicate,
+      );
+      expect(
+        await store.observe(text: ' ', quote: 'q', source: 's'),
+        ObservedSave.invalid,
+      );
+      await store.close();
+      expect(
+        await store.observe(text: 'late', quote: 'q', source: 's'),
+        ObservedSave.failed,
+      );
+    });
+
+    test('observed entries have their own cap of 50, oldest evicted', () async {
+      final retired = <int>[];
+      store.addRetireListener(() => retired.add(1));
+      for (var i = 0; i < 50; i++) {
+        await store.saveObserved(text: 'item $i', quote: 'q', source: 's$i');
+      }
+      expect(store.active, hasLength(50));
+      expect(retired, isEmpty);
+      expect(
+        await store.observe(text: 'item 50', quote: 'q', source: 's50'),
+        ObservedSave.saved,
+      );
+      expect(store.active, hasLength(50));
+      expect(store.active.first.text, 'item 1');
+      expect(store.active.last.text, 'item 50');
+      expect(retired, hasLength(1));
+    });
+
+    test('explicit saves ignore how many observed memories exist', () async {
+      for (var i = 0; i < 50; i++) {
+        await store.saveObserved(text: 'item $i', quote: 'q', source: 's$i');
+      }
+      for (var i = 0; i < 200; i++) {
+        await save('mine $i');
+      }
+      await expectLater(
+        save('one too many'),
+        throwsA(
+          isA<LocalMemoryFailure>().having(
+            (e) => e.code,
+            'code',
+            'memory_full',
+          ),
+        ),
+      );
+      // Observed entries are not crowded out by the full explicit set.
+      expect(
+        await store.observe(text: 'still fine', quote: 'q', source: 'x'),
+        ObservedSave.saved,
+      );
+      expect(store.active.where((e) => e.origin == observed), hasLength(50));
+    });
+
+    test('recall and summary put explicit memories before observed', () async {
+      await store.saveObserved(text: 'tea noticed', quote: 'q', source: 's1');
+      await save('tea explicit');
+      await store.saveObserved(text: 'tea noticed 2', quote: 'q', source: 's2');
+      expect(store.recall('tea').map((e) => e.text), [
+        'tea explicit',
+        'tea noticed 2',
+        'tea noticed',
+      ]);
+      expect(jsonDecode(store.summary()).map((e) => e['text']).toList(), [
+        'tea explicit',
+        'tea noticed 2',
+        'tea noticed',
+      ]);
+    });
+
+    test(
+      'retireObserved is silent: no forget listeners, no transfer fence',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final calls = <String>[];
+        const channel = MethodChannel('nova/space_scope');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              calls.add(call.method);
+              return null;
+            });
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null),
         );
+        final directory = await Directory.systemTemp.createTemp(
+          'local-silent-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
         await store.close();
-        expect(
-          await store.saveObserved(text: 'late', quote: 'q', source: 's'),
-          isNull,
+        store = LocalMemoryStore(
+          FileLifePersistence(File('${directory.path}/local_memory.json')),
         );
+        await store.open();
+        var forgets = 0, retires = 0;
+        store.addForgetListener(() => forgets++);
+        store.addRetireListener(() => retires++);
+        await store.saveObserved(text: 'alpha', quote: 'q', source: 's1');
+        await store.saveObserved(text: 'beta', quote: 'q', source: 's1');
+        calls.clear();
+        expect(await store.retireObserved({'s1'}), 2);
+        expect(forgets, 0);
+        expect(retires, 1);
+        expect(calls, isEmpty);
+        expect(store.active, isEmpty);
+        // An explicit forget still fences.
+        final mine = await save('mine');
+        await store.forget(mine.id);
+        expect(forgets, 1);
+        expect(calls, ['invalidateModelTransfers']);
       },
     );
 

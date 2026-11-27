@@ -616,6 +616,35 @@ void main() {
     );
   });
 
+  test(
+    'a listener that cancels synchronously does not double-decrement',
+    () async {
+      await runtime.ensureLlm(iosLocalLlmId);
+      final before = ModelActivity.streaming.value;
+      final client = LocalModelClient(_Cloud(), runtime: runtime);
+      late final StreamSubscription<Map<String, dynamic>> subscription;
+      subscription = client
+          .stream(_local, [
+            {'role': 'user', 'content': 'q'},
+          ])
+          .listen(
+            (_) {},
+            // Re-enters the client while the failure is being delivered.
+            onError: (Object _) => client.cancel(),
+          );
+      await started();
+      llm.text('a');
+      await Future<void>.delayed(Duration.zero);
+      client.cancel();
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(ModelActivity.streaming.value, before);
+      await subscription.cancel();
+      expect(ModelActivity.streaming.value, before);
+    },
+  );
+
   test('engine errors map to agent failures', () async {
     await runtime.ensureLlm(iosLocalLlmId);
     for (final (code, expected) in [

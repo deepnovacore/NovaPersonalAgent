@@ -87,12 +87,25 @@ final _none = RegExp(r'^(?:输出[:：]\s*)?无[\s。.！!，,;；]*$');
 String _collapsed(Object? text) =>
     '${text ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
 
+final _cjk = RegExp(r'[㐀-䶿一-鿿぀-ヿ가-힯]');
+
+/// Whether the cited user text says [name]. CJK has no word breaks, so any
+/// shared character pair counts; otherwise the whole name or most of its
+/// words must appear, or a name merely sharing letter pairs ("Marcus" in
+/// "market") would pass.
 bool _grounded(String name, Object said) {
-  final text = '$said'.toLowerCase(), lower = name.toLowerCase();
-  for (var i = 0; i + 2 <= lower.length; i++) {
-    if (text.contains(lower.substring(i, i + 2))) return true;
+  final text = '$said'.toLowerCase(), lower = name.toLowerCase().trim();
+  if (lower.runes.length < 2) return false;
+  if (_cjk.hasMatch(lower)) {
+    for (var i = 0; i + 2 <= lower.length; i++) {
+      if (text.contains(lower.substring(i, i + 2))) return true;
+    }
+    return false;
   }
-  return false;
+  if (text.contains(lower)) return true;
+  final words = lower.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+  final found = words.where(text.contains).length;
+  return words.length > 1 && found * 2 > words.length;
 }
 
 String _cut(String text, int limit) =>
@@ -148,8 +161,8 @@ Map<String, dynamic> parseLocalObservations(
     final said = StringBuffer();
     Map<String, dynamic>? quote;
     for (final match in RegExp(r'\d+').allMatches(parts.sublist(1).join(' '))) {
-      final n = int.parse(match[0]!);
-      if (n < 1 || n > messages.length) continue;
+      final n = int.tryParse(match[0]!);
+      if (n == null || n < 1 || n > messages.length) continue;
       final message = messages[n - 1];
       final id = message['evidence_id'] as String;
       if (!refs.contains(id)) refs.add(id);

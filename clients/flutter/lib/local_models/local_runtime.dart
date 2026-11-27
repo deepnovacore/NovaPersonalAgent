@@ -422,9 +422,19 @@ class LocalRuntime with WidgetsBindingObserver {
     int epoch,
     List<Map<String, String>> messages, {
     int maxTokens = 96,
+    String? requireDirectory,
+    bool Function()? stillWanted,
   }) async {
+    // Everything up to the claim is synchronous: a user turn cannot slip
+    // between the checks and the claim.
     ensureCurrent(epoch);
     if (_backgroundRequest != null) {
+      throw const LocalModelException('busy', '本地模型正在使用');
+    }
+    if (requireDirectory != null && _loadedLlm != requireDirectory) {
+      throw const LocalModelException('not_loaded', '本地模型未加载');
+    }
+    if (stillWanted != null && !stillWanted()) {
       throw const LocalModelException('busy', '本地模型正在使用');
     }
     final done = Completer<void>();
