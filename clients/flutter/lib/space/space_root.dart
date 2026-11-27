@@ -8,6 +8,7 @@ import '../generic/shared_ideas.dart';
 import '../generic/nova_opening.dart';
 import '../ui/home_header.dart';
 import '../ui/nova_drawer.dart';
+import '../ui/appearance.dart';
 import '../ui/settings_page.dart';
 import '../ui/shared_idea_suggestions.dart';
 import '../services/preferences.dart';
@@ -2680,6 +2681,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         SettingsSection(t('对话', 'Conversation'), [
           ('speech', t('语音播放', 'Voice playback'), LucideIcons.volume2),
         ]),
+      SettingsSection(
+        appearanceSectionTitle(language),
+        appearanceSettingsRows(language, browser: false),
+      ),
       SettingsSection(t('Space 与电脑', 'Space and computer'), [
         ('devices', t('设备', 'Devices'), LucideIcons.monitor),
       ]),
@@ -2689,6 +2694,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   /// Opens one Settings or drawer destination by its row id.
   Future<void> _openSetting(SpaceClientController c, String choice) async {
+    if (!mounted) return;
+    if (await openAppearanceSetting(context, choice, language: language)) {
+      return;
+    }
     if (!mounted) return;
     switch (choice) {
       case 'devices':

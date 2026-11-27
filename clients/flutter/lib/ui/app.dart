@@ -97,6 +97,7 @@ import 'components.dart';
 import 'connectors_page.dart';
 import 'photo_settings_page.dart';
 import 'progress_phrases.dart';
+import 'appearance.dart';
 import 'settings_sheet.dart';
 import 'settings_page.dart';
 import 'home_header.dart';
@@ -217,15 +218,29 @@ class NovaApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: novaTheme(),
     darkTheme: novaTheme(Brightness.dark),
-    builder: (context, child) => NovaBrightness(
-      child: SharedIdeasScope(
-        notifier: _sharedIdeas,
-        // A Builder so the background re-reads the palette when it flips.
-        child: Builder(
-          builder: (_) =>
-              DecoratedBox(decoration: novaBackground, child: child),
-        ),
-      ),
+    // The app follows the system; a palette chosen in Settings is laid over
+    // every route here, so MaterialApp itself never has to be rebuilt.
+    builder: (context, child) => ValueListenableBuilder<ThemeMode>(
+      valueListenable: NovaAppearance.theme,
+      builder: (context, mode, _) {
+        final forced = NovaAppearance.brightnessFor(mode);
+        final app = NovaBrightness(
+          brightness: forced,
+          child: SharedIdeasScope(
+            notifier: _sharedIdeas,
+            // A Builder so the background re-reads the palette when it flips.
+            child: Builder(
+              builder: (_) =>
+                  DecoratedBox(decoration: novaBackground, child: child),
+            ),
+          ),
+        );
+        // Always wrapped, so switching modes never remounts the navigator.
+        return Theme(
+          data: forced == null ? Theme.of(context) : novaTheme(forced),
+          child: app,
+        );
+      },
     ),
     home:
         (audio != null ||

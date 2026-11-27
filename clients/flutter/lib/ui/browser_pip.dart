@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../browser/browser_port.dart';
 import '../browser/browser_view_state.dart';
+import 'appearance.dart';
 import 'theme.dart';
 import 'virtual_screen_pip.dart';
 
@@ -224,8 +225,14 @@ class _BrowserPipState extends State<BrowserPip>
   void initState() {
     super.initState();
     state.addListener(_sync);
+    NovaAppearance.pip.addListener(_resize);
     _sync();
     _started = true;
+  }
+
+  /// A new size from Settings snaps the window back to its corner.
+  void _resize() {
+    if (mounted) setState(() => dragTopLeft = null);
   }
 
   @override
@@ -291,6 +298,7 @@ class _BrowserPipState extends State<BrowserPip>
   @override
   void dispose() {
     state.removeListener(_sync);
+    NovaAppearance.pip.removeListener(_resize);
     _breath.dispose();
     super.dispose();
   }
@@ -303,14 +311,12 @@ class _BrowserPipState extends State<BrowserPip>
 
   Size _size(Rect area, double aspect) {
     final controls = expanded ? _controlsHeight : 0.0;
-    var width = math.min(
-      expanded ? pipExpandedWidth : pipCollapsedWidth,
-      area.width,
-    );
+    final size = NovaAppearance.pip.value;
+    var width = math.min(expanded ? size.expanded : size.collapsed, area.width);
     // Even enlarged, the picture leaves most of the conversation in view.
     final maxPicture = math.max(
       40.0,
-      math.min(area.height - controls, area.height * .45),
+      math.min(area.height - controls, area.height * size.heightShare),
     );
     var picture = width / aspect;
     if (picture > maxPicture) {
