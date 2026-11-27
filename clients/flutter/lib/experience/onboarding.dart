@@ -9,7 +9,7 @@ class ExperienceChooser extends StatefulWidget {
   const ExperienceChooser({
     super.key,
     required this.catalog,
-    this.language = 'zh',
+    this.language = 'en',
   });
   final SpaceCatalog catalog;
   final String language;

@@ -138,6 +138,7 @@ _pumpUnconfigured(WidgetTester tester, {bool collectionRunning = false}) async {
   await tester.pumpWidget(
     MaterialApp(
       home: FeishuDirectPage(
+        language: 'zh',
         host: host,
         models: ModelSettings(),
         publication: publication,
@@ -151,7 +152,10 @@ _pumpUnconfigured(WidgetTester tester, {bool collectionRunning = false}) async {
 void main() {
   test('resumed progress distinguishes verified messages and reused work', () {
     expect(
-      profileProgressLabel('已核对 120 / 500 条消息；本轮新处理 40 条，复用 80 条。'),
+      profileProgressLabel(
+        '已核对 120 / 500 条消息；本轮新处理 40 条，复用 80 条。',
+        language: 'zh',
+      ),
       '已核对 120 / 500 条消息（复用 80 条）',
     );
     expect(
@@ -174,12 +178,18 @@ void main() {
         ),
         'Processed 240 / 1000 messages',
       );
-      expect(profileProgressLabel('正在核对第 2 / 5 批观察与原文引用…'), '正在核对原文…');
+      expect(
+        profileProgressLabel('正在核对第 2 / 5 批观察与原文引用…', language: 'zh'),
+        '正在核对原文…',
+      );
       expect(
         profileProgressLabel('正在独立核对实际主体、计划与完成状态…', language: 'en'),
         'Reviewing updates…',
       );
-      expect(profileProgressLabel('internal_unknown_state e123'), '正在生成近况…');
+      expect(
+        profileProgressLabel('internal_unknown_state e123', language: 'zh'),
+        '正在生成近况…',
+      );
     },
   );
   testWidgets(
@@ -224,6 +234,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: FeishuDirectPage(
+            language: 'zh',
             host: host,
             models: models,
             publication: publication,
@@ -434,6 +445,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: FeishuDirectPage(
+          language: 'zh',
           host: host,
           models: FixtureModels(),
           publication: publication,
@@ -471,6 +483,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: FeishuDirectPage(
+            language: 'zh',
             host: host,
             models: FixtureModels(),
             publication: publication,
@@ -522,6 +535,7 @@ void main() {
             child: child!,
           ),
           home: FeishuDirectPage(
+            language: 'zh',
             host: host,
             models: FixtureModels(),
             publication: publication,
@@ -586,6 +600,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: FeishuDirectPage(
+          language: 'zh',
           host: host,
           models: FixtureModels(),
           publication: publication,

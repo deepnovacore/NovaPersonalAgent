@@ -106,6 +106,8 @@ import UserNotifications
   private var backgroundObserver: NSObjectProtocol?
   private var expiryObserver: NSObjectProtocol?
   private var cachedConfiguration: NativeModelConfiguration?
+  private var isChinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") ?? false }
+  private func tr(_ zh: String, _ en: String) -> String { isChinese ? zh : en }
   init(messenger: FlutterBinaryMessenger, spaceId: String) throws {
     self.spaceId = spaceId
     settings = NativeModelSettings(spaceId: spaceId)
@@ -135,13 +137,13 @@ import UserNotifications
     backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
         guard let self = self, let id = self.active, !NovaBackgroundExecution.hasExecutionTime() else { return }
-        try? self.stop(id, phase: "interrupted", summary: "Nova 已进入后台，任务暂停；请核对结果后重新委托。", reason: "execution_interrupted")
+        try? self.stop(id, phase: "interrupted", summary: self.tr("Nova 已进入后台，任务暂停；请核对结果后重新委托。", "Nova moved to the background, so the task paused. Review the results before delegating again."), reason: "execution_interrupted")
       }
     }
     expiryObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("NovaAgentExecutionExpired"), object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
         guard let self = self, let id = self.active else { return }
-        try? self.stop(id, phase: "interrupted", summary: "iOS 已结束后台执行；已保存结果，未完成的操作不会自动重试。", reason: "execution_interrupted")
+        try? self.stop(id, phase: "interrupted", summary: self.tr("iOS 已结束后台执行；已保存结果，未完成的操作不会自动重试。", "iOS ended background execution. Saved results are kept; unfinished actions will not retry automatically."), reason: "execution_interrupted")
       }
     }
   }
@@ -160,7 +162,7 @@ import UserNotifications
     switch method {
     case "capabilities": return ["platform": "ios", "model_runtime": true, "model_configured": try settings.read() != nil,
       "native_tools": ["nova", "calendar", "reminders"], "foreground_only": false, "background_execution": "system_managed"]
-    case "apps": return [["package": "nova", "label": "Nova 待办与目标"], ["package": "calendar", "label": "系统日历"], ["package": "reminders", "label": "系统提醒事项"]]
+    case "apps": return [["package": "nova", "label": tr("Nova 待办与目标", "Nova to-dos & goals")], ["package": "calendar", "label": tr("系统日历", "Calendar")], ["package": "reminders", "label": tr("系统提醒事项", "Reminders")]]
     case "permissionStatus":
       return await NovaPermissionPrompts.statuses()
     case "requestPermission":
@@ -204,7 +206,7 @@ import UserNotifications
     case "run": return try start(input)
     case "stop":
       let id = input["id"] as? String ?? ""
-      try stop(id, phase: "cancelled", summary: "用户已停止；已派发的动作可能已生效，请核对结果。", reason: "cancelled")
+      try stop(id, phase: "cancelled", summary: tr("用户已停止；已派发的动作可能已生效，请核对结果。", "Stopped by user. Already dispatched actions may have taken effect; please verify the result."), reason: "cancelled")
       return journal.task(id) ?? [:]
     case "approve":
       guard let id = input["id"] as? String, id == active, let proposed = input["proposal_id"] as? String,
@@ -263,7 +265,7 @@ import UserNotifications
               let proposal = try journal.propose(id, action: action, summary: summary, now: Date().timeIntervalSince1970)
               let allow = await waitApproval(id, proposal: proposal)
               try check(id)
-              guard allow else { try stop(id, phase: "interrupted", summary: "操作未获批准。请调整任务后重新委托。", reason: "denied"); return }
+              guard allow else { try stop(id, phase: "interrupted", summary: self.tr("操作未获批准。请调整任务后重新委托。", "Action was not approved. Adjust the task and delegate again."), reason: "denied"); return }
               try await validate(action, scope: scope); try check(id)
               operation = try journal.consume(id, proposal: proposal, now: Date().timeIntervalSince1970)
             }
@@ -277,50 +279,52 @@ import UserNotifications
             try check(id)
           }
         }
-        try stop(id, phase: "interrupted", summary: "已暂停：这次的步骤用完了。你可以查看进展，再决定下一步。", reason: "step_limit")
+        try stop(id, phase: "interrupted", summary: self.tr("已暂停：这次的步骤用完了。你可以查看进展，再决定下一步。", "Paused: step limit reached for this run. Review progress before continuing."), reason: "step_limit")
       } catch {
         if active == id {
           let code = (error as? LocalAgentError)?.code ?? "native_or_model_failed"
           let reason = [
-            "task_stopped": "任务已停止",
-            "cancelled": "任务已取消",
-            "foreground_required": "需要回到 Nova 才能继续",
-            "permission_denied": "你未允许访问，操作没有执行",
-            "permission_required_in_settings": "需要在系统设置中允许访问",
-            "model_settings_required": "请先配置模型",
-            "chatgpt_sign_in_required": "请先登录 ChatGPT",
-            "model_request_failed": "模型没连上",
-            "model_stream_interrupted": "模型连接中断了",
-            "invalid_model_response": "模型返回的内容暂时无法使用",
-            "invalid_model_decision": "模型返回的操作暂时无法使用",
-            "model_output_limit": "模型这次的回复太长了",
-            "model_admission_full": "模型服务正忙",
-            "model_cleanup_pending": "上一次模型请求还在结束中",
-            "local_runtime_unavailable": "本机任务服务暂时没连上",
-            "life_tool_unavailable_or_conflict": "本机事项暂时不可用，或已被修改",
-            "version_conflict": "事项已经被修改了",
-            "item_not_found": "没有找到要操作的事项",
-            "stale_approval": "这次确认已失效，请查看最新任务状态",
-            "space_changed": "当前空间已切换",
-            "action_outcome_unknown": "有一处操作无法确认是否生效",
-            "no_progress": "页面反复出现，已暂停；请先在 App 里核对",
-            "device_busy": "手机正忙"
-          ][code] ?? "本机服务或模型暂时没能继续"
+            "task_stopped": tr("任务已停止", "Task stopped"),
+            "cancelled": tr("任务已取消", "Task cancelled"),
+            "foreground_required": tr("需要回到 Nova 才能继续", "Return to Nova to continue"),
+            "permission_denied": tr("你未允许访问，操作没有执行", "Access was denied, so the action did not run"),
+            "permission_required_in_settings": tr("需要在系统设置中允许访问", "Allow access in system Settings"),
+            "model_settings_required": tr("请先配置模型", "Configure a model first"),
+            "chatgpt_sign_in_required": tr("请先登录 ChatGPT", "Sign in to ChatGPT first"),
+            "model_request_failed": tr("模型没连上", "Could not reach the model"),
+            "model_stream_interrupted": tr("模型连接中断了", "Model connection was interrupted"),
+            "invalid_model_response": tr("模型返回的内容暂时无法使用", "The model returned an unusable response"),
+            "invalid_model_decision": tr("模型返回的操作暂时无法使用", "The model returned an unusable action"),
+            "model_output_limit": tr("模型这次的回复太长了", "The model response was too long"),
+            "model_admission_full": tr("模型服务正忙", "Model service is busy"),
+            "model_cleanup_pending": tr("上一次模型请求还在结束中", "Previous model request is still finishing"),
+            "local_runtime_unavailable": tr("本机任务服务暂时没连上", "Local task service is unavailable"),
+            "life_tool_unavailable_or_conflict": tr("本机事项暂时不可用，或已被修改", "Local items are unavailable or were modified"),
+            "version_conflict": tr("事项已经被修改了", "The item was modified"),
+            "item_not_found": tr("没有找到要操作的事项", "Target item was not found"),
+            "stale_approval": tr("这次确认已失效，请查看最新任务状态", "This approval expired; check the latest task status"),
+            "space_changed": tr("当前空间已切换", "The active Space changed"),
+            "action_outcome_unknown": tr("有一处操作无法确认是否生效", "Could not confirm whether an action took effect"),
+            "no_progress": tr("页面反复出现，已暂停；请先在 App 里核对", "Paused after repeated screens; check the app first"),
+            "device_busy": tr("手机正忙", "Phone is busy")
+          ][code] ?? tr("本机服务或模型暂时没能继续", "Local service or model could not continue")
           let stopped = code == "task_stopped" || code == "cancelled"
           // No action intent recorded yet means nothing reached the device:
           // keep the code and say so, so the caller can retry cleanly.
           let dispatched = !((journal.task(id)?["operations"] as? [Any])?.isEmpty ?? true)
           end(id)
           try? journal.end(id, phase: "interrupted", summary: dispatched
-            ? (stopped ? "\(reason)。请查看任务进展；我没有自动重复操作。" : "已暂停：\(reason)。请查看任务进展；我没有自动重复操作。")
-            : "没有执行：\(reason)。", reason: dispatched ? nil : code)
+            ? (stopped
+              ? tr("\(reason)。请查看任务进展；我没有自动重复操作。", "\(reason). Check task progress; I did not repeat the action automatically.")
+              : tr("已暂停：\(reason)。请查看任务进展；我没有自动重复操作。", "Paused: \(reason). Check task progress; I did not repeat the action automatically."))
+            : tr("没有执行：\(reason)。", "Did not run: \(reason)."), reason: dispatched ? nil : code)
         }
       }
     }
     Task { [weak self] in
       try? await Task.sleep(nanoseconds: 300_000_000_000)
       guard let self = self, self.active == id else { return }
-      try? self.stop(id, phase: "interrupted", summary: "已暂停：这次已经执行了 5 分钟。你可以查看进展，再决定下一步。", reason: "time_limit")
+      try? self.stop(id, phase: "interrupted", summary: self.tr("已暂停：这次已经执行了 5 分钟。你可以查看进展，再决定下一步。", "Paused after 5 minutes. Check progress before deciding the next step."), reason: "time_limit")
     }
     return task
   }

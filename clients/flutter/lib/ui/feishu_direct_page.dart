@@ -20,7 +20,7 @@ import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
 
 /// Short display copy only; detailed agent diagnostics never become progress UI.
-String profileProgressLabel(String status, {String language = 'zh'}) {
+String profileProgressLabel(String status, {String language = 'en'}) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   final checked = RegExp(
     r'^已核对 (\d+) / (\d+) 条消息；本轮新处理 (\d+) 条，复用 (\d+) 条',
@@ -62,7 +62,7 @@ class FeishuDirectPage extends StatefulWidget {
     this.adoptTodo,
     this.profileAgent,
     this.generation,
-    this.language = 'zh',
+    this.language = 'en',
     this.profilePage,
   });
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>, String)?

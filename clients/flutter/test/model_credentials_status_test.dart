@@ -26,7 +26,7 @@ void main() {
             body: Builder(
               builder: (context) => TextButton(
                 onPressed: () =>
-                    showProviderCredentials(context, settings.credentials),
+                    showProviderCredentials(context, settings.credentials, language: 'zh'),
                 child: const Text('Open'),
               ),
             ),
@@ -63,4 +63,25 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('defaults to English when language is omitted', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final settings = ModelSettings();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showProviderCredentials(context, settings.credentials),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Configure keys'), findsOneWidget);
+  });
 }

@@ -47,6 +47,7 @@ void main() {
                 onPressed: () => showProviderCredentials(
                   context,
                   settings.credentials,
+                  language: 'zh',
                   onChanged: settings.refreshApiKeyProjection,
                 ),
                 child: const Text('Open'),
@@ -157,7 +158,7 @@ void main() {
             body: Builder(
               builder: (context) => TextButton(
                 onPressed: () =>
-                    showProviderCredentials(context, settings.credentials),
+                    showProviderCredentials(context, settings.credentials, language: 'zh'),
                 child: const Text('Open'),
               ),
             ),
@@ -220,7 +221,7 @@ void main() {
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () =>
-                  showProviderCredentials(context, settings.credentials),
+                  showProviderCredentials(context, settings.credentials, language: 'zh'),
               child: const Text('Open'),
             ),
           ),

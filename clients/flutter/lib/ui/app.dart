@@ -376,6 +376,24 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// on Connect, or the first task that would use them.
   late final PermissionCoordinator _permissions = PermissionCoordinator()
     ..observeLifecycle();
+  Set<PermissionPart>? _evidenceGrants;
+
+  /// A new Calendar or Reminders grant gives the profile fresh evidence; the
+  /// first reading is only the baseline, so a cold start never wakes it.
+  void _onPermissionsChanged() {
+    final granted = {
+      for (final part in const [
+        PermissionPart.calendar,
+        PermissionPart.reminders,
+      ])
+        if (_permissions.part(part) == PermissionStatus.granted) part,
+    };
+    final previous = _evidenceGrants;
+    _evidenceGrants = granted;
+    if (previous != null && !previous.containsAll(granted)) {
+      profileGeneration?.wake();
+    }
+  }
 
   /// The Bailian key the remote lookups last loaded with: a key saved from
   /// any screen (models, voice, settings) reconnects search and maps.
@@ -517,6 +535,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _credentialChanges = ProviderCredentials.changes.listen(
       (_) => unawaited(_mcpKeyChanged().catchError((Object _) {})),
     );
+    _permissions.addListener(_onPermissionsChanged);
+    unawaited(_permissions.refresh());
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
   }
@@ -1067,13 +1087,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             (input) async => Map<String, dynamic>.from(
               await const NativeLocalAgent().call('query', input) as Map,
             ),
-            language: language,
+            getLanguage: () => language,
           ),
         if (ios) PhotoEvidenceSource(_readablePhotos, language: language),
         DiaryEvidenceSource(() => _diary?.writtenEntries ?? const []),
         ItemsEvidenceSource(
           () => lifeHost.repo == null ? null : lifeHost.snapshot(),
-          language: language,
+          getLanguage: () => language,
         ),
       ],
     );
@@ -2240,6 +2260,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_accountChanges?.cancel());
     ScheduleWake.onOpened(null);
     _mcp.dispose();
+    _permissions.removeListener(_onPermissionsChanged);
     _permissions.dispose();
     // The call channel is app-wide; a space left behind must stop listening.
     callController?.dispose();

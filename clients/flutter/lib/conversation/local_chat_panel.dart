@@ -52,7 +52,7 @@ import '../services/preferences.dart';
 Future<void> showLocalModelSettings(
   BuildContext context,
   ModelSettings settings, {
-  String language = 'zh',
+  String language = 'en',
   bool support = false,
   bool experienceDefault = false,
 }) async {
