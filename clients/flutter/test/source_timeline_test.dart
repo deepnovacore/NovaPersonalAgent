@@ -227,7 +227,7 @@ void main() {
           const ValueKey('timeline-morning-brief-label'),
         );
         expect(briefLabel, findsOneWidget);
-        expect(find.text('近期简报'), findsOneWidget);
+        expect(find.text('近期'), findsOneWidget);
         expect(
           tester.getTopLeft(briefLabel).dy,
           lessThan(tester.getTopLeft(find.byType(LocalProfileResults)).dy),
@@ -274,7 +274,7 @@ void main() {
       f.disk.pending = Completer<String?>();
       await tester.pumpWidget(f.app());
       expect(find.text('10月18日 · 星期日'), findsOneWidget);
-      expect(find.text('近期简报'), findsOneWidget);
+      expect(find.text('近期'), findsOneWidget);
       expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
       expect(find.text('正在加载近况…'), findsOneWidget);
       expect(find.text('还没有近况'), findsNothing);
@@ -305,7 +305,7 @@ void main() {
         await tester.pumpWidget(f.app(scale: 2, language: 'en'));
         expect(find.text('Today'), findsOneWidget);
         expect(find.text('Oct 18 · Sunday'), findsOneWidget);
-        expect(find.text('Recent briefing'), findsOneWidget);
+        expect(find.text('Recent'), findsOneWidget);
         expect(find.text('A free day today'), findsOneWidget);
         expect(find.text('Loading updates…'), findsOneWidget);
         f.disk.pending!.completeError(StateError('unavailable'));
@@ -319,7 +319,7 @@ void main() {
         expect(find.text('No updates yet'), findsOneWidget);
         expect(
           find.text(
-            'Updates appear automatically after messages sync and access is allowed.',
+            'Updates appear here once there are chats, events or items to go on.',
           ),
           findsOneWidget,
         );
@@ -338,7 +338,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Today'), findsOneWidget);
       expect(find.text('Oct 18 · Sunday'), findsOneWidget);
-      expect(find.text('Recent briefing'), findsOneWidget);
+      expect(find.text('Recent'), findsOneWidget);
       expect(find.text('Based on messages · 2026-10-17 15:00'), findsOneWidget);
       expect(find.text('View 2 source messages ›'), findsOneWidget);
       await tester.tap(find.text('View 2 source messages ›'));

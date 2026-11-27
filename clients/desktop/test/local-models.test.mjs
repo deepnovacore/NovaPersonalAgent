@@ -9,7 +9,7 @@ import {join, resolve} from 'node:path'
 import test from 'node:test'
 import tar from 'tar-stream'
 
-import {assessModel, defaultLocalSelection, loadCatalog, validateCatalog} from '../src/main/local-models/catalog.mjs'
+import {assessModel, defaultLocalSelection, loadCatalog, loadDesktopCatalog, validateCatalog} from '../src/main/local-models/catalog.mjs'
 import {LocalModelManager, orderSources, selectArchiveEntry} from '../src/main/local-models/manager.mjs'
 
 const GIB = 1024 ** 3
@@ -46,7 +46,8 @@ async function serve(routes) {
       response.end(body)
     } else if (match && !route.ignoreRange) {
       const start = Number(match[1])
-      response.writeHead(206, {'content-length': body.length - start, 'content-range': `bytes ${start}-${body.length - 1}/${body.length}`})
+      // ModelScope answers Range requests for small files with 200 plus Content-Range.
+      response.writeHead(route.rangeStatus ?? 206, {'content-length': body.length - start, 'content-range': `bytes ${start}-${body.length - 1}/${body.length}`})
       response.end(body.subarray(start))
     } else {
       response.writeHead(200, {'content-length': body.length})
@@ -62,15 +63,37 @@ async function serve(routes) {
 // The manager accepts only https sources from the catalog; tests rewrite them to the local server.
 const rewritingFetch = base => (url, init) => fetch(url.replace('https://models.test', base), init)
 
-test('the shipped catalog validates and every LLM carries a vision projector', () => {
+test('the shipped catalog validates and every llama.cpp LLM carries a vision projector', () => {
   const catalog = loadCatalog()
   assert.ok(catalog.models.length >= 9)
-  for (const model of catalog.models.filter(model => model.stage === 'llm')) {
+  for (const model of catalog.models.filter(model => model.engine === 'llama.cpp')) {
     assert.ok(model.files.some(file => file.role === 'mmproj'), model.id)
     assert.ok(model.files.every(file => file.sources.some(source => source.startsWith('https://modelscope.cn/'))), `${model.id} has a ModelScope mirror`)
     assert.ok(model.files.every(file => file.sources.some(source => source.startsWith('https://huggingface.co/'))), `${model.id} has a Hugging Face mirror`)
   }
   for (const stage of ['llm', 'asr', 'tts']) assert.ok(catalog.models.some(model => model.stage === stage), stage)
+})
+
+test('the MLX entry is for iOS only: mirrored per file and invisible to the desktop', () => {
+  const mlx = loadCatalog().models.find(model => model.id === 'qwen3.5-2b-mlx')
+  assert.equal(mlx.engine, 'mlx')
+  assert.equal(mlx.runtime.contextTokens, 4096)
+  assert.deepEqual(mlx.files.map(file => file.role), ['model', 'config', 'template', 'tokenizer', 'tokenizer-config'])
+  for (const file of mlx.files) {
+    assert.deepEqual(file.sources, [
+      `https://modelscope.cn/models/mlx-community/Qwen3.5-2B-4bit/resolve/master/${file.name}`,
+      `https://huggingface.co/mlx-community/Qwen3.5-2B-4bit/resolve/674aaa7240b91e8012fcad5d791b7dfe5ba90207/${file.name}`,
+    ])
+  }
+  const desktop = loadDesktopCatalog()
+  assert.ok(desktop.models.every(model => model.engine !== 'mlx'))
+  assert.equal(desktop.models.length, loadCatalog().models.length - 1)
+  for (const ramGB of [8, 16, 64]) {
+    assert.notEqual(defaultLocalSelection(desktop, {platform: 'macos', ramBytes: ramGB * GIB, arch: 'arm64'}).llm, 'qwen3.5-2b-mlx')
+  }
+  const manager = new LocalModelManager({root: '/nonexistent', catalog: desktop})
+  assert.throws(() => manager.model('qwen3.5-2b-mlx'), {code: 'unknown_model'})
+  assert.equal(normalizeLocalModels({llm: 'qwen3.5-2b-mlx'}).llm, '')
 })
 
 test('catalog validation refuses unsafe sources and archive rules', () => {
@@ -90,7 +113,7 @@ test('device assessment follows physical memory and refuses Intel Macs', () => {
 })
 
 test('default selection prefers the largest recommended Chinese-first LLM and the standard speech models', () => {
-  const catalog = loadCatalog()
+  const catalog = loadDesktopCatalog()
   assert.deepEqual(defaultLocalSelection(catalog, {platform: 'macos', ramBytes: 32 * GIB, arch: 'arm64'}),
     {llm: 'qwen3.5-4b', asr: 'sensevoice-small-int8', tts: 'kokoro-zh-en-v1.1-int8'})
   assert.equal(defaultLocalSelection(catalog, {platform: 'macos', ramBytes: 8 * GIB, arch: 'arm64'}).llm, 'qwen3.5-2b')
@@ -153,6 +176,31 @@ test('a server that ignores Range restarts the file instead of appending a dupli
   writeFileSync(resolve(root, '.partial', 'test-llm', 'model.gguf.part'), model.subarray(0, 20_000))
   const files = await manager.download('test-llm')
   assert.equal(statSync(files.model).size, model.length)
+})
+
+test('a 200 response that carries Content-Range resumes instead of overwriting the partial file', async t => {
+  const model = Buffer.from(Array.from({length: 50_000}, (_, index) => index % 251))
+  const server = await serve({'/model.gguf': {body: model, rangeStatus: 200}})
+  t.after(server.close)
+  const root = temporary()
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const catalog = catalogWith([{role: 'model', name: 'model.gguf', bytes: model.length, sha256: sha(model), sources: ['https://models.test/model.gguf']}])
+  const manager = new LocalModelManager({root, catalog, fetchImpl: rewritingFetch(server.base)})
+  const {mkdirSync} = await import('node:fs')
+  mkdirSync(resolve(root, '.partial', 'test-llm'), {recursive: true})
+  writeFileSync(resolve(root, '.partial', 'test-llm', 'model.gguf.part'), model.subarray(0, 20_000))
+  const files = await manager.download('test-llm')
+  assert.deepEqual(readFileSync(files.model), model)
+  assert.equal(server.requests.length, 1)
+})
+
+test('every sherpa-onnx file has a mirror reachable from mainland China', () => {
+  for (const model of loadCatalog().models.filter(model => model.engine === 'sherpa-onnx')) {
+    // No byte-identical ModelScope copy of the Matcha archive exists yet; it is not a default model.
+    for (const file of model.files.filter(file => !(model.id === 'matcha-zh-en' && file.role === 'archive'))) {
+      assert.ok(file.sources.some(source => source.startsWith('https://modelscope.cn/')), `${model.id} ${file.name}`)
+    }
+  }
 })
 
 test('mirrors are ordered by interface language and keep the others as fallbacks', () => {
@@ -680,6 +728,15 @@ test('only Apple silicon Macs are offered local models', async t => {
     assert.throws(() => service.download('qwen3.5-0.8b'), {code: 'platform_unsupported'})
   }
   assert.equal((await serviceWith(t).service.view()).device.supported, true)
+})
+
+test('the desktop service never lists or accepts the MLX entry', async t => {
+  const {service} = serviceWith(t)
+  const view = await service.view()
+  assert.ok(view.models.length > 0 && view.models.every(model => model.id !== 'qwen3.5-2b-mlx'))
+  assert.ok(!Object.values(view.defaults).includes('qwen3.5-2b-mlx'))
+  assert.throws(() => service.download('qwen3.5-2b-mlx'), {code: 'unknown_model'})
+  await assert.rejects(service.remove('qwen3.5-2b-mlx'), {code: 'unknown_model'})
 })
 
 test('engine state changes reach an open panel', async t => {

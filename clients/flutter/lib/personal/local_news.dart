@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
+import '../agent_core/html_text.dart';
 import 'local_life.dart';
 
 part 'local_news_sources.g.dart';
@@ -48,39 +49,8 @@ String? newsArticleUrl(String value) {
       .replaceFirst(RegExp(r'[?#]+$'), '');
 }
 
-String _plain(String value, int limit) {
-  final plain = value
-      .replaceAll(RegExp(r'<[^>]*>'), ' ')
-      .replaceAllMapped(
-        RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|nbsp|amp|lt|gt|quot|apos);'),
-        (match) {
-          final entity = match[1]!;
-          if (entity.startsWith('#')) {
-            final code = int.tryParse(
-              entity.substring(entity.startsWith('#x') ? 2 : 1),
-              radix: entity.startsWith('#x') ? 16 : 10,
-            );
-            return code != null &&
-                    code > 0 &&
-                    code <= 0x10ffff &&
-                    !(code >= 0xd800 && code <= 0xdfff)
-                ? String.fromCharCode(code)
-                : '';
-          }
-          return {
-            'nbsp': ' ',
-            'amp': '&',
-            'lt': '<',
-            'gt': '>',
-            'quot': '"',
-            'apos': "'",
-          }[entity]!;
-        },
-      )
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-  return String.fromCharCodes(plain.runes.take(limit));
-}
+String _plain(String value, int limit) =>
+    String.fromCharCodes(htmlToText(value).runes.take(limit));
 
 DateTime? _published(String raw, DateTime now) {
   // Public RSS feeds may pad the separator before their numeric UTC offset.

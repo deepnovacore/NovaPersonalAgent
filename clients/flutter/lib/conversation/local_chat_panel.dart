@@ -5,7 +5,6 @@ import '../ui/shared_idea_suggestions.dart';
 import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import '../agent_core/image_attachments.dart';
 import 'package:image_picker/image_picker.dart';
@@ -30,19 +29,24 @@ import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
 import '../ui/open_artifact.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
+import '../agent_core/chatgpt_accounts.dart';
 import '../ui/chatgpt_settings.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
+import '../local_models/local_runtime.dart';
 import '../agent_core/tool_registry.dart';
 import 'dart:convert';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../services/preferences.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -54,18 +58,12 @@ Future<void> showLocalModelSettings(
 }) async {
   final clearSelection =
       !support && experienceDefault && await settings.hasConversationSelection()
-      ? settings.clearConversationSelection
+      ? () => clearConversationSelectionWithUndo(settings)
       : null;
-  if (!support && await settings.chatGpt.active() != null) {
-    if (context.mounted) {
-      await showChatGptSettings(
-        context,
-        settings,
-        onClearSelection: clearSelection,
-      );
-    }
-    return;
-  }
+  final chatGptActive = !support && await settings.chatGpt.active() != null;
+  // Null off iOS; background work never runs on device, so only the
+  // conversation lane offers it.
+  final localModels = support ? null : await LocalRuntime.instance.manager();
   if (!context.mounted) return;
   await showModelSettingsEditor(
     context,
@@ -81,13 +79,42 @@ Future<void> showLocalModelSettings(
         onChanged: settings.refreshApiKeyProjection,
       );
     },
-    onChatGpt: support
+    chatGpt: support
         ? null
-        : (context) async {
-            await showChatGptSettings(context, settings);
-            return await settings.chatGpt.active() != null;
-          },
+        : (context, onActiveChanged) => ChatGptAccountPanel(
+            settings: settings,
+            language: language,
+            onActiveChanged: onActiveChanged,
+          ),
+    chatGptActive: chatGptActive,
+    localModels: localModels,
   );
+}
+
+/// Clears the conversation selection and returns what puts back exactly the
+/// selection that was in use, in the Space it was cleared in: the stored API
+/// record verbatim and which ChatGPT account was active (its current tokens
+/// are kept, never an older copy), with the account restored
+/// first so an Undo never moves a subscription user onto API billing, not even
+/// briefly. A failed Undo leaves the trial model in place. Null when nothing
+/// was selected. The snapshot is taken before the clear; if it cannot be read,
+/// nothing is cleared.
+Future<Future<void> Function()?> clearConversationSelectionWithUndo(
+  ModelSettings settings,
+) async {
+  final snapshot = await settings.snapshotConversationSelection();
+  await settings.clearConversationSelection();
+  if (snapshot == null) return null;
+  // Undo never overwrites a model picked after the clear.
+  return () =>
+      settings.restoreConversationSelection(snapshot, onlyIfCleared: true);
+}
+
+/// A spoken message just sent, which the user may still take back.
+class _Spoken {
+  _Spoken(this.conversationId, this.text, this.expiry);
+  final String conversationId, text;
+  final Timer expiry;
 }
 
 class _TurnActions {
@@ -121,7 +148,12 @@ class LocalChatPanel extends StatefulWidget {
     this.header,
     this.phoneRun,
     this.floating,
+    this.bottomReserve,
   });
+
+  /// Extra room below the last message while something drawn over the list
+  /// (the browser's question strip) would otherwise cover it.
+  final ValueListenable<double>? bottomReserve;
 
   /// Steps of phone tasks (`nova/phone/events`). A task's steps replace its
   /// single `device_run_task` result and join the group it sits in.
@@ -169,6 +201,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   final _picker = ImagePicker();
   final _unknownVisionShown = <String>{};
   bool? hasCustomModel;
+  StreamSubscription<void>? _modelSub, _accountSub;
+  int _readSeq = 0;
   bool get _experienceDefault =>
       widget.host.experienceModel != null && hasCustomModel == false;
   PhoneDictation? dictation;
@@ -177,6 +211,17 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   late final _mode = DictationMode(input)..addListener(_dictationChanged);
   late final VoiceSettings _voiceSettings =
       widget.voiceSettings ?? VoiceSettings();
+
+  /// Unknown (null) until read; the text field stands in meanwhile so the pad
+  /// never appears and is taken away again.
+  bool? _preferVoice, _dictationReady;
+  Preferences? _preferences;
+  int _readyCheck = 0;
+  AppLifecycleListener? _lifecycle;
+  String? _spokenPending;
+  _Spoken? _spoken;
+  Timer? _tooLate;
+  static const _undoWindow = Duration(seconds: 5);
   bool atBottom = true;
   Map<String, _TurnActions> _actions = const {};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
@@ -205,6 +250,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       kept: Map.of(_savedDrafts),
     );
     input.addListener(_draftChanged);
+    widget.bottomReserve?.addListener(_reserveChanged);
     if (widget.dictationAudio != null &&
         widget.requestMicrophone != null &&
         widget.audioOwner != null) {
@@ -215,20 +261,43 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         readConfiguration: _voiceSettings.readForDictation,
         onText: (text) {
           _mode.transcribed();
-          input.text = _dictationBase.isEmpty ? text : '$_dictationBase\n$text';
+          // Sent once capture has wound down, in the same frame, so the
+          // words never flash up in the text field first.
+          if (_sendsOnRelease(_dictationBase)) {
+            _spokenPending = text;
+            scheduleMicrotask(_sendSpoken);
+          } else {
+            input.text = _dictationBase.isEmpty
+                ? text
+                : '$_dictationBase\n$text';
+          }
         },
       )..addListener(_dictationChanged);
+      _lifecycle = AppLifecycleListener(onResume: _checkDictation);
+      VoiceSettings.saved.addListener(_checkDictation);
+      _checkDictation();
+      unawaited(_readPreference());
     }
     widget.host.addListener(_changed);
     widget.host.store.addListener(_changed);
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
     });
+    _watchModel();
     _readModel();
     _changed();
   }
 
+  // Selection changes made outside the settings sheet (an Undo after it
+  // closed) must reach the composer too.
+  void _watchModel() {
+    _modelSub?.cancel();
+    _modelSub = widget.host.settings.changes.listen((_) => _readModel());
+    _accountSub ??= ChatGptAccounts.changes.stream.listen((_) => _readModel());
+  }
+
   void _draftChanged() {
+    if (input.text.isNotEmpty) _dismissUndo();
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 800), _saveDrafts);
   }
@@ -254,11 +323,151 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   }
 
   void _dictationChanged() {
+    _sendSpoken();
     if (mounted) setState(() {});
+  }
+
+  void _sendSpoken() {
+    final spoken = _spokenPending;
+    if (spoken == null || dictation?.busy == true || !mounted) return;
+    _spokenPending = null;
+    input.text = spoken;
+    // Unless something else took the lane while the words were recognized.
+    if (_sendsOnRelease('')) unawaited(_send(spoken: true));
+  }
+
+  /// Releasing the pad sends straight away only when nothing else is in the
+  /// composer and the words go to this chat's own lane, where an undo can
+  /// take them back. Otherwise they wait in the text field, as typed text.
+  bool _sendsOnRelease(String base) =>
+      mounted &&
+      base.isEmpty &&
+      attachments.isEmpty &&
+      !pickingAttachment &&
+      widget.onVoiceText == null &&
+      widget.onTaskText == null &&
+      widget.active &&
+      !widget.voiceBusy &&
+      !widget.externalTaskBusy &&
+      !widget.host.busy;
+
+  Future<void> _readPreference() async {
+    try {
+      final preferences = Preferences(await SharedPreferences.getInstance());
+      if (!mounted) return;
+      _preferences = preferences;
+      if (_preferVoice case final chosen?) {
+        // Chosen with the key before the stored choice could be read.
+        _choose(chosen);
+        return;
+      }
+      _preferVoice = preferences.composerVoice;
+      _settleComposer();
+    } catch (_) {
+      // Unreadable: typing stays, which always works.
+    }
+  }
+
+  void _choose(bool voice) {
+    _preferVoice = voice;
+    unawaited(_preferences?.saveComposerVoice(voice).catchError((Object _) {}));
+  }
+
+  /// Dictation is offered by default only once the speech service is known
+  /// to be set up.
+  void _checkDictation() {
+    if (dictation == null) return;
+    final check = ++_readyCheck;
+    unawaited(
+      _voiceSettings
+          .readForDictation()
+          .then((config) => config != null, onError: (Object _) => false)
+          .then((ready) {
+            if (!mounted || check != _readyCheck) return;
+            final was = _dictationReady;
+            _dictationReady = ready;
+            if (ready && was != true) _settleComposer();
+          }),
+    );
+  }
+
+  /// Shows the pad when the user's choice is voice and nothing needs the
+  /// text field: no draft or attachment to see, no call, no keyboard in use.
+  /// Only ever opens it; leaving it is the user's or a draft's doing.
+  void _settleComposer() {
+    if (!mounted ||
+        _mode.pad ||
+        dictation == null ||
+        widget.onVoiceText != null ||
+        _preferVoice != true ||
+        _dictationReady != true ||
+        input.text.isNotEmpty ||
+        attachments.isNotEmpty ||
+        pickingAttachment ||
+        _inputFocus.hasFocus) {
+      return;
+    }
+    _mode.open();
+  }
+
+  void _offerUndo(String conversationId, String text) {
+    _dismissUndo();
+    _tooLate?.cancel();
+    _tooLate = null;
+    _spoken = _Spoken(
+      conversationId,
+      text,
+      Timer(_undoWindow, () {
+        _spoken = null;
+        if (mounted) setState(() {});
+      }),
+    );
+    if (mounted) setState(() {});
+  }
+
+  void _dismissUndo() {
+    final spoken = _spoken;
+    if (spoken == null) return;
+    spoken.expiry.cancel();
+    _spoken = null;
+    if (mounted) setState(() {});
+  }
+
+  /// The spoken message goes back into the text field, its turn removed, so
+  /// a misheard word can be fixed before sending again.
+  Future<void> _undo() async {
+    final spoken = _spoken;
+    if (spoken == null) return;
+    _dismissUndo();
+    final taken = await widget.host.retract(spoken.conversationId, spoken.text);
+    if (!mounted) return;
+    if (!taken) {
+      _tooLate?.cancel();
+      _tooLate = Timer(const Duration(seconds: 3), () {
+        _tooLate = null;
+        if (mounted) setState(() {});
+      });
+      setState(() {});
+      return;
+    }
+    // A failed send may already have put the words back.
+    if (drafts.text(spoken.conversationId).trim().isEmpty) {
+      drafts.put(spoken.conversationId, spoken.text);
+    }
+    if (spoken.conversationId != widget.conversationId) return;
+    unawaited(dictation?.cancel());
+    _mode.close();
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _inputFocus.requestFocus();
+    });
   }
 
   void _beginDictation() {
     if (widget.voiceBusy || !widget.active || widget.host.busy) return;
+    _dismissUndo();
+    _tooLate?.cancel();
+    _tooLate = null;
     FocusManager.instance.primaryFocus?.unfocus();
     _dictationBase = input.text;
     unawaited(dictation?.begin(widget.language));
@@ -272,6 +481,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         dictationOnly: true,
         language: widget.language,
       );
+      _checkDictation();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -313,12 +523,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (mounted) setState(() {});
   }
 
+  /// Whether the conversation model is the on-device one; null until read or
+  /// when unreadable. The local-model hint shows only while it is.
+  bool? _onLocalModel;
+
   Future<void> _readModel() async {
     final host = widget.host;
-    bool? selected;
+    final seq = ++_readSeq;
+    bool? selected, onLocal;
     try {
       final value = await host.settings.read();
       selected = value != null;
+      onLocal = value?.isLocal;
     } catch (_) {
       if (host.experienceModel != null) {
         try {
@@ -328,11 +544,24 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         }
       }
     }
-    if (mounted && identical(widget.host, host)) {
+    if (mounted && identical(widget.host, host) && seq == _readSeq) {
       setState(() {
         hasCustomModel = selected;
+        _onLocalModel = onLocal;
       });
     }
+  }
+
+  void _watchReserve(LocalChatPanel old) {
+    if (old.bottomReserve == widget.bottomReserve) return;
+    old.bottomReserve?.removeListener(_reserveChanged);
+    widget.bottomReserve?.addListener(_reserveChanged);
+  }
+
+  void _reserveChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _changed();
   }
 
   bool _followQueued = false;
@@ -353,7 +582,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   @override
   void didUpdateWidget(covariant LocalChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _watchReserve(oldWidget);
     if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
+    if (widget.active && !oldWidget.active) _checkDictation();
     if (widget.language != oldWidget.language ||
         widget.active && !oldWidget.active) {
       _loadIdeas();
@@ -364,16 +595,24 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       oldWidget.host.store.removeListener(_changed);
       widget.host.addListener(_changed);
       widget.host.store.addListener(_changed);
+      _watchModel();
     }
     if (oldWidget.conversationId != widget.conversationId) {
       unawaited(dictation?.cancel());
+      _dismissUndo();
       _mode.reset();
       drafts.show(widget.conversationId);
+      _settleComposer();
       atBottom = true;
       _changed();
+    } else if (oldWidget.onVoiceText != null && widget.onVoiceText == null) {
+      // The call that owned the composer has ended.
+      _settleComposer();
     }
     if (oldWidget.host != widget.host ||
         oldWidget.modelRevision != widget.modelRevision) {
+      // Another host's model is unknown until read: no hint meanwhile.
+      if (oldWidget.host != widget.host) _onLocalModel = null;
       _readModel();
     }
   }
@@ -381,8 +620,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   @override
   void dispose() {
     _saveDrafts();
+    widget.bottomReserve?.removeListener(_reserveChanged);
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
+    _modelSub?.cancel();
+    _accountSub?.cancel();
+    _spoken?.expiry.cancel();
+    _tooLate?.cancel();
+    _lifecycle?.dispose();
+    VoiceSettings.saved.removeListener(_checkDictation);
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
     _mode.dispose();
@@ -392,8 +638,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     super.dispose();
   }
 
+  /// The one approval path of this composer: typed, spoken and shared
+  /// messages all reach tools through it, so a misheard utterance can change
+  /// nothing on its own that a typed one could not. Being asked to confirm
+  /// means the message was read, which ends its undo.
   Future<bool> _approve(ApprovalOffer offer) async {
     if (!mounted) return false;
+    _dismissUndo();
     // The dialog waits in the app; outside it nobody would see the request.
     String? noticeId;
     if (!appInForeground()) {
@@ -620,6 +871,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       failed = true;
     } finally {
       if (mounted) setState(() => pickingAttachment = false);
+      _showAttachments();
     }
     if (failed && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -633,6 +885,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         ),
       );
     }
+  }
+
+  /// Attachments are seen and sent from the text field, not the pad.
+  void _showAttachments() {
+    if (mounted && attachments.isNotEmpty) _mode.close();
   }
 
   Future<Uint8List> _loadImage(String path) {
@@ -658,6 +915,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     List<Map<String, dynamic>> files,
   ) async {
     if (!canAcceptShared) return false;
+    // What came from outside is shown, never hidden behind the pad.
+    _mode.close();
     setState(() {
       input.text = text;
       attachments
@@ -705,6 +964,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
     } finally {
       if (mounted) setState(() => pickingAttachment = false);
+      _showAttachments();
     }
   }
 
@@ -763,7 +1023,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     await widget.host.send(ConversationStore.mainId, text, approve: _approve);
   }
 
-  Future<void> _send() async {
+  /// [spoken]: the text was dictated and sent on release, so it may be undone.
+  Future<void> _send({bool spoken = false}) async {
     final host = widget.host;
     if (host.busy && host.activeConversationId == widget.conversationId) {
       host.cancel();
@@ -831,6 +1092,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     // Like the text, attachments leave the composer the moment they are sent
     // and come back only if the message never reached the conversation.
     attachmentDrafts[origin]?.removeWhere(files.contains);
+    _settleComposer();
+    if (spoken) _offerUndo(origin, draft);
     setState(() {});
     void restoreAttachments() {
       final kept = attachmentDrafts.putIfAbsent(origin, () => []);
@@ -893,6 +1156,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         'experience_attachments_unsupported',
         'experience_quota_exceeded',
         'model_vision_unsupported',
+        'local_model_missing',
+        'local_model_unsupported',
       }.contains(code);
 
   String _error(String code) => switch (code) {
@@ -1026,6 +1291,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     'tool_round_limit' => t(
       '已达到本轮操作上限，可以继续对话。',
       'This turn reached its action limit. You can continue chatting.',
+    ),
+    _ when code.startsWith('local_model_') && hasReasonCopy(code) => reasonCopy(
+      code,
+      language: widget.language,
     ),
     _ => t(
       '这次没做完，进度都留着。说「继续」我接着来。',
@@ -1288,6 +1557,85 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     };
   }
 
+  /// Once per conversation, under the first reply the on-device model wrote:
+  /// what it cannot do, and the way back to a cloud model.
+  Widget _localHint() {
+    final id = widget.conversationId;
+    final store = widget.host.store;
+    return Padding(
+      key: ValueKey('chat.localHint:$id'),
+      padding: const EdgeInsets.only(bottom: 14),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Nova.inset,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(LucideIcons.cpu, size: 16, color: Nova.tertiary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t(
+                        '现在用的是手机上的本地模型，只能聊天。查资料、记日程这些事，要换成云端模型。',
+                        'This is the on-device model, which can only chat. To look things up or add to your calendar, switch to a cloud model.',
+                      ),
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 14,
+                        height: 1.45,
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        LinkAction(
+                          t('换成云端模型', 'Switch to a cloud model'),
+                          key: const ValueKey('chat.localHint.cloud'),
+                          onPressed: () => unawaited(_switchToCloud()),
+                        ),
+                        LinkAction(
+                          t('知道了', 'Got it'),
+                          key: const ValueKey('chat.localHint.dismiss'),
+                          muted: true,
+                          onPressed: () =>
+                              unawaited(store.markLocalHintShown(id)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Back to the cloud model used before the on-device one; with none to go
+  /// back to, the conversation model page.
+  Future<void> _switchToCloud() async {
+    // Captured first: the panel may show another conversation or Space by the
+    // time a write returns.
+    final host = widget.host, id = widget.conversationId;
+    bool same() =>
+        mounted && identical(widget.host, host) && widget.conversationId == id;
+    await host.store.markLocalHintShown(id);
+    if (!same()) return;
+    final switched = await host.settings.useLastCloud();
+    if (!switched && same()) widget.onChooseModel?.call();
+  }
+
   Widget _message(Map message) {
     final reasoning =
         widget.showProcess &&
@@ -1491,6 +1839,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
+      final hintReply = _onLocalModel == true
+          ? ConversationStore.localHintReply(conversation)
+          : null;
       if (messages.isEmpty && canSendSharedIdea) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openChat());
       }
@@ -1700,6 +2051,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   (message['content'] as String? ?? '').isEmpty)) {
             runInternalWidgets++;
           }
+          // Widgets run newest first: the hint goes in before its reply.
+          if (hintReply != null &&
+              message['role'] == 'assistant' &&
+              message['time'] == hintReply['time']) {
+            messageWidgets.add(_localHint());
+          }
           messageWidgets.add(_message(message));
         }
       }
@@ -1738,7 +2095,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                             controller: scroll,
                             keyboardDismissBehavior:
                                 ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: const EdgeInsets.fromLTRB(24, 20, 24, 10),
+                            padding: EdgeInsets.fromLTRB(
+                              24,
+                              20,
+                              24,
+                              10 + (widget.bottomReserve?.value ?? 0),
+                            ),
                             children: [
                               ...messageWidgets.reversed,
                               if (host.pendingUserText.isNotEmpty &&
@@ -1979,6 +2341,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     mode: _mode,
                     language: widget.language,
                     onSettings: () => unawaited(_dictationSettings()),
+                    sends: _sendsOnRelease(
+                      dictation!.busy ? _dictationBase : input.text,
+                    ),
+                    onUndo: _spoken?.conversationId == widget.conversationId
+                        ? () => unawaited(_undo())
+                        : null,
+                    undoFor: _undoWindow,
+                    tooLate: _tooLate != null,
                   ),
                 SafeArea(
                   top: false,
@@ -2002,6 +2372,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                               language: widget.language,
                               focus: _inputFocus,
                               enabled: !widget.voiceBusy,
+                              onChoose: _choose,
                             ),
                           Expanded(
                             child: voiceInput && _mode.pad

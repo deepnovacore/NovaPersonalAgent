@@ -63,6 +63,21 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
+  test(
+    'a key that no longer resolves keeps its choice and fails closed',
+    () async {
+      final settings = VoiceSettings();
+      final saved = await settings.save(configured());
+      final id = saved.integrated.credentialId;
+      expect(id, isNotNull);
+      await settings.credentials.delete(id!);
+      // No key reaches a session: the read refuses instead.
+      await expectLater(settings.read(), throwsA(isA<AgentFailure>()));
+      // Still the one the user chose, never cleared nor swapped for another.
+      expect((await settings.readDraft())!.integrated.credentialId, id);
+    },
+  );
+
   test('secure round trip is independent of text settings', () async {
     const storage = FlutterSecureStorage();
     await storage.write(key: ModelSettings.storageKey, value: 'text-config');
@@ -281,43 +296,50 @@ void main() {
     expect((await settings.read())!.integrated.key, 'test-key');
   });
 
-  test('cascaded secrets are independent and have separate scopes', () async {
-    final settings = VoiceSettings();
-    final original = const VoiceConfiguration().copyWith(
-      pipeline: VoicePipeline.cascaded,
-      asr: const VoiceConfiguration().asr.copyWith(key: 'asr-secret'),
-      tts: const VoiceConfiguration().tts.copyWith(key: 'tts-secret'),
-      fastLlm: const VoiceServiceConfiguration(
-        endpoint: 'https://example.com/v1/chat/completions',
-        model: 'fast',
-        key: 'llm-secret',
-      ),
-    );
-    await settings.save(original);
-    final blank = original.copyWith(
-      asr: original.asr.copyWith(key: ''),
-      tts: original.tts.copyWith(key: ''),
-      fastLlm: original.fastLlm.copyWith(key: ''),
-    );
-    final saved = await settings.save(blank);
-    expect(saved.asr.key, 'asr-secret');
-    expect(saved.tts.key, 'tts-secret');
-    expect(saved.fastLlmConfiguration.key, 'llm-secret');
-    await expectLater(
-      settings.save(
-        blank.copyWith(
-          fastLlm: blank.fastLlm.copyWith(
-            endpoint: 'https://other.example/chat',
+  test(
+    'cascaded secrets keep one key per provider and separate scopes',
+    () async {
+      final settings = VoiceSettings();
+      final original = const VoiceConfiguration().copyWith(
+        pipeline: VoicePipeline.cascaded,
+        asr: const VoiceConfiguration().asr.copyWith(key: 'asr-secret'),
+        tts: const VoiceConfiguration().tts.copyWith(key: 'tts-secret'),
+        fastLlm: const VoiceServiceConfiguration(
+          endpoint: 'https://example.com/v1/chat/completions',
+          model: 'fast',
+          key: 'llm-secret',
+        ),
+      );
+      await settings.save(original);
+      final blank = original.copyWith(
+        asr: original.asr.copyWith(key: ''),
+        tts: original.tts.copyWith(key: ''),
+        fastLlm: original.fastLlm.copyWith(key: ''),
+      );
+      final saved = await settings.save(blank);
+      // Recognition and synthesis are both Gemini here: one provider, one key,
+      // so the key typed last is the one both use.
+      expect(saved.asr.key, 'tts-secret');
+      expect(saved.tts.key, 'tts-secret');
+      expect(saved.asr.credentialId, saved.tts.credentialId);
+      expect(await settings.credentials.list(), hasLength(2));
+      expect(saved.fastLlmConfiguration.key, 'llm-secret');
+      await expectLater(
+        settings.save(
+          blank.copyWith(
+            fastLlm: blank.fastLlm.copyWith(
+              endpoint: 'https://other.example/chat',
+            ),
           ),
         ),
-      ),
-      throwsA(isA<AgentFailure>()),
-    );
-    final selfHosted = await settings.save(
-      blank.copyWith(ttsProvider: SpeechProvider.selfHosted),
-    );
-    expect(selfHosted.tts.key, isEmpty); // Same address, different provider.
-  });
+        throwsA(isA<AgentFailure>()),
+      );
+      final selfHosted = await settings.save(
+        blank.copyWith(ttsProvider: SpeechProvider.selfHosted),
+      );
+      expect(selfHosted.tts.key, isEmpty); // Same address, different provider.
+    },
+  );
 
   test('forebrain reuses the matching model key without copying it', () async {
     const storage = FlutterSecureStorage();
@@ -375,7 +397,7 @@ void main() {
   });
 
   test(
-    'retained voice settings never resolve another Space model key',
+    'retained voice settings follow the one device-wide key per provider',
     () async {
       final previousSpace = SpaceStorage.active;
       addTearDown(() => SpaceStorage.active = previousSpace);
@@ -415,9 +437,17 @@ void main() {
       await settingsA.save(draft);
 
       SpaceStorage.active = spaceB;
+      // Another Space's older key for the same provider is merged into the
+      // single device-wide key, which every Space then uses.
       await modelKey('b-secret');
-      expect((await settingsA.read())!.fastLlm.key, 'a-secret');
-      expect((await settingsA.save(draft)).fastLlm.key, 'a-secret');
+      expect((await settingsA.read())!.fastLlm.key, 'b-secret');
+      expect(
+        (await settingsA.credentials.list()).where(
+          (e) => e.endpoint == draft.fastLlm.endpoint,
+        ),
+        hasLength(1),
+      );
+      expect((await settingsA.save(draft)).fastLlm.key, 'b-secret');
       expect(await storage.read(key: voiceKeyA), isNotNull);
       expect(
         await storage.read(
@@ -427,7 +457,7 @@ void main() {
       );
 
       await storage.delete(key: modelKeyA);
-      expect((await settingsA.read())!.fastLlm.key, 'a-secret');
+      expect((await settingsA.read())!.fastLlm.key, 'b-secret');
       final credentialA = (await settingsA.credentials.resolve(
         draft.fastLlm.endpoint,
       ))!;

@@ -1,6 +1,92 @@
+import EventKit
 import Flutter
 import Foundation
 import UIKit
+import UserNotifications
+
+/// One OS permission dialog at a time. Concurrent asks for the same permission
+/// share one dialog; different ones wait in order. Never asks unless Nova is
+/// on screen.
+@MainActor final class NovaPermissionPrompts {
+  static let shared = NovaPermissionPrompts()
+  private var tail: Task<Void, Never>?
+  private var pending: [String: Task<Bool, Never>] = [:]
+  func prompt(_ key: String, _ body: @escaping @MainActor () async -> Bool) async -> Bool {
+    if let running = pending[key] { return await running.value }
+    // Registered before any wait, so a second ask for the same key joins this
+    // one; the on-screen wait happens inside the task.
+    guard Self.onScreenOrSettling else { return false }
+    let previous = tail
+    let task = Task { @MainActor () -> Bool in
+      _ = await previous?.value
+      // Nova may have left the screen while the earlier dialog was up.
+      guard await Self.readyToPrompt() else { return false }
+      // A dialog that never answers must not hold every later one; the
+      // request itself cannot be cancelled and is left to finish.
+      return await Self.within(120, Task { await body() })
+    }
+    pending[key] = task
+    tail = Task { _ = await task.value }
+    let allowed = await task.value
+    if pending[key] == task { pending[key] = nil }
+    return allowed
+  }
+  func requestNotifications() async -> Bool {
+    guard await Self.notificationStatus() == "not_determined" else { return false }
+    return await prompt("notifications") {
+      (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    }
+  }
+  static var onScreen: Bool { UIApplication.shared.applicationState == .active }
+  /// Active, or the inactive moment a just-dismissed dialog leaves behind.
+  static var onScreenOrSettling: Bool { UIApplication.shared.applicationState != .background }
+  /// A dismissed system dialog leaves Nova `.inactive` until UIKit delivers
+  /// didBecomeActive, which may come after the answer: wait briefly for it.
+  /// Polled, so no notification can slip in between a check and a subscribe.
+  static func readyToPrompt(timeout: TimeInterval = 1.5) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while UIApplication.shared.applicationState == .inactive, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    return onScreen
+  }
+  private final class Once { var done = false }
+  /// [task]'s answer, or false once [seconds] pass first.
+  private static func within(_ seconds: UInt64, _ task: Task<Bool, Never>) async -> Bool {
+    let once = Once()
+    return await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+      Task { @MainActor in
+        let value = await task.value
+        if !once.done { once.done = true; answer.resume(returning: value) }
+      }
+      Task { @MainActor in
+        try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+        if !once.done { once.done = true; answer.resume(returning: false) }
+      }
+    }
+  }
+  /// Calendar and reminders share one row on the Connectors page, but each
+  /// keeps its own answer so the row can say which one is off.
+  static func eventStatus(_ entity: EKEntityType) -> String {
+    switch EKEventStore.authorizationStatus(for: entity) {
+    case .fullAccess: return "granted"
+    case .notDetermined: return "not_determined"
+    case .restricted: return "restricted"
+    default: return "denied" // denied, or write-only, which cannot read
+    }
+  }
+  static func statuses() async -> [String: String] {
+    ["calendar": eventStatus(.event), "reminders": eventStatus(.reminder), "notifications": await notificationStatus(),
+     "photos": PhotoInsight.permissionStatus()]
+  }
+  static func notificationStatus() async -> String {
+    switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+    case .notDetermined: return "not_determined"
+    case .denied: return "denied"
+    default: return "granted"
+    }
+  }
+}
 
 /// Main-actor single writer. User-started work shares the chat background lease.
 @available(iOS 15.0, *)
@@ -34,7 +120,9 @@ import UIKit
     lifeChannel = FlutterMethodChannel(name: "nova/local_life/v1", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, reply in
       Task { @MainActor in
-        guard let self = self else { return }
+        // A host released by a Space switch still answers, or the Dart caller
+        // (and every request queued behind it) would wait forever.
+        guard let self = self else { reply(FlutterError(code: "local_runtime_unavailable", message: nil, details: nil)); return }
         do {
           let input = try JSONSerialization.jsonObject(with: Data((call.arguments as? String ?? "{}").utf8)) as? [String: Any] ?? [:]
           let result = try await self.command(call.method, input)
@@ -47,13 +135,13 @@ import UIKit
     backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
         guard let self = self, let id = self.active, !NovaBackgroundExecution.hasExecutionTime() else { return }
-        try? self.stop(id, phase: "interrupted", summary: "Nova 已进入后台，任务暂停；请核对结果后重新委托。")
+        try? self.stop(id, phase: "interrupted", summary: "Nova 已进入后台，任务暂停；请核对结果后重新委托。", reason: "execution_interrupted")
       }
     }
     expiryObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("NovaAgentExecutionExpired"), object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
         guard let self = self, let id = self.active else { return }
-        try? self.stop(id, phase: "interrupted", summary: "iOS 已结束后台执行；已保存结果，未完成的操作不会自动重试。")
+        try? self.stop(id, phase: "interrupted", summary: "iOS 已结束后台执行；已保存结果，未完成的操作不会自动重试。", reason: "execution_interrupted")
       }
     }
   }
@@ -63,7 +151,7 @@ import UIKit
   }
   func close() {
     closed = true
-    if let id = active { try? stop(id, phase: "interrupted", summary: "Space changed; verify any dispatched action.") }
+    if let id = active { try? stop(id, phase: "interrupted", summary: "Space changed; verify any dispatched action.", reason: "space_changed") }
     worker?.cancel(); model?.cancel(); cachedConfiguration = nil
     channel.setMethodCallHandler(nil)
   }
@@ -73,23 +161,28 @@ import UIKit
     case "capabilities": return ["platform": "ios", "model_runtime": true, "model_configured": try settings.read() != nil,
       "native_tools": ["nova", "calendar", "reminders"], "foreground_only": false, "background_execution": "system_managed"]
     case "apps": return [["package": "nova", "label": "Nova 待办与目标"], ["package": "calendar", "label": "系统日历"], ["package": "reminders", "label": "系统提醒事项"]]
-    case "preparePermissions":
-      guard UIApplication.shared.applicationState != .background else { return ["deferred": true] }
-      let key = "nova.native-permissions-prompted.v1"
-      var statuses: [String:String] = [:]
-      if !UserDefaults.standard.bool(forKey:key) {
-        UserDefaults.standard.set(true,forKey:key)
-        for scope in ["calendar","reminders"] {
-          do { try await tools.permission(scope); statuses[scope]="available" }
-          catch { statuses[scope]=(error as? LocalAgentError)?.code ?? "unavailable" }
-        }
+    case "permissionStatus":
+      return await NovaPermissionPrompts.statuses()
+    case "requestPermission":
+      // Connectors → Connect. Prompts only while Nova is on screen, and only
+      // for what is still undecided (calendar asks for whichever of calendar
+      // and reminders is); either way it replies with every current status.
+      guard let name = input["permission"] as? String, ["calendar", "notifications", "photos"].contains(name) else { throw LocalAgentError("invalid_permission") }
+      // A request queued behind an earlier dialog may arrive while that one
+      // still leaves Nova inactive.
+      if await NovaPermissionPrompts.readyToPrompt() {
+        if name == "calendar" {
+          for scope in ["calendar", "reminders"] { try? await tools.permission(scope) }
+        } else if name == "photos" { await PhotoInsight.request()
+        } else { _ = await NovaPermissionPrompts.shared.requestNotifications() }
       }
-      return statuses
-
+      return await NovaPermissionPrompts.statuses()
     case "query":
       guard let scope = input["scope"] as? String, ["calendar", "reminders"].contains(scope) else { throw LocalAgentError("invalid_native_scope") }
       do {
-        try await tools.permission(scope, requestIfNeeded: false)
+        // Only an explicit ask (the chat tools) may prompt, and only on
+        // screen; context reads and background wakes never do.
+        try await tools.permission(scope, requestIfNeeded: input["request_permission"] as? Bool == true)
         return try await tools.observe(scope, input: input)
       } catch {
         return ["scope": scope, "available": false, "error": (error as? LocalAgentError)?.code ?? "native_query_failed"]
@@ -98,7 +191,7 @@ import UIKit
     case "modelSettings": return try settings.status()
     case "clearChatGptSettings":
       if let expected = input["space_id"] as? String, expected != spaceId { throw LocalAgentError("space_changed") }
-      if let id = active { try stop(id, phase:"cancelled", summary:"ChatGPT account changed; verify any dispatched action.") }
+      if let id = active { try stop(id, phase:"cancelled", summary:"ChatGPT account changed; verify any dispatched action.", reason: "cancelled") }
       try settings.clearChatGpt(); cachedConfiguration = try settings.read(); return try settings.status()
     case "clearModelSettings":
       guard input["space_id"] as? String == spaceId else { throw LocalAgentError("space_changed") }
@@ -111,7 +204,7 @@ import UIKit
     case "run": return try start(input)
     case "stop":
       let id = input["id"] as? String ?? ""
-      try stop(id, phase: "cancelled", summary: "用户已停止；已派发的动作可能已生效，请核对结果。")
+      try stop(id, phase: "cancelled", summary: "用户已停止；已派发的动作可能已生效，请核对结果。", reason: "cancelled")
       return journal.task(id) ?? [:]
     case "approve":
       guard let id = input["id"] as? String, id == active, let proposed = input["proposal_id"] as? String,
@@ -143,7 +236,8 @@ import UIKit
     worker = Task { [weak self] in
       guard let self = self else { return }
       do {
-        if scope != "nova" { try await tools.permission(scope, requestIfNeeded: !chat) }
+        // Chat or manual, first use asks while Nova is on screen; never from the background.
+        if scope != "nova" { try await tools.permission(scope) }
         try check(id)
         for _ in 0..<30 {
           let observation = try await observe(scope)
@@ -169,7 +263,7 @@ import UIKit
               let proposal = try journal.propose(id, action: action, summary: summary, now: Date().timeIntervalSince1970)
               let allow = await waitApproval(id, proposal: proposal)
               try check(id)
-              guard allow else { try stop(id, phase: "interrupted", summary: "操作未获批准。请调整任务后重新委托。"); return }
+              guard allow else { try stop(id, phase: "interrupted", summary: "操作未获批准。请调整任务后重新委托。", reason: "denied"); return }
               try await validate(action, scope: scope); try check(id)
               operation = try journal.consume(id, proposal: proposal, now: Date().timeIntervalSince1970)
             }
@@ -183,7 +277,7 @@ import UIKit
             try check(id)
           }
         }
-        try stop(id, phase: "interrupted", summary: "已暂停：这次的步骤用完了。你可以查看进展，再决定下一步。")
+        try stop(id, phase: "interrupted", summary: "已暂停：这次的步骤用完了。你可以查看进展，再决定下一步。", reason: "step_limit")
       } catch {
         if active == id {
           let code = (error as? LocalAgentError)?.code ?? "native_or_model_failed"
@@ -213,14 +307,20 @@ import UIKit
             "device_busy": "手机正忙"
           ][code] ?? "本机服务或模型暂时没能继续"
           let stopped = code == "task_stopped" || code == "cancelled"
-          try? stop(id, phase: "interrupted", summary: stopped ? "\(reason)。请查看任务进展；我没有自动重复操作。" : "已暂停：\(reason)。请查看任务进展；我没有自动重复操作。")
+          // No action intent recorded yet means nothing reached the device:
+          // keep the code and say so, so the caller can retry cleanly.
+          let dispatched = !((journal.task(id)?["operations"] as? [Any])?.isEmpty ?? true)
+          end(id)
+          try? journal.end(id, phase: "interrupted", summary: dispatched
+            ? (stopped ? "\(reason)。请查看任务进展；我没有自动重复操作。" : "已暂停：\(reason)。请查看任务进展；我没有自动重复操作。")
+            : "没有执行：\(reason)。", reason: dispatched ? nil : code)
         }
       }
     }
     Task { [weak self] in
       try? await Task.sleep(nanoseconds: 300_000_000_000)
       guard let self = self, self.active == id else { return }
-      try? self.stop(id, phase: "interrupted", summary: "已暂停：这次已经执行了 5 分钟。你可以查看进展，再决定下一步。")
+      try? self.stop(id, phase: "interrupted", summary: "已暂停：这次已经执行了 5 分钟。你可以查看进展，再决定下一步。", reason: "time_limit")
     }
     return task
   }
@@ -234,8 +334,9 @@ import UIKit
     active = nil; worker?.cancel(); worker = nil; model?.cancel(); model = nil
     approval?.resume(returning: false); approval = nil; approvalID = nil
   }
-  private func stop(_ id: String, phase: String, summary: String) throws {
-    end(id); try journal.end(id, phase: phase, summary: summary)
+  /// [reason] is kept only when nothing was dispatched (see the journal).
+  private func stop(_ id: String, phase: String, summary: String, reason: String? = nil) throws {
+    end(id); try journal.end(id, phase: phase, summary: summary, reason: reason)
   }
   private func waitApproval(_ id: String, proposal: String) async -> Bool {
     await withCheckedContinuation { continuation in

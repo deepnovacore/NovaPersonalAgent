@@ -1,0 +1,206 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent/local_agent.dart';
+import 'package:nova_mobile/agent_core/model_client.dart';
+import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/local_models/local_model_catalog.dart';
+import 'package:nova_mobile/local_models/local_model_manager.dart';
+import 'package:nova_mobile/local_models/local_model_selections.dart';
+import 'package:nova_mobile/local_models/local_runtime.dart';
+import 'package:nova_mobile/space/space_storage.dart';
+import 'package:nova_mobile/voice/voice_settings.dart';
+
+import 'support/local_model_fixture.dart';
+
+class _Native implements LocalAgent {
+  @override
+  Future<dynamic> call(
+    String method, [
+    Map<String, dynamic> args = const {},
+  ]) async {}
+}
+
+Map<String, dynamic> _accounts() => {
+  'active': 'test-client',
+  'accounts': [
+    {
+      'client_id': 'test-client',
+      'email': 'a@example.com',
+      'model': 'gpt-test',
+      'access_token': 'test-access-token',
+      'refresh_token': 'test-refresh-token',
+      'expires_at': DateTime.now()
+          .add(const Duration(days: 1))
+          .millisecondsSinceEpoch,
+      'scopes': ['chatgpt.tokens.use.direct'],
+    },
+  ],
+};
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory root;
+  late LocalModelManager manager;
+  late FakeLlm llm;
+  late FakeSpeech speech;
+  late LocalRuntime runtime;
+  late ModelSettings model;
+  late VoiceSettings voice;
+  late SettingsLocalModelSelections selections;
+
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    SpaceStorage.active = null;
+    root = Directory.systemTemp.createTempSync('local-selections');
+    manager = installedManager(
+      root,
+      installed: [iosLocalLlmId, iosDefaultAsrId, iosDefaultTtsId],
+    );
+    llm = FakeLlm();
+    speech = FakeSpeech();
+    runtime = fakeRuntime(manager, llm: llm, speech: speech);
+    model = ModelSettings(native: _Native());
+    voice = VoiceSettings();
+    selections = SettingsLocalModelSelections(
+      model: model,
+      voice: voice,
+      runtime: runtime,
+    );
+  });
+  tearDown(() {
+    runtime.dispose();
+    root.deleteSync(recursive: true);
+  });
+
+  /// Deletes the way the row does: undo the choices, then remove the files.
+  Future<void> delete(List<String> ids) async {
+    await selections.release(ids);
+    await manager.removePack(ids);
+  }
+
+  test('deleting the conversation model clears it and unloads it', () async {
+    await model.useLocal(iosLocalLlmId);
+    await runtime.ensureLlm(iosLocalLlmId);
+    expect(runtime.loadedLlmDirectory, isNotNull);
+    expect((await selections.usage([iosLocalLlmId])).uses, {
+      LocalModelUse.conversation,
+    });
+
+    await delete([iosLocalLlmId]);
+
+    expect(llm.unloads, 1);
+    expect(runtime.loadedLlmDirectory, isNull);
+    expect(manager.installed(iosLocalLlmId), isFalse);
+    // Nothing routes to the deleted files: no own model is selected.
+    expect(await model.readConversationDraft(), isNull);
+    expect(await model.read(), isNull);
+    expect(await model.hasConversationSelection(), isFalse);
+  });
+
+  test('a cloud selection is left alone by deleting the local model', () async {
+    await model.save(
+      endpoint: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      key: 'saved-secret',
+    );
+    expect((await selections.usage([iosLocalLlmId])).uses, isEmpty);
+    await delete([iosLocalLlmId]);
+    final config = await model.read();
+    expect(config?.protocol, ModelProtocol.chatCompletions);
+    expect(config?.model, 'deepseek-chat');
+  });
+
+  test(
+    'behind an active ChatGPT account the dormant local record is dropped, the account kept',
+    () async {
+      await model.useLocal(iosLocalLlmId);
+      await model.storage.write(
+        key: model.chatGpt.resolvedStorageKey,
+        value: jsonEncode(_accounts()),
+      );
+      // The account is what conversations use, so the confirmation says nothing about them.
+      expect((await selections.usage([iosLocalLlmId])).uses, isEmpty);
+
+      await delete([iosLocalLlmId]);
+
+      expect((await model.chatGpt.active())?['client_id'], 'test-client');
+      expect(await model.readConversationDraft(), isNull);
+      // Leaving the account later cannot revive the deleted model.
+      await model.chatGpt.useApiKey();
+      expect(await model.read(), isNull);
+    },
+  );
+
+  test('deleting the voice pack used for dictation resets dictation', () async {
+    await voice.saveAsr(
+      provider: SpeechProvider.local,
+      asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+    );
+    runtime.speechUsed();
+    final usage = await selections.usage([iosDefaultAsrId, iosDefaultTtsId]);
+    expect(usage.uses, {LocalModelUse.dictation});
+    expect(usage.cloudVoiceReady, isFalse);
+
+    await delete([iosDefaultAsrId, iosDefaultTtsId]);
+
+    expect(speech.unloads, 1);
+    final draft = (await voice.readDraft())!;
+    expect(draft.asrProvider, const VoiceConfiguration().asrProvider);
+    expect(draft.asr.endpoint, const VoiceConfiguration().asr.endpoint);
+    // Unconfigured cloud (no key), not a missing local model.
+    await expectLater(
+      voice.readForDictation(),
+      throwsA(
+        isA<AgentFailure>().having(
+          (f) => f.code,
+          'code',
+          'dictation_settings_required',
+        ),
+      ),
+    );
+  });
+
+  test(
+    'deleting the voice pack used for read-aloud resets read-aloud',
+    () async {
+      await voice.saveTts(
+        provider: SpeechProvider.local,
+        tts: VoiceConfiguration.speechDefaults(
+          SpeechProvider.local,
+          asr: false,
+        ),
+      );
+      expect(
+        (await selections.usage([iosDefaultAsrId, iosDefaultTtsId])).uses,
+        {LocalModelUse.readAloud},
+      );
+
+      await delete([iosDefaultAsrId, iosDefaultTtsId]);
+
+      final draft = (await voice.readDraft())!;
+      expect(draft.ttsProvider, const VoiceConfiguration().ttsProvider);
+      expect(draft.tts.model, const VoiceConfiguration().tts.model);
+      expect(manager.installed(iosDefaultTtsId), isFalse);
+    },
+  );
+
+  test('with a Gemini key saved the cloud voice is ready right away', () async {
+    await voice.credentials.save(
+      endpoint: const VoiceConfiguration().asr.endpoint,
+      key: 'gemini-secret',
+    );
+    await voice.saveAsr(
+      provider: SpeechProvider.local,
+      asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+    );
+    final usage = await selections.usage([iosDefaultAsrId, iosDefaultTtsId]);
+    expect(usage.cloudVoiceReady, isTrue);
+    await delete([iosDefaultAsrId, iosDefaultTtsId]);
+    final config = (await voice.readForDictation())!;
+    expect(config.asrProvider, SpeechProvider.gemini);
+    expect(config.asr.key, 'gemini-secret');
+  });
+}

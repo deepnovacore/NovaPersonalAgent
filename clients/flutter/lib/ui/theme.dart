@@ -92,16 +92,63 @@ BoxDecoration get novaBackground => BoxDecoration(color: Nova.page);
 
 Color get novaTimelineAccent => Nova.accent;
 Color get novaTimelineWash => Nova.wash;
-BoxDecoration get novaTimelineBackground => BoxDecoration(
-  gradient: LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: Nova.dark
-        ? const [Color(0xff121a2b), Color(0xff0f1216), Color(0xff0f1216)]
-        : const [Color(0xffe9effc), Color(0xfff5f7fa), Color(0xfff7f8fa)],
-    stops: const [0, .45, 1],
-  ),
-);
+
+/// How far down the screen the timeline's wash reaches before it is the
+/// plain page colour every other tab has.
+const novaTimelineWashExtent = 280.0;
+
+/// The timeline's backdrop: a cool wash from the very top of the screen that
+/// settles into [Nova.page].
+///
+/// The gradient is anchored to the screen, not to this widget, so the page
+/// bar and the page below it each paint their own slice of one continuous
+/// wash and no seam shows where they meet.
+class NovaTimelineWash extends StatelessWidget {
+  const NovaTimelineWash({super.key, this.child});
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _TimelineWashPainter(
+      context,
+      top: Nova.dark ? const Color(0xff121a2b) : const Color(0xffe9effc),
+      page: Nova.page,
+    ),
+    child: child,
+  );
+}
+
+class _TimelineWashPainter extends CustomPainter {
+  _TimelineWashPainter(this.context, {required this.top, required this.page});
+  final BuildContext context;
+  final Color top;
+  final Color page;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final area = Offset.zero & size;
+    canvas.drawRect(area, Paint()..color = page);
+    final box = context.findRenderObject();
+    final y = box is RenderBox && box.attached
+        ? box.localToGlobal(Offset.zero).dy
+        : 0.0;
+    final wash = Rect.fromLTWH(0, -y, size.width, novaTimelineWashExtent);
+    final visible = wash.intersect(area);
+    if (visible.isEmpty) return;
+    canvas.drawRect(
+      visible,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [top, page],
+        ).createShader(wash),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TimelineWashPainter old) => true;
+}
 
 /// Keeps [Nova.dark] in step with the platform and rebuilds the whole tree
 /// when it flips, so widgets that read the palette directly repaint too.

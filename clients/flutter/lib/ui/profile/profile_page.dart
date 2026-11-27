@@ -1,16 +1,20 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../appear_once.dart';
 import '../components.dart';
 import '../theme.dart';
 import 'pending_forget.dart';
+import 'photo_bubbles.dart';
 import 'profile_detail_sheet.dart';
 import 'profile_export.dart';
 import 'profile_view.dart';
+import '../../photos/photo_index.dart' show PhotoCount;
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
 ///
@@ -34,9 +38,22 @@ class ProfilePage extends StatefulWidget {
     this.now,
     this.forgotten = const [],
     this.onRestore,
+    this.progress,
+    this.photoProgress,
+    this.onOpenPhotos,
   });
 
+  /// Nova's line while it tags photos, apart from [progress]: that one's
+  /// pause button is the profile's.
+  final Widget? photoProgress;
+
+  /// Opens the system Photos app.
+  final VoidCallback? onOpenPhotos;
+
   final ProfileView view;
+
+  /// Nova's progress line, shown above everything while it organizes.
+  final Widget? progress;
   final String language;
   final String assistantName;
 
@@ -79,6 +96,25 @@ class _ProfilePageState extends State<ProfilePage> {
   int? _seenBefore;
   bool _visited = false;
 
+  /// The open photo days sheet, closed as soon as the photos are hidden
+  /// (access revoked, or the selection changed and is not checked yet).
+  BuildContext? _photoSheet;
+  PhotoCount? _photoSheetCount;
+  bool _photoSheetPlace = false;
+
+  /// Whether the page still shows [shown] exactly as it was when its sheet
+  /// was asked for: same kind (label or place), name, count and days.
+  bool _stillShown(PhotoCount shown, {required bool place}) {
+    final photos = widget.view.photos;
+    if (photos == null || !photos.hasContent) return false;
+    return (place ? photos.places : photos.labels).any(
+      (c) =>
+          c.name == shown.name &&
+          c.count == shown.count &&
+          listEquals(c.days, shown.days),
+    );
+  }
+
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   String get _failedText => t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?');
 
@@ -96,6 +132,21 @@ class _ProfilePageState extends State<ProfilePage> {
 
   void _changed() {
     if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final sheet = _photoSheet, shown = _photoSheetCount;
+    if (sheet == null || !sheet.mounted || shown == null) return;
+    // The sheet shows the label or place as it was when opened; any change
+    // to it (photos deselected, access revoked) closes it rather than keep
+    // stale days and counts on screen.
+    if (!_stillShown(shown, place: _photoSheetPlace)) {
+      _photoSheet = null;
+      _photoSheetCount = null;
+      Navigator.of(sheet).pop();
+    }
   }
 
   @override
@@ -301,7 +352,21 @@ class _ProfilePageState extends State<ProfilePage> {
         title: Text(t('关于你', 'About you')),
         actions: [_menu(view)],
       ),
-      body: view.isEmpty ? _empty() : _content(view),
+      // One scope for both states, so what the first round writes into an
+      // empty page still counts as new.
+      body: NovaAppearScope(
+        ids: [
+          for (final item in [
+            ...view.coreTags,
+            ...view.workItems,
+            ...view.interests,
+            ...view.memory.take(ProfileView.shownMemory),
+          ])
+            item.key,
+        ],
+        live: view.fillingIn,
+        child: view.isEmpty ? _empty() : _content(view),
+      ),
     );
   }
 
@@ -383,13 +448,24 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         );
 
-  Widget _empty() => Center(
-    child: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [_emptyNote(), ?_forgottenEntry()],
+  /// Nothing to show. The progress line still sits on top: a round paused
+  /// or cut short before it wrote anything keeps its Continue or Retry.
+  Widget _empty() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (widget.progress case final progress?)
+        Padding(padding: const EdgeInsets.only(top: 6), child: progress),
+      Expanded(
+        child: Center(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [_emptyNote(), ?_forgottenEntry()],
+            ),
+          ),
+        ),
       ),
-    ),
+    ],
   );
 
   Widget _emptyNote() => EmptyNote(
@@ -430,6 +506,7 @@ class _ProfilePageState extends State<ProfilePage> {
         32 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
+        ?widget.progress,
         if (view.action case final action?) _actionCard(action),
         _hero(view),
         if (view.work case final work?)
@@ -447,21 +524,24 @@ class _ProfilePageState extends State<ProfilePage> {
                 for (final item in view.workItems.take(
                   _allWork ? view.workItems.length : 3,
                 ))
-                  InkWell(
-                    onTap: view.workItems.length == 1
-                        ? null
-                        : () => _open(item),
-                    child: Text(
-                      ProfileView.workLine(
-                        item,
-                        english: widget.language != 'zh',
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Nova.text,
-                        fontSize: 15,
-                        height: 1.6,
+                  NovaAppear.keyed(
+                    id: item.key,
+                    child: InkWell(
+                      onTap: view.workItems.length == 1
+                          ? null
+                          : () => _open(item),
+                      child: Text(
+                        ProfileView.workLine(
+                          item,
+                          english: widget.language != 'zh',
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 15,
+                          height: 1.6,
+                        ),
                       ),
                     ),
                   ),
@@ -483,12 +563,16 @@ class _ProfilePageState extends State<ProfilePage> {
               ],
             ),
           )
-        else if (view.organizing)
+        else if (view.fillingIn)
           const ProfileSkeleton(lines: 2),
         if (view.interests.isNotEmpty)
           _interests(view)
-        else if (view.organizing)
+        else if (view.fillingIn)
           const ProfileSkeleton(chips: true),
+        if (view.photos case final photos? when !photos.isEmpty) ...[
+          ?widget.photoProgress,
+          _photos(photos),
+        ],
         if (memory.isNotEmpty) _memory(view, memory),
         ?_forgottenEntry(),
       ],
@@ -713,7 +797,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: Nova.text, fontSize: 15, height: 1.65),
               )
-            else if (view.organizing)
+            else if (view.fillingIn)
               const _Bars(widths: [1, .8, .55])
             else
               Text(
@@ -726,30 +810,46 @@ class _ProfilePageState extends State<ProfilePage> {
                   height: 1.65,
                 ),
               ),
-            if (view.coreTags.isNotEmpty) ...[
+            if (view.coreTags.isNotEmpty || view.fillingIn) ...[
               const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   for (final tag in view.coreTags)
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Nova.wash,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+                    NovaAppear.keyed(
+                      id: tag.key,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Nova.wash,
+                          borderRadius: BorderRadius.circular(999),
                         ),
-                        child: Text(
-                          tag.title,
-                          style: TextStyle(
-                            color: Nova.accentInk,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
                           ),
+                          child: Text(
+                            tag.title,
+                            style: TextStyle(
+                              color: Nova.accentInk,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // More keywords may still come.
+                  if (view.fillingIn)
+                    ExcludeSemantics(
+                      child: Container(
+                        key: const ValueKey('profile-tag-skeleton'),
+                        width: 62,
+                        height: 29,
+                        decoration: BoxDecoration(
+                          color: Nova.cellPressed,
+                          borderRadius: BorderRadius.circular(999),
                         ),
                       ),
                     ),
@@ -773,10 +873,13 @@ class _ProfilePageState extends State<ProfilePage> {
         runSpacing: 8,
         children: [
           for (final item in shown)
-            _chip(
-              label: item.title,
-              fresh: _isNew(item),
-              onTap: () => _open(item),
+            NovaAppear.keyed(
+              id: item.key,
+              child: _chip(
+                label: item.title,
+                fresh: _isNew(item),
+                onTap: () => _open(item),
+              ),
             ),
           if (view.interests.length > ProfileView.shownInterests)
             _chip(
@@ -788,6 +891,234 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
         ],
       ),
+    );
+  }
+
+  static String _number(int value) => value.toString().replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+
+  /// 「照片里的你」: packed bubbles, then places and people and pet counts.
+  Widget _photos(ProfilePhotos photos) {
+    final secondary = TextStyle(color: Nova.secondary, fontSize: 13);
+    final tertiary = TextStyle(color: Nova.tertiary, fontSize: 12);
+    final extras = [
+      if (photos.people > 0)
+        t(
+          '有人的 ${_number(photos.people)} 张',
+          '${_number(photos.people)} with people',
+        ),
+      if (photos.pets > 0)
+        t(
+          '有宠物的 ${_number(photos.pets)} 张',
+          '${_number(photos.pets)} with pets',
+        ),
+    ];
+    return Column(
+      key: const ValueKey('profile-photos'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 7),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  t('照片里的你', 'You in photos'),
+                  style: secondary.copyWith(fontWeight: FontWeight.w500),
+                ),
+              ),
+              if (photos.total > 0 &&
+                  (photos.indexing || photos.seen < photos.total))
+                Text(
+                  t(
+                    '已看 ${_number(photos.seen)} / ${_number(photos.total)} 张',
+                    '${_number(photos.seen)} of ${_number(photos.total)} seen',
+                  ),
+                  style: tertiary,
+                )
+              else if (photos.limited)
+                Text(t('仅部分照片', 'Selected photos only'), style: tertiary),
+            ],
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
+          decoration: BoxDecoration(
+            color: Nova.cell,
+            borderRadius: BorderRadius.circular(NovaRadius.panel),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PhotoBubbles(
+                language: widget.language,
+                bubbles: [
+                  for (final label in photos.labels)
+                    (name: label.name, count: label.count),
+                ],
+                onTap: (bubble) => _photoDays(
+                  photos.labels.firstWhere((l) => l.name == bubble.name),
+                ),
+              ),
+              if (photos.places.isNotEmpty || extras.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
+                  child: Divider(
+                    height: 1,
+                    thickness: .6,
+                    color: Nova.separator,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final (i, place) in photos.places.take(3).indexed)
+                        InkWell(
+                          onTap: () => _photoDays(place, place: true),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (i == 0) ...[
+                                Icon(
+                                  LucideIcons.mapPin,
+                                  size: 14,
+                                  color: Nova.secondary,
+                                ),
+                                const SizedBox(width: 5),
+                              ],
+                              Text(
+                                place.name,
+                                style: TextStyle(
+                                  color: Nova.text,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(' ${place.count}', style: secondary),
+                            ],
+                          ),
+                        ),
+                      if (extras.isNotEmpty)
+                        Text(
+                          '${photos.places.isEmpty ? '' : '· '}${extras.join(' · ')}',
+                          style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          child: Text(
+            t(
+              '照片只在这台手机上分析，不会上传。',
+              'Photos are analyzed on this phone and never uploaded.',
+            ),
+            style: TextStyle(color: Nova.tertiary, fontSize: 13, height: 1.5),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The days a label or place shows up on, newest first.
+  Future<void> _photoDays(PhotoCount count, {bool place = false}) async {
+    _photoSheetCount = count;
+    _photoSheetPlace = place;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) {
+        _photoSheet = sheet;
+        // The page may have changed between the tap and this first build;
+        // a sheet for what is no longer shown closes before it shows.
+        if (!_stillShown(count, place: place)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (sheet.mounted && _photoSheet == sheet) {
+              _photoSheet = null;
+              Navigator.of(sheet).pop();
+            }
+          });
+          return const SizedBox.shrink();
+        }
+        return _photoDaysSheet(sheet, count);
+      },
+    );
+    _photoSheet = null;
+    _photoSheetCount = null;
+  }
+
+  Widget _photoDaysSheet(BuildContext sheet, PhotoCount count) => SafeArea(
+    child: ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.only(bottom: 12),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+          child: Text(
+            count.name,
+            style: TextStyle(
+              color: Nova.text,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Text(
+            t(
+              '近 90 天 ${_number(count.count)} 张，在 ${count.days.length} 天里',
+              '${_number(count.count)} photos on ${count.days.length} days in the last 90',
+            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 15),
+          ),
+        ),
+        for (final day in count.days.take(10))
+          ListTile(
+            dense: true,
+            title: Text(_photoDate(day.day)),
+            trailing: Text(
+              t('${day.count} 张', '${day.count}'),
+              style: TextStyle(color: Nova.secondary, fontSize: 13),
+            ),
+          ),
+        if (widget.onOpenPhotos != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: TextButton(
+              key: const ValueKey('profile-photos-open'),
+              onPressed: () {
+                Navigator.of(sheet).pop();
+                widget.onOpenPhotos!();
+              },
+              child: Text(t('在系统相册里看这些照片', 'See these in Photos')),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  String _photoDate(String day) {
+    final date = DateTime.tryParse(day);
+    if (date == null) return day;
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return t(
+      '${date.month}月${date.day}日',
+      '${months[date.month - 1]} ${date.day}',
     );
   }
 
@@ -1062,7 +1393,7 @@ class ProfileSummary extends StatelessWidget {
       for (final item in [...view.coreTags, ...view.interests]) item.title,
       if (view.work case final work?) work.text.split('\n').first,
     ].where((text) => text.trim().isNotEmpty).take(6).join(' · ');
-    if (about.isEmpty && topics.isEmpty && view.organizing) {
+    if (about.isEmpty && topics.isEmpty && view.fillingIn) {
       return const _Bars(widths: [1, .8, .55]);
     }
     final empty = about.isEmpty && topics.isEmpty;

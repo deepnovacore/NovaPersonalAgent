@@ -42,6 +42,11 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   final ModelSettings models;
   final ModelClient Function()? clientFactory;
   final AgentWorkspace? workspace;
+
+  /// Answers `web.search` in runs with the web scope. The app sets its own
+  /// search so the user's key and the sources' rest periods are shared; the
+  /// background engine, which has no key store open, uses the keyless ones.
+  Future<Map<String, dynamic>> Function(String query, int count)? search;
   AgentCoreHost? _active;
   String? activeRun;
   ApprovalOffer? pendingApproval;
@@ -265,11 +270,24 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     try {
+      // Admission: a schedule bound to the on-device model, or one whose selected model is now
+      // on-device, never creates, binds or starts a task; that model only chats in the foreground.
+      final provider = definition['provider'];
+      final config = await models.read();
+      if ((provider is String && provider.startsWith('$localModelEndpoint|')) ||
+          config?.isLocal == true) {
+        await repository.checkpoint(
+          id,
+          revision,
+          'failed',
+          reason: 'local_model_unsupported',
+        );
+        return;
+      }
       await store.open();
       await journal.open();
       final taskId = await store.create();
       await repository.bindTask(id, taskId);
-      final config = await models.read();
       if (config == null ||
           '${config.endpoint}|${config.model}' != definition['provider']) {
         await repository.checkpoint(
@@ -294,6 +312,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         mutate: life.mutate,
         hasConflict: () => life.hasConflict,
         fetch: SafeWebFetch().fetch,
+        guardedFetch: SafeWebFetch().fetch,
+        search: search,
         workspace: workspace,
         // Each host owns cancellation; native execution coordinates the shared root.
         shell: workspace == null ? null : WorkspaceShell(workspace!),
@@ -303,7 +323,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             'life.get',
             if (lifeWrites) ...['life.create', 'life.update'],
           ],
-          if (scopes['web'] == true) 'web.fetch',
+          if (scopes['web'] == true) ...['web.search', 'web.fetch'],
           if (scopes['workspace'] == true) ...[
             'file.read',
             if (writes) ...['file.write', 'file.edit', 'shell.execute'],

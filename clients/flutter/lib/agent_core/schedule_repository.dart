@@ -36,6 +36,11 @@ class ScheduleRepository extends ChangeNotifier {
   final String deviceId;
   final ScheduleClock clock;
   final DateTime Function() now;
+
+  /// Called after a rule is saved: its runs will notify, so the foreground
+  /// shell asks for notification permission here. Headless engines leave it
+  /// unset and never prompt.
+  void Function()? onCreated;
   Map<String, dynamic> _data = {'version': 1, 'items': [], 'runs': []};
   Future<void> _tail = Future.value();
   bool _disposed = false;
@@ -204,7 +209,13 @@ class ScheduleRepository extends ChangeNotifier {
     return item as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> create(Map<String, dynamic> input) =>
+  Future<Map<String, dynamic>> create(Map<String, dynamic> input) async {
+    final item = await _create(input);
+    onCreated?.call();
+    return item;
+  }
+
+  Future<Map<String, dynamic>> _create(Map<String, dynamic> input) =>
       _write((data) async {
         _validate(input);
         final rule = Map<String, dynamic>.from(input['rule'] as Map),

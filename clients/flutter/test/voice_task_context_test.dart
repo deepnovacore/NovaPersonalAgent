@@ -159,7 +159,8 @@ void main() {
         isNot(same(primary.backgroundExecution)),
       );
       expect(bridge.worker.backgroundExecution, isA<BackgroundExecution>());
-      expect(bridge.worker.clientFactory, same(primary.clientFactory));
+      // The same clients, minus the on-device engine (none is wrapped here).
+      expect(bridge.worker.clientFactory(), isA<_Summary>());
       expect(bridge.worker.allowLocalMemory, false);
       expect(bridge.worker.owner, 'voice:delegate');
       await bridge.continueTask(child, 'Add touch controls');

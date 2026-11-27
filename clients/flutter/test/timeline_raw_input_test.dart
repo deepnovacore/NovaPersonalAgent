@@ -79,7 +79,7 @@ void main() {
           ).generate([], [
             record('e1', 'participant', false),
           ], historyComplete: true);
-      expect(stages, ['timeline_compose', 'timeline_review']);
+      expect(stages, ['timeline_compose']);
       expect(jsonDecode(result.entries), isEmpty);
       expect(result.partial, false);
     },
@@ -133,7 +133,7 @@ void main() {
               },
             ],
           );
-      expect(calls, 2);
+      expect(calls, 1);
       expect(result.coverage['timeline_outside_window_records'], 2);
     },
   );
@@ -366,7 +366,7 @@ void main() {
           };
         },
       ).generate([], raw, historyComplete: true);
-      expect(seen, ['timeline_select', 'timeline_compose', 'timeline_review']);
+      expect(seen, ['timeline_select', 'timeline_compose']);
       // It cannot be truncated, so it is skipped rather than left pending.
       expect(result.partial, false);
       expect(result.deferredTopics, 1);
@@ -437,7 +437,6 @@ void main() {
         'timeline_select',
         'timeline_reconcile',
         'timeline_compose',
-        'timeline_review',
       });
       expect(result.partial, false);
     },

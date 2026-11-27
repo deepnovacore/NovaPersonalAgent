@@ -123,7 +123,7 @@ void main() {
   });
 
   testWidgets(
-    'what Nova can do opens the connectors page with Feishu grouped there',
+    'Abilities expands in place and its Connectors row opens the connectors page',
     (tester) async {
       await openChat(tester);
       await tab(tester, 'Me');
@@ -133,8 +133,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Connectors'));
       await tester.pumpAndSettle();
+      expect(find.text('External services'), findsOneWidget);
       expect(find.text('Feishu'), findsOneWidget);
-      expect(find.text('Calendar & reminders'), findsOneWidget);
+      expect(find.text('Add a custom connector'), findsOneWidget);
+      // This test host manages no OS permissions, so no system rows show.
+      expect(find.text('Calendar & reminders'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -176,7 +179,7 @@ void main() {
       expect(fixture.host.store.conversations, hasLength(2));
       await tab(tester, 'Me');
       expect(find.text('About you'), findsOneWidget);
-      expect(find.text('News for you'), findsOneWidget);
+      expect(find.text('News'), findsOneWidget);
       expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -243,16 +246,30 @@ void main() {
     }
     await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
     await tester.pumpAndSettle();
-    expect(find.text('What I can do'), findsOneWidget);
+    // Expanding unfolds the rows in place; the drawer stays open.
+    expect(find.byKey(const ValueKey('nova.drawer')), findsOneWidget);
     for (final label in ['Phone schedules', 'Connectors', 'Activity']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
-    await tester.tap(find.text('Connectors'));
+    for (final id in ['connectors', 'local_schedules', 'tasks']) {
+      expect(find.byKey(ValueKey('drawer.$id')), findsOneWidget, reason: id);
+    }
+    // A second tap folds them away again.
+    await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
     await tester.pumpAndSettle();
+    expect(find.text('Connectors'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+    await tester.pumpAndSettle();
+    // A child closes the drawer and opens its destination.
+    await tester.tap(find.byKey(const ValueKey('drawer.connectors')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('nova.drawer')), findsNothing);
+    expect(find.text('Feishu'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    // Back from a tool returns to the list of tools, not the chat.
-    expect(find.text('What I can do'), findsOneWidget);
+    // Back from a tool returns to the chat; the drawer opens collapsed.
+    await openDrawer(tester);
+    expect(find.byKey(const ValueKey('drawer.connectors')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

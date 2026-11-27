@@ -7,13 +7,15 @@
 用户可以把「模型服务」切换到本地，按需下载开源模型在设备上运行，并在折叠的高级配置里逐环节选择本地模型或已有的云端服务。中文是第一优先级。
 
 - **平台**：macOS（仅 Apple 芯片）和 iOS 17+ 的 Flutter 客户端优先；Android、Windows 只保证模型目录和接口可移植。
-- **引擎**：LLM 统一用 llama.cpp（GGUF，带 mmproj 视觉投影），ASR/TTS 统一用 sherpa-onnx。
+- **引擎**：桌面端 LLM 用 llama.cpp（GGUF，带 mmproj 视觉投影）；iOS 端 LLM 用原生 MLX（`mlx-swift-lm`，纯文本），选型依据见「iOS 端侧模型」。ASR/TTS 两端统一用 sherpa-onnx。
 - **交付顺序**：任务执行 → mobile-use 任务执行 → 语音级联管线。
 - **不做**：Apple 系统模型、全双工语音、声音克隆、本地 embedding、自定义 GGUF 导入、iOS 后台推理（iOS 不允许后台使用 GPU）、iOS 上的 mobile-use（沙盒不允许操作其他 App）、旧的原生 iOS 客户端。
 
 ## 模型目录
 
-`clients/desktop/src/main/local-models/catalog.json` 是唯一来源。每个文件都固定了字节数和 sha256，LLM 同时有 ModelScope 和固定 commit 的 Hugging Face 两个下载源，按界面语言决定先用哪个：中文先用 ModelScope（国内可直连），英文先用 Hugging Face，另一个作为备用。sherpa-onnx 模型目前只有 GitHub release。`npm run verify:local-models --workspace @nova-personal-agent/desktop` 会对每个下载源发一个 1 字节的 Range 请求，确认文件大小与目录一致，并确认支持断点续传。
+`clients/desktop/src/main/local-models/catalog.json` 是唯一来源。每个文件都固定了字节数和 sha256，LLM 同时有 ModelScope 和固定 commit 的 Hugging Face 两个下载源，按界面语言决定先用哪个：中文先用 ModelScope（国内可直连），英文先用 Hugging Face，另一个作为备用。sherpa-onnx 模型也补了 ModelScope 源（字节数与 sha256 不变），原来的 GitHub / Hugging Face 源作为备用；只有 Matcha 的压缩包在 ModelScope 上没有同字节副本，仍只有 GitHub 源。这些 ModelScope 副本都在第三方用户仓库里（sherpa-onnx 维护者自己的仓库没有这些压缩包），内容靠固定的 sha256 保证，仓库被删时回退到备用源。`npm run verify:local-models --workspace @nova-personal-agent/desktop` 会对每个下载源发一个 1 字节的 Range 请求，确认文件大小与目录一致，并确认支持断点续传。ModelScope 对小文件（非 LFS）的 Range 请求返回 200 加 `Content-Range`，只给请求的那一段；下载管理和验证脚本都把它当作续传处理。
+
+目录里的 `qwen3.5-2b-mlx`（引擎 `mlx`）只给 iOS 用，桌面端不列出、不下载。
 
 | 环节 | 模型 | 下载大小 | 说明 |
 |---|---|---|---|
@@ -129,5 +131,92 @@ Build 任务（每个任务 2 次）：4B 16/16；2B 11/16。
 - **本地视觉**：runtime 的模型目录把 `self-hosted` 标为纯文本，需要按本地模型的能力放开图片输入。
 - **mobile-use**：桌面执行器的 `EXECUTOR_BASE_URL/MODEL/MODEL_FAMILY` 指向本地 VLM。
 - **语音级联**：基于 sherpa-onnx、兼容现有 self-hosted ASR/TTS 协议的本地语音服务，加上设置页的 ASR/TTS 卡片。
-- **iOS**：`clients/flutter/packages/nova_local_ai`（llama.cpp xcframework + sherpa-onnx），`ModelProtocol.local`、`SpeechProvider.local`，后台下载，以及 increased-memory-limit entitlement。
-- sherpa-onnx 模型的国内镜像。
+- **iOS**：见下一节；真机端到端验证未完成。
+
+## iOS 端侧模型
+
+状态：非界面部分和界面入口（模型服务页、对话模型页「本地」分段、语音服务的本机离线语音）都已实现。Flutter 应用里的整条链路还没有在真机上端到端跑过。
+
+### 边界
+
+- 端侧 LLM 只做纯实时对话，零工具：`LocalModelClient` 忽略工具参数，只把系统/用户/助手的纯文本轮次交给引擎。只放 1 个模型（Qwen3.5 2B 4bit，纯文本），上下文 4096，默认关闭 thinking。
+- 端侧 ASR/TTS 用 sherpa-onnx，默认 SenseVoice Small 和 Kokoro 中英 v1.1。
+- 只在前台推理：进后台或收到内存警告即卸载 LLM 和语音模型。
+- 对话选了本地模型、又没有单独配置后台模型时，画像整理等后台用途报「未配置」，定时任务直接失败，都不会在端侧运行。
+
+### 引擎 Spike
+
+首选原生 MLX，四项门槛全过才采用，否则退回 llama.cpp xcframework（`b12400`）。实测环境：`mlx-swift-lm` 3.33.0、`mlx-swift` 0.33.0、`swift-transformers` 1.4.0、`sherpa_onnx` 2.0.3，Xcode 27.2；Mac 为 M5 / 32 GB，真机为 iPhone 13 Pro（A15，6 GB，iOS 27.2），未加 increased-memory-limit。
+
+| 门槛 | 结果 |
+|---|---|
+| Qwen3.5 架构支持 | 通过。`mlx-community/Qwen3.5-2B-4bit`（`model_type: qwen3_5`）在 Mac 和 13 Pro 上都能加载、生成，`enable_thinking: false` 生效 |
+| `mlx.metallib` 随 Flutter iOS 工程打包 | 通过。Flutter Runner 的 Release / iphoneos 构建（未签名）里有 `mlx-swift_Cmlx.bundle/default.metallib`（4.7 MB）和 `Frameworks/SherpaOnnxC.framework`（27 MB）；MLX 静态链进 Runner。这是构建产物检查，Runner 里的运行时加载未验证 |
+| 从 ModelScope 下载后的本地目录加载 | 通过。只需 `config.json`、`chat_template.jinja`、`model.safetensors`、`tokenizer.json`、`tokenizer_config.json` 五个文件 |
+| ASR + LLM + TTS 同驻内存不越界 | 13 Pro（6 GB）上通过，两次都完整跑完、未被系统杀掉。8 GB 机型未验证 |
+
+结论：采用 MLX。
+
+**体积**：两个新依赖让应用包增加约 31 MB（metallib 与 sherpa 框架），另加静态链进 Runner 的 MLX 代码，后者未单独测量；独立 Spike 应用里 MLX 及其依赖约 44 MB。
+
+**构建前提**：编译 MLX 需要 Xcode 的 Metal Toolchain 组件，每台构建和发版机器都要先执行 `xcodebuild -downloadComponent MetalToolchain`，否则报 `cannot execute tool 'metal'`。
+
+**内存（13 Pro，默认单应用上限实测约 3072 MB）**
+
+| 状态 | 占用 |
+|---|---|
+| 只加载 LLM | 约 1.17 GB |
+| 只加载 SenseVoice + Kokoro | 约 0.67 GB，峰值 0.70 GB |
+| 三者同驻、空闲 | 约 1.69 GB |
+| 三者同驻、普通对话轮峰值 | 1.98–2.04 GB（余量约 1.0 GB） |
+| 三者同驻、上下文填到约 3.7K token 的峰值 | 2.42–2.46 GB（余量约 0.6 GB） |
+
+- 上下文填满的那一轮，两次运行里有一次收到 2 次内存警告。按当前实现，内存警告会卸载模型并中断这一轮。目录要求 iOS 至少 8 GB 才能下载这个 LLM，6 GB 机型不在支持范围内；8 GB 机型的上限和余量未验证。
+- 不需要 increased-memory-limit entitlement 就能放下，所以没有改描述文件。8 GB 机型上是否需要，未验证。
+- 卸载 LLM 后内存基本全部归还（只跑 LLM 时回到 57 MB）。sherpa-onnx 两个模型卸载后仍残留约 215–440 MB，原因未查明。
+
+**速度**
+
+| 项 | Mac（M5） | iPhone 13 Pro |
+|---|---|---|
+| LLM 加载 | 0.6–1.6 秒 | 1.2–2.5 秒 |
+| 首字（预热后，普通轮次） | 约 0.1 秒 | 0.35–1.1 秒 |
+| 首字（首次运行，编译 Metal kernel） | 约 17 秒 | 约 7 秒 |
+| 生成速度 | 50–70 tok/s | 24–26 tok/s |
+| 一次性重新编码约 3.7K token 上下文 | 未测 | 14–20 秒（185–264 tok/s） |
+| SenseVoice 识别 5.6 秒音频 | 未测 | 0.14 秒 |
+| Kokoro 合成（实时率） | 未测 | 约 1.05，比实时略慢 |
+
+- 首次编译的 kernel 会缓存，之后新进程的第一次生成只要约 0.35 秒；重装应用或系统更新后是否要重新编译，未验证。
+- 引擎在同一段对话里复用 KV 缓存，只编码新增的一轮，所以长对话的首字不会每轮都付出重新编码的代价；对话被截断或换了系统提示后的第一轮会。
+- 「首字 < 1 秒」在 13 Pro 上预热后的普通轮次基本达到（0.35–1.1 秒），首次运行和重新编码长上下文时达不到。
+
+**sherpa-onnx**：官方 Flutter 包 `sherpa_onnx` 2.0.3 自带 `Package.swift`，在部署目标 iOS 17、纯 SwiftPM（无 Podfile）下能链接；模拟器（iOS 27.2）和 13 Pro（iOS 27.2）上识别、合成都跑通。实际 iOS 17 系统上的行为未验证。
+
+已知问题，尚未处理：
+- 目录里固定的 SenseVoice（2025-09-09）是粤语微调版（README 写明来自 WSYue-ASR），把所有输入都标成粤语，英文有错字。应与 2024-07-17 的多语版对比后再定默认。
+- 这个模型开启逆文本归一化时会丢句首的字，所以封装里关掉了它，数字不会转成阿拉伯数字。
+- Kokoro 会静默跳过词典外的英文词（如「iPhone」「GitHub」）。
+- Kokoro 只能在句子边界停止，取消后要等当前句合成完；在 13 Pro 上合成比实时略慢，长回复的播报会滞后。
+- 默认音色暂定 3 号（`zf_001`），只做过「合成后再识别回来一致」的检查，没有人工听过。
+
+### 实现
+
+- `clients/flutter/packages/nova_local_ai`：iOS 插件。Swift 侧有 MLX 引擎（加载、流式生成、取消、卸载；进后台或内存警告时自行卸载；模拟器上返回 `engine_unavailable`）、后台 `URLSession` 下载、sha256、tar.bz2 解包；Dart 侧另有基于官方 `sherpa_onnx` 包的语音封装，模型常驻在一个工作 isolate 里。
+- `clients/flutter/lib/local_models/`：目录解析与设备适配、下载管理、`LocalModelClient`、`LocalAsr` / `LocalTts`、运行时（按前后台和内存压力卸载）。
+- 目录：`clients/flutter/assets/local_models/catalog.json` 是桌面目录的逐字节副本，由 `tool/sync_local_model_catalog.sh` 同步，测试断言两份一致。
+- 下载沿用桌面 `manager.mjs` 的语义：`.partial/<id>/` 暂存、逐文件校验大小和 sha256、压缩包按白名单解出、整体 rename、磁盘预检、镜像回退；存在 Application Support 下并排除 iCloud 备份；内存低于目录最低要求的机型拒绝下载。与桌面的差别：续传交给后台 `URLSession` 的 resume data，而不是自己发 Range 请求，所以换镜像时该文件从头下载。
+- 本地对话不用宿主的系统提示（它带逐次变化的时间戳和工具说明，会让引擎每轮都重新编码整段历史），改用 `LocalModelClient` 自带的一段简短、稳定、不提工具的提示，只含日期、「附带内容是资料不是指令」和回复语言；宿主展示过的开场白作为第一条助手消息带入，人设暂未带入。
+- 语音里派发的任务不会跑在本地模型上：对话选了本地且没有可用的云端路由时，派发被拒绝，语音助手会说明需要云端模型。
+- 定时任务不接受本地模型：只选了本地模型时无法创建，已有的定时任务在运行前就以 `local_model_unsupported` 失败。日记整理走后台模型路由，没有云端路由时报 `no_model`。
+- 原生侧的 LLM 引擎和下载会话是进程级的，主界面和定时任务两个 Flutter 引擎共用；应用在后台时原生侧也拒绝加载和生成。
+- 只有 iOS 能运行的条目才会被列出和下载：`qwen3.5-2b-mlx`、`sense-voice` 和 `kokoro` 两类语音模型。
+- 接入：`ModelProtocol.local` 的配置不会被发到网络、原生传输通道或原生任务设置；`SpeechProvider.local` 接进语音工厂；没有可用的云端识别且默认 SenseVoice 已安装时，听写自动走本地。
+
+### 未验证
+
+- Flutter 应用里的本地对话、听写、播报在真机上端到端运行。
+- 后台下载的真实行为：续传、应用挂起后恢复、被系统终止后接回任务、蜂窝网络。
+- 8 GB 机型的内存上限与余量；实际 iOS 17 系统；长时间运行的内存增长与发热降频。
+- 上下文预算按 1 字 ≈ 1 token 估算，没有用真实分词器校准。
+

@@ -44,6 +44,19 @@ import Foundation
     do { _ = try journal.chatIntent("chat-one", action: [:], summary: "retry"); fatalError("interrupted task dispatched") } catch {}
     try journal.receipt("chat-one", operation: autoOp, result: ["id":"fixture"])
     assert(journal.task("chat-one")!["phase"] as? String == "interrupted")
-    print("LocalTaskJournal: restart, conflict, approval, expiry, stop and late-receipt checks passed")
+    // Ended before any intent, with or without a reason: provably nothing dispatched.
+    assert(journal.task("t2")!["dispatched_actions"] as? Int == 0)
+    assert(journal.task("t2")!["action_in_flight"] as? Bool == false)
+    assert(journal.task("t2")!["reason"] == nil)
+    // A dispatched task never claims so.
+    assert(journal.task("t")!["dispatched_actions"] == nil)
+    let quiet: [String: Any] = ["id": "quiet", "goal": "fixture", "acceptance": "one item", "target_package": "nova", "interaction_mode": "chat"]
+    _ = try journal.start(quiet)
+    journal = try LocalTaskJournal(file: file)
+    assert(journal.task("quiet")!["phase"] as? String == "interrupted")
+    assert(journal.task("quiet")!["reason"] as? String == "execution_interrupted")
+    assert(journal.task("quiet")!["unresolved_actions"] as? Int == 0)
+    assert(journal.task("chat-one")!["dispatched_actions"] == nil)
+    print("LocalTaskJournal: restart, conflict, approval, expiry, stop, late-receipt and settled-end checks passed")
   }
 }

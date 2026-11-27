@@ -1,10 +1,12 @@
+import 'dart:async';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import 'components.dart';
-import 'local_dialog.dart';
-import 'provider_credentials_sheet.dart';
+import 'model_settings_editor.dart' show ChatGptActivity;
 import 'theme.dart';
 
 enum _AccountNotice {
@@ -13,283 +15,395 @@ enum _AccountNotice {
   revocationUnconfirmed,
 }
 
-/// Account metadata is displayed here; credentials never enter widget state.
-Future<void> showChatGptSettings(
-  BuildContext context,
-  ModelSettings settings, {
-  Future<void> Function()? onClearSelection,
-}) async {
-  final accounts = settings.chatGpt;
-  var data = await accounts.metadata();
-  var catalog = <Map<String, String>>[];
-  _AccountNotice? message;
-  var busy = false;
-  if (!context.mounted) return;
-  await showLocalDialog<void>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) {
-        Future<void> run(Future<void> Function() operation) async {
-          setState(() {
-            busy = true;
-            message = null;
-          });
-          try {
-            await operation();
-          } catch (error) {
-            message =
-                error is AgentFailure &&
-                    error.code == 'chatgpt_settings_unavailable'
-                ? _AccountNotice.settingsUnavailable
-                : _AccountNotice.operationFailed;
-          } finally {
-            try {
-              await settings.refreshApiKeyProjection();
-            } catch (_) {
-              message = _AccountNotice.settingsUnavailable;
-            }
-            try {
-              data = await accounts.metadata();
-            } catch (_) {
-              message = _AccountNotice.settingsUnavailable;
-            }
-            if (context.mounted) {
-              setState(() {
-                busy = false;
-              });
-            }
-          }
-        }
+/// The ChatGPT subscription half of the conversation model page: sign in, the
+/// accounts on this device and, for the one in use, its models. Every action
+/// applies at once; there is nothing to save. Account metadata is displayed
+/// here; credentials never enter widget state.
+class ChatGptAccountPanel extends StatefulWidget {
+  const ChatGptAccountPanel({
+    super.key,
+    required this.settings,
+    this.language = 'zh',
+    this.onActiveChanged,
+  });
+  final ModelSettings settings;
+  final String language;
 
-        final list = data['accounts'] as List;
-        return AlertDialog(
-          title: const Text('ChatGPT'),
-          content: SizedBox(
-            width: 400,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      '使用这台手机独立登录的 ChatGPT 账号。账号与密钥只保存在本机，不与其他 Space 共享。',
-                      style: TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 13,
-                        height: 1.5,
-                      ),
-                    ),
+  /// Whether a ChatGPT account is the one in use, after each change.
+  final ValueChanged<bool>? onActiveChanged;
+
+  @override
+  State<ChatGptAccountPanel> createState() => _ChatGptAccountPanelState();
+}
+
+class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
+  Map<String, dynamic>? _data;
+
+  /// Models of the account [_catalogFor]; rows are shown only while that is
+  /// still the account in use, and only the newest request may fill them.
+  var _catalog = <Map<String, String>>[];
+  String? _catalogFor;
+  var _catalogRevision = 0;
+  var _catalogFailed = false, _busy = false, _signingIn = false;
+  _AccountNotice? _message;
+  StreamSubscription<void>? _changes;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  ModelSettings get _settings => widget.settings;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+    // Kept mounted while hidden: account changes made elsewhere (the local
+    // model picked, a token dropped) must show. [_run] reloads its own.
+    _changes = ChatGptAccounts.changes.stream.listen((_) {
+      if (mounted && !_busy) _reload(catalogIfChanged: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _changes?.cancel();
+    // Nothing is left to finish a sign-in nobody is waiting for.
+    if (_signingIn) _settings.chatGpt.cancelSignIn();
+    super.dispose();
+  }
+
+  /// Tells the page what may not happen alongside an account operation.
+  void _report() => context
+      .getInheritedWidgetOfExactType<ChatGptActivity>()
+      ?.report(busy: _busy, signingIn: _signingIn);
+
+  Future<void> _reload({bool catalogIfChanged = false}) async {
+    final before = _data?['active'];
+    try {
+      _data = await _settings.chatGpt.metadata();
+    } catch (_) {
+      _message = _AccountNotice.settingsUnavailable;
+    }
+    if (!mounted) return;
+    setState(() => _data ??= {'accounts': <dynamic>[]});
+    widget.onActiveChanged?.call(_data!['active'] != null);
+    // The account in use offers its models without being asked.
+    if (catalogIfChanged && before == _data!['active']) return;
+    await _loadCatalog();
+  }
+
+  void _forgetCatalog() {
+    _catalogRevision++;
+    _catalog = [];
+    _catalogFor = null;
+    _catalogFailed = false;
+  }
+
+  /// Lists the models of the account in use now, if it is signed in.
+  Future<void> _loadCatalog() async {
+    final active = _data?['active'] as String?;
+    final signedIn = (_data?['accounts'] as List? ?? const []).any(
+      (a) => a['client_id'] == active && a['signed_in'] == true,
+    );
+    setState(_forgetCatalog);
+    if (active == null || !signedIn) return;
+    final revision = _catalogRevision;
+    try {
+      final catalog = await _settings.chatGpt.models();
+      if (!mounted || revision != _catalogRevision) return;
+      setState(() {
+        _catalog = catalog;
+        _catalogFor = active;
+      });
+    } catch (_) {
+      if (mounted && revision == _catalogRevision) {
+        setState(() => _catalogFailed = true);
+      }
+    }
+  }
+
+  Future<void> _run(
+    Future<void> Function() operation, {
+    bool signIn = false,
+    bool reloadCatalog = false,
+  }) async {
+    setState(() {
+      _busy = true;
+      _signingIn = signIn;
+      _message = null;
+      if (reloadCatalog) _forgetCatalog();
+    });
+    _report();
+    try {
+      await operation();
+    } catch (error) {
+      _message = switch (error) {
+        AgentFailure(code: 'chatgpt_sign_in_cancelled') => null,
+        AgentFailure(code: 'chatgpt_settings_unavailable') =>
+          _AccountNotice.settingsUnavailable,
+        _ => _AccountNotice.operationFailed,
+      };
+    } finally {
+      try {
+        await _settings.refreshApiKeyProjection();
+      } catch (_) {
+        _message = _AccountNotice.settingsUnavailable;
+      }
+      try {
+        _data = await _settings.chatGpt.metadata();
+      } catch (_) {
+        _message = _AccountNotice.settingsUnavailable;
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _signingIn = false;
+        });
+        _report();
+        widget.onActiveChanged?.call(_data?['active'] != null);
+        if (reloadCatalog) await _loadCatalog();
+      }
+    }
+  }
+
+  Future<void> _signIn({String? clientId, bool enablePlan = false}) => _run(
+    () async {
+      await _settings.chatGpt.signIn(
+        clientId: clientId,
+        enablePlan: enablePlan,
+      );
+      await _settings.clearNativeChatGpt();
+    },
+    signIn: true,
+    reloadCatalog: true,
+  );
+
+  Future<void> _use(String id) => _run(() async {
+    await _settings.clearNativeChatGpt();
+    await _settings.chatGpt.select(id);
+  }, reloadCatalog: true);
+
+  Future<void> _signOut(String id) => _run(() async {
+    final revoked = await _settings.chatGpt.signOut(id);
+    if (_data?['active'] == id) await _settings.clearNativeChatGpt();
+    if (!revoked) _message = _AccountNotice.revocationUnconfirmed;
+  }, reloadCatalog: true);
+
+  Widget _caption(String text, {Color? color, EdgeInsets? padding}) => Padding(
+    padding: padding ?? const EdgeInsets.fromLTRB(32, 0, 32, 12),
+    child: Text(
+      text,
+      style: NovaText.caption.copyWith(color: color, height: 1.45),
+    ),
+  );
+
+  Widget _account(Map account, Object? active) {
+    final id = account['client_id'] as String;
+    final signedIn = account['signed_in'] == true, current = active == id;
+    return NovaTile(
+      key: ValueKey('chatgpt.account.$id'),
+      surface: Nova.sheetCell,
+      leading: const NovaIconTile(LucideIcons.userRound),
+      title: account['email'] as String? ?? t('ChatGPT 账号', 'ChatGPT account'),
+      subtitle: current && account['model'] is String
+          ? Text(account['model'] as String)
+          : null,
+      // Tapping does the obvious thing; everything else is in the menu.
+      onTap: _busy || current
+          ? null
+          : signedIn
+          ? () => _use(id)
+          : () => _signIn(clientId: id),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          NovaStatusChip(
+            !signedIn
+                ? t('需要重新登录', 'Sign in again')
+                : current
+                ? t('当前账号', 'In use')
+                : t('已保存', 'Saved'),
+            tone: !signedIn
+                ? NovaTone.warning
+                : current
+                ? NovaTone.success
+                : NovaTone.neutral,
+          ),
+          PopupMenuButton<String>(
+            enabled: !_busy,
+            icon: Icon(LucideIcons.ellipsis, size: 20, color: Nova.secondary),
+            onSelected: (value) => switch (value) {
+              'logout' => _signOut(id),
+              'signin' => _signIn(clientId: id),
+              'enable' => _signIn(clientId: id, enablePlan: true),
+              _ => _use(id),
+            },
+            itemBuilder: (_) => [
+              if (signedIn && !current)
+                PopupMenuItem(value: 'select', child: Text(t('使用此账号', 'Use'))),
+              PopupMenuItem(
+                value: 'signin',
+                child: Text(t('重新登录', 'Sign in again')),
+              ),
+              PopupMenuItem(
+                value: 'enable',
+                child: Text(t('启用 ChatGPT 方案用量', 'Use ChatGPT plan usage')),
+              ),
+              if (signedIn)
+                PopupMenuItem(
+                  value: 'logout',
+                  child: Text(t('退出此账号', 'Sign out')),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    if (data == null) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: CupertinoActivityIndicator(),
+      );
+    }
+    final accounts = data['accounts'] as List;
+    final active = data['active'];
+    final current = accounts.where((a) => a['client_id'] == active).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _caption(
+          t(
+            '用 ChatGPT Plus / Pro 订阅对话，不需要 API 密钥。账号只保存在这台手机上。',
+            'Chat on your ChatGPT Plus or Pro plan, no API key needed. The account stays on this phone.',
+          ),
+        ),
+        if (accounts.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: FilledButton(
+              key: const ValueKey('chatgpt.signin'),
+              onPressed: _busy ? null : () => _signIn(),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              child: Text(t('使用 ChatGPT 登录', 'Sign in with ChatGPT')),
+            ),
+          )
+        else
+          NovaSection(
+            header: t('账号', 'Accounts'),
+            surface: Nova.sheetCell,
+            children: [
+              for (final account in accounts) _account(account as Map, active),
+              NovaTile(
+                key: const ValueKey('chatgpt.signin'),
+                surface: Nova.sheetCell,
+                leading: const NovaIconTile(LucideIcons.plus),
+                title: t('登录其他账号', 'Sign in to another account'),
+                onTap: _busy ? null : () => _signIn(),
+              ),
+            ],
+          ),
+        if (_signingIn)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 2, 20, 10),
+            child: Row(
+              children: [
+                const CupertinoActivityIndicator(radius: 8),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    t('正在等待浏览器中的登录…', 'Waiting for sign-in in the browser…'),
+                    style: NovaText.caption,
                   ),
-                  if (list.isNotEmpty)
-                    NovaSection(
-                      header: '账号',
-                      margin: const EdgeInsets.only(bottom: 10),
+                ),
+                LinkAction(
+                  t('取消', 'Cancel'),
+                  onPressed: _settings.chatGpt.cancelSignIn,
+                ),
+              ],
+            ),
+          ),
+        if (current != null && current['signed_in'] == true) ...[
+          if (_catalog.isNotEmpty && _catalogFor == active)
+            NovaSection(
+              key: const ValueKey('chatgpt.models'),
+              header: t('模型', 'Model'),
+              surface: Nova.sheetCell,
+              children: [
+                for (final model in _catalog)
+                  Semantics(
+                    container: true,
+                    selected: current['model'] == model['slug'],
+                    inMutuallyExclusiveGroup: true,
+                    child: NovaTile(
                       surface: Nova.sheetCell,
-                      children: [
-                        for (final account in list)
-                          NovaTile(
-                            surface: Nova.sheetCell,
-                            leading: const NovaIconTile(LucideIcons.userRound),
-                            title: account['email'] as String? ?? 'ChatGPT 账号',
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                NovaStatusChip(
-                                  account['signed_in'] != true
-                                      ? '需要重新登录'
-                                      : data['active'] == account['client_id']
-                                      ? '当前账号'
-                                      : '已保存',
-                                  tone: account['signed_in'] != true
-                                      ? NovaTone.warning
-                                      : data['active'] == account['client_id']
-                                      ? NovaTone.success
-                                      : NovaTone.neutral,
-                                ),
-                                PopupMenuButton<String>(
-                                  enabled: !busy,
-                                  icon: Icon(
-                                    LucideIcons.ellipsis,
-                                    size: 20,
-                                    color: Nova.secondary,
-                                  ),
-                                  onSelected: (value) => run(() async {
-                                    final id = account['client_id'] as String;
-                                    catalog = [];
-                                    if (value == 'logout') {
-                                      final revoked = await accounts.signOut(
-                                        id,
-                                      );
-                                      if (data['active'] == id) {
-                                        await settings.clearNativeChatGpt();
-                                      }
-                                      if (!revoked) {
-                                        message = _AccountNotice
-                                            .revocationUnconfirmed;
-                                      }
-                                    } else if (value == 'signin' ||
-                                        value == 'enable') {
-                                      await accounts.signIn(
-                                        clientId: id,
-                                        enablePlan: value == 'enable',
-                                      );
-                                      await settings.clearNativeChatGpt();
-                                      catalog = [];
-                                    } else {
-                                      await settings.clearNativeChatGpt();
-                                      await accounts.select(id);
-                                      catalog = await accounts.models();
-                                    }
-                                  }),
-                                  itemBuilder: (_) => [
-                                    if (account['signed_in'] == true)
-                                      const PopupMenuItem(
-                                        value: 'select',
-                                        child: Text('使用此账号'),
-                                      ),
-                                    const PopupMenuItem(
-                                      value: 'signin',
-                                      child: Text('重新登录'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'enable',
-                                      child: Text('启用 ChatGPT 方案用量'),
-                                    ),
-                                    if (account['signed_in'] == true)
-                                      const PopupMenuItem(
-                                        value: 'logout',
-                                        child: Text('退出此账号'),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  TextButton(
-                    key: const ValueKey('model.credentials'),
-                    onPressed: busy
-                        ? null
-                        : () => run(() async {
-                            await showProviderCredentials(
-                              context,
-                              settings.credentials,
-                              modelSettings: settings,
-                              onChanged: settings.refreshApiKeyProjection,
-                            );
-                          }),
-                    child: const Text('配置密钥'),
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton(
-                    onPressed: busy
-                        ? null
-                        : () => run(() async {
-                            catalog = [];
-                            await accounts.signIn();
-                            await settings.clearNativeChatGpt();
-                            catalog = await accounts.models();
-                          }),
-                    child: const Text('Continue with ChatGPT'),
-                  ),
-                  if (data['active'] != null) ...[
-                    TextButton(
-                      onPressed: busy
+                      title: model['display_name']!,
+                      subtitle: Text(model['slug']!),
+                      trailing: current['model'] == model['slug']
+                          ? Icon(
+                              LucideIcons.check,
+                              size: 18,
+                              color: Nova.accent,
+                            )
+                          : null,
+                      onTap: _busy
                           ? null
-                          : () => run(() async {
-                              catalog = await accounts.models();
+                          : () => _run(() async {
+                              await _settings.chatGpt.select(
+                                active as String,
+                                model: model['slug'],
+                              );
+                              await _settings.read();
                             }),
-                      child: const Text('刷新可用模型'),
                     ),
-                    if (catalog.isNotEmpty)
-                      NovaSection(
-                        header: '模型',
-                        margin: const EdgeInsets.only(top: 8, bottom: 10),
-                        surface: Nova.sheetCell,
-                        children: [
-                          for (final model in catalog)
-                            NovaTile(
-                              surface: Nova.sheetCell,
-                              title: model['display_name']!,
-                              subtitle: Text(model['slug']!),
-                              trailing:
-                                  list.any(
-                                    (a) =>
-                                        a['client_id'] == data['active'] &&
-                                        a['model'] == model['slug'],
-                                  )
-                                  ? Icon(
-                                      LucideIcons.check,
-                                      size: 18,
-                                      color: Nova.accent,
-                                    )
-                                  : null,
-                              onTap: busy
-                                  ? null
-                                  : () => run(() async {
-                                      await accounts.select(
-                                        data['active'] as String,
-                                        model: model['slug'],
-                                      );
-                                      await settings.read();
-                                    }),
-                            ),
-                        ],
-                      ),
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => run(() async {
-                              await settings.useApiKey();
-                            }),
-                      child: const Text('使用 API Key 设置'),
+                  ),
+              ],
+            )
+          else if (_catalogFailed)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 0, 20, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      t('暂时读不到可用模型。', 'Couldn’t load the models.'),
+                      style: NovaText.caption,
                     ),
-                  ],
-                  if (busy) ...[
-                    const LinearProgressIndicator(),
-                    TextButton(
-                      onPressed: accounts.cancelSignIn,
-                      child: const Text('取消登录'),
-                    ),
-                  ],
-                  if (message != null)
-                    NovaNotice(
-                      switch (message!) {
-                        _AccountNotice.revocationUnconfirmed =>
-                          '已在本机退出，远程撤销未确认。可在 ChatGPT 设置中断开应用。',
-                        _AccountNotice.settingsUnavailable =>
-                          '暂时无法读取账号信息，请稍后重试。',
-                        _AccountNotice.operationFailed => '操作没有完成，请重试。',
-                      },
-                      tone: message == _AccountNotice.revocationUnconfirmed
-                          ? NovaTone.warning
-                          : NovaTone.danger,
-                    ),
+                  ),
+                  LinkAction(
+                    t('重试', 'Retry'),
+                    key: const ValueKey('chatgpt.models.retry'),
+                    onPressed: _busy ? null : _loadCatalog,
+                  ),
                 ],
               ),
             ),
-          ),
-          actions: [
-            if (onClearSelection != null)
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => run(() async {
-                        await onClearSelection();
-                        if (context.mounted) Navigator.pop(context);
-                      }),
-                child: const Text('移除自配模型'),
+        ],
+        if (_message != null)
+          NovaNotice(
+            switch (_message!) {
+              _AccountNotice.revocationUnconfirmed => t(
+                '已在本机退出，远程撤销未确认。可在 ChatGPT 设置中断开应用。',
+                'Signed out on this phone; remote revocation is unconfirmed. You can disconnect the app in ChatGPT settings.',
               ),
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context),
-              child: const Text('完成'),
-            ),
-          ],
-        );
-      },
-    ),
-  );
+              _AccountNotice.settingsUnavailable => t(
+                '暂时无法读取账号信息，请稍后重试。',
+                'Can’t read the account right now. Try again later.',
+              ),
+              _AccountNotice.operationFailed => t(
+                '操作没有完成，请重试。',
+                'That didn’t finish. Try again.',
+              ),
+            },
+            tone: _message == _AccountNotice.revocationUnconfirmed
+                ? NovaTone.warning
+                : NovaTone.danger,
+          ),
+      ],
+    );
+  }
 }

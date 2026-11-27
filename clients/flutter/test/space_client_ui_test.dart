@@ -604,10 +604,7 @@ void main() {
       for (final label in ['执行动态', '连接器', '助手设置']) {
         expect(find.text(label), findsOneWidget);
       }
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
-      await tester.pumpAndSettle();
+      // The rows unfold in place: the drawer is still open.
       await tester.tap(find.byKey(const ValueKey('drawer.settings')));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsGroup), findsAtLeastNWidgets(2));
@@ -700,8 +697,8 @@ void main() {
       expect(find.text('Host 更新后的介绍'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('为你挑的资讯'));
-      await tester.tap(find.text('为你挑的资讯'));
+      await tester.ensureVisible(find.text('资讯'));
+      await tester.tap(find.text('资讯'));
       await tester.pumpAndSettle();
       expect(find.text('今日简报'), findsOneWidget);
       expect(find.text('Host 已完成处理'), findsNothing);

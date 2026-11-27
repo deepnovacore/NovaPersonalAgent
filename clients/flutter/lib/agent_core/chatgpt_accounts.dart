@@ -38,7 +38,29 @@ class ChatGptAccounts {
   static Future<void>? _busy;
   static bool _signingIn = false;
   Completer<Uri>? _pendingCallback;
+
+  /// Bumped by every sign-in and by anything that supersedes one (cancelling,
+  /// choosing an account, switching to an API key). A sign-in whose number is
+  /// no longer current never stores tokens or becomes the active account, even
+  /// when its browser step had already finished.
+  static int _attempt = 0;
+
+  void _ensureCurrent(int attempt) {
+    if (attempt != _attempt) {
+      throw const AgentFailure('chatgpt_sign_in_cancelled');
+    }
+  }
+
+  /// Stops a pending sign-in: before the browser returns, or while its tokens
+  /// are still being exchanged.
   void cancelSignIn() {
+    _attempt++;
+    _browserClosed();
+  }
+
+  /// The browser went away. Once its callback has arrived the sign-in carries
+  /// on; only an unanswered one is abandoned.
+  void _browserClosed() {
     final pending = _pendingCallback;
     if (pending != null && !pending.isCompleted) {
       pending.completeError(const AgentFailure('chatgpt_sign_in_cancelled'));
@@ -74,6 +96,10 @@ class ChatGptAccounts {
     value: jsonEncode(data),
     iOptions: _iosStorage,
   );
+
+  /// The Space-resolved key this instance keeps its accounts document under.
+  String get resolvedStorageKey => _scopedKey;
+
   Future<Map<String, dynamic>> metadata() async {
     final data = await read();
     return {
@@ -103,6 +129,7 @@ class ChatGptAccounts {
   Future<void> signIn({String? clientId, bool enablePlan = false}) async {
     if (_signingIn) throw const AgentFailure('chatgpt_sign_in_pending');
     _signingIn = true;
+    final attempt = ++_attempt;
     HttpServer? server;
     StreamSubscription<HttpRequest>? listener;
     try {
@@ -131,7 +158,7 @@ class ChatGptAccounts {
         const MethodChannel('nova/chatgpt_browser/v1').setMethodCallHandler((
           call,
         ) async {
-          if (call.method == 'closed') cancelSignIn();
+          if (call.method == 'closed') _browserClosed();
         });
       }
       listener = server.listen((incoming) async {
@@ -182,6 +209,7 @@ class ChatGptAccounts {
         const Duration(minutes: 5),
       );
       final issued = validateChatGptCallback(returned, state, clientId);
+      _ensureCurrent(attempt);
       if (clientId == null) {
         await _exclusive(() async {
           final data = await read();
@@ -203,6 +231,7 @@ class ChatGptAccounts {
           'resource': chatGptResource,
         },
       );
+      _ensureCurrent(attempt);
       final claims = await _identity(
         tokens['id_token'],
         issued,
@@ -217,6 +246,9 @@ class ChatGptAccounts {
         'model': account?['model'],
       });
       await _exclusive(() async {
+        // Checked inside the queue, so an API-key switch that won the race
+        // is never overwritten.
+        _ensureCurrent(attempt);
         final data = await read();
         final list = data['accounts'] as List;
         final index = list.indexWhere((a) => a['client_id'] == issued);
@@ -382,23 +414,37 @@ class ChatGptAccounts {
     ];
   }
 
-  Future<void> select(String clientId, {String? model}) => _exclusive(() async {
-    final data = await read();
-    final account =
-        (data['accounts'] as List).singleWhere(
-              (a) => a['client_id'] == clientId,
-            )
-            as Map;
-    if (account['access_token'] == null) {
-      throw const AgentFailure('chatgpt_sign_in_required');
-    }
-    if (model != null) account['model'] = model;
-    data['active'] = clientId;
-    await _save(data);
-    changes.add(null);
-  });
+  /// Choosing an account supersedes a sign-in still in progress.
+  Future<void> select(String clientId, {String? model}) {
+    cancelSignIn();
+    return _select(clientId, model: model);
+  }
 
-  Future<void> useApiKey() => _exclusive(() async {
+  Future<void> _select(String clientId, {String? model}) =>
+      _exclusive(() async {
+        final data = await read();
+        final account = (data['accounts'] as List)
+            .where((a) => a['client_id'] == clientId)
+            .firstOrNull;
+        if (account is! Map) {
+          throw const AgentFailure('chatgpt_account_missing');
+        }
+        if (account['access_token'] == null) {
+          throw const AgentFailure('chatgpt_sign_in_required');
+        }
+        if (model != null) account['model'] = model;
+        data['active'] = clientId;
+        await _save(data);
+        changes.add(null);
+      });
+
+  /// Switching to an API key supersedes a sign-in still in progress.
+  Future<void> useApiKey() {
+    cancelSignIn();
+    return _useApiKey();
+  }
+
+  Future<void> _useApiKey() => _exclusive(() async {
     final data = await read();
     data.remove('active');
     await _save(data);

@@ -106,6 +106,51 @@ void main() {
     expect(find.byKey(const ValueKey('browser-pip-needs-you')), findsNothing);
   });
 
+  testWidgets('a new-site question keeps the picture small', (tester) async {
+    final s = _state(BrowserPhase.working);
+    await tester.pumpWidget(_app(_pip(s.state)));
+    s.state.update(
+      phase: BrowserPhase.needsConfirm,
+      confirm: const BrowserConfirm(
+        kind: 'new_site',
+        host: 'example.com',
+        label: 'example.com',
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('browser-pip-needs-you')), findsOneWidget);
+    expect(find.byKey(const ValueKey('browser-pip-stop')), findsNothing);
+  });
+
+  testWidgets('a picture that grew for a question shrinks once answered', (
+    tester,
+  ) async {
+    final s = _state(BrowserPhase.working);
+    await tester.pumpWidget(_app(_pip(s.state)));
+    s.state.update(phase: BrowserPhase.needsConfirm, confirm: _submit);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('browser-pip-stop')), findsOneWidget);
+    s.state.update(phase: BrowserPhase.working, clearConfirm: true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('browser-pip-stop')), findsNothing);
+  });
+
+  testWidgets('a picture the user enlarged stays enlarged', (tester) async {
+    final s = _state(BrowserPhase.working);
+    await tester.pumpWidget(_app(_pip(s.state)));
+    await tester.tap(find.byKey(const ValueKey('browser-pip-working')));
+    await tester.pump(const Duration(milliseconds: 300));
+    s.state.update(phase: BrowserPhase.needsConfirm, confirm: _submit);
+    await tester.pump();
+    s.state.update(phase: BrowserPhase.working, clearConfirm: true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('browser-pip-stop')), findsOneWidget);
+  });
+
   testWidgets('reduced motion keeps the needs-you border still', (
     tester,
   ) async {

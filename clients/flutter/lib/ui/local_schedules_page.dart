@@ -82,7 +82,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     );
     if (input == null) return;
     final model = await widget.runner.models.read();
-    if (model == null) throw StateError('model_required');
+    // The on-device model is foreground chat only; a schedule runs unattended.
+    if (model == null || model.isLocal) throw StateError('model_required');
     // Saving is the authorization, so it binds the model in use now.
     input['provider'] = '${model.endpoint}|${model.model}';
     existing == null

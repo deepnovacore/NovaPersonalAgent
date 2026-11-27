@@ -429,7 +429,7 @@ void main() {
         ),
       );
       expect(find.text('这周整体平稳，有一份草稿在等你。'), findsOneWidget);
-      expect(find.text('近期简报'), findsNothing);
+      expect(find.text('近期'), findsNothing);
       expect(find.text('近况'), findsNothing);
     });
 
@@ -449,7 +449,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('近期简报'), findsOneWidget);
+      expect(find.text('近期'), findsOneWidget);
       expect(find.text('近况'), findsNothing);
     });
 
@@ -485,7 +485,7 @@ void main() {
         ),
       );
       expect(find.text('A quiet week overall.'), findsOneWidget);
-      expect(find.text('Recent briefing'), findsNothing);
+      expect(find.text('Recent'), findsNothing);
       await tester.ensureVisible(find.text('Not decided'));
       await tester.tap(find.text('Not decided'));
       expect(drafts.single, contains('Not decided'));

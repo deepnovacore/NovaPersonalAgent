@@ -27,12 +27,12 @@ void main() {
     }
   });
 
-  test('missing configuration asks to connect Feishu', () {
+  test('without Feishu the phone\'s own sources are named first', () {
     for (final (language, copy) in [
-      ('zh', '打开连接器并连接数据源，之后会自动整理到这里。'),
+      ('zh', '和我聊聊，或记下日程和事项，我会自动整理到这里。也可以在连接器里接入更多数据源。'),
       (
         'en',
-        'Connect a source in Connectors and your updates will appear here.',
+        'Chat with me or add events and items, and I’ll organize them here. You can connect more sources in Connectors.',
       ),
     ]) {
       final result = hint(configured: false, language: language);
@@ -94,7 +94,7 @@ void main() {
         syncing: true,
         language: 'zh',
       ).hint,
-      '打开连接器并连接数据源，之后会自动整理到这里。',
+      '和我聊聊，或记下日程和事项，我会自动整理到这里。也可以在连接器里接入更多数据源。',
     );
     expect(
       hint(authorized: false, syncing: true, language: 'zh').hint,

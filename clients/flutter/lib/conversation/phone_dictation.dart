@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:nova_audio/nova_audio.dart';
+import '../local_models/local_speech.dart';
 import '../voice/audio_owner.dart';
 import '../voice/cascaded/ports.dart';
 import '../voice/speech_player.dart';
@@ -68,12 +69,16 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     required AudioOwner audioOwner,
     Future<VoiceConfiguration?> Function()? readConfiguration,
     CascadeAsr Function(VoiceConfiguration)? createAsr,
+    Future<bool> Function()? localAsrInstalled,
   }) : _audio = OwnedAudioPort(
          audio is OwnedAudioPort ? audio.native : audio,
          audioOwner,
        ),
-       readConfiguration =
-           readConfiguration ?? VoiceSettings().readForDictation,
+       // Without a usable cloud recogniser, an installed on-device one is used.
+       readConfiguration = withLocalDictationFallback(
+         readConfiguration ?? VoiceSettings().readForDictation,
+         localAsrInstalled: localAsrInstalled,
+       ),
        createAsr = createAsr ?? createVoiceAsr {
     WidgetsBinding.instance.addObserver(this);
     _events = _audio.events.listen(

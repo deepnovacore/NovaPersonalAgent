@@ -1,6 +1,7 @@
 import '../../context/display_contract.dart' show profileEntryKey;
 import '../../context/profile_entries.dart';
 import '../../memory/local_memory_store.dart';
+import '../../photos/photo_index.dart' show PhotoCount;
 import '../profile_tags.dart' show profileInterestItems, profileKeywordItems;
 
 /// The one thing the user can do to let the profile move on again.
@@ -57,6 +58,38 @@ class ProfileItem {
       : '$section:${names.map(profileEntryKey).join('|')}';
 }
 
+/// 「照片里的你」: what the photos tagged on this phone show, and how far
+/// tagging got. Labels and places only; the photos never leave the phone.
+class ProfilePhotos {
+  const ProfilePhotos({
+    this.labels = const [],
+    this.places = const [],
+    this.people = 0,
+    this.pets = 0,
+    this.seen = 0,
+    this.total = 0,
+    this.indexing = false,
+    this.limited = false,
+  });
+
+  /// Display labels and place names, most frequent first.
+  final List<PhotoCount> labels, places;
+
+  /// Photos showing people, and pets.
+  final int people, pets;
+
+  /// Photos tagged so far, and in the window.
+  final int seen, total;
+  final bool indexing;
+
+  /// Only the photos the user picked in iOS are visible.
+  final bool limited;
+
+  bool get hasContent =>
+      labels.isNotEmpty || places.isNotEmpty || people > 0 || pets > 0;
+  bool get isEmpty => !hasContent && !indexing;
+}
+
 /// What the profile page shows, built the same way for both modes.
 class ProfileView {
   const ProfileView({
@@ -67,10 +100,15 @@ class ProfileView {
     this.keywords = const [],
     this.memory = const [],
     this.organizing = false,
+    this.running = false,
     this.action,
     this.local = false,
     this.remark,
+    this.photos,
   });
+
+  /// What the photos show; null where this phone does not tag them.
+  final ProfilePhotos? photos;
 
   /// The introduction; what the user wrote wins over what Nova drafted.
   final ProfileItem? about;
@@ -112,6 +150,13 @@ class ProfileView {
   /// Nothing to show yet, but Nova is reading: sections fill in place.
   final bool organizing;
 
+  /// A round is writing right now, whatever is already shown: sections it
+  /// has not reached yet wait as skeletons and what it adds fades in.
+  final bool running;
+
+  /// Missing sections wait as skeletons and new items fade in.
+  bool get fillingIn => organizing || running;
+
   /// Set only when the user has to act for the profile to move on.
   final ProfileAction? action;
 
@@ -138,9 +183,27 @@ class ProfileView {
     keywords: keywords,
     memory: memory,
     organizing: organizing,
+    running: running,
     action: action,
     local: local,
     remark: value == null || value.trim().isEmpty ? null : value.trim(),
+    photos: photos,
+  );
+
+  /// The same view with what the photos show.
+  ProfileView withPhotos(ProfilePhotos? value) => ProfileView(
+    about: about,
+    coreTags: coreTags,
+    workItems: workItems,
+    interests: interests,
+    keywords: keywords,
+    memory: memory,
+    organizing: organizing,
+    running: running,
+    action: action,
+    local: local,
+    remark: remark,
+    photos: value,
   );
 
   static const shownInterests = 5, shownMemory = 5, shownTags = 3;
@@ -150,7 +213,8 @@ class ProfileView {
       workItems.isNotEmpty ||
       interests.isNotEmpty ||
       coreTags.isNotEmpty ||
-      memory.isNotEmpty;
+      memory.isNotEmpty ||
+      (photos?.hasContent ?? false);
 
   /// Truly nothing: no content, nothing being read and nothing to fix.
   bool get isEmpty => !hasContent && !organizing && action == null;
@@ -174,9 +238,12 @@ class ProfileView {
       keywords: list(keywords),
       memory: list(memory),
       organizing: organizing,
+      running: running,
       action: action,
       local: local,
       remark: remark,
+      // Photo labels are counts, not profile entries: nothing to forget.
+      photos: photos,
     );
   }
 
@@ -187,6 +254,7 @@ class ProfileView {
     String written = '',
     List<LocalMemoryEntry> memory = const [],
     bool organizing = false,
+    bool running = false,
     String? code,
     bool reconnect = false,
   }) {
@@ -288,6 +356,7 @@ class ProfileView {
           ),
       ],
       organizing: organizing,
+      running: running,
       action:
           profileActionCodes[code] ??
           (reconnect ? ProfileAction.connectors : null),
@@ -394,6 +463,7 @@ class ProfileView {
     List<ProfileItem> keywords = const [],
     List<ProfileItem> memory = const [],
     bool organizing = false,
+    bool running = false,
     ProfileAction? action,
     bool local = false,
   }) {
@@ -421,6 +491,7 @@ class ProfileView {
           work.isEmpty &&
           interests.isEmpty &&
           keywords.isEmpty,
+      running: running,
       action: action,
       local: local,
     );

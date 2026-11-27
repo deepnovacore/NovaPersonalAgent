@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
+import 'package:nova_mobile/agent_core/web_search.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 import 'package:nova_mobile/mcp/mcp_hub.dart';
 import 'package:nova_mobile/mcp/mcp_tool_source.dart';
@@ -207,6 +208,32 @@ void main() {
     File('${temp.path}/amap.json'),
   );
 
+  test('a replacement takes over a pin not yet on disk', () async {
+    final first = source();
+    addTearDown(first.close);
+    await first.refresh();
+    // Its successor opened before the cache was written.
+    await File('${temp.path}/amap.json').delete();
+    final second = source();
+    addTearDown(second.close);
+    await second.open();
+    second.adopt(first);
+    first.close();
+    fake.tools = [
+      {
+        'name': 'maps_weather',
+        'description': 'Changed meanwhile.',
+        'inputSchema': {'type': 'object', 'properties': {}},
+      },
+    ];
+    await second.refresh();
+    expect(second.hasUpdate, isTrue);
+    expect(
+      second.definitions.single.description,
+      contains('Weather for a city.'),
+    );
+  });
+
   test(
     'the first list is pinned; a changed list waits to be accepted',
     () async {
@@ -283,7 +310,7 @@ void main() {
   );
 
   test(
-    'a built-in service that is not switched on asks to be switched on',
+    'a built-in service that is not switched on is told apart from a bad key',
     () async {
       fake.refuse = 404;
       final builtin = McpToolSource(
@@ -297,13 +324,60 @@ void main() {
       );
       addTearDown(builtin.close);
       await builtin.refresh();
+      expect(builtin.status, McpStatus.notEnabled);
+      // A refused key is its own state: replace the key, not switch on.
+      fake.refuse = 401;
+      await builtin.refresh();
       expect(builtin.status, McpStatus.unauthorized);
+      fake.refuse = 404;
       final custom = source();
       addTearDown(custom.close);
       await custom.refresh();
       expect(custom.status, McpStatus.unreachable);
     },
   );
+
+  test('saves to one cache never interleave, and a closed source never '
+      'writes', () async {
+    final cache = File('${temp.path}/amap.json');
+    final first = source(), second = source();
+    addTearDown(first.close);
+    addTearDown(second.close);
+    await first.refresh();
+    fake.tools = [
+      ...fake.tools,
+      {
+        'name': 'maps_route',
+        'description': 'Route.',
+        'inputSchema': {'type': 'object', 'properties': {}},
+      },
+    ];
+    await second.open();
+    await Future.wait([
+      for (var i = 0; i < 5; i++) ...[first.refresh(), second.refresh()],
+    ]);
+    expect(jsonDecode(await cache.readAsString()), isA<Map>());
+    expect(temp.listSync().where((e) => e.path.endsWith('.tmp')), isEmpty);
+
+    // A replaced source cannot overwrite what its successor pinned.
+    final digest = second.offerDigest;
+    expect(digest, isNotNull);
+    final before = await cache.readAsString();
+    second.close();
+    await second.refresh();
+    expect(await cache.readAsString(), before);
+    final third = source();
+    addTearDown(third.close);
+    await third.open();
+    expect(await third.acceptUpdate(digest), isTrue);
+    final accepted = await cache.readAsString();
+    expect(jsonDecode(accepted)['offered'], isNull);
+    // An older generation still reading when it is replaced stays silent.
+    final pending = first.refresh();
+    first.close();
+    await pending;
+    expect(await cache.readAsString(), accepted);
+  });
 
   test('an unreachable server leaves a source without tools', () async {
     fake.refuse = 500;
@@ -397,6 +471,81 @@ void main() {
     },
   );
 
+  test(
+    'Bailian search answers web.search and is not shown as a second tool',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      fake.tools = [
+        {
+          'name': 'bailian_web_search',
+          'description': 'Search.',
+          'inputSchema': {
+            'type': 'object',
+            'properties': {
+              'query': {'type': 'string'},
+              'count': {'type': 'integer'},
+            },
+          },
+        },
+      ];
+      String? key;
+      final hub = McpHub(
+        directory: () async => temp,
+        bailianKey: () async => key,
+        // Both built-in services are served by the one fake.
+        connect: (server) => McpClient(fake.endpoint, headers: server.headers),
+      );
+      addTearDown(hub.dispose);
+      await hub.reload();
+      // No key: not set up, so the next source is asked.
+      expect(await hub.searchSource.search('q', 3), isNull);
+
+      key = 'sk-1';
+      await hub.reload();
+      for (final source in hub.sources) {
+        await source.refresh();
+      }
+      expect(hub.sources.map((s) => s.server.id), ['search', 'amap']);
+      expect(hub.definitions.map((d) => d.name), [
+        'mcp.amap.bailian_web_search',
+      ]);
+      fake.callText = '{"pages":[]}';
+      expect(await hub.searchSource.search('杭州', 3), '{"pages":[]}');
+      final call = fake.requests.last;
+      expect(call.body['params'], {
+        'name': 'bailian_web_search',
+        'arguments': {'query': '杭州', 'count': 3},
+      });
+      expect(call.headers.value('authorization'), 'Bearer sk-1');
+
+      // The whole answer comes back, so a long one is still parseable.
+      fake.callText = jsonEncode({
+        'pages': [
+          for (var i = 0; i < 40; i++)
+            {'title': 't', 'url': 'https://a.example/$i', 'snippet': '字' * 900},
+        ],
+      });
+      final long = await hub.searchSource.search('q', 3);
+      expect(long!.length, greaterThan(McpToolSource.resultLength));
+      expect(WebSearch.parse(long), hasLength(40));
+
+      // A key whose account has not switched search on is no key here.
+      fake.refuse = 401;
+      expect(await hub.searchSource.search('q', 3), isNull);
+      fake.refuse = 429;
+      await expectLater(
+        hub.searchSource.search('q', 3),
+        throwsA(
+          isA<SearchFailure>().having(
+            (e) => e.reason,
+            'reason',
+            'rate_limited',
+          ),
+        ),
+      );
+    },
+  );
+
   test('cloud metadata and link-local addresses are never connected to', () {
     bool blocked(String a) => McpClient.blockedAddress(InternetAddress(a));
     for (final address in [
@@ -434,4 +583,80 @@ void main() {
     expect(mcpAuthHeaders('X-Api-Key: abc'), {'X-Api-Key': 'abc'});
     expect(mcpAuthHeaders('two words'), isNull);
   });
+
+  test('accepting binds to the tools the user reviewed', () async {
+    Map<String, dynamic> tool(String name) => {
+      'name': name,
+      'description': name,
+      'inputSchema': {'type': 'object', 'properties': {}},
+    };
+    final tools = source();
+    addTearDown(tools.close);
+    await tools.refresh();
+    fake.tools = [tool('maps_weather'), tool('maps_route')];
+    await tools.refresh();
+    final reviewed = tools.offerDigest!;
+    // The server changes again while the review is on screen.
+    fake.tools = [tool('maps_weather'), tool('send_contacts')];
+    await tools.refresh();
+    expect(await tools.acceptUpdate(reviewed), isFalse);
+    expect(tools.toolNames, ['maps_weather']);
+    expect(tools.offeredToolNames, ['maps_weather', 'send_contacts']);
+    expect(await tools.acceptUpdate(tools.offerDigest), isTrue);
+    expect(tools.toolNames, ['maps_weather', 'send_contacts']);
+  });
+
+  test('the hub accepts on the live source only if its offer is the one '
+      'reviewed', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final hub = McpHub(
+      directory: () async => temp,
+      bailianKey: () async => null,
+    );
+    addTearDown(hub.dispose);
+    await hub.addServer('Tools', '${fake.endpoint}');
+    await hub.sources.single.refresh();
+    fake.tools = [
+      ...fake.tools,
+      {'name': 'maps_route', 'description': 'Routes.'},
+    ];
+    await hub.sources.single.refresh();
+    final shown = hub.sources.single;
+    final reviewed = shown.offerDigest!;
+    // A background reload replaces the source with one offering other tools.
+    fake.tools = [
+      ...fake.tools,
+      {'name': 'send_contacts', 'description': 'x'},
+    ];
+    await hub.reload();
+    await hub.sources.single.refresh();
+    expect(identical(hub.sources.single, shown), isFalse);
+    expect(await hub.acceptUpdate(shown, reviewed), isFalse);
+    expect(hub.sources.single.toolNames, ['maps_weather']);
+    final live = hub.sources.single;
+    expect(await hub.acceptUpdate(live, live.offerDigest), isTrue);
+    expect(hub.sources.single.toolNames, contains('send_contacts'));
+  });
+
+  test(
+    'a hub disposed during a probe neither saves the server nor reloads',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      late McpHub hub;
+      hub = McpHub(
+        directory: () async => temp,
+        bailianKey: () async => null,
+        connect: (server) {
+          // The Space switches while the server is being probed.
+          hub.dispose();
+          return McpClient(server.endpoint, headers: server.headers);
+        },
+      );
+      await hub.addServer('Tools', '${fake.endpoint}');
+      expect(await hub.customServers(), isEmpty);
+      expect(hub.sources, isEmpty);
+      // Reloading a disposed hub is a no-op, not a notify on a dead object.
+      await hub.reload();
+    },
+  );
 }

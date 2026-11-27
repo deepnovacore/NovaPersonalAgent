@@ -12,6 +12,7 @@ import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/voice/audio_owner.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'support/fake_audio.dart';
@@ -79,6 +80,9 @@ class _ComposerFixture {
 
 void main() {
   setUp(() {
+    // These start from typing: a user who chose the keyboard. The voice-first
+    // default is covered in voice_first_composer_test.dart.
+    SharedPreferences.setMockInitialValues({'composer_voice': false});
     FlutterSecureStorage.setMockInitialValues({
       VoiceSettings.storageKey: jsonEncode(
         const VoiceConfiguration(

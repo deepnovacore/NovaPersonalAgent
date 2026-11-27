@@ -214,21 +214,41 @@ void main() {
     },
   );
 
-  test('quota rejection preserves all previously successful entries', () async {
+  test(
+    'a stage that cannot fit is not kept and costs no other stage',
+    () async {
+      final disk = CheckpointDisk();
+      await cache(disk, maxBytes: 512).save('small', response);
+      final before = disk.value;
+      // Never an error: a full store must not stop a run.
+      await cache(disk, maxBytes: 512).save('huge', {'text': 'x' * 1000});
+      expect(disk.value, before);
+      await cache(disk, maxBytes: 10).save('tiny', {});
+      expect(disk.value, before);
+      expect(await cache(disk).load('small'), response);
+    },
+  );
+
+  test('over the quota the oldest stages make room for the newest', () async {
     final disk = CheckpointDisk();
-    await cache(disk, maxBytes: 512).save('small', response);
-    final before = disk.value;
-    await expectLater(
-      cache(disk, maxBytes: 512).save('huge', {'text': 'x' * 1000}),
-      throwsStateError,
-    );
-    expect(disk.value, before);
-    await expectLater(
-      cache(disk, maxBytes: 10).save('tiny', {}),
-      throwsStateError,
-    );
-    expect(disk.value, before);
-    expect(await cache(disk).load('small'), response);
+    Map<String, dynamic> stage(String text) => {'text': text * 100};
+    final store = cache(disk, maxBytes: 450);
+    await store.save('first', stage('a'));
+    await store.save('second', stage('b'));
+    await store.save('third', stage('c'));
+    await store.save('fourth', stage('d'));
+    await store.save('fifth', stage('e'));
+    expect(await store.load('first'), isNull);
+    expect(await store.load('fifth'), stage('e'));
+    expect(utf8.encode(disk.value!).length, lessThanOrEqualTo(450));
+    // Saving a stage again makes it the newest.
+    final kept = [
+      for (final key in ['second', 'third', 'fourth', 'fifth'])
+        if (await store.load(key) != null) key,
+    ];
+    await store.save(kept.first, stage('z'));
+    await store.save('sixth', stage('f'));
+    expect(await store.load(kept.first), stage('z'));
   });
 
   test('damaged or non-map cached stage fails closed', () async {

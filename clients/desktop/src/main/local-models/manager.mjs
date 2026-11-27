@@ -300,9 +300,12 @@ export class LocalModelManager extends EventEmitter {
           signal: AbortSignal.any([signal, idle.signal]),
           redirect: 'follow',
         })
-        if (response.status === 206) {
+        // ModelScope answers a Range request for a small (non-LFS) file with 200 plus Content-Range and
+        // only the requested bytes, so a 200 that carries Content-Range on a resume is partial content.
+        const range = /^bytes (\d+)-/.exec(response.headers.get('content-range') ?? '')
+        if (response.status === 206 || (response.status === 200 && offset > 0 && range)) {
           // Appending bytes from any other offset would corrupt the partial file.
-          const start = Number(/^bytes (\d+)-/.exec(response.headers.get('content-range') ?? '')?.[1])
+          const start = Number(range?.[1])
           if (start !== offset) {
             await response.body?.cancel()
             await fs.rm(partPath, {force: true})

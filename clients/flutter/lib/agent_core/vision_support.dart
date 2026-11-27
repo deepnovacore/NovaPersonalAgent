@@ -130,9 +130,10 @@ VisionSupport visionSupportByName(String model) {
 }
 
 /// What the chosen conversation model can do with an image. No model, or the
-/// text-only experience service, counts as unsupported.
+/// text-only experience service, counts as unsupported. So does the on-device
+/// model, which runs text-only on iOS.
 Future<VisionSupport> visionSupportFor(ModelConfiguration? config) async {
-  if (config == null || config.isExperienceGateway) {
+  if (config == null || config.isLocal || config.isExperienceGateway) {
     return VisionSupport.unsupported;
   }
   final known = await VisionCapabilityCache.lookup(

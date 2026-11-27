@@ -44,10 +44,12 @@ Future<void> showProviderSetupPage(
 
 const customProviderId = 'custom';
 
-/// The ChatGPT account route is not something a key provider can speak; when
-/// that account is the one in use, a key provider starts from Chat Completions.
+/// The ChatGPT account route and the on-device model are not something a key
+/// provider can speak; when one is in use, a key provider starts from Chat
+/// Completions.
 ModelProtocol _keyProtocol(ModelProtocol protocol) =>
-    protocol == ModelProtocol.chatgptResponses
+    protocol == ModelProtocol.chatgptResponses ||
+        protocol == ModelProtocol.local
     ? ModelProtocol.chatCompletions
     : protocol;
 
@@ -104,6 +106,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   String? _failure, _note;
   var _saved = <SavedProvider>[];
   var _hasSavedKey = false;
+  var _merged = false;
 
   ProviderSetupCopy get _copy => ProviderSetupCopy(widget.language);
   ModelPreset? get _preset => ModelPreset.byId(_presetId);
@@ -124,6 +127,17 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     super.initState();
     _refreshSaved(initial: true);
     _refreshKeyStatus();
+    _showMergeNotice();
+  }
+
+  /// Said once, after older duplicate keys were folded into one per provider.
+  Future<void> _showMergeNotice() async {
+    try {
+      final merged = await widget.backend.takeMergeNotice();
+      if (merged && mounted) setState(() => _merged = true);
+    } catch (_) {
+      // Only a courtesy note.
+    }
   }
 
   @override
@@ -444,6 +458,14 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   ),
               pad: const EdgeInsets.fromLTRB(20, 4, 20, 14),
             ),
+            if (_merged)
+              _text(
+                copy.t(
+                  '同一厂商的多把密钥已合并为一把。',
+                  'Several keys for one provider were merged into one.',
+                ),
+                key: const ValueKey('provider.mergeNotice'),
+              ),
             if (_saved.isNotEmpty)
               NovaSection(
                 header: copy.providers,

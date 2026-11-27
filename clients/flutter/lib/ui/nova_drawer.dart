@@ -18,6 +18,7 @@ class NovaDrawerItem {
     this.subtitle,
     this.destructive = false,
     this.chevron = false,
+    this.children = const [],
   });
   final String id;
   final IconData icon;
@@ -28,6 +29,10 @@ class NovaDrawerItem {
 
   /// The row opens a page of its own rather than doing one thing.
   final bool chevron;
+
+  /// Second-level rows. When given the row expands them in place instead of
+  /// acting, and [onTap] is ignored.
+  final List<NovaDrawerItem> children;
 }
 
 /// A recent task in the drawer.
@@ -202,19 +207,99 @@ class NovaDrawer extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       for (final item in rows)
-        _Row(
-          key: ValueKey('drawer.${item.id}'),
-          icon: item.icon,
-          label: item.label,
-          subtitle: item.subtitle,
-          destructive: item.destructive,
-          chevron: item.chevron,
-          onTap: item.onTap == null
-              ? null
-              : () => _closeThen(context, item.onTap!),
-        ),
+        if (item.children.isNotEmpty)
+          _ExpandableRow(
+            // Keys the row itself, not the column with its children.
+            rowKey: ValueKey('drawer.${item.id}'),
+            item: item,
+            childRows: [
+              for (final child in item.children)
+                _Row(
+                  key: ValueKey('drawer.${child.id}'),
+                  label: child.label,
+                  subtitle: child.subtitle,
+                  indent: 34,
+                  onTap: child.onTap == null
+                      ? null
+                      : () => _closeThen(context, child.onTap!),
+                ),
+            ],
+          )
+        else
+          _Row(
+            key: ValueKey('drawer.${item.id}'),
+            icon: item.icon,
+            label: item.label,
+            subtitle: item.subtitle,
+            destructive: item.destructive,
+            chevron: item.chevron,
+            onTap: item.onTap == null
+                ? null
+                : () => _closeThen(context, item.onTap!),
+          ),
     ],
   );
+}
+
+/// A row that unfolds its [childRows] beneath it. Stays open the drawer; the
+/// state lives only as long as the drawer does, so it opens collapsed.
+class _ExpandableRow extends StatefulWidget {
+  const _ExpandableRow({
+    required this.rowKey,
+    required this.item,
+    required this.childRows,
+  });
+  final Key rowKey;
+  final NovaDrawerItem item;
+  final List<Widget> childRows;
+
+  @override
+  State<_ExpandableRow> createState() => _ExpandableRowState();
+}
+
+class _ExpandableRowState extends State<_ExpandableRow> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.of(context).disableAnimations;
+    final duration = still ? Duration.zero : const Duration(milliseconds: 200);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          expanded: _open,
+          child: _Row(
+            key: widget.rowKey,
+            icon: widget.item.icon,
+            label: widget.item.label,
+            subtitle: widget.item.subtitle,
+            trailing: AnimatedRotation(
+              turns: _open ? .25 : 0,
+              duration: duration,
+              child: const CupertinoListTileChevron(),
+            ),
+            onTap: () => setState(() => _open = !_open),
+          ),
+        ),
+        AnimatedSize(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: AnimatedOpacity(
+            opacity: _open ? 1 : 0,
+            duration: duration,
+            child: _open
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: widget.childRows,
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _Row extends StatelessWidget {
@@ -226,7 +311,11 @@ class _Row extends StatelessWidget {
     this.subtitle,
     this.chevron = false,
     this.destructive = false,
+    this.trailing,
+    this.indent = 0,
   });
+  final double indent;
+  final Widget? trailing;
   final IconData? icon;
   final String label;
   final String? subtitle;
@@ -250,7 +339,7 @@ class _Row extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: EdgeInsets.fromLTRB(12 + indent, 8, 12, 8),
             child: Row(
               children: [
                 if (icon != null) ...[
@@ -283,7 +372,10 @@ class _Row extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (chevron) const CupertinoListTileChevron(),
+                if (trailing case final widget?)
+                  widget
+                else if (chevron)
+                  const CupertinoListTileChevron(),
               ],
             ),
           ),

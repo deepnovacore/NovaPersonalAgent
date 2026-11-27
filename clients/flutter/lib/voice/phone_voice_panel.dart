@@ -769,8 +769,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
     final decode = (130 * MediaQuery.devicePixelRatioOf(context)).ceil();
     return ClipOval(
       child: ColoredBox(
-        // The default portrait's own cream, so swapping to the clip is seamless.
-        color: const Color(0xFFFEFBF1),
+        color: petClipBackdrop,
         child: SizedBox.square(
           dimension: 148,
           // One clip widget for both assets, so connecting hands over to the
@@ -779,7 +778,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
             asset: asset,
             loop: asset == PetClips.connecting,
             decodeWidth: decode,
-            framePadding: const EdgeInsets.fromLTRB(9, 6, 9, 12),
+            framePadding: petClipFramePadding(148),
             placeholder: still,
             onDone: () {
               if (mounted) setState(() => _greeting = false);

@@ -13,7 +13,9 @@ for (const model of catalog.models) {
         const response = await fetch(source, {headers: {Range: 'bytes=0-0'}, redirect: 'follow', signal: AbortSignal.timeout(30_000)})
         await response.body?.cancel()
         const length = Number(/\/(\d+)$/.exec(response.headers.get('content-range') ?? '')?.[1])
-        result = response.status !== 206 ? `HTTP ${response.status} (Range unsupported)` : length !== file.bytes ? `size ${length} != ${file.bytes}` : 'ok'
+        // ModelScope serves small files with 200 plus Content-Range; the download manager resumes from both.
+        const ranged = response.status === 206 || (response.status === 200 && response.headers.has('content-range'))
+        result = !ranged ? `HTTP ${response.status} (Range unsupported)` : length !== file.bytes ? `size ${length} != ${file.bytes}` : 'ok'
       } catch (error) { result = error.message }
       if (result !== 'ok') failures++
       console.log(`${result === 'ok' ? 'ok  ' : 'FAIL'} ${model.id} ${file.name} ${new URL(source).host} ${result === 'ok' ? '' : result}`)

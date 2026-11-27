@@ -46,6 +46,13 @@ final class Preferences {
     }
   }
 
+  /// The chat composer opens on hold-to-talk unless the user last chose the
+  /// keyboard. Only the user's own choice is stored, never a fallback.
+  bool get composerVoice => storage.getBool('composer_voice') ?? true;
+  Future<void> saveComposerVoice(bool value) async {
+    await storage.setBool('composer_voice', value);
+  }
+
   /// Old credentials and snapshots are deliberately left untouched for recovery.
   /// This client never reads them or reconnects to a Runtime.
   Future<void> retireRuntimeConnection() async {

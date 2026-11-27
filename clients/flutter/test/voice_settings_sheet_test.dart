@@ -45,8 +45,9 @@ VoiceConfiguration _validCascaded({
   const defaults = VoiceConfiguration();
   return defaults.copyWith(
     pipeline: pipeline,
-    asr: defaults.asr.copyWith(key: 'asr-key'),
-    tts: defaults.tts.copyWith(key: 'tts-key'),
+    // Recognition and synthesis default to one provider, which has one key.
+    asr: defaults.asr.copyWith(key: 'speech-key'),
+    tts: defaults.tts.copyWith(key: 'speech-key'),
     fastLlm: const VoiceServiceConfiguration(
       endpoint: 'https://example.com/v1/chat/completions',
       model: 'fast-model',
@@ -482,8 +483,8 @@ void main() {
     expect(find.byType(VoiceSettingsSheet), findsNothing);
     var saved = (await VoiceSettings().read())!;
     expect(saved.pipeline, VoicePipeline.cascaded);
-    expect(saved.asr.key, 'asr-key');
-    expect(saved.tts.key, 'tts-key');
+    expect(saved.asr.key, 'speech-key');
+    expect(saved.tts.key, 'speech-key');
     expect(saved.fastLlmConfiguration.key, 'llm-key');
 
     // The saved cascaded pipeline opens on tab 2; switching back to tab 1 and

@@ -26,6 +26,7 @@ class ModelSettingsView {
     this.notice,
     this.followLabel,
     this.securityText,
+    this.localModel,
   });
   final String? providerId;
   final String endpoint, model;
@@ -34,6 +35,9 @@ class ModelSettingsView {
   final bool customEndpoint, modelDiscovery, canFollow, following, readOnly;
   final bool allowKeyEntry;
   final String? notice, securityText, followLabel;
+
+  /// The on-device model (a catalog id) the conversation uses now, if any.
+  final String? localModel;
 
   /// Whether this view supports provider setup in the credential manager.
   /// Model editors do not route here automatically.
@@ -69,6 +73,27 @@ class SavedProvider {
       ModelPreset.byId(presetId ?? '')?.label(language) ?? label;
 }
 
+/// The role names [ProviderCredentials] appended (" · 语音识别") when it moved
+/// keys out of older settings. They are Nova's words, not the person's, and a
+/// provider has one key now, so they are dropped from the name.
+const _migratedRoles = {'对话', '端到端语音', '语音识别', '语音合成', '前脑'};
+
+SavedProvider _savedProvider(ProviderCredential entry) {
+  final preset = ModelPreset.forEndpoint(entry.endpoint);
+  final at = entry.label.lastIndexOf(' · ');
+  final migrated =
+      at >= 0 && _migratedRoles.contains(entry.label.substring(at + 3).trim());
+  return SavedProvider(
+    id: entry.id,
+    endpoint: entry.endpoint,
+    label:
+        preset?.name ?? (migrated ? entry.label.substring(0, at) : entry.label),
+    presetId: preset?.id,
+    protocol:
+        entry.protocol ?? preset?.protocol ?? ModelProtocol.chatCompletions,
+  );
+}
+
 /// A newly typed key is write-only and must never be copied into a view.
 class ModelSettingsInput {
   const ModelSettingsInput({
@@ -89,6 +114,9 @@ abstract class ModelSettingsBackend {
   Future<bool> hasCredential(String? providerId, String endpoint);
   Future<void> save(ModelSettingsInput input);
   Future<void> follow() => throw UnsupportedError('follow');
+
+  /// Makes the on-device model [modelId] the conversation model.
+  Future<void> useLocal(String modelId) => throw UnsupportedError('local');
   Future<List<String>> listModels(ModelSettingsInput input) =>
       throw UnsupportedError('modelDiscovery');
 
@@ -101,6 +129,9 @@ abstract class ModelSettingsBackend {
       throw UnsupportedError('probe');
 
   Future<List<SavedProvider>> savedProviders() async => const [];
+
+  /// True once after several keys for one provider were merged into one.
+  Future<bool> takeMergeNotice() async => false;
 
   /// Stores or replaces a provider's key without choosing a model.
   Future<void> saveCredential(ModelSettingsInput input) =>
@@ -124,6 +155,11 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
     _draft = support
         ? await settings.readSupportDraft()
         : await settings.readConversationDraft();
+    // The on-device model is no provider selection: the editor starts as if
+    // nothing were chosen and saving replaces it with a cloud model.
+    final local = _draft?['protocol'] == ModelProtocol.local.name;
+    final localModel = local ? _draft!['model'] as String? : null;
+    if (local) _draft = null;
     var draft = _draft ?? const <String, dynamic>{};
     final saved = await savedProviders();
     SavedProvider? match(Map<String, dynamic> draft, String address) => saved
@@ -193,6 +229,7 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
       canFollow: support,
       following: support && _draft == null,
       allowKeyEntry: credentialsOnly,
+      localModel: support ? null : localModel,
     );
   }
 
@@ -216,6 +253,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
   @override
   Future<void> save(ModelSettingsInput input) async {
     if (credentialsOnly) throw UnsupportedError('model selection');
+    if (input.protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
     if (!support) {
       await settings.save(
         endpoint: input.endpoint,
@@ -241,6 +281,12 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
 
   @override
   Future<void> follow() => settings.resetSupport();
+
+  @override
+  Future<void> useLocal(String modelId) {
+    if (support || credentialsOnly) throw UnsupportedError('local');
+    return settings.useLocal(modelId);
+  }
 
   Future<String> _key(ModelSettingsInput input) async => input.newKey.isNotEmpty
       ? input.newKey
@@ -297,19 +343,11 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
   @override
   Future<List<SavedProvider>> savedProviders() async => [
     for (final entry in await settings.credentials.list())
-      if (entry.endpoint.startsWith('http'))
-        _saved(entry, ModelPreset.forEndpoint(entry.endpoint)),
+      if (entry.endpoint.startsWith('http')) _savedProvider(entry),
   ];
 
-  SavedProvider _saved(ProviderCredential entry, ModelPreset? preset) =>
-      SavedProvider(
-        id: entry.id,
-        endpoint: entry.endpoint,
-        label: preset?.name ?? entry.label,
-        presetId: preset?.id,
-        protocol:
-            entry.protocol ?? preset?.protocol ?? ModelProtocol.chatCompletions,
-      );
+  @override
+  Future<bool> takeMergeNotice() => settings.credentials.takeMergeNotice();
 
   @override
   Future<void> saveCredential(ModelSettingsInput input) async {

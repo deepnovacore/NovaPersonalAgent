@@ -312,3 +312,12 @@ On 2026-11-23 the project owner asked for the default Star Beast call animation 
 ## Persona templates (2026-11-26)
 
 The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains only the default Nova, whose portrait is the approved default media above; no new character media was added. Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
+
+## Third-party service marks
+
+Connector rows show the service's own logo so it can be recognised. These are the services' trademarks, used unmodified apart from scaling and only to identify the service; they are not Nova character media and carry no endorsement.
+
+| File | SHA-256 | Source |
+| --- | --- | --- |
+| `clients/flutter/assets/connectors/feishu.png` | `d14bdd87a95f69e5e69e36a9a6a515210c890a6cbc4bc6ee5aed9acbdef1c113` | Feishu logo supplied by the project owner on 2026-11-27; trimmed, squared on white and scaled to 192 px |
+

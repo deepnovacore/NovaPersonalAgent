@@ -445,9 +445,11 @@ class NovaPage extends StatelessWidget {
     required this.body,
     this.actions,
     this.floatingActionButton,
+    this.leading,
   });
   final String title;
   final Widget body;
+  final Widget? leading;
   final List<Widget>? actions;
   final Widget? floatingActionButton;
   @override
@@ -456,6 +458,7 @@ class NovaPage extends StatelessWidget {
     appBar: AppBar(
       backgroundColor: Nova.sheet,
       centerTitle: true,
+      leading: leading,
       title: Text(
         title,
         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),

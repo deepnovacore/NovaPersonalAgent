@@ -61,6 +61,16 @@ class ScheduleModel extends ModelClient {
   }
 }
 
+class LocalSettings extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => ModelConfiguration(
+    endpoint: localModelEndpoint,
+    model: 'qwen3.5-2b-mlx',
+    key: '',
+    protocol: ModelProtocol.local,
+  );
+}
+
 class BrokenSettings extends ModelSettings {
   @override
   Future<ModelConfiguration?> read() async => throw StateError('keychain');
@@ -134,6 +144,7 @@ void main() {
           expect(model.advertised.contains(name), grantWorkspace, reason: name);
         }
         expect(model.advertised, isNot(contains('web_fetch')));
+        expect(model.advertised, isNot(contains('web_search')));
         expect(model.advertised.where((n) => n.startsWith('memory_')), isEmpty);
         expect(repo.runs.single['status'], 'completed');
       },
@@ -309,9 +320,27 @@ void main() {
       now = DateTime.utc(2026, 10, 17, 9);
       await runner(model).wake();
       expect(model.advertised, containsAll(['file_read', 'life_list']));
+      // The web scope covers looking things up as well as reading a page.
+      expect(model.advertised, containsAll(['web_search', 'web_fetch']));
       for (final name in writes) {
         expect(model.advertised, isNot(contains(name)), reason: name);
       }
+      expect(repo.runs.single['status'], 'completed');
+    });
+    test('a run searches through the search the app gave it', () async {
+      await create('auto');
+      final model = ScheduleModel()
+        ..tool = 'web_search'
+        ..arguments = '{"query":"今日要闻"}';
+      final asked = <String>[];
+      final value = runner(model)
+        ..search = (query, count) async {
+          asked.add(query);
+          return {'status': 'completed', 'results': []};
+        };
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(asked, ['今日要闻']);
       expect(repo.runs.single['status'], 'completed');
     });
     test('confirm asks before every non-read tool, then runs it', () async {
@@ -509,6 +538,42 @@ void main() {
       expect(repo.runs.single['reason'], 'initialization_failed');
       expect(value.wakeError, isNull);
     });
+    for (final (name, provider, settings) in [
+      (
+        'bound to the on-device model',
+        '$localModelEndpoint|qwen3.5-2b-mlx',
+        LocalSettings(),
+      ),
+      (
+        'whose selected model is now on-device',
+        'https://model.invalid|fixture',
+        LocalSettings(),
+      ),
+    ]) {
+      test('a schedule $name fails before any task exists', () async {
+        await repo.create({
+          'title': 'Fixture',
+          'goal': 'Work',
+          'acceptance': 'Summary',
+          'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+          'provider': provider,
+          'context': {'life': true, 'web': false},
+        });
+        final model = ScheduleModel();
+        now = DateTime.utc(2026, 10, 17, 9);
+        await runner(model, settings: settings).wake();
+        final run = repo.runs.single;
+        expect(run['status'], 'failed');
+        expect(run['reason'], 'local_model_unsupported');
+        expect(run['task_id'], isNull, reason: 'no task created or bound');
+        expect(model.calls, 0);
+        final id = run['run_id'] as String;
+        expect(
+          await SecureContextPersistence('nova.schedule.task.$id').read(),
+          isNull,
+        );
+      });
+    }
     test('deleting a rule removes each run\'s keychain entries', () async {
       await create('auto');
       final value = runner(ScheduleModel());

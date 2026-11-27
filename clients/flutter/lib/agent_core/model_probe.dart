@@ -64,6 +64,10 @@ Future<ProbeResult> probeModelTool(
   Duration timeout = probeTimeout,
   ModelClient Function()? clientFactory,
 }) async {
+  // The on-device model is offered without tools; there is nothing to probe.
+  if (config.isLocal) {
+    return const ProbeFailed(AgentFailure('local_model_unsupported'));
+  }
   final client =
       clientFactory?.call() ??
       ModelClient(

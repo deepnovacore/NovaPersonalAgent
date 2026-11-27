@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import SafariServices
 import UserNotifications
+import nova_local_ai
 #if NOVA_WORKSPACE_ACCEPTANCE
 import Network
 #endif
@@ -53,6 +54,8 @@ import Network
 
   override func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
     if identifier == NativeModelTransfer.sessionID { NativeModelTransfer.shared.handleEvents(identifier: identifier, completion: completionHandler) }
+    // Cold wakes arrive before the Flutter engine registers plugins, so route on-device model downloads directly.
+    else if NovaLocalAiPlugin.handleBackgroundSession(identifier: identifier, completionHandler: completionHandler) {}
     else { super.application(application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler) }
   }
 
@@ -163,6 +166,7 @@ import Network
       scopeObserver = NotificationCenter.default.addObserver(forName: NovaSpaceScope.changed, object: nil, queue: .main) { _ in updateScope() }
       updateScope()
       NovaSpaceScope.install(messenger: messenger)
+      PhotoInsight.shared.install(messenger: messenger)
     }
   }
 }

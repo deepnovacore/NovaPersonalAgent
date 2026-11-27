@@ -1,5 +1,6 @@
 import Foundation
 import EventKit
+import UIKit
 import CryptoKit
 
 @MainActor final class LocalEventTools {
@@ -7,21 +8,21 @@ import CryptoKit
   func permission(_ scope: String, requestIfNeeded: Bool = true) async throws {
     let entity: EKEntityType = scope == "calendar" ? .event : .reminder
     let status = EKEventStore.authorizationStatus(for: entity)
-    if #available(iOS 17.0, *) { if status == .fullAccess { return } }
-    else if status == .authorized { return }
-    if status == .denied || status == .restricted { throw LocalAgentError("permission_denied") }
-    guard requestIfNeeded else { throw LocalAgentError("permission_required_in_settings") }
-    let allowed: Bool
-    if #available(iOS 17.0, *) {
-      allowed = try await (entity == .event ? store.requestFullAccessToEvents() : store.requestFullAccessToReminders())
-    } else {
-      allowed = try await withCheckedThrowingContinuation { continuation in
-        store.requestAccess(to: entity) { granted, error in
-          if let error = error { continuation.resume(throwing: error) } else { continuation.resume(returning: granted) }
-        }
-      }
+    if status == .fullAccess { return }
+    // Already refused, or add-only events (which cannot read): only Settings
+    // can change it.
+    if status == .denied || status == .restricted || status == .writeOnly { throw LocalAgentError("permission_required_in_settings") }
+    // Undecided: only Nova on screen may show the dialog; a background wake
+    // asks the user to come back rather than sending them to Settings.
+    guard requestIfNeeded, await NovaPermissionPrompts.readyToPrompt() else { throw LocalAgentError("foreground_required") }
+    let store = self.store
+    let allowed = await NovaPermissionPrompts.shared.prompt(scope) {
+      (try? await (entity == .event ? store.requestFullAccessToEvents() : store.requestFullAccessToReminders())) ?? false
     }
-    guard allowed else { throw LocalAgentError("permission_denied") }
+    // The store is shared by both scopes and may have read before this grant.
+    if allowed { store.reset() }
+    // Still undecided means Nova left the screen before the dialog came up.
+    guard allowed else { throw LocalAgentError(EKEventStore.authorizationStatus(for: entity) == .notDetermined ? "foreground_required" : "permission_denied") }
   }
   private func fingerprint(_ value: [String: Any]) -> String {
     let data = try! JSONSerialization.data(withJSONObject: value, options: .sortedKeys)

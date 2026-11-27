@@ -113,4 +113,52 @@ void main() {
     );
     expect(native.stops, greaterThanOrEqualTo(1));
   });
+  test(
+    'a foreground-only interruption before any dispatch is a clean retryable failure',
+    () async {
+      final native = _PreDispatchFixture();
+      final runner = NativeChatTaskRunner(
+        agent: native,
+        pollInterval: Duration.zero,
+      );
+      final result = await runner.run(request, 'fg-id');
+      expect(result['status'], 'failed');
+      expect(result['reason'], 'foreground_required');
+      expect(result['effects'], 'none');
+      expect(result['dispatched_actions'], 0);
+      expect(native.stops, 0);
+    },
+  );
+}
+
+/// The iOS journal record of a task that stopped at the first permission
+/// prompt because Nova left the screen: no operations, structured reason.
+class _PreDispatchFixture implements LocalAgent {
+  var stops = 0;
+  @override
+  Future<dynamic> call(
+    String method, [
+    Map<String, dynamic> input = const {},
+  ]) async {
+    if (method == 'run') return {'id': input['id'], 'phase': 'running'};
+    if (method == 'stop') {
+      stops++;
+      return {};
+    }
+    if (method == 'tasks') {
+      return [
+        {
+          'id': 'fg-id',
+          'phase': 'interrupted',
+          'summary': '没有执行：需要回到 Nova 才能继续。',
+          'reason': 'foreground_required',
+          'operations': [],
+          'dispatched_actions': 0,
+          'unresolved_actions': 0,
+          'action_in_flight': false,
+        },
+      ];
+    }
+    throw StateError('Unexpected $method');
+  }
 }

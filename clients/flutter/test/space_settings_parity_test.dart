@@ -19,10 +19,7 @@ void main() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
       });
-      SharedPreferences.setMockInitialValues({
-        'language': 'en',
-        'permission_primer_v1': true,
-      });
+      SharedPreferences.setMockInitialValues({'language': 'en'});
       FlutterSecureStorage.setMockInitialValues({});
       await ExperiencePersona.loadManifest(bundle: fixture());
       addTearDown(() {
@@ -65,12 +62,6 @@ void main() {
         for (final label in ['Connectors', 'Phone schedules']) {
           expect(find.text(label), findsOneWidget, reason: 'persona: $persona');
         }
-        await tester.pageBack();
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-        await tester.tap(find.byKey(const ValueKey('home.menu')));
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
         await tester.tap(find.byKey(const ValueKey('drawer.settings')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
@@ -80,9 +71,16 @@ void main() {
               .expand((group) => group.rows.map((row) => row.$1))
               .toSet(),
         );
-        for (final key in ['model_services', 'devices', 'pet_avatar']) {
+        for (final key in [
+          'model_services',
+          'devices',
+          'pet_avatar',
+          'connectors',
+        ]) {
           expect(entries.last, contains(key), reason: 'persona: $persona');
         }
+        // Connectors replaced the separate online-tools page.
+        expect(entries.last, isNot(contains('mcp')));
         await tester.tap(find.text('Model services'));
         await tester.pump();
         await tester.pump();

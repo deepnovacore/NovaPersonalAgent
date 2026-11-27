@@ -441,6 +441,27 @@ class ConversationStore extends ChangeNotifier {
     }
   });
 
+  /// Records that the one-time "the on-device model only chats" hint was shown
+  /// in this conversation, so it never shows there again, not even after
+  /// [clearConversation]. Unknown rows are ignored.
+  Future<void> markLocalHintShown(String id) => _write((data) {
+    (data['conversations'] as List)
+            .where((row) => row['id'] == id)
+            .firstOrNull?['local_hint_shown'] =
+        true;
+  });
+
+  /// The on-device reply the one-time hint sits under: the first assistant
+  /// message the on-device model served (`served_by: "local"`), while the
+  /// conversation has not recorded the hint as shown.
+  static Map? localHintReply(Map conversation) {
+    if (conversation['local_hint_shown'] == true) return null;
+    return (conversation['messages'] as List? ?? const [])
+        .whereType<Map>()
+        .where((m) => m['role'] == 'assistant' && m['served_by'] == 'local')
+        .firstOrNull;
+  }
+
   Future<void> clearConversation(String id) => _write((data) {
     final item = (data['conversations'] as List).firstWhere(
       (e) => e['id'] == id,
@@ -553,6 +574,33 @@ class ConversationStore extends ChangeNotifier {
         messages.removeRange(user, messages.length);
         item.remove('active_turn');
       });
+
+  /// Takes back the newest turn, whose user message was stored at
+  /// [userTime]: that message and what the turn wrote after it. Rows that
+  /// arrived from outside meanwhile (task results, call transcripts) stay.
+  /// Returns false, changing nothing, unless that message is still the last
+  /// one the user sent.
+  Future<bool> retractTurn(String id, String userTime) => _write((data) {
+    final item = (data['conversations'] as List).firstWhere(
+      (e) => e['id'] == id,
+    );
+    final messages = item['messages'] as List;
+    final user = messages.lastIndexWhere(
+      (m) => m['role'] == 'user' && !_outside(m),
+    );
+    if (user < 0 || messages[user]['time'] != userTime) return false;
+    final kept = messages.skip(user + 1).where(_outside).toList();
+    messages
+      ..removeRange(user, messages.length)
+      ..addAll(kept);
+    item.remove('active_turn');
+    return true;
+  });
+
+  static bool _outside(dynamic message) =>
+      message['external'] == true ||
+      message['delegate_id'] != null ||
+      message['voice_item'] != null;
 
   /// Voice projections never enter a backbrain's tool call wire history.
   /// A late ASR final is inserted before the assistant response for its turn.
@@ -675,8 +723,16 @@ class ConversationStore extends ChangeNotifier {
       sent.remove('experience_pending');
       sent['experience_text'] = true;
     }
+    // Writing on after an on-device reply moves past the one-time hint.
+    if (!external &&
+        message['role'] == 'user' &&
+        localHintReply(item) != null) {
+      item['local_hint_shown'] = true;
+    }
     final saved = {
       ...Map<String, dynamic>.from(jsonDecode(jsonEncode(message)) as Map),
+      // Not part of whichever turn runs now, so retracting that turn keeps it.
+      if (external) 'external': true,
       'time': DateTime.now().toUtc().toIso8601String(),
     };
     messages.insert(

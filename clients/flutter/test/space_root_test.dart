@@ -279,6 +279,99 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     catalog.dispose();
   });
+  testWidgets('the Space chooser reached by switching offers the way back', (
+    tester,
+  ) async {
+    final space = SpaceRecord(
+      id: 'mine',
+      name: 'Mine',
+      mode: SpaceMode.standalone,
+    );
+    final catalog = SpaceCatalog(
+      persistence: MemorySpacePersistence()
+        ..value = jsonEncode({
+          'selected': space.id,
+          'spaces': [space.toJson()],
+        }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, onSwitch) =>
+              TextButton(onPressed: onSwitch, child: const Text('switch')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    const back = ValueKey('space.chooser.back');
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, isNull);
+    expect(find.byKey(back), findsOneWidget);
+    expect(find.byTooltip('返回'), findsOneWidget);
+    await tester.tap(find.byKey(back));
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, space.id);
+    expect(find.text('switch'), findsOneWidget);
+    // The system back gesture does the same.
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(back), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, space.id);
+    await tester.pumpWidget(const SizedBox.shrink());
+    catalog.dispose();
+  });
+  testWidgets('no back button on first launch or once the Space is gone', (
+    tester,
+  ) async {
+    final space = SpaceRecord(
+      id: 'mine',
+      name: 'Mine',
+      mode: SpaceMode.standalone,
+    );
+    final catalog = SpaceCatalog(
+      persistence: MemorySpacePersistence()
+        ..value = jsonEncode({
+          'selected': space.id,
+          'spaces': [space.toJson()],
+        }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, onSwitch) =>
+              TextButton(onPressed: onSwitch, child: const Text('switch')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('space.chooser.back')), findsOneWidget);
+    await catalog.removeSpace(space.id);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('space.chooser.back')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    catalog.dispose();
+
+    final fresh = SpaceCatalog(persistence: MemorySpacePersistence());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: fresh,
+          standalonePageBuilder: (_, _) => const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('space.chooser.back')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    fresh.dispose();
+  });
   testWidgets(
     'Create Space page paints an opaque background over the transparent theme',
     (tester) async {

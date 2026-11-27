@@ -89,6 +89,7 @@ class TaskOutcomeNotifier {
     TaskNoticeSink? post,
     bool Function()? isForeground,
     String Function()? language,
+    this.onTaskStarted,
   }) : post = post ?? _postSystem,
        isForeground = isForeground ?? appInForeground,
        language = language ?? (() => 'zh') {
@@ -99,6 +100,10 @@ class TaskOutcomeNotifier {
   final TaskNoticeSink onForeground, post;
   final bool Function() isForeground;
   final String Function() language;
+
+  /// A task (not the main chat) started in the foreground: one that may end
+  /// with a notification, so the shell can ask for permission now.
+  final VoidCallback? onTaskStarted;
   String? _running;
 
   static void _postSystem(TaskNotice notice) =>
@@ -123,7 +128,15 @@ class TaskOutcomeNotifier {
   void _changed() {
     if (host.busy) {
       // Cleared in the same frame busy drops, so remember it while running.
+      final started = _running == null;
       _running = host.activeConversationId ?? _running;
+      final id = _running;
+      if (started &&
+          id != null &&
+          id != ConversationStore.mainId &&
+          isForeground()) {
+        onTaskStarted?.call();
+      }
       return;
     }
     final id = _running;

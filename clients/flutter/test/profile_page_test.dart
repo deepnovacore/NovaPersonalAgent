@@ -265,6 +265,125 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
+  testWidgets(
+    'during a run keywords come first and the empty sections wait as skeletons',
+    (tester) async {
+      ProfileItem tag(String name) => ProfileItem(
+        section: 'keywords',
+        title: name,
+        text: '',
+        names: [name],
+      );
+      // Built the way the app builds it: the run's activity goes through
+      // the production factory, whatever content already exists.
+      Widget page(List<String> keywords, {required bool running}) =>
+          MaterialApp(
+            home: ProfilePage(
+              view: ProfileView.local(
+                value: {
+                  'entries': [
+                    {
+                      'key': 'keywords',
+                      'kind': 'profile',
+                      'text': '',
+                      'evidence_ids': ['e1'],
+                      'items': [
+                        for (final (i, word) in keywords.indexed)
+                          {
+                            'id': 'k$i',
+                            'text': word,
+                            'refs': ['e1'],
+                            'added_at': '2026-11-0${i + 1}T00:00:00Z',
+                          },
+                      ],
+                    },
+                  ],
+                },
+                running: running,
+              ),
+              progress: const Text('正在看你的对话…', key: ValueKey('line')),
+            ),
+          );
+      await tester.pumpWidget(page(['装机'], running: true));
+      expect(find.text('装机'), findsOneWidget);
+      expect(find.byKey(const ValueKey('line')), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('line'))).dy,
+        lessThan(tester.getTopLeft(find.text('装机')).dy),
+      );
+      // Work and interests have nothing yet: bars stand in their place,
+      // and one more chip may still come.
+      expect(find.byKey(const ValueKey('profile-skeleton')), findsNWidgets(2));
+      expect(
+        find.byKey(const ValueKey('profile-tag-skeleton')),
+        findsOneWidget,
+      );
+      double opacity(ProfileItem item) => tester
+          .widget<FadeTransition>(find.byKey(ValueKey('appear:${item.key}')))
+          .opacity
+          .value;
+      expect(opacity(tag('装机')), 1);
+      // A keyword written mid-run fades in once; the first one stays put.
+      await tester.pumpWidget(page(['装机', '显卡电源'], running: true));
+      expect(opacity(tag('显卡电源')), lessThan(1));
+      expect(opacity(tag('装机')), 1);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(opacity(tag('显卡电源')), 1);
+      // Run over: no placeholders are left.
+      await tester.pumpWidget(page(['装机', '显卡电源'], running: false));
+      expect(find.byKey(const ValueKey('profile-skeleton')), findsNothing);
+      expect(find.byKey(const ValueKey('profile-tag-skeleton')), findsNothing);
+      // Outside a run a new keyword simply appears.
+      await tester.pumpWidget(page(['装机', '显卡电源', '散热'], running: false));
+      expect(opacity(tag('散热')), 1);
+    },
+  );
+
+  testWidgets(
+    'paused or cut short before anything was written keeps its control',
+    (tester) async {
+      var taps = 0;
+      Widget line(String text, String label) => Row(
+        key: const ValueKey('line'),
+        children: [
+          Text(text),
+          TextButton(onPressed: () => taps++, child: Text(label)),
+        ],
+      );
+      // Paused: nothing to show, nothing being read, nothing to fix.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfilePage(
+            view: ProfileView.local(),
+            progress: line('已暂停整理', '继续'),
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('profile-empty')), findsOneWidget);
+      expect(find.text('已暂停整理'), findsOneWidget);
+      await tester.tap(find.text('继续'));
+      // A failure the system retries: no action card, the Retry stays.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfilePage(
+            view: ProfileView.local(code: 'rate_limited'),
+            progress: line('这次没整理完，下次打开接着来', '重试'),
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('profile-empty')), findsOneWidget);
+      expect(find.byKey(const ValueKey('profile-action')), findsNothing);
+      await tester.tap(find.text('重试'));
+      expect(taps, 2);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('line'))).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const ValueKey('profile-empty'))).dy,
+        ),
+      );
+    },
+  );
+
   testWidgets('truly empty: Nova starts the conversation', (tester) async {
     var chats = 0, sources = 0;
     await pump(

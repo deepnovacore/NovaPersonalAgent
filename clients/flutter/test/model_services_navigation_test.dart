@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,12 @@ import 'package:nova_mobile/ui/app.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
+import 'dart:convert';
+import 'dart:io';
+import 'package:nova_mobile/local_models/local_model_catalog.dart';
+import 'package:nova_mobile/local_models/local_runtime.dart';
+import 'package:nova_mobile/voice/voice_settings.dart';
+import 'support/local_model_fixture.dart';
 
 void main() {
   testWidgets(
@@ -61,14 +68,37 @@ void main() {
       expect(find.text('Separate model · organizer'), findsOneWidget);
       await tester.tap(find.text('Information processing'));
       await tester.pumpAndSettle();
-      expect(find.text('Current: Separate model · organizer'), findsOneWidget);
-      await tester.tap(find.text('Follow chat model'));
+      final follow = find.byKey(const ValueKey('support.follow'));
+      expect(
+        tester
+            .widget<CupertinoSwitch>(
+              find.descendant(
+                of: follow,
+                matching: find.byType(CupertinoSwitch),
+              ),
+            )
+            .value,
+        false,
+      );
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('model.name')))
+            .controller!
+            .text,
+        'organizer',
+      );
+      await tester.tap(follow);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('model.save')));
       await tester.pumpAndSettle();
       expect(find.text('Follow chat model'), findsOneWidget);
-      for (final entry in ['Conversation model', 'Voice services']) {
+      for (final (entry, leave) in [
+        ('Conversation model', find.byType(BackButton)),
+        ('Voice services', find.text('Cancel')),
+      ]) {
         await tester.tap(find.text(entry));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Cancel'));
+        await tester.tap(leave.last);
         await tester.pumpAndSettle();
         expect(find.text('Model services'), findsOneWidget);
         expect(find.text('Information processing'), findsOneWidget);
@@ -83,6 +113,67 @@ void main() {
       expect(find.text('Configure keys'), findsOneWidget);
       expect(find.text('Providers'), findsOneWidget);
       expect(find.text('hidden-key'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'model services lists the offline voice pack and on-device chat on a supported phone',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'language': 'en'});
+      FlutterSecureStorage.setMockInitialValues({
+        VoiceSettings.storageKey: jsonEncode(
+          const VoiceConfiguration()
+              .copyWith(
+                pipeline: VoicePipeline.cascaded,
+                asrProvider: SpeechProvider.local,
+                asr: VoiceConfiguration.speechDefaults(
+                  SpeechProvider.local,
+                  asr: true,
+                ),
+              )
+              .toJson(),
+        ),
+      });
+      final root = Directory.systemTemp.createTempSync('nova-local-ui');
+      addTearDown(() => root.deleteSync(recursive: true));
+      LocalRuntime.debugInstance = fakeRuntime(
+        installedManager(root, installed: [iosDefaultAsrId, iosDefaultTtsId]),
+      );
+      addTearDown(() => LocalRuntime.debugInstance = null);
+      final store = ConversationStore(MemoryLifePersistence());
+      await store.open();
+      final host = AgentCoreHost(store: store, settings: ModelSettings());
+      addTearDown(host.dispose);
+      await tester.pumpWidget(
+        NovaApp(
+          audio: FakeAudio(),
+          requestMicrophone: () async => false,
+          agentCore: host,
+          lifeHost: LifeHost(repository: LocalLife(MemoryLifePersistence())),
+          preferences: Preferences(await SharedPreferences.getInstance()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Model services'));
+      await tester.pumpAndSettle();
+      expect(find.text('On-device voice'), findsOneWidget);
+      expect(find.text('Offline voice and on-device chat'), findsOneWidget);
+      expect(find.text('Offline voice pack'), findsOneWidget);
+      expect(find.text('Installed'), findsOneWidget);
+      expect(find.text('On-device chat model'), findsOneWidget);
+      expect(
+        find.textContaining('On-device models can only chat.'),
+        findsOneWidget,
+      );
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());
