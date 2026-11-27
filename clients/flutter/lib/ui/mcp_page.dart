@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../mcp/mcp_client.dart';
 import '../mcp/mcp_hub.dart';
 import '../mcp/mcp_tool_source.dart';
 import 'components.dart';
+import 'connector_row.dart';
 import 'theme.dart';
 
 /// A token alone becomes `Authorization: Bearer …`. A header name, a colon
@@ -28,9 +28,6 @@ Map<String, String>? mcpAuthHeaders(String line) {
       : {'Authorization': 'Bearer $token'};
 }
 
-/// What a tap on the Bailian line does, when it does anything.
-enum BailianFix { addKey, replaceKey, switchOn, retry }
-
 /// Custom MCP servers on the Connectors page: their rows, adding, removing
 /// and accepting changed tools. The page owns where they sit; this owns what
 /// they do.
@@ -46,13 +43,6 @@ class McpServerRows {
 
   List<McpToolSource> get custom =>
       hub.sources.where((e) => !e.server.builtin).toList();
-
-  /// Built-in Bailian services whose tool list changed. They get a row only
-  /// then, so the user can review and accept the change.
-  List<McpToolSource> get builtinUpdates => [
-    for (final source in hub.sources)
-      if (source.server.builtin && source.hasUpdate) source,
-  ];
 
   bool get canAdd => !adding.value && custom.length < McpHub.serverLimit;
 
@@ -74,66 +64,82 @@ class McpServerRows {
     _ => source.server.name,
   };
 
-  /// One line for the Bailian-provided lookups (web search, Amap): whether
-  /// they work now, and what a tap does when they don't.
-  ({String text, BailianFix? fix}) bailianAvailability() {
-    final builtin = hub.sources.where((e) => e.server.builtin).toList();
-    if (!hub.hasBailianKey) {
-      return (
-        text: t('现在没有百炼密钥，点这里填一把。', 'No Bailian key yet. Tap to add one.'),
-        fix: BailianFix.addKey,
-      );
-    }
-    // A key is saved but nothing loaded at all (storage, say): try again.
-    if (builtin.isEmpty) return _unreachable;
-    if (builtin.every((e) => e.status == McpStatus.ready)) {
-      return (text: t('现在可用。', 'Available now.'), fix: null);
-    }
-    if (builtin.any((e) => e.status == McpStatus.unauthorized)) {
-      return (
-        text: t(
-          '密钥无效或已失效，点这里换一把。',
-          'The key is invalid or revoked. Tap to replace it.',
-        ),
-        fix: BailianFix.replaceKey,
-      );
-    }
-    if (builtin.any((e) => e.status == McpStatus.notEnabled)) {
-      return (
-        text: t(
-          '密钥已填，但还没开通，点这里去百炼开通。',
-          'Key saved but not switched on. Tap to switch it on in Bailian.',
-        ),
-        fix: BailianFix.switchOn,
-      );
-    }
-    if (builtin.any((e) => e.status == McpStatus.unreachable)) {
-      return _unreachable;
-    }
-    return (text: t('正在连接…', 'Connecting…'), fix: null);
-  }
-
-  ({String text, BailianFix? fix}) get _unreachable => (
-    text: t('连不上，点这里重试。', 'Can’t reach it. Tap to retry.'),
-    fix: BailianFix.retry,
-  );
+  McpToolSource? _builtin(String id) => hub.sources
+      .where((e) => e.server.builtin && e.server.id == id)
+      .firstOrNull;
 
   Future<void> openBailianConsole() => launchUrl(
     Uri.parse(McpHub.bailianConsole),
     mode: LaunchMode.externalApplication,
   );
 
+  /// Web search always works: without a Bailian key, or while Bailian is
+  /// down, the hosted sources that need no key answer instead. Its row only
+  /// has something to do when Bailian's search tools changed.
+  Widget searchRow(BuildContext context) {
+    final source = _builtin('search');
+    final changed = source != null && source.hasUpdate;
+    return ConnectorRow(
+      id: 'search',
+      icon: AppIconTile.search(),
+      title: t('联网搜索', 'Web search'),
+      language: language,
+      end: ConnectorState(
+        changed ? t('工具有变化', 'Tools changed') : t('已连接', 'Connected'),
+      ),
+      onTap: changed ? () => unawaited(review(context, source)) : null,
+    );
+  }
+
+  /// Amap comes with a Bailian key: Connect adds one, and a key that stopped
+  /// working is the one amber fix.
+  Widget amapRow(BuildContext context, {Future<void> Function()? onAddKey}) {
+    final source = _builtin('amap');
+    void retry() => unawaited(hub.reload());
+    final unreachable = ConnectorState(t('连不上', 'Can’t connect'));
+    final (end, onTap) = !hub.hasBailianKey
+        ? (ConnectorConnect(onAddKey), onAddKey)
+        : source == null
+        // A key is saved but nothing loaded at all (storage, say).
+        ? (unreachable, retry)
+        : switch (source.status) {
+            McpStatus.ready when source.hasUpdate => (
+              ConnectorState(t('工具有变化', 'Tools changed')),
+              () => unawaited(review(context, source)),
+            ),
+            McpStatus.ready => (ConnectorState(t('已连接', 'Connected')), null),
+            McpStatus.unauthorized => (
+              ConnectorFix(t('重新连接', 'Reconnect'), onAddKey),
+              onAddKey,
+            ),
+            McpStatus.notEnabled => (
+              ConnectorFix(
+                t('去开启', 'Turn on'),
+                () => unawaited(openBailianConsole()),
+              ),
+              () => unawaited(openBailianConsole()),
+            ),
+            McpStatus.unreachable => (unreachable, retry),
+            McpStatus.unknown => (
+              ConnectorState(t('正在连接…', 'Connecting…')),
+              null,
+            ),
+          };
+    return ConnectorRow(
+      id: 'amap',
+      icon: AppIconTile.amap(),
+      title: t('高德地图', 'Amap'),
+      language: language,
+      end: end,
+      onTap: onTap == null ? null : () => onTap(),
+    );
+  }
+
   String _state(McpToolSource source) => switch (source.status) {
-    McpStatus.ready => t(
-      '已连接 · ${source.toolNames.length} 个工具',
-      'Connected · ${source.toolNames.length} tools',
-    ),
-    McpStatus.unauthorized => t(
-      '服务器拒绝了访问，检查访问令牌。',
-      'The server refused access. Check the access token.',
-    ),
-    McpStatus.unreachable ||
-    McpStatus.notEnabled => t('暂时连不上，点这里重试。', 'Can’t connect. Tap to retry.'),
+    _ when source.hasUpdate => t('工具有变化', 'Tools changed'),
+    McpStatus.ready => t('已连接', 'Connected'),
+    McpStatus.unauthorized => t('被拒绝', 'Refused'),
+    McpStatus.unreachable || McpStatus.notEnabled => t('连不上', 'Can’t connect'),
     McpStatus.unknown => t('正在连接…', 'Connecting…'),
   };
 
@@ -141,8 +147,9 @@ class McpServerRows {
   static String _readable(String name) =>
       name.replaceAll(RegExp(r'[_\-.]+'), ' ').trim();
 
-  Future<void> _tap(BuildContext context, McpToolSource source) async {
-    if (source.hasUpdate) {
+  /// Shows a server's changed tools and adopts them once accepted.
+  Future<void> review(BuildContext context, McpToolSource source) async {
+    {
       // Acceptance pins exactly the list on screen. If it changed while the
       // sheet was up, show the new one instead of pinning it unseen.
       String? note;
@@ -175,8 +182,6 @@ class McpServerRows {
           'The tools changed again just now. Take another look.',
         );
       }
-    } else if (source.status != McpStatus.ready) {
-      await hub.reload();
     }
   }
 
@@ -289,48 +294,37 @@ class McpServerRows {
     }
   }
 
-  Future<void> _remove(BuildContext context, McpToolSource source) async {
+  /// A custom server's tap: review changed tools, retry, or remove. Removing
+  /// deletes its saved token, so it sits one step away, and stays possible
+  /// without accepting a change first.
+  Future<void> _options(BuildContext context, McpToolSource source) async {
     final choice = await showNovaActions(
       context,
       language: language,
-      title: t(
-        '移除「${_name(source)}」？Nova 不会再用它，保存的访问令牌也会删掉。',
-        'Remove “${_name(source)}”? Nova stops using it and its saved token is deleted.',
-      ),
-      actions: [(value: 'remove', label: t('移除', 'Remove'), destructive: true)],
+      title: _name(source),
+      actions: [
+        if (source.hasUpdate)
+          (
+            value: 'review',
+            label: t('查看变化', 'Review changes'),
+            destructive: false,
+          )
+        else if (source.status != McpStatus.ready)
+          (value: 'retry', label: t('重试', 'Retry'), destructive: false),
+        (value: 'remove', label: t('移除', 'Remove'), destructive: true),
+      ],
     );
+    if (choice == 'review' && context.mounted) await review(context, source);
+    if (choice == 'retry') await hub.reload();
     if (choice == 'remove') await hub.removeServer(source.server.id);
   }
 
-  Widget tile(BuildContext context, McpToolSource source) => NovaTile(
-    key: ValueKey('mcp-${source.server.id}'),
+  Widget tile(BuildContext context, McpToolSource source) => ConnectorRow(
+    id: 'mcp-${source.server.id}',
+    icon: AppIconTile.mcp(),
     title: _name(source),
-    titleLines: 1,
-    subtitle: Text(
-      source.hasUpdate
-          ? t('工具有变化，点这里查看。', 'Its tools changed. Tap to review.')
-          : _state(source),
-    ),
-    leading: NovaIconTile(switch (source.server.id) {
-      'search' when source.server.builtin => LucideIcons.search,
-      'amap' when source.server.builtin => LucideIcons.mapPin,
-      _ => LucideIcons.plug,
-    }),
-    onTap: source.status == McpStatus.ready && !source.hasUpdate
-        ? null
-        : () => _tap(context, source),
-    // Built-ins come with the Bailian key; there is nothing to remove.
-    trailing: source.server.builtin
-        ? null
-        : CupertinoButton(
-            key: ValueKey('mcp-remove-${source.server.id}'),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            minimumSize: const Size(44, 44),
-            onPressed: () => _remove(context, source),
-            child: Text(
-              t('移除', 'Remove'),
-              style: TextStyle(color: Nova.accent, fontSize: 15),
-            ),
-          ),
+    language: language,
+    end: ConnectorState(_state(source)),
+    onTap: () => unawaited(_options(context, source)),
   );
 }

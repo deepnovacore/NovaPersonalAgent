@@ -66,6 +66,7 @@ import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
 import '../permissions/system_permissions.dart';
+import '../weather/weather_connector.dart';
 import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
@@ -342,6 +343,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The photo library as tagged on this phone (iOS, personal standalone
   /// Space only); null elsewhere and until its file is open.
   PhotoIndexer? _photos;
+  Future<void>? _photosOpening;
+
+  /// The Weather connector (iOS, personal standalone Space only).
+  WeatherConnector? _weather;
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
   int _profileRevision = 0;
@@ -836,6 +841,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             now: DateTime.now(),
                             language: language,
                           ),
+                    readWeather: iosTasks == null
+                        ? null
+                        : () async =>
+                              await _weather?.now() ??
+                              {
+                                'available': false,
+                                'reason': 'weather_not_connected',
+                              },
                     automaticExecution: true,
                     external: [_mcp],
                     browser: browser == null
@@ -915,7 +928,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
             defaultTargetPlatform == TargetPlatform.iOS) {
-          unawaited(_openPhotos().catchError((Object _) {}));
+          _openWeather();
+          // A failed open leaves Photos on Connect, which opens it again.
+          unawaited(
+            _openPhotos().catchError((Object error) {
+              debugPrint('photos: could not open the index: $error');
+            }),
+          );
         }
         phoneVoice!.onRestorePresentation = () async {
           final call = phoneVoice;
@@ -1440,8 +1459,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   /// Opens the photo index of this Space and starts tagging if Photos is
-  /// allowed and connected. Never prompts.
-  Future<void> _openPhotos() async {
+  /// allowed and connected. Never prompts. Concurrent calls share one open;
+  /// a failed one can be tried again.
+  Future<void> _openPhotos() => _photosOpening ??= _openPhotosOnce()
+      .whenComplete(() => _photosOpening = null);
+
+  Future<void> _openPhotosOnce() async {
     if (_photos != null) return;
     final directory = await SpaceStorage.directory();
     final index = PhotoIndex(
@@ -2291,6 +2314,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _permissions.removeListener(_photoAccessChanged);
     _photos?.removeListener(_photosChanged);
     _photos?.dispose();
+    _weather?.removeListener(_weatherChanged);
+    _weather?.dispose();
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
@@ -2931,6 +2956,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     dictationAudio: audio,
                                     requestMicrophone: requestMicrophone,
                                     voiceSettings: voiceSettings,
+                                    onConnectWeather:
+                                        _weather == null || _weather!.connected
+                                        ? null
+                                        : _connectWeather,
                                     externalTaskBusy:
                                         voiceDelegates?.busy == true &&
                                         (voiceDelegates?.conversationId ==
