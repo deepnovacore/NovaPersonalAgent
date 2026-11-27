@@ -57,10 +57,10 @@ class SpaceClientState extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> effects = {};
   final Set<String> completedOperations = {};
 
-  /// Final receipts of `schedule.*` intents by op id, with the Host's `result`
-  /// or error code. Kept in memory for the command that waits on one; a
-  /// schedule intent never lingers in [pending] once it is settled.
-  final Map<String, Map<String, dynamic>> scheduleReceipts = {};
+  /// Final receipts of awaited intents ([awaitedKind]) by op id, with the
+  /// Host's `result` or error code. Kept in memory for the command that waits
+  /// on one; such an intent never lingers in [pending] once it is settled.
+  final Map<String, Map<String, dynamic>> awaitedReceipts = {};
   final Map<String, Map<String, dynamic>> chunks = {};
   int cursor = 0;
   bool hostOnline = false;
@@ -201,6 +201,17 @@ class SpaceClientState extends ChangeNotifier {
   }
 
   final _legacyCorrectionReceipts = <String>{};
+
+  /// Intents whose caller waits for the Host's answer: schedule changes and
+  /// profile edits. Their last receipts stay readable in [awaitedReceipts].
+  static bool awaitedKind(Object? kind) =>
+      '$kind'.startsWith('schedule.') ||
+      const {
+        'profile.suppress',
+        'profile.about',
+        'memory.forget',
+      }.contains(kind);
+
   static bool _isProfileCorrection(Object? kind, Object? input) =>
       kind == 'source.input' && input is Map && input['kind'] == 'correction';
 
@@ -698,16 +709,15 @@ class SpaceClientState extends ChangeNotifier {
         }
       }
     }
-    final schedule = '${item['kind']}'.startsWith('schedule.');
-    if (schedule && event['status'] != 'pending') {
-      scheduleReceipts.remove(opId);
-      scheduleReceipts[opId as String] = {
+    if (awaitedKind(item['kind']) && event['status'] != 'pending') {
+      awaitedReceipts.remove(opId);
+      awaitedReceipts[opId as String] = {
         'status': event['status'],
         'result': ?event['result'],
         'error': ?event['error'],
       };
-      if (scheduleReceipts.length > 32) {
-        scheduleReceipts.remove(scheduleReceipts.keys.first);
+      if (awaitedReceipts.length > 32) {
+        awaitedReceipts.remove(awaitedReceipts.keys.first);
       }
     }
     if (event['status'] == 'accepted') {
@@ -720,7 +730,7 @@ class SpaceClientState extends ChangeNotifier {
           p['input'] = _remap(_copy(p['input'] as Map), remaps);
         }
       }
-    } else if (schedule &&
+    } else if (awaitedKind(item['kind']) &&
         (event['status'] == 'conflict' || event['status'] == 'rejected')) {
       // The waiting command reports the refusal; nothing is left to resolve.
       pending.remove(item);

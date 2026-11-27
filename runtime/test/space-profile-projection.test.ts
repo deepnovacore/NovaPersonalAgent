@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import type {PersonalAgentHost} from '../src/personal-agent/host.js';
-import {displaySnapshot} from '../src/space-host/projection.js';
+import {displaySnapshot,PROFILE_PRIVATE_BYTES} from '../src/space-host/projection.js';
 import {profileContract,profileEntryIds,timelineCardContract,timelineFeedContract} from '../src/personal-agent/display-contract.js';
 
 const portrait=(text:string)=>({about:{text,refs:[{entry_id:'private-source',version:1}]},work:[{title:'Current work',text:'Work summary',refs:[{entry_id:'private-work',version:1}]}],interests:[{text:'Interest',refs:[{entry_id:'private-interest',version:1}]}]});
@@ -10,11 +10,11 @@ function project(profile:{about:string;version:number},preparation:Record<string
  return displaySnapshot(host);
 }
 /** The structured profile as the display contract defines it: `interest_items` in the contract's `interests` slot. */
-const contractView=(value:NonNullable<ReturnType<typeof project>['profile_presentation']>)=>{const {source:_source,interests:_lines,interest_items,...rest}=value;return {...rest,interests:interest_items}}
+const contractView=(value:NonNullable<ReturnType<typeof project>['profile_presentation']>)=>{const {source:_source,interests:_lines,interest_items,about_author:_author,about_version:_version,...rest}=value;return {...rest,interests:interest_items}}
 test('profile presentation uses the current portrait and keeps the legacy profile field readable',()=>{
  const original={about:'',version:0},snapshot=project(original,{draft:portrait('Current portrait'),last_success:{draft:portrait('Old portrait')}});
  assert.equal(snapshot.profile,original);
- assert.deepEqual(snapshot.profile_presentation,{about:'Current portrait',work:[{id:profileEntryIds('w',['Current work'])[0]!,title:'Current work',text:'Work summary'}],interests:['Interest'],interest_items:[{id:profileEntryIds('i',['Interest'])[0]!,label:'Interest',detail:''}],keywords:[],source:'current'});
+ assert.deepEqual(snapshot.profile_presentation,{about_author:'nova',about:'Current portrait',work:[{id:profileEntryIds('w',['Current work'])[0]!,title:'Current work',text:'Work summary'}],interests:['Interest'],interest_items:[{id:profileEntryIds('i',['Interest'])[0]!,label:'Interest',detail:''}],keywords:[],source:'current'});
  assert.ok(profileContract.safeParse(contractView(snapshot.profile_presentation)).success);
  assert.equal(JSON.stringify(snapshot).includes('private-'),false);
  assert.equal(JSON.stringify(snapshot).includes('refs'),false);
@@ -31,7 +31,7 @@ test('a hand-written introduction no longer overrides the portrait; it only show
  const withPortrait=project(legacy,{draft:portrait('Current portrait'),last_success:{draft:portrait('Old portrait')}})
  assert.equal(withPortrait.profile,legacy,'the old field stays readable');assert.equal(withPortrait.profile_presentation?.about,'Current portrait');assert.equal(withPortrait.profile_presentation?.source,'current')
  const before=project(legacy,{draft:null})
- assert.deepEqual(before.profile_presentation,{about:'Manual introduction',work:[],interests:[],interest_items:[],keywords:[],source:'empty'})
+ assert.deepEqual(before.profile_presentation,{about_author:'you',about:'Manual introduction',work:[],interests:[],interest_items:[],keywords:[],source:'empty'})
 });
 test('a stale successful portrait remains readable while an unavailable update has no current draft',()=>{
  const snapshot=project({about:'',version:0},{status:'failed',draft:null,last_success:{draft:portrait('Last good portrait'),sources:[{id:'private-source',label:'Private source'}]}});
@@ -139,3 +139,30 @@ test('the persona remark reaches paired devices only once it is written',()=>{
  assert.equal('profile_remark' in project({about:'',version:0},{},{profile_remark:null}),false);
  assert.equal(project({about:'',version:0},{},{profile_remark:'你把周报当作品打磨。'}).profile_remark,'你把周报当作品打磨。');
 });
+
+test('the user\'s own introduction wins, every device sees memory, and only the owner sees sources',()=>{
+ const memory=[
+  {id:'m1',version:3,kind:'preference',content:'喜欢安静的咖啡馆',status:'active',observed_at:'2026-11-02T00:00:00Z',editable:true},
+  {id:'m2',version:1,kind:'goal',content:'年底跑完半马',status:'active',observed_at:'2026-11-05T00:00:00Z'},
+  {id:'m3',version:2,kind:'fact',content:'已经忘掉的',status:'forgotten',observed_at:'2026-11-06T00:00:00Z'},
+  {id:'m4',version:null,kind:'fact',content:'没有版本',status:'active',observed_at:'2026-11-07T00:00:00Z'},
+ ]
+ const preparation={draft:portrait('Nova portrait'),written_about:{text:'我自己写的',version:4,at:'2026-11-20T00:00:00Z'},item_sources:{about:[{observed_at:'2026-11-01T00:00:00Z',type:'im',text:'原文'}]}}
+ const host=(owner:boolean)=>displaySnapshot({options:{memory:()=>undefined},snapshot:()=>({revision:1,profile_preparation:{status:'ready',...preparation},memory:{entries:memory},settings:{timezone:'UTC'},capabilities:{schedules:false},timeline:{cards:[]},feed:[]}),schedules:{list:()=>[],history:()=>[]},life:{snapshot:()=>({profile:{about:'',version:0},goals:[],todos:[],ideas:[]})},notifications:{display:()=>[]},spaceChatMessages:()=>[]} as unknown as PersonalAgentHost,undefined,[],owner)
+ const shared=host(false)
+ assert.equal(shared.profile_presentation?.about,'我自己写的');assert.equal(shared.profile_presentation?.about_author,'you');assert.equal(shared.profile_presentation?.about_version,4)
+ assert.deepEqual(shared.profile_memory,[{id:'m2',version:1,kind:'goal',text:'年底跑完半马',created_at:'2026-11-05T00:00:00Z',editable:true},{id:'m1',version:3,kind:'preference',text:'喜欢安静的咖啡馆',created_at:'2026-11-02T00:00:00Z',editable:true}])
+ assert.equal(shared.profile_sources,undefined,'sources are private prose')
+ assert.deepEqual(host(true).profile_sources,preparation.item_sources)
+ // Cleared: Nova's introduction is back.
+ preparation.written_about={text:'',version:5,at:'2026-11-21T00:00:00Z'}
+ assert.equal(host(false).profile_presentation?.about,'Nova portrait');assert.equal(host(false).profile_presentation?.about_author,'nova')
+ assert.equal(host(true).profile_truncated,undefined)
+ // Past 256 KiB, sources go first, then the oldest memories.
+ preparation.item_sources=Object.fromEntries(Array.from({length:60},(_,n)=>['i_'+n,Array.from({length:5},()=>({observed_at:'2026-11-01T00:00:00Z',type:'im',text:'原'.repeat(2000)}))])) as typeof preparation.item_sources
+ const cut=host(true),bytes=Buffer.byteLength(JSON.stringify({memory:cut.profile_memory,sources:cut.profile_sources}))
+ assert.equal(cut.profile_truncated,true);assert.ok(bytes<=PROFILE_PRIVATE_BYTES,String(bytes));assert.ok(Object.keys(cut.profile_sources!).length>0&&Object.keys(cut.profile_sources!).length<60)
+ assert.equal(cut.profile_memory?.length,2,'memory is kept while cutting sources is enough')
+ assert.ok('i_0' in cut.profile_sources!,'the first entries are kept')
+ assert.equal(host(false).profile_truncated,undefined,'a device without sources is not cut')
+})
