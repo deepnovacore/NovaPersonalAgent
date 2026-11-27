@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -95,6 +96,25 @@ class _ProfilePageState extends State<ProfilePage> {
   int? _seenBefore;
   bool _visited = false;
 
+  /// The open photo days sheet, closed as soon as the photos are hidden
+  /// (access revoked, or the selection changed and is not checked yet).
+  BuildContext? _photoSheet;
+  PhotoCount? _photoSheetCount;
+  bool _photoSheetPlace = false;
+
+  /// Whether the page still shows [shown] exactly as it was when its sheet
+  /// was asked for: same kind (label or place), name, count and days.
+  bool _stillShown(PhotoCount shown, {required bool place}) {
+    final photos = widget.view.photos;
+    if (photos == null || !photos.hasContent) return false;
+    return (place ? photos.places : photos.labels).any(
+      (c) =>
+          c.name == shown.name &&
+          c.count == shown.count &&
+          listEquals(c.days, shown.days),
+    );
+  }
+
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   String get _failedText => t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?');
 
@@ -112,6 +132,21 @@ class _ProfilePageState extends State<ProfilePage> {
 
   void _changed() {
     if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final sheet = _photoSheet, shown = _photoSheetCount;
+    if (sheet == null || !sheet.mounted || shown == null) return;
+    // The sheet shows the label or place as it was when opened; any change
+    // to it (photos deselected, access revoked) closes it rather than keep
+    // stale days and counts on screen.
+    if (!_stillShown(shown, place: _photoSheetPlace)) {
+      _photoSheet = null;
+      _photoSheetCount = null;
+      Navigator.of(sheet).pop();
+    }
   }
 
   @override
@@ -946,7 +981,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     children: [
                       for (final (i, place) in photos.places.take(3).indexed)
                         InkWell(
-                          onTap: () => _photoDays(place),
+                          onTap: () => _photoDays(place, place: true),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -997,58 +1032,80 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   /// The days a label or place shows up on, newest first.
-  Future<void> _photoDays(PhotoCount count) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheet) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: 12),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-            child: Text(
-              count.name,
-              style: TextStyle(
-                color: Nova.text,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-              ),
+  Future<void> _photoDays(PhotoCount count, {bool place = false}) async {
+    _photoSheetCount = count;
+    _photoSheetPlace = place;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) {
+        _photoSheet = sheet;
+        // The page may have changed between the tap and this first build;
+        // a sheet for what is no longer shown closes before it shows.
+        if (!_stillShown(count, place: place)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (sheet.mounted && _photoSheet == sheet) {
+              _photoSheet = null;
+              Navigator.of(sheet).pop();
+            }
+          });
+          return const SizedBox.shrink();
+        }
+        return _photoDaysSheet(sheet, count);
+      },
+    );
+    _photoSheet = null;
+    _photoSheetCount = null;
+  }
+
+  Widget _photoDaysSheet(BuildContext sheet, PhotoCount count) => SafeArea(
+    child: ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.only(bottom: 12),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+          child: Text(
+            count.name,
+            style: TextStyle(
+              color: Nova.text,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              t(
-                '近 90 天 ${_number(count.count)} 张，在 ${count.days.length} 天里',
-                '${_number(count.count)} photos on ${count.days.length} days in the last 90',
-              ),
-              style: TextStyle(color: Nova.secondary, fontSize: 15),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Text(
+            t(
+              '近 90 天 ${_number(count.count)} 张，在 ${count.days.length} 天里',
+              '${_number(count.count)} photos on ${count.days.length} days in the last 90',
+            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 15),
+          ),
+        ),
+        for (final day in count.days.take(10))
+          ListTile(
+            dense: true,
+            title: Text(_photoDate(day.day)),
+            trailing: Text(
+              t('${day.count} 张', '${day.count}'),
+              style: TextStyle(color: Nova.secondary, fontSize: 13),
             ),
           ),
-          for (final day in count.days.take(10))
-            ListTile(
-              dense: true,
-              title: Text(_photoDate(day.day)),
-              trailing: Text(
-                t('${day.count} 张', '${day.count}'),
-                style: TextStyle(color: Nova.secondary, fontSize: 13),
-              ),
+        if (widget.onOpenPhotos != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: TextButton(
+              key: const ValueKey('profile-photos-open'),
+              onPressed: () {
+                Navigator.of(sheet).pop();
+                widget.onOpenPhotos!();
+              },
+              child: Text(t('在系统相册里看这些照片', 'See these in Photos')),
             ),
-          if (widget.onOpenPhotos != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: TextButton(
-                key: const ValueKey('profile-photos-open'),
-                onPressed: () {
-                  Navigator.of(sheet).pop();
-                  widget.onOpenPhotos!();
-                },
-                child: Text(t('在系统相册里看这些照片', 'See these in Photos')),
-              ),
-            ),
-        ],
-      ),
+          ),
+      ],
     ),
   );
 

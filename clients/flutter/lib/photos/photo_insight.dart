@@ -15,10 +15,14 @@ abstract interface class PhotoNative {
   /// Ids of the last [days] (newest first), ids edited since [token], and
   /// the token to pass next time.
   Future<Map<String, dynamic>> pending({String? token, int days = 90});
+
+  /// [owner] names the indexer asking; place lookups follow only its own
+  /// [setPlaces] switch.
   Future<Map<String, dynamic>> analyze(
     List<String> ids, {
     required bool places,
     required String language,
+    String owner = '',
   });
   Future<bool> openPhotos();
   Future<bool> manageLimited();
@@ -26,8 +30,8 @@ abstract interface class PhotoNative {
   /// Calls [onChanged] when the library or the limited selection changes.
   void listen(void Function() onChanged);
 
-  /// Stops (or allows) place lookups at once, even mid-batch.
-  Future<void> setPlaces(bool allowed);
+  /// Stops (or allows) place lookups at once, even mid-batch, for [owner].
+  Future<void> setPlaces(bool allowed, {String owner = ''});
 }
 
 class ChannelPhotoNative implements PhotoNative {
@@ -52,7 +56,13 @@ class ChannelPhotoNative implements PhotoNative {
     List<String> ids, {
     required bool places,
     required String language,
-  }) => _call('analyze', {'ids': ids, 'places': places, 'language': language});
+    String owner = '',
+  }) => _call('analyze', {
+    'ids': ids,
+    'places': places,
+    'language': language,
+    'owner': owner,
+  });
   @override
   Future<bool> openPhotos() async =>
       await _channel.invokeMethod<bool>('openPhotos') ?? false;
@@ -60,9 +70,12 @@ class ChannelPhotoNative implements PhotoNative {
   Future<bool> manageLimited() async =>
       await _channel.invokeMethod<bool>('manageLimited') ?? false;
   @override
-  Future<void> setPlaces(bool allowed) async {
+  Future<void> setPlaces(bool allowed, {String owner = ''}) async {
     try {
-      await _channel.invokeMethod<Object?>('places', {'allowed': allowed});
+      await _channel.invokeMethod<Object?>('places', {
+        'allowed': allowed,
+        'owner': owner,
+      });
     } catch (_) {}
   }
 
@@ -122,9 +135,16 @@ class PhotoIndexer extends ChangeNotifier {
 
   /// Library changes seen, and the last one a run has reconciled. Until it
   /// catches up, deselected photos may still be in the index, so readers
-  /// get nothing ([reconciled]).
-  int _changes = 0, _reconciledChanges = 0;
+  /// get nothing ([reconciled]). It starts one behind: the selection may
+  /// have shrunk while Nova was closed, so the index loaded from disk is
+  /// unread until a run has checked it against the current access.
+  int _changes = 1, _reconciledChanges = 0;
   bool get reconciled => _reconciledChanges >= _changes;
+
+  /// Treats what the index holds as unchecked and starts (or queues) a run
+  /// that checks it against the current access: back on screen, or access
+  /// changed. Readers get nothing until that run has pruned.
+  void recheck() => _libraryChanged();
 
   void _libraryChanged() {
     if (_disposed) return;
@@ -136,6 +156,11 @@ class PhotoIndexer extends ChangeNotifier {
       unawaited(run());
     }
   }
+
+  /// Names this indexer to the native side, whose place switch is per owner.
+  final String _owner =
+      'indexer-${++_owners}-${DateTime.now().microsecondsSinceEpoch}';
+  static int _owners = 0;
 
   final PhotoIndex index;
   final PhotoNative native;
@@ -197,6 +222,7 @@ class PhotoIndexer extends ChangeNotifier {
     await refreshAccess();
     if (!readable || !_isForeground()) return;
     final changesSeen = _changes;
+    final refillSeen = index.refillRequests;
     final Map<String, dynamic> pending;
     try {
       pending = await native.pending(token: index.token, days: days);
@@ -232,7 +258,11 @@ class PhotoIndexer extends ChangeNotifier {
     if (changesSeen > _reconciledChanges) _reconciledChanges = changesSeen;
     _notify();
     if (todo.isEmpty) {
-      await index.apply(token: pending['token'] as String?, refilled: true);
+      await index.apply(
+        token: pending['token'] as String?,
+        refilledAt: refillSeen,
+      );
+      if (index.refill) _again = true;
       return;
     }
     final lease = _lease();
@@ -255,6 +285,7 @@ class PhotoIndexer extends ChangeNotifier {
             chunk,
             places: index.usePlaces,
             language: language,
+            owner: _owner,
           );
         } catch (_) {
           break;
@@ -281,7 +312,13 @@ class PhotoIndexer extends ChangeNotifier {
       finished = remaining == 0;
       // The token moves on only once everything edited before it is tagged.
       if (finished) {
-        await index.apply(token: pending['token'] as String?, refilled: true);
+        await index.apply(
+          token: pending['token'] as String?,
+          refilledAt: refillSeen,
+        );
+        // Place names turned back on mid-run: the photos already done (and
+        // the batch under way) are looked up again by one more run.
+        if (index.refill && !_stop && !_disposed) _again = true;
       }
     } finally {
       await lease.end(success: finished);
@@ -334,8 +371,16 @@ class PhotoIndexer extends ChangeNotifier {
 
   /// Turns place names on or off, stopping lookups at once.
   Future<void> setUsePlaces(bool value) async {
-    await native.setPlaces(value);
+    await native.setPlaces(value, owner: _owner);
     await index.setUsePlaces(value);
+    // Turned back on: look the names up now, not on the next launch.
+    if (value && index.refill && !_disposed) {
+      if (running) {
+        _again = true;
+      } else {
+        unawaited(run());
+      }
+    }
   }
 
   /// Forgets the index and stops tagging (disconnect).

@@ -110,6 +110,10 @@ class PhotoIndex extends ChangeNotifier {
   /// Place names were turned back on: the next full run looks them up for
   /// the photos already tagged.
   bool refill = false;
+
+  /// Counts requests for a refill in this process, so a run clears only the
+  /// requests made before it planned its work ([apply]'s `refilledAt`).
+  int refillRequests = 0;
   bool _opened = false;
   Future<void> _writes = Future.value();
 
@@ -148,9 +152,10 @@ class PhotoIndex extends ChangeNotifier {
     Map<String, PhotoRecord> records = const {},
     Iterable<String> removed = const [],
     String? token,
-    bool refilled = false,
+    int? refilledAt,
   }) {
-    if (refilled) refill = false;
+    // A refill asked for after the run planned its work stays for the next.
+    if (refilledAt != null && refilledAt == refillRequests) refill = false;
     for (final id in removed) {
       _records.remove(id);
     }
@@ -177,7 +182,10 @@ class PhotoIndex extends ChangeNotifier {
 
   /// Turns place names on or off. Off also forgets the names already found.
   Future<void> setUsePlaces(bool value) {
-    if (value && !usePlaces) refill = true;
+    if (value && !usePlaces) {
+      refill = true;
+      refillRequests++;
+    }
     usePlaces = value;
     if (!value) {
       _records.updateAll(

@@ -420,7 +420,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
     // New photos since the last visit, or access changed in Settings.
-    if (_photos case final photos?) unawaited(photos.run());
+    // Until that run has checked the index, readers get nothing: the
+    // selection may have shrunk while Nova was away.
+    if (_photos case final photos?) photos.recheck();
   });
   bool _takingShared = false;
 
@@ -1410,6 +1412,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ..addListener(_photosChanged);
     setState(() => _photos = photos);
     _permissions.addListener(_photoAccessChanged);
+    // The coordinator may have been made while Nova was already on screen,
+    // so it has not read the statuses yet; the readers' gate needs them.
+    unawaited(_permissions.refresh());
     unawaited(photos.run());
   }
 
@@ -1434,20 +1439,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // index once revoked.
     if (_permissions.status(SystemPermission.photos) !=
         PermissionStatus.unavailable) {
-      unawaited(photos.run());
+      photos.recheck();
     }
+    _photosChanged();
   }
 
+  /// Bumped on every photo or photo access change, so pages pushed on their
+  /// own route (the profile opened from a connector) rebuild too.
+  final _photoChanges = ValueNotifier<int>(0);
+
   void _photosChanged() {
+    _photoChanges.value++;
     if (mounted) setState(() {});
   }
 
   /// What the profile page shows of the photos.
   ProfilePhotos? _profilePhotos() {
     final photos = _photos;
-    if (photos == null || !photos.index.enabled || !photos.readable) {
-      return null;
-    }
+    // The same gate as the model: revoked access or an unchecked selection
+    // change hides what the index still holds.
+    if (photos == null || _readablePhotos() == null) return null;
     final now = DateTime.now();
     final from = now.subtract(Duration(days: photos.days));
     final records = photos.index.within(from, now);
@@ -1884,7 +1895,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Widget _workbench(int page) => ListenableBuilder(
-    listenable: Listenable.merge([lifeHost, _profileChanges]),
+    listenable: Listenable.merge([lifeHost, _profileChanges, _photoChanges]),
     builder: (context, _) {
       final store = lifeHost.store;
       if (store == null) {
@@ -1924,7 +1935,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// 「关于你」 in local mode: the device's profile result, the user's own
   /// introduction and what Nova remembers.
   Widget _profilePage() => ListenableBuilder(
-    listenable: Listenable.merge([lifeHost, _profileChanges]),
+    listenable: Listenable.merge([lifeHost, _profileChanges, _photoChanges]),
     builder: (context, _) {
       final connector = feishu;
       if (connector == null) return _profileView(null, null);
@@ -2262,6 +2273,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     profileGeneration?.dispose();
     profileAgent?.dispose();
     _profileChanges.dispose();
+    _photoChanges.dispose();
     EvidenceHub.release(_evidenceSources);
     lifeHost.dispose();
     feishu?.dispose();

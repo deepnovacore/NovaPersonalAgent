@@ -44,6 +44,7 @@ class _Native implements PhotoNative {
   Future<void> Function()? beforeAnswer;
   final analyzed = <List<String>>[];
   final tokens = <String?>[];
+  final owners = <String>[];
   bool? places;
 
   @override
@@ -63,8 +64,10 @@ class _Native implements PhotoNative {
     List<String> ids, {
     required bool places,
     required String language,
+    String owner = '',
   }) async {
     analyzed.add(ids);
+    owners.add(owner);
     this.places = places;
     final before = beforeAnswer;
     beforeAnswer = null;
@@ -96,8 +99,22 @@ class _Native implements PhotoNative {
   @override
   void listen(void Function() onChanged) => changed = onChanged;
   bool placesAllowed = true;
+  final placesBy = <String, bool>{};
   @override
-  Future<void> setPlaces(bool allowed) async => placesAllowed = allowed;
+  Future<void> setPlaces(bool allowed, {String owner = ''}) async {
+    placesAllowed = allowed;
+    placesBy[owner] = allowed;
+  }
+}
+
+class _FailingNative extends _Native {
+  _FailingNative(super.assets);
+  bool failPending = true;
+  @override
+  Future<Map<String, dynamic>> pending({String? token, int days = 90}) async {
+    if (failPending) throw StateError('pending failed');
+    return super.pending(token: token, days: days);
+  }
 }
 
 class _ResetNative extends _Native {
@@ -331,6 +348,90 @@ void main() {
       expect(photos.reconciled, isTrue);
       expect(photos.index.ids, ['a']);
     });
+
+    test('an index loaded from disk is unread until checked again', () async {
+      // Tagged earlier; the selection may have shrunk while Nova was closed.
+      final memory = _Memory();
+      final first = _indexer(
+        _Native({'a': _at(20), 'b': _at(21)}),
+        memory: memory,
+      );
+      await first.run();
+      expect(first.index.length, 2);
+
+      final native = _FailingNative({'a': _at(20)});
+      final photos = _indexer(native, memory: memory);
+      await photos.index.open();
+      await photos.refreshAccess();
+      expect(photos.readable, isTrue);
+      expect(photos.reconciled, isFalse);
+      // The check fails: the old index stays unread.
+      await photos.run();
+      expect(photos.reconciled, isFalse);
+      native.failPending = false;
+      await photos.run();
+      expect(photos.reconciled, isTrue);
+      expect(photos.index.ids, ['a']);
+    });
+
+    test('back on screen, the index is unread until checked again', () async {
+      final native = _FailingNative({'a': _at(20), 'b': _at(21)})
+        ..failPending = false;
+      final photos = _indexer(native);
+      await photos.run();
+      expect(photos.reconciled, isTrue);
+      // The selection shrank while Nova was away; the check fails this time.
+      native
+        ..assets.remove('b')
+        ..failPending = true;
+      photos.recheck();
+      expect(photos.reconciled, isFalse);
+      while (photos.running) {
+        await pumpEventQueue();
+      }
+      expect(photos.reconciled, isFalse);
+      native.failPending = false;
+      photos.recheck();
+      while (photos.running) {
+        await pumpEventQueue();
+      }
+      expect(photos.reconciled, isTrue);
+      expect(photos.index.ids, ['a']);
+    });
+
+    test('each indexer has its own place switch on the native side', () async {
+      final native = _Native({'a': _at(20)});
+      final spaceA = _indexer(native);
+      final spaceB = _indexer(native);
+      await spaceA.index.open();
+      await spaceA.setUsePlaces(false);
+      await spaceB.run();
+      expect(native.owners.toSet(), hasLength(1));
+      final owner = native.owners.single;
+      // B asks under its own name, which A's switch does not cover.
+      expect(native.placesBy.keys, isNot(contains(owner)));
+      expect(native.places, isTrue);
+      expect(spaceB.index.records.single.place, '西湖');
+    });
+
+    test(
+      'places turned back on mid-run are looked up by one more run',
+      () async {
+        final native = _Native({'a': _at(20), 'b': _at(21)});
+        final photos = _indexer(native, batch: 1);
+        await photos.index.open();
+        await photos.setUsePlaces(false);
+        native.beforeAnswer = () async {
+          await photos.setUsePlaces(true);
+        };
+        await photos.run();
+        while (photos.running) {
+          await pumpEventQueue();
+        }
+        expect(photos.index.refill, isFalse);
+        expect(photos.index.records.map((r) => r.place), everyElement('西湖'));
+      },
+    );
 
     test('disconnect waits for a queued follow-up run', () async {
       final native = _Native({'a': _at(20), 'b': _at(21)});
@@ -629,5 +730,70 @@ void profileSection() {
     await tester.tap(find.byKey(const ValueKey('profile-photos-open')));
     await tester.pumpAndSettle();
     expect(opened, 1);
+  });
+
+  testWidgets('profile: an open photo sheet closes once photos are hidden', (
+    tester,
+  ) async {
+    const shown = ProfileView(
+      local: true,
+      photos: ProfilePhotos(
+        labels: [
+          PhotoCount('湖', 28, [(day: '2026-11-20', count: 28)]),
+        ],
+      ),
+    );
+    final view = ValueNotifier<ProfileView>(shown);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<ProfileView>(
+            valueListenable: view,
+            builder: (_, value, _) => ProfilePage(view: value),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('湖'));
+    await tester.pumpAndSettle();
+    expect(find.text('近 90 天 28 张，在 1 天里'), findsOneWidget);
+    // Another label changing leaves the sheet open.
+    view.value = const ProfileView(
+      local: true,
+      photos: ProfilePhotos(
+        labels: [
+          PhotoCount('湖', 28, [(day: '2026-11-20', count: 28)]),
+          PhotoCount('猫', 3, [(day: '2026-11-21', count: 3)]),
+        ],
+        people: 8,
+        seen: 640,
+        total: 1820,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('近 90 天 28 张，在 1 天里'), findsOneWidget);
+    // Its own label shrinking (photos deselected) closes it.
+    view.value = const ProfileView(
+      local: true,
+      photos: ProfilePhotos(
+        labels: [
+          PhotoCount('猫', 3, [(day: '2026-11-21', count: 3)]),
+        ],
+        people: 8,
+        seen: 640,
+        total: 1820,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('近 90 天 28 张，在 1 天里'), findsNothing);
+    await tester.tap(find.text('猫'));
+    await tester.pumpAndSettle();
+    expect(find.text('近 90 天 3 张，在 1 天里'), findsOneWidget);
+    // Access revoked: the page drops the photos.
+    view.value = const ProfileView(local: true);
+    await tester.pumpAndSettle();
+    expect(find.text('近 90 天 3 张，在 1 天里'), findsNothing);
+    expect(find.text('照片里的你'), findsNothing);
   });
 }

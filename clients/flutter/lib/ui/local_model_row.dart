@@ -614,11 +614,27 @@ class _LocalModelRowState extends State<LocalModelRow> {
               ? t('等连上 Wi-Fi 自动开始 · 约 $size', 'Starts on Wi-Fi · about $size')
               : t('等连上 Wi-Fi 自动开始 · $size', 'Starts on Wi-Fi · $size'),
         ),
-        trailing: _pill(
-          t('用流量', 'Use cellular'),
-          () => unawaited(_start(allowExpensive: true)),
-          key: ValueKey('localModels.$key.useCellular'),
-          quiet: true,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _pill(
+              t('用流量', 'Use cellular'),
+              () => unawaited(_start(allowExpensive: true)),
+              key: ValueKey('localModels.$key.useCellular'),
+              quiet: true,
+            ),
+            // Changed their mind before Wi-Fi: the queued download can be
+            // called off, and stays off when Wi-Fi comes.
+            if (_manager.packPausable(widget.ids)) ...[
+              const SizedBox(width: 8),
+              _pill(
+                t('暂停', 'Pause'),
+                _pause,
+                key: ValueKey('localModels.$key.pause'),
+                quiet: true,
+              ),
+            ],
+          ],
         ),
       );
     }

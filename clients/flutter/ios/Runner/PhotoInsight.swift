@@ -22,8 +22,10 @@ final class PhotoInsight: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sen
   private let placesLock = NSLock()
   private let geocoder = CLGeocoder()
   private var observing = false
-  /// Off the moment the user turns place names off, even mid-batch.
-  private var placesAllowed = true
+  /// Off the moment the user turns place names off, even mid-batch. Kept per
+  /// indexer (one per Space), so one Space's switch never decides another's,
+  /// and a batch from an old indexer never borrows a new one's permission.
+  private var placesAllowed: [String: Bool] = [:]
 
   /// Selection changed in the limited picker, or photos added or removed:
   /// Dart reconciles with a new run.
@@ -106,7 +108,8 @@ final class PhotoInsight: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sen
   private func command(_ method: String, _ input: [String: Any]) async throws -> Any {
     switch method {
     case "places":
-      placesLock.withLock { placesAllowed = input["allowed"] as? Bool != false }
+      let owner = input["owner"] as? String ?? ""
+      placesLock.withLock { placesAllowed[owner] = input["allowed"] as? Bool != false }
       return true
     case "status":
       observe()
@@ -120,6 +123,7 @@ final class PhotoInsight: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sen
       guard readable else { throw PhotoInsightError("photos_not_authorized") }
       let ids = (input["ids"] as? [String] ?? []).prefix(200)
       return await analyze(Array(ids), places: input["places"] as? Bool == true,
+                           owner: input["owner"] as? String ?? "",
                            language: input["language"] as? String ?? "zh")
     case "openPhotos":
       return await MainActor.run { () -> Bool in
@@ -178,7 +182,7 @@ final class PhotoInsight: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sen
   /// Tags [ids] one by one until done or the phone asks to stop. An asset
   /// that cannot be read still answers (without labels), so it is not tried
   /// again on every run.
-  private func analyze(_ ids: [String], places usePlaces: Bool, language: String) async -> [String: Any] {
+  private func analyze(_ ids: [String], places usePlaces: Bool, owner: String, language: String) async -> [String: Any] {
     let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
     var byId: [String: PHAsset] = [:]
     assets.enumerateObjects { asset, _, _ in byId[asset.localIdentifier] = asset }
@@ -194,7 +198,7 @@ final class PhotoInsight: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sen
         "id": id, "at": Int((created.timeIntervalSince1970 * 1000).rounded()),
         "labels": tags.labels, "faces": tags.faces, "pets": tags.pets,
       ]
-      if usePlaces, placesLock.withLock({ placesAllowed }), let location = asset.location, let name = await place(location, language: language) {
+      if usePlaces, placesLock.withLock({ placesAllowed[owner] != false }), let location = asset.location, let name = await place(location, language: language) {
         item["place"] = name
       }
       items.append(item)

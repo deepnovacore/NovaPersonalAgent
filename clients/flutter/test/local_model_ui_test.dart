@@ -314,6 +314,32 @@ void main() {
       expect(_key('localModels.chat.waiting'), findsNothing);
     });
 
+    testWidgets('a waiting download can be paused and stays paused', (
+      tester,
+    ) async {
+      final manager = _FakeManager()..expensive = true;
+      await _pumpRow(tester, LocalModelRow.chat(manager));
+      await tester.tap(_key('localModels.chat.download'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('localModels.cellular.wait'));
+      await tester.pumpAndSettle();
+      expect(_key('localModels.chat.pause'), findsOneWidget);
+      await tester.tap(_key('localModels.chat.pause'));
+      await tester.pumpAndSettle();
+      expect(manager.calls.last, 'cancel $iosLocalLlmId');
+      manager._pending
+          .remove(iosLocalLlmId)!
+          .completeError(const LocalModelException('cancelled', ''));
+      await tester.pumpAndSettle();
+      // Wi-Fi coming later starts nothing: no second attempt was made.
+      expect(manager.policies, [false]);
+      expect(
+        manager.calls.where((c) => c == 'download $iosLocalLlmId'),
+        hasLength(1),
+      );
+      expect(_key('localModels.chat.waiting'), findsNothing);
+    });
+
     testWidgets('on cellular, choosing cellular downloads right away', (
       tester,
     ) async {

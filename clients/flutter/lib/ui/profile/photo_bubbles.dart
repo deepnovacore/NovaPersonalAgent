@@ -203,33 +203,42 @@ class _PhotoBubblesState extends State<PhotoBubbles> {
             onTap: () => widget.onTap((name: bubble.name, count: bubble.count)),
             child: Padding(
               padding: EdgeInsets.all(radius * .14),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      style: TextStyle(
-                        color: foreground,
-                        fontSize: fontSize,
-                        fontWeight: weight,
-                        height: 1.15,
+              // Large text sizes, or a bubble mid-resize, shrink the label
+              // and count together instead of overflowing the circle.
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: foreground,
+                            fontSize: fontSize,
+                            fontWeight: weight,
+                            height: 1.15,
+                          ),
+                        ),
                       ),
-                    ),
+                      if (showCount)
+                        Text(
+                          rank == 0 && zh
+                              ? '${bubble.count} 张'
+                              : '${bubble.count}',
+                          style: TextStyle(
+                            color: foreground.withValues(alpha: .75),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            height: 1.2,
+                          ),
+                        ),
+                    ],
                   ),
-                  if (showCount)
-                    Text(
-                      rank == 0 && zh ? '${bubble.count} 张' : '${bubble.count}',
-                      style: TextStyle(
-                        color: foreground.withValues(alpha: .75),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        height: 1.2,
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
           ),
