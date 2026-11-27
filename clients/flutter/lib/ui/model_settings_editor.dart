@@ -988,8 +988,8 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _caption(
         _view.securityText ??
             t(
-              '对话内容会发送给所选模型服务。密钥保存在本机安全存储中，这台设备上的所有 Space 共用。',
-              'Conversations go to the selected model service. Keys stay in this device’s secure storage, shared by all its Spaces.',
+              'Key 只存在这台手机，所有 Space 共用。',
+              'Keys stay on this phone, shared by every Space.',
             ),
       ),
     ];

@@ -16,6 +16,7 @@ import '../agent_core/model_probe.dart';
 import '../agent_core/provider_credentials.dart';
 import '../settings/model_settings_backend.dart';
 import 'components.dart';
+import 'credential_ui.dart';
 import 'local_dialog.dart';
 import 'provider_setup_copy.dart';
 import 'theme.dart';
@@ -571,8 +572,11 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                 key: const ValueKey('provider.key'),
                 controller: _key,
                 label: copy.apiKey,
-                hint: _keyRequired ? copy.keyHint : copy.keyOptional,
-                helper: _hasSavedKey ? copy.keySavedHint : null,
+                hint: _hasSavedKey
+                    ? CredentialCopy(widget.language).replace
+                    : _keyRequired
+                    ? copy.keyHint
+                    : copy.keyOptional,
                 obscure: !_showKey,
                 onChanged: _invalidate,
                 suffix: _KeyToggle(
@@ -682,23 +686,26 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
               _text(copy.testNote),
             ],
             if (widget.onManageCredentials != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: TextButton(
+              NovaSection(
+                surface: Nova.sheetCell,
+                footer: copy.keysStayHere,
+                children: [
+                  NovaTile(
                     key: const ValueKey('model.credentials'),
-                    onPressed: () async {
+                    title: copy.t('语音专用密钥', 'Speech-only keys'),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () async {
                       await widget.onManageCredentials!(context);
                       if (mounted) {
                         await _refreshSaved();
                         await _refreshKeyStatus();
                       }
                     },
-                    child: Text(copy.t('语音专用密钥', 'Speech-only credentials')),
                   ),
-                ),
-              ),
+                ],
+              )
+            else
+              _text(copy.keysStayHere),
           ],
         ),
       ),
@@ -1041,103 +1048,30 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
 
   Future<void> _changeKey() async {
     final copy = _copy;
-    final key = TextEditingController();
-    final model = TextEditingController();
-    var shown = false;
-    var askModel = false;
-    try {
-      while (true) {
-        if (!mounted) return;
-        final value = await showLocalDialog<String>(
-          context: context,
-          language: widget.language,
-          dirty: () => key.text.isNotEmpty || model.text.isNotEmpty,
-          builder: (context) => StatefulBuilder(
-            builder: (context, setDialog) => AlertDialog(
-              title: Text(copy.changeKey),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    key: const ValueKey('provider.newKey'),
-                    controller: key,
-                    obscureText: !shown,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    enableIMEPersonalizedLearning: false,
-                    decoration: InputDecoration(
-                      hintText: copy.newKeyHint,
-                      suffixIcon: _KeyToggle(
-                        key: const ValueKey('provider.newKey.toggle'),
-                        shown: shown,
-                        copy: copy,
-                        onPressed: () => setDialog(() => shown = !shown),
-                      ),
-                    ),
-                  ),
-                  if (askModel)
-                    TextField(
-                      key: const ValueKey('provider.newKey.model'),
-                      controller: model,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      enableIMEPersonalizedLearning: false,
-                      keyboardType: TextInputType.url,
-                      decoration: InputDecoration(hintText: copy.testModelHint),
-                    ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(copy.cancel),
-                ),
-                TextButton(
-                  key: const ValueKey('provider.newKey.save'),
-                  onPressed: () => Navigator.pop(context, key.text.trim()),
-                  child: Text(copy.save),
-                ),
-              ],
-            ),
-          ),
-        );
-        if (value == null || value.isEmpty || !mounted) return;
-        setState(() {
-          _busy = true;
-          _message = copy.checkingKey;
-        });
-        String? problem;
-        var needsModel = false;
+    final saved = await showCredentialKeySheet<bool>(
+      context,
+      language: widget.language,
+      title: widget.provider.labelFor(widget.language),
+      state: CredentialState.configured,
+      modelHint: copy.testModelHint,
+      onSave: (value, typedModel) async {
         try {
-          final check = await _checkKey(
-            value,
-            typedModel: askModel ? model.text.trim() : '',
-          );
-          problem = check.problem;
-          needsModel = check.needsModel;
-          if (problem == null && !needsModel) {
-            await widget.backend.saveCredential(_input('', key: value));
+          final check = await _checkKey(value, typedModel: typedModel);
+          if (check.needsModel) {
+            // The old key stays; ask for a model name to test with.
+            return CredentialSaveOutcome.needsModel(copy.keyNeedsModel);
           }
+          if (check.problem case final problem?) {
+            return CredentialSaveOutcome.failed(problem);
+          }
+          await widget.backend.saveCredential(_input('', key: value));
+          return const CredentialSaveOutcome.done(true);
         } catch (_) {
-          problem = copy.actionFailed;
+          return CredentialSaveOutcome.failed(copy.actionFailed);
         }
-        if (!mounted) return;
-        setState(() {
-          _busy = false;
-          _message = needsModel ? copy.keyNeedsModel : problem;
-        });
-        if (needsModel) {
-          // The old key stays; ask again with a model name to test with.
-          askModel = true;
-          continue;
-        }
-        if (problem == null) await _load();
-        return;
-      }
-    } finally {
-      key.dispose();
-      model.dispose();
-    }
+      },
+    );
+    if (saved == true && mounted) await _load();
   }
 
   Future<void> _delete() async {
@@ -1245,9 +1179,17 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 NovaTile(
                   key: const ValueKey('provider.key.row'),
                   title: copy.apiKey,
-                  subtitle: Text('${copy.keySaved} · ${copy.change}'),
+                  // Under the title, like the status row: a chip beside a
+                  // long title has no room at large text sizes.
+                  subtitle: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: CredentialStatusChip(
+                      CredentialState.configured,
+                      language: widget.language,
+                    ),
+                  ),
                   trailing: const CupertinoListTileChevron(),
-                  onTap: _changeKey,
+                  onTap: _busy ? null : _changeKey,
                 ),
               ],
             ),

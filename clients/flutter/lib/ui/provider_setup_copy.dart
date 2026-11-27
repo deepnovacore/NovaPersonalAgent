@@ -26,8 +26,10 @@ class ProviderSetupCopy {
   String get apiKey => t('API 密钥', 'API key');
   String get keyHint => t('粘贴服务商给的 Key', 'Paste the key from the provider');
   String get keyOptional => t('本地服务可不填', 'Optional for local services');
-  String get keySavedHint =>
-      t('留空则沿用已保存的密钥', 'Leave blank to keep the saved key');
+  String get keysStayHere => t(
+    'Key 只存在这台手机，所有 Space 共用。',
+    'Keys stay on this phone, shared by every Space.',
+  );
   String get show => t('显示', 'Show');
   String get showKey => t('显示密钥', 'Show key');
   String get hide => t('隐藏', 'Hide');
@@ -233,17 +235,11 @@ class ProviderSetupCopy {
   String get listFailedShort => t('列模型失败', 'Listing failed');
   String get api => t('接口', 'API');
   String get address => t('地址', 'Address');
-  String get keySaved => t('已保存', 'Saved');
-  String get keyNone => t('没有填', 'None');
-  String get change => t('更换', 'Change');
-  String get changeKey => t('更换 API Key', 'Change API key');
   String get keyNeedsModel => t(
-    '这家没有列出可以试的模型，没法验证新 Key。填一个模型名，用它试调用一次；通了才会换掉旧 Key。',
-    'This provider lists no model to try, so the new key cannot be checked. Enter a model name to try; the old key is replaced only if it works.',
+    '这家没有列出模型，填一个模型名来验证新 Key',
+    'This provider lists no models; enter one to check the new key',
   );
   String get testModelHint => t('用来测试的模型名', 'Model to test with');
-  String get newKeyHint => t('粘贴新的 Key', 'Paste the new key');
-  String get checkingKey => t('正在验证新的 Key…', 'Checking the new key…');
   String get save => t('保存', 'Save');
   String get cancel => t('取消', 'Cancel');
   String get models => t('模型', 'Models');

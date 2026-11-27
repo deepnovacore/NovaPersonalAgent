@@ -1,13 +1,17 @@
-import 'theme.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../agent_core/model_client.dart';
+import 'components.dart';
+import 'credential_ui.dart';
+import 'theme.dart';
 
 import '../agent_core/model_presets.dart';
 import '../agent_core/model_settings.dart';
 import '../settings/model_settings_backend.dart';
 import 'provider_setup_page.dart';
 import '../agent_core/provider_credentials.dart';
-import 'local_dialog.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 List<(String, String)> _orderedSpeechServices(String language) {
@@ -24,34 +28,31 @@ List<(String, String)> _orderedSpeechServices(String language) {
   return isZh ? [volcengine, ...global] : [...global, volcengine];
 }
 
-/// Reports saved presence only; a saved key has not been network-validated.
-class ProviderCredentialStatus extends StatelessWidget {
-  const ProviderCredentialStatus({
-    super.key,
-    required this.configured,
-    this.language = 'en',
-  });
-  final Future<bool> configured;
-  final String language;
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<bool>(
-    future: configured,
-    builder: (context, snapshot) {
-      String t(String zh, String en) => language == 'zh' ? zh : en;
-      final state = snapshot.connectionState != ConnectionState.done
-          ? t('正在读取…', 'Loading…')
-          : snapshot.hasError
-          ? t('无法读取', 'Unavailable')
-          : snapshot.data != true
-          ? t('未配置', 'Not configured')
-          : t('已配置', 'Configured');
-      return Text(
-        t('API 密钥：$state', 'API key: $state'),
-        style: Theme.of(context).textTheme.bodySmall,
-      );
-    },
-  );
+/// A readable name for a key's service: a known speech service or model
+/// preset by name, anything else by its host, never a raw URL.
+String _serviceName(String endpoint, String language, {String? label}) {
+  String? scope;
+  try {
+    scope = ProviderCredentials.scopeForEndpoint(endpoint);
+  } on AgentFailure {
+    scope = null;
+  }
+  for (final (name, address) in [
+    ..._orderedSpeechServices(language),
+    ('ElevenLabs', 'https://api.elevenlabs.io/v1'),
+  ]) {
+    if (address == endpoint || address == scope) return name;
+  }
+  final preset = ModelPreset.forEndpoint(scope ?? endpoint);
+  if (preset != null) return preset.label(language);
+  if (label != null &&
+      label.isNotEmpty &&
+      label != scope &&
+      label != endpoint) {
+    return label;
+  }
+  return Uri.tryParse(endpoint)?.host.replaceFirst(RegExp(r'^api\.'), '') ??
+      endpoint;
 }
 
 /// Editing credentials never changes the selected conversation model.
@@ -105,125 +106,129 @@ Future<String?> showProviderCredentials(
 }
 
 /// Speech APIs need not expose a chat model or support tool calling.
-Future<String?> _showSpeechCredentials(
+Future<void> _showSpeechCredentials(
   BuildContext context,
   ProviderCredentials credentials, {
   required String language,
   Future<void> Function(String credentialId)? onChanged,
-}) async {
-  Future<List<ProviderCredential>> speechEntries() async =>
-      (await credentials.list())
+}) => Navigator.of(context).push<void>(
+  MaterialPageRoute(
+    builder: (_) => _SpeechCredentialsPage(
+      credentials: credentials,
+      language: language,
+      onChanged: onChanged,
+    ),
+  ),
+);
+
+class _SpeechCredentialsPage extends StatefulWidget {
+  const _SpeechCredentialsPage({
+    required this.credentials,
+    required this.language,
+    required this.onChanged,
+  });
+  final ProviderCredentials credentials;
+  final String language;
+  final Future<void> Function(String credentialId)? onChanged;
+  @override
+  State<_SpeechCredentialsPage> createState() => _SpeechCredentialsPageState();
+}
+
+class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
+  List<ProviderCredential>? _entries;
+  String? _error;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final services = _orderedSpeechServices(widget.language);
+      final entries = (await widget.credentials.list())
           .where(
             (entry) =>
                 entry.endpoint.startsWith('wss:') ||
                 entry.endpoint.startsWith('ws:') ||
-                _orderedSpeechServices(
-                  language,
-                ).any((s) => s.$2 == entry.endpoint),
+                services.any((s) => s.$2 == entry.endpoint),
           )
           .toList();
-  final entries = await speechEntries();
-  if (!context.mounted) return null;
-  String t(String zh, String en) => language == 'zh' ? zh : en;
-  var current = entries;
-  String? error;
-  return showLocalDialog<String>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: Text(t('语音专用密钥', 'Speech-only credentials')),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      if (mounted) setState(() => _entries = entries);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = t('读不到已保存的 Key，请稍后再试', 'Could not read saved keys'),
+        );
+      }
+    }
+  }
+
+  Future<void> _edit([ProviderCredential? entry]) async {
+    final id = await _editCredential(
+      context,
+      widget.credentials,
+      existing: entry,
+      language: widget.language,
+      onChanged: widget.onChanged,
+    );
+    if (id != null) await _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = _entries;
+    return NovaPage(
+      title: t('语音专用密钥', 'Speech-only keys'),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.only(top: 8, bottom: 32),
+          children: [
+            if (_error != null) NovaNotice(_error!),
+            NovaSection(
+              surface: Nova.sheetCell,
+              footer: t(
+                '对话模型的 Key 在上一页管理。',
+                'Chat model keys live on the previous page.',
+              ),
               children: [
-                if (current.isEmpty)
-                  Text(t('服务密钥：未配置', 'Provider credentials: Not configured')),
-                for (final entry in current)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(entry.label),
-                    subtitle: Text(t('已配置 · 点此修改', 'Configured · Tap to edit')),
-                    trailing: const Icon(LucideIcons.chevronRight),
-                    onTap: () async {
-                      try {
-                        final id = await _editCredential(
-                          context,
-                          credentials,
-                          existing: entry,
-                          language: language,
-                          onChanged: onChanged,
-                        );
-                        if (id == null || !context.mounted) return;
-                        final next = await speechEntries();
-                        if (context.mounted) setState(() => current = next);
-                      } catch (_) {
-                        if (context.mounted) {
-                          setState(
-                            () => error = t(
-                              '无法读取服务配置，请重试。',
-                              'Could not read provider settings. Try again.',
-                            ),
-                          );
-                        }
-                      }
-                    },
-                  ),
-                TextButton.icon(
-                  icon: const Icon(LucideIcons.plus),
-                  label: Text(t('添加服务', 'Add provider')),
-                  onPressed: () async {
-                    try {
-                      final id = await _editCredential(
-                        context,
-                        credentials,
-                        language: language,
-                        onChanged: onChanged,
-                      );
-                      if (id == null || !context.mounted) return;
-                      final next = await speechEntries();
-                      if (context.mounted) {
-                        setState(() {
-                          current = next;
-                          error = null;
-                        });
-                      }
-                    } catch (_) {
-                      if (context.mounted) {
-                        setState(
-                          () => error = t(
-                            '无法读取服务配置，请重试。',
-                            'Could not read provider settings. Try again.',
-                          ),
-                        );
-                      }
-                    }
-                  },
-                ),
-                if (error != null)
-                  Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                for (final entry in entries ?? const <ProviderCredential>[])
+                  NovaTile(
+                    key: ValueKey('speech.key.${entry.id}'),
+                    title: _serviceName(
+                      entry.endpoint,
+                      widget.language,
+                      label: entry.label,
                     ),
+                    subtitle: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: CredentialStatusChip(
+                        CredentialState.configured,
+                        language: widget.language,
+                      ),
+                    ),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () => _edit(entry),
                   ),
+                NovaTile(
+                  key: const ValueKey('speech.add'),
+                  leading: const NovaIconTile(LucideIcons.plus),
+                  title: t('添加服务', 'Add a service'),
+                  onTap: entries == null ? null : _edit,
+                ),
               ],
             ),
-          ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(t('完成', 'Done')),
-          ),
-        ],
       ),
-    ),
-  );
+    );
+  }
 }
 
+/// One key for a speech or fixed service, in the shared key sheet.
 Future<String?> _editCredential(
   BuildContext context,
   ProviderCredentials credentials, {
@@ -232,201 +237,179 @@ Future<String?> _editCredential(
   required String language,
   Future<void> Function(String credentialId)? onChanged,
 }) async {
-  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final copy = CredentialCopy(language);
   final fixed = endpoint != null || existing != null;
   final presets = _orderedSpeechServices(language);
   final url = TextEditingController(
     text: endpoint ?? existing?.endpoint ?? presets.first.$2,
   );
-  final key = TextEditingController();
   var selection = fixed ? url.text : presets.first.$2;
-  var savedCredential = credentials.resolve(
-    url.text,
-    credentialId: existing?.id,
-  );
-  var saving = false;
-  String? error;
-  Future<String?> resolvedId(Future<ProviderCredential?> credential) async {
+  final picked = selection;
+  Future<ProviderCredential?> resolve(String address) async {
     try {
-      return (await credential)?.id;
+      return await credentials.resolve(
+        address,
+        credentialId: address == url.text ? existing?.id : null,
+      );
     } catch (_) {
       return null;
     }
   }
 
+  var saved = await resolve(url.text);
+  if (!context.mounted) {
+    url.dispose();
+    return null;
+  }
+  final state = ValueNotifier<CredentialState?>(
+    saved == null ? CredentialState.missing : CredentialState.configured,
+  );
+  var lookup = 0;
+  Future<void> refresh(TextEditingController key) async {
+    final ticket = ++lookup;
+    final previous = saved?.id;
+    final next = await resolve(url.text);
+    if (ticket != lookup) return;
+    saved = next;
+    state.value = next == null
+        ? CredentialState.missing
+        : CredentialState.configured;
+    // A typed key belongs to the credential resolved before the edit; keep it
+    // unless the address moves to another saved one.
+    if (previous != next?.id) key.clear();
+  }
+
+  final title = fixed
+      ? _serviceName(url.text, language, label: existing?.label)
+      : copy.t('添加语音服务', 'Add a speech service');
+  final keyPage = ModelPreset.forEndpoint(url.text)?.keyUrl;
+  var sheetOwns = false;
   try {
-    return await showLocalDialog<String>(
-      context: context,
+    sheetOwns = true;
+    return await showCredentialKeySheet<String>(
+      context,
       language: language,
-      dirty: editedSince([url, key], () => selection),
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: Text(t('配置服务密钥', 'Configure provider key')),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (fixed)
-                  Text(
-                    existing?.label ??
-                        ModelPreset.forEndpoint(url.text)?.label(language) ??
-                        Uri.parse(url.text).host,
-                  )
-                else
-                  DropdownButtonFormField<String>(
-                    borderRadius: BorderRadius.circular(NovaRadius.panel),
-                    dropdownColor: Nova.inset,
-                    key: const ValueKey('credential.provider'),
-                    initialValue: selection,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: t('服务厂商', 'Provider'),
-                    ),
-                    items: [
-                      for (final (name, address) in presets)
-                        DropdownMenuItem(
-                          value: address,
-                          child: Text(name, overflow: TextOverflow.ellipsis),
-                        ),
-                      DropdownMenuItem(
-                        value: 'custom',
-                        child: Text(t('自定义服务', 'Custom provider')),
+      title: title,
+      watch: state,
+      // Disposed by the sheet once its exit animation is over.
+      owned: [state, url],
+      onGetKey: keyPage == null || keyPage.isEmpty
+          ? null
+          : () => launchUrl(
+              Uri.parse(keyPage),
+              mode: LaunchMode.externalApplication,
+            ),
+      extraDirty: () => selection != picked,
+      above: fixed
+          ? null
+          : (setState, busy, key) => [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (name, address) in [
+                      ...presets,
+                      (copy.t('自定义服务', 'Custom service'), 'custom'),
+                    ])
+                      ChoiceChip(
+                        key: ValueKey('credential.provider.$address'),
+                        label: Text(name),
+                        selected: selection == address,
+                        onSelected: busy
+                            ? null
+                            : (_) {
+                                setState(() {
+                                  selection = address;
+                                  url.text = address == 'custom' ? '' : address;
+                                });
+                                key.clear();
+                                refresh(key);
+                              },
                       ),
-                    ],
-                    onChanged: saving
-                        ? null
-                        : (value) {
-                            if (value == null) return;
-                            setState(() {
-                              selection = value;
-                              url.text = value == 'custom' ? '' : value;
-                              savedCredential = credentials.resolve(url.text);
-                              key.clear();
-                              error = null;
-                            });
-                          },
+                  ],
+                ),
+              ),
+              if (selection == 'custom')
+                Container(
+                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: Nova.sheetCell,
+                    borderRadius: BorderRadius.circular(NovaRadius.panel),
                   ),
-                if (!fixed && selection == 'custom') ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: url,
+                  child: TextField(
                     key: const ValueKey('credential.endpoint'),
-                    onChanged: (_) async {
-                      final previous = savedCredential;
-                      final next = credentials.resolve(url.text);
-                      setState(() {
-                        savedCredential = next;
-                      });
-                      // A typed key belongs to the credential resolved before
-                      // the edit; keep it unless the URL moves to another one.
-                      if (await resolvedId(previous) ==
-                          await resolvedId(next)) {
-                        return;
-                      }
-                      if (context.mounted) key.clear();
-                    },
-                    enabled: !saving,
+                    controller: url,
+                    enabled: !busy,
                     autocorrect: false,
                     keyboardType: TextInputType.url,
+                    onChanged: (_) => refresh(key),
                     decoration: InputDecoration(
-                      labelText: t('服务地址', 'Service URL'),
+                      hintText: copy.t(
+                        '服务地址 https://…',
+                        'Service URL https://…',
+                      ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      filled: false,
                     ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                ProviderCredentialStatus(
-                  configured: savedCredential.then((value) => value != null),
-                  language: language,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: key,
-                  enabled: !saving,
-                  obscureText: true,
-                  key: const ValueKey('credential.secret'),
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enableIMEPersonalizedLearning: false,
-                  decoration: InputDecoration(
-                    labelText: t('API 密钥', 'API key'),
-                    helperText: t(
-                      '留空则沿用已保存的密钥',
-                      'Leave blank to keep the saved key',
-                    ),
-                    helperMaxLines: 2,
                   ),
                 ),
-                // Where this provider hands out keys, for someone without one.
-                if (ModelPreset.forEndpoint(url.text)?.keyUrl
-                    case final String page when page.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      key: const ValueKey('credential.keyLink'),
-                      onPressed: () => launchUrl(
-                        Uri.parse(page),
-                        mode: LaunchMode.externalApplication,
-                      ),
-                      child: Text(t('还没有密钥？去获取', 'No key yet? Get one')),
-                    ),
-                  ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(context),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      setState(() {
-                        saving = true;
-                        error = null;
-                      });
-                      try {
-                        final result = await credentials.save(
-                          id: (await savedCredential)?.id,
-                          endpoint: url.text,
-                          key: key.text,
-                        );
-                        await onChanged?.call(result.id);
-                        if (context.mounted) Navigator.pop(context, result.id);
-                      } catch (_) {
-                        if (context.mounted) {
-                          setState(() {
-                            saving = false;
-                            error = t(
-                              '未能应用配置，请检查服务地址和密钥后重试。',
-                              'Could not apply settings. Check the service URL and key, then retry.',
-                            );
-                          });
-                        }
-                      }
-                    },
-              child: Text(saving ? t('正在保存…', 'Saving…') : t('保存', 'Save')),
-            ),
-          ],
-        ),
-      ),
+            ],
+      onSave: (key, _) async {
+        try {
+          ProviderCredentials.scopeForEndpoint(url.text);
+        } on AgentFailure {
+          return CredentialSaveOutcome.failed(copy.badAddress);
+        }
+        if (!ProviderCredentials.acceptsKey(key)) {
+          return CredentialSaveOutcome.failed(copy.badKey);
+        }
+        final ProviderCredential result;
+        try {
+          result = await credentials.save(
+            id: saved?.id,
+            endpoint: url.text,
+            key: key,
+            label: saved == null ? _serviceName(url.text, language) : null,
+          );
+        } catch (_) {
+          return CredentialSaveOutcome.failed(copy.storeFailed);
+        }
+        // The key is stored; applying it to this Space is a separate step,
+        // retried once, and its failure must not read as a failed save.
+        if (!await _apply(onChanged, result.id) && context.mounted) {
+          ScaffoldMessenger.maybeOf(
+            context,
+          )?.showSnackBar(SnackBar(content: Text(copy.notApplied)));
+        }
+        return CredentialSaveOutcome.done(result.id);
+      },
     );
   } finally {
-    url.dispose();
-    key.dispose();
+    if (!sheetOwns) {
+      state.dispose();
+      url.dispose();
+    }
   }
+}
+
+Future<bool> _apply(
+  Future<void> Function(String credentialId)? onChanged,
+  String id,
+) async {
+  if (onChanged == null) return true;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      await onChanged(id);
+      return true;
+    } catch (_) {}
+  }
+  return false;
 }
 
 /// Uses the shared key store and the caller's Space projection callback. Saving a key

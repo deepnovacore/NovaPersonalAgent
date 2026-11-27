@@ -157,8 +157,11 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () =>
-                    showProviderCredentials(context, settings.credentials, language: 'zh'),
+                onPressed: () => showProviderCredentials(
+                  context,
+                  settings.credentials,
+                  language: 'zh',
+                ),
                 child: const Text('Open'),
               ),
             ),
@@ -172,9 +175,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('添加服务'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('credential.provider')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('自定义服务').last);
+      await tester.tap(
+        find.byKey(const ValueKey('credential.provider.custom')),
+      );
       await tester.pumpAndSettle();
       const endpoint = ValueKey('credential.endpoint');
       const secret = ValueKey('credential.secret');
@@ -220,8 +223,11 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () =>
-                  showProviderCredentials(context, settings.credentials, language: 'zh'),
+              onPressed: () => showProviderCredentials(
+                context,
+                settings.credentials,
+                language: 'zh',
+              ),
               child: const Text('Open'),
             ),
           ),
@@ -245,9 +251,101 @@ void main() {
       find.byKey(const ValueKey('credential.secret')),
       'test-secret',
     );
+    await tester.pump();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(await settings.credentials.list(), hasLength(1));
+  });
+
+  testWidgets(
+    'a stored key closes the sheet even when applying it fails once',
+    (tester) async {
+      final settings = ModelSettings(native: _Native());
+      var calls = 0;
+      String? id;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  id = await showProviderCredentials(
+                    context,
+                    settings.credentials,
+                    endpoint: 'https://api.elevenlabs.io/v1',
+                    language: 'zh',
+                    onChanged: (_) async {
+                      if (calls++ == 0) throw StateError('projection');
+                    },
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('ElevenLabs'), findsOneWidget);
+      expect(find.text('未配置'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('credential.secret')),
+        ' sk_probe\n',
+      );
+      await tester.pump();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(id, isNotNull);
+      expect(calls, 2, reason: 'Applying is retried once before giving up.');
+      expect(find.textContaining('未能应用配置'), findsNothing);
+      final saved = await settings.credentials.list();
+      expect(
+        saved.single.key,
+        'sk_probe',
+        reason: 'Pasted whitespace is trimmed.',
+      );
+      expect(
+        saved.single.label,
+        'ElevenLabs',
+        reason: 'Lists show a name, not a URL.',
+      );
+    },
+  );
+
+  testWidgets('a key with a control character is named, not saved', (
+    tester,
+  ) async {
+    final settings = ModelSettings(native: _Native());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showProviderCredentials(
+                context,
+                settings.credentials,
+                endpoint: 'https://api.elevenlabs.io/v1',
+                language: 'zh',
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('credential.secret')),
+      'sk_a\tsk_b',
+    );
+    await tester.pump();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('credential.error')), findsOneWidget);
+    expect(find.textContaining('控制字符'), findsOneWidget);
+    expect(await settings.credentials.list(), isEmpty);
   });
 }

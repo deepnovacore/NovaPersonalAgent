@@ -90,7 +90,7 @@ void main() {
 
     await open(McpHub.bailianEndpoint);
     expect(find.byKey(const ValueKey('credential.keyLink')), findsOneWidget);
-    expect(find.text('还没有密钥？去获取'), findsOneWidget);
+    expect(find.text('还没有 Key？去获取'), findsOneWidget);
     await open('https://models.example.com/v1');
     expect(find.byKey(const ValueKey('credential.keyLink')), findsNothing);
   });

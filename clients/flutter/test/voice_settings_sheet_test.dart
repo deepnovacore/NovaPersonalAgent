@@ -140,11 +140,10 @@ Future<void> _configure(WidgetTester tester, String slot, String secret) async {
   await tester.ensureVisible(button);
   await tester.tap(button);
   await tester.pumpAndSettle();
-  expect(find.text('配置服务密钥'), findsOneWidget);
-  await tester.enterText(
-    find.byKey(const ValueKey('credential.secret')),
-    secret,
-  );
+  final field = find.byKey(const ValueKey('credential.secret'));
+  expect(field, findsOneWidget);
+  await tester.enterText(field, secret);
+  await tester.pump();
   await tester.tap(find.text('保存').last);
   await tester.pumpAndSettle();
 }

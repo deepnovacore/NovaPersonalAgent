@@ -360,6 +360,17 @@ class ProviderCredentials {
     if (_aliases.length != before) await _writeAliases();
   });
 
+  /// Whether [key] can be stored, so a screen can name the problem before
+  /// saving ([_run] reports every failure inside it as unavailable).
+  static bool acceptsKey(String key) {
+    try {
+      _validateKey(key);
+      return true;
+    } on AgentFailure {
+      return false;
+    }
+  }
+
   static void _validateKey(String key) {
     if (key.trim().isEmpty ||
         key.length > 8192 ||

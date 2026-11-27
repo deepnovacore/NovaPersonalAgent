@@ -1008,9 +1008,13 @@ class SheetHeader extends StatelessWidget {
     required this.cancel,
     required this.done,
     this.onDone,
+    this.busy = false,
   });
   final String title, cancel, done;
   final VoidCallback? onDone;
+
+  /// While true the done action spins and cancel waits.
+  final bool busy;
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -1029,10 +1033,13 @@ class SheetHeader extends StatelessWidget {
           children: [
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              onPressed: () => Navigator.pop(context),
+              onPressed: busy ? null : () => Navigator.pop(context),
               child: Text(
                 cancel,
-                style: TextStyle(color: Nova.accent, fontSize: 17),
+                style: TextStyle(
+                  color: busy ? Nova.tertiary : Nova.accent,
+                  fontSize: 17,
+                ),
               ),
             ),
             Expanded(
@@ -1048,15 +1055,19 @@ class SheetHeader extends StatelessWidget {
             ),
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              onPressed: onDone,
-              child: Text(
-                done,
-                style: TextStyle(
-                  color: onDone == null ? Nova.tertiary : Nova.accent,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              onPressed: busy ? null : onDone,
+              child: busy
+                  ? const CupertinoActivityIndicator(
+                      key: ValueKey('sheet.busy'),
+                    )
+                  : Text(
+                      done,
+                      style: TextStyle(
+                        color: onDone == null ? Nova.tertiary : Nova.accent,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
             ),
           ],
         ),
