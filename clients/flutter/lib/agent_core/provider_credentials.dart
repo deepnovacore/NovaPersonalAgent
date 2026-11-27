@@ -141,7 +141,21 @@ class ProviderCredentials {
     required String key,
     String? label,
     ModelProtocol? protocol,
-  }) => _run((entries) async {
+  }) async {
+    // The on-device model has no endpoint or key to keep.
+    if (protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
+    return _save(id, endpoint, key, label, protocol);
+  }
+
+  Future<ProviderCredential> _save(
+    String? id,
+    String endpoint,
+    String key,
+    String? label,
+    ModelProtocol? protocol,
+  ) => _run((entries) async {
     final requested = scopeForEndpoint(endpoint);
     final old = entries.where((e) => e.id == id).firstOrNull;
     // Editing a shared key from its partner side keeps the record where it is.

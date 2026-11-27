@@ -265,11 +265,24 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     try {
+      // Admission: a schedule bound to the on-device model, or one whose selected model is now
+      // on-device, never creates, binds or starts a task; that model only chats in the foreground.
+      final provider = definition['provider'];
+      final config = await models.read();
+      if ((provider is String && provider.startsWith('$localModelEndpoint|')) ||
+          config?.isLocal == true) {
+        await repository.checkpoint(
+          id,
+          revision,
+          'failed',
+          reason: 'local_model_unsupported',
+        );
+        return;
+      }
       await store.open();
       await journal.open();
       final taskId = await store.create();
       await repository.bindTask(id, taskId);
-      final config = await models.read();
       if (config == null ||
           '${config.endpoint}|${config.model}' != definition['provider']) {
         await repository.checkpoint(

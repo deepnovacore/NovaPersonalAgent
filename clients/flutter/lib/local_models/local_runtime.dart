@@ -1,0 +1,429 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:nova_local_ai/nova_local_ai.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'local_model_catalog.dart';
+import 'local_model_manager.dart';
+
+/// The LLM half of the native engine (see `NovaLocalAi` for the wire contract).
+abstract interface class LocalLlmEngine {
+  Future<void> load({required String directory, required int contextTokens});
+
+  /// Fails with a [PlatformException] carrying the engine's error code; cancelling the
+  /// subscription cancels the generation.
+  Stream<LocalLlmEvent> generate(
+    List<Map<String, String>> messages, {
+    int maxTokens = 1024,
+    bool thinking = false,
+  });
+  Future<void> cancel();
+  Future<void> unload();
+  Stream<String> get unloaded;
+}
+
+/// On-device ASR/TTS, shaped like `LocalSpeech` in nova_local_ai.
+abstract interface class LocalSpeechEngine {
+  Future<String> transcribe(
+    Uint8List pcm16, {
+    required int sampleRate,
+    required String directory,
+    String kind = 'sense-voice',
+  });
+  Stream<({Uint8List pcm16, int sampleRate})> synthesize(
+    String text, {
+    required String directory,
+    String kind = 'kokoro',
+    int? speakerId,
+    double speed = 1.0,
+  });
+  Future<void> unload();
+}
+
+/// The engine never gets a context outside 2K–4K tokens on iOS.
+int localContextTokens(LocalModel model) {
+  final value = model.runtime['contextTokens'];
+  return (value is int ? value : 4096).clamp(2048, 4096);
+}
+
+class _PluginLlm implements LocalLlmEngine {
+  NovaLocalAi get _ai => NovaLocalAi.instance;
+  @override
+  Future<void> load({required String directory, required int contextTokens}) =>
+      _ai.llmLoad(directory: directory, contextTokens: contextTokens);
+  @override
+  Stream<LocalLlmEvent> generate(
+    List<Map<String, String>> messages, {
+    int maxTokens = 1024,
+    bool thinking = false,
+  }) => _ai.llmGenerate(messages, maxTokens: maxTokens, thinking: thinking);
+  @override
+  Future<void> cancel() => _ai.llmCancel();
+  @override
+  Future<void> unload() => _ai.llmUnload();
+  @override
+  Stream<String> get unloaded => _ai.llmUnloaded;
+}
+
+class _PluginSpeech implements LocalSpeechEngine {
+  LocalSpeech get _speech => LocalSpeech.instance;
+  @override
+  Future<String> transcribe(
+    Uint8List pcm16, {
+    required int sampleRate,
+    required String directory,
+    String kind = 'sense-voice',
+  }) => _speech.transcribe(
+    pcm16,
+    sampleRate: sampleRate,
+    directory: directory,
+    kind: kind,
+  );
+  @override
+  Stream<({Uint8List pcm16, int sampleRate})> synthesize(
+    String text, {
+    required String directory,
+    String kind = 'kokoro',
+    int? speakerId,
+    double speed = 1.0,
+  }) => _speech.synthesize(
+    text,
+    directory: directory,
+    kind: kind,
+    speakerId: speakerId,
+    speed: speed,
+  );
+  @override
+  Future<void> unload() => _speech.unload();
+}
+
+const _transportMessages = {
+  'cancelled': '下载已暂停',
+  'download_failed': '模型下载失败，请检查网络后重试',
+  'archive_invalid': '模型压缩包无效',
+  'io_error': '无法写入模型文件',
+  'invalid_arguments': '本地模型请求无效',
+};
+
+LocalModelException _transportFailure(PlatformException error) {
+  // A wrong length is a failed download; the manager retries the next source.
+  final code = error.code == 'size_mismatch' ? 'download_failed' : error.code;
+  return LocalModelException(
+    code,
+    _transportMessages[code] ?? '本地模型操作失败：${error.message ?? code}',
+  );
+}
+
+Future<T> _mapped<T>(Future<T> Function() action) async {
+  try {
+    return await action();
+  } on PlatformException catch (error) {
+    throw _transportFailure(error);
+  } on MissingPluginException {
+    throw const LocalModelException('local_model_unavailable', '这台设备不支持本地模型');
+  }
+}
+
+/// [LocalModelTransport] over the iOS plugin.
+class NovaLocalAiTransport implements LocalModelTransport {
+  NovaLocalAiTransport([NovaLocalAi? ai]) : ai = ai ?? NovaLocalAi.instance;
+  final NovaLocalAi ai;
+
+  @override
+  Future<void> fetch({
+    required String key,
+    required Uri url,
+    required String partPath,
+    required int expectedBytes,
+    required void Function(int receivedBytes) onBytes,
+  }) async {
+    final progress = ai.downloadProgress
+        .where((event) => event.key == key)
+        .listen((event) => onBytes(event.receivedBytes), onError: (_) {});
+    try {
+      await _mapped(
+        () => ai.fetch(
+          key: key,
+          url: url,
+          partPath: partPath,
+          expectedBytes: expectedBytes,
+        ),
+      );
+    } finally {
+      await progress.cancel();
+    }
+  }
+
+  @override
+  Future<void> cancel(String key) async {
+    try {
+      await _mapped(() => ai.cancelFetch(key));
+    } on LocalModelException catch (error) {
+      if (error.code != 'cancelled') rethrow;
+    }
+  }
+
+  @override
+  Future<int> receivedBytes(String partPath) =>
+      _mapped(() => ai.receivedBytes(partPath));
+  @override
+  Future<String> sha256(String path) => _mapped(() => ai.sha256(path));
+  @override
+  Future<void> extractTarBz2(
+    String archivePath,
+    String directory,
+    List<String> rules,
+  ) => _mapped(() => ai.extractTarBz2(archivePath, directory, rules));
+  @override
+  Future<int?> freeBytes(String path) => _mapped(() => ai.freeDiskBytes(path));
+  @override
+  Future<void> excludeFromBackup(String path) =>
+      _mapped(() => ai.excludeFromBackup(path));
+}
+
+Future<LocalModelManager> _openPlatformManager() async {
+  final support = await getApplicationSupportDirectory();
+  final catalog = await LocalModelCatalog.load();
+  final ai = NovaLocalAi.instance;
+  final ram = await _mapped(ai.physicalMemoryBytes);
+  return LocalModelManager(
+    root: '${support.path}/local-models',
+    catalog: catalog,
+    transport: NovaLocalAiTransport(ai),
+    ramBytes: ram,
+    language: () => PlatformDispatcher.instance.locale.languageCode == 'zh'
+        ? 'zh-CN'
+        : 'en',
+  );
+}
+
+/// App-side owner of on-device model state: the download manager, which LLM is loaded, and
+/// unloading everything when the app leaves the foreground or memory runs low. Nothing happens
+/// until first use; off iOS every entry point reports `local_model_unavailable`.
+class LocalRuntime with WidgetsBindingObserver {
+  LocalRuntime({
+    required this.supported,
+    Future<LocalModelManager> Function()? openManager,
+    this._llm,
+    this._speech,
+  }) : _openManager = openManager ?? _openPlatformManager;
+
+  static LocalRuntime? _instance;
+  static LocalRuntime get instance =>
+      _instance ??= LocalRuntime(supported: Platform.isIOS);
+
+  /// Replaces the shared runtime (tests); null restores the platform default on next use.
+  @visibleForTesting
+  static set debugInstance(LocalRuntime? value) {
+    _instance?.dispose();
+    _instance = value;
+  }
+
+  final bool supported;
+  final Future<LocalModelManager> Function() _openManager;
+  LocalLlmEngine? _llm;
+  LocalSpeechEngine? _speech;
+  LocalLlmEngine get llm => _llm ??= _PluginLlm();
+  LocalSpeechEngine get speech => _speech ??= _PluginSpeech();
+
+  Future<LocalModelManager>? _manager;
+  bool _observing = false, _disposed = false, _speechUsed = false;
+  StreamSubscription<String>? _unloadedEvents;
+  String? _loadedLlm;
+  int _epoch = 0;
+
+  /// Serializes every LLM load and unload: a teardown waits for the load in progress and a load
+  /// admitted after a teardown runs after it, so an unload never aborts a newer request's model.
+  Future<void> _llmQueue = Future.value();
+
+  /// Directory of the LLM the engine currently holds, if any.
+  String? get loadedLlmDirectory => _loadedLlm;
+
+  void _observe() {
+    if (_observing || _disposed) return;
+    _observing = true;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// Null off iOS or when the catalog/plugin cannot be opened.
+  Future<LocalModelManager?> manager() async {
+    if (!supported || _disposed) return null;
+    _observe();
+    try {
+      return await (_manager ??= _openManager());
+    } catch (_) {
+      _manager = null;
+      return null;
+    }
+  }
+
+  /// Whether [id] is installed and [LocalModel.runsOnIos].
+  Future<bool> installed(String id) async {
+    try {
+      final manager = await this.manager();
+      return manager != null &&
+          manager.model(id).runsOnIos &&
+          manager.installed(id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The installed directory of [id] if it is a catalog model of [stage] that [LocalModel.runsOnIos].
+  Future<({LocalModel model, String directory})> installedModel(
+    String id,
+    String stage,
+  ) async {
+    final manager = await this.manager();
+    if (manager == null) {
+      throw const LocalModelException('local_model_unavailable', '这台设备不支持本地模型');
+    }
+    final model = manager.catalog.find(id);
+    if (model != null && model.stage == stage && !model.runsOnIos) {
+      throw const LocalModelException(
+        'local_model_unsupported',
+        '这个模型不能在这台设备上运行',
+      );
+    }
+    if (model == null || model.stage != stage || !manager.installed(id)) {
+      throw const LocalModelException('local_model_missing', '本地模型尚未下载');
+    }
+    return (model: model, directory: manager.modelDirectory(id));
+  }
+
+  bool get _background => switch (WidgetsBinding.instance.lifecycleState) {
+    AppLifecycleState.paused ||
+    AppLifecycleState.hidden ||
+    AppLifecycleState.detached => true,
+    _ => false,
+  };
+
+  /// Read before the first await of any on-device request and handed to [ensureCurrent].
+  int get epoch => _epoch;
+
+  /// Throws unless the app is in the foreground and nothing was unloaded since [epoch] was read:
+  /// `local_model_background` in the background, otherwise `cancelled`. Called immediately before
+  /// every engine call (load, generate, transcribe, synthesize), so a request that lost a race
+  /// with [unloadAll] never starts the engine.
+  void ensureCurrent(int epoch) {
+    if (_background) {
+      throw const LocalModelException('local_model_background', '本地模型只在前台运行');
+    }
+    if (epoch != _epoch) {
+      throw const LocalModelException('cancelled', '本地模型已卸载');
+    }
+  }
+
+  /// Loads the installed LLM [id] unless it is already loaded; returns its context size.
+  /// [epoch] defaults to the current one; pass the value read when the request began.
+  /// Throws [LocalModelException] with `local_model_*` codes or the engine's own code.
+  Future<int> ensureLlm(String id, {int? epoch}) async {
+    final started = epoch ?? _epoch;
+    ensureCurrent(started);
+    final (:model, :directory) = await installedModel(id, 'llm');
+    final contextTokens = localContextTokens(model);
+    ensureCurrent(started);
+    final result = _llmQueue.then((_) async {
+      // A request queued behind a load that outlived the foreground must not load now.
+      ensureCurrent(started);
+      if (_loadedLlm == directory) return;
+      _unloadedEvents ??= llm.unloaded.listen(
+        (_) => _loadedLlm = null,
+        onError: (_) {},
+      );
+      // A load replaces whatever the engine held, and a failed or superseded one (`cancelled`)
+      // may leave nothing: nothing counts as loaded until this load succeeds.
+      _loadedLlm = null;
+      await _engine(
+        () => llm.load(directory: directory, contextTokens: contextTokens),
+      );
+      try {
+        ensureCurrent(started);
+      } catch (_) {
+        // Backgrounded while loading: the model must not stay resident.
+        await _engine(llm.unload).catchError((_) {});
+        rethrow;
+      }
+      _loadedLlm = directory;
+    });
+    _llmQueue = result.catchError((_) {});
+    await result;
+    return contextTokens;
+  }
+
+  /// Starts a generation on the LLM [ensureLlm] loaded for the request that read [epoch].
+  Stream<LocalLlmEvent> generate(
+    int epoch,
+    List<Map<String, String>> messages, {
+    int maxTokens = 1024,
+    bool thinking = false,
+  }) {
+    ensureCurrent(epoch);
+    return llm.generate(messages, maxTokens: maxTokens, thinking: thinking);
+  }
+
+  /// The engine reported it holds no model; the next turn loads it again.
+  void forgetLlm() => _loadedLlm = null;
+
+  /// Marks the speech engine as holding models, so it is freed with the LLM.
+  void speechUsed() {
+    _speechUsed = true;
+    _observe();
+  }
+
+  /// Frees every loaded model; generations in flight end with `cancelled`. Requests that began
+  /// before this call fail; the LLM teardown is queued with loads, so a load in progress ends
+  /// with nothing loaded, and a request that begins afterwards loads only once the teardown is done.
+  Future<void> unloadAll() async {
+    _epoch++;
+    final freeSpeech = _speechUsed;
+    _speechUsed = false;
+    final teardown = _llmQueue.then((_) async {
+      // A load that was in progress has already undone itself (its epoch is stale).
+      if (_loadedLlm == null) return;
+      _loadedLlm = null;
+      await _engine(llm.cancel).catchError((_) {});
+      await _engine(llm.unload).catchError((_) {});
+    });
+    _llmQueue = teardown;
+    if (freeSpeech) await speech.unload().catchError((_) {});
+    await teardown;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(unloadAll());
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() => unawaited(unloadAll());
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (_observing) WidgetsBinding.instance.removeObserver(this);
+    unawaited(_unloadedEvents?.cancel());
+  }
+}
+
+Future<T> _engine<T>(Future<T> Function() action) async {
+  try {
+    return await action();
+  } on PlatformException catch (error) {
+    // The engine refuses to run while the app is not in the foreground.
+    if (error.code == 'background') {
+      throw const LocalModelException('local_model_background', '本地模型只在前台运行');
+    }
+    throw LocalModelException(error.code, error.message ?? error.code);
+  } on MissingPluginException {
+    throw const LocalModelException('engine_unavailable', '本地推理引擎不可用');
+  }
+}

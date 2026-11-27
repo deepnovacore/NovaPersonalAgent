@@ -12,12 +12,26 @@ import 'package:nova_mobile/ui/local_schedules_page.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
 class _Settings extends ModelSettings {
+  _Settings({this.local = false});
+  final bool local;
   @override
-  Future<ModelConfiguration?> read() async => ModelConfiguration(
-    endpoint: 'https://model.invalid',
-    model: 'fixture',
-    key: 'fixture-key',
-  );
+  Future<ModelConfiguration?> read() async => local
+      ? ModelConfiguration(
+          endpoint: localModelEndpoint,
+          model: 'qwen3.5-2b-mlx',
+          key: '',
+          protocol: ModelProtocol.local,
+        )
+      : ModelConfiguration(
+          endpoint: 'https://model.invalid',
+          model: 'fixture',
+          key: 'fixture-key',
+        );
+}
+
+class _NoModel extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => null;
 }
 
 void main() {
@@ -26,6 +40,7 @@ void main() {
   Future<ScheduledAgentRunner> open(
     WidgetTester tester, {
     Map<String, dynamic>? seed,
+    ModelSettings? settings,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
@@ -50,7 +65,7 @@ void main() {
     await life.open();
     await repository.open();
     if (seed != null) await repository.create(seed);
-    runner = ScheduledAgentRunner(repository, life, _Settings());
+    runner = ScheduledAgentRunner(repository, life, settings ?? _Settings());
     addTearDown(() {
       runner.dispose();
       repository.dispose();
@@ -102,6 +117,35 @@ void main() {
     expect(item['permission'], 'auto');
     expect(item['rule']['timezone'], 'UTC');
     expect(find.textContaining('自动执行'), findsOneWidget);
+  });
+
+  testWidgets('with only the on-device model nothing is authorized', (
+    tester,
+  ) async {
+    Future<String> attempt(ModelSettings settings) async {
+      final runner = await open(tester, settings: settings);
+      await tester.tap(find.byTooltip('新建定时任务'));
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, '名称'), 'Nightly');
+      await tester.enterText(find.widgetWithText(TextField, '具体要做什么'), 'Tidy');
+      await tester.enterText(
+        find.widgetWithText(TextField, '时间 HH:mm'),
+        '23:59',
+      );
+      await tester.ensureVisible(find.text('授权并创建'));
+      await tester.tap(find.text('授权并创建'));
+      await settle(tester);
+      await settle(tester);
+      expect(runner.repository.items, isEmpty);
+      final shown = tester.widget(find.textContaining('操作未完成').first);
+      return shown is Text
+          ? shown.data!
+          : (shown as EditableText).controller.text;
+    }
+
+    // The same outcome as having no model at all.
+    final noModel = await attempt(_NoModel());
+    expect(await attempt(_Settings(local: true)), noModel);
   });
 
   testWidgets('a rule can be edited and deleted from its row', (tester) async {

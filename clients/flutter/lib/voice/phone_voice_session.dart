@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:nova_audio/nova_audio.dart';
+import '../agent_core/model_client.dart' show AgentFailure;
 import '../conversation/local_conversation_store.dart';
 import '../protocol/request_id.dart';
 import '../protocol/wire.dart';
@@ -1154,8 +1155,11 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
                     'delegate_busy',
                     'delegate_already_dispatched',
                     'delegate_task_missing',
+                    'model_settings_required',
                   }.contains(error.message)
               ? error.message
+              : error is AgentFailure
+              ? error.code
               : error is ArgumentError
               ? 'invalid_delegate'
               : 'start_failed',
@@ -1163,6 +1167,10 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
       }
       result = error is StateError && error.message == 'delegate_task_missing'
           ? 'Task was not dispatched: that task_id is not a task from this conversation. Use a task_id from the recent tasks or a delegate result, or omit task_id for a new task.'
+          : error is StateError && error.message == 'model_settings_required'
+          ? 'Task was not dispatched: no cloud model is set up for tasks, and the on-device model can only chat, not act. Tell the user to choose a cloud model in model settings to run tasks. Do not retry automatically.'
+          : error is AgentFailure
+          ? 'Task was not dispatched: the task model could not be used (${error.code}), for example an expired sign-in or a changed account. Tell the user to check model settings. Do not retry automatically.'
           : 'Task was not dispatched: busy, duplicate, or unavailable. Do not retry automatically.';
     }
     if (event.name == 'delegate_task') {

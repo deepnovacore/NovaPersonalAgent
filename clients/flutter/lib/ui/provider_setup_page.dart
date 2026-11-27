@@ -44,10 +44,12 @@ Future<void> showProviderSetupPage(
 
 const customProviderId = 'custom';
 
-/// The ChatGPT account route is not something a key provider can speak; when
-/// that account is the one in use, a key provider starts from Chat Completions.
+/// The ChatGPT account route and the on-device model are not something a key
+/// provider can speak; when one is in use, a key provider starts from Chat
+/// Completions.
 ModelProtocol _keyProtocol(ModelProtocol protocol) =>
-    protocol == ModelProtocol.chatgptResponses
+    protocol == ModelProtocol.chatgptResponses ||
+        protocol == ModelProtocol.local
     ? ModelProtocol.chatCompletions
     : protocol;
 

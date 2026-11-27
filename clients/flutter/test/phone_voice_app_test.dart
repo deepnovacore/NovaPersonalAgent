@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
+import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
@@ -21,11 +22,22 @@ import 'local_life_test.dart' show MemoryLifePersistence;
 import 'phone_voice_session_test.dart' show TestVoiceProvider;
 import 'support/fake_audio.dart';
 
+/// A selected cloud model, so delegated tasks have a route to run on.
+class _CloudModel extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => ModelConfiguration(
+    endpoint: 'https://model.example.invalid/v1',
+    model: 'fixture',
+    key: 'synthetic-test-key',
+  );
+}
+
 Future<({AgentCoreHost host, FakeAudio audio})> openChat(
   WidgetTester tester, {
   VoiceConfiguration? voiceConfiguration,
   FakeAudio? testAudio,
   LifeHost? lifeHost,
+  ModelSettings? modelSettings,
 }) async {
   SharedPreferences.setMockInitialValues({'language': 'en'});
   final configuration =
@@ -44,7 +56,10 @@ Future<({AgentCoreHost host, FakeAudio audio})> openChat(
   final audioConfig = (audio: audio, requestMicrophone: () async => false);
   final store = ConversationStore(MemoryLifePersistence());
   await store.open();
-  final host = AgentCoreHost(store: store, settings: ModelSettings());
+  final host = AgentCoreHost(
+    store: store,
+    settings: modelSettings ?? ModelSettings(),
+  );
 
   addTearDown(host.dispose);
   await tester.pumpWidget(
@@ -89,7 +104,7 @@ void main() {
             .setMockMethodCallHandler(paths, null);
         await root!.delete(recursive: true);
       });
-      final fixture = await openChat(tester);
+      final fixture = await openChat(tester, modelSettings: _CloudModel());
       await tester.runAsync(pumpEventQueue);
       // Live voice shares the send key, so it needs an empty composer.
       await tester.enterText(find.byType(TextField), '');

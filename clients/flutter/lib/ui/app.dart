@@ -94,6 +94,7 @@ import '../personal/life_host.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/background_execution.dart';
 import '../agent_core/ios_model_client.dart';
+import '../local_models/local_model_client.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
@@ -711,7 +712,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             backgroundExecution: iosTasks == null
                 ? null
                 : BackgroundExecution(),
-            clientFactory: iosTasks == null ? null : IosModelClient.new,
+            clientFactory: LocalModelClient.wrap(
+              iosTasks == null ? ModelClient.new : IosModelClient.new,
+            ),
             registry: _experience
                 ? ToolRegistry(
                     spaceMode: spaceMode,
@@ -1241,31 +1244,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _openDiary(AgentCoreHost host, LocalMemoryStore? memory) async {
     final directory = await SpaceStorage.directory();
     if (!mounted) return;
-    Future<String> complete(
-      List<Map<String, dynamic>> messages,
-      Future<void> cancelled,
-    ) async {
-      var withdrawn = false;
-      unawaited(cancelled.then((_) => withdrawn = true));
-      final model = await host.settings.read();
-      if (withdrawn) throw StateError('stale');
-      if (model == null) throw StateError('no_model');
-      final client = ModelClient(
-        disableThinking: true,
-        jsonObject: model.supportsJsonObject,
-      );
-      unawaited(cancelled.then((_) => client.cancel()));
-      try {
-        var text = '';
-        await for (final delta in client.stream(model, messages)) {
-          if (delta['_nova_replace'] == true) text = '';
-          text += delta['content'] as String? ?? '';
-        }
-        return text;
-      } finally {
-        client.cancel();
-      }
-    }
+    // Diary and remarks run in the background: the cloud support route, never on-device.
+    final complete = settingsDiaryModel(host.settings);
 
     final diary = LocalDiary(
       persistence: FileLifePersistence(

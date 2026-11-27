@@ -1,0 +1,542 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'local_model_catalog.dart';
+
+const localModelMarker = '.nova-installed.json';
+const _partial = '.partial';
+const _progressInterval = Duration(milliseconds: 200);
+const _diskMarginBytes = 512 * 1024 * 1024;
+
+class LocalModelException implements Exception {
+  const LocalModelException(this.code, this.message);
+  final String code;
+  final String message;
+
+  @override
+  String toString() => 'LocalModelException($code): $message';
+}
+
+/// Moves bytes, hashes and unpacks natively; the manager owns layout, verification and state.
+abstract interface class LocalModelTransport {
+  /// Completes when [partPath] holds the whole file. Resumes a previous attempt for the same
+  /// [partPath] when it can; a different [url] may restart from zero. Throws LocalModelException
+  /// ('cancelled' after [cancel], otherwise 'download_failed').
+  Future<void> fetch({
+    required String key,
+    required Uri url,
+    required String partPath,
+    required int expectedBytes,
+    required void Function(int receivedBytes) onBytes,
+  });
+  Future<void> cancel(String key);
+
+  /// Bytes already kept for [partPath] (finished part file or resumable progress).
+  Future<int> receivedBytes(String partPath);
+  Future<String> sha256(String path);
+
+  /// Unpacks a .tar.bz2, keeping entries selected by [rules] with the desktop's selectArchiveEntry
+  /// semantics (strip the single top-level directory; '*' = all; 'dir/' = prefix; else exact).
+  Future<void> extractTarBz2(
+    String archivePath,
+    String directory,
+    List<String> rules,
+  );
+  Future<int?> freeBytes(String path);
+  Future<void> excludeFromBackup(String path);
+}
+
+enum LocalModelState { absent, paused, downloading, installed, error }
+
+class LocalModelStatus {
+  const LocalModelStatus(
+    this.id,
+    this.state,
+    this.receivedBytes,
+    this.totalBytes, [
+    this.error,
+  ]);
+  final String id;
+  final LocalModelState state;
+  final int receivedBytes;
+  final int totalBytes;
+
+  /// Error code of the last failed download.
+  final String? error;
+}
+
+sealed class LocalModelEvent {
+  const LocalModelEvent(this.id);
+  final String id;
+}
+
+class LocalModelStateEvent extends LocalModelEvent {
+  const LocalModelStateEvent(super.id, this.state, [this.error]);
+  final LocalModelState state;
+
+  /// User-facing message when [state] is error.
+  final String? error;
+}
+
+class LocalModelProgressEvent extends LocalModelEvent {
+  const LocalModelProgressEvent(super.id, this.receivedBytes, this.totalBytes);
+  final int receivedBytes;
+  final int totalBytes;
+}
+
+const _preferredHosts = {'zh-CN': 'modelscope.cn', 'en': 'huggingface.co'};
+
+/// Chinese interfaces start at ModelScope (reachable from mainland China), English ones at Hugging
+/// Face; the others stay as fallbacks in catalog order.
+List<String> orderSources(List<String> sources, String language) {
+  final host = _preferredHosts[language == 'en' ? 'en' : 'zh-CN']!;
+  bool preferred(String source) {
+    final name = Uri.parse(source).host;
+    return name == host || name.endsWith('.$host');
+  }
+
+  return [
+    ...sources.where(preferred),
+    ...sources.where((source) => !preferred(source)),
+  ];
+}
+
+class _Transfer {
+  late final Future<Map<String, String>> future;
+  int receivedBytes = 0;
+  bool committing = false;
+  bool aborted = false;
+  String? key;
+}
+
+/// Downloads catalog models into `root/<id>/`. Partial files survive cancellation and restarts;
+/// nothing is visible under `root/<id>/` until every file matched its pinned sha256 and the staging
+/// directory has been renamed into place.
+class LocalModelManager {
+  LocalModelManager({
+    required String root,
+    required this.catalog,
+    required this.transport,
+    required this.ramBytes,
+    String Function()? language,
+    DateTime Function()? clock,
+  }) : root = Directory(root).absolute.path,
+       language = language ?? (() => 'zh-CN'),
+       clock = clock ?? DateTime.now;
+
+  final String root;
+  final LocalModelCatalog catalog;
+  final LocalModelTransport transport;
+  final int ramBytes;
+  final String Function() language;
+  final DateTime Function() clock;
+
+  final _events = StreamController<LocalModelEvent>.broadcast();
+  final _active = <String, _Transfer>{};
+  final _errors = <String, String>{};
+  final _removals = <String, Future<void>>{};
+  Future<void>? _rootReady;
+
+  Stream<LocalModelEvent> get events => _events.stream;
+
+  String modelDirectory(String id) => '$root/$id';
+  String partialDirectory(String id) => '$root/$_partial/$id';
+  String _partPath(String id, LocalModelFile file) =>
+      '${partialDirectory(id)}/${file.name}.part';
+
+  LocalModel model(String id) =>
+      catalog.find(id) ??
+      (throw const LocalModelException('unknown_model', '未知的本地模型'));
+
+  bool installed(String id) {
+    final model = this.model(id);
+    try {
+      final marker = jsonDecode(
+        File('${modelDirectory(id)}/$localModelMarker').readAsStringSync(),
+      );
+      final files = marker is Map ? marker['files'] : null;
+      return marker['id'] == id &&
+          files is Map &&
+          model.iosFiles.every((file) => files[file.name] == file.sha256);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Absolute paths of an installed model's files, keyed by role; archives resolve to the model directory.
+  Map<String, String>? installedFiles(String id) {
+    final model = this.model(id);
+    if (!installed(id)) return null;
+    final directory = modelDirectory(id);
+    return {
+      for (final file in model.iosFiles)
+        file.role ?? file.name: file.role == 'archive'
+            ? directory
+            : '$directory/${file.name}',
+    };
+  }
+
+  Future<int> _kept(String id, LocalModelFile file) async =>
+      math.min(file.bytes, await transport.receivedBytes(_partPath(id, file)));
+
+  Future<LocalModelStatus> status(String id) async {
+    final model = this.model(id);
+    final total = model.iosDownloadBytes;
+    if (installed(id)) {
+      return LocalModelStatus(id, LocalModelState.installed, total, total);
+    }
+    final active = _active[id];
+    if (active != null) {
+      return LocalModelStatus(
+        id,
+        LocalModelState.downloading,
+        active.receivedBytes,
+        total,
+      );
+    }
+    var received = 0;
+    for (final file in model.iosFiles) {
+      received += await _kept(id, file);
+    }
+    final error = _errors[id];
+    if (error != null) {
+      return LocalModelStatus(
+        id,
+        LocalModelState.error,
+        received,
+        total,
+        error,
+      );
+    }
+    return LocalModelStatus(
+      id,
+      received > 0 ? LocalModelState.paused : LocalModelState.absent,
+      received,
+      total,
+    );
+  }
+
+  /// Entries the iOS engines cannot run ([LocalModel.runsOnIos]) are omitted, so no list built
+  /// from this can offer them.
+  Future<List<LocalModelStatus>> statuses() => Future.wait([
+    for (final model in catalog.models)
+      if (model.runsOnIos) status(model.id),
+  ]);
+
+  Future<({int installedBytes, int? freeBytes})> usage() async {
+    var installedBytes = 0;
+    for (final model in catalog.models) {
+      if (installed(model.id)) installedBytes += model.iosDownloadBytes;
+    }
+    int? freeBytes;
+    try {
+      await _ensureRoot();
+      freeBytes = await transport.freeBytes(root);
+    } catch (_) {
+      // Free space is advisory in the panel.
+    }
+    return (installedBytes: installedBytes, freeBytes: freeBytes);
+  }
+
+  /// Starts or resumes a download; concurrent calls for the same model share one transfer.
+  Future<Map<String, String>> download(String id) => Future.sync(() {
+    final model = this.model(id);
+    if (!model.runsOnIos) {
+      throw const LocalModelException('unsupported_model', '这个模型不能在这台设备上运行');
+    }
+    // Before the installed check: files being deleted must never be handed out.
+    if (_removals.containsKey(id)) {
+      throw const LocalModelException('busy', '模型正在删除，请稍后再试');
+    }
+    if (installed(id)) return installedFiles(id)!;
+    final existing = _active[id];
+    if (existing != null) return existing.future;
+    if (model.iosFit(ramBytes) == LocalModelFit.unsupported) {
+      throw const LocalModelException('unsupported_device', '这台设备的内存不足以运行该模型');
+    }
+    final transfer = _Transfer();
+    _errors.remove(id);
+    transfer.future = _run(model, transfer).then(
+      (files) {
+        _active.remove(id);
+        _emit(LocalModelStateEvent(id, LocalModelState.installed));
+        return files;
+      },
+      onError: (Object error) {
+        _active.remove(id);
+        if (transfer.aborted) {
+          _emit(LocalModelStateEvent(id, LocalModelState.paused));
+          throw const LocalModelException('cancelled', '下载已暂停');
+        }
+        final failure = error is LocalModelException
+            ? error
+            : LocalModelException('download_failed', '模型下载失败：$error');
+        _errors[id] = failure.code;
+        _emit(LocalModelStateEvent(id, LocalModelState.error, failure.message));
+        throw failure;
+      },
+    );
+    _active[id] = transfer;
+    _emit(LocalModelStateEvent(id, LocalModelState.downloading));
+    return transfer.future;
+  });
+
+  /// Pauses a transfer; its partial files are kept for a later resume. Once every file is verified the
+  /// install commits (unpack and rename) without interruption, since the partial files move into staging.
+  Future<void> cancel(String id) async {
+    final active = _active[id];
+    if (active != null && !active.committing) await _abort(active);
+  }
+
+  Future<void> _abort(_Transfer transfer) async {
+    transfer.aborted = true;
+    final key = transfer.key;
+    if (key != null) await transport.cancel(key);
+  }
+
+  /// Deletes a model and its partial files; downloads of the same model are refused until it finishes.
+  Future<void> remove(String id) {
+    model(id);
+    final pending = _removals[id];
+    if (pending != null) return pending;
+    final removal =
+        () async {
+          final active = _active[id];
+          if (active != null) {
+            await _abort(active);
+            await active.future.then((_) {}, onError: (_) {});
+          }
+          _errors.remove(id);
+          for (final path in [partialDirectory(id), modelDirectory(id)]) {
+            final directory = Directory(path);
+            if (await directory.exists()) {
+              await directory.delete(recursive: true);
+            }
+          }
+          _emit(LocalModelStateEvent(id, LocalModelState.absent));
+        }()
+        // A block body: returning the removed future would make whenComplete wait on itself.
+        .whenComplete(() {
+          _removals.remove(id);
+        });
+    _removals[id] = removal;
+    return removal;
+  }
+
+  void _emit(LocalModelEvent event) {
+    if (!_events.isClosed) _events.add(event);
+  }
+
+  Future<void> dispose() => _events.close();
+
+  Future<void> _ensureRoot() => _rootReady ??=
+      () async {
+        await Directory(root).create(recursive: true);
+        await transport.excludeFromBackup(root);
+      }().catchError((Object error) {
+        _rootReady = null;
+        throw error;
+      });
+
+  Future<void> _ensureSpace(LocalModel model) async {
+    var needed = _diskMarginBytes;
+    for (final file in model.iosFiles) {
+      final remaining = file.bytes - await _kept(model.id, file);
+      // An archive needs room for itself and its unpacked contents at the same time.
+      needed += file.role == 'archive' ? remaining + file.bytes * 2 : remaining;
+    }
+    int? free;
+    try {
+      free = await transport.freeBytes(root);
+    } catch (_) {
+      return;
+    }
+    if (free != null && free < needed) {
+      throw LocalModelException(
+        'insufficient_space',
+        '磁盘空间不足：还需要约 ${(needed / (1024 * 1024 * 1024)).ceil()} GB',
+      );
+    }
+  }
+
+  void _throwIfAborted(_Transfer transfer) {
+    if (transfer.aborted) throw const LocalModelException('cancelled', '下载已暂停');
+  }
+
+  Future<Map<String, String>> _run(LocalModel model, _Transfer transfer) async {
+    final files = model.iosFiles;
+    final partial = partialDirectory(model.id);
+    await _ensureRoot();
+    await Directory(partial).create(recursive: true);
+    final staging = Directory('$partial/staging');
+    // Before the space check: a failed unpack must not block its own retry.
+    await _discardStaging(model, staging);
+    await _ensureSpace(model);
+    final done = {
+      for (final file in files) file.name: await _kept(model.id, file),
+    };
+    DateTime? reportedAt;
+    // The transport reports every few KB; each report rebuilds the panel.
+    void report(bool complete) {
+      transfer.receivedBytes = done.values.fold(0, (sum, value) => sum + value);
+      final now = clock();
+      if (!complete &&
+          reportedAt != null &&
+          now.difference(reportedAt!) < _progressInterval) {
+        return;
+      }
+      reportedAt = now;
+      _emit(
+        LocalModelProgressEvent(
+          model.id,
+          transfer.receivedBytes,
+          model.iosDownloadBytes,
+        ),
+      );
+    }
+
+    for (final file in files) {
+      _throwIfAborted(transfer);
+      await _fetchFile(model, file, transfer, (bytes) {
+        done[file.name] = math.min(bytes, file.bytes);
+        report(bytes >= file.bytes);
+      });
+    }
+    _throwIfAborted(transfer);
+    transfer.committing = true;
+    try {
+      await staging.create(recursive: true);
+      for (final file in files) {
+        final source = _partPath(model.id, file);
+        if (file.role == 'archive') {
+          await _extract(source, staging, file.extract!);
+        } else {
+          // A rename keeps peak disk use at one copy of a multi-gigabyte model.
+          await File(source).rename('${staging.path}/${file.name}');
+        }
+      }
+      await File('${staging.path}/$localModelMarker').writeAsString(
+        jsonEncode({
+          'id': model.id,
+          'files': {for (final file in files) file.name: file.sha256},
+          'installedAt': clock().toUtc().toIso8601String(),
+        }),
+      );
+      final target = Directory(modelDirectory(model.id));
+      if (await target.exists()) await target.delete(recursive: true);
+      await staging.rename(target.path);
+    } catch (_) {
+      await _discardStaging(model, staging).catchError((_) {});
+      rethrow;
+    }
+    await Directory(partial).delete(recursive: true);
+    return installedFiles(model.id)!;
+  }
+
+  /// Removes an unfinished commit's staging directory, first moving verified files it took from
+  /// their part files back, so only unpacked output is lost and nothing is downloaded again.
+  Future<void> _discardStaging(LocalModel model, Directory staging) async {
+    if (!await staging.exists()) return;
+    for (final file in model.iosFiles) {
+      if (file.role == 'archive') continue;
+      final moved = File('${staging.path}/${file.name}');
+      final part = File(_partPath(model.id, file));
+      if (await moved.exists() && !await part.exists()) {
+        await moved.rename(part.path);
+      }
+    }
+    await staging.delete(recursive: true);
+  }
+
+  Future<void> _extract(
+    String archive,
+    Directory staging,
+    List<String> rules,
+  ) async {
+    Future<int> count() async => await staging
+        .list(recursive: true)
+        .where((entry) => entry is File)
+        .length;
+    final before = await count();
+    await transport.extractTarBz2(archive, staging.path, rules);
+    for (final rule in rules.where(
+      (rule) => rule != '*' && !rule.endsWith('/'),
+    )) {
+      if (!await File('${staging.path}/$rule').exists()) {
+        throw LocalModelException('archive_invalid', '模型压缩包缺少 $rule');
+      }
+    }
+    if (await count() == before) {
+      throw const LocalModelException('archive_invalid', '模型压缩包为空');
+    }
+  }
+
+  Future<void> _fetchFile(
+    LocalModel model,
+    LocalModelFile file,
+    _Transfer transfer,
+    void Function(int) onBytes,
+  ) async {
+    Object? lastError;
+    for (final source in orderSources(file.sources, language())) {
+      try {
+        await _fetchFrom(model, file, Uri.parse(source), transfer, onBytes);
+        return;
+      } catch (error) {
+        // A mirror serving different bytes has already had its partial file discarded; the next source
+        // starts from zero.
+        if (transfer.aborted) rethrow;
+        lastError = error;
+      }
+    }
+    throw lastError is LocalModelException
+        ? lastError
+        : LocalModelException(
+            'download_failed',
+            '模型下载失败：${lastError ?? '网络错误'}',
+          );
+  }
+
+  Future<void> _fetchFrom(
+    LocalModel model,
+    LocalModelFile file,
+    Uri url,
+    _Transfer transfer,
+    void Function(int) onBytes,
+  ) async {
+    final partPath = _partPath(model.id, file);
+    final part = File(partPath);
+    final size = await part.exists() ? await part.length() : 0;
+    if (size > file.bytes) await part.delete();
+    if (size != file.bytes) {
+      onBytes(await _kept(model.id, file));
+      final key = transfer.key = '${model.id}/${file.name}';
+      _throwIfAborted(transfer);
+      await transport.fetch(
+        key: key,
+        url: url,
+        partPath: partPath,
+        expectedBytes: file.bytes,
+        onBytes: onBytes,
+      );
+    }
+    if (!await part.exists() || await part.length() != file.bytes) {
+      if (await part.exists()) await part.delete();
+      throw const LocalModelException('checksum_mismatch', '模型文件大小与目录不符');
+    }
+    final digest = await transport.sha256(partPath);
+    if (digest != file.sha256) {
+      // Before honouring a pause: a known-bad file must not stay behind as paused progress.
+      await part.delete();
+      _throwIfAborted(transfer);
+      throw const LocalModelException(
+        'checksum_mismatch',
+        '模型文件校验失败，已删除，请重新下载',
+      );
+    }
+    _throwIfAborted(transfer);
+    onBytes(file.bytes);
+  }
+}

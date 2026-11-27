@@ -37,7 +37,11 @@ ModelRequestFailure responseFailure(Map<String, dynamic> event) {
   );
 }
 
-enum ModelProtocol { chatCompletions, responses, chatgptResponses }
+/// [local] runs the on-device model (see `LocalModelClient`): no endpoint, key or tools.
+enum ModelProtocol { chatCompletions, responses, chatgptResponses, local }
+
+/// The fixed endpoint of every [ModelProtocol.local] configuration; never a network address.
+const localModelEndpoint = 'local://on-device';
 
 class ModelConfiguration {
   ModelConfiguration({
@@ -46,6 +50,17 @@ class ModelConfiguration {
     required this.key,
     this.protocol = ModelProtocol.chatCompletions,
   }) {
+    if (protocol == ModelProtocol.local || endpoint == localModelEndpoint) {
+      // `model` is a catalog id; there is no URL or key to validate.
+      if (protocol != ModelProtocol.local ||
+          endpoint != localModelEndpoint ||
+          key.isNotEmpty ||
+          model.trim().isEmpty ||
+          model.length > 200) {
+        throw const AgentFailure('invalid_model_settings');
+      }
+      return;
+    }
     if (protocol == ModelProtocol.chatgptResponses &&
         endpoint != chatGptResource) {
       throw const AgentFailure('invalid_chatgpt_endpoint');
@@ -72,12 +87,17 @@ class ModelConfiguration {
   }
   final String endpoint, model, key;
   final ModelProtocol protocol;
-  Uri get requestUri => compatibleEndpoint(
-    endpoint,
-    protocol != ModelProtocol.chatCompletions
-        ? 'responses'
-        : 'chat/completions',
-  );
+  bool get isLocal => protocol == ModelProtocol.local;
+
+  /// Throws for [ModelProtocol.local]: nothing may address the network with it.
+  Uri get requestUri => isLocal
+      ? throw const AgentFailure('local_model_unsupported')
+      : compatibleEndpoint(
+          endpoint,
+          protocol != ModelProtocol.chatCompletions
+              ? 'responses'
+              : 'chat/completions',
+        );
   Map<String, dynamic> toJson() => {
     'endpoint': endpoint,
     'model': model,
@@ -86,7 +106,8 @@ class ModelConfiguration {
   };
 
   /// Header name the provider requires for a conversation session id, if any.
-  String? get sessionHeader => ModelPreset.forEndpoint(endpoint)?.sessionHeader;
+  String? get sessionHeader =>
+      isLocal ? null : ModelPreset.forEndpoint(endpoint)?.sessionHeader;
   bool get isOfficialDeepSeekFlash =>
       protocol == ModelProtocol.chatCompletions &&
       model == 'deepseek-flash' &&
@@ -148,6 +169,9 @@ class ModelClient {
     List<Map<String, dynamic>> tools = const [],
   }) async* {
     if (_cancelled) throw const AgentFailure('cancelled');
+    if (configuration.isLocal) {
+      throw const AgentFailure('local_model_unsupported');
+    }
     completedUsage = null;
     final usage =
         collectUsage && configuration.protocol == ModelProtocol.chatCompletions
