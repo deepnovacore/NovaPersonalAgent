@@ -54,6 +54,14 @@ flutter pub get --enforce-lockfile
 # Signing happens in xcodebuild with the API key; Flutter must not look for a
 # local identity first.
 flutter build ios --release --config-only --no-codesign
+# Development keys (tool/dev_keys.mjs) must never reach a release archive.
+defines="$(sed -n 's/^DART_DEFINES=//p' ios/Flutter/Generated.xcconfig) ${DART_DEFINES:-}"
+for define in ${defines//,/ }; do
+  if printf '%s' "$define" | base64 -D 2>/dev/null | grep -q '^NOVA_DEV_'; then
+    echo "Refusing to archive: a NOVA_DEV_ define is set." >&2
+    exit 65
+  fi
+done
 xcodebuild archive -workspace ios/Runner.xcworkspace -scheme Runner \
   -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$archive" -derivedDataPath "$NOVA_BUILD_ROOT/derived" \

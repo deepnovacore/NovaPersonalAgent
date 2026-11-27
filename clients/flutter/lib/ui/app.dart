@@ -123,6 +123,7 @@ import 'quick_entry_page.dart';
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
+import '../agent_core/dev_key_seed.dart';
 import 'package:path_provider/path_provider.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
@@ -535,6 +536,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     WidgetsBinding.instance.addObserver(_resumed);
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     unawaited(_mcp.reload());
+    if (devKeysEnabled) unawaited(seedDevKeys());
     unawaited(
       ProviderCredentials()
           .resolve(McpHub.bailianEndpoint)
