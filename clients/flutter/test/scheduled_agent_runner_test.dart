@@ -134,6 +134,7 @@ void main() {
           expect(model.advertised.contains(name), grantWorkspace, reason: name);
         }
         expect(model.advertised, isNot(contains('web_fetch')));
+        expect(model.advertised, isNot(contains('web_search')));
         expect(model.advertised.where((n) => n.startsWith('memory_')), isEmpty);
         expect(repo.runs.single['status'], 'completed');
       },
@@ -309,9 +310,27 @@ void main() {
       now = DateTime.utc(2026, 10, 17, 9);
       await runner(model).wake();
       expect(model.advertised, containsAll(['file_read', 'life_list']));
+      // The web scope covers looking things up as well as reading a page.
+      expect(model.advertised, containsAll(['web_search', 'web_fetch']));
       for (final name in writes) {
         expect(model.advertised, isNot(contains(name)), reason: name);
       }
+      expect(repo.runs.single['status'], 'completed');
+    });
+    test('a run searches through the search the app gave it', () async {
+      await create('auto');
+      final model = ScheduleModel()
+        ..tool = 'web_search'
+        ..arguments = '{"query":"今日要闻"}';
+      final asked = <String>[];
+      final value = runner(model)
+        ..search = (query, count) async {
+          asked.add(query);
+          return {'status': 'completed', 'results': []};
+        };
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(asked, ['今日要闻']);
       expect(repo.runs.single['status'], 'completed');
     });
     test('confirm asks before every non-read tool, then runs it', () async {

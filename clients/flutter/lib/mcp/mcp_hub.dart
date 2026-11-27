@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/tool_registry.dart';
+import '../agent_core/web_search.dart';
 import 'mcp_client.dart';
 import 'mcp_tool_source.dart';
 
@@ -198,9 +199,23 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     notifyListeners();
   }
 
+  void _changed() => notifyListeners();
+
+  McpToolSource? get _bailianSearch => _sources
+      .where((e) => e.server.builtin && e.server.id == 'search')
+      .firstOrNull;
+
+  /// The user's own Bailian search as a place `web.search` asks first.
+  /// Without a key, or before the account has the service switched on, it
+  /// reports itself as not set up and the next source is asked.
+  late final WebSearchSource searchSource = _BailianSearch(this);
+
+  /// Bailian search is reached through `web.search`, so the model is not
+  /// shown a second search tool beside it.
   @override
   List<ToolDefinition> get definitions => [
-    for (final source in _sources) ...source.definitions,
+    for (final source in _sources)
+      if (source != _bailianSearch) ...source.definitions,
   ];
 
   @override
@@ -226,5 +241,45 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       source.close();
     }
     super.dispose();
+  }
+}
+
+final class _BailianSearch implements WebSearchSource {
+  _BailianSearch(this.hub);
+  final McpHub hub;
+
+  @override
+  String get id => 'bailian';
+
+  @override
+  Future<String?> search(String query, int count) async {
+    final source = hub._bailianSearch;
+    final tool = source?.pinnedTools
+        .where((e) => (e['name'] as String).toLowerCase().contains('search'))
+        .firstOrNull;
+    if (source == null || tool == null) return null;
+    final before = source.status;
+    try {
+      final answer = await source.call(tool['name'] as String, {
+        'query': query,
+        if (((tool['inputSchema'] as Map)['properties'] as Map?)?.containsKey(
+              'count',
+            ) ??
+            false)
+          'count': count,
+      });
+      if (!answer.failed) return answer.text;
+      throw SearchFailure(
+        WebSearch.saysLimited(answer.text) ? 'rate_limited' : 'unavailable',
+      );
+    } on McpFailure catch (failure) {
+      // A key that may not search is the same as no key for this purpose.
+      if (failure.code == 'mcp_unauthorized') return null;
+      throw SearchFailure(
+        failure.code == 'mcp_rate_limited' ? 'rate_limited' : 'unavailable',
+      );
+    } finally {
+      if (source.status != before) hub._changed();
+    }
   }
 }

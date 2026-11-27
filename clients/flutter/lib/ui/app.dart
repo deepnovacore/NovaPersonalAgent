@@ -97,6 +97,7 @@ import '../agent_core/ios_model_client.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
+import '../agent_core/web_search.dart';
 import '../browser/browser_overlay.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
@@ -344,6 +345,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The Bailian key the remote lookups last loaded with: a key saved from
   /// any screen (models, voice, settings) reconnects search and maps.
   StreamSubscription<void>? _credentialChanges;
+
+  /// The user's own search key first, then the hosted sources that need none.
+  late final WebSearch _webSearch = WebSearch([
+    _mcp.searchSource,
+    ...WebSearch.keyless(),
+  ]);
   String? _mcpKey;
   Future<void> _mcpKeyChanged() async {
     final key = (await ProviderCredentials().resolve(
@@ -742,6 +749,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     mutate: lifeHost.mutate,
                     hasConflict: () => lifeHost.hasConflict,
                     fetch: SafeWebFetch().fetch,
+                    search: (query, count) =>
+                        _webSearch.search(query, count: count),
                     readProfile: _readProfileForModel,
                     automaticExecution: true,
                     external: [_mcp],
@@ -953,6 +962,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         host.settings,
         workspace: host.tools?.registry.workspace,
       );
+      scheduler.search = (query, count) =>
+          _webSearch.search(query, count: count);
       if (!mounted) {
         scheduler.dispose();
         return;

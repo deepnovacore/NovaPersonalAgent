@@ -53,6 +53,7 @@ final class McpToolSource implements ExternalToolSource {
 
   bool get hasUpdate => _offered != null;
   List<String> get toolNames => [for (final t in _pinned) t['name'] as String];
+  List<Map<String, dynamic>> get pinnedTools => List.unmodifiable(_pinned);
   List<String> get offeredToolNames => [
     for (final t in _offered ?? const <Map<String, dynamic>>[])
       t['name'] as String,
@@ -183,9 +184,7 @@ final class McpToolSource implements ExternalToolSource {
       return _failed('mcp_arguments_too_large');
     }
     try {
-      final result = await (_client ??= _connect(
-        server,
-      )).callTool(tool, arguments);
+      final result = await call(tool, arguments);
       final long = result.text.length > resultLength;
       return {
         'status': result.failed ? 'failed' : 'completed',
@@ -193,8 +192,24 @@ final class McpToolSource implements ExternalToolSource {
         if (long) 'truncated': true,
       };
     } on McpFailure catch (failure) {
-      if (failure.code == 'mcp_unauthorized') status = McpStatus.unauthorized;
       return _failed(failure.code);
+    }
+  }
+
+  /// One pinned tool's whole answer, for a caller that parses it before
+  /// cutting it down. Throws [McpFailure].
+  Future<({String text, bool failed})> call(
+    String tool,
+    Map<String, dynamic> arguments,
+  ) async {
+    if (!_pinned.any((e) => e['name'] == tool)) {
+      throw const McpFailure('mcp_tool_unavailable');
+    }
+    try {
+      return await (_client ??= _connect(server)).callTool(tool, arguments);
+    } on McpFailure catch (failure) {
+      if (failure.code == 'mcp_unauthorized') status = McpStatus.unauthorized;
+      rethrow;
     }
   }
 
