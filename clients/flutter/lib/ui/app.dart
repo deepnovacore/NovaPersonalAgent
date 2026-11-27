@@ -108,6 +108,8 @@ import '../context/local_evidence_sources.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
 import '../local_models/local_model_selections.dart';
+import '../local_models/local_model_manager.dart';
+import '../local_models/offline_voice_auto_enable.dart';
 import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
@@ -656,6 +658,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         : 'en';
     unawaited(_openAgentCore());
     unawaited((feishu ??= FeishuHost()).open().catchError((Object _) {}));
+    unawaited(_watchOfflineVoice());
     // iOS asks nothing at launch: calendar, reminders and notifications are
     // requested from Connectors or by the first task that needs them.
     if (defaultTargetPlatform == TargetPlatform.android) {
@@ -663,6 +666,53 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (mounted) unawaited(_prepareStartupPermissions());
       });
     }
+  }
+
+  OfflineVoiceAutoEnable? _offlineVoice;
+
+  /// A finished offline voice download is put to use at once; see
+  /// [OfflineVoiceAutoEnable]. Null off iOS, where there is no voice pack.
+  Future<void> _watchOfflineVoice() async {
+    final manager = await LocalRuntime.instance.manager();
+    if (manager == null || !mounted || _offlineVoice != null) return;
+    _offlineVoice = OfflineVoiceAutoEnable(
+      manager: manager,
+      settings: voiceSettings,
+      onAdopted: _offlineVoiceAdopted,
+    );
+  }
+
+  void _offlineVoiceAdopted(LocalVoiceAdoption adoption) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        key: const ValueKey('offlineVoice.adopted'),
+        duration: const Duration(seconds: 8),
+        content: Text(_t('已改用离线语音', 'Now using offline voice')),
+        action: SnackBarAction(
+          key: const ValueKey('offlineVoice.undo'),
+          label: _t('撤销', 'Undo'),
+          onPressed: () => unawaited(_undoOfflineVoice(adoption)),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _undoOfflineVoice(LocalVoiceAdoption adoption) async {
+    final restored = await voiceSettings.undoLocalVoice(adoption);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          restored
+              ? _t('已改回原来的语音设置', 'Voice settings restored')
+              : _t(
+                  '语音设置之后又改过，没有撤销',
+                  'Voice settings changed since, so nothing was undone',
+                ),
+        ),
+      ),
+    );
   }
 
   Future<void> _restorePreferences() async {
@@ -1865,7 +1915,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     });
     try {
       await localConversation.currentState?.cancelDictation();
-      var config = await voiceSettings.read();
+      // Settings that cannot start a call yet open the voice page, as unset
+      // ones do: offline voice alone, for one, still needs a forebrain.
+      Future<VoiceConfiguration?> ready() =>
+          voiceSettings.read().catchError((Object _) => null);
+      var config = await ready();
       if (!mounted) return;
       if (config == null) {
         await showVoiceSettings(
@@ -1874,7 +1928,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           language: language,
           speech: speechPlayer,
         );
-        config = await voiceSettings.read();
+        config = await ready();
       }
       if (!mounted || config == null || chatId != id) return;
       String personal = '';
@@ -2287,6 +2341,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     callController?.dispose();
     callRecords?.dispose();
     _speechPlayer?.dispose();
+    _offlineVoice?.dispose();
     _closeDiary?.call();
     _permissions.removeListener(_photoAccessChanged);
     _photos?.removeListener(_photosChanged);

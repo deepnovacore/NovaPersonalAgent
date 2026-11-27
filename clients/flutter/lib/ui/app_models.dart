@@ -33,25 +33,31 @@ extension _ModelRoutes on _WorkbenchShellState {
     }
   }
 
-  /// Whether recognition or synthesis is set to the on-device voice pack.
-  Future<bool> _offlineVoiceInUse() async {
+  /// The voice row's note on the on-device voice pack: in use, or installed
+  /// but not chosen (a cloud voice of the user's own is kept); null otherwise.
+  Future<String?> _offlineVoiceNote(LocalModelManager? localModels) async {
     try {
       final voice = await voiceSettings.readDraft();
-      return voice != null &&
+      if (voice != null &&
           (voice.asrProvider == SpeechProvider.local ||
-              voice.ttsProvider == SpeechProvider.local);
-    } catch (_) {
-      return false;
-    }
+              voice.ttsProvider == SpeechProvider.local)) {
+        return _t('本机离线语音', 'On-device voice');
+      }
+      if (localModels != null &&
+          OfflineVoiceAutoEnable.pack.every(localModels.installed)) {
+        return _t('本机离线语音可用', 'On-device voice available');
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<void> _modelServices() async {
     final settings = agentCore?.settings ?? ModelSettings();
     try {
       var support = await settings.readSupportDraft();
-      var offlineVoice = await _offlineVoiceInUse();
       // Null off iOS: the on-device group is not shown at all there.
       final localModels = await LocalRuntime.instance.manager();
+      var offlineVoice = await _offlineVoiceNote(localModels);
       // Deleting a model first undoes the choices that use it.
       final selections = SettingsLocalModelSelections(
         model: settings,
@@ -65,8 +71,17 @@ extension _ModelRoutes on _WorkbenchShellState {
       void Function()? refreshVoice;
       void voiceSaved() => refreshVoice?.call();
       VoiceSettings.saved.addListener(voiceSaved);
-      if (!mounted) {
+      // A pack finishing (or going) here changes the note too.
+      final packChanges = localModels?.events.listen((event) {
+        if (event is LocalModelStateEvent) voiceSaved();
+      });
+      void stopWatching() {
         VoiceSettings.saved.removeListener(voiceSaved);
+        unawaited(packChanges?.cancel());
+      }
+
+      if (!mounted) {
+        stopWatching();
         return;
       }
       await Navigator.of(context)
@@ -75,7 +90,7 @@ extension _ModelRoutes on _WorkbenchShellState {
               builder: (context) => StatefulBuilder(
                 builder: (context, update) {
                   refreshVoice = () async {
-                    final voice = await _offlineVoiceInUse();
+                    final voice = await _offlineVoiceNote(localModels);
                     if (context.mounted) update(() => offlineVoice = voice);
                   };
                   return Scaffold(
@@ -111,8 +126,7 @@ extension _ModelRoutes on _WorkbenchShellState {
                                     '独立配置 · ${support!['model']}',
                                     'Separate model · ${support!['model']}',
                                   ),
-                            if (offlineVoice)
-                              'voice': _t('本机离线语音', 'On-device voice'),
+                            if (offlineVoice != null) 'voice': offlineVoice!,
                           },
                           onSelected: (choice) async {
                             try {
@@ -132,7 +146,9 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   await _voiceSettings();
                               }
                               final next = await settings.readSupportDraft();
-                              final voice = await _offlineVoiceInUse();
+                              final voice = await _offlineVoiceNote(
+                                localModels,
+                              );
                               if (context.mounted) {
                                 update(() {
                                   support = next;
@@ -189,7 +205,7 @@ extension _ModelRoutes on _WorkbenchShellState {
               ),
             ),
           )
-          .whenComplete(() => VoiceSettings.saved.removeListener(voiceSaved));
+          .whenComplete(stopWatching);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
