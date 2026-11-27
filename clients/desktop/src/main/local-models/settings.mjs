@@ -1,5 +1,5 @@
 // Pure: shared by settings-store normalization, the backend launch and the settings panel tests.
-import {findModel, loadCatalog} from './catalog.mjs'
+import {findModel, loadDesktopCatalog} from './catalog.mjs'
 
 export const MODEL_SERVICES = Object.freeze(['cloud', 'local'])
 /**
@@ -33,7 +33,7 @@ export function normalizeModelService(value, fallback) {
   return MODEL_SERVICES.includes(value) ? value : MODEL_SERVICES.includes(fallback) ? fallback : 'cloud'
 }
 
-export function normalizeLocalModels(raw, base = DEFAULT_LOCAL_MODELS, catalog = loadCatalog()) {
+export function normalizeLocalModels(raw, base = DEFAULT_LOCAL_MODELS, catalog = loadDesktopCatalog()) {
   const source = record(raw) ? raw : {}
   const fallback = record(base) ? base : DEFAULT_LOCAL_MODELS
   const stages = {}

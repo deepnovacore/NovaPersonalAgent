@@ -2,7 +2,9 @@ import {readFileSync} from 'node:fs'
 import {totalmem} from 'node:os'
 
 export const LOCAL_MODEL_STAGES = Object.freeze(['llm', 'asr', 'tts'])
-const ENGINES = Object.freeze({llm: ['llama.cpp'], asr: ['sherpa-onnx'], tts: ['sherpa-onnx']})
+// `mlx` entries serve the iOS app only; the desktop runs llama.cpp and sherpa-onnx (see desktopCatalog).
+const ENGINES = Object.freeze({llm: ['llama.cpp', 'mlx'], asr: ['sherpa-onnx'], tts: ['sherpa-onnx']})
+const DESKTOP_ENGINES = Object.freeze({llm: 'llama.cpp', asr: 'sherpa-onnx', tts: 'sherpa-onnx'})
 const SUITABILITY = Object.freeze(['recommended', 'experimental', 'unsupported'])
 const ID = /^[a-z0-9][a-z0-9.-]{0,63}$/
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -57,6 +59,19 @@ let cached
 export function loadCatalog() {
   cached ??= Object.freeze(validateCatalog(JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'))))
   return cached
+}
+
+/** True when the desktop app can download and run this model. */
+export function runsOnDesktop(model) {
+  return DESKTOP_ENGINES[model.stage] === model.engine
+}
+
+/** The catalog as the desktop sees it: every listing, default, request and engine start goes through this. */
+let desktopCached
+export function loadDesktopCatalog() {
+  const catalog = loadCatalog()
+  desktopCached ??= Object.freeze({...catalog, models: Object.freeze(catalog.models.filter(runsOnDesktop))})
+  return desktopCached
 }
 
 export function findModel(catalog, id) {
