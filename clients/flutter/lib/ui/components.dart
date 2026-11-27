@@ -440,6 +440,30 @@ class AppIconTile extends StatelessWidget {
     );
   }
 
+  /// A two-letter mark on the service's own colour, for account connectors
+  /// (GitHub, Notion) whose logos are not ours to ship.
+  factory AppIconTile.mark(
+    String mark,
+    Color color, {
+    Key? key,
+    double size = 30,
+  }) => AppIconTile(
+    key: key,
+    color: color,
+    size: size,
+    glyph: .7,
+    child: FittedBox(
+      child: Text(
+        mark,
+        textScaler: TextScaler.noScaling,
+        style: const TextStyle(
+          color: Color(0xffffffff),
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+  );
+
   /// Photos: six translucent petals, drawn here rather than copied.
   factory AppIconTile.photos({Key? key, double size = 30}) => AppIconTile(
     key: key,

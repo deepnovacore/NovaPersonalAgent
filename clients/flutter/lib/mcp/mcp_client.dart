@@ -43,6 +43,9 @@ final class McpClient {
   final Map<String, String> _headers;
   late final _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8)
+    // [_connect] opens the socket to the server itself, so a proxy picked up
+    // from the environment would send its CONNECT to the server and fail.
+    ..findProxy = ((_) => 'DIRECT')
     ..connectionFactory = _connect;
 
   /// Connects only to addresses a server can live on. Checked on the

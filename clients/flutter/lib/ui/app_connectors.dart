@@ -61,6 +61,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
             // was built (a retried open, say).
             _photoChanges,
             ?_weather,
+            ..._accounts,
           ]),
           builder: (context, _) => ConnectorsPage(
             language: language,
@@ -80,10 +81,33 @@ extension _ConnectorRoutes on _WorkbenchShellState {
             ),
             mcpHub: _mcp,
             onAddBailianKey: _addBailianKey,
+            accounts: _accounts,
+            onConnectAccount: (account) => unawaited(_connectAccount(account)),
           ),
         ),
       ),
     );
+  }
+
+  /// Connectors → GitHub / Notion → Connect (or 重新登录).
+  Future<void> _connectAccount(AccountConnector account) async {
+    try {
+      if (account is GitHubConnector) {
+        await showGitHubConnect(context, account, language: language);
+      } else if (account is NotionConnector) {
+        await account.signIn();
+      }
+    } catch (error) {
+      debugPrint('connector ${account.id}: could not connect: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _t('没连上，请稍后再试。', 'Could not connect. Try again later.'),
+          ),
+        ),
+      );
+    }
   }
 
   /// Connectors → Photos → Connect: the one place Photos access is asked

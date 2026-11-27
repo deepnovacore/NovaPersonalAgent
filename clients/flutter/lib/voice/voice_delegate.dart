@@ -582,8 +582,10 @@ class VoiceDelegateBridge extends ChangeNotifier {
           language: language,
           approve:
               approve ??
-              (ApprovalOffer _) async =>
-                  worker.tools?.registry.automaticExecution == true,
+              // Nobody sees a dialog here. With automatic execution only a
+              // write that must always be confirmed (GitHub, Notion) asks,
+              // so whatever asks is refused rather than run unasked.
+              (ApprovalOffer _) async => false,
         );
       }
       final messages = worker.store.conversation(context)['messages'] as List;

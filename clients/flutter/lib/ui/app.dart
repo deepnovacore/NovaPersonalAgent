@@ -16,6 +16,10 @@ import 'dart:io';
 import '../memory/local_memory_store.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
+import '../connectors/account_connector.dart';
+import '../connectors/github/github_connector.dart';
+import '../connectors/notion/notion_connector.dart';
+import 'account_connect.dart';
 import '../context/profile_agent.dart';
 import '../context/profile_acceptance_diagnostics.dart';
 import '../context/profile_generation_coordinator.dart';
@@ -383,6 +387,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         (await ProviderCredentials().resolve(McpHub.bailianEndpoint))?.key,
   );
 
+  /// Services reached with the user's own account; each offers tools only
+  /// while connected.
+  late final GitHubConnector _github = GitHubConnector();
+  late final NotionConnector _notion = NotionConnector();
+  late final List<AccountConnector> _accounts = [_github, _notion];
+
   /// Calendar, reminders and notifications, asked for only when needed: a tap
   /// on Connect, or the first task that would use them.
   late final PermissionCoordinator _permissions = PermissionCoordinator()
@@ -544,6 +554,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     WidgetsBinding.instance.addObserver(_resumed);
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     unawaited(_mcp.reload());
+    for (final account in _accounts) {
+      unawaited(account.open().catchError((Object _) {}));
+    }
     if (devKeysEnabled) unawaited(seedDevKeys());
     unawaited(
       ProviderCredentials()
@@ -909,7 +922,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 'reason': 'weather_not_connected',
                               },
                     automaticExecution: true,
-                    external: [_mcp],
+                    external: [_mcp, ..._accounts],
                     browser: browser == null
                         ? null
                         : (tool, args, utterance, turnId) => browser!.run(
@@ -2361,6 +2374,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_accountChanges?.cancel());
     ScheduleWake.onOpened(null);
     _mcp.dispose();
+    for (final account in _accounts) {
+      account.dispose();
+    }
     _permissions.removeListener(_onPermissionsChanged);
     _permissions.dispose();
     // The call channel is app-wide; a space left behind must stop listening.
@@ -3016,6 +3032,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     dictationAudio: audio,
                                     requestMicrophone: requestMicrophone,
                                     voiceSettings: voiceSettings,
+                                    notionPageTitle: _notion.pageTitle,
                                     onConnectWeather:
                                         _weather == null || _weather!.connected
                                         ? null

@@ -1,3 +1,4 @@
+import '../ui/connector_approval.dart';
 import '../voice/audio_owner.dart';
 import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
@@ -167,7 +168,11 @@ class LocalChatPanel extends StatefulWidget {
     this.onCallSettings,
     this.speech,
     this.onConnectWeather,
+    this.notionPageTitle,
   });
+
+  /// Notion's own title for a page a write will go to, for the confirm card.
+  final Future<String?> Function(String page)? notionPageTitle;
 
   /// The phone call being placed for this conversation, shown as a card.
   final CallController? calls;
@@ -792,27 +797,84 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       noticeId = notice.id;
     }
     final action = toolLabel(offer.tool, language: widget.language);
+    final args = offer.arguments;
+    final target = switch (offer.tool) {
+      'notion.append' => args['page'],
+      'notion.create_page' => args['parent'],
+      _ => null,
+    };
+    final pageTitle = target is String && target.trim().isNotEmpty
+        ? await widget.notionPageTitle?.call(target)
+        : null;
+    if (!mounted) return false;
+    final described = connectorApproval(
+      offer.tool,
+      args,
+      widget.language,
+      pageTitle: pageTitle,
+    );
     try {
       return await showLocalDialog<bool>(
             context: context,
-            builder: (context) => AlertDialog(
-              title: Text(t('允许「$action」？', 'Allow “$action”?')),
-              content: SingleChildScrollView(
-                child: Text(
-                  '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n${t('批准仅对此次参数有效，两分钟后过期。', 'This approval covers these details only and expires in two minutes.')}',
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: Text(t('拒绝', 'Deny')),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: Text(t('允许一次', 'Allow once')),
-                ),
-              ],
-            ),
+            builder: (context) => described != null
+                ? AlertDialog(
+                    title: Text(described.title),
+                    content: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            t('只对这一次有效', 'This time only'),
+                            textAlign: TextAlign.center,
+                          ),
+                          if (described.preview.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(described.preview),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        key: const ValueKey('approval.deny'),
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(t('不允许', 'Don’t allow')),
+                      ),
+                      FilledButton(
+                        key: const ValueKey('approval.allow'),
+                        onPressed: () => Navigator.pop(context, true),
+                        child: Text(described.verb),
+                      ),
+                    ],
+                  )
+                : AlertDialog(
+                    title: Text(t('允许「$action」？', 'Allow “$action”?')),
+                    content: SingleChildScrollView(
+                      child: Text(
+                        '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n${t('批准仅对此次参数有效，两分钟后过期。', 'This approval covers these details only and expires in two minutes.')}',
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(t('拒绝', 'Deny')),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: Text(t('允许一次', 'Allow once')),
+                      ),
+                    ],
+                  ),
           ) ??
           false;
     } finally {
