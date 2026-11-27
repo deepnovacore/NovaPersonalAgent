@@ -84,12 +84,14 @@ void main() {
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
     SpaceStorage.active = null;
+    SharedPreferences.setMockInitialValues({});
+    OfflineVoiceAutoEnable.resetDeclined();
   });
 
   group('adoptLocalVoice', () {
     test('with no voice saved, both stages move on-device and undo puts '
         'nothing back', () async {
-      final voice = VoiceSettings();
+      final voice = VoiceSettings(localInstalled: (_) async => true);
       final adoption = await voice.adoptLocalVoice();
       expect(adoption.outcome, LocalVoiceAdoptionOutcome.adopted);
       final draft = (await voice.readDraft())!;
@@ -255,9 +257,102 @@ void main() {
     });
   });
 
-  Future<_Manager> pumpApp(WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({'language': 'en'});
-    final manager = _Manager();
+  group('OfflineVoiceAutoEnable at launch', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    Future<List<LocalVoiceAdoption>> launch({
+      Set<String> installed = const {iosDefaultAsrId, iosDefaultTtsId},
+      VoiceSettings? voice,
+    }) async {
+      final adopted = <LocalVoiceAdoption>[];
+      final watcher = OfflineVoiceAutoEnable(
+        manager: _Manager()..present.addAll(installed),
+        settings: voice ?? VoiceSettings(),
+        onAdopted: adopted.add,
+      );
+      addTearDown(watcher.dispose);
+      await watcher.adoptInstalled();
+      return adopted;
+    }
+
+    test('a declined answer is kept for the run even if saving it fails or '
+        'the saved one cannot be read', () async {
+      await OfflineVoiceAutoEnable.markDeclined();
+      SharedPreferences.setMockInitialValues({});
+      expect(await OfflineVoiceAutoEnable.declined(), isTrue);
+      expect(await launch(), isEmpty);
+    });
+
+    test('a watcher disposed before it acts changes nothing', () async {
+      final watcher = OfflineVoiceAutoEnable(
+        manager: _Manager()..present.addAll(OfflineVoiceAutoEnable.pack),
+        settings: VoiceSettings(),
+        onAdopted: (_) => fail('offered after dispose'),
+      );
+      final done = watcher.adoptInstalled();
+      watcher.dispose();
+      await done;
+      expect(await _record(), isNull);
+    });
+
+    test('an installed pack is adopted when nothing else speaks', () async {
+      expect(await launch(), hasLength(1));
+      expect(
+        (await VoiceSettings().readDraft())!.ttsProvider,
+        SpeechProvider.local,
+      );
+    });
+
+    test('one half of the pack is not enough', () async {
+      expect(await launch(installed: {iosDefaultTtsId}), isEmpty);
+      expect(await _record(), isNull);
+    });
+
+    test('a working cloud voice of the user\'s own is untouched', () async {
+      final voice = VoiceSettings();
+      await _saveOwnCloudAsr(voice);
+      final saved = await _record();
+      expect(await launch(voice: voice), isEmpty);
+      expect(await _record(), saved);
+    });
+
+    test('already on-device: no second offer on the next launch', () async {
+      expect(await launch(), hasLength(1));
+      expect(await launch(), isEmpty);
+    });
+
+    test('once undone it never switches again, at launch or after a '
+        'download', () async {
+      await OfflineVoiceAutoEnable.markDeclined();
+      expect(await OfflineVoiceAutoEnable.declined(), isTrue);
+      expect(await launch(), isEmpty);
+      expect(await _record(), isNull);
+
+      final manager = _Manager();
+      final adopted = <LocalVoiceAdoption>[];
+      final watcher = OfflineVoiceAutoEnable(
+        manager: manager,
+        settings: VoiceSettings(),
+        onAdopted: adopted.add,
+      );
+      addTearDown(watcher.dispose);
+      manager
+        ..finish(iosDefaultAsrId)
+        ..finish(iosDefaultTtsId);
+      await pumpEventQueue();
+      await watcher.settled;
+      expect(adopted, isEmpty);
+      expect(await _record(), isNull);
+    });
+  });
+
+  Future<_Manager> pumpApp(
+    WidgetTester tester, {
+    Set<String> installed = const {},
+    Map<String, Object> prefs = const {},
+  }) async {
+    SharedPreferences.setMockInitialValues({'language': 'en', ...prefs});
+    final manager = _Manager()..present.addAll(installed);
     LocalRuntime.debugInstance = fakeRuntime(manager);
     addTearDown(() => LocalRuntime.debugInstance = null);
     final store = ConversationStore(MemoryLifePersistence());
@@ -300,6 +395,47 @@ void main() {
     await settle(tester);
     expect(find.text('Voice settings restored'), findsOneWidget);
     expect(await tester.runAsync(_record), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a pack already on the phone is put to use at launch; undo '
+      'restores and is remembered', (tester) async {
+    await pumpApp(tester, installed: {iosDefaultAsrId, iosDefaultTtsId});
+    await settle(tester);
+    expect(find.text('Now using offline voice'), findsOneWidget);
+    expect(
+      (await tester.runAsync(() => VoiceSettings().readDraft()))!.ttsProvider,
+      SpeechProvider.local,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('offlineVoice.undo')));
+    await settle(tester);
+    expect(find.text('Voice settings restored'), findsOneWidget);
+    expect(await tester.runAsync(_record), isNull);
+    final prefs = await tester.runAsync(SharedPreferences.getInstance);
+    expect(prefs!.getBool(OfflineVoiceAutoEnable.declinedKey), isTrue);
+    await tester.pumpWidget(const SizedBox());
+
+    // The next launch leaves it alone.
+    await pumpApp(
+      tester,
+      installed: {iosDefaultAsrId, iosDefaultTtsId},
+      prefs: {OfflineVoiceAutoEnable.declinedKey: true},
+    );
+    await settle(tester);
+    expect(find.text('Now using offline voice'), findsNothing);
+    expect(await tester.runAsync(_record), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('at launch a working cloud voice is left alone and nothing is '
+      'offered', (tester) async {
+    await tester.runAsync(() => _saveOwnCloudAsr(VoiceSettings()));
+    final saved = await tester.runAsync(_record);
+    await pumpApp(tester, installed: {iosDefaultAsrId, iosDefaultTtsId});
+    await settle(tester);
+    expect(find.text('Now using offline voice'), findsNothing);
+    expect(await tester.runAsync(_record), saved);
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -167,7 +167,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model services'));
       await tester.pumpAndSettle();
-      expect(find.text('Step by step · On-device'), findsOneWidget);
+      // Launch adopts the installed pack for speech too: both rows say so.
+      expect(find.text('On-device'), findsNWidgets(2));
       expect(find.text('Offline voice and on-device chat'), findsOneWidget);
       expect(find.text('Offline voice'), findsOneWidget);
       expect(find.text('Installed'), findsOneWidget);

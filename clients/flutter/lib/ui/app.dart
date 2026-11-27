@@ -690,6 +690,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       settings: voiceSettings,
       onAdopted: _offlineVoiceAdopted,
     );
+    // A pack installed before this existed gets the same treatment at launch.
+    unawaited(_offlineVoice!.adoptInstalled());
   }
 
   void _offlineVoiceAdopted(LocalVoiceAdoption adoption) {
@@ -709,6 +711,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _undoOfflineVoice(LocalVoiceAdoption adoption) async {
+    // Undoing is the user's answer: no later launch or download overrides it.
+    await OfflineVoiceAutoEnable.markDeclined();
     final restored = await voiceSettings.undoLocalVoice(adoption);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

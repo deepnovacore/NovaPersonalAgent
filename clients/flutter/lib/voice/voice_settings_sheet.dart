@@ -220,6 +220,9 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   bool _endpointRewritten = false;
   bool _saving = false;
   String? _error;
+
+  /// The read-aloud switch was turned on with no voice able to speak.
+  bool _autoReadNeedsVoice = false;
   String? _previewError;
   bool _resolvingPreview = false;
   static const _previewTag = 'voice-preview';
@@ -1546,23 +1549,51 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   }
 
   /// Applies at once, apart from the form: it decides when speech is used,
-  /// not how.
+  /// not how. It does not turn on while no voice could speak; it says so.
   Widget _autoReadSwitch() => ValueListenableBuilder<bool>(
     valueListenable: AutoRead.enabled,
-    builder: (context, on, _) => SwitchListTile.adaptive(
-      key: const ValueKey('TTS.autoRead'),
-      contentPadding: EdgeInsets.zero,
-      title: Text(t('自动朗读回复', 'Read replies aloud')),
-      subtitle: Text(
-        t(
-          '回完就念；你开口或发新消息就停。',
-          'Each reply is read once written; it stops when you speak or send.',
+    builder: (context, on, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile.adaptive(
+          key: const ValueKey('TTS.autoRead'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(t('自动朗读回复', 'Read replies aloud')),
+          subtitle: Text(
+            t(
+              '回完就念；发新消息或停止生成时停下。',
+              'Each reply is read once written; it stops when you send or stop.',
+            ),
+          ),
+          value: on,
+          onChanged: (value) => unawaited(_setAutoRead(value)),
         ),
-      ),
-      value: on,
-      onChanged: (value) => unawaited(AutoRead.set(value)),
+        if (_autoReadNeedsVoice && !on)
+          Text(
+            t('先选一个能用的声音，再打开。', 'Pick a voice that works, then turn this on.'),
+            key: const ValueKey('TTS.autoRead.needsVoice'),
+            style: NovaText.caption.copyWith(color: Nova.red),
+          ),
+      ],
     ),
   );
+
+  Future<void> _setAutoRead(bool value) async {
+    if (!value) {
+      setState(() => _autoReadNeedsVoice = false);
+      await AutoRead.set(false);
+      return;
+    }
+    var usable = true;
+    try {
+      usable = await widget.settings.readForSpeech() != null;
+    } catch (_) {
+      usable = false;
+    }
+    if (!mounted) return;
+    setState(() => _autoReadNeedsVoice = !usable);
+    if (usable) await AutoRead.set(true);
+  }
 
   @override
   Widget build(BuildContext context) {

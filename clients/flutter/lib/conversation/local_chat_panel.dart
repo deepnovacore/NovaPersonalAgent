@@ -305,7 +305,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.host.addListener(_changed);
     widget.host.store.addListener(_changed);
     widget.host.addListener(_autoRead);
-    _runningHere = _isRunningHere;
+    AutoRead.enabled.addListener(_autoReadSwitched);
+    _syncRunning();
     unawaited(AutoRead.load());
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
@@ -540,9 +541,46 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   bool _runningHere = false;
   int _autoReadSeq = 0;
 
+  /// What the conversation held when the running turn began, so only a reply
+  /// that turn added is ever read.
+  int _turnStartMessages = 0;
+  Object? _turnStartLast;
+
   bool get _isRunningHere =>
       widget.host.busy &&
       widget.host.activeConversationId == widget.conversationId;
+
+  List get _messages {
+    try {
+      return widget.host.store.conversation(widget.conversationId)['messages']
+          as List;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Takes the turn state as it is now (the panel, its host or its
+  /// conversation just changed): a turn already running counts as started now.
+  void _syncRunning() {
+    _runningHere = _isRunningHere;
+    if (_runningHere) _markTurnStart();
+  }
+
+  /// A reply replacing another (regenerate) keeps the count, so the last
+  /// message's identity counts too.
+  void _markTurnStart() {
+    final messages = _messages;
+    _turnStartMessages = messages.length;
+    _turnStartLast = messages.isEmpty ? null : _identity(messages.last);
+  }
+
+  static Object? _identity(Object? message) =>
+      message is Map ? message['time'] ?? message : message;
+
+  /// Turning the switch off silences what is being read at once.
+  void _autoReadSwitched() {
+    if (!AutoRead.enabled.value) _stopAutoRead();
+  }
 
   /// A reply starting stops the last one being read; a reply finishing
   /// cleanly is read aloud when [AutoRead] is on.
@@ -550,6 +588,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final was = _runningHere, now = _runningHere = _isRunningHere;
     if (was == now) return;
     if (now) {
+      _markTurnStart();
       _stopAutoRead();
       return;
     }
@@ -558,13 +597,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         !AutoRead.enabled.value ||
         !widget.active ||
         widget.voiceBusy ||
-        dictating) {
+        dictating ||
+        !widget.host.lastTurnCompleted) {
       return;
     }
-    final messages =
-        widget.host.store.conversation(widget.conversationId)['messages']
-            as List;
-    final last = messages.isEmpty ? null : messages.last;
+    final messages = _messages;
+    // A turn that failed before anything was stored added nothing: the last
+    // reply is an old one, already read.
+    if (messages.isEmpty ||
+        (messages.length <= _turnStartMessages &&
+            _identity(messages.last) == _turnStartLast)) {
+      return;
+    }
+    final last = messages.last;
     if (last is! Map ||
         last['role'] != 'assistant' ||
         last['error'] != null ||
@@ -586,11 +631,44 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   ) async {
     final seq = ++_autoReadSeq;
     for (final (i, piece) in pieces.indexed) {
-      if (seq != _autoReadSeq) return;
-      final result = await speech.speak(AutoRead.tag, piece, id: '$id#$i');
-      // Stopped, busy or not set up: the rest stays unread, quietly.
-      if (result.outcome != SpeechOutcome.completed) return;
+      if (seq != _autoReadSeq || !AutoRead.enabled.value) return;
+      final result = await speech.speak(
+        AutoRead.tag,
+        piece,
+        id: '$id#$i',
+        // Switched off, or left for another conversation, while this clip
+        // waited behind another: it never starts.
+        proceed: () => seq == _autoReadSeq && AutoRead.enabled.value,
+      );
+      if (result.outcome == SpeechOutcome.completed) continue;
+      // Stopped by the user or busy with a call: the rest stays unread,
+      // quietly. Anything else is a failure nobody should have to guess at.
+      if (result.outcome == SpeechOutcome.unavailable ||
+          result.outcome == SpeechOutcome.failed) {
+        _autoReadFailed(result);
+      }
+      return;
     }
+  }
+
+  void _autoReadFailed(SpeechResult result) {
+    debugPrint(
+      '[NovaSpeech] auto-read ${result.outcome.name}'
+      '${result.code == null ? '' : ' (${result.code})'}',
+    );
+    if (AutoRead.failureNoticed || !mounted) return;
+    AutoRead.failureNoticed = true;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        key: const ValueKey('autoRead.failed'),
+        content: Text(
+          t(
+            '这条回复没能朗读出来，请在语音设置里检查朗读声音。',
+            'Couldn’t read that reply aloud. Check the read-aloud voice in voice settings.',
+          ),
+        ),
+      ),
+    );
   }
 
   void _stopAutoRead() {
@@ -633,12 +711,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       oldWidget.host.store.removeListener(_changed);
       oldWidget.host.removeListener(_autoRead);
       widget.host.addListener(_autoRead);
-      _runningHere = _isRunningHere;
+      _stopAutoRead();
+      _syncRunning();
       widget.host.addListener(_changed);
       widget.host.store.addListener(_changed);
       _watchModel();
     }
     if (oldWidget.conversationId != widget.conversationId) {
+      // Another conversation: what was being read is not this one's.
+      _stopAutoRead();
+      _syncRunning();
       unawaited(dictation?.cancel());
       _mode.reset();
       drafts.show(widget.conversationId);
@@ -664,6 +746,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
     widget.host.removeListener(_autoRead);
+    AutoRead.enabled.removeListener(_autoReadSwitched);
     _stopAutoRead();
     _modelSub?.cancel();
     _accountSub?.cancel();

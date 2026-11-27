@@ -10,6 +10,7 @@ import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/provider_credentials.dart';
 import '../local_models/local_model_catalog.dart';
+import '../local_models/local_runtime.dart';
 
 enum VoicePipeline { integrated, cascaded }
 
@@ -539,9 +540,16 @@ class LocalVoiceAdoption {
 
 /// Independent of text settings and never projected to a other Spaces.
 class VoiceSettings {
-  VoiceSettings({this.storage = const FlutterSecureStorage()})
-    : modelSettings = ModelSettings(storage: storage);
+  /// [localInstalled] tells whether an offline model is on the phone (tests
+  /// replace it); by default the shared local runtime answers.
+  VoiceSettings({
+    this.storage = const FlutterSecureStorage(),
+    Future<bool> Function(String id)? localInstalled,
+  }) : modelSettings = ModelSettings(storage: storage),
+       _localInstalled =
+           localInstalled ?? ((id) => LocalRuntime.instance.installed(id));
   final FlutterSecureStorage storage;
+  final Future<bool> Function(String id) _localInstalled;
   final ModelSettings modelSettings;
   ProviderCredentials get credentials => modelSettings.credentials;
   final String _scopedKey = SpaceStorage.secureKey(storageKey);
@@ -596,22 +604,48 @@ class VoiceSettings {
     }
   }
 
-  /// Speech output needs only TTS, whatever the call pipeline is.
+  /// Speech output needs only TTS, whatever the call pipeline is. When the
+  /// saved cloud voice cannot speak (no key, or it fails validation) and the
+  /// offline voice is on the phone, that speaks instead: nobody has to find a
+  /// setting for what the system can decide. Null when nothing is saved and
+  /// nothing offline exists; throws `speech_settings_required` when the saved
+  /// voice is unusable and there is no offline one.
   Future<VoiceConfiguration?> readForSpeech() async {
+    final VoiceConfiguration? draft;
     try {
-      final draft = await readDraft();
-      if (draft == null) return null;
-      final config = draft.copyWith(
-        tts: await _resolveService(
-          draft.tts,
-          useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
-        ),
-      );
-      config.validateTts();
-      return config;
+      draft = await readDraft();
     } catch (_) {
       throw const AgentFailure('speech_settings_required');
     }
+    if (draft != null) {
+      try {
+        final config = draft.copyWith(
+          tts: await _resolveService(
+            draft.tts,
+            useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+          ),
+        );
+        config.validateTts();
+        // A saved offline voice whose files are gone cannot speak either.
+        if (config.ttsProvider != SpeechProvider.local ||
+            await _localInstalled(config.tts.model)) {
+          return config;
+        }
+      } catch (_) {
+        // Falls through to the offline voice, if there is one.
+      }
+    }
+    if (await _localInstalled(iosDefaultTtsId)) {
+      return (draft ?? const VoiceConfiguration()).copyWith(
+        ttsProvider: SpeechProvider.local,
+        tts: VoiceConfiguration.speechDefaults(
+          SpeechProvider.local,
+          asr: false,
+        ),
+      );
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('speech_settings_required');
   }
 
   /// A form draft made speakable without saving it. Its key comes only from the
