@@ -41,7 +41,7 @@ void main() {
       // The provider already has a key, so its list comes first.
       await tester.tap(find.byKey(const ValueKey('provider.add')));
       await tester.pumpAndSettle();
-      const saved = '留空则沿用已保存的密钥';
+      const saved = '已保存 · 输入新 Key 替换';
       final secret = find.byKey(const ValueKey('provider.key'));
       expect(find.text(saved), findsOneWidget);
       expect(tester.widget<TextField>(secret).controller!.text, isEmpty);

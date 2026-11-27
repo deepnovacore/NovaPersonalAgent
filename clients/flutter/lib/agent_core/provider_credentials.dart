@@ -71,6 +71,19 @@ class ProviderCredentials {
   static const _volcAsr = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
   static const _volcTts =
       'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
+  static const volcengineAsrEndpoint = _volcAsr;
+  static const volcengineTtsEndpoint = _volcTts;
+  static const elevenLabsEndpoint = 'https://api.elevenlabs.io/v1';
+
+  /// True for endpoints that only speak speech (websocket, Volcengine,
+  /// ElevenLabs): they never offer a chat model. Groq, Together and Mistral
+  /// also serve speech but are chat providers too, so they are not covered.
+  static bool isSpeechEndpoint(String endpoint) =>
+      endpoint.startsWith('ws:') ||
+      endpoint.startsWith('wss:') ||
+      endpoint == _volcAsr ||
+      endpoint == _volcTts ||
+      endpoint == elevenLabsEndpoint;
 
   /// Official scopes whose keys also work for a partner scope. Records keep
   /// their own endpoint (so older builds still read them); a key saved for one
@@ -359,6 +372,17 @@ class ProviderCredentials {
     _aliases.removeWhere((_, keeper) => keeper == id);
     if (_aliases.length != before) await _writeAliases();
   });
+
+  /// Whether [key] can be stored, so a screen can name the problem before
+  /// saving ([_run] reports every failure inside it as unavailable).
+  static bool acceptsKey(String key) {
+    try {
+      _validateKey(key);
+      return true;
+    } on AgentFailure {
+      return false;
+    }
+  }
 
   static void _validateKey(String key) {
     if (key.trim().isEmpty ||

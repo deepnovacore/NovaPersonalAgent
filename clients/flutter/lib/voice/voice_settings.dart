@@ -157,7 +157,7 @@ class IntegratedVoiceCatalog {
 class ElevenLabsCatalog {
   const ElevenLabsCatalog._();
 
-  static const endpoint = 'https://api.elevenlabs.io/v1';
+  static const endpoint = ProviderCredentials.elevenLabsEndpoint;
   static const defaultModel = 'eleven_flash_v2_5';
 
   /// Infinity voices (id, Chinese label, English label), available to every

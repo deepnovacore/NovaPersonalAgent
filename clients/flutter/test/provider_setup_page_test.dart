@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/agent_core/model_catalog.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
@@ -817,7 +818,13 @@ void main() {
       expect(find.byType(ProviderDetailPage), findsOneWidget);
       expect(find.text('已连接'), findsOneWidget);
       expect(find.text('api.groq.com/openai/v1'), findsOneWidget);
-      expect(find.text('已保存 · 更换'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _key('provider.key.row'),
+          matching: find.text('已配置'),
+        ),
+        findsOneWidget,
+      );
       // Three previews, the rest behind "view all".
       expect(find.byKey(const ValueKey('provider.model.m-1')), findsOneWidget);
       // Models that can use tools are listed first; m-3 cannot.
@@ -908,17 +915,18 @@ void main() {
       await tester.tap(_key('provider.key.row'));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<TextField>(_key('provider.newKey')).obscureText,
+        tester.widget<TextField>(_key('credential.secret')).obscureText,
         isTrue,
       );
-      await tester.enterText(_key('provider.newKey'), '  new-secret ');
-      await tester.tap(_key('provider.newKey.toggle'));
+      await tester.enterText(_key('credential.secret'), '  new-secret ');
+      await tester.tap(_key('credential.secret.toggle'));
       await tester.pump();
       expect(
-        tester.widget<TextField>(_key('provider.newKey')).obscureText,
+        tester.widget<TextField>(_key('credential.secret')).obscureText,
         isFalse,
       );
-      await tester.tap(_key('provider.newKey.save'));
+      await tester.pump();
+      await tester.tap(_saveKey);
       await tester.pumpAndSettle();
       // The new key was listed and tried before it replaced the stored one.
       expect(backend.listCalls.map((c) => c.newKey), contains('new-secret'));
@@ -929,6 +937,26 @@ void main() {
         'https://api.groq.com/openai/v1',
       );
       expect(backend.saves, isEmpty);
+    });
+
+    testWidgets('a key with a control character is rejected before any call', (
+      tester,
+    ) async {
+      final backend = withProviders();
+      await _open(tester, backend);
+      await tester.tap(find.byKey(const ValueKey('provider.saved.b')));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('provider.key.row'));
+      await tester.pumpAndSettle();
+      final listed = backend.listCalls.length;
+      await tester.enterText(_key('credential.secret'), 'sk_a\tsk_b');
+      await tester.pump();
+      await tester.tap(_saveKey);
+      await tester.pumpAndSettle();
+      expect(backend.listCalls, hasLength(listed));
+      expect(backend.probeCalls, isEmpty);
+      expect(backend.credentialSaves, isEmpty);
+      expect(find.byKey(const ValueKey('credential.error')), findsOneWidget);
     });
 
     testWidgets('a new key the provider rejects does not replace the old', (
@@ -943,8 +971,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_key('provider.key.row'));
       await tester.pumpAndSettle();
-      await tester.enterText(_key('provider.newKey'), 'typo');
-      await tester.tap(_key('provider.newKey.save'));
+      await tester.enterText(_key('credential.secret'), 'typo');
+      await tester.pump();
+      await tester.tap(_saveKey);
       await tester.pumpAndSettle();
       expect(backend.credentialSaves, isEmpty);
       expect(find.textContaining('API Key 无效或没有权限'), findsOneWidget);
@@ -953,10 +982,9 @@ void main() {
       backend.probeCalls.clear();
       backend.lister = (_) =>
           const ModelListFailed(ListFailure.auth, status: 401);
-      await tester.tap(_key('provider.key.row'));
-      await tester.pumpAndSettle();
-      await tester.enterText(_key('provider.newKey'), 'typo2');
-      await tester.tap(_key('provider.newKey.save'));
+      await tester.enterText(_key('credential.secret'), 'typo2');
+      await tester.pump();
+      await tester.tap(_saveKey);
       await tester.pumpAndSettle();
       expect(backend.probeCalls, isEmpty);
       expect(backend.credentialSaves, isEmpty);
@@ -974,8 +1002,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_key('provider.key.row'));
       await tester.pumpAndSettle();
-      await tester.enterText(_key('provider.newKey'), 'k-wrong-api');
-      await tester.tap(_key('provider.newKey.save'));
+      await tester.enterText(_key('credential.secret'), 'k-wrong-api');
+      await tester.pump();
+      await tester.tap(_saveKey);
       await tester.pumpAndSettle();
       expect(backend.probeCalls, isEmpty);
       expect(backend.credentialSaves, isEmpty);
@@ -1009,17 +1038,18 @@ void main() {
       ) async {
         final backend = relay();
         await openKeyDialog(tester, backend);
-        expect(_key('provider.newKey.model'), findsNothing);
-        await tester.enterText(_key('provider.newKey'), 'k-new');
-        await tester.tap(_key('provider.newKey.save'));
+        expect(_key('credential.model'), findsNothing);
+        await tester.enterText(_key('credential.secret'), 'k-new');
+        await tester.pump();
+        await tester.tap(_saveKey);
         await tester.pumpAndSettle();
         // Nothing was probed or stored; the dialog asks for a model name.
         expect(backend.probeCalls, isEmpty);
         expect(backend.credentialSaves, isEmpty);
-        expect(_key('provider.newKey.model'), findsOneWidget);
+        expect(_key('credential.model'), findsOneWidget);
         expect(find.textContaining('填一个模型名'), findsOneWidget);
         expect(
-          tester.widget<TextField>(_key('provider.newKey')).controller!.text,
+          tester.widget<TextField>(_key('credential.secret')).controller!.text,
           'k-new',
         );
 
@@ -1027,8 +1057,9 @@ void main() {
         backend.prober = (_) => ProbeFailed(
           const ModelRequestFailure('model_http_401', status: 401, body: '{}'),
         );
-        await tester.enterText(_key('provider.newKey.model'), 'typed-model');
-        await tester.tap(_key('provider.newKey.save'));
+        await tester.enterText(_key('credential.model'), 'typed-model');
+        await tester.pump();
+        await tester.tap(_saveKey);
         await tester.pumpAndSettle();
         expect(backend.probeCalls.single.model, 'typed-model');
         expect(backend.probeCalls.single.newKey, 'k-new');
@@ -1038,13 +1069,9 @@ void main() {
         // A model that answers proves the key, and only then is it stored.
         backend.probeCalls.clear();
         backend.prober = (_) => const ProbeToolCalled();
-        await tester.tap(_key('provider.key.row'));
-        await tester.pumpAndSettle();
-        await tester.enterText(_key('provider.newKey'), 'k-new');
-        await tester.tap(_key('provider.newKey.save'));
-        await tester.pumpAndSettle();
-        await tester.enterText(_key('provider.newKey.model'), 'typed-model');
-        await tester.tap(_key('provider.newKey.save'));
+        await tester.enterText(_key('credential.model'), 'typed-model');
+        await tester.pump();
+        await tester.tap(_saveKey);
         await tester.pumpAndSettle();
         expect(backend.probeCalls.single.model, 'typed-model');
         expect(backend.credentialSaves.single.newKey, 'k-new');
@@ -1059,10 +1086,11 @@ void main() {
       ) async {
         final backend = relay();
         await openKeyDialog(tester, backend);
-        await tester.enterText(_key('provider.newKey'), 'k-new');
-        await tester.tap(_key('provider.newKey.save'));
+        await tester.enterText(_key('credential.secret'), 'k-new');
+        await tester.pump();
+        await tester.tap(_saveKey);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('取消'));
+        await tester.tap(find.text('取消').last);
         await tester.pumpAndSettle();
         expect(backend.probeCalls, isEmpty);
         expect(backend.credentialSaves, isEmpty);
@@ -1143,7 +1171,7 @@ void main() {
       expect(_key('provider.protocol.responses'), findsNothing);
     });
 
-    testWidgets('leaving while a new key is checked does nothing odd', (
+    testWidgets('a key being checked cannot be dismissed half way', (
       tester,
     ) async {
       final gate = Completer<void>();
@@ -1154,14 +1182,19 @@ void main() {
       backend.gate = gate.future;
       await tester.tap(_key('provider.key.row'));
       await tester.pumpAndSettle();
-      await tester.enterText(_key('provider.newKey'), 'k2');
-      await tester.tap(_key('provider.newKey.save'));
+      await tester.enterText(_key('credential.secret'), 'k2');
       await tester.pump();
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      expect(find.byType(ProviderDetailPage), findsNothing);
+      await tester.tap(_saveKey);
+      await tester.pump();
+      // The check runs inside the sheet, which stays put until it is done.
+      expect(_key('sheet.busy'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(_key('credential.secret'), findsOneWidget);
       gate.complete();
       await tester.pumpAndSettle();
+      expect(_key('credential.secret'), findsNothing);
+      expect(find.byType(ProviderDetailPage), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1322,3 +1355,9 @@ void main() {
     }
   }
 }
+
+/// The key sheet's Save action in its navigation bar.
+final _saveKey = find.descendant(
+  of: find.byType(SheetHeader),
+  matching: find.text('保存'),
+);
