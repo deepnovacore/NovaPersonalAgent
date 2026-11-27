@@ -8,6 +8,7 @@ import 'profile_tags.dart';
 import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
 import '../connectors/feishu/host.dart';
+import '../context/evidence_source.dart';
 import '../context/profile_repository.dart';
 import '../context/secure_persistence.dart';
 import '../context/source_store.dart' show sourceAccessExpiry;
@@ -29,7 +30,8 @@ List<ProfileSourceRow> localProfileSources(
   final refs = item.refs.toSet().intersection(
     (value['available_evidence_ids'] as List? ?? const []).toSet(),
   );
-  final messages = host.sources.messagesByEvidenceIds(
+  final hub = EvidenceHub(host.sources);
+  final messages = hub.byIds(
     refs,
   )..sort((a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int));
   return [
@@ -37,7 +39,7 @@ List<ProfileSourceRow> localProfileSources(
       if (m['text'] is String && (m['text'] as String).trim().isNotEmpty)
         (
           meta: [
-            t('飞书', 'Feishu'),
+            hub.sourceName(m, language),
             () {
               final at = DateTime.fromMillisecondsSinceEpoch(
                 m['created_at'] as int,
@@ -723,7 +725,7 @@ class LocalProfileResults extends StatelessWidget
           (current?['available_evidence_ids'] as List? ?? []).toSet(),
         );
         final messages = available
-            ? host.sources.messagesByEvidenceIds(refs)
+            ? EvidenceHub(host.sources).byIds(refs)
             : <Map<String, dynamic>>[];
         messages.sort(
           (a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int),

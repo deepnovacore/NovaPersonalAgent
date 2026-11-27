@@ -94,6 +94,9 @@ import '../personal/life_host.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/background_execution.dart';
 import '../agent_core/ios_model_client.dart';
+import '../agent_core/model_activity.dart';
+import '../context/evidence_source.dart';
+import '../context/local_evidence_sources.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
@@ -704,7 +707,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             backgroundExecution: iosTasks == null
                 ? null
                 : BackgroundExecution(),
-            clientFactory: iosTasks == null ? null : IosModelClient.new,
+            // Replies to the user count as activity, so the profile and
+            // timeline work waits instead of competing with them.
+            clientFactory: () => ModelActivity.track(
+              iosTasks == null ? ModelClient() : IosModelClient(),
+            ),
             registry: _experience
                 ? ToolRegistry(
                     spaceMode: spaceMode,
@@ -882,7 +889,32 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await connector.open();
     final models = agentCore?.settings;
     if (!mounted || models == null) return;
-    final profile = ProfileAgent(connector, lifeHost.publication, models);
+    _registerEvidenceSources();
+    final profile = ProfileAgent(
+      connector,
+      lifeHost.publication,
+      models,
+      language: language,
+      // On iOS the native transfer keeps a request alive when the app
+      // leaves the foreground, and the lease lets the round finish.
+      clientFactory: defaultTargetPlatform == TargetPlatform.iOS
+          ? ({
+              required timeout,
+              required collectUsage,
+              required disableThinking,
+              required jsonObject,
+            }) => IosModelClient(
+              timeout: timeout,
+              collectUsage: collectUsage,
+              disableThinking: disableThinking,
+              jsonObject: jsonObject,
+            )
+          : null,
+      execution: defaultTargetPlatform == TargetPlatform.iOS
+          ? BackgroundExecution()
+          : null,
+      yieldTo: () => ModelActivity.busy,
+    );
     final generation = ProfileGenerationCoordinator(
       pauseAfterRound: const bool.fromEnvironment(
         'NOVA_PROFILE_PAUSE_AFTER_ROUND',
@@ -903,6 +935,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       inputs: [connector, lifeHost.publication],
       progress: profile,
       onExplicitRetry: profile.requestCompaction,
+      yieldTo: () => ModelActivity.busy,
     );
     final diagnostics = await ProfileAcceptanceDiagnostics.open(
       profile,
@@ -921,6 +954,29 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     });
     _profileChanges.value++;
     await generation.start();
+  }
+
+  /// What the profile and timeline may read on this phone besides Feishu.
+  /// Each source looks its store up when read, so one opened later (memory,
+  /// the diary) is picked up without registering again.
+  void _registerEvidenceSources() {
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    EvidenceHub.localSources = [
+      ConversationEvidenceSource(() => agentCore?.store),
+      MemoryEvidenceSource(() => _localMemory),
+      if (ios)
+        CalendarEvidenceSource(
+          (input) async => Map<String, dynamic>.from(
+            await const NativeLocalAgent().call('query', input) as Map,
+          ),
+          language: language,
+        ),
+      DiaryEvidenceSource(() => _diary?.writtenEntries ?? const []),
+      ItemsEvidenceSource(
+        () => lifeHost.repo == null ? null : lifeHost.snapshot(),
+        language: language,
+      ),
+    ];
   }
 
   void _profileChanged() {
@@ -1241,10 +1297,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _openDiary(AgentCoreHost host, LocalMemoryStore? memory) async {
     final directory = await SpaceStorage.directory();
     if (!mounted) return;
-    Future<String> complete(
+    // [onText] gets the reply so far; with it the reply is line by line, so
+    // the single-object response format is left off.
+    Future<String> request(
       List<Map<String, dynamic>> messages,
-      Future<void> cancelled,
-    ) async {
+      Future<void> cancelled, [
+      void Function(String soFar)? onText,
+    ]) async {
       var withdrawn = false;
       unawaited(cancelled.then((_) => withdrawn = true));
       final model = await host.settings.read();
@@ -1252,7 +1311,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (model == null) throw StateError('no_model');
       final client = ModelClient(
         disableThinking: true,
-        jsonObject: model.supportsJsonObject,
+        jsonObject: onText == null && model.supportsJsonObject,
       );
       unawaited(cancelled.then((_) => client.cancel()));
       try {
@@ -1260,12 +1319,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         await for (final delta in client.stream(model, messages)) {
           if (delta['_nova_replace'] == true) text = '';
           text += delta['content'] as String? ?? '';
+          onText?.call(text);
         }
         return text;
       } finally {
         client.cancel();
       }
     }
+
+    Future<String> complete(
+      List<Map<String, dynamic>> messages,
+      Future<void> cancelled,
+    ) => request(messages, cancelled);
 
     final diary = LocalDiary(
       persistence: FileLifePersistence(
@@ -1281,6 +1346,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               memory: memory,
             ),
       model: complete,
+      streamModel: request,
     );
     try {
       await lifeHost.open();

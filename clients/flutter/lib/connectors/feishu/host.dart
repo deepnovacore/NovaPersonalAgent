@@ -53,9 +53,14 @@ class FeishuHost extends ChangeNotifier {
         );
       }
     }
-    await ProfilePipelineCheckpoint.invalidate(
-      SecureContextPersistence(ProfilePipelineCheckpoint.storageKey),
-    );
+    // New or edited messages keep the saved pipeline stages too: each stage
+    // is keyed by its own input, so only what changed runs again. A
+    // permission change still clears everything.
+    if (!preserveObservations) {
+      await ProfilePipelineCheckpoint.invalidate(
+        SecureContextPersistence(ProfilePipelineCheckpoint.storageKey),
+      );
+    }
   }
 
   final FeishuAuth auth;

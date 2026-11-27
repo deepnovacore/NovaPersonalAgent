@@ -411,7 +411,8 @@ void main() {
           );
           final entries = _decode(await writer.generate([_record('e1')]));
           expect(_section(entries, 'work')!['items'], hasLength(1));
-          expect(published, hasLength(1));
+          // Once when the batch's item was appended, once at the end.
+          expect(published, hasLength(2));
           expect(writer.coverage['profile_compaction_failed'], 1);
           expect(writer.profileState!['appended_since_compaction'], 1);
         },

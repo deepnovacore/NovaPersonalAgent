@@ -101,15 +101,17 @@ void main() {
     },
   );
   test(
-    'review removing all retained cards cannot report a partial publication',
+    'review removing all retained cards takes them back and fails the round',
     () async {
       final data = fixture(2);
       var published = false;
+      TimelinePipelineResult? last;
       final pipeline = TimelinePipeline(
         cacheScope: 'removed',
         authorize: () async {},
-        onPublish: (_) async {
+        onPublish: (result) async {
           published = true;
+          last = result;
         },
         complete: (stage, instructions, input) async {
           if (stage == 'timeline_review') return {'timeline': []};
@@ -135,7 +137,11 @@ void main() {
           ),
         ),
       );
-      expect(published, false);
+      // The written card was shown, then the review took it back: the last
+      // publication retracts it instead of leaving it as history.
+      expect(published, true);
+      expect(last!.entries, '[]');
+      expect(last!.retractedKeys, hasLength(1));
     },
   );
   test(

@@ -62,13 +62,16 @@ class ProfileEvidence {
         emptyOrRedactedCount++;
         continue;
       }
-      final expiry = sourceAccessExpiry(item);
-      if (validThrough != null && !expiry.isAfter(validThrough)) {
-        expiringCount++;
-        continue;
-      }
-      if (_expiresAt == null || expiry.isBefore(_expiresAt!)) {
-        _expiresAt = expiry;
+      // What the user keeps on this phone has no access deadline.
+      if (item['no_expiry'] != true) {
+        final expiry = sourceAccessExpiry(item);
+        if (validThrough != null && !expiry.isAfter(validThrough)) {
+          expiringCount++;
+          continue;
+        }
+        if (_expiresAt == null || expiry.isBefore(_expiresAt!)) {
+          _expiresAt = expiry;
+        }
       }
       final ref = 'e${records.length + 1}';
       _ids[ref] = item['evidence_id'] as String;
@@ -115,7 +118,10 @@ class ProfileEvidence {
         'links': <String, String>{},
         if (item['mention'] == 'direct') 'mentions_user': true,
         'created_at': created.toIso8601String(),
-        'local_date': local.toIso8601String().substring(0, 10),
+        // A record standing for a whole day names that day itself.
+        'local_date': item['local_date'] is String
+            ? item['local_date']
+            : local.toIso8601String().substring(0, 10),
         'text': safeText,
       });
     }
@@ -138,25 +144,25 @@ class ProfileEvidence {
               (item[entry.key] as String).isNotEmpty)
             entry.value: messageRefs[item[entry.key]] ?? 'outside_window',
       };
-      timelineEvidenceDigests[item['evidence_id'] as String] =
-          ProfileObservationCheckpoint.digest({
-            'text': record['text'],
-            'status': item['status'],
-            'chat': item['chat_id'],
-            'author': {...record['author'] as Map, 'key': item['sender_id']},
-            'relation': record['relation'],
-            'mentions_user': record['mentions_user'],
-            'links': {
-              for (final entry in linkFields.entries)
-                if (item[entry.key] is String &&
-                    (item[entry.key] as String).isNotEmpty)
-                  entry.value: messageRefs.containsKey(item[entry.key])
-                      ? item[entry.key]
-                      : 'outside_window',
-            },
-            'created_at': record['created_at'],
-            'local_date': record['local_date'],
-          });
+      timelineEvidenceDigests[item['evidence_id']
+          as String] = ProfileObservationCheckpoint.digest({
+        'text': record['text'],
+        'status': item['status'],
+        'chat': item['chat_id'],
+        'author': {...record['author'] as Map, 'key': item['sender_id']},
+        'relation': record['relation'],
+        'mentions_user': record['mentions_user'],
+        'links': {
+          for (final entry in linkFields.entries)
+            if (item[entry.key] is String &&
+                (item[entry.key] as String).isNotEmpty)
+              entry.value: messageRefs.containsKey(item[entry.key])
+                  ? item[entry.key]
+                  : 'outside_window',
+        },
+        'created_at': record['created_at'],
+        'local_date': record['local_date'],
+      });
       _checkpointRecords[record['evidence_id'] as String] = {
         ...record,
         'evidence_id': item['evidence_id'],
