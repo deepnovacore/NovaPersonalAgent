@@ -67,16 +67,11 @@ class ProfilePipelineCheckpoint {
     'entries': <String, dynamic>{},
   };
 
-  Future<Map<String, dynamic>> _read({bool saving = false}) async {
+  Future<Map<String, dynamic>> _read() async {
     final raw = await persistence.read();
     if (raw == null || raw == 'null') return _empty();
-    if (utf8.encode(raw).length > maxBytes) {
-      // Lowering the quota must not erase previously successful stages
-      // merely because a new save cannot fit.
-      if (saving) throw StateError('profile_checkpoint_storage_full');
-      await persistence.write('null');
-      return _empty();
-    }
+    // A stored value over a lowered quota is settled by the next save, which
+    // drops the oldest stages; a read never erases what was paid for.
     try {
       final value = jsonDecode(raw);
       final expiry = value is Map && value['expires_at'] is String
@@ -120,21 +115,29 @@ class ProfilePipelineCheckpoint {
     late final Map<String, dynamic> snapshot;
     try {
       snapshot = _copyJson(value) as Map<String, dynamic>;
-      if (utf8.encode(jsonEncode(snapshot)).length > maxBytes) {
-        throw StateError('profile_checkpoint_storage_full');
-      }
     } catch (error, stack) {
       return Future<void>.error(error, stack);
     }
+    // A stage too large on its own is not kept, and costs no other stage.
+    if (utf8.encode(jsonEncode(snapshot)).length > maxBytes) {
+      return Future.value();
+    }
     return _serial(() async {
       await _check();
-      final data = await _read(saving: true);
+      final data = await _read();
       await _check();
-      (data['entries'] as Map<String, dynamic>)[key] = snapshot;
-      final encoded = jsonEncode(data);
-      if (utf8.encode(encoded).length > maxBytes) {
-        throw StateError('profile_checkpoint_storage_full');
+      // Oldest first: a stage saved again moves to the end. Over the quota
+      // the oldest stages are dropped. A full store never stops a run.
+      final entries = data['entries'] as Map<String, dynamic>
+        ..remove(key)
+        ..[key] = snapshot;
+      var encoded = jsonEncode(data);
+      while (utf8.encode(encoded).length > maxBytes && entries.length > 1) {
+        entries.remove(entries.keys.first);
+        encoded = jsonEncode(data);
       }
+      // Not even alone: what was saved before stays as it is.
+      if (utf8.encode(encoded).length > maxBytes) return;
       await _check();
       await persistence.write(encoded);
       // Revocation or expiry while writing erases the just-written response.

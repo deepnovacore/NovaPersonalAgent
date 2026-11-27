@@ -549,10 +549,19 @@ class ProfileRepository {
   /// Profile text the user asked Nova to forget, as `section|normalized name`
   /// (the about text for `about`). Hidden on read and never appended again.
   Set<String> get suppressedNames => {
-    for (final row in _value?['suppressed'] as List? ?? const [])
+    for (final row in _ownSuppressed)
       if (row is Map && row['key'] is String && row['text_norm'] is String)
         '${row['key']}|${row['text_norm']}',
   };
+
+  /// What was forgotten belongs to the account it was forgotten under: after
+  /// a Feishu account change the earlier account's list is neither shown,
+  /// applied nor carried into the next result, even when entries built from
+  /// this phone alone keep the stored result visible.
+  List<dynamic> get _ownSuppressed =>
+      _value != null && _value!['source_identity'] == sources.identity
+      ? _value!['suppressed'] as List? ?? const []
+      : const [];
 
   static const maxSuppressed = 500;
 
@@ -560,11 +569,7 @@ class ProfileRepository {
   /// Only for the profile [value] shows: another identity's forgotten items
   /// stay out of sight.
   List<({String section, String name})> get suppressedRows => [
-    for (final row
-        in (value == null
-                ? const []
-                : _value?['suppressed'] as List? ?? const [])
-            .reversed)
+    for (final row in (value == null ? const [] : _ownSuppressed).reversed)
       if (row is Map && row['key'] is String && row['text_norm'] is String)
         (section: row['key'] as String, name: row['text_norm'] as String),
   ];
@@ -576,7 +581,7 @@ class ProfileRepository {
       if (current == null || value == null) return;
       final norm = profileEntryKey(name);
       final rows = [
-        for (final row in current['suppressed'] as List? ?? const [])
+        for (final row in _ownSuppressed)
           if (!(row is Map &&
               row['key'] == section &&
               row['text_norm'] == norm))
@@ -599,7 +604,7 @@ class ProfileRepository {
       final known = suppressedNames;
       final at = sources.now().toUtc().toIso8601String();
       final rows = [
-        ...current['suppressed'] as List? ?? const [],
+        ..._ownSuppressed,
         for (final name in names.map(profileEntryKey).toSet())
           if (name.isNotEmpty && !known.contains('$section|$name'))
             {'key': section, 'text_norm': name, 'at': at},
@@ -681,6 +686,12 @@ class ProfileRepository {
     'text',
     'status',
   };
+
+  /// What a record said and who said it, as a digest. A run compares the
+  /// records it started from against this before anything derived from
+  /// them is sent on or published.
+  static String evidenceFingerprint(Map original) =>
+      _evidenceFingerprint(original);
   static String _evidenceFingerprint(Map original) => lifeFingerprint({
     for (final field in _fingerprintFields) field: original[field],
   });
@@ -824,17 +835,24 @@ class ProfileRepository {
     // bookkeeping (scope, coverage, partial state) stays as it was.
     bool hostCards = false,
     List<Map<String, dynamic>>? localRecords,
+    // Timeline cards published earlier in this run and since taken back:
+    // removed, not kept as history.
+    Set<String> retractedTimelineKeys = const {},
+    // Fingerprints of the records the run read when it started. An entry
+    // citing a record that was edited or removed since is never published:
+    // its text was written from what the record used to say.
+    Map<String, String> expectedFingerprints = const {},
   }) {
     final result = _tail.then((_) async {
       final previous = _value;
       final feishu = withFeishu && !hostCards;
+      // The revision the run started from may be behind by now: messages
+      // that arrived since are the next round's input. What is published is
+      // checked against the originals as they are at this moment.
       void fence() {
         publication.requireCurrent();
         if (!feishu) return;
         sources.validateProcessing(provider, 'profile', consentRevision);
-        if (sources.revision != sourceRevision) {
-          throw StateError('stale_inputs');
-        }
       }
 
       fence();
@@ -864,7 +882,30 @@ class ProfileRepository {
       if (entries is List && entries.length > 10000) {
         throw StateError('profile_result_capacity');
       }
-      validateProfileEntries(entries, originals, maxEntries: 10000);
+      final currentRevision = sources.revision;
+      if (entries is List && expectedFingerprints.isNotEmpty) {
+        for (final entry in entries) {
+          if (entry is! Map || entry['evidence_ids'] is! List) continue;
+          for (final id in entry['evidence_ids'] as List) {
+            final expected = expectedFingerprints[id];
+            final original = originals[id];
+            if (expected != null &&
+                (original == null ||
+                    _evidenceFingerprint(original) != expected)) {
+              throw StateError('stale_inputs');
+            }
+          }
+        }
+      }
+      try {
+        validateProfileEntries(entries, originals, maxEntries: 10000);
+      } on StateError {
+        // An original this run read was edited or removed meanwhile.
+        if (feishu && currentRevision != sourceRevision) {
+          throw StateError('stale_inputs');
+        }
+        rethrow;
+      }
       entries = (entries as List).where(_trustedTimeline).toList();
       if (partial &&
           entries.any((entry) => entry['kind'] == 'todo_candidate')) {
@@ -894,11 +935,23 @@ class ProfileRepository {
           .where((e) => e['kind'] == 'timeline')
           .map((e) => e['key'])
           .toSet();
+      final stillVerified = Set<String>.from(
+        retained?['available_evidence_ids'] as List? ?? const [],
+      );
+      final newKeys = entries.map((e) => e['key']).toSet();
       final preserved = oldEntries.where((e) {
         if (!_trustedTimeline(e)) return false;
+        // A host card whose record is gone or changed is not carried along.
+        if (oldHostKeys.contains(e['key']) &&
+            !(e['evidence_ids'] as List).every(stillVerified.contains)) {
+          return false;
+        }
+        // Adding host cards touches nothing else: every other entry stays.
+        if (hostCards) return !newKeys.contains(e['key']);
         final kind = e['kind'] ?? 'profile';
         return kind == 'timeline'
             ? !newTimelineKeys.contains(e['key']) &&
+                  !retractedTimelineKeys.contains(e['key']) &&
                   (!hasNewTimeline || mergeTimelineHistory || hostCards)
             // A section is replaced only by new content under the same key:
             // a legacy single-text work or interests section stays until
@@ -988,6 +1041,8 @@ class ProfileRepository {
         },
         'source_revision': noNewContent
             ? _value!['source_revision']
+            : feishu
+            ? currentRevision
             : sourceRevision,
         'consent_revision': noNewContent
             ? _value!['consent_revision']
@@ -1023,8 +1078,8 @@ class ProfileRepository {
           'profile_state': _value!['profile_state'],
         // What the user forgot stays forgotten across every publication of
         // the same owner.
-        if (retained != null && _value?['suppressed'] is List)
-          'suppressed': _value!['suppressed'],
+        if (retained != null && _ownSuppressed.isNotEmpty)
+          'suppressed': _ownSuppressed,
       };
       if (hostCards && retained != null) {
         // Adding host cards is not a run: what the last run recorded stays.

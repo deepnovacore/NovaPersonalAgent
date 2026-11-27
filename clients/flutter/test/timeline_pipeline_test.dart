@@ -396,7 +396,7 @@ Future<Map<String, dynamic>> normalComplete(
 
 void pipelineIntegrationTests() {
   test(
-    '160 originals span writing batches, publish only reviewed cards and resume without paid replay',
+    '160 originals span writing batches, publish each card as written and resume without paid replay',
     () async {
       final data = fixture(160), cache = <String, Map<String, dynamic>>{};
       final requests = <String>[];
@@ -449,10 +449,11 @@ void pipelineIntegrationTests() {
         'timeline_select',
         'timeline_reconcile',
         'timeline_compose',
-        'timeline_review',
       ]);
-      expect(publications.single.completedBatches, 1);
-      expect(publications.single.pendingBatches, 1);
+      // The first card is published as soon as it is written, before its
+      // batch is reviewed.
+      expect(publications.single.completedBatches, 0);
+      expect(publications.single.pendingBatches, 2);
       expect(publications.single.partial, true);
       expect(publications.single.coverage['final_original_records'], 120);
       pause = false;
@@ -462,9 +463,11 @@ void pipelineIntegrationTests() {
         now: DateTime(2026, 10, 30),
         historyComplete: true,
       );
-      expect(requests.length, 7);
+      // Screening and reconciliation replay from the checkpoint; the
+      // interrupted writing batch and the next one are written and reviewed.
+      expect(requests.length, 8);
       expect(result.coverage['final_original_records'], 160);
-      expect(result.coverage['timeline_cached_stages'], 5);
+      expect(result.coverage['timeline_cached_stages'], 3);
       expect(result.completedBatches, 2);
       expect(result.pendingBatches, 0);
       expect(result.partial, false);

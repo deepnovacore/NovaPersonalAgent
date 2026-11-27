@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../agent_core/background_execution.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import '../context/local_publication.dart';
@@ -19,6 +20,8 @@ import 'profile_observation_checkpoint.dart';
 import 'profile_generation_coordinator.dart';
 import 'evidence_source.dart';
 import 'host_cards.dart';
+import 'profile_stage_events.dart';
+export 'profile_stage_events.dart';
 
 /// Distinguish a planned pause from provider/network and permission failures.
 class ProfileRunFailure extends AgentFailure {
@@ -158,6 +161,10 @@ class ProfileAgent extends ChangeNotifier {
     this.onProgress,
     this.localSources,
     this.language = 'zh',
+    this.clientFactory,
+    this.execution,
+    this.yieldTo,
+    this.yieldPoll = const Duration(milliseconds: 500),
     this.useTimelinePipeline = true,
     this.maxDuration = const Duration(minutes: 15),
   });
@@ -166,6 +173,36 @@ class ProfileAgent extends ChangeNotifier {
   /// This agent's own phone sources; unset reads [EvidenceHub.localSources].
   final List<EvidenceSource>? localSources;
   final String language;
+
+  /// The transport for model requests. On iOS the native one, which keeps a
+  /// request alive while the app is in the background.
+  final ModelClient Function({
+    required Duration timeout,
+    required bool collectUsage,
+    required bool disableThinking,
+    required bool jsonObject,
+  })?
+  clientFactory;
+
+  /// Lets a round already under way finish after the app leaves the
+  /// foreground.
+  final BackgroundExecution? execution;
+
+  /// True while something with priority (a reply streaming to the user) is
+  /// using the model; no new request starts until it is false.
+  final bool Function()? yieldTo;
+  final Duration yieldPoll;
+
+  final _events = StreamController<ProfileStageEvent>.broadcast();
+
+  /// What the run is doing, for a progress line: stage, batch counts, and
+  /// source names, dates and labels or titles that already passed
+  /// validation. Never model output that did not, and never message text.
+  Stream<ProfileStageEvent> get events => _events.stream;
+  void _emit(ProfileStageEvent event) {
+    if (!_disposed && !_events.isClosed) _events.add(event);
+  }
+
   EvidenceHub get hub => repository.hub;
   final Duration maxDuration;
   final bool useTimelinePipeline;
@@ -229,8 +266,7 @@ class ProfileAgent extends ChangeNotifier {
         feishuConfigured &&
         (hub.feishuGranted(provider) || localRecords.isEmpty);
     final consent = connector.sources.processingRevision;
-    final sourceRevision = connector.sources.revision,
-        generation = connector.auth.generation,
+    final generation = connector.auth.generation,
         authorizationEpoch = connector.auth.authorizationEpoch;
     if (useFeishu) {
       connector.sources.validateProcessing(provider, 'profile', consent);
@@ -253,9 +289,6 @@ class ProfileAgent extends ChangeNotifier {
       if (connector.auth.generation != generation ||
           connector.auth.authorizationEpoch != authorizationEpoch) {
         throw StateError('authorization_changed');
-      }
-      if (connector.sources.revision != sourceRevision) {
-        throw StateError('stale_inputs');
       }
     }
     if (evidence.expired(connector.sources.now())) {
@@ -323,6 +356,24 @@ class ProfileAgent extends ChangeNotifier {
       final cards = hostTimelineCards(fresh, now: hub.now());
       if (cards.isEmpty) return;
       await repository.publishHostCards(cards, localRecords: records);
+      final names = <String, int>{};
+      for (final record in fresh) {
+        final name = hub.sourceName(record, language);
+        names[name] = (names[name] ?? 0) + 1;
+      }
+      for (final entry in names.entries) {
+        _emit(
+          ProfileStageEvent(
+            'host_cards',
+            source: entry.key,
+            count: entry.value,
+            labels: [
+              for (final card in cards.take(6))
+                card['brief']['title'] as String,
+            ],
+          ),
+        );
+      }
       if (!_disposed) notifyListeners();
     } catch (_) {
       // The model run that follows covers these records anyway.
@@ -349,6 +400,24 @@ class ProfileAgent extends ChangeNotifier {
       'evidence': evidence.checkpointDigest,
     });
   }
+
+  /// What saved pipeline stages belong to: the model, the account and the
+  /// consent, never the messages themselves. Each stage is already keyed by
+  /// a digest of its own input, so new messages reuse every unchanged stage.
+  String _checkpointScope(ModelConfiguration model) =>
+      ProfileObservationCheckpoint.digest({
+        'result_recipe': useTimelinePipeline
+            ? 'timeline-batched-v9'
+            : 'profile-append-v1',
+        'provider': '${model.endpoint}|${model.model}',
+        'protocol': model.protocol.name,
+        'account': connector.sources.identity,
+        'auth_generation': connector.auth.generation,
+        'source_generation': connector.sources.generation,
+        'consent_revision': connector.sources.processingRevision,
+        'space': publication.spaceId,
+        'publisher_device': publication.deviceId,
+      });
 
   static const budgetId = String.fromEnvironment('NOVA_PROFILE_BUDGET_ID');
   final budget = budgetId.isEmpty
@@ -418,6 +487,16 @@ class ProfileAgent extends ChangeNotifier {
       }
     });
     _report('正在读取本机资料…');
+    var succeeded = false;
+    // The round under way may finish after the app leaves the foreground.
+    // When the system takes the time back, it pauses like a deadline: saved
+    // stages stay and the next round resumes from them.
+    await execution?.begin(() {
+      if (!_userCancelled) {
+        _timedOut = true;
+        _stopClients();
+      }
+    });
     try {
       await SecureContextPersistence(receiptKey).write(
         jsonEncode({
@@ -432,6 +511,7 @@ class ProfileAgent extends ChangeNotifier {
         savedObservationsOnly: savedObservationsOnly,
         maxNewBatches: maxNewBatches,
       );
+      succeeded = true;
     } catch (error, stack) {
       final failure = _pauseFailure(error);
       final code = profileRunErrorCode(failure);
@@ -467,6 +547,7 @@ class ProfileAgent extends ChangeNotifier {
       Error.throwWithStackTrace(failure, stack);
     } finally {
       deadlineTimer.cancel();
+      await execution?.end(success: succeeded);
       _running = false;
       if (!_disposed) notifyListeners();
     }
@@ -542,6 +623,13 @@ class ProfileAgent extends ChangeNotifier {
     final checkpointExpiry =
         evidence.expiresAt ??
         connector.sources.now().toUtc().add(const Duration(days: 30));
+    final startFingerprints = <String, String>{
+      for (final record in originals)
+        if (!isLocalEvidence(record['evidence_id']))
+          record['evidence_id'] as String:
+              ProfileRepository.evidenceFingerprint(record),
+    };
+    var checkedRevision = sourceRevision;
     void checkRun({bool ignoreCancellation = false}) {
       if (_cancelled && !ignoreCancellation) {
         throw _invalidationFailure ?? const AgentFailure('cancelled');
@@ -564,8 +652,26 @@ class ProfileAgent extends ChangeNotifier {
         'profile',
         consentRevision,
       );
-      if (connector.sources.revision != sourceRevision) {
-        throw StateError('stale_inputs');
+      // Messages arriving during the run are the next round's input: this
+      // one finishes on the snapshot it started with. A record of that
+      // snapshot that was edited or removed is another matter: nothing
+      // written from it may be sent on, saved or published.
+      final revision = connector.sources.revision;
+      if (revision != checkedRevision) {
+        final current = {
+          for (final message in connector.sources.messagesByEvidenceIds(
+            startFingerprints.keys,
+          ))
+            message['evidence_id']: ProfileRepository.evidenceFingerprint(
+              message,
+            ),
+        };
+        if (startFingerprints.entries.any(
+          (entry) => current[entry.key] != entry.value,
+        )) {
+          throw StateError('stale_inputs');
+        }
+        checkedRevision = revision;
       }
     }
 
@@ -608,9 +714,10 @@ class ProfileAgent extends ChangeNotifier {
     );
 
     final generationScope = _generationScope(model, evidence);
+    final checkpointScope = _checkpointScope(model);
     final pipelineCheckpoint = ProfilePipelineCheckpoint(
       SecureContextPersistence(ProfilePipelineCheckpoint.storageKey),
-      scope: generationScope,
+      scope: checkpointScope,
       expiresAt: checkpointExpiry,
       now: connector.sources.now,
       authorize: () => validate(ignoreCancellation: true),
@@ -622,6 +729,67 @@ class ProfileAgent extends ChangeNotifier {
       'timeline_review',
     };
     String? lastStage;
+    // One model request. [onDelta] sees the reply as it grows (and a reset
+    // when the transport replays it from the start).
+    Future<String> request(
+      String stage,
+      List<Map<String, dynamic>> messages, {
+      required bool jsonObject,
+      void Function(String text, bool reset)? onDelta,
+      Future<void> Function()? drain,
+    }) async {
+      await validate();
+      checkRun();
+      // The conversation comes first: no new request starts while a reply
+      // is streaming to the user.
+      while (yieldTo?.call() ?? false) {
+        await Future<void>.delayed(yieldPoll);
+        checkRun();
+      }
+      final reservation = await budget?.reserve(
+        model,
+        messages,
+        jsonObject: jsonObject,
+      );
+      await validate();
+      checkRun();
+      // Usage is settled from the Dart transport only, so a build that
+      // accounts for cost stays on it.
+      final client =
+          (budget == null ? clientFactory : null)?.call(
+            timeout: const Duration(minutes: 3),
+            collectUsage: budget != null,
+            disableThinking: true,
+            jsonObject: jsonObject,
+          ) ??
+          ModelClient(
+            timeout: const Duration(minutes: 3),
+            collectUsage: budget != null,
+            disableThinking: true,
+            jsonObject: jsonObject,
+          );
+      _clients.add(client);
+      var content = '';
+      try {
+        await for (final delta in client.stream(model, messages)) {
+          final reset = delta['_nova_replace'] == true;
+          if (reset) content = '';
+          final text = delta['content'] as String? ?? '';
+          content += text;
+          onDelta?.call(text, reset);
+          await drain?.call();
+        }
+        if (reservation != null && client.completedUsage != null) {
+          await budget!.settle(reservation, client.completedUsage!);
+        }
+        await validate();
+        return content;
+      } finally {
+        client.cancel();
+        _clients.remove(client);
+      }
+    }
+
     Future<Map<String, dynamic>> complete(
       String stage,
       String instructions,
@@ -635,9 +803,7 @@ class ProfileAgent extends ChangeNotifier {
         lastStage = stage;
       }
       for (var attempt = 0; attempt < 2; attempt++) {
-        await validate();
-        checkRun();
-        final messages = <Map<String, dynamic>>[
+        final content = await request(stage, [
           {
             'role': 'system',
             'content':
@@ -647,35 +813,12 @@ class ProfileAgent extends ChangeNotifier {
                     : ' 上次JSON格式错误，只返回一个JSON对象，不使用Markdown围栏或解释。'),
           },
           {'role': 'user', 'content': jsonEncode(input)},
-        ];
-        final jsonObject = model.supportsJsonObject;
-        final reservation = await budget?.reserve(
-          model,
-          messages,
-          jsonObject: jsonObject,
-        );
-        await validate();
-        checkRun();
-        final client = ModelClient(
-          timeout: const Duration(minutes: 3),
-          collectUsage: budget != null,
-          disableThinking: true,
-          jsonObject: jsonObject,
-        );
-        _clients.add(client);
-        var content = '';
+        ], jsonObject: model.supportsJsonObject);
         try {
-          await for (final delta in client.stream(model, messages)) {
-            if (delta['_nova_replace'] == true) content = '';
-            content += delta['content'] as String? ?? '';
-          }
           return await decodeCompletedProfileResponse(
             content,
             collection: stage == 'timeline_select' ? 'topics' : null,
             validate: validate,
-            settleUsage: reservation != null && client.completedUsage != null
-                ? () => budget!.settle(reservation, client.completedUsage!)
-                : null,
           );
         } on FormatException catch (error) {
           if (pipelineStages.contains(stage)) {
@@ -689,12 +832,51 @@ class ProfileAgent extends ChangeNotifier {
             );
           }
           if (attempt == 1) throw const AgentFailure('invalid_profile_json');
-        } finally {
-          client.cancel();
-          _clients.remove(client);
         }
       }
       throw const AgentFailure('invalid_profile_json');
+    }
+
+    // The reply is read line by line while it streams: every completed line
+    // is handed over at once, so a card is validated and published before
+    // the next one is written.
+    Future<void> completeLines(
+      String stage,
+      String instructions,
+      Map<String, dynamic> input,
+      Future<void> Function(Object? row) onRow,
+    ) async {
+      lastStage = stage;
+      final lines = ProfileLineReader();
+      final pending = <Object?>[];
+      Future<void> drain() async {
+        while (pending.isNotEmpty) {
+          await onRow(pending.removeAt(0));
+        }
+      }
+
+      final content = await request(
+        stage,
+        [
+          {'role': 'system', 'content': instructions},
+          {'role': 'user', 'content': jsonEncode(input)},
+        ],
+        // A JSON-object response format allows one object only.
+        jsonObject: false,
+        onDelta: (text, reset) {
+          if (reset) {
+            lines.reset();
+            // Rows of the first attempt not handed over yet are void too.
+            pending
+              ..clear()
+              ..add(timelineStreamReset);
+          }
+          pending.addAll(lines.add(text));
+        },
+        drain: drain,
+      );
+      pending.addAll(lines.finish(content));
+      await drain();
     }
 
     void changed() {
@@ -754,6 +936,15 @@ class ProfileAgent extends ChangeNotifier {
         evidence.records[i]['evidence_id'] as String:
             checkpointRecords[i]['evidence_id'] as String,
     };
+    // A saved stage may hold a label that came from an earlier card. Once a
+    // record behind the last result was edited, removed or has expired, no
+    // saved stage is replayed: only records added since keep them.
+    if (previousBasis != null &&
+        previousBasis.entries.any(
+          (entry) => currentBasis[entry.key] != entry.value,
+        )) {
+      await pipelineCheckpoint.clear();
+    }
     final newInputIds = previousBasis == null
         ? null
         : [
@@ -805,6 +996,7 @@ class ProfileAgent extends ChangeNotifier {
       Map<String, int> coverage, {
       required bool partial,
       Map<String, String>? timelineInputBasis,
+      Set<String> retractedTimelineKeys = const {},
     }) async {
       await validate();
       final existing = repository.value;
@@ -831,11 +1023,13 @@ class ProfileAgent extends ChangeNotifier {
         generationScope: generationScope,
         mergeTimelineHistory: true,
         timelineInputBasis: timelineInputBasis,
+        retractedTimelineKeys: retractedTimelineKeys,
         timelineBasisCorrections: correctionDigest,
         profileState: writer.profileState,
         invalidatedProfileSections: writer.invalidatedProfileSections,
         withFeishu: useFeishu,
         localRecords: localRecords,
+        expectedFingerprints: startFingerprints,
       );
       await validate();
       _report('已保存核对完成的内容，正在继续整理…');
@@ -845,10 +1039,37 @@ class ProfileAgent extends ChangeNotifier {
         ? TimelinePipeline(
             complete: complete,
             authorize: validate,
-            cacheScope: generationScope,
+            cacheScope: checkpointScope,
             evidenceIdentities: originalIds,
+            evidenceDigests: {
+              for (final entry in originalIds.entries)
+                entry.key: currentBasis[entry.value]!,
+            },
             loadCheckpoint: pipelineCheckpoint.load,
             saveCheckpoint: pipelineCheckpoint.save,
+            completeLines: completeLines,
+            onEvent: (event) => _emit(switch (event['stage']) {
+              'timeline_select' => ProfileStageEvent(
+                'timeline_selecting',
+                done: event['done'] as int?,
+                total: event['total'] as int?,
+              ),
+              'timeline_compose' => ProfileStageEvent(
+                'timeline_writing',
+                done: event['done'] as int?,
+                total: event['total'] as int?,
+              ),
+              'timeline_review' => ProfileStageEvent(
+                'timeline_reviewing',
+                done: event['done'] as int?,
+                total: event['total'] as int?,
+              ),
+              _ => ProfileStageEvent(
+                'timeline_card',
+                date: event['date'] as String?,
+                labels: [?event['title'] as String?],
+              ),
+            }),
             onPublish: (result) async {
               writer.updatePipelineCoverage(result.coverage);
               writer.updateTimelineEvidence(pipeline!.readEvidenceIds);
@@ -857,6 +1078,7 @@ class ProfileAgent extends ChangeNotifier {
                 writer.coverage,
                 partial: true,
                 timelineInputBasis: timelineBasis(!result.partial),
+                retractedTimelineKeys: result.retractedKeys.toSet(),
               );
             },
           )
@@ -868,6 +1090,15 @@ class ProfileAgent extends ChangeNotifier {
           publishProgress(entries, coverage, partial: writer.isPartial),
       complete: complete,
       onProgress: _report,
+      onEvent: (event) => _emit(
+        ProfileStageEvent(
+          event['stage'] as String,
+          done: event['done'] as int?,
+          total: event['total'] as int?,
+          count: event['count'] as int?,
+          labels: [...?event['labels'] as List<String>?],
+        ),
+      ),
       loadReusableObservations: (messages) async {
         await validate();
         final reused = await checkpoint.loadReusable(
@@ -964,6 +1195,16 @@ class ProfileAgent extends ChangeNotifier {
       _report(
         '正在分批归纳${hub.sourceNames(originals, language).join('、')}文本…${evidence.expiringCount == 0 ? '' : '已跳过 ${evidence.expiringCount} 条将在处理期间到期的消息。'}',
       );
+      final bySource = <String, int>{};
+      for (final record in originals) {
+        final name = hub.sourceName(record, language);
+        bySource[name] = (bySource[name] ?? 0) + 1;
+      }
+      for (final entry in bySource.entries) {
+        _emit(
+          ProfileStageEvent('reading', source: entry.key, count: entry.value),
+        );
+      }
       final entries = await writer.generate(
         evidence.records,
         savedObservationsOnly: savedObservationsOnly,
@@ -992,6 +1233,7 @@ class ProfileAgent extends ChangeNotifier {
         invalidatedProfileSections: writer.invalidatedProfileSections,
         withFeishu: useFeishu,
         localRecords: localRecords,
+        expectedFingerprints: startFingerprints,
         timelineInputBasis: pipeline == null
             ? null
             : timelineBasis(
@@ -1009,6 +1251,7 @@ class ProfileAgent extends ChangeNotifier {
         _compactionServed = compactionRequest;
       }
       outcome = writer.isPartial ? 'partial' : 'completed';
+      _emit(const ProfileStageEvent('done'));
       // Keep validated observations/stages for an interrupted or explicit rerun.
       // Scope/expiry/revocation invalidation owns their lifetime.
       if (writer.profileFailureCode == 'profile_no_saved_observations') {
@@ -1088,6 +1331,7 @@ class ProfileAgent extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     cancel();
+    unawaited(_events.close());
     super.dispose();
   }
 

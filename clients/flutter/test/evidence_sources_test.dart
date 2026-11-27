@@ -58,7 +58,17 @@ Map<String, dynamic> said(String id, String text, {DateTime? at}) =>
       text: text,
     );
 
-Future<Map<String, dynamic>> calendarQuery(Map<String, dynamic> input) async =>
+Future<Map<String, dynamic>> calendarQuery(Map<String, dynamic> input) async {
+  // The native parser takes whole seconds only.
+  for (final bound in ['start', 'end']) {
+    if (input[bound] != null) {
+      expect(input[bound], matches(RegExp(r'T\d\d:\d\d:\d\dZ$')));
+    }
+  }
+  return _calendar(input);
+}
+
+Map<String, dynamic> _calendar(Map<String, dynamic> input) =>
     input['scope'] == 'calendar'
     ? {
         'available': true,
@@ -243,11 +253,29 @@ void main() {
         localSources: [chat, calendar],
         useTimelinePipeline: false,
       );
+      final events = <ProfileStageEvent>[];
+      final listening = agent.events.listen(events.add);
+      addTearDown(listening.cancel);
       final snapshot = await agent.inspectGeneration();
       expect(snapshot, isNotNull);
       expect(snapshot!.total, 2);
       expect(snapshot.complete, isFalse);
       await agent.run();
+      await Future<void>.delayed(Duration.zero);
+      // The run says what it is doing with names, counts and validated
+      // labels only: never what the user wrote.
+      expect(
+        events.map((event) => event.stage),
+        containsAllInOrder(['reading', 'observing', 'profile_items', 'done']),
+      );
+      final reading = events.where((event) => event.stage == 'reading');
+      expect(reading.map((event) => event.source).toSet(), {'对话', '日历与提醒'});
+      expect(reading.every((event) => event.count == 1), isTrue);
+      expect(
+        events.singleWhere((event) => event.stage == 'profile_items').labels,
+        ['装机'],
+      );
+      expect(events.join(), isNot(contains('显卡电源')));
       final value = agent.repository.value!;
       final entries = value['entries'] as List;
       expect(

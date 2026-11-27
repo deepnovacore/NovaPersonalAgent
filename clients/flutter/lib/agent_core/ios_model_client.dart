@@ -6,7 +6,34 @@ import 'chatgpt_accounts.dart';
 
 /// iOS owns the network transfer even while Flutter is suspended.
 class IosModelClient extends ModelClient {
+  IosModelClient({
+    super.timeout,
+    super.collectUsage,
+    super.disableThinking,
+    super.jsonObject,
+    super.maxOutputTokens,
+  });
   static const _channel = MethodChannel('nova/model_transfer/v1');
+
+  // Several requests may be in flight at once (a chat reply and background
+  // work): deltas are routed by request id, and ending one request never
+  // takes the handler away from another.
+  static final _listeners = <String, void Function(Map arguments)>{};
+  static void _listen(String id, void Function(Map arguments) listener) {
+    _listeners[id] = listener;
+    _channel.setMethodCallHandler((call) async {
+      final arguments = call.arguments;
+      if (call.method == 'deltas' && arguments is Map) {
+        _listeners[arguments['id']]?.call(arguments);
+      }
+    });
+  }
+
+  static void _unlisten(String id) {
+    _listeners.remove(id);
+    if (_listeners.isEmpty) _channel.setMethodCallHandler(null);
+  }
+
   String? _request, _reservation;
   int _cancelGeneration = 0;
   bool _cancelled = false;
@@ -46,10 +73,8 @@ class IosModelClient extends ModelClient {
       try {
         await accountChanges?.cancel();
       } catch (_) {}
-      if (_request == id) {
-        _request = _reservation = null;
-        _channel.setMethodCallHandler(null);
-      }
+      _unlisten(id);
+      if (_request == id) _request = _reservation = null;
     }();
     Future<void> receive() async {
       final cancelGeneration = _cancelGeneration;
@@ -73,6 +98,8 @@ class IosModelClient extends ModelClient {
           messages,
           tools,
           disableThinking: disableThinking,
+          jsonObject: jsonObject,
+          maxOutputTokens: maxOutputTokens,
         );
         submitted = true;
         final value = await _channel.invokeMapMethod<String, dynamic>(
@@ -145,16 +172,13 @@ class IosModelClient extends ModelClient {
       accountChanges = configuration.protocol == ModelProtocol.chatgptResponses
           ? ChatGptAccounts.changes.stream.listen((_) => cancel())
           : null;
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'deltas' &&
-            call.arguments is Map &&
-            call.arguments['id'] == id &&
-            reservation != null &&
-            call.arguments['reservation'] == reservation &&
+      _listen(id, (arguments) {
+        if (reservation != null &&
+            arguments['reservation'] == reservation &&
             !stopped &&
             !_cancelled &&
             !controller.isClosed) {
-          for (final delta in call.arguments['deltas'] as List? ?? []) {
+          for (final delta in arguments['deltas'] as List? ?? []) {
             controller.add(Map<String, dynamic>.from(delta as Map));
           }
         }

@@ -163,15 +163,26 @@ class ProfileObservationCheckpoint {
       }
     }
     final key = digest(messages);
+    // Re-inserted so map order stays oldest first.
+    (data['batches'] as Map).remove(key);
+    manifests.remove(key);
     (data['batches'] as Map)[key] = valid;
     manifests[key] = [
       for (final record in messages)
         {'evidence_id': record['evidence_id'], 'digest': digest(record)},
     ];
-    final encoded = jsonEncode(data);
-    if (utf8.encode(encoded).length > maxBytes) {
-      throw StateError('profile_checkpoint_storage_full');
+    // Over the quota the oldest batches go first; a full store never stops
+    // a run.
+    var encoded = jsonEncode(data);
+    final batches = data['batches'] as Map;
+    while (utf8.encode(encoded).length > maxBytes && batches.length > 1) {
+      final oldest = batches.keys.first;
+      batches.remove(oldest);
+      manifests.remove(oldest);
+      encoded = jsonEncode(data);
     }
+    // Not even alone: what was saved before stays as it is.
+    if (utf8.encode(encoded).length > maxBytes) return;
     await _check();
     await persistence.write(encoded);
     // A source revocation during the write must erase the just-written cache.

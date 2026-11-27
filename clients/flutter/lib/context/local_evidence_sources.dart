@@ -120,6 +120,10 @@ class MemoryEvidenceSource implements EvidenceSource {
       _matching(_all(), ids);
 }
 
+/// The native date parser takes whole seconds only.
+String _wholeSecond(DateTime time) =>
+    time.toUtc().toIso8601String().replaceFirst(RegExp(r'\.\d+'), '');
+
 String _clock(DateTime time) =>
     '${time.hour.toString().padLeft(2, '0')}:'
     '${time.minute.toString().padLeft(2, '0')}';
@@ -242,8 +246,8 @@ class CalendarEvidenceSource implements EvidenceSource {
   @override
   Future<List<Map<String, dynamic>>> read(DateTime from, DateTime to) async {
     final events = await _rows('calendar', {
-      'start': from.toUtc().toIso8601String(),
-      'end': to.toUtc().toIso8601String(),
+      'start': _wholeSecond(from),
+      'end': _wholeSecond(to),
       'limit': 200,
     });
     final reminders = await _rows('reminders', {'limit': 200});

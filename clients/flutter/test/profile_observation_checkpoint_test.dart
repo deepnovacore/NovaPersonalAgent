@@ -262,7 +262,7 @@ void main() {
       final first = await create(delayedSave: true).generate(input);
       expect(savedOrder, ['e2', 'e1']);
       expect(stages.where((stage) => stage == 'observations').length, 2);
-      expect(stages, containsAll(['timeline_compose', 'timeline_review']));
+      expect(stages, contains('timeline_compose'));
       expect(stages, isNot(contains('timeline_select')));
       stages.clear();
       expect(await create().generate(input), first);
@@ -458,10 +458,8 @@ void main() {
       disk.value = '{broken';
       expect(await cache.load(messages), isNull);
       expect(disk.value, 'null');
-      await expectLater(
-        make(disk, maxBytes: 10).save(messages, facts),
-        throwsStateError,
-      );
+      // A batch that cannot fit is not kept; a full store is never an error.
+      await make(disk, maxBytes: 10).save(messages, facts);
       expect(disk.value, 'null');
     },
   );

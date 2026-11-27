@@ -73,8 +73,13 @@ class ProfileWriter {
     this.timelinePipeline,
     this.writeProfile = true,
     this.onProfilePublish,
+    this.onEvent,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
+
+  /// Progress for display: stage names, batch counts and the names of items
+  /// that passed validation and were just appended.
+  final void Function(Map<String, dynamic> event)? onEvent;
   final Future<List<Map<String, dynamic>>?> Function(
     List<Map<String, dynamic>>,
   )?
@@ -314,8 +319,79 @@ class ProfileWriter {
       batches.length,
       (_) => <Map<String, dynamic>>[],
     );
-    var next = 0, newBatches = 0;
+    var next = 0, newBatches = 0, observedBatches = 0;
     var failed = false;
+    final positions = {
+      for (var i = 0; i < contextOrder.length; i++)
+        contextOrder[i]['evidence_id']: i,
+    };
+    int firstPosition(Map<String, dynamic> fact) =>
+        (fact['refs'] as List).fold<int>(contextOrder.length, (first, ref) {
+          final position = positions[ref] ?? contextOrder.length;
+          return position < first ? position : first;
+        });
+    // Worker completion order must not change what is appended: order by the
+    // earliest cited message, then by batch and the model's own order.
+    List<Map<String, dynamic>> orderedFacts() {
+      final indexed =
+          <Map<String, dynamic>>[
+            ...?reused?.facts,
+            ...summaries.expand((e) => e),
+          ].indexed.toList()..sort((a, b) {
+            final order = firstPosition(a.$2).compareTo(firstPosition(b.$2));
+            return order != 0 ? order : a.$1.compareTo(b.$1);
+          });
+      return [for (final fact in indexed) fact.$2];
+    }
+
+    // After every observed batch its candidates are appended and the profile
+    // is published, so keywords and interests show before the run is over.
+    // The compaction at the end then replaces the whole of it.
+    final shownNames = {
+      for (final section in prior.items.keys)
+        for (final item in prior.items[section]!)
+          '$section|${profileItemName(section, item)}',
+    };
+    var appendTail = Future<void>.value();
+    String? lastAppended;
+    Future<void> publishAppended() {
+      if (!writeProfile || onProfilePublish == null) return Future.value();
+      return appendTail = appendTail.then((_) async {
+        final profile = await _updateProfile(
+          orderedFacts(),
+          records,
+          prior,
+          priorProfileState,
+          forceCompaction: false,
+          compact: false,
+          suppressedNames: suppressedNames,
+        );
+        if (profile == null || profile == lastAppended) return;
+        lastAppended = profile;
+        _verifiedProfileEntries = profile;
+        final added = <String>[
+          for (final entry in jsonDecode(profile) as List)
+            if (entry['items'] is List)
+              for (final item in entry['items'] as List)
+                if (shownNames.add(
+                  '${entry['key']}|${profileItemName(entry['key'] as String, Map<String, dynamic>.from(item as Map))}',
+                ))
+                  profileItemName(
+                    entry['key'] as String,
+                    Map<String, dynamic>.from(item),
+                  ),
+        ];
+        await onProfilePublish!(profile, coverage);
+        if (added.isNotEmpty) {
+          onEvent?.call({
+            'stage': 'profile_items',
+            'count': added.length,
+            'labels': added.take(6).toList(),
+          });
+        }
+      });
+    }
+
     // Two independent requests bound phone memory and provider concurrency.
     await Future.wait(
       List.generate(batches.length < 2 ? batches.length : 2, (_) async {
@@ -357,6 +433,13 @@ class ProfileWriter {
                 summaries[index] = result.items;
                 await saveValidatedBatch?.call(messages, result.items);
                 validatedObservationRecordCount += messages.length;
+                onEvent?.call({
+                  'stage': 'observing',
+                  'done': ++observedBatches,
+                  'total': batches.length,
+                  'count': messages.length,
+                });
+                if (result.items.isNotEmpty) await publishAppended();
                 break;
               }
               if (attempt == 2) {
@@ -380,29 +463,7 @@ class ProfileWriter {
         }
       }),
     );
-    final facts = <Map<String, dynamic>>[
-      ...?reused?.facts,
-      ...summaries.expand((e) => e),
-    ];
-    final positions = {
-      for (var i = 0; i < contextOrder.length; i++)
-        contextOrder[i]['evidence_id']: i,
-    };
-    int firstPosition(Map<String, dynamic> fact) =>
-        (fact['refs'] as List).fold<int>(contextOrder.length, (first, ref) {
-          final position = positions[ref] ?? contextOrder.length;
-          return position < first ? position : first;
-        });
-    // Worker completion order must not change what is appended: order by the
-    // earliest cited message, then by batch and the model's own order.
-    final indexed = facts.indexed.toList()
-      ..sort((a, b) {
-        final order = firstPosition(a.$2).compareTo(firstPosition(b.$2));
-        return order != 0 ? order : a.$1.compareTo(b.$1);
-      });
-    facts
-      ..clear()
-      ..addAll([for (final fact in indexed) fact.$2]);
+    final facts = orderedFacts();
     observationCount = facts.length;
     if (facts.isEmpty && savedObservationsOnly) {
       // Without Timeline there is nothing else this run could produce.
@@ -605,12 +666,17 @@ class ProfileWriter {
     prior,
     Map<String, dynamic>? priorState, {
     required bool forceCompaction,
+    // False for the publications during the run: append only.
+    bool compact = true,
     Set<String> suppressedNames = const {},
   }) async {
     // Forgotten by the user: never appended again, never kept by compaction.
     bool suppressed(String section, String name) =>
         suppressedNames.contains('$section|${profileEntryKey(name)}');
     final originals = _validationOriginals(records);
+    // Each call starts from the prior profile, so what it cites is counted
+    // afresh: the publications during a run must not add up.
+    _profileOriginalIds.clear();
     final localNow = now().toLocal();
     final today = localNow.toIso8601String().substring(0, 10);
     final addedAt = now().toUtc().toIso8601String();
@@ -682,6 +748,7 @@ class ProfileWriter {
         failures >= maxDailyCompactionFailures &&
         failedOn == today;
     final due =
+        compact &&
         hasItems &&
         !backoff &&
         (forceCompaction ||
@@ -819,6 +886,7 @@ class ProfileWriter {
     Map<String, Map<String, dynamic>> originals,
   ) async {
     onProgress?.call('正在整理个人资料…');
+    onEvent?.call({'stage': 'profile_compacting'});
     final sources = <String, ({String section, Map<String, dynamic> item})>{
       for (final section in items.keys)
         for (final item in items[section]!)

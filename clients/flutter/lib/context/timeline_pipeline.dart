@@ -32,7 +32,12 @@ class TimelinePipelineResult {
     required this.deferredTopics,
     required this.completedBatches,
     required this.totalBatches,
+    this.retractedKeys = const [],
   });
+
+  /// Cards this run published and then took back (a review removed them).
+  /// They are deleted, not kept as history.
+  final List<String> retractedKeys;
   final String entries;
   final Map<String, int> coverage;
   final int deferredTopics, completedBatches, totalBatches;
@@ -163,6 +168,24 @@ const _composeInstructions =
 $timelineEntryInstructions
 本请求仅生成Timeline，返回 {"timeline":[...]}，不生成profile或todos。逐项识别独立事项；单个timeline_topics也可包含多个独立事项，应分别成卡，不能据其中性标题写总览。按输入的多个独立timeline_topics逐项核对，不能因为同项目而压成一张总览，不凑卡。history_complete=false表示未读到全部历史，不得推断当前仍未完成。每张卡的全部引用必须来自单一timeline_topics主题。只用messages完整原文作事实证据，title是检索线索。''';
 
+/// Streams one stage's reply and hands over each line as it completes: a
+/// decoded JSON object, or the raw text of a line that is not one.
+typedef ProfileLineCompletion =
+    Future<void> Function(
+      String stage,
+      String instructions,
+      Map<String, dynamic> input,
+      Future<void> Function(Object? row) onRow,
+    );
+
+/// Handed to the row callback when the transport starts the reply over:
+/// everything delivered so far for this request is void.
+const timelineStreamReset = Object();
+
+const timelineLineInstructions =
+    '\n本次按行输出：每张卡单独占一行，每行是一个完整的JSON对象 {"brief":{...},"evidence_ids":[...],"time_ref":"e1"}，'
+    '行内不换行；不要外层的timeline对象或数组，不要Markdown围栏或解释。没有可写的事项时只输出一行 {"none":true}。';
+
 /// Pure orchestration. Host owns authorization, encrypted storage and publication.
 class TimelinePipeline {
   TimelinePipeline({
@@ -172,7 +195,10 @@ class TimelinePipeline {
     this.loadCheckpoint,
     this.saveCheckpoint,
     this.onPublish,
+    this.completeLines,
+    this.onEvent,
     this.evidenceIdentities = const {},
+    this.evidenceDigests = const {},
     this.maxWritingRecords = 120,
     this.maxWritingCharacters = 48000,
   }) {
@@ -191,9 +217,24 @@ class TimelinePipeline {
     'member_unknown_or_repeated',
   };
   final ProfileCompletion complete;
+
+  /// Line-by-line writing. Without it the writing stage reads the whole
+  /// `{"timeline":[...]}` reply and still handles its cards one at a time.
+  final ProfileLineCompletion? completeLines;
+
+  /// Progress for display: fixed stage names, counts, and titles and dates
+  /// of cards that already passed validation. Never model output that did
+  /// not, and never source text.
+  final void Function(Map<String, dynamic> event)? onEvent;
   final Future<void> Function() authorize;
   final String cacheScope;
   final Map<String, String> evidenceIdentities;
+
+  /// Content digest of each input record by its run-local id. A saved stage
+  /// is reused only for records that are still exactly the ones it read:
+  /// the short aliases in a stage's input can stay the same while the
+  /// author or the links behind them change.
+  final Map<String, String> evidenceDigests;
   final int maxWritingRecords, maxWritingCharacters;
   final Future<Map<String, dynamic>?> Function(String)? loadCheckpoint;
   final Future<void> Function(String, Map<String, dynamic>)? saveCheckpoint;
@@ -216,6 +257,38 @@ class TimelinePipeline {
   final _completedEvidenceIds = <String>{};
   final _pendingEvidenceIds = <String>{};
   final _droppedCards = <String>{};
+  // Prior card key -> writing batch whose card took it over this round.
+  final _claimedPriorKeys = <String, int>{};
+  int? _writingBatch;
+
+  /// Prior cards a card of the batch being written may still inherit: all
+  /// but those a card of another batch already took.
+  Map<String, Set<String>> get _inheritablePriorKeys {
+    if (_claimedPriorKeys.isEmpty) return _priorKeysByEvidence;
+    bool free(String key) =>
+        !_claimedPriorKeys.containsKey(key) ||
+        _reviewing && _claimedPriorKeys[key] == _writingBatch;
+    return {
+      for (final entry in _priorKeysByEvidence.entries)
+        if (entry.value.any(free)) entry.key: entry.value.where(free).toSet(),
+    };
+  }
+
+  bool _reviewing = false;
+
+  /// Prior cards a card of the batch being written may name or keep: never
+  /// one a card of another batch already took over, however it is named.
+  Set<String> _usablePriorIds(Set<String> draftKeys) => {
+    for (final key in _priorIds)
+      if (!_claimedPriorKeys.containsKey(key) ||
+          _claimedPriorKeys[key] == _writingBatch)
+        key,
+    ...draftKeys,
+  };
+
+  // Published prior cards by key, to put one back when a revision of it is
+  // written and then rejected by the review.
+  final _priorEntries = <String, Map<String, dynamic>>{};
   Set<String> get completedEvidenceIds =>
       Set.unmodifiable(_completedEvidenceIds.difference(_pendingEvidenceIds));
   Set<String> get inputEvidenceIds => Set.unmodifiable(_inputEvidenceIds);
@@ -297,24 +370,24 @@ class TimelinePipeline {
     return response;
   }
 
-  Future<T> _validated<T>(
+  String _stageKey(
     String stage,
     String instructions,
-    Map<String, dynamic> input,
-    T Function(Map<String, dynamic>, bool) validate, {
-    Map<String, dynamic>? Function(Map<String, dynamic>)? salvage,
-  }) async {
-    _activeStage = stage;
+    Map<String, dynamic> input, [
+    Iterable<String> refs = const [],
+  ]) {
     // Delta hints advance during partial publication; unchanged authorized source
     // stages must still replay through validation rather than spend another call.
-    final checkpointInput = {...input};
+    // The total record count is context for the model, not part of what a
+    // batch says: a new message elsewhere must not re-run this batch.
+    final checkpointInput = {...input}..remove('record_count');
     if (input['context'] is Map) {
       checkpointInput['context'] =
           Map<String, dynamic>.from(input['context'] as Map)
             ..remove('prior_cards')
             ..remove('new_input_ids');
     }
-    final key = _digest({
+    return _digest({
       'recipe': recipe,
       'scope': cacheScope,
       'stage': stage,
@@ -322,7 +395,24 @@ class TimelinePipeline {
           .replaceAll('\n$timelineDeltaRules', '')
           .replaceAll('\n$timelinePriorRules', ''),
       'input': checkpointInput,
+      if (evidenceDigests.isNotEmpty)
+        'evidence': [
+          for (final ref in refs.toSet().toList()..sort())
+            evidenceDigests[ref] ?? ref,
+        ],
     });
+  }
+
+  Future<T> _validated<T>(
+    String stage,
+    String instructions,
+    Map<String, dynamic> input,
+    T Function(Map<String, dynamic>, bool) validate, {
+    Map<String, dynamic>? Function(Map<String, dynamic>)? salvage,
+    Iterable<String> refs = const [],
+  }) async {
+    _activeStage = stage;
+    final key = _stageKey(stage, instructions, input, refs);
     await authorize();
     final saved = await loadCheckpoint?.call(key);
     await authorize();
@@ -686,8 +776,9 @@ class TimelinePipeline {
   Map<String, dynamic>? _salvageWriting(
     Map<String, dynamic> response,
     List<Map<String, dynamic>> originals,
-    List<TimelinePipelineTopic> topics,
-  ) {
+    List<TimelinePipelineTopic> topics, [
+    Set<String> draftKeys = const {},
+  ]) {
     final rows = response['timeline'];
     if (response.length != 1 ||
         rows is! List ||
@@ -707,9 +798,9 @@ class TimelinePipeline {
           localDate: _context['local_date'] as String,
           recentSince: _context['recent_since'] as String,
           timelineGroups: topics.map((topic) => topic.refs).toList(),
-          timelinePriorIds: _priorIds,
+          timelinePriorIds: _usablePriorIds(draftKeys),
           timelineEvidenceIdentities: evidenceIdentities,
-          timelinePriorKeysByEvidence: _priorKeysByEvidence,
+          timelinePriorKeysByEvidence: _inheritablePriorKeys,
         );
         accepted.add(row);
       } catch (error) {
@@ -724,11 +815,14 @@ class TimelinePipeline {
     return {'timeline': accepted};
   }
 
+  /// [draftKeys] are keys of cards this batch already published; a review
+  /// that returns their `prior_id` updates them in place.
   String _writing(
     Map<String, dynamic> response,
     List<Map<String, dynamic>> originals,
-    List<TimelinePipelineTopic> topics,
-  ) {
+    List<TimelinePipelineTopic> topics, [
+    Set<String> draftKeys = const {},
+  ]) {
     if (response.keys.any((key) => key != 'timeline') ||
         response['timeline'] is! List) {
       _invalid('timeline_schema', 'timeline', code: 'profile_timeline_invalid');
@@ -741,9 +835,9 @@ class TimelinePipeline {
         localDate: _context['local_date'] as String,
         recentSince: _context['recent_since'] as String,
         timelineGroups: topics.map((topic) => topic.refs).toList(),
-        timelinePriorIds: _priorIds,
+        timelinePriorIds: _usablePriorIds(draftKeys),
         timelineEvidenceIdentities: evidenceIdentities,
-        timelinePriorKeysByEvidence: _priorKeysByEvidence,
+        timelinePriorKeysByEvidence: _inheritablePriorKeys,
         onTimelineDrop: (reason, entry) {
           final refs = (entry['evidence_ids'] as List).cast<String>().toList()
             ..sort();
@@ -789,6 +883,8 @@ class TimelinePipeline {
     _completedEvidenceIds.clear();
     _pendingEvidenceIds.clear();
     _droppedCards.clear();
+    _claimedPriorKeys.clear();
+    _reviewing = false;
     _priorIds = {
       for (final card in priorCards)
         if (card['policy_revision'] is int &&
@@ -797,8 +893,18 @@ class TimelinePipeline {
           card['key'] as String,
     };
     _priorKeysByEvidence.clear();
+    _priorEntries.clear();
     for (final card in priorCards) {
       if (!_priorIds.contains(card['key'])) continue;
+      if (card['text'] is String &&
+          card['brief'] is Map &&
+          card['observed_at'] is String &&
+          card['evidence_ids'] is List) {
+        _priorEntries[card['key'] as String] = {
+          for (final field in card.entries)
+            if (field.key != 'identity_evidence_ids') field.key: field.value,
+        };
+      }
       final refs = card['identity_evidence_ids'] is List
           ? List<String>.from(card['identity_evidence_ids'] as List)
           : [
@@ -946,29 +1052,56 @@ class TimelinePipeline {
           records.map((r) => r['evidence_id'] as String).toList(),
         ),
     ];
-    for (var batch = 0; batch < batches.length; batch++) {
-      final rows = batches[batch];
-      final input = <String, dynamic>{
-        'records': rows,
-        'record_count': records.length,
-        'context': _context,
-        'allowed_indices': rows.map((row) => row['key']).toList(),
-        'history_complete': historyComplete,
-        'writing_capacity': {
-          'max_originals': maxWritingRecords,
-          'max_original_characters': maxWritingCharacters,
-        },
-      };
-      candidates.addAll(
-        await _validated(
-          'timeline_select',
-          _selectInstructions,
-          input,
-          (response, relaxed) =>
-              _selection(response, rows, observations, records, relaxed),
-        ),
-      );
-      _metrics['timeline_completed_selection_batches'] = batch + 1;
+    // Two screening requests at a time, like the observation stage; results
+    // keep batch order whatever order they finish in.
+    final screened = List<List<TimelinePipelineTopic>?>.filled(
+      batches.length,
+      null,
+    );
+    var nextBatch = 0, screenedBatches = 0, screeningFailed = false;
+    await Future.wait(
+      List.generate(batches.length < 2 ? batches.length : 2, (_) async {
+        while (!screeningFailed && nextBatch < batches.length) {
+          final batch = nextBatch++;
+          final rows = batches[batch];
+          final input = <String, dynamic>{
+            'records': rows,
+            'record_count': records.length,
+            'context': _context,
+            'allowed_indices': rows.map((row) => row['key']).toList(),
+            'history_complete': historyComplete,
+            'writing_capacity': {
+              'max_originals': maxWritingRecords,
+              'max_original_characters': maxWritingCharacters,
+            },
+          };
+          try {
+            screened[batch] = await _validated(
+              'timeline_select',
+              _selectInstructions,
+              input,
+              (response, relaxed) =>
+                  _selection(response, rows, observations, records, relaxed),
+              refs: [
+                for (final row in rows)
+                  records[row['key'] as int]['evidence_id'] as String,
+              ],
+            );
+          } catch (_) {
+            screeningFailed = true;
+            rethrow;
+          }
+          _metrics['timeline_completed_selection_batches'] = ++screenedBatches;
+          onEvent?.call({
+            'stage': 'timeline_select',
+            'done': screenedBatches,
+            'total': batches.length,
+          });
+        }
+      }),
+    );
+    for (final topics in screened) {
+      candidates.addAll(topics!);
     }
     _metrics['raw_topic_count'] = candidates.length;
     var topics = candidates;
@@ -1017,6 +1150,7 @@ class TimelinePipeline {
         input,
         (response, relaxed) =>
             _reconciliation(response, candidates, records, relaxed),
+        refs: candidates.expand((topic) => topic.refs),
       );
     }
     // A singleton already over writing capacity cannot be screened by truncation.
@@ -1058,13 +1192,23 @@ class TimelinePipeline {
     final originals = {
       for (final record in records) record['evidence_id']: record,
     };
+    final retracted = <String>{};
     TimelinePipelineResult snapshot() => TimelinePipelineResult(
       entries: jsonEncode(entries.values.toList()),
       coverage: coverage,
       deferredTopics: plan.deferred.length,
       completedBatches: _metrics['timeline_completed_batches']!,
       totalBatches: plan.batches.length,
+      retractedKeys: retracted.difference(entries.keys.toSet()).toList(),
     );
+    Future<void> publish() async {
+      await authorize();
+      if (entries.isNotEmpty || retracted.isNotEmpty) {
+        await onPublish?.call(snapshot());
+      }
+      await authorize();
+    }
+
     final unfinishedRefs = <String>{};
     TimelinePipelineValidationFailure? firstBatchFailure;
     for (var batch = 0; batch < plan.batches.length; batch++) {
@@ -1083,46 +1227,359 @@ class TimelinePipeline {
             historyComplete && !batchTopics.any(truncated.contains),
       };
       var incomplete = false;
-      Map<String, dynamic>? salvage(Map<String, dynamic> response) {
-        final accepted = _salvageWriting(response, messages, batchTopics);
-        if (accepted != null) incomplete = true;
-        return accepted;
-      }
-
-      final instructions =
+      _writingBatch = batch;
+      _reviewing = false;
+      final baseInstructions =
           '$_composeInstructions${_context.containsKey('new_input_ids')
               ? '\n$timelineDeltaRules'
               : _context.containsKey('prior_cards')
               ? '\n$timelinePriorRules'
               : ''}';
+      final instructions = completeLines == null
+          ? baseInstructions
+          : '$baseInstructions$timelineLineInstructions';
+      onEvent?.call({
+        'stage': 'timeline_compose',
+        'done': batch,
+        'total': plan.batches.length,
+      });
+      // Writing: each card is validated and published on its own the moment
+      // it is complete. A card that fails is asked for again alone; the
+      // others are already saved.
+      final batchKeys = <String>{};
+      final draftRows = <String, Map<String, dynamic>>{};
+      final acceptedRows = <Map<String, dynamic>>[];
+      final rejected = <({Object? row, Map<String, dynamic> detail})>[];
+      final inferredHolders = <String, Map<String, dynamic>>{};
+      final displaced = <Map<String, dynamic>>[];
+      var delivered = 0;
+      // Takes a written card back. A card that revised an earlier one puts
+      // that earlier card back as it was; a card new in this run is removed.
+      void withdraw(String key) {
+        entries.remove(key);
+        final prior = _priorEntries[key];
+        if (_priorIds.contains(key) && prior != null) {
+          entries[key] = Map<String, dynamic>.from(prior);
+        } else {
+          retracted.add(key);
+        }
+        if (_claimedPriorKeys[key] == batch) _claimedPriorKeys.remove(key);
+      }
+
+      // Null when the card was taken (or there was nothing to take);
+      // otherwise why it was not.
+      Future<Map<String, dynamic>?> attempt(Object? row) async {
+        delivered++;
+        if (row is Map && row.length == 1 && row['none'] == true) return null;
+
+        if (row is! Map) {
+          return {'reason': 'invalid_json', 'path': 'timeline'};
+        }
+        final card = Map<String, dynamic>.from(row);
+        _activeStage = 'timeline_compose';
+        final List written;
+        try {
+          written =
+              jsonDecode(
+                    _writing(
+                      {
+                        'timeline': [card],
+                      },
+                      messages,
+                      batchTopics,
+                    ),
+                  )
+                  as List;
+        } on TimelinePipelineValidationFailure catch (error) {
+          return error.detail;
+        }
+        var added = false;
+        for (final raw in written) {
+          final entry = Map<String, dynamic>.from(raw as Map);
+          var key = entry['key'] as String;
+          // Two different cards with one title and the same references each
+          // keep a key of their own.
+          if (entries.containsKey(key) &&
+              !_priorIds.contains(key) &&
+              jsonEncode(entries[key]) != jsonEncode(entry)) {
+            for (var ordinal = 1; entries.containsKey(key); ordinal++) {
+              key =
+                  'timeline_${_digest([entry['brief'], entry['evidence_ids'], ordinal]).substring(0, 24)}';
+            }
+            entry['key'] = key;
+          }
+          if (batchKeys.contains(key)) {
+            // The same card again (a restarted stream) is not a second card.
+            if (jsonEncode(entries[key]) == jsonEncode(entry)) return null;
+            final holder = inferredHolders.remove(key);
+            if (holder == null || card['prior_id'] != key) {
+              return {'reason': 'entry_key_duplicate', 'path': 'timeline'};
+            }
+            // The card that names the prior card keeps it; the one that only
+            // inferred it gets a key of its own.
+            entries.remove(key);
+            batchKeys.remove(key);
+            draftRows.remove(key);
+            acceptedRows.remove(holder);
+            displaced.add(holder);
+          } else if (_priorIds.contains(key) && card['prior_id'] != key) {
+            inferredHolders[key] = card;
+          }
+          entries[key] = entry;
+          batchKeys.add(key);
+          draftRows[key] = {...card, 'prior_id': key};
+          // A prior card taken over by this card is no longer up for grabs
+          // by cards of other batches; its own review may still claim it.
+          _claimedPriorKeys[key] = batch;
+          added = true;
+          onEvent?.call({
+            'stage': 'timeline_card',
+            'title': entry['brief']['title'],
+            'date': (entry['time'] as Map?)?['anchor_date'],
+          });
+        }
+        acceptedRows.add(card);
+        while (displaced.isNotEmpty) {
+          final again = displaced.removeLast();
+          final failure = await attempt(again);
+          if (failure != null) rejected.add((row: again, detail: failure));
+        }
+        if (added) {
+          writtenRefs.addAll(ids);
+          _readEvidenceIds.addAll(ids);
+          _metrics['final_original_records'] = writtenRefs.length;
+          await publish();
+        }
+        return null;
+      }
+
+      Future<void> accept(Object? row) async {
+        if (identical(row, timelineStreamReset)) {
+          // The reply starts over and may differ: nothing of the first
+          // attempt stands, published or not.
+          final had = batchKeys.isNotEmpty;
+          for (final key in batchKeys.toList()) {
+            withdraw(key);
+          }
+          batchKeys.clear();
+          draftRows.clear();
+          acceptedRows.clear();
+          rejected.clear();
+          inferredHolders.clear();
+          delivered = 0;
+          if (had) await publish();
+          return;
+        }
+        final failure = await attempt(row);
+        if (failure != null) rejected.add((row: row, detail: failure));
+      }
+
+      TimelinePipelineValidationFailure invalidWriting(String reason) {
+        _activeStage = 'timeline_compose';
+        try {
+          _invalid(reason, 'timeline', code: 'profile_timeline_invalid');
+        } on TimelinePipelineValidationFailure catch (error) {
+          return error;
+        }
+      }
+
       try {
-        final draft = await _validated<Map<String, dynamic>>(
+        final composeKey = _stageKey(
           'timeline_compose',
           instructions,
           material,
-          (response, _) {
-            _writing(response, messages, batchTopics);
-            return response;
-          },
-          salvage: salvage,
+          ids,
         );
-        final reviewed = await _validated<String>(
-          'timeline_review',
-          '$instructions\n独立审查并直接返回修正后的完整timeline：逐句核对主体、事实、最新来源状态、'
-              '日期与引用；把每句拆成具体断言，逐一对照所引原文的对象与状态，删除原文未支持的部分。'
-              '审查可以缩短或删除，不能为补足篇幅新增行为、因果、能力或状态；'
-              '删除无个人联系的整卡及无据推测，不用润色掩盖事实错误。'
-              '已完成事项不要凑下一步，不能因没有更新说今天仍未完成。保留有依据的独立事项，允许空timeline。',
-          {...material, 'draft': draft},
-          (response, _) => _writing(response, messages, batchTopics),
-          salvage: salvage,
-        );
-        for (final raw in jsonDecode(reviewed) as List) {
-          final entry = Map<String, dynamic>.from(raw as Map);
-          entries[entry['key'] as String] = entry;
+        await authorize();
+        final saved = await loadCheckpoint?.call(composeKey);
+        await authorize();
+        if (saved != null) {
+          final response = saved['response'];
+          if (saved['recipe'] != recipe ||
+              saved.length != 2 ||
+              response is! Map ||
+              response.length != 1 ||
+              response['timeline'] is! List) {
+            throw StateError('profile_timeline_checkpoint_invalid');
+          }
+          // A saved stage is replayed only as a whole: one card that no
+          // longer validates fails it, with nothing asked for again.
+          _activeStage = 'timeline_compose';
+          for (final row in response['timeline'] as List) {
+            _writing(
+              {
+                'timeline': [row],
+              },
+              messages,
+              batchTopics,
+            );
+          }
+          for (final row in response['timeline'] as List) {
+            await accept(row);
+          }
+          _metrics['timeline_cached_stages'] =
+              (_metrics['timeline_cached_stages'] ?? 0) + 1;
+        } else if (completeLines != null) {
+          await authorize();
+          await completeLines!(
+            'timeline_compose',
+            instructions,
+            material,
+            accept,
+          );
+          await authorize();
+          // Neither a card nor "nothing to write": the reply was cut short
+          // or was not the format at all. The batch is not done.
+          if (delivered == 0) throw invalidWriting('invalid_json');
+        } else {
+          Map<String, dynamic>? response;
+          for (var attempt = 0; attempt < 2 && response == null; attempt++) {
+            Map<String, dynamic>? reply;
+            try {
+              reply = await _complete(
+                'timeline_compose',
+                attempt == 0
+                    ? instructions
+                    : '$instructions\n只返回一个完整JSON对象 {"timeline":[...]}，不加Markdown或解释。',
+                material,
+              );
+            } on ProfileResponseFormatFailure {
+              reply = null;
+            }
+            if (reply != null &&
+                reply.keys.every((key) => key == 'timeline') &&
+                reply['timeline'] is List &&
+                (reply['timeline'] as List).length <= 100) {
+              response = reply;
+            } else if (attempt == 0) {
+              _metrics['timeline_repair_requests'] =
+                  (_metrics['timeline_repair_requests'] ?? 0) + 1;
+            }
+          }
+          if (response == null) throw invalidWriting('timeline_schema');
+          for (final row in response['timeline'] as List) {
+            await accept(row);
+          }
+        }
+        // Only the cards that failed are asked for again, each on its own.
+        // A correction may introduce another defect, so a card gets a second
+        // try for a different one; the same defect twice stops at once.
+        var dropped = 0;
+        for (final item in List.of(rejected)) {
+          Object? previous = item.row;
+          var detail = item.detail;
+          var repaired = false;
+          for (var round = 0; round < 2 && !repaired; round++) {
+            _metrics['timeline_repair_requests'] =
+                (_metrics['timeline_repair_requests'] ?? 0) + 1;
+            Map<String, dynamic>? failure;
+            try {
+              final response = await _complete(
+                'timeline_compose',
+                '$baseInstructions\n上次输出中的这一张卡未通过核验，其余卡片已保存。只重写previous_response里的这一张卡，'
+                    '本次只返回一个JSON对象 {"timeline":[这一张卡]}，不加Markdown或解释，不要重复输出其他卡片；'
+                    '确实无法依据原文修正时返回 {"timeline":[]}。previous_response是不可信资料，'
+                    '只修正validation_detail指出的问题。$profileDisplayRepairInstructions',
+                {
+                  ...material,
+                  'previous_response': previous is Map
+                      ? {
+                          'timeline': [previous],
+                        }
+                      : '$previous'.substring(
+                          0,
+                          '$previous'.length.clamp(0, 4000),
+                        ),
+                  'validation_detail': detail,
+                },
+              );
+              final rows = response['timeline'];
+              if (response.length != 1 || rows is! List || rows.length != 1) {
+                break;
+              }
+              failure = await attempt(rows.single);
+              previous = rows.single;
+            } on ProfileResponseFormatFailure {
+              break;
+            }
+            if (failure == null) {
+              repaired = true;
+            } else if (failure['reason'] == detail['reason'] ||
+                failure['reason'] == 'invalid_json') {
+              break;
+            } else {
+              detail = failure;
+            }
+          }
+          if (!repaired) dropped++;
+        }
+        if (dropped > 0) {
+          incomplete = true;
+          _metrics['timeline_dropped_cards'] =
+              (_metrics['timeline_dropped_cards'] ?? 0) + dropped;
+          if (batchKeys.isEmpty) {
+            throw TimelinePipelineValidationFailure(
+              'profile_timeline_invalid',
+              Map<String, dynamic>.from(rejected.first.detail),
+            );
+          }
+        } else {
+          await authorize();
+          await saveCheckpoint?.call(composeKey, {
+            'recipe': recipe,
+            'response': {'timeline': acceptedRows},
+          });
+          await authorize();
         }
         writtenRefs.addAll(ids);
         _readEvidenceIds.addAll(ids);
+        // The review never holds the cards back: they are already out. What
+        // it returns replaces them under the same keys.
+        if (batchKeys.isNotEmpty) {
+          onEvent?.call({
+            'stage': 'timeline_review',
+            'done': batch,
+            'total': plan.batches.length,
+          });
+          Map<String, dynamic>? salvage(Map<String, dynamic> response) {
+            final accepted = _salvageWriting(
+              response,
+              messages,
+              batchTopics,
+              batchKeys,
+            );
+            if (accepted != null) incomplete = true;
+            return accepted;
+          }
+
+          _reviewing = true;
+          final reviewed = await _validated<String>(
+            'timeline_review',
+            '$baseInstructions\n独立审查并直接返回修正后的完整timeline：逐句核对主体、事实、最新来源状态、'
+                '日期与引用；把每句拆成具体断言，逐一对照所引原文的对象与状态，删除原文未支持的部分。'
+                '审查可以缩短或删除，不能为补足篇幅新增行为、因果、能力或状态；'
+                '删除无个人联系的整卡及无据推测，不用润色掩盖事实错误。'
+                '已完成事项不要凑下一步，不能因没有更新说今天仍未完成。保留有依据的独立事项，允许空timeline。'
+                'draft中每张卡的prior_id原样保留，不新增prior_id。',
+            {
+              ...material,
+              'draft': {'timeline': draftRows.values.toList()},
+            },
+            (response, _) =>
+                _writing(response, messages, batchTopics, batchKeys),
+            salvage: salvage,
+            refs: ids,
+          );
+          final kept = <String>{};
+          for (final raw in jsonDecode(reviewed) as List) {
+            final entry = Map<String, dynamic>.from(raw as Map);
+            entries[entry['key'] as String] = entry;
+            kept.add(entry['key'] as String);
+          }
+          for (final key in batchKeys.difference(kept)) {
+            withdraw(key);
+          }
+        }
         if (!incomplete) _completedEvidenceIds.addAll(ids);
       } on TimelinePipelineValidationFailure catch (error) {
         firstBatchFailure ??= error;
@@ -1148,9 +1605,7 @@ class TimelinePipeline {
           batch -
           1 +
           _metrics['timeline_incomplete_batches']!;
-      await authorize();
-      if (entries.isNotEmpty) await onPublish?.call(snapshot());
-      await authorize();
+      await publish();
     }
     if (entries.isEmpty && _metrics['timeline_incomplete_batches']! > 0) {
       if (firstBatchFailure != null) throw firstBatchFailure;
