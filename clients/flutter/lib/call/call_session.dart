@@ -175,6 +175,9 @@ class CallSession extends ChangeNotifier {
 
   DateTime? _talkingSince;
 
+  /// When the other side's audio became live; null before that.
+  DateTime? get talkingSince => _talkingSince;
+
   /// The deadline for leaving the call (hang up or handover); a confirmed
   /// end cancels it.
   Timer? _leaving;
@@ -290,7 +293,13 @@ class CallSession extends ChangeNotifier {
         final key = e.itemId ?? 'turn';
         final line = _theirLines[key];
         if (line == null) {
-          captions.add(_theirLines[key] = CallCaption(false, text));
+          captions.add(
+            _theirLines[key] = CallCaption(
+              false,
+              text,
+              at: Duration(milliseconds: _talkedMs),
+            ),
+          );
         } else {
           line.text = e.replace || e.isFinal ? text : line.text + text;
         }
@@ -300,7 +309,13 @@ class CallSession extends ChangeNotifier {
         final key = e.responseId ?? 'response';
         final line = _agentLines[key];
         if (line == null) {
-          captions.add(_agentLines[key] = CallCaption(true, e.text ?? ''));
+          captions.add(
+            _agentLines[key] = CallCaption(
+              true,
+              e.text ?? '',
+              at: Duration(milliseconds: _talkedMs),
+            ),
+          );
         } else {
           line.text = e.replace ? e.text ?? '' : line.text + (e.text ?? '');
         }

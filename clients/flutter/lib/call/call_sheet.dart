@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../ui/components.dart';
 import '../ui/theme.dart';
@@ -19,7 +20,9 @@ Future<void> showCallSheet(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  // A call in progress must not be dropped by a stray swipe or tap.
+  // The number must be confirmed or declined, never dropped by a stray swipe
+  // or tap. A call in progress collapses into its card in the conversation
+  // instead (its own swipe, the collapse button or back); it keeps running.
   isDismissible: false,
   enableDrag: false,
   builder: (_) => CallSheet(calls: calls, language: language),
@@ -62,6 +65,7 @@ class _CallSheetState extends State<CallSheet> {
           calls: c,
           session: c.session!,
           t: t,
+          onCollapse: _close,
         );
       } else if (c.outcome != null) {
         face = _ResultFace(
@@ -77,7 +81,7 @@ class _CallSheetState extends State<CallSheet> {
         face = const SizedBox(height: 120);
       }
       return PopScope(
-        canPop: c.session == null,
+        canPop: c.proposal == null,
         child: SafeArea(top: false, child: face),
       );
     },
@@ -143,9 +147,17 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
   void _dial() {
     final goal = _goal.text.trim();
     if (goal.isEmpty) return setState(() => _goalMissing = true);
+    // A picked candidate is who gets called, not the place first proposed.
+    String? picked;
+    for (final c in _task.candidates) {
+      if (c.number == _number && c.name.trim().isNotEmpty) {
+        picked = c.name.trim();
+      }
+    }
     widget.calls.confirm(
       _task.copyWith(
         number: _number,
+        callee: picked,
         callerName: _name.text.trim(),
         goal: goal,
         mayShare: _share.text.trim(),
@@ -436,17 +448,20 @@ class _LiveFace extends StatefulWidget {
     required this.calls,
     required this.session,
     required this.t,
+    required this.onCollapse,
   });
   final CallController calls;
   final CallSession session;
   final String Function(String, String) t;
+
+  /// Hides the sheet; the call goes on in the conversation's card.
+  final VoidCallback onCollapse;
   @override
   State<_LiveFace> createState() => _LiveFaceState();
 }
 
 class _LiveFaceState extends State<_LiveFace> {
   final _scroll = ScrollController();
-  DateTime? _talkingSince;
   Timer? _tick;
   String Function(String, String) get t => widget.t;
 
@@ -454,12 +469,13 @@ class _LiveFaceState extends State<_LiveFace> {
   void initState() {
     super.initState();
     widget.session.addListener(_follow);
+    // Reopened mid-call: run the clock and show the newest line at once.
+    _follow();
   }
 
   void _follow() {
     if (!mounted) return;
-    if (widget.session.stage == CallStage.talking && _talkingSince == null) {
-      _talkingSince = DateTime.now();
+    if (widget.session.stage == CallStage.talking && _tick == null) {
       _tick = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
@@ -488,7 +504,7 @@ class _LiveFaceState extends State<_LiveFace> {
         return t('正在拨号…', 'Dialing…');
       case CallStage.talking:
         final s = DateTime.now()
-            .difference(_talkingSince ?? DateTime.now())
+            .difference(widget.session.talkingSince ?? DateTime.now())
             .inSeconds;
         final mmss =
             '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
@@ -502,61 +518,80 @@ class _LiveFaceState extends State<_LiveFace> {
   Widget build(BuildContext context) {
     final s = widget.session;
     final live = s.stage != CallStage.ended;
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .85,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _title(_status),
-          if (s.stage == CallStage.talking && !s.monitorOn)
-            NovaNotice(
-              t(
-                '这台手机上听不到 Nova 的声音，可看下面的字幕',
-                'You cannot hear Nova on this phone; follow the captions below.',
-              ),
-              tone: NovaTone.warning,
-            ),
-          Flexible(
-            child: _Captions(captions: s.captions, controller: _scroll, t: t),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: Row(
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragEnd: (drag) {
+        if ((drag.primaryVelocity ?? 0) > 300) widget.onCollapse();
+      },
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .85,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 56,
-                    child: OutlinedButton(
-                      onPressed: live && !s.handingOver ? s.takeover : null,
-                      child: Text(
-                        s.handingOver
-                            ? t('正在接管…', 'Taking over…')
-                            : t('我来说', 'Take over'),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SizedBox(
-                    height: 56,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Nova.red,
-                        foregroundColor: Nova.onAccent,
-                      ),
-                      onPressed: live ? s.hangup : null,
-                      child: Text(t('挂断', 'Hang up')),
-                    ),
+                Expanded(child: _title(_status)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 10, right: 8),
+                  child: IconButton(
+                    key: const ValueKey('callSheet.collapse'),
+                    tooltip: t('收起，通话继续', 'Hide; the call goes on'),
+                    onPressed: widget.onCollapse,
+                    icon: const Icon(LucideIcons.chevronDown),
                   ),
                 ),
               ],
             ),
-          ),
-        ],
+            if (s.stage == CallStage.talking && !s.monitorOn)
+              NovaNotice(
+                t(
+                  '这台手机上听不到 Nova 的声音，可看下面的字幕',
+                  'You cannot hear Nova on this phone; follow the captions below.',
+                ),
+                tone: NovaTone.warning,
+              ),
+            Flexible(
+              child: _Captions(captions: s.captions, controller: _scroll, t: t),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 56,
+                      child: OutlinedButton(
+                        onPressed: live && !s.handingOver ? s.takeover : null,
+                        child: Text(
+                          s.handingOver
+                              ? t('正在接管…', 'Taking over…')
+                              : t('我来说', 'Take over'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(
+                      height: 56,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Nova.red,
+                          foregroundColor: Nova.onAccent,
+                        ),
+                        onPressed: live ? s.hangup : null,
+                        child: Text(t('挂断', 'Hang up')),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

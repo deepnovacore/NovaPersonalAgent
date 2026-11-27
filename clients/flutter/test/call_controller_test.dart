@@ -95,6 +95,7 @@ void main() {
     calls.decline();
     final result = await pending;
     expect(result['status'], 'declined');
+    expect(result['callee'], '小店');
     expect(calls.proposal, isNull);
     expect(calls.session, isNull);
     expect(platform.calls('start'), isEmpty);
