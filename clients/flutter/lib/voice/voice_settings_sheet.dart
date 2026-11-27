@@ -19,6 +19,7 @@ import '../ui/theme.dart';
 import 'speech_player.dart';
 import 'voice_provider_factory.dart' show voiceTtsAvailable;
 import 'auto_read.dart';
+import 'tts_failure_copy.dart';
 
 /// A speech service's name as people know it.
 String speechProviderLabel(
@@ -41,6 +42,7 @@ String speechProviderLabel(
     SpeechProvider.volcengine => t('火山语音', 'Volcengine'),
     SpeechProvider.selfHosted => t('自部署服务', 'Self-hosted'),
     SpeechProvider.local => t('本机离线', 'On-device'),
+    SpeechProvider.elevenLabs => 'ElevenLabs',
   };
 }
 
@@ -392,10 +394,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         'audio_unavailable' ||
         'audio_stopped' ||
         'audio_stalled' => t('无法播放音频，请稍后重试', 'Could not play audio; try again'),
-        _ => t(
-          '试听没出声，检查一下服务地址、网络和密钥。',
-          'No sound came through. Check the address, network and key.',
-        ),
+        final code =>
+          ttsFailureText(code, t) ??
+              t(
+                '试听没出声，检查一下服务地址、网络和密钥。',
+                'No sound came through. Check the address, network and key.',
+              ),
       },
     };
     setState(() => _previewError = message);
@@ -1106,6 +1110,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           if (asr) SpeechProvider.mistral,
           SpeechProvider.together,
           if (!asr) SpeechProvider.togetherKokoro,
+          if (!asr) SpeechProvider.elevenLabs,
           SpeechProvider.openaiCompatible,
           SpeechProvider.selfHosted,
         ])
@@ -1545,9 +1550,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           custom: _customService(_draft.ttsProvider),
           websocket: _draft.ttsProvider == SpeechProvider.volcengine,
           resourceId: _draft.ttsProvider == SpeechProvider.volcengine,
-          voicePresets: _draft.ttsProvider == SpeechProvider.volcengine
-              ? VoiceConfiguration.volcengineVoices
-              : const [],
+          voicePresets: switch (_draft.ttsProvider) {
+            SpeechProvider.volcengine => VoiceConfiguration.volcengineVoices,
+            SpeechProvider.elevenLabs => ElevenLabsCatalog.voices,
+            _ => const [],
+          },
           keyNote: _draft.ttsProvider == SpeechProvider.volcengine
               ? t('识别和合成共用这一个密钥', 'Recognition and synthesis share this key')
               : null,

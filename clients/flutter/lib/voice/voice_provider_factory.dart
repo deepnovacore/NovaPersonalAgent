@@ -84,6 +84,12 @@ CascadeTts createVoiceTts(VoiceConfiguration config) {
       voice: t.voice,
     ),
     SpeechProvider.local => LocalTts(model: t.model, voice: t.voice),
+    SpeechProvider.elevenLabs => ElevenLabsTts(
+      endpoint: t.endpoint,
+      model: t.model,
+      apiKey: t.key,
+      voice: t.voice,
+    ),
   };
 }
 
@@ -133,5 +139,8 @@ CascadeAsr createVoiceAsr(VoiceConfiguration config) {
       resourceId: a.resourceId,
     ),
     SpeechProvider.local => LocalAsr(model: a.model),
+    SpeechProvider.elevenLabs => throw const FormatException(
+      'Selected preset supports TTS only',
+    ),
   };
 }

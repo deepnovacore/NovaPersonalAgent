@@ -10,6 +10,7 @@ import '../ui/pet_avatar.dart';
 import '../ui/pet_clip.dart';
 import '../ui/virtual_screen_pip.dart';
 import 'phone_voice_session.dart';
+import 'tts_failure_copy.dart';
 import 'voice_companion.dart';
 
 class PhoneVoicePanel extends StatefulWidget {
@@ -702,6 +703,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
       '语音服务拒绝了本次请求，请重试或检查模型配置。',
       'The voice service rejected this request. Retry or check the model configuration.',
     ),
+    final code when ttsFailureText(code, t) != null => ttsFailureText(code, t)!,
     _ => t(
       '电话没接通，看看语音设置后再试。\n详情：${session.error}',
       'The call didn’t connect. Check voice settings and try again.\nDetails: ${session.error}',

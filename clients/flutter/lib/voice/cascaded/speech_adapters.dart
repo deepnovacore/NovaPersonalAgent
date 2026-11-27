@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'ports.dart';
 import '../../agent_core/model_client.dart' show compatibleEndpoint;
+import '../voice_settings.dart' show ElevenLabsCatalog;
 
 Uri _endpoint(String value, {bool ws = false}) {
   final uri = Uri.tryParse(value);
@@ -500,8 +501,26 @@ Future<(Uint8List, String)> _compatibleSpeechRequest(
   String apiKey,
   CascadeCancellation cancel,
   void Function(HttpClientRequest) write,
-) async {
-  if (_endpoint(endpoint).hasQuery) {
+) => _speechHttpRequest(
+  endpoint,
+  (_) => compatibleEndpoint(endpoint, route),
+  {'Authorization': 'Bearer $apiKey'},
+  apiKey,
+  cancel,
+  write,
+);
+
+Future<(Uint8List, String)> _speechHttpRequest(
+  String endpoint,
+  Uri Function(Uri base) target,
+  Map<String, String> headers,
+  String apiKey,
+  CascadeCancellation cancel,
+  void Function(HttpClientRequest) write, {
+  CascadeFailure Function(int status, Uint8List body)? failure,
+}) async {
+  final base = _endpoint(endpoint);
+  if (base.hasQuery) {
     throw const CascadeFailure('invalid_speech_endpoint');
   }
   _key(apiKey);
@@ -527,15 +546,26 @@ Future<(Uint8List, String)> _compatibleSpeechRequest(
     }),
   ]);
   try {
-    final request = await wait(
-      http.postUrl(compatibleEndpoint(endpoint, route)),
-    );
+    final request = await wait(http.postUrl(target(base)));
     request.followRedirects = false;
-    request.headers.set('Authorization', 'Bearer $apiKey');
+    headers.forEach(request.headers.set);
     write(request);
     final response = await wait(request.close());
     if (response.statusCode != 200) {
-      throw const CascadeFailure('speech_http_failed');
+      if (failure == null) throw const CascadeFailure('speech_http_failed');
+      // Error bodies are small JSON; read a bounded prefix for classification.
+      final body = BytesBuilder();
+      try {
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 5),
+        )) {
+          body.add(chunk);
+          if (body.length > 4096) break;
+        }
+      } catch (_) {}
+      cancel.check();
+      if (expired) throw const CascadeFailure('speech_timeout');
+      throw failure(response.statusCode, body.takeBytes());
     }
     final bytes = BytesBuilder();
     await for (final chunk in response) {
@@ -686,4 +716,97 @@ class OpenAiCompatibleTts implements CascadeTts {
       );
     }
   }
+}
+
+/// ElevenLabs text-to-speech (TTS only). Requests raw 16-bit mono PCM at
+/// 24 kHz so the audio matches the other cascade synthesizers.
+class ElevenLabsTts implements CascadeTts {
+  ElevenLabsTts({
+    required this.endpoint,
+    required this.model,
+    required this.apiKey,
+    required this.voice,
+  });
+  final String endpoint, model, apiKey, voice;
+
+  @override
+  Stream<CascadeAudio> synthesize(
+    String text,
+    CascadeCancellation cancel,
+  ) async* {
+    if (text.isEmpty || text.length > 256) {
+      throw const CascadeFailure('invalid_tts_segment');
+    }
+    if (model.isEmpty ||
+        model.length > 200 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(model) ||
+        !ElevenLabsCatalog.isValidVoiceId(voice) ||
+        apiKey.isEmpty) {
+      throw const CascadeFailure('invalid_tts_settings');
+    }
+    final (bytes, mime) = await _speechHttpRequest(
+      endpoint,
+      (base) => base.replace(
+        path:
+            '${base.path.replaceFirst(RegExp(r'/$'), '')}/text-to-speech/$voice',
+        queryParameters: {'output_format': 'pcm_24000'},
+      ),
+      {'xi-api-key': apiKey},
+      apiKey,
+      cancel,
+      (request) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode({'text': text, 'model_id': model}));
+      },
+      failure: elevenLabsFailure,
+    );
+    if (!['audio/pcm', 'application/octet-stream'].contains(mime) ||
+        bytes.isEmpty ||
+        bytes.length.isOdd) {
+      throw const CascadeFailure('invalid_tts_audio_format');
+    }
+    for (var i = 0; i < bytes.length; i += 24000) {
+      cancel.check();
+      yield CascadeAudio(
+        Uint8List.sublistView(
+          bytes,
+          i,
+          i + 24000 > bytes.length ? bytes.length : i + 24000,
+        ),
+        sampleRate: 24000,
+      );
+    }
+  }
+}
+
+/// Maps an ElevenLabs HTTP error to a stable failure code. Quota exhaustion is
+/// reported as 401 with `detail.status == "quota_exceeded"`.
+CascadeFailure elevenLabsFailure(int status, Uint8List body) {
+  // `detail.code` is current; `detail.status` is the legacy name for it.
+  String? code;
+  try {
+    final root = jsonDecode(utf8.decode(body, allowMalformed: true));
+    final detail = root is Map ? root['detail'] : null;
+    if (detail is Map) {
+      final value = detail['code'] ?? detail['status'];
+      if (value is String) code = value;
+    }
+  } catch (_) {}
+  return CascadeFailure(switch (code) {
+    'insufficient_credits' || 'quota_exceeded' => 'tts_quota_exceeded',
+    'model_access_denied' ||
+    'model_not_found' ||
+    'unsupported_model' => 'tts_model_unavailable',
+    'voice_not_found' ||
+    'voice_access_denied' ||
+    'invalid_voice_id' => 'tts_voice_not_found',
+    _ => switch (status) {
+      401 || 403 => 'tts_auth_failed',
+      402 => 'tts_quota_exceeded',
+      404 => 'tts_voice_not_found',
+      400 || 422 => 'tts_request_rejected',
+      429 => 'tts_rate_limited',
+      _ => 'speech_http_failed',
+    },
+  });
 }

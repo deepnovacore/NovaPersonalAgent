@@ -33,6 +33,9 @@ enum SpeechProvider {
   /// On-device sherpa-onnx: no endpoint or key; `model` is the catalog id and a TTS `voice`, if
   /// any, is the speaker id.
   local,
+
+  /// Text-to-speech only; never offered for speech recognition.
+  elevenLabs,
 }
 
 enum FastLlmProtocol { chatCompletions, arkResponses, responses }
@@ -148,6 +151,33 @@ class IntegratedVoiceCatalog {
         IntegratedVoiceService.openai => openaiDefaultVoice,
         IntegratedVoiceService.gemini => geminiDefaultVoice,
       };
+}
+
+/// Official ElevenLabs text-to-speech defaults.
+class ElevenLabsCatalog {
+  const ElevenLabsCatalog._();
+
+  static const endpoint = 'https://api.elevenlabs.io/v1';
+  static const defaultModel = 'eleven_flash_v2_5';
+
+  /// Infinity voices (id, Chinese label, English label), available to every
+  /// account; the older default voices are missing from accounts made since
+  /// March 2026 and retire on 2026-12-31. Verified live with a
+  /// Text-to-Speech-only key on 2026-11-27; the live acceptance test
+  /// synthesizes with every id here. Any other voice id stays editable.
+  static const voices = [
+    ('OZ0L6eISlOejga3XjDFt', 'Talia · 女声 · 温柔', 'Talia · female, warm'),
+    ('6WwXjDDEMyNmFG95zycZ', 'Eldrin · 男声 · 沉稳', 'Eldrin · male, baritone'),
+    ('BFd5oBc2DDna33pSi4Gf', 'Alicia · 女声 · 播报', 'Alicia · female, anchor'),
+    ('ktkP7Nsj67dw2zcplQYt', 'Lawrence · 男声 · 明亮', 'Lawrence · male, bright'),
+    ('WQP7cQUF5aAS6Axh5yaa', 'Elara · 女声 · 清晰', 'Elara · female, crisp'),
+    ('jSuBIjxMKhqIfb0wCK1F', 'Baxter · 男声 · 轻松', 'Baxter · male, calm'),
+  ];
+  static String get defaultVoice => voices.first.$1;
+
+  /// Voice ids are URL path segments; only these are accepted.
+  static bool isValidVoiceId(String id) =>
+      RegExp(r'^[A-Za-z0-9]{1,64}$').hasMatch(id);
 }
 
 /// Drafts may have empty credentials. Validate the selected pipeline before use.
@@ -364,6 +394,11 @@ class VoiceConfiguration {
     SpeechProvider.local => VoiceServiceConfiguration(
       model: asr ? iosDefaultAsrId : iosDefaultTtsId,
     ),
+    SpeechProvider.elevenLabs when !asr => VoiceServiceConfiguration(
+      endpoint: ElevenLabsCatalog.endpoint,
+      model: ElevenLabsCatalog.defaultModel,
+      voice: ElevenLabsCatalog.defaultVoice,
+    ),
     _ => const VoiceServiceConfiguration(),
   };
 
@@ -408,7 +443,9 @@ class VoiceConfiguration {
         : ModelProtocol.chatCompletions,
   );
 
-  void validateAsr() => asrProvider == SpeechProvider.local
+  void validateAsr() => asrProvider == SpeechProvider.elevenLabs
+      ? throw const AgentFailure('invalid_voice_settings')
+      : asrProvider == SpeechProvider.local
       ? asr.validateLocal()
       : asr.validate(
           websocket:
@@ -421,17 +458,23 @@ class VoiceConfiguration {
               asrProvider != SpeechProvider.volcengine,
         );
 
-  void validateTts() => ttsProvider == SpeechProvider.local
-      ? tts.validateLocal()
-      : tts.validate(
-          websocket: ttsProvider == SpeechProvider.volcengine,
-          requireKey: ttsProvider != SpeechProvider.selfHosted,
-          requireResourceId: ttsProvider == SpeechProvider.volcengine,
-          requireModel:
-              ttsProvider != SpeechProvider.selfHosted &&
-              ttsProvider != SpeechProvider.volcengine,
-          requireVoice: ttsProvider != SpeechProvider.selfHosted,
-        );
+  void validateTts() {
+    if (ttsProvider == SpeechProvider.elevenLabs &&
+        !ElevenLabsCatalog.isValidVoiceId(tts.voice)) {
+      throw const AgentFailure('invalid_voice_settings');
+    }
+    ttsProvider == SpeechProvider.local
+        ? tts.validateLocal()
+        : tts.validate(
+            websocket: ttsProvider == SpeechProvider.volcengine,
+            requireKey: ttsProvider != SpeechProvider.selfHosted,
+            requireResourceId: ttsProvider == SpeechProvider.volcengine,
+            requireModel:
+                ttsProvider != SpeechProvider.selfHosted &&
+                ttsProvider != SpeechProvider.volcengine,
+            requireVoice: ttsProvider != SpeechProvider.selfHosted,
+          );
+  }
 
   void validate() {
     if (pipeline == VoicePipeline.integrated) {
