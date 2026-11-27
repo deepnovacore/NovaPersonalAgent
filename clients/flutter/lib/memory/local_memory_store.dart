@@ -14,8 +14,19 @@ final class LocalMemoryEntry {
     required this.quote,
     required this.createdAt,
     this.forgottenAt,
+    this.origin,
+    this.source,
   });
   final String id, kind, text, quote;
+
+  /// [observedOrigin] for a memory the on-device model noticed in a
+  /// conversation; null for one the user asked for or a persona seeded. Only
+  /// an observed memory is ever replaced automatically.
+  final String? origin;
+
+  /// The evidence id of the message an observed memory quotes.
+  final String? source;
+  static const observedOrigin = 'observed';
   final DateTime createdAt;
   final DateTime? forgottenAt;
 
@@ -26,6 +37,8 @@ final class LocalMemoryEntry {
     'quote': quote,
     'createdAt': createdAt.toUtc().toIso8601String(),
     'forgottenAt': forgottenAt?.toUtc().toIso8601String(),
+    'origin': ?origin,
+    'source': ?source,
   };
 
   factory LocalMemoryEntry.fromJson(Map<String, dynamic> value) {
@@ -38,8 +51,12 @@ final class LocalMemoryEntry {
       forgottenAt: value['forgottenAt'] == null
           ? null
           : DateTime.parse(value['forgottenAt'] as String),
+      origin: value['origin'] as String?,
+      source: value['source'] as String?,
     );
     if (entry.id.isEmpty ||
+        (entry.origin != null && entry.origin != observedOrigin) ||
+        (entry.source?.length ?? 0) > 512 ||
         entry.id.length > 256 ||
         !['fact', 'preference'].contains(entry.kind) ||
         entry.text.runes.length > 200 ||
@@ -52,6 +69,10 @@ final class LocalMemoryEntry {
     return entry;
   }
 }
+
+/// What [LocalMemoryStore.observe] did. Only [failed] means the observation
+/// was lost and must be tried again; the rest are final answers.
+enum ObservedSave { saved, duplicate, invalid, failed }
 
 final class LocalMemoryFailure implements Exception {
   const LocalMemoryFailure(this.code);
@@ -70,6 +91,24 @@ final class LocalMemoryStore {
   bool get _ownsLedger => identical(_owners[_pathKey]?.target, this);
   Future<void>? _closing;
   final _forgetListeners = <FutureOr<void> Function()>{};
+  final _retireListeners = <void Function()>{};
+
+  /// Explicit (user or persona) memories and observed ones are capped
+  /// separately: noticing never crowds out what the user asked for.
+  static const explicitLimit = 200;
+  static const observedLimit = 50;
+
+  static bool _observed(LocalMemoryEntry e) =>
+      e.origin == LocalMemoryEntry.observedOrigin;
+  int get _explicitCount =>
+      _entries.where((e) => e.forgottenAt == null && !_observed(e)).length;
+
+  /// Told once after observed memories were retired in the background. Unlike
+  /// a forget listener this is no revocation: nothing is fenced or cancelled.
+  void addRetireListener(void Function() listener) =>
+      _retireListeners.add(listener);
+  void removeRetireListener(void Function() listener) =>
+      _retireListeners.remove(listener);
 
   static const forgetListenerDeadline = Duration(seconds: 5);
 
@@ -229,7 +268,10 @@ final class LocalMemoryStore {
             .map((e) => LocalMemoryEntry.fromJson(Map<String, dynamic>.from(e)))
             .toList();
         if (entries.map((e) => e.id).toSet().length != entries.length ||
-            entries.where((e) => e.forgottenAt == null).length > 200) {
+            entries
+                    .where((e) => e.forgottenAt == null && !_observed(e))
+                    .length >
+                explicitLimit) {
           throw const FormatException('invalid_memory');
         }
         _entries = entries;
@@ -271,7 +313,8 @@ final class LocalMemoryStore {
           }
         }
         if (next.length == _entries.length) return;
-        if (next.where((entry) => entry.forgottenAt == null).length > 200) {
+        if (next.where((e) => e.forgottenAt == null && !_observed(e)).length >
+            explicitLimit) {
           throw const LocalMemoryFailure('memory_full');
         }
         await _commit(next);
@@ -294,7 +337,7 @@ final class LocalMemoryStore {
         text.runes.length > 200) {
       throw const LocalMemoryFailure('invalid_memory');
     }
-    if (_entries.where((e) => e.forgottenAt == null).length >= 200) {
+    if (_explicitCount >= explicitLimit) {
       throw const LocalMemoryFailure('memory_full');
     }
     final entry = LocalMemoryEntry(
@@ -307,6 +350,131 @@ final class LocalMemoryStore {
     await _commit([..._entries, entry]);
     return entry;
   });
+
+  LocalMemoryEntry _tombstone(LocalMemoryEntry entry) => LocalMemoryEntry(
+    id: entry.id,
+    kind: entry.kind,
+    text: '',
+    quote: '',
+    createdAt: entry.createdAt,
+    forgottenAt: DateTime.now().toUtc(),
+    origin: entry.origin,
+    source: entry.source,
+  );
+
+  /// Saves a memory the on-device model noticed: [text] names it, [quote] is
+  /// what the user said and [source] the evidence id of that message. Past
+  /// [observedLimit] the oldest observed memory is dropped silently. An
+  /// observation never throws; see [ObservedSave].
+  Future<ObservedSave> observe({
+    required String text,
+    required String quote,
+    required String source,
+  }) async => (await _observe(text: text, quote: quote, source: source)).$1;
+
+  /// [observe] for callers that want the saved entry: null unless saved.
+  Future<LocalMemoryEntry?> saveObserved({
+    required String text,
+    required String quote,
+    required String source,
+  }) async => (await _observe(text: text, quote: quote, source: source)).$2;
+
+  Future<(ObservedSave, LocalMemoryEntry?)> _observe({
+    required String text,
+    required String quote,
+    required String source,
+  }) async {
+    try {
+      return await _serial(() async {
+        if (!available) return (ObservedSave.failed, null);
+        if (text.trim().isEmpty ||
+            text.runes.length > 200 ||
+            quote.trim().isEmpty ||
+            source.isEmpty ||
+            source.length > 512) {
+          return (ObservedSave.invalid, null);
+        }
+        final active = _entries.where((e) => e.forgottenAt == null);
+        if (active.any((e) => _normalize(e.text) == _normalize(text))) {
+          return (ObservedSave.duplicate, null);
+        }
+        final entry = LocalMemoryEntry(
+          id: requestId(),
+          kind: 'fact',
+          text: text,
+          quote: quote,
+          createdAt: DateTime.now().toUtc(),
+          origin: LocalMemoryEntry.observedOrigin,
+          source: source,
+        );
+        final next = List<LocalMemoryEntry>.of(_entries);
+        var evicted = false;
+        // Oldest first: _entries is in creation order.
+        var observed = next
+            .where((e) => e.forgottenAt == null && _observed(e))
+            .length;
+        for (var i = 0; i < next.length && observed >= observedLimit; i++) {
+          if (next[i].forgottenAt == null && _observed(next[i])) {
+            next[i] = _tombstone(next[i]);
+            observed--;
+            evicted = true;
+          }
+        }
+        try {
+          await _commit([...next, entry]);
+        } on LocalMemoryFailure {
+          return (ObservedSave.failed, null);
+        }
+        if (evicted) _notifyRetired();
+        return (ObservedSave.saved, entry);
+      });
+    } on LocalMemoryFailure {
+      // A closed store.
+      return (ObservedSave.failed, null);
+    }
+  }
+
+  void _notifyRetired() {
+    for (final listener in _retireListeners.toList()) {
+      try {
+        listener();
+      } catch (_) {}
+    }
+  }
+
+  /// Retires the observed memories that quote one of [sources]: something
+  /// better now stands for those messages. Memories the user asked for are
+  /// never touched. This is bookkeeping, not a revocation by the user: one
+  /// silent commit, no transfer invalidation and no forget listeners. Returns
+  /// how many were retired (0 when the store is unavailable).
+  Future<int> retireObserved(Set<String> sources) async {
+    if (sources.isEmpty) return 0;
+    try {
+      final retired = await _serial(() async {
+        if (!available) return 0;
+        var count = 0;
+        final next = [
+          for (final entry in _entries)
+            if (entry.forgottenAt == null &&
+                _observed(entry) &&
+                sources.contains(entry.source))
+              () {
+                count++;
+                return _tombstone(entry);
+              }()
+            else
+              entry,
+        ];
+        if (count == 0) return 0;
+        await _commit(next);
+        return count;
+      });
+      if (retired > 0) _notifyRetired();
+      return retired;
+    } on LocalMemoryFailure {
+      return 0;
+    }
+  }
 
   /// Everything remembered and not forgotten, oldest first.
   List<LocalMemoryEntry> get active => available
@@ -322,14 +490,15 @@ final class LocalMemoryStore {
       r'[a-z0-9_]{2,}|[\u3400-\u4dbf\u4e00-\u9fff]{2}',
     ).allMatches(_normalize(query)).map((m) => m.group(0)!).toSet();
     if (terms.isEmpty) return [];
-    return _entries.reversed
-        .where((e) {
-          if (e.forgottenAt != null) return false;
-          final text = _normalize(e.text);
-          return terms.where(text.contains).length / terms.length >= 0.25;
-        })
-        .take(limit)
-        .toList();
+    final matches = _entries.reversed.where((e) {
+      if (e.forgottenAt != null) return false;
+      final text = _normalize(e.text);
+      return terms.where(text.contains).length / terms.length >= 0.25;
+    }).toList();
+    return [
+      ...matches.where((e) => !_observed(e)),
+      ...matches.where(_observed),
+    ].take(limit).toList();
   }
 
   Future<void> forget(String id) => _serial(() async {
@@ -339,14 +508,7 @@ final class LocalMemoryStore {
     final entry = _entries[index];
     if (entry.forgottenAt == null) {
       final next = List<LocalMemoryEntry>.of(_entries);
-      next[index] = LocalMemoryEntry(
-        id: entry.id,
-        kind: entry.kind,
-        text: '',
-        quote: '',
-        createdAt: entry.createdAt,
-        forgottenAt: DateTime.now().toUtc(),
-      );
+      next[index] = _tombstone(entry);
       await _commit(next);
     }
     await _purgeRecoveryFiles(invalidateTransfers: true);
@@ -372,9 +534,13 @@ final class LocalMemoryStore {
     final entries = _entries.reversed
         .where((e) => e.forgottenAt == null)
         .toList();
+    final explicit = entries.where((e) => !_observed(e));
+    final noticed = entries.where(_observed);
     final ordered = [
-      ...entries.where((e) => e.kind == 'preference'),
-      ...entries.where((e) => e.kind == 'fact'),
+      ...explicit.where((e) => e.kind == 'preference'),
+      ...explicit.where((e) => e.kind == 'fact'),
+      ...noticed.where((e) => e.kind == 'preference'),
+      ...noticed.where((e) => e.kind == 'fact'),
     ];
     final items = <Map<String, String>>[];
     var result = '';

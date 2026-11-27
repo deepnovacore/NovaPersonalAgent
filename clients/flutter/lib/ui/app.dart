@@ -13,6 +13,7 @@ import '../space/space_samples.dart';
 import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
+import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
@@ -378,6 +379,33 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   (int, String, bool)? _profileUiState;
   ProfileAgent? profileAgent;
   ProfileAcceptanceDiagnostics? _profileDiagnostics;
+  LocalMemoryObserver? _memoryObserver;
+  Timer? _memoryObserverTimer;
+
+  ConversationStore? _memoryObserverStore;
+
+  /// How long the chat must stay quiet before a round of on-device memory.
+  static const _memoryObserverIdle = Duration(minutes: 5);
+
+  /// A round of on-device memory once the chat has been idle for
+  /// [_memoryObserverIdle] (every streaming change, new message or selection
+  /// restarts the wait), or when the app leaves the foreground. Never while a
+  /// reply is streaming.
+  void _scheduleMemoryObserver() {
+    _memoryObserverTimer?.cancel();
+    if (_memoryObserver == null) return;
+    _memoryObserverTimer = Timer(_memoryObserverIdle, () {
+      if (!mounted) return;
+      if (ModelActivity.busy) return _scheduleMemoryObserver();
+      unawaited(_memoryObserver?.run());
+    });
+  }
+
+  void _memoryObserverNow() {
+    _memoryObserverTimer?.cancel();
+    if (mounted && !ModelActivity.busy) unawaited(_memoryObserver?.run());
+  }
+
   ProfileGenerationCoordinator? profileGeneration;
 
   /// What the run under way last said, for Nova's progress line.
@@ -454,6 +482,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (!mounted) return;
       _update(() => _modelRevision++);
       profileGeneration?.wake();
+      _scheduleMemoryObserver();
       unawaited(_diary?.check());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -483,7 +512,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Until that run has checked the index, readers get nothing: the
     // selection may have shrunk while Nova was away.
     if (_photos case final photos?) photos.recheck();
-  });
+  }, onBackground: _memoryObserverNow);
   bool _takingShared = false;
 
   /// More was shared than one message: the next goes once this one is sent.
@@ -1168,6 +1197,64 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       return;
     }
     _profileDiagnostics = diagnostics;
+    if (_memoryObserver == null) {
+      _memoryObserver = LocalMemoryObserver(
+        // Memory extraction follows the conversation model unless a support
+        // model is set, which is always a cloud one.
+        localModel: () async {
+          if (await models.readSupportDraft() != null) return null;
+          final conversation = await models.read();
+          return conversation?.isLocal == true ? conversation!.model : null;
+        },
+        // This Space's own conversations only: never the global evidence
+        // hub, which also reaches other sources (calendar, photos).
+        readMessages: () async => [
+          for (final record
+              in await ConversationEvidenceSource(() => agentCore?.store).read(
+                DateTime.fromMillisecondsSinceEpoch(0),
+                DateTime.now().add(const Duration(minutes: 1)),
+              ))
+            if (record['source'] == 'chat') record,
+        ],
+        store: () => _localMemory,
+        persistence: SecureContextPersistence('nova.memory.observer.v1'),
+        // Only on a model that is already in memory: noticing what to
+        // remember never loads 1.7 GB of weights by itself.
+        generate: (model, turns, maxTokens) async {
+          final runtime = LocalRuntime.instance;
+          final epoch = runtime.epoch;
+          final directory = (await runtime.installedModel(
+            model,
+            'llm',
+          )).directory;
+          // Never ensureLlm: that may unload the user's model for this one.
+          // The loaded check, the busy re-check and the claim on the engine
+          // happen together, synchronously, inside generateBackground.
+          return runtime.generateBackground(
+            epoch,
+            turns,
+            maxTokens: maxTokens,
+            requireDirectory: directory,
+            stillWanted: () => !ModelActivity.busy,
+          );
+        },
+        publishedEvidence: () => {
+          for (final entry
+              in profile.repository.value?['entries'] as List? ?? const [])
+            if (entry is Map)
+              ...(entry['evidence_ids'] as List?)?.whereType<String>() ??
+                  const <String>[],
+        },
+        busy: () => ModelActivity.busy,
+        onChanged: () {
+          if (mounted) _profileChanges.value++;
+        },
+      );
+      ModelActivity.streaming.addListener(_scheduleMemoryObserver);
+      _memoryObserverStore = agentCore?.store
+        ?..addListener(_scheduleMemoryObserver);
+      _scheduleMemoryObserver();
+    }
     generation.addListener(_profileChanged);
     setState(() {
       profileAgent = profile;
@@ -1221,6 +1308,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }.contains(profileGeneration?.phase)) {
       unawaited(_profileDiagnostics?.capture());
     }
+    _scheduleMemoryObserver();
     final hint = _profileHint();
     final state = (profileGeneration?.revision ?? 0, hint.hint, hint.connect);
     if (_profileUiState == state) return;
@@ -2424,6 +2512,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     lifeHost.removeListener(_lifeChanged);
     PersonaStore.shared.removeListener(_personaChanged);
     profileGeneration?.removeListener(_profileChanged);
+    ModelActivity.streaming.removeListener(_scheduleMemoryObserver);
+    _memoryObserverTimer?.cancel();
+    _memoryObserverStore?.removeListener(_scheduleMemoryObserver);
+    _memoryObserver?.dispose();
     profileProgress?.dispose();
     profileGeneration?.dispose();
     profileAgent?.dispose();
@@ -3214,10 +3306,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 /// Runs [onResume] each time the app comes to the foreground, whatever state
 /// it comes from.
 class _ResumeObserver with WidgetsBindingObserver {
-  _ResumeObserver(this.onResume);
+  _ResumeObserver(this.onResume, {this.onBackground});
   final VoidCallback onResume;
+
+  /// Runs when the app leaves the foreground (hidden or paused).
+  final VoidCallback? onBackground;
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) onResume();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      onBackground?.call();
+    }
   }
 }
