@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 
+import '../connectors/account_connector.dart';
 import '../mcp/mcp_hub.dart';
 import '../mcp/mcp_tool_source.dart';
 import '../permissions/system_permissions.dart';
 import '../photos/photo_insight.dart';
 import '../weather/weather_connector.dart';
+import 'account_connect.dart';
 import 'components.dart';
 import 'connector_row.dart';
 import 'mcp_page.dart';
@@ -243,6 +245,8 @@ class ConnectorsPage extends StatefulWidget {
     this.systemServices = const [],
     this.mcpHub,
     this.onAddBailianKey,
+    this.accounts = const [],
+    this.onConnectAccount,
   });
   final String language;
   final FeishuConnectorStatus feishuStatus;
@@ -255,6 +259,10 @@ class ConnectorsPage extends StatefulWidget {
 
   /// Opens the Bailian key field. The hub is reloaded by the caller after.
   final Future<void> Function()? onAddBailianKey;
+
+  /// GitHub, Notion: services reached with the user's own account.
+  final List<AccountConnector> accounts;
+  final void Function(AccountConnector)? onConnectAccount;
 
   @override
   State<ConnectorsPage> createState() => _ConnectorsPageState();
@@ -350,6 +358,29 @@ class _ConnectorsPageState extends State<ConnectorsPage>
     );
   }
 
+  Widget _account(AccountConnector connector) {
+    void connect() => widget.onConnectAccount?.call(connector);
+    final title = accountTitle(connector.id);
+    final signedIn =
+        connector.state == AccountState.on ||
+        connector.state == AccountState.broken;
+    return ConnectorRow(
+      id: connector.id,
+      icon: accountIcon(connector.id),
+      title: title,
+      language: widget.language,
+      end: accountEnd(connector, widget.language, connect),
+      onTap: signedIn
+          ? () => unawaited(
+              _offerDisconnect((
+                label: t('断开 $title', 'Disconnect $title'),
+                run: () => unawaited(connector.disconnect()),
+              )),
+            )
+          : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final mcp = _mcp;
@@ -357,7 +388,11 @@ class _ConnectorsPageState extends State<ConnectorsPage>
       title: t('连接器', 'Connectors'),
       body: SafeArea(
         child: ListenableBuilder(
-          listenable: Listenable.merge([widget.mcpHub, mcp?.adding]),
+          listenable: Listenable.merge([
+            widget.mcpHub,
+            mcp?.adding,
+            ...widget.accounts,
+          ]),
           builder: (context, _) => ListView(
             padding: const EdgeInsets.only(top: 8, bottom: 32),
             children: [
@@ -376,6 +411,7 @@ class _ConnectorsPageState extends State<ConnectorsPage>
                     mcp.amapRow(context, onAddKey: widget.onAddBailianKey),
                   ],
                   _feishu(),
+                  for (final account in widget.accounts) _account(account),
                   if (mcp != null) ...[
                     for (final source in mcp.custom) mcp.tile(context, source),
                     ConnectorRow(

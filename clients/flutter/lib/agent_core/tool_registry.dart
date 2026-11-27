@@ -58,8 +58,13 @@ class ToolDefinition {
     this.eachApproval,
     this.parameters, {
     this.description,
+    this.alwaysConfirm = false,
   });
   final String name, risk;
+
+  /// Asked before every call even where tools otherwise run on their own
+  /// (the main chat): writes to the user's accounts elsewhere.
+  final bool alwaysConfirm;
 
   /// Given by a tool that comes from outside the app; built-in tools are
   /// described in [wire].
@@ -249,9 +254,16 @@ const _kind = {
   'enum': ['todo', 'idea', 'goal'],
 };
 
-/// Read-only lookups served from outside the app, such as a remote MCP
-/// server. Every name starts with `mcp.`; calls are never journaled or
-/// replayed, and their arguments are checked by the server that owns them.
+/// Tool names an [ExternalToolSource] may give the registry.
+const externalToolPrefixes = ['mcp.', 'github.', 'notion.'];
+bool isExternalToolName(String name) =>
+    externalToolPrefixes.any((prefix) => name.startsWith(prefix));
+
+/// Tools served from outside the app: a remote MCP server or an account
+/// connector (GitHub, Notion). Every name starts with one of
+/// [externalToolPrefixes] and its arguments are checked by the source that
+/// owns it. Reads are never journaled or replayed; writes are journaled and
+/// confirmed like any other write.
 abstract interface class ExternalToolSource {
   List<ToolDefinition> get definitions;
   Future<Map<String, dynamic>> execute(
@@ -797,7 +809,7 @@ class ToolRegistry {
                 ),
             ],
             for (final source in external)
-              ...source.definitions.where((e) => e.name.startsWith('mcp.')),
+              ...source.definitions.where((e) => isExternalToolName(e.name)),
           ]
           .where(
             (tool) => allowedNames == null || allowedNames!.contains(tool.name),
@@ -809,7 +821,7 @@ class ToolRegistry {
         .where((e) => e.wireName == wireName)
         .firstOrNull;
     if (definition == null) throw const AgentFailure('tool_not_allowed');
-    if (definition.name.startsWith('mcp.')) return definition;
+    if (isExternalToolName(definition.name)) return definition;
     final properties = definition.parameters['properties'] as Map;
     final issues = <ToolArgumentIssue>[
       for (final key in arguments.keys)
@@ -867,6 +879,7 @@ class ToolRegistry {
   }
 
   bool needsApproval(ToolDefinition tool, Map<String, dynamic> args) =>
+      tool.alwaysConfirm ||
       !automaticExecution &&
       ((requireApproval?.call(tool, args) ?? false) ||
           (!(tool.name == 'device.run_task' &&
@@ -1366,6 +1379,7 @@ class ToolRunner {
     }
     if (tool.name.startsWith('browser.') ||
         tool.name.startsWith('mcp.') ||
+        (isExternalToolName(tool.name) && tool.risk == 'read') ||
         tool.name == 'web.search') {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};
       // Not journaled: page text, typed input and search queries must not
@@ -1446,7 +1460,12 @@ class ToolRunner {
     await journal.put(key, record);
     if (registry.needsApproval(tool, args)) {
       final offer = gate.offer(tool.name, args);
-      final accepted = await approve(offer);
+      bool accepted;
+      try {
+        accepted = await approve(offer);
+      } catch (_) {
+        accepted = false;
+      }
       if (!accepted || !gate.consume(offer, tool.name, args)) {
         record['status'] = 'denied';
         await journal.put(key, record);

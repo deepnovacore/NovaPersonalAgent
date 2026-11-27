@@ -1018,7 +1018,13 @@ class AgentCoreHost extends ChangeNotifier {
                       ) &&
                       // Remote MCP servers take free-form arguments, so the
                       // same fence keeps personal context from leaving here.
-                      !(e['function']['name'] as String).startsWith('mcp_'),
+                      !(e['function']['name'] as String).startsWith('mcp_') &&
+                      // So do the user's own accounts: a search query is
+                      // free text sent to GitHub or Notion.
+                      !(e['function']['name'] as String).startsWith(
+                        'github_',
+                      ) &&
+                      !(e['function']['name'] as String).startsWith('notion_'),
                 )
                 .toList();
           }
