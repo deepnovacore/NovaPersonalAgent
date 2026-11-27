@@ -2963,6 +2963,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 if (hasChat)
                                   LocalChatPanel(
                                     key: localConversation,
+                                    speech: speechPlayer,
                                     bottomReserve: _chatReserve,
                                     onChooseModel: _chooseConversationModel,
                                     onExperienceCode: _canUseExperience

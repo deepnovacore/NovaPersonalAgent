@@ -17,6 +17,7 @@ import '../ui/provider_credentials_sheet.dart';
 import 'voice_settings.dart';
 import '../ui/theme.dart';
 import 'speech_player.dart';
+import 'auto_read.dart';
 
 Future<bool?> showVoiceSettings(
   BuildContext context,
@@ -378,6 +379,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   @override
   void initState() {
     super.initState();
+    unawaited(AutoRead.load());
     final initial = widget.initial ?? const VoiceConfiguration();
     final provider = initial.integratedProfile;
     // The integrated service only talks to the provider's official endpoint.
@@ -1291,7 +1293,27 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     // Recognition fields offer the pack already when they are on screen.
     if (widget.speechOnly || _draft.pipeline == VoicePipeline.integrated)
       ..._voicePackOffer(),
+    _autoReadSwitch(),
   ];
+
+  /// Applies at once, apart from the form: it decides when speech is used,
+  /// not how.
+  Widget _autoReadSwitch() => ValueListenableBuilder<bool>(
+    valueListenable: AutoRead.enabled,
+    builder: (context, on, _) => SwitchListTile.adaptive(
+      key: const ValueKey('TTS.autoRead'),
+      contentPadding: EdgeInsets.zero,
+      title: Text(t('自动朗读回复', 'Read replies aloud')),
+      subtitle: Text(
+        t(
+          '聊天里 Nova 回复写完就用上面的声音念出来；发新消息或停止生成时停下。',
+          'Nova reads each chat reply in the voice above once it is written, and stops when you send or stop.',
+        ),
+      ),
+      value: on,
+      onChanged: (value) => unawaited(AutoRead.set(value)),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => UnsavedGuard(

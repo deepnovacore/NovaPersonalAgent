@@ -47,6 +47,8 @@ import 'dart:convert';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
+import '../voice/auto_read.dart';
+import '../voice/speech_player.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -142,7 +144,11 @@ class LocalChatPanel extends StatefulWidget {
     this.phoneRun,
     this.floating,
     this.bottomReserve,
+    this.speech,
   });
+
+  /// Reads finished replies aloud while [AutoRead] is on.
+  final SpeechPlayer? speech;
 
   /// Extra room below the last message while something drawn over the list
   /// (the browser's question strip) would otherwise cover it.
@@ -270,6 +276,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     widget.host.addListener(_changed);
     widget.host.store.addListener(_changed);
+    widget.host.addListener(_autoRead);
+    _runningHere = _isRunningHere;
+    unawaited(AutoRead.load());
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
     });
@@ -500,6 +509,70 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   bool _followQueued = false;
 
+  bool _runningHere = false;
+  int _autoReadSeq = 0;
+
+  bool get _isRunningHere =>
+      widget.host.busy &&
+      widget.host.activeConversationId == widget.conversationId;
+
+  /// A reply starting stops the last one being read; a reply finishing
+  /// cleanly is read aloud when [AutoRead] is on.
+  void _autoRead() {
+    final was = _runningHere, now = _runningHere = _isRunningHere;
+    if (was == now) return;
+    if (now) {
+      _stopAutoRead();
+      return;
+    }
+    final speech = widget.speech;
+    if (speech == null ||
+        !AutoRead.enabled.value ||
+        !widget.active ||
+        widget.voiceBusy ||
+        dictating) {
+      return;
+    }
+    final messages =
+        widget.host.store.conversation(widget.conversationId)['messages']
+            as List;
+    final last = messages.isEmpty ? null : messages.last;
+    if (last is! Map ||
+        last['role'] != 'assistant' ||
+        last['error'] != null ||
+        last['nova_welcome'] == true ||
+        (last['tool_calls'] as List? ?? const []).isNotEmpty) {
+      return;
+    }
+    final pieces = AutoRead.pieces(
+      AutoRead.spoken(last['content'] as String? ?? ''),
+    );
+    if (pieces.isEmpty) return;
+    unawaited(_readAloud(speech, pieces, last['time']?.toString() ?? ''));
+  }
+
+  Future<void> _readAloud(
+    SpeechPlayer speech,
+    List<String> pieces,
+    String id,
+  ) async {
+    final seq = ++_autoReadSeq;
+    for (final (i, piece) in pieces.indexed) {
+      if (seq != _autoReadSeq) return;
+      final result = await speech.speak(AutoRead.tag, piece, id: '$id#$i');
+      // Stopped, busy or not set up: the rest stays unread, quietly.
+      if (result.outcome != SpeechOutcome.completed) return;
+    }
+  }
+
+  void _stopAutoRead() {
+    _autoReadSeq++;
+    final speech = widget.speech;
+    if (speech != null && speech.tag == AutoRead.tag) {
+      unawaited(speech.stop());
+    }
+  }
+
   void _changed() {
     // Several notices can land in one frame; one jump follows them all.
     if (mounted && atBottom && !_followQueued) {
@@ -517,7 +590,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   void didUpdateWidget(covariant LocalChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     _watchReserve(oldWidget);
-    if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
+    if (!widget.active && oldWidget.active) {
+      unawaited(dictation?.cancel());
+      _stopAutoRead();
+    }
     if (widget.active && !oldWidget.active) _checkDictation();
     if (widget.language != oldWidget.language ||
         widget.active && !oldWidget.active) {
@@ -527,6 +603,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       unawaited(dictation?.cancel());
       oldWidget.host.removeListener(_changed);
       oldWidget.host.store.removeListener(_changed);
+      oldWidget.host.removeListener(_autoRead);
+      widget.host.addListener(_autoRead);
+      _runningHere = _isRunningHere;
       widget.host.addListener(_changed);
       widget.host.store.addListener(_changed);
       _watchModel();
@@ -556,6 +635,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.bottomReserve?.removeListener(_reserveChanged);
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
+    widget.host.removeListener(_autoRead);
+    _stopAutoRead();
     _modelSub?.cancel();
     _accountSub?.cancel();
     _lifecycle?.dispose();
