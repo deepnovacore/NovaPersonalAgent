@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/ui/theme.dart';
@@ -654,5 +655,53 @@ void main() {
     expect(find.byKey(_fastLlmProtocolKey), findsOneWidget);
     await _switchTab(tester, _tabIntegrated);
     expect(find.byKey(_providerKey), findsOneWidget);
+  });
+
+  testWidgets('ElevenLabs is never offered for recognition', (tester) async {
+    await _openSettings(tester, initial: _validCascaded());
+    await _switchTab(tester, _tabCascaded);
+    await _openDropdown(tester, _asrProviderKey);
+    expect(find.text('ElevenLabs'), findsNothing);
+    await _closeDropdown(tester);
+  });
+
+  testWidgets('ElevenLabs reading voice saves its preset voice and key', (
+    tester,
+  ) async {
+    await _openSettings(tester, initial: _validCascaded(), speechOnly: true);
+    await _selectDropdown(tester, _ttsProviderKey, 'ElevenLabs');
+    expect(find.text('Talia · 女声 · 温柔'), findsOneWidget);
+    await _selectDropdown(
+      tester,
+      const ValueKey('TTS.voicePreset'),
+      'Eldrin · 男声 · 沉稳',
+    );
+    await _openAdvanced(tester, 'TTS');
+    expect(
+      _textField(tester, const ValueKey('TTS.endpoint')).controller!.text,
+      ElevenLabsCatalog.endpoint,
+    );
+    expect(
+      _textField(tester, const ValueKey('TTS.model')).controller!.text,
+      ElevenLabsCatalog.defaultModel,
+    );
+    await _configure(tester, 'TTS', 'xi-test-key');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final saved = (await VoiceSettings().read())!;
+    expect(saved.ttsProvider, SpeechProvider.elevenLabs);
+    expect(saved.tts.voice, '6WwXjDDEMyNmFG95zycZ');
+    expect(saved.tts.key, 'xi-test-key');
+  });
+
+  test('ElevenLabs refuses a voice id that is not a plain id', () {
+    final config = _validCascaded().copyWith(
+      ttsProvider: SpeechProvider.elevenLabs,
+      tts: VoiceConfiguration.speechDefaults(
+        SpeechProvider.elevenLabs,
+        asr: false,
+      ).copyWith(key: 'k', voice: '../voices'),
+    );
+    expect(config.validateTts, throwsA(isA<AgentFailure>()));
   });
 }
