@@ -7,6 +7,7 @@ void main() {
     for (final code in [
       'foreground_required',
       'permission_denied',
+      'permission_request_failed',
       'permission_required_in_settings',
       'cancelled',
       'chatgpt_sign_in_required',

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
@@ -17,6 +18,30 @@ class _ReplyAgent implements LocalAgent {
     Map<String, dynamic> input = const {},
   ]) async {
     calls.add((method, input));
+    return Map.of(reply);
+  }
+}
+
+/// Answers [reply]; requests or status reads can be made to throw like a
+/// failing platform channel.
+class _FlakyAgent implements LocalAgent {
+  _FlakyAgent(this.reply);
+  final Map<String, Object?> reply;
+  final calls = <String>[];
+  PlatformException? failRequests;
+  bool failStatus = false;
+  @override
+  Future<dynamic> call(
+    String method, [
+    Map<String, dynamic> input = const {},
+  ]) async {
+    calls.add(method);
+    if (method == 'requestPermission' && failRequests != null) {
+      throw failRequests!;
+    }
+    if (method == 'permissionStatus' && failStatus) {
+      throw PlatformException(code: 'native_operation_failed');
+    }
     return Map.of(reply);
   }
 }
@@ -260,11 +285,11 @@ void main() {
   );
 
   test(
-    'calendar off with reminders undecided can still ask for reminders',
+    'Calendar asks for calendar only; reminders do not matter to the row',
     () async {
       final backend = _ManualBackend()
         ..current.addAll({
-          PermissionPart.calendar: PermissionStatus.denied,
+          PermissionPart.calendar: PermissionStatus.notDetermined,
           PermissionPart.reminders: PermissionStatus.notDetermined,
         });
       final permissions = PermissionCoordinator(
@@ -272,36 +297,31 @@ void main() {
         isForeground: () => true,
       );
       await permissions.refresh();
-      expect(
-        permissions.status(SystemPermission.calendar),
-        PermissionStatus.notDetermined,
-      );
+      expect(SystemPermission.calendar.parts, [PermissionPart.calendar]);
       final asked = permissions.request(SystemPermission.calendar);
       await pumpEventQueue();
       expect(backend.calls, [SystemPermission.calendar]);
       backend.dialogs.single.complete(PermissionStatus.granted);
-      // Reminders now on; calendar still off, so the row is off.
-      expect(await asked, PermissionStatus.denied);
+      // The row is on though reminders was never asked.
+      expect(await asked, PermissionStatus.granted);
       expect(
         permissions.part(PermissionPart.reminders),
+        PermissionStatus.notDetermined,
+      );
+      // And a reminders decision either way does not move the row.
+      backend.current[PermissionPart.reminders] = PermissionStatus.denied;
+      await permissions.refresh();
+      expect(
+        permissions.status(SystemPermission.calendar),
         PermissionStatus.granted,
       );
-      // Nothing left to ask: Settings is the way now.
-      expect(
-        await permissions.request(SystemPermission.calendar),
-        PermissionStatus.denied,
-      );
-      expect(backend.calls, hasLength(1));
     },
   );
 
-  test('a row combines its parts, most actionable first', () async {
-    Future<PermissionStatus> row(PermissionStatus a, PermissionStatus b) async {
+  test('a row follows its parts, most actionable first', () async {
+    Future<PermissionStatus> row(PermissionStatus status) async {
       final backend = _ManualBackend()
-        ..current.addAll({
-          PermissionPart.calendar: a,
-          PermissionPart.reminders: b,
-        });
+        ..current[PermissionPart.calendar] = status;
       final permissions = PermissionCoordinator(
         backend: backend,
         isForeground: () => true,
@@ -310,14 +330,10 @@ void main() {
       return permissions.status(SystemPermission.calendar);
     }
 
-    const s = PermissionStatus.values;
-    final [undecided, granted, denied, restricted, _] = s;
-    expect(await row(granted, granted), granted);
-    expect(await row(denied, undecided), undecided);
-    expect(await row(restricted, undecided), undecided);
-    expect(await row(restricted, denied), denied);
-    expect(await row(granted, restricted), restricted);
-    expect(await row(granted, denied), denied);
+    for (final status in PermissionStatus.values) {
+      if (status == PermissionStatus.unavailable) continue;
+      expect(await row(status), status);
+    }
     // Restricted cannot be asked for.
     final backend = _ManualBackend()
       ..current[PermissionPart.notifications] = PermissionStatus.restricted;
@@ -334,6 +350,102 @@ void main() {
     expect(
       permissions.status(SystemPermission.calendar),
       PermissionStatus.unavailable,
+    );
+  });
+
+  test('add-only calendar access is limited, not denied, and is not asked '
+      'again', () async {
+    final backend = _ManualBackend()
+      ..current[PermissionPart.calendar] = PermissionStatus.writeOnly;
+    final permissions = PermissionCoordinator(
+      backend: backend,
+      isForeground: () => true,
+    );
+    await permissions.refresh();
+    expect(
+      permissions.status(SystemPermission.calendar),
+      PermissionStatus.writeOnly,
+    );
+    expect(
+      await permissions.request(SystemPermission.calendar),
+      PermissionStatus.writeOnly,
+    );
+    expect(backend.calls, isEmpty, reason: 'only Settings can raise it');
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final native = NativePermissionBackend(
+      _ReplyAgent({'calendar': 'write_only', 'reminders': 'denied'}),
+    );
+    expect(await native.statuses(), {
+      PermissionPart.calendar: PermissionStatus.writeOnly,
+      PermissionPart.reminders: PermissionStatus.denied,
+    });
+  });
+
+  test(
+    'a failed request is logged, re-reads the OS and stays retryable',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      addTearDown(() => debugPrint = original);
+
+      final agent = _FlakyAgent({'calendar': 'not_determined'})
+        ..failRequests = PlatformException(code: 'foreground_required');
+      final permissions = PermissionCoordinator(
+        backend: NativePermissionBackend(agent),
+        isForeground: () => true,
+      );
+      await permissions.refresh();
+      var changes = 0;
+      permissions.addListener(() => changes++);
+
+      expect(
+        await permissions.request(SystemPermission.calendar),
+        PermissionStatus.notDetermined,
+      );
+      expect(
+        logs.where(
+          (l) =>
+              l.startsWith('[NovaPermission]') &&
+              l.contains('foreground_required'),
+        ),
+        isNotEmpty,
+        reason: 'a failure must leave a trace',
+      );
+      expect(permissions.failed(SystemPermission.calendar), isTrue);
+      expect(changes, greaterThan(0), reason: 'the row is told');
+
+      // Retry reaches the OS again and succeeds.
+      agent
+        ..failRequests = null
+        ..reply['calendar'] = 'granted';
+      expect(
+        await permissions.request(SystemPermission.calendar),
+        PermissionStatus.granted,
+      );
+      expect(agent.calls.where((c) => c == 'requestPermission'), hasLength(2));
+      expect(permissions.failed(SystemPermission.calendar), isFalse);
+    },
+  );
+
+  test('a failed status read keeps what was known', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final agent = _FlakyAgent({'calendar': 'granted'});
+    final permissions = PermissionCoordinator(
+      backend: NativePermissionBackend(agent),
+      isForeground: () => true,
+    );
+    await permissions.refresh();
+    agent.failStatus = true;
+    await permissions.refresh();
+    expect(
+      permissions.status(SystemPermission.calendar),
+      PermissionStatus.granted,
     );
   });
 
@@ -360,6 +472,7 @@ void main() {
     );
     expect(agent.calls.last.$1, 'requestPermission');
     expect(agent.calls.last.$2, {'permission': 'calendar'});
+    expect(agent.calls.where((c) => c.$1 == 'requestPermission'), hasLength(1));
   });
 
   test('refresh notifies only when a status changed', () async {
@@ -418,4 +531,85 @@ void main() {
       expect(notifications, PermissionStatus.granted);
     });
   });
+
+  test('a request and the status read after it both hanging still shows the '
+      'retry hint and frees the queue', () {
+    fakeAsync((async) {
+      final backend = _HangingBackend()
+        ..current.addAll({
+          PermissionPart.calendar: PermissionStatus.notDetermined,
+          PermissionPart.notifications: PermissionStatus.notDetermined,
+        });
+      final permissions = PermissionCoordinator(
+        backend: backend,
+        isForeground: () => true,
+      );
+      permissions.refresh();
+      async.flushMicrotasks();
+      backend.hang = true;
+      var changes = 0;
+      permissions.addListener(() => changes++);
+      PermissionStatus? calendar;
+      permissions.request(SystemPermission.calendar).then((s) => calendar = s);
+      async.flushMicrotasks();
+      async.elapse(const Duration(minutes: 2, seconds: 1));
+      // The hint is out before the status read gives up.
+      expect(permissions.failed(SystemPermission.calendar), isTrue);
+      expect(changes, greaterThan(0));
+      async.elapse(const Duration(seconds: 6));
+      expect(calendar, PermissionStatus.notDetermined);
+      // Later requests are not stuck behind it.
+      backend.hang = false;
+      PermissionStatus? notifications;
+      permissions
+          .request(SystemPermission.notifications)
+          .then((s) => notifications = s);
+      async.flushMicrotasks();
+      backend.dialogs.last.complete(PermissionStatus.granted);
+      async.flushMicrotasks();
+      expect(notifications, PermissionStatus.granted);
+    });
+  });
+
+  test(
+    'a tap dropped because the app left the screen leaves the retry hint',
+    () async {
+      final backend = _ManualBackend()
+        ..current.addAll({
+          PermissionPart.calendar: PermissionStatus.notDetermined,
+          PermissionPart.notifications: PermissionStatus.notDetermined,
+        });
+      var onScreen = true;
+      final permissions = PermissionCoordinator(
+        backend: backend,
+        isForeground: () => true,
+        stillOnScreen: () => onScreen,
+      );
+      await permissions.refresh();
+      final first = permissions.request(SystemPermission.notifications);
+      final queued = permissions.request(SystemPermission.calendar);
+      await pumpEventQueue();
+      onScreen = false;
+      backend.dialogs.single.complete(PermissionStatus.granted);
+      await first;
+      expect(await queued, PermissionStatus.notDetermined);
+      expect(backend.calls, [SystemPermission.notifications]);
+      expect(permissions.failed(SystemPermission.calendar), isTrue);
+    },
+  );
+}
+
+/// A backend whose reads and requests can stop answering altogether.
+class _HangingBackend extends _ManualBackend {
+  bool hang = false;
+  @override
+  Future<Map<PermissionPart, PermissionStatus>> statuses() => hang
+      ? Completer<Map<PermissionPart, PermissionStatus>>().future
+      : super.statuses();
+  @override
+  Future<Map<PermissionPart, PermissionStatus>> request(
+    SystemPermission permission,
+  ) => hang
+      ? Completer<Map<PermissionPart, PermissionStatus>>().future
+      : super.request(permission);
 }

@@ -329,6 +329,10 @@ const _reasons = <String, (String, String)>{
   ),
   'foreground_required': ('需要先回到 Nova，再试一次', 'Open Nova and try again'),
   'permission_denied': ('没有获得允许', 'Not allowed'),
+  'permission_request_failed': (
+    '这次没能弹出权限请求，请再试一次',
+    'The permission request did not go through. Try again',
+  ),
   'permission_required_in_settings': (
     '需要在系统设置里允许完整访问',
     'Allow full access in system Settings',
