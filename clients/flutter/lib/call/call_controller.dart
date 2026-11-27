@@ -85,6 +85,18 @@ class CallController extends ChangeNotifier {
   CallProposal? proposal;
   CallSession? session;
   CallOutcome? outcome;
+
+  /// The outgoing call the pending `phone_call` request placed, while that
+  /// request runs; never an answered incoming call or an earlier call.
+  /// Null once that call ends, even while its record is still being written,
+  /// so an incoming call answered meanwhile is never taken for it.
+  CallSession? get placedCall =>
+      _placing && identical(session, _placed) ? _placed : null;
+
+  /// A `phone_call` request is between its proposal and its result.
+  bool get placing => _placing;
+  bool _placing = false;
+  CallSession? _placed;
   bool get idle =>
       !_requesting &&
       proposal == null &&
@@ -393,23 +405,39 @@ class CallController extends ChangeNotifier {
     final pending = proposal = CallProposal(task, readiness, voice);
     _requesting = false;
     outcome = null;
+    _placing = true;
+    _placed = null;
     notifyListeners();
     present();
+    try {
+      return await _decideAndRun(pending);
+    } finally {
+      _placing = false;
+      _placed = null;
+    }
+  }
+
+  Future<Map<String, dynamic>> _decideAndRun(CallProposal pending) async {
     final confirmed = await pending.decision.future.timeout(
       confirmWindow,
       onTimeout: () => null,
     );
     if (!pending.decision.isCompleted) pending.decision.complete(null);
+    // Who was called, for the call card in the conversation.
+    Map<String, dynamic> named(CallOutcome o, CallTask t) => {
+      ...o.toToolResult(),
+      if (t.callee.isNotEmpty) 'callee': t.callee,
+    };
     if (confirmed == null) {
       if (identical(proposal, pending)) proposal = null;
       notifyListeners();
-      return const CallOutcome(
-        CallStatus.declined,
-        reason: 'owner_declined',
-      ).toToolResult();
+      return named(
+        const CallOutcome(CallStatus.declined, reason: 'owner_declined'),
+        pending.task,
+      );
     }
     final result = await _run(confirmed);
-    return result.toToolResult();
+    return named(result, confirmed);
   }
 
   /// The candidates the platform accepts, with their dialable numbers. Others
@@ -531,7 +559,7 @@ class CallController extends ChangeNotifier {
           await _quietly(provider.close);
           throw StateError('call_controller_disposed');
         }
-        final live = session = CallSession(
+        final live = session = _placed = CallSession(
           platform: platform,
           provider: provider,
           task: task.copyWith(number: number),

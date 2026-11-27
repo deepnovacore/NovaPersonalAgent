@@ -142,15 +142,18 @@ void main() {
         connectedMs: 65432,
         result: '已订好',
         achieved: false,
-        transcript: [CallCaption(true, '你好'), CallCaption(false, '请讲')],
+        transcript: [
+          CallCaption(true, '你好'),
+          CallCaption(false, '请讲', at: const Duration(milliseconds: 9400)),
+        ],
       ).toToolResult();
       expect(r['reason'], 'agent_hangup');
       expect(r['connected_seconds'], 65);
       expect(r['agent_reports_achieved'], false);
       expect(r['agent_result'], '已订好');
       expect(r['transcript'], [
-        {'speaker': 'nova', 'text': '你好'},
-        {'speaker': 'other_party', 'text': '请讲'},
+        {'speaker': 'nova', 'text': '你好', 'at_seconds': 0},
+        {'speaker': 'other_party', 'text': '请讲', 'at_seconds': 9},
       ]);
     });
   });

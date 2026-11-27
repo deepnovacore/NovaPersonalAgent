@@ -2948,6 +2948,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         !fullCall,
                                     header: _taskContext(host),
                                     phoneRun: phoneRun,
+                                    calls: callController,
+                                    onOpenCall: _presentCall,
+                                    onCallSettings: () =>
+                                        unawaited(_openSetting('calls')),
                                     floating: phoneRun == null
                                         ? null
                                         : VirtualScreenPip(

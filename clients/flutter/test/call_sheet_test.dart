@@ -178,6 +178,33 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 9));
   });
 
+  testWidgets('a live call collapses into its card and keeps going', (
+    tester,
+  ) async {
+    await live(tester);
+    await tester.tap(find.byKey(const ValueKey('callSheet.collapse')));
+    await tester.pumpAndSettle();
+    expect(find.text('挂断'), findsNothing);
+    expect(calls.session, isNotNull);
+    await tester.runAsync(() async {
+      await calls.session!.hangup();
+      platform.push('ended', {'reason': 'local_hangup'});
+      await settle();
+    });
+    await tester.pumpAndSettle(const Duration(seconds: 9));
+  });
+
+  testWidgets('back does not drop a number waiting for confirmation', (
+    tester,
+  ) async {
+    await propose(tester);
+    await open(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('让 Nova 打这通电话？'), findsOneWidget);
+    expect(calls.proposal!.decision.isCompleted, isFalse);
+  });
+
   group('candidates', () {
     const other = '+15555550101';
     Future<void> proposeWith(WidgetTester tester, List<Map> candidates) async {
@@ -215,6 +242,8 @@ void main() {
       await tester.pump();
       final task = await tester.runAsync(() => calls.proposal!.decision.future);
       expect(task!.number, other);
+      // The branch picked is who gets called, not the one first proposed.
+      expect(task.callee, '分店');
     });
 
     testWidgets('the matching candidate is preselected', (tester) async {

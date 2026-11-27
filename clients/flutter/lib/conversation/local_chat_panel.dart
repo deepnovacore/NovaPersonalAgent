@@ -21,6 +21,8 @@ import '../ui/reason_copy.dart';
 import '../ui/browser_confirm_strip.dart';
 import '../ui/tool_timeline.dart';
 import '../agent/phone_run.dart';
+import '../call/call_card.dart';
+import '../call/call_controller.dart';
 import 'composer_drafts.dart';
 import 'dictation_composer.dart';
 import 'phone_dictation.dart';
@@ -149,7 +151,19 @@ class LocalChatPanel extends StatefulWidget {
     this.phoneRun,
     this.floating,
     this.bottomReserve,
+    this.calls,
+    this.onOpenCall,
+    this.onCallSettings,
   });
+
+  /// The phone call being placed for this conversation, shown as a card.
+  final CallController? calls;
+
+  /// Brings the call sheet back while a call runs.
+  final VoidCallback? onOpenCall;
+
+  /// Opens the calls settings page for a call failure only the owner can fix.
+  final VoidCallback? onCallSettings;
 
   /// Extra room below the last message while something drawn over the list
   /// (the browser's question strip) would otherwise cover it.
@@ -1395,6 +1409,54 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     );
   }
 
+  /// A stored `phone_call` result as a card; null for a refused or broken one,
+  /// which stays a plain step.
+  CallCardState? _callResult(Map message, List messages) {
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'];
+      if (result['status'] != 'completed' || data is! Map) return null;
+      return CallCardState.fromResult(
+        data,
+        t,
+        callee: _calledParty(messages, message['tool_call_id']),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Who the model asked to call, for results stored without a callee.
+  static String _calledParty(List messages, Object? callId) {
+    for (final m in messages) {
+      final calls = m is Map ? m['tool_calls'] : null;
+      if (calls is! List) continue;
+      for (final call in calls) {
+        if (call is! Map || call['id'] != callId) continue;
+        final raw = (call['function'] as Map?)?['arguments'];
+        try {
+          final args = raw is String ? jsonDecode(raw) : raw;
+          if (args is! Map) return '';
+          for (final key in ['callee', 'number']) {
+            final value = args[key];
+            if (value is String && value.trim().isNotEmpty) return value.trim();
+          }
+        } catch (_) {}
+        return '';
+      }
+    }
+    return '';
+  }
+
+  static String _calleeArgument(String arguments) {
+    try {
+      final callee = (jsonDecode(arguments) as Map)['callee'];
+      return callee is String ? callee.trim() : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   bool get _lastTaskStopped {
     final messages =
         widget.host.store.conversation(widget.conversationId)['messages']
@@ -1830,6 +1892,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.host,
       widget.host.store,
       ?widget.phoneRun,
+      ?widget.calls,
     ]),
     builder: (context, _) {
       final host = widget.host;
@@ -1932,6 +1995,29 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         runInternalWidgets++;
       }
 
+      // The call being confirmed or held has no stored result yet; it closes
+      // the turn as one card, like a running phone task.
+      final calls = widget.calls;
+      if (runningHere && host.activeTool == 'phone_call' && calls != null) {
+        final call = CallCardState.fromController(
+          calls,
+          t,
+          callee: _calleeArgument(host.activeToolArguments),
+        );
+        if (call != null) {
+          messageWidgets.add(
+            CallCard(
+              key: const ValueKey('call:live'),
+              state: call,
+              language: widget.language,
+              onOpen: widget.onOpenCall,
+              onHangUp: () => unawaited(calls.session?.hangup()),
+            ),
+          );
+          runInternalWidgets++;
+        }
+      }
+
       // Walk backwards so each user turn keeps its last successful preview.
       for (var index = messages.length - 1; index >= 0; index--) {
         var message = messages[index] as Map;
@@ -1961,6 +2047,24 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             ),
           );
           continue;
+        }
+        // A finished call is part of the conversation, not of the process.
+        if (message['role'] == 'tool' && message['tool_name'] == 'phone_call') {
+          final call = _callResult(message, messages);
+          if (call != null) {
+            flushTools();
+            final internal = messageWidgets.length == runInternalWidgets;
+            messageWidgets.add(
+              CallCard(
+                key: ValueKey('call:${message['tool_call_id']}'),
+                state: call,
+                language: widget.language,
+                onSetUp: widget.onCallSettings,
+              ),
+            );
+            if (internal) runInternalWidgets++;
+            continue;
+          }
         }
         if (!widget.showProcess) {
           if (message['role'] == 'tool') continue;
