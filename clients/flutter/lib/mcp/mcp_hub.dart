@@ -191,6 +191,9 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       return;
     }
     for (final old in _sources) {
+      for (final source in sources) {
+        source.adopt(old);
+      }
       old.close();
     }
     hasBailianKey = key != null && key.isNotEmpty;

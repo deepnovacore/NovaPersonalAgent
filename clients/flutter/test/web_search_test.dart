@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
+import 'package:nova_mobile/agent_core/web_fetch.dart';
 import 'package:nova_mobile/agent_core/web_search.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 
@@ -21,6 +24,14 @@ class _Source implements WebSearchSource {
     if (value is SearchFailure) throw value;
     return value as String?;
   }
+}
+
+class _Stuck implements WebSearchSource {
+  @override
+  String get id => 'stuck';
+  @override
+  Future<String?> search(String query, int count) =>
+      Completer<String?>().future;
 }
 
 String _rows(String host, [int n = 1]) => jsonEncode({
@@ -49,6 +60,21 @@ ToolRegistry _registry({
 );
 
 void main() {
+  test('empty error fields are no error; error help links are no results', () {
+    expect(WebSearch.parse('{"results":[],"errors":[]}'), isEmpty);
+    expect(WebSearch.parse('{"results":[],"error":null}'), isEmpty);
+    expect(
+      WebSearch.parse('{"errors":[{"url":"https://example.com/help"}]}'),
+      isNull,
+    );
+    expect(
+      WebSearch.parse(
+        '{"error":"quota","results":[{"title":"t","url":"https://a.example/"}]}',
+      ),
+      isNull,
+    );
+  });
+
   test('reads the result shapes of the hosted sources into one shape', () {
     // Parallel: JSON with excerpts and publish_date.
     expect(
@@ -119,6 +145,11 @@ void main() {
     // JSON without results is an empty answer; anything else is no answer.
     expect(WebSearch.parse('{"results":[]}'), isEmpty);
     expect(WebSearch.parse('nothing useful'), isNull);
+    // An error, or JSON with no list in it, is no answer either.
+    expect(WebSearch.parse('{"error":{"message":"quota exceeded"}}'), isNull);
+    expect(WebSearch.parse('{"results":[],"errors":["x"]}'), isNull);
+    expect(WebSearch.parse('{"status":"ok"}'), isNull);
+    expect(WebSearch.parse('{"data":{"items":[]}}'), isEmpty);
     // An address too long to be worth its space is left out.
     expect(
       WebSearch.parse(
@@ -184,11 +215,34 @@ void main() {
     // An answer nobody can read is a source that is down, not "no results".
     final odd = WebSearch([_Source('a', 'Service notice: try later')]);
     expect((await odd.search('q'))['reason'], 'web_search_unavailable');
+    // A limit said in an error body counts as one, and that source rests.
+    var errorNow = DateTime.utc(2026, 11, 26, 9);
+    final quota = _Source('a', '{"error":"rate limit exceeded"}');
+    final quoted = WebSearch([quota], now: () => errorNow);
+    expect((await quoted.search('q'))['reason'], 'web_search_rate_limited');
+    await quoted.search('q');
+    expect(quota.asked, 1);
+    errorNow = errorNow.add(WebSearch.cooldown + const Duration(seconds: 1));
+    quota.answer = '{"error":"internal"}';
+    expect((await quoted.search('q'))['reason'], 'web_search_unavailable');
     final none = WebSearch([_Source('a', '{"results":[]}')]);
     expect(await none.search('q'), {
       'status': 'completed',
       'results': [],
       'untrusted': true,
+    });
+  });
+
+  test('a source that does not answer in time is passed over', () {
+    fakeAsync((time) {
+      final stuck = _Stuck(), next = _Source('b', _rows('b.example'));
+      Map<String, dynamic>? result;
+      WebSearch([stuck, next]).search('q').then((r) => result = r);
+      time.elapse(WebSearch.sourceTimeout - const Duration(seconds: 1));
+      expect(next.asked, 0);
+      time.elapse(const Duration(seconds: 2));
+      expect(next.asked, 1);
+      expect((result!['results'] as List).single['url'], 'https://b.example/0');
     });
   });
 
@@ -402,6 +456,51 @@ void main() {
           'text',
         );
         expect((await run(registry(automatic: true)))['content'], 'text');
+      },
+    );
+
+    test(
+      'an unapproved hop on the way is refused before it is visited',
+      () async {
+        final visited = <String>[];
+        // A to B and back to A: B must not be contacted at all.
+        Future<Map<String, dynamic>> guarded(
+          String url, {
+          bool Function(Uri hop)? allowHop,
+        }) async {
+          visited.add(Uri.parse(url).host);
+          for (final hop in [
+            'https://elsewhere.example/landing',
+            'https://a.example/back',
+          ]) {
+            if (allowHop != null && !allowHop(Uri.parse(hop))) {
+              throw WebFetchRedirectRefused(Uri.parse(hop));
+            }
+            visited.add(Uri.parse(hop).host);
+          }
+          return {'url': 'https://a.example/back', 'content': 'text'};
+        }
+
+        ToolRegistry registry({required bool automatic}) => ToolRegistry(
+          snapshot: () => {},
+          hasConflict: () => false,
+          mutate: (_, {required operationId}) async => {},
+          fetch: (url) => guarded(url),
+          guardedFetch: guarded,
+          automaticExecution: automatic,
+          allowedWebDomains: const {'a.example'},
+        );
+        const args = {'url': 'https://a.example/'};
+        Future<Map<String, dynamic>> run(ToolRegistry r) =>
+            r.execute(r.resolve('web_fetch', args), args, 'op');
+        final refused = await run(registry(automatic: false));
+        expect(refused['reason'], 'web_fetch_redirected_elsewhere');
+        expect(refused['redirect_url'], 'https://elsewhere.example/landing');
+        expect(refused.containsKey('content'), false);
+        expect(visited, ['a.example']);
+        visited.clear();
+        expect((await run(registry(automatic: true)))['content'], 'text');
+        expect(visited, ['a.example', 'elsewhere.example', 'a.example']);
       },
     );
 

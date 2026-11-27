@@ -203,20 +203,21 @@ class LocalProfileResults extends StatelessWidget
   /// (`continuing`) nothing is being written, so no card is promised.
   bool get _writing => generation?.phase == ProfileGenerationPhase.working;
 
-  /// The skeleton of the next card and the user's todos, under any state
+  /// The user's todos and the skeleton of the next card, under any state
   /// the list is in.
   List<Widget> _timelineTail() => [
-    if (_lineShown && _writing)
-      const Padding(
-        padding: EdgeInsets.only(left: 26, bottom: 16),
-        child: TimelineSkeletonCard(),
-      ),
     if (kind == 'timeline')
       Builder(
         builder: (context) =>
             (TimelineTodos.maybeOf(context)?.rows ?? const []).isEmpty
             ? const SizedBox.shrink()
             : TimelineBriefs(entries: const [], language: language),
+      ),
+    // Under the todos, as it is under the cards once there are some.
+    if (_lineShown && _writing)
+      const Padding(
+        padding: EdgeInsets.only(left: 26, bottom: 16),
+        child: TimelineSkeletonCard(),
       ),
   ];
 

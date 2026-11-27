@@ -109,17 +109,27 @@ class NativePermissionBackend implements PermissionBackend {
 bool _resumed() =>
     WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
+/// A dismissed system dialog leaves the app inactive for a moment; a request
+/// queued behind it may still go ahead, and the native side checks again.
+bool _onScreen() => const {
+  AppLifecycleState.resumed,
+  AppLifecycleState.inactive,
+}.contains(WidgetsBinding.instance.lifecycleState);
+
 /// One OS dialog at a time. Concurrent requests for the same permission share
 /// one prompt; different permissions wait their turn in order. Nothing is
 /// asked while the app is not in the foreground, checked again right before
-/// each dialog: the caller gets the current status and can say why the tool
-/// could not run.
+/// each dialog ([stillOnScreen], which tolerates the inactive moment after an
+/// earlier dialog): the caller gets the current status and can say why the
+/// tool could not run.
 class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
   PermissionCoordinator({
     this.backend = const NativePermissionBackend(),
     bool Function()? isForeground,
+    bool Function()? stillOnScreen,
     this.requestTimeout = const Duration(minutes: 2),
-  }) : _isForeground = isForeground ?? _resumed;
+  }) : _isForeground = isForeground ?? _resumed,
+       _stillOnScreen = stillOnScreen ?? isForeground ?? _onScreen;
 
   final PermissionBackend backend;
 
@@ -127,7 +137,7 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
   /// while, but a backend that never answers (a host released mid-call) must
   /// not block every later request.
   final Duration requestTimeout;
-  final bool Function() _isForeground;
+  final bool Function() _isForeground, _stillOnScreen;
   final Map<PermissionPart, PermissionStatus> _statuses = {};
   final Map<SystemPermission, Future<PermissionStatus>> _pending = {};
   Future<void> _tail = Future.value();
@@ -189,7 +199,7 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
     final result = _tail.then((_) async {
       // The app may have left the foreground, or this owner gone away, while
       // an earlier dialog was up.
-      if (_disposed || !_isForeground()) return status(permission);
+      if (_disposed || !_stillOnScreen()) return status(permission);
       _merge(
         await backend
             .request(permission)

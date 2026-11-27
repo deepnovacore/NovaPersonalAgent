@@ -13,6 +13,7 @@ import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
 import 'model_client.dart';
 import 'tool_owner.dart';
+import 'web_fetch.dart' show WebFetchRedirectRefused;
 import 'web_search.dart';
 import '../agent/native_chat_task.dart' show nativeActionsSettled;
 
@@ -262,6 +263,7 @@ class ToolRegistry {
     required this.mutate,
     required this.hasConflict,
     required this.fetch,
+    this.guardedFetch,
     this.search,
     this.requestDeviceTask,
     this.placeCall,
@@ -295,6 +297,14 @@ class ToolRegistry {
   final LifeMutation mutate;
   final bool Function() hasConflict;
   final Future<Map<String, dynamic>> Function(String) fetch;
+
+  /// [fetch] that asks before following a redirect, so an unapproved site is
+  /// never contacted. Used instead of [fetch] where sites need approval.
+  final Future<Map<String, dynamic>> Function(
+    String url, {
+    bool Function(Uri hop)? allowHop,
+  })?
+  guardedFetch;
 
   /// Answers `web.search`. Without one, the hosted sources that need no key.
   final Future<Map<String, dynamic>> Function(String query, int count)? search;
@@ -883,10 +893,20 @@ class ToolRegistry {
         return placeCall!(args);
       case 'phone.find_number':
         return findNumber!(args, operationId);
+      // Only these explicit asks may show the first-use dialog; set after the
+      // model's arguments so they cannot change it.
       case 'calendar.list':
-        return queryNative!({'scope': 'calendar', ...args});
+        return queryNative!({
+          ...args,
+          'scope': 'calendar',
+          'request_permission': true,
+        });
       case 'reminders.list':
-        return queryNative!({'scope': 'reminders', ...args});
+        return queryNative!({
+          ...args,
+          'scope': 'reminders',
+          'request_permission': true,
+        });
       case 'file.read':
       case 'file.write':
       case 'file.edit':
@@ -938,7 +958,14 @@ class ToolRegistry {
       case 'web.fetch':
         try {
           final asked = Uri.parse(args['url'] as String).host.toLowerCase();
-          final page = await fetch(args['url'] as String);
+          bool allowed(Uri hop) {
+            final host = hop.host.toLowerCase();
+            return host == asked || allowedWebDomains.contains(host);
+          }
+
+          final page = automaticExecution || guardedFetch == null
+              ? await fetch(args['url'] as String)
+              : await guardedFetch!(args['url'] as String, allowHop: allowed);
           final url = page['url'];
           final landed = url is String
               ? Uri.tryParse(url)?.host.toLowerCase()
@@ -978,6 +1005,14 @@ class ToolRegistry {
             ...page,
             'content': text.substring(start, end),
             if (end < text.length) 'next_offset': end,
+          };
+        } on WebFetchRedirectRefused catch (refused) {
+          return {
+            'status': 'failed',
+            'reason': 'web_fetch_redirected_elsewhere',
+            'redirect_url': '${refused.uri}',
+            'message':
+                'The address redirects to another site, so nothing was returned. Fetch redirect_url itself if it is needed.',
           };
         } on Exception catch (failure) {
           // A read that failed changed nothing: say so, so the model can go

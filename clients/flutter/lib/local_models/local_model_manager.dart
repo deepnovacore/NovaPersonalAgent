@@ -477,7 +477,8 @@ class LocalModelManager {
     if (free != null && free < needed) {
       throw LocalModelException(
         'insufficient_space',
-        '磁盘空间不足：还需要约 ${(needed / (1024 * 1024 * 1024)).ceil()} GB',
+        // The shortfall: what has to be freed, not the whole download.
+        '磁盘空间不足：还需要约 ${((needed - free) / (1024 * 1024 * 1024)).ceil()} GB',
       );
     }
   }

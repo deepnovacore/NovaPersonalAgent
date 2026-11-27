@@ -49,6 +49,7 @@ final class McpToolSource implements ExternalToolSource {
   final File cache;
   final McpClient Function(McpServer) _connect;
   McpClient? _client;
+  bool _closed = false;
   List<Map<String, dynamic>> _pinned = const [];
   List<Map<String, dynamic>>? _offered;
   McpStatus status = McpStatus.unknown;
@@ -62,6 +63,8 @@ final class McpToolSource implements ExternalToolSource {
   ];
 
   Future<void> open() async {
+    // A predecessor may still be writing this file.
+    await (_writes[cache.path] ?? Future<void>.value());
     try {
       final saved = jsonDecode(await cache.readAsString());
       if (saved is! Map || saved['endpoint'] != '${server.endpoint}') return;
@@ -74,12 +77,28 @@ final class McpToolSource implements ExternalToolSource {
     }
   }
 
+  /// Takes over what [previous] (the source this one replaces) pinned but may
+  /// not have written yet, so a changed list still asks first.
+  void adopt(McpToolSource previous) {
+    if (_pinned.isNotEmpty ||
+        previous._pinned.isEmpty ||
+        previous.server.id != server.id ||
+        '${previous.server.endpoint}' != '${server.endpoint}') {
+      return;
+    }
+    _pinned = previous._pinned;
+    _offered = previous._offered;
+    status = McpStatus.ready;
+  }
+
   /// Reads the server's current list. Never throws; see [status].
   Future<void> refresh() async {
+    if (_closed) return;
     final List<Map<String, dynamic>> listed;
     try {
       listed = _clean(await (_client ??= _connect(server)).listTools());
     } on McpFailure catch (failure) {
+      if (_closed) return;
       // Bailian answers 404 for a service the account has not switched on.
       status = switch (failure.code) {
         'mcp_unauthorized' => McpStatus.unauthorized,
@@ -88,6 +107,8 @@ final class McpToolSource implements ExternalToolSource {
       };
       return;
     }
+    // A replaced source must not write over its successor's pin.
+    if (_closed) return;
     status = McpStatus.ready;
     if (_pinned.isEmpty) {
       _pinned = listed;
@@ -114,22 +135,37 @@ final class McpToolSource implements ExternalToolSource {
     return true;
   }
 
-  Future<void> _save() async {
-    try {
-      await cache.parent.create(recursive: true);
-      final staged = File('${cache.path}.tmp');
-      await staged.writeAsString(
-        jsonEncode({
-          'endpoint': '${server.endpoint}',
-          'pinned': _pinned,
-          'offered': ?_offered,
-        }),
-        flush: true,
-      );
-      await staged.rename(cache.path);
-    } catch (_) {
-      // The pin still holds for this run.
-    }
+  /// Writes to one cache file, in order, across every source using it.
+  static final _writes = <String, Future<void>>{};
+  static var _staged = 0;
+
+  Future<void> _save() {
+    final path = cache.path;
+    final done = (_writes[path] ?? Future<void>.value()).then((_) async {
+      if (_closed) return;
+      final staged = File('$path.$pid.${_staged++}.tmp');
+      try {
+        await cache.parent.create(recursive: true);
+        await staged.writeAsString(
+          jsonEncode({
+            'endpoint': '${server.endpoint}',
+            'pinned': _pinned,
+            'offered': ?_offered,
+          }),
+          flush: true,
+        );
+        await staged.rename(path);
+      } catch (_) {
+        // The pin still holds for this run.
+        try {
+          await staged.delete();
+        } catch (_) {}
+      }
+    });
+    _writes[path] = done;
+    return done.whenComplete(() {
+      if (identical(_writes[path], done)) _writes.remove(path);
+    });
   }
 
   List<Map<String, dynamic>> _clean(Object? listed) {
@@ -231,6 +267,7 @@ final class McpToolSource implements ExternalToolSource {
   };
 
   void close() {
+    _closed = true;
     _client?.close();
     _client = null;
   }

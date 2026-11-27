@@ -127,6 +127,15 @@ class EvidenceHub {
   /// built without its own list reads these.
   static List<EvidenceSource> localSources = const [];
 
+  /// Makes [sources] the phone sources hubs read.
+  static void register(List<EvidenceSource> sources) => localSources = sources;
+
+  /// Forgets [sources] unless another owner registered since: the next
+  /// Space starts before the one it replaces is disposed.
+  static void release(List<EvidenceSource> sources) {
+    if (identical(localSources, sources)) localSources = const [];
+  }
+
   final SourceStore feishu;
   final FeishuEvidenceSource feishuSource;
 

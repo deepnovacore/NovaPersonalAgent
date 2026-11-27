@@ -68,6 +68,7 @@ import 'home_tab_bar.dart';
 import '../permissions/system_permissions.dart';
 import 'local_tasks.dart';
 import '../agent_core/model_settings.dart';
+import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -370,6 +371,24 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// any screen (models, voice, settings) reconnects search and maps.
   StreamSubscription<void>? _credentialChanges;
 
+  /// Conversation selection changes from anywhere (an Undo after the sheet
+  /// closed, a model deleted), folded into one rebuild per frame.
+  StreamSubscription<void>? _selectionChanges, _accountChanges;
+  bool _selectionQueued = false;
+
+  void _selectionChanged() {
+    if (_selectionQueued) return;
+    _selectionQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _selectionQueued = false;
+      if (!mounted) return;
+      _update(() => _modelRevision++);
+      profileGeneration?.wake();
+      unawaited(_diary?.check());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   /// The user's own search key first, then the hosted sources that need none.
   late final WebSearch _webSearch = WebSearch([
     _mcp.searchSource,
@@ -501,6 +520,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
+    // At once, so the Space this one replaces never lends it its sources.
+    _registerEvidenceSources();
     PersonaStore.shared.addListener(_personaChanged);
     unawaited(lifeHost.open().catchError((Object _) {}));
     final nativeAudio = ChannelAudio();
@@ -763,6 +784,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     mutate: lifeHost.mutate,
                     hasConflict: () => lifeHost.hasConflict,
                     fetch: SafeWebFetch().fetch,
+                    guardedFetch: SafeWebFetch().fetch,
                     search: (query, count) =>
                         _webSearch.search(query, count: count),
                     readProfile: _readProfileForModel,
@@ -820,6 +842,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
+        _selectionChanges?.cancel();
+        _selectionChanges = host.settings.changes.listen(
+          (_) => _selectionChanged(),
+        );
+        _accountChanges ??= ChatGptAccounts.changes.stream.listen(
+          (_) => _selectionChanged(),
+        );
         // Something shared while the app was closed is waiting for the chat.
         WidgetsBinding.instance.addPostFrameCallback((_) {
           unawaited(_takeShared());
@@ -912,7 +941,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await connector.open();
     final models = agentCore?.settings;
     if (!mounted || models == null) return;
-    _registerEvidenceSources();
+    // Again in the current language, unless another Space took over.
+    if (identical(EvidenceHub.localSources, _evidenceSources)) {
+      _registerEvidenceSources();
+    }
+    // Warms what byIds answers from (the calendar keeps its last read), so
+    // cards citing it check out before the first run. Never prompts.
+    unawaited(
+      EvidenceHub(connector.sources).readLocal().then((_) {
+        if (mounted) _profileChanges.value++;
+      }, onError: (Object _) {}),
+    );
     final profile = ProfileAgent(
       connector,
       lifeHost.publication,
@@ -983,9 +1022,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// What the profile and timeline may read on this phone besides Feishu.
   /// Each source looks its store up when read, so one opened later (memory,
   /// the diary) is picked up without registering again.
+  List<EvidenceSource> _evidenceSources = const [];
+
   void _registerEvidenceSources() {
+    if (_experience) {
+      // An experience reads nothing of this phone.
+      EvidenceHub.register(_evidenceSources = const []);
+      return;
+    }
     final ios = defaultTargetPlatform == TargetPlatform.iOS;
-    EvidenceHub.localSources = [
+    EvidenceHub.register(_evidenceSources = [
       ConversationEvidenceSource(() => agentCore?.store),
       MemoryEvidenceSource(() => _localMemory),
       if (ios)
@@ -1000,7 +1046,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         () => lifeHost.repo == null ? null : lifeHost.snapshot(),
         language: language,
       ),
-    ];
+    ]);
   }
 
   void _profileChanged() {
@@ -2070,6 +2116,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     WidgetsBinding.instance.removeObserver(_resumed);
     unawaited(_credentialChanges?.cancel());
+    unawaited(_selectionChanges?.cancel());
+    unawaited(_accountChanges?.cancel());
     ScheduleWake.onOpened(null);
     _mcp.dispose();
     _permissions.dispose();
@@ -2102,6 +2150,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     profileGeneration?.dispose();
     profileAgent?.dispose();
     _profileChanges.dispose();
+    EvidenceHub.release(_evidenceSources);
     lifeHost.dispose();
     feishu?.dispose();
     localSchedules?.dispose();

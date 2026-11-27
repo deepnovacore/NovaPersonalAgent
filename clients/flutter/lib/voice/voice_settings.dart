@@ -680,9 +680,11 @@ class VoiceSettings {
             service.endpoint,
             credentialId: service.credentialId,
           );
+    // Unresolved keeps the original choice (copyWith would anyway), so the
+    // empty key fails closed instead of falling to another credential.
     return service.copyWith(
       key: credential?.key ?? '',
-      credentialId: credential?.id,
+      credentialId: credential?.id ?? service.credentialId,
     );
   }
 
@@ -817,7 +819,9 @@ class VoiceSettings {
     }
     return service.copyWith(
       key: '',
-      credentialId: credential?.id ?? (active ? null : kept),
+      // Unresolved keeps the original choice; see _resolveService.
+      credentialId:
+          credential?.id ?? (active ? null : kept) ?? service.credentialId,
     );
   }
 

@@ -1464,12 +1464,20 @@ class TimelinePipeline {
         // Only the cards that failed are asked for again, each on its own.
         // A correction may introduce another defect, so a card gets a second
         // try for a different one; the same defect twice stops at once.
-        var dropped = 0;
+        // A few requests per batch, second tries included: a broken reply
+        // must not become a storm of calls.
+        const maxRepairs = 3;
+        var dropped = 0, repairs = 0;
         for (final item in List.of(rejected)) {
           Object? previous = item.row;
           var detail = item.detail;
           var repaired = false;
-          for (var round = 0; round < 2 && !repaired; round++) {
+          for (
+            var round = 0;
+            round < 2 && !repaired && repairs < maxRepairs;
+            round++
+          ) {
+            repairs++;
             _metrics['timeline_repair_requests'] =
                 (_metrics['timeline_repair_requests'] ?? 0) + 1;
             Map<String, dynamic>? failure;

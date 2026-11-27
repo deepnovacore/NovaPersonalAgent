@@ -87,6 +87,13 @@ void main() {
         {'a': 1},
       ]);
       expect(reader.finish('{"a":1}\n{broken\n'), ['{broken']);
+      // Many broken fragments are one card to ask for again, not one each.
+      final shards = ProfileLineReader();
+      const torn = '{"a":1}\n{broken\nnot json\n{also";\n';
+      expect(shards.add(torn), [
+        {'a': 1},
+      ]);
+      expect(shards.finish(torn), ['{broken\nnot json\n{also";']);
       reader.reset();
       expect(reader.add('{"a":1}\n'), [
         {'a': 1},
@@ -233,6 +240,41 @@ void main() {
         expect(result.coverage['timeline_repair_requests'], 1);
       },
     );
+
+    test('a reply full of broken cards asks again only a few times', () async {
+      final data = fixture(2);
+      final pipeline = TimelinePipeline(
+        cacheScope: 'repair-cap',
+        authorize: () async {},
+        complete: (stage, instructions, input) async {
+          if (stage == 'timeline_review') {
+            return Map<String, dynamic>.from(input['draft'] as Map);
+          }
+          return {'timeline': []};
+        },
+        completeLines: (stage, instructions, input, onRow) async {
+          final rows =
+              (await normalComplete(stage, instructions, input))['timeline']
+                  as List;
+          await onRow(rows[0]);
+          for (var i = 0; i < 6; i++) {
+            await onRow('{not json $i');
+          }
+        },
+      );
+      final result = await pipeline.generate(
+        data.observations,
+        data.records,
+        now: DateTime(2026, 10, 30),
+        historyComplete: true,
+      );
+      expect(jsonDecode(result.entries), hasLength(1));
+      expect(result.coverage['timeline_dropped_cards'], 6);
+      expect(
+        result.coverage['timeline_repair_requests'] as int,
+        lessThanOrEqualTo(3),
+      );
+    });
 
     test(
       'a reply that starts over voids what the first attempt wrote',

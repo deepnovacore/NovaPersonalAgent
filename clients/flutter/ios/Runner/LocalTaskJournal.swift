@@ -25,6 +25,7 @@ final class LocalTaskJournal {
       recovered[i]["summary"] = "上次执行中断，请核对结果后重新委托。"
       recovered[i].removeValue(forKey: "proposal")
       var operations = recovered[i]["operations"] as? [[String: Any]] ?? []
+      if operations.isEmpty { Self.settle(&recovered[i], reason: "execution_interrupted") }
       for j in operations.indices where operations[j]["state"] as? String == "intent" { operations[j]["state"] = "unknown" }
       recovered[i]["operations"] = operations
     }
@@ -112,15 +113,18 @@ final class LocalTaskJournal {
       operations[i]["state"] = "applied"; operations[i]["result"] = result; task["operations"] = operations
     }
   }
-  /// A [reason] marks a task that ended before any action intent was written:
-  /// it keeps the structured code and records that nothing was dispatched.
+  /// No action intent written means nothing was dispatched (intents are
+  /// written before every dispatch). Records that, with the structured code.
+  private static func settle(_ task: inout [String: Any], reason: String?) {
+    if let reason = reason { task["reason"] = reason }
+    task["dispatched_actions"] = 0; task["unresolved_actions"] = 0; task["action_in_flight"] = false
+  }
+  /// A [reason] is kept only for a task that ended before any action intent.
   func end(_ id: String, phase: String, summary: String, reason: String? = nil) throws {
     try edit(id) { task in
       guard ["running", "waiting_approval", "verifying"].contains(task["phase"] as? String ?? "") else { return }
       task["phase"] = phase; task["summary"] = summary; task.removeValue(forKey: "proposal")
-      if let reason = reason, (task["operations"] as? [Any] ?? []).isEmpty {
-        task["reason"] = reason; task["dispatched_actions"] = 0; task["unresolved_actions"] = 0; task["action_in_flight"] = false
-      }
+      if (task["operations"] as? [Any] ?? []).isEmpty { Self.settle(&task, reason: reason) }
       if phase == "interrupted" || phase == "cancelled" {
         var operations = task["operations"] as? [[String: Any]] ?? []
         for i in operations.indices where operations[i]["state"] as? String == "intent" { operations[i]["state"] = "unknown" }

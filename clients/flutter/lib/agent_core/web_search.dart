@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../mcp/mcp_client.dart';
@@ -107,6 +108,9 @@ final class WebSearch {
   /// A source that reported its limit is left alone this long.
   static const cooldown = Duration(minutes: 10);
 
+  /// A source slower than this, handshake included, is given up on.
+  static const sourceTimeout = Duration(seconds: 12);
+
   final List<WebSearchSource> sources;
   final DateTime Function() _now;
   final _limitedUntil = <String, DateTime>{};
@@ -121,7 +125,9 @@ final class WebSearch {
       }
       final String? raw;
       try {
-        raw = await source.search(query, count);
+        raw = await source.search(query, count).timeout(sourceTimeout);
+      } on TimeoutException {
+        continue;
       } on SearchFailure catch (failure) {
         if (failure.reason == 'rate_limited') {
           limited = true;
@@ -131,7 +137,13 @@ final class WebSearch {
       }
       final parsed = raw == null ? null : parse(raw);
       // Not set up, or an answer in no known shape: ask the next one.
-      if (parsed == null) continue;
+      if (parsed == null) {
+        if (raw != null && saysLimited(raw)) {
+          limited = true;
+          _limitedUntil[source.id] = _now().add(cooldown);
+        }
+        continue;
+      }
       answered = true;
       final results = parsed.take(count).toList();
       if (results.isEmpty) continue;
@@ -161,9 +173,9 @@ final class WebSearch {
 
   /// The results in [raw] as `{title, url, snippet, date?}`, or null when it
   /// is in no shape this understands. Understood are a JSON answer holding a
-  /// list of results anywhere near its top (JSON without one is no results)
-  /// and the
-  /// plain `Title:` / `URL:` blocks some servers send.
+  /// list of results anywhere near its top (an empty list there is no
+  /// results; an error, or no list at all, is no answer) and the plain
+  /// `Title:` / `URL:` blocks some servers send.
   static List<Map<String, dynamic>>? parse(String raw) {
     Object? decoded;
     try {
@@ -191,6 +203,11 @@ final class WebSearch {
       });
     }
 
+    // An error that says something is no answer, whatever else came along.
+    if (decoded is Map &&
+        (_says(decoded['error']) || _says(decoded['errors']))) {
+      return null;
+    }
     final rows = _rows(decoded, 0);
     if (rows != null) {
       for (final row in rows.whereType<Map>()) {
@@ -212,6 +229,7 @@ final class WebSearch {
       }
       return results;
     }
+    if (decoded is Map && !_hasEmpty(decoded, 0)) return null;
     if (decoded is Map || decoded is List) return results;
     for (final block
         in raw.split(RegExp(r'^Title: ', multiLine: true)).skip(1)) {
@@ -242,13 +260,35 @@ final class WebSearch {
           : null;
     }
     if (node is Map && depth < 3) {
-      for (final value in node.values) {
+      for (final MapEntry(:key, :value) in node.entries) {
+        // Help links in an error are not results.
+        if (_errorKeys.contains(key)) continue;
         final found = _rows(value, depth + 1);
         if (found != null) return found;
       }
     }
     return null;
   }
+
+  static const _errorKeys = {'error', 'errors'};
+
+  static bool _says(Object? value) => switch (value) {
+    null || false => false,
+    String() => value.trim().isNotEmpty,
+    List() => value.isNotEmpty,
+    Map() => value.isNotEmpty,
+    _ => true,
+  };
+
+  static bool _hasEmpty(Object? node, int depth) => node is List
+      ? node.isEmpty
+      : node is Map &&
+            depth < 3 &&
+            node.entries.any(
+              (entry) =>
+                  !_errorKeys.contains(entry.key) &&
+                  _hasEmpty(entry.value, depth + 1),
+            );
 
   static String _flat(Object? value) =>
       value is String ? value.replaceAll(RegExp(r'\s+'), ' ').trim() : '';

@@ -27,6 +27,12 @@ class ModelSettings {
 
   static final _projectionTails = <String, Future<void>>{};
 
+  // Bumped before every selection write, so a read() that straddles one
+  // (say an Undo rolled back) resolves the route again.
+  static final _epochs = <String, int>{};
+  int get _epoch => _epochs[_scopedKey] ?? 0;
+  void _bump() => _epochs[_scopedKey] = _epoch + 1;
+
   // Validate queued writes against the selection after an in-flight reset.
   Future<void> _serializeProjection(Future<void> Function() action) {
     final result = (_projectionTails[_scopedKey] ?? Future<void>.value()).then(
@@ -50,6 +56,7 @@ class ModelSettings {
   });
 
   Future<void> useApiKey() async {
+    _bump();
     await chatGpt.useApiKey();
     _changed();
     await clearNativeChatGpt();
@@ -167,6 +174,7 @@ class ModelSettings {
       await native.call('clearModelSettings', _nativeScope);
     }
     _projection = null;
+    _bump();
     await storage.delete(key: _scopedKey);
     await chatGpt.useApiKey();
     _changed();
@@ -174,11 +182,17 @@ class ModelSettings {
 
   Future<ModelConfiguration?> read() => _read(retry: true);
 
-  Future<ModelConfiguration?> _read({required bool retry}) async {
+  Future<ModelConfiguration?> _read({
+    required bool retry,
+    bool allowRefresh = true,
+  }) async {
+    final epoch = _epoch;
     try {
       final account = await chatGpt.active();
       if (account != null) {
-        final credentials = await chatGpt.credentials(allowRefresh: !headless);
+        final credentials = await chatGpt.credentials(
+          allowRefresh: allowRefresh && !headless,
+        );
         if (credentials['client_id'] != account['client_id']) {
           throw const AgentFailure('chatgpt_account_changed');
         }
@@ -220,10 +234,15 @@ class ModelSettings {
       }
       final config = await readApiKey();
       // An account that became active while the API record was read (Undo
-      // restores the account before the record) means that record is dormant:
+      // restores the account before the record), or any selection write
+      // meanwhile (an Undo rolled back, even to nothing), means the answer
+      // may be stale:
       // resolve the route again, once.
-      if (config != null && await chatGpt.active() != null) {
-        if (retry) return await _read(retry: false);
+      if ((config != null && await chatGpt.active() != null) ||
+          _epoch != epoch) {
+        if (retry) {
+          return await _read(retry: false, allowRefresh: allowRefresh);
+        }
         throw const AgentFailure('chatgpt_account_changed');
       }
       return config;
@@ -275,8 +294,12 @@ class ModelSettings {
   /// dormant raw write, so an API route that was not in use is never live, not
   /// even between writes. If any step fails (say the account was signed out
   /// meanwhile), the selection is put back as it was before this call and the
-  /// error is rethrown.
-  Future<void> restoreConversationSelection(Object snapshot) async {
+  /// error is rethrown. With [onlyIfCleared] (Undo of a clear) it fails with
+  /// `conversation_selection_changed` if a model was picked meanwhile.
+  Future<void> restoreConversationSelection(
+    Object snapshot, {
+    bool onlyIfCleared = false,
+  }) async {
     if (snapshot
         is! ({
           String modelKey,
@@ -295,12 +318,14 @@ class ModelSettings {
       throw StateError('conversation_snapshot_space_mismatch');
     }
     String? beforeApi, beforeActive;
+    var restored = 0;
     // Back to the state before this call: the API record first, so it is never
     // the route while a restored account is still active. Each step is tried
     // even when the other fails: a write that failed forward usually fails
     // again here, and its key never changed. Only the account choice is put
     // back, so tokens rotated meanwhile are kept.
     Future<void> rollBack() async {
+      _bump();
       try {
         await storage.write(key: snapshot.modelKey, value: beforeApi);
       } catch (_) {}
@@ -318,6 +343,10 @@ class ModelSettings {
     await _serializeProjection(() async {
       beforeApi = await storage.read(key: snapshot.modelKey);
       beforeActive = (await chatGpt.active())?['client_id'] as String?;
+      if (onlyIfCleared && (beforeApi != null || beforeActive != null)) {
+        throw StateError('conversation_selection_changed');
+      }
+      _bump();
       try {
         await _selectAccount(snapshot.active);
         await storage.write(key: snapshot.modelKey, value: snapshot.api);
@@ -326,16 +355,26 @@ class ModelSettings {
         rethrow;
       }
       _projection = null;
+      restored = _epoch;
       _changed();
       ChatGptAccounts.changes.add(null);
     });
     if (headless) return;
     try {
       // Projects whichever route is now active; an API record behind an
-      // active account is never sent.
-      await syncNative();
-    } catch (_) {
-      await _serializeProjection(rollBack);
+      // active account is never sent. No token refresh: a network hiccup must
+      // not undo the Undo.
+      await syncNative(allowRefresh: false);
+    } catch (e) {
+      // The projection is a cache; the next foreground read() refreshes it.
+      if (e is AgentFailure &&
+          e.code == 'chatgpt_foreground_refresh_required') {
+        return;
+      }
+      // Only what this Undo wrote: a model picked since stays.
+      await _serializeProjection(() async {
+        if (_epoch == restored) await rollBack();
+      });
       try {
         await syncNative();
       } catch (_) {}
@@ -408,9 +447,9 @@ class ModelSettings {
   }
 
   /// Native task settings are a cache; shared keys may change in another Space.
-  Future<void> syncNative() async {
+  Future<void> syncNative({bool allowRefresh = true}) async {
     try {
-      final config = await read();
+      final config = await _read(retry: true, allowRefresh: allowRefresh);
       if (config == null) {
         await native.call('clearModelSettings', _nativeScope);
       } else if (config.protocol != ModelProtocol.chatgptResponses) {
@@ -462,17 +501,21 @@ class ModelSettings {
               protocol: protocol,
             );
       // Dart is authoritative; a failed projection is visible and can be retried.
-      await storage.write(
-        key: _scopedKey,
-        value: jsonEncode({
-          'endpoint': value.endpoint,
-          'model': value.model,
-          'protocol': value.protocol.name,
-          'credentialId': saved.id,
-        }),
-      );
-      await chatGpt.useApiKey();
-      _projection = null;
+      // Queued with Undo, so neither overwrites the other halfway.
+      await _serializeProjection(() async {
+        _bump();
+        await storage.write(
+          key: _scopedKey,
+          value: jsonEncode({
+            'endpoint': value.endpoint,
+            'model': value.model,
+            'protocol': value.protocol.name,
+            'credentialId': saved.id,
+          }),
+        );
+        await chatGpt.useApiKey();
+        _projection = null;
+      });
       _changed();
       await _projectApiKey(value);
     } catch (_) {
@@ -489,16 +532,19 @@ class ModelSettings {
       key: '',
       protocol: ModelProtocol.local,
     );
-    await storage.write(
-      key: _scopedKey,
-      value: jsonEncode({
-        'endpoint': value.endpoint,
-        'model': value.model,
-        'protocol': value.protocol.name,
-      }),
-    );
-    await chatGpt.useApiKey();
-    _projection = null;
+    await _serializeProjection(() async {
+      _bump();
+      await storage.write(
+        key: _scopedKey,
+        value: jsonEncode({
+          'endpoint': value.endpoint,
+          'model': value.model,
+          'protocol': value.protocol.name,
+        }),
+      );
+      await chatGpt.useApiKey();
+      _projection = null;
+    });
     _changed();
     await clearNativeChatGpt();
     await _projectApiKey(value);

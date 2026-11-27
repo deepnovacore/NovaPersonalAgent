@@ -192,7 +192,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   bool get _savesAsr =>
       widget.dictationOnly ||
       (!widget.speechOnly && _draft.pipeline == VoicePipeline.cascaded);
-  bool get _savesTts => !widget.dictationOnly;
+  // As shown: the integrated pipeline offers speech only with a player.
+  bool get _savesTts =>
+      !widget.dictationOnly &&
+      (widget.speechOnly ||
+          _draft.pipeline == VoicePipeline.cascaded ||
+          _speech != null);
 
   String get _missingSaveMessage => t(
     '离线语音包已删除。下载完成后才能保存，或换一个语音服务。',

@@ -434,6 +434,42 @@ void main() {
       },
     );
 
+    testWidgets('while a chat or call runs, deleting waits and says why', (
+      tester,
+    ) async {
+      final manager = _FakeManager()
+        ..states[iosLocalLlmId] = _installed(iosLocalLlmId)
+        ..sizes[iosLocalLlmId] = 2100000000;
+      var busy = true;
+      await _pumpRow(
+        tester,
+        LocalModelRow.chat(
+          manager,
+          selections: _FakeSelections(manager.calls),
+          canDelete: () => !busy,
+        ),
+      );
+      await tester.tap(_key('localModels.chat.installed'));
+      await tester.pumpAndSettle();
+      expect(find.text('先结束当前的对话或通话，再删除。'), findsOneWidget);
+      expect(find.textContaining('释放'), findsNothing);
+      expect(manager.calls, isEmpty);
+      busy = false;
+      ScaffoldMessenger.of(
+        tester.element(_key('localModels.chat.installed')),
+      ).hideCurrentSnackBar();
+      await tester.pumpAndSettle();
+      await tester.tap(_key('localModels.chat.installed'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除，释放 2.10 GB'), findsOneWidget);
+      // A call that starts while the sheet is up still stops the deletion.
+      busy = true;
+      await tester.tap(find.text('删除，释放 2.10 GB'));
+      await tester.pumpAndSettle();
+      expect(manager.calls, isEmpty);
+      expect(find.text('先结束当前的对话或通话，再删除。'), findsOneWidget);
+    });
+
     testWidgets('a size that cannot be measured is left out of the button', (
       tester,
     ) async {

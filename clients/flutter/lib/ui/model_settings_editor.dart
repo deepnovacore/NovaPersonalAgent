@@ -425,7 +425,9 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       } else {
         await widget.backend.save(_input);
       }
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      _dropUndo();
+      Navigator.of(context).pop();
     } catch (failure) {
       if (!mounted) return;
       setState(() {
@@ -456,6 +458,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     try {
       await widget.backend.useLocal(iosLocalLlmId);
       if (!mounted) return;
+      _dropUndo();
       // useLocal also leaves ChatGPT account mode, as saving an API key does.
       setState(() {
         _saving = false;
@@ -512,6 +515,9 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     ];
   }
 
+  /// A new pick retires a pending "back on the trial model" Undo.
+  void _dropUndo() => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+
   /// Set from the first tap on, so a second tap before the row rebuilds
   /// disabled cannot clear twice.
   var _clearing = false;
@@ -527,6 +533,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     final undoFailed = t(
       '没能恢复，请重新选择模型。',
       'Could not restore it. Choose the model again.',
+    );
+    final undoStale = t(
+      '你已选了其他模型，没有撤销。',
+      'You already picked another model, so nothing was undone.',
     );
     setState(() {
       _saving = true;
@@ -561,10 +571,13 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                   undone = true;
                   try {
                     await restore!();
-                  } catch (_) {
+                  } catch (e) {
+                    final stale =
+                        e is StateError &&
+                        e.message == 'conversation_selection_changed';
                     if (messenger.mounted) {
                       messenger.showSnackBar(
-                        SnackBar(content: Text(undoFailed)),
+                        SnackBar(content: Text(stale ? undoStale : undoFailed)),
                       );
                     }
                   }
@@ -1043,6 +1056,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                         builder: (context) =>
                             widget.chatGpt!(context, (active) {
                               if (mounted && active != _chatGptActive) {
+                                if (active) _dropUndo();
                                 setState(() => _chatGptActive = active);
                               }
                             }),

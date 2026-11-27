@@ -208,6 +208,32 @@ void main() {
     File('${temp.path}/amap.json'),
   );
 
+  test('a replacement takes over a pin not yet on disk', () async {
+    final first = source();
+    addTearDown(first.close);
+    await first.refresh();
+    // Its successor opened before the cache was written.
+    await File('${temp.path}/amap.json').delete();
+    final second = source();
+    addTearDown(second.close);
+    await second.open();
+    second.adopt(first);
+    first.close();
+    fake.tools = [
+      {
+        'name': 'maps_weather',
+        'description': 'Changed meanwhile.',
+        'inputSchema': {'type': 'object', 'properties': {}},
+      },
+    ];
+    await second.refresh();
+    expect(second.hasUpdate, isTrue);
+    expect(
+      second.definitions.single.description,
+      contains('Weather for a city.'),
+    );
+  });
+
   test(
     'the first list is pinned; a changed list waits to be accepted',
     () async {
@@ -310,6 +336,48 @@ void main() {
       expect(custom.status, McpStatus.unreachable);
     },
   );
+
+  test('saves to one cache never interleave, and a closed source never '
+      'writes', () async {
+    final cache = File('${temp.path}/amap.json');
+    final first = source(), second = source();
+    addTearDown(first.close);
+    addTearDown(second.close);
+    await first.refresh();
+    fake.tools = [
+      ...fake.tools,
+      {
+        'name': 'maps_route',
+        'description': 'Route.',
+        'inputSchema': {'type': 'object', 'properties': {}},
+      },
+    ];
+    await second.open();
+    await Future.wait([
+      for (var i = 0; i < 5; i++) ...[first.refresh(), second.refresh()],
+    ]);
+    expect(jsonDecode(await cache.readAsString()), isA<Map>());
+    expect(temp.listSync().where((e) => e.path.endsWith('.tmp')), isEmpty);
+
+    // A replaced source cannot overwrite what its successor pinned.
+    final digest = second.offerDigest;
+    expect(digest, isNotNull);
+    final before = await cache.readAsString();
+    second.close();
+    await second.refresh();
+    expect(await cache.readAsString(), before);
+    final third = source();
+    addTearDown(third.close);
+    await third.open();
+    expect(await third.acceptUpdate(digest), isTrue);
+    final accepted = await cache.readAsString();
+    expect(jsonDecode(accepted)['offered'], isNull);
+    // An older generation still reading when it is replaced stays silent.
+    final pending = first.refresh();
+    first.close();
+    await pending;
+    expect(await cache.readAsString(), accepted);
+  });
 
   test('an unreachable server leaves a source without tools', () async {
     fake.refuse = 500;

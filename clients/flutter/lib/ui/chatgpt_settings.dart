@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import 'components.dart';
@@ -44,6 +46,7 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
   var _catalogRevision = 0;
   var _catalogFailed = false, _busy = false, _signingIn = false;
   _AccountNotice? _message;
+  StreamSubscription<void>? _changes;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   ModelSettings get _settings => widget.settings;
@@ -52,10 +55,16 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
   void initState() {
     super.initState();
     _reload();
+    // Kept mounted while hidden: account changes made elsewhere (the local
+    // model picked, a token dropped) must show. [_run] reloads its own.
+    _changes = ChatGptAccounts.changes.stream.listen((_) {
+      if (mounted && !_busy) _reload(catalogIfChanged: true);
+    });
   }
 
   @override
   void dispose() {
+    _changes?.cancel();
     // Nothing is left to finish a sign-in nobody is waiting for.
     if (_signingIn) _settings.chatGpt.cancelSignIn();
     super.dispose();
@@ -66,7 +75,8 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
       .getInheritedWidgetOfExactType<ChatGptActivity>()
       ?.report(busy: _busy, signingIn: _signingIn);
 
-  Future<void> _reload() async {
+  Future<void> _reload({bool catalogIfChanged = false}) async {
+    final before = _data?['active'];
     try {
       _data = await _settings.chatGpt.metadata();
     } catch (_) {
@@ -76,6 +86,7 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
     setState(() => _data ??= {'accounts': <dynamic>[]});
     widget.onActiveChanged?.call(_data!['active'] != null);
     // The account in use offers its models without being asked.
+    if (catalogIfChanged && before == _data!['active']) return;
     await _loadCatalog();
   }
 

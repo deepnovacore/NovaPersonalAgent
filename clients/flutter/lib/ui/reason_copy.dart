@@ -327,4 +327,69 @@ const _reasons = <String, (String, String)>{
     '已核对执行结果，可以继续任务',
     'The result has been checked; the task can continue',
   ),
+  'foreground_required': ('需要先回到 Nova，再试一次', 'Open Nova and try again'),
+  'permission_denied': ('没有获得允许', 'Not allowed'),
+  'permission_required_in_settings': (
+    '需要在系统设置里允许完整访问',
+    'Allow full access in system Settings',
+  ),
+  'cancelled': ('已停止', 'Stopped'),
+  'chatgpt_sign_in_required': ('需要重新登录 ChatGPT', 'Sign in to ChatGPT again'),
+  'model_request_failed': (
+    '模型这次没有回应，请稍后再试',
+    'The model did not answer. Try again in a moment',
+  ),
+  'local_runtime_unavailable': (
+    '本机执行环境暂时不可用',
+    'The on-device runtime is unavailable right now',
+  ),
+  'version_conflict': (
+    '内容刚被改过，请刷新后再试',
+    'It just changed. Refresh and try again',
+  ),
+  'item_not_found': (
+    '没找到这一项，可能已被删除',
+    'That item was not found; it may have been deleted',
+  ),
+  'stale_approval': ('这次确认已过期，请重新确认', 'This approval expired. Confirm again'),
+  'life_tool_unavailable_or_conflict': (
+    '日程或待办暂时改不了，请稍后再试',
+    'Calendar or to-dos cannot be changed right now. Try again later',
+  ),
+  'local_model_missing': (
+    '端侧模型还没下载，请先选择并下载一个模型',
+    'The on-device model is not downloaded. Choose and download one first',
+  ),
+  'local_model_unavailable': (
+    '端侧模型暂时不可用',
+    'The on-device model is unavailable right now',
+  ),
+  'local_model_background': (
+    '端侧模型只在 Nova 打开时运行，回到 Nova 后再试',
+    'The on-device model runs only while Nova is open. Come back and try again',
+  ),
+  'local_model_unsupported': (
+    '这台设备运行不了这个端侧模型，请换一个模型',
+    'This device cannot run that on-device model. Choose another one',
+  ),
+  'local_model_not_loaded': (
+    '端侧模型还没加载好，请再试一次',
+    'The on-device model has not loaded yet. Try again',
+  ),
+  'local_model_busy': (
+    '端侧模型正在处理别的请求，请稍后再试',
+    'The on-device model is busy. Try again in a moment',
+  ),
+  'local_model_load_failed': (
+    '端侧模型加载失败，可能是内存不够',
+    'The on-device model failed to load, possibly for lack of memory',
+  ),
+  'local_model_context_overflow': (
+    '对话太长，端侧模型装不下，请开个新对话',
+    'The chat is too long for the on-device model. Start a new chat',
+  ),
+  'local_model_failed': (
+    '端侧模型这次出错了，请再试一次',
+    'The on-device model failed this time. Try again',
+  ),
 };

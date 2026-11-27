@@ -63,6 +63,21 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
+  test(
+    'a key that no longer resolves keeps its choice and fails closed',
+    () async {
+      final settings = VoiceSettings();
+      final saved = await settings.save(configured());
+      final id = saved.integrated.credentialId;
+      expect(id, isNotNull);
+      await settings.credentials.delete(id!);
+      // No key reaches a session: the read refuses instead.
+      await expectLater(settings.read(), throwsA(isA<AgentFailure>()));
+      // Still the one the user chose, never cleared nor swapped for another.
+      expect((await settings.readDraft())!.integrated.credentialId, id);
+    },
+  );
+
   test('secure round trip is independent of text settings', () async {
     const storage = FlutterSecureStorage();
     await storage.write(key: ModelSettings.storageKey, value: 'text-config');

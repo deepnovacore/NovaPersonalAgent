@@ -159,7 +159,10 @@ class CalendarEvidenceSource implements EvidenceSource {
 
   Future<List<Map>> _rows(String scope, Map<String, dynamic> input) async {
     try {
-      final result = await query({'scope': scope, ...input});
+      // Never prompts: only an explicit chat ask may.
+      final result = await query(
+        {'scope': scope, ...input}..remove('request_permission'),
+      );
       if (result['available'] != true || result['items'] is! List) {
         return const [];
       }

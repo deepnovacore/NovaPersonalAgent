@@ -389,6 +389,8 @@ class AgentCoreHost extends ChangeNotifier {
     if (!turn.written) {
       // Stopped before its message was stored: nothing reached the chat.
       if (error == 'cancelled') error = null;
+      _turn = null;
+      _changed();
       return true;
     }
     if (time == null) return false;

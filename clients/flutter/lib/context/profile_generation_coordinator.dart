@@ -283,6 +283,13 @@ class ProfileGenerationCoordinator extends ChangeNotifier
           .add(const Duration(minutes: 2))
           .millisecondsSinceEpoch;
       await _save();
+      if (!_disposed && !_foreground) {
+        // Left during the save: not a failed attempt, and no 2-minute wait.
+        _backgrounded = true;
+        _record['backgrounded'] = true;
+        _record.remove('next_at');
+        await _save();
+      }
       if (_disposed || !_foreground || manuallyPaused) return;
       phase = ProfileGenerationPhase.working;
       code = null;
@@ -490,7 +497,7 @@ class ProfileGenerationCoordinator extends ChangeNotifier
   void setForeground(bool value) {
     _foreground = value;
     if (!value) {
-      if (working) {
+      if (working || _record['status'] == 'running') {
         _backgrounded = true;
         _record['backgrounded'] = true;
         unawaited(_save().catchError((Object _) {}));

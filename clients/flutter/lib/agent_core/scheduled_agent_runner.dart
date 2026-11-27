@@ -312,6 +312,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         mutate: life.mutate,
         hasConflict: () => life.hasConflict,
         fetch: SafeWebFetch().fetch,
+        guardedFetch: SafeWebFetch().fetch,
         search: search,
         workspace: workspace,
         // Each host owns cancellation; native execution coordinates the shared root.

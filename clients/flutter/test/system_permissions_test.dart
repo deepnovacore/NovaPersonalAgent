@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/permissions/system_permissions.dart';
@@ -166,6 +167,77 @@ void main() {
     expect(backend.calls.last, SystemPermission.notifications);
     backend.dialogs.last.complete(PermissionStatus.granted);
     expect(await again, PermissionStatus.granted);
+  });
+
+  testWidgets('a queued request survives the inactive moment after a dialog '
+      'but not leaving the screen', (tester) async {
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final backend = _ManualBackend()
+      ..current.addAll({
+        PermissionPart.calendar: PermissionStatus.notDetermined,
+        PermissionPart.reminders: PermissionStatus.notDetermined,
+        PermissionPart.notifications: PermissionStatus.notDetermined,
+      });
+    // The real lifecycle checks, as on a phone.
+    final permissions = PermissionCoordinator(backend: backend);
+    await tester.runAsync(permissions.refresh);
+    late PermissionStatus calendar, notifications;
+    unawaited(
+      permissions
+          .request(SystemPermission.calendar)
+          .then((value) => calendar = value),
+    );
+    unawaited(
+      permissions
+          .request(SystemPermission.notifications)
+          .then((value) => notifications = value),
+    );
+    await tester.pump();
+    expect(backend.calls, [SystemPermission.calendar]);
+    // The first dialog is answered while iOS still reports inactive.
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    backend.dialogs.single.complete(PermissionStatus.granted);
+    await tester.pump();
+    expect(calendar, PermissionStatus.granted);
+    expect(backend.calls, [
+      SystemPermission.calendar,
+      SystemPermission.notifications,
+    ], reason: 'inactive is not off screen');
+    backend.dialogs.last.complete(PermissionStatus.granted);
+    await tester.pump();
+    expect(notifications, PermissionStatus.granted);
+
+    permissions.dispose();
+
+    // Really leaving (hidden, then paused) still drops a queued one.
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final later = _ManualBackend()
+      ..current.addAll({
+        PermissionPart.calendar: PermissionStatus.notDetermined,
+        PermissionPart.reminders: PermissionStatus.notDetermined,
+        PermissionPart.notifications: PermissionStatus.notDetermined,
+      });
+    final leaving = PermissionCoordinator(backend: later);
+    await tester.runAsync(leaving.refresh);
+    unawaited(leaving.request(SystemPermission.notifications));
+    unawaited(
+      leaving
+          .request(SystemPermission.calendar)
+          .then((value) => calendar = value),
+    );
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    later.dialogs.single.complete(PermissionStatus.granted);
+    await tester.pump();
+    expect(later.calls, [SystemPermission.notifications]);
+    expect(calendar, PermissionStatus.notDetermined);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    leaving.dispose();
   });
 
   test(

@@ -152,6 +152,32 @@ void main() {
     expect(day['relation'], 'app');
   });
 
+  test('context reads never ask for calendar access', () async {
+    final asked = <Map<String, dynamic>>[];
+    final calendar = CalendarEvidenceSource((input) async {
+      asked.add(input);
+      return _calendar(input);
+    });
+    await calendar.read(now.subtract(const Duration(days: 1)), now);
+    expect(asked, isNotEmpty);
+    expect(
+      asked.any((input) => input.containsKey('request_permission')),
+      isFalse,
+    );
+  });
+
+  test('a Space releases only the phone sources it registered', () {
+    final first = <EvidenceSource>[FixedSource('chat', const [])];
+    final second = <EvidenceSource>[FixedSource('chat', const [])];
+    EvidenceHub.register(first);
+    // The next Space starts before the one it replaces is disposed.
+    EvidenceHub.register(second);
+    EvidenceHub.release(first);
+    expect(EvidenceHub.localSources, same(second));
+    EvidenceHub.release(second);
+    expect(EvidenceHub.localSources, isEmpty);
+  });
+
   test('host cards pass the shared validation and need no model', () async {
     final calendar = CalendarEvidenceSource(calendarQuery);
     final records = await calendar.read(

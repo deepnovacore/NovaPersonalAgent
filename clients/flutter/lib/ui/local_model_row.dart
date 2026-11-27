@@ -30,6 +30,7 @@ class LocalModelRow extends StatefulWidget {
     required this.voicePack,
     required this.language,
     this.selections,
+    this.canDelete,
   });
 
   /// SenseVoice and Kokoro, downloaded and removed together.
@@ -38,6 +39,7 @@ class LocalModelRow extends StatefulWidget {
     Key? key,
     String language = 'zh',
     LocalModelSelections? selections,
+    bool Function()? canDelete,
   }) => LocalModelRow._(
     key: key ?? const ValueKey('localModels.voicePack'),
     manager: manager,
@@ -45,6 +47,7 @@ class LocalModelRow extends StatefulWidget {
     voicePack: true,
     language: language,
     selections: selections,
+    canDelete: canDelete,
   );
 
   /// The one on-device chat model.
@@ -53,6 +56,7 @@ class LocalModelRow extends StatefulWidget {
     Key? key,
     String language = 'zh',
     LocalModelSelections? selections,
+    bool Function()? canDelete,
   }) => LocalModelRow._(
     key: key ?? const ValueKey('localModels.chat'),
     manager: manager,
@@ -60,6 +64,7 @@ class LocalModelRow extends StatefulWidget {
     voicePack: false,
     language: language,
     selections: selections,
+    canDelete: canDelete,
   );
 
   final LocalModelManager manager;
@@ -72,6 +77,10 @@ class LocalModelRow extends StatefulWidget {
   /// say so beforehand.
   final LocalModelSelections? selections;
 
+  /// False while a chat turn or a call may be using the engines: deleting
+  /// would unload them mid-answer.
+  final bool Function()? canDelete;
+
   @override
   State<LocalModelRow> createState() => _LocalModelRowState();
 }
@@ -82,6 +91,10 @@ class _LocalModelRowState extends State<LocalModelRow> {
   /// Refusals that come back from [LocalModelManager.download] without an
   /// event (the model is being deleted, for one).
   final _refused = <String, String>{};
+
+  /// Per model, so a status read that finishes after a newer one (or after
+  /// progress) never puts an older state back.
+  final _reads = <String, int>{};
   StreamSubscription<LocalModelEvent>? _events;
   var _deleting = false, _asking = false, _deleteFailed = false;
 
@@ -134,10 +147,13 @@ class _LocalModelRowState extends State<LocalModelRow> {
     super.dispose();
   }
 
+  int _nextRead(String id) => _reads[id] = (_reads[id] ?? 0) + 1;
+
   Future<void> _refresh(String id) async {
+    final read = _nextRead(id);
     try {
       final status = await _manager.status(id);
-      if (mounted) setState(() => _status[id] = status);
+      if (mounted && _reads[id] == read) setState(() => _status[id] = status);
     } catch (_) {
       // The row keeps what it showed; the next event asks again.
     }
@@ -147,6 +163,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
     if (!widget.ids.contains(event.id) || !mounted) return;
     switch (event) {
       case LocalModelProgressEvent(:final receivedBytes, :final totalBytes):
+        _nextRead(event.id);
         setState(
           () => _status[event.id] = LocalModelStatus(
             event.id,
@@ -217,9 +234,23 @@ class _LocalModelRowState extends State<LocalModelRow> {
     return t('删除后需要重新下载才能再用。', 'You will need to download it again to use it.');
   }
 
+  /// False, with the reason shown, while the engines may be in use.
+  bool _mayDelete() {
+    if (widget.canDelete?.call() != false) return true;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          t('先结束当前的对话或通话，再删除。', 'Finish the chat or call first, then delete.'),
+        ),
+      ),
+    );
+    return false;
+  }
+
   Future<void> _confirmDelete() async {
     final selections = widget.selections;
     if (selections == null || _asking || _deleting) return;
+    if (!_mayDelete()) return;
     setState(() {
       _asking = true;
       _deleteFailed = false;
@@ -259,6 +290,8 @@ class _LocalModelRowState extends State<LocalModelRow> {
       ],
     );
     if (choice != 'delete' || !mounted) return;
+    // A chat or call may have started while the sheet was up.
+    if (!_mayDelete()) return;
     setState(() => _deleting = true);
     final deleted = await _delete(manager, selections, ids);
     if (!mounted) return;

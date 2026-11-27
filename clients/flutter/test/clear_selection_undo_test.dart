@@ -302,6 +302,37 @@ void main() {
     },
   );
 
+  test('Undo never overwrites a model picked after the clear', () async {
+    final native = _Native();
+    final settings = ModelSettings(native: native);
+    await settings.save(
+      endpoint: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      key: 'old-secret',
+      protocol: ModelProtocol.responses,
+    );
+    final restore = await clearConversationSelectionWithUndo(settings);
+    await settings.save(
+      endpoint: 'https://api.moonshot.cn/v1',
+      model: 'kimi-k2',
+      key: 'new-secret',
+      protocol: ModelProtocol.responses,
+    );
+    final picked = await settings.storage.readAll();
+    await expectLater(
+      restore!(),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'conversation_selection_changed',
+        ),
+      ),
+    );
+    expect(await settings.storage.readAll(), picked);
+    expect((await settings.read())!.key, 'new-secret');
+  });
+
   test('a failed projection puts the trial model back', () async {
     final native = _Native();
     final settings = ModelSettings(native: native);

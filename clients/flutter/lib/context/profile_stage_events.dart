@@ -134,8 +134,9 @@ class ProfileLineReader {
         // Falls through to the raw lines.
       }
     }
-    // Lines that are not objects: each is one card to ask for again.
-    out.addAll(_raw);
+    // Lines that are not objects: together one card to ask for again, not
+    // one repair per fragment.
+    out.add(_raw.join('\n'));
     _raw = [];
     return out;
   }

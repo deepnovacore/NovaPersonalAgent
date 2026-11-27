@@ -36,6 +36,7 @@ import '../agent_core/agent_core_host.dart';
 import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
+import '../agent_core/chatgpt_accounts.dart';
 import '../ui/chatgpt_settings.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
@@ -104,7 +105,9 @@ Future<Future<void> Function()?> clearConversationSelectionWithUndo(
   final snapshot = await settings.snapshotConversationSelection();
   await settings.clearConversationSelection();
   if (snapshot == null) return null;
-  return () => settings.restoreConversationSelection(snapshot);
+  // Undo never overwrites a model picked after the clear.
+  return () =>
+      settings.restoreConversationSelection(snapshot, onlyIfCleared: true);
 }
 
 /// A spoken message just sent, which the user may still take back.
@@ -198,6 +201,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   final _picker = ImagePicker();
   final _unknownVisionShown = <String>{};
   bool? hasCustomModel;
+  StreamSubscription<void>? _modelSub, _accountSub;
+  int _readSeq = 0;
   bool get _experienceDefault =>
       widget.host.experienceModel != null && hasCustomModel == false;
   PhoneDictation? dictation;
@@ -278,8 +283,17 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
     });
+    _watchModel();
     _readModel();
     _changed();
+  }
+
+  // Selection changes made outside the settings sheet (an Undo after it
+  // closed) must reach the composer too.
+  void _watchModel() {
+    _modelSub?.cancel();
+    _modelSub = widget.host.settings.changes.listen((_) => _readModel());
+    _accountSub ??= ChatGptAccounts.changes.stream.listen((_) => _readModel());
   }
 
   void _draftChanged() {
@@ -511,6 +525,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   Future<void> _readModel() async {
     final host = widget.host;
+    final seq = ++_readSeq;
     bool? selected;
     try {
       final value = await host.settings.read();
@@ -524,7 +539,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         }
       }
     }
-    if (mounted && identical(widget.host, host)) {
+    if (mounted && identical(widget.host, host) && seq == _readSeq) {
       setState(() {
         hasCustomModel = selected;
       });
@@ -574,6 +589,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       oldWidget.host.store.removeListener(_changed);
       widget.host.addListener(_changed);
       widget.host.store.addListener(_changed);
+      _watchModel();
     }
     if (oldWidget.conversationId != widget.conversationId) {
       unawaited(dictation?.cancel());
@@ -599,6 +615,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.bottomReserve?.removeListener(_reserveChanged);
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
+    _modelSub?.cancel();
+    _accountSub?.cancel();
     _spoken?.expiry.cancel();
     _tooLate?.cancel();
     _lifecycle?.dispose();
@@ -1130,6 +1148,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         'experience_attachments_unsupported',
         'experience_quota_exceeded',
         'model_vision_unsupported',
+        'local_model_missing',
+        'local_model_unsupported',
       }.contains(code);
 
   String _error(String code) => switch (code) {
@@ -1263,6 +1283,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     'tool_round_limit' => t(
       '已达到本轮操作上限，可以继续对话。',
       'This turn reached its action limit. You can continue chatting.',
+    ),
+    _ when code.startsWith('local_model_') && hasReasonCopy(code) => reasonCopy(
+      code,
+      language: widget.language,
     ),
     _ => t(
       '这次没做完，进度都留着。说「继续」我接着来。',

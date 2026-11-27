@@ -495,6 +495,21 @@ void main() {
     },
   );
 
+  test('the low-space refusal names what must be freed', () async {
+    final big = _llm();
+    (big['files'] as List).first['bytes'] = 3 * _gib;
+    // About 3.5 GB needed with the margin, 2.5 GB free: 1 GB short.
+    final transport = FakeTransport({})..free = 5 * _gib ~/ 2;
+    await expectLater(
+      _manager(transport, models: [big]).download(iosLocalLlmId),
+      throwsA(
+        isA<LocalModelException>()
+            .having((error) => error.code, 'code', 'insufficient_space')
+            .having((error) => error.message, 'message', contains('约 1 GB')),
+      ),
+    );
+  });
+
   test('concurrent downloads of one model share one transfer', () async {
     final transport = FakeTransport({'$_ms/$iosLocalLlmId.gguf': _model})
       ..holdAt = 1000

@@ -75,6 +75,19 @@ int timelineDaysBetween(DateTime from, DateTime to) => DateTime.utc(
   to.day,
 ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
 
+bool _openTodo(Map row) =>
+    row['status'] != 'done' && row['status'] != 'cancelled';
+
+/// The day group an item sits in. An open todo past its due day is still
+/// today's work, so it sits under [today].
+DateTime? _dayOf(Map item, DateTime today) {
+  final todo = item[_todo];
+  if (todo is! Map) return timelineEntryDay(item);
+  final due = timelineTodoDue(todo);
+  if (due != null && _openTodo(todo) && due.isBefore(today)) return today;
+  return due;
+}
+
 /// The same dated brief cards for local publications and Host snapshots.
 class TimelineBriefs extends StatefulWidget
     implements TimelineBriefSummary, TimelineOpeningSource, TimelineTodoHost {
@@ -117,6 +130,52 @@ class TimelineBriefs extends StatefulWidget
         day != null &&
         DateUtils.isSameDay(day, now);
   }).length;
+  /// The page order, before paging. Day groups: today, then the days ahead
+  /// (nearest first), then the days behind (newest first), then undated.
+  /// Within a day: open todos (overdue first), then the generated cards,
+  /// then completed todos.
+  static List<Map> order(Iterable<Map> items, DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    int compareDays(DateTime? a, DateTime? b) {
+      if (a == null || b == null) return a == b ? 0 : (a == null ? 1 : -1);
+      int bucket(DateTime day) => DateUtils.isSameDay(day, today)
+          ? 0
+          : day.isAfter(today)
+          ? 1
+          : 2;
+      final (ba, bb) = (bucket(a), bucket(b));
+      if (ba != bb) return ba - bb;
+      return ba == 1 ? a.compareTo(b) : b.compareTo(a);
+    }
+
+    int rank(Map item) {
+      final todo = item[_todo];
+      if (todo is! Map) return 2;
+      if (!_openTodo(todo)) return 3;
+      final due = timelineTodoDue(todo);
+      return due != null && due.isBefore(today) ? 0 : 1;
+    }
+
+    final rows = [
+      for (final item in items) (item, _dayOf(item, today), rank(item)),
+    ];
+    rows.sort((a, b) {
+      final day = compareDays(a.$2, b.$2);
+      if (day != 0) return day;
+      if (a.$3 != b.$3) return a.$3 - b.$3;
+      if (a.$1[_todo] is Map && b.$1[_todo] is Map) {
+        final (ad, bd) = (
+          timelineTodoDue(a.$1[_todo] as Map),
+          timelineTodoDue(b.$1[_todo] as Map),
+        );
+        if (ad != null && bd != null && ad != bd) return ad.compareTo(bd);
+        return 0;
+      }
+      return _observed(b.$1).compareTo(_observed(a.$1));
+    });
+    return [for (final row in rows) row.$1];
+  }
+
   @override
   State<TimelineBriefs> createState() => _TimelineBriefsState();
 }
@@ -143,63 +202,10 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
   /// Today, as the page sees it.
   DateTime _today = DateTime.now();
 
-  static bool _openTodo(Map row) =>
-      row['status'] != 'done' && row['status'] != 'cancelled';
+  DateTime? _itemDay(Map item) => _dayOf(item, _today);
 
-  /// The day group an item sits in. An open todo past its due day is still
-  /// today's work, so it sits under today.
-  DateTime? _itemDay(Map item) {
-    final todo = item[_todo];
-    if (todo is! Map) return timelineEntryDay(item);
-    final due = timelineTodoDue(todo);
-    if (due != null && _openTodo(todo) && due.isBefore(_today)) return _today;
-    return due;
-  }
-
-  /// Day groups: today, then the days ahead (nearest first), then the days
-  /// behind (newest first), then the undated group.
-  int _compareDays(DateTime? a, DateTime? b) {
-    if (a == null || b == null) return a == b ? 0 : (a == null ? 1 : -1);
-    int bucket(DateTime day) => DateUtils.isSameDay(day, _today)
-        ? 0
-        : day.isAfter(_today)
-        ? 1
-        : 2;
-    final (ba, bb) = (bucket(a), bucket(b));
-    if (ba != bb) return ba - bb;
-    return ba == 1 ? a.compareTo(b) : b.compareTo(a);
-  }
-
-  /// Within a day: open todos (overdue first), then the generated cards,
-  /// then completed todos.
-  int _rank(Map item) {
-    final todo = item[_todo];
-    if (todo is! Map) return 2;
-    if (!_openTodo(todo)) return 3;
-    final due = timelineTodoDue(todo);
-    return due != null && due.isBefore(_today) ? 0 : 1;
-  }
-
-  List<Map> _ordered(Iterable<Map> items) {
-    final rows = [
-      for (final item in items) (item, _itemDay(item), _rank(item)),
-    ];
-    rows.sort((a, b) {
-      final day = _compareDays(a.$2, b.$2);
-      if (day != 0) return day;
-      if (a.$3 != b.$3) return a.$3 - b.$3;
-      if (a.$1[_todo] is Map && b.$1[_todo] is Map) {
-        final (ad, bd) = (
-          timelineTodoDue(a.$1[_todo] as Map),
-          timelineTodoDue(b.$1[_todo] as Map),
-        );
-        if (ad != null && bd != null && ad != bd) return ad.compareTo(bd);
-        return 0;
-      }
-      return _observed(b.$1).compareTo(_observed(a.$1));
-    });
-    return [for (final row in rows) row.$1];
-  }
+  List<Map> _ordered(Iterable<Map> items) =>
+      TimelineBriefs.order(items, _today);
 
   @override
   Widget build(BuildContext context) {
@@ -228,38 +234,49 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
       for (final row in rows)
         if (!_openTodo(row)) todoItem(row),
     ]);
-    final shown = paged.take(visible).toList();
     // Only a card on screen takes in the todos it cites, so nothing shows
     // twice and nothing hides behind a card that is not shown. When several
     // cards on screen cite one todo, the first one shown takes it.
     final byId = {for (final row in rows) '${row['id']}': row};
-    final folded = <String, List<Map<String, dynamic>>>{};
-    final taken = <String>{};
-    for (final entry in shown) {
-      if (entry[_todo] is Map) continue;
-      final refs = entry['evidence_ids'] is List
-          ? entry['evidence_ids'] as List
-          : const [];
-      for (final ref in refs) {
-        if (ref is! String || !ref.startsWith(timelineTodoEvidencePrefix)) {
-          continue;
-        }
-        final id = ref.substring(timelineTodoEvidencePrefix.length);
-        final row = byId[id];
-        if (row != null && taken.add(id)) {
-          folded.putIfAbsent('${entry['key']}', () => []).add(row);
-        }
-      }
-    }
-    _folded = folded;
+    var folded = <String, List<Map<String, dynamic>>>{};
+    var taken = <String>{};
     bool standalone(Map item) =>
         item[_todo] is! Map || !taken.contains('${(item[_todo] as Map)['id']}');
+    // A completed todo folded into a card takes no place: the window widens
+    // until it holds [visible] items of its own.
+    var window = visible;
+    List<Map> shown;
+    while (true) {
+      shown = paged.take(window).toList();
+      folded = {};
+      taken = {};
+      for (final entry in shown) {
+        if (entry[_todo] is Map) continue;
+        final refs = entry['evidence_ids'] is List
+            ? entry['evidence_ids'] as List
+            : const [];
+        for (final ref in refs) {
+          if (ref is! String || !ref.startsWith(timelineTodoEvidencePrefix)) {
+            continue;
+          }
+          final id = ref.substring(timelineTodoEvidencePrefix.length);
+          final row = byId[id];
+          if (row != null && taken.add(id)) {
+            folded.putIfAbsent('${entry['key']}', () => []).add(row);
+          }
+        }
+      }
+      final count = shown.where(standalone).length;
+      if (count >= visible || window >= paged.length) break;
+      window += visible - count;
+    }
+    _folded = folded;
     final items = _ordered([
       ...shown.where(standalone),
       for (final row in open)
         if (!taken.contains('${row['id']}')) todoItem(row),
     ]);
-    final rest = paged.skip(visible).where(standalone).length;
+    final rest = paged.skip(window).where(standalone).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

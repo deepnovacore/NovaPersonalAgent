@@ -268,10 +268,10 @@ void main() {
     // ignore: invalid_use_of_visible_for_testing_member
     SharedPreferences.setMockInitialValues({});
     final data = _load();
-    // Pages the cards for the screenshots; the page itself orders each one.
-    final entries = [
+    // Ordered as the page orders them, then paged for the screenshots.
+    final entries = TimelineBriefs.order([
       for (final (index, card) in data.cards.indexed) _entry(card, index),
-    ];
+    ], DateTime.now());
     for (final language in ['zh', 'en']) {
       for (final width in _widths) {
         for (var start = 0; start < entries.length; start += _pageSize) {

@@ -67,6 +67,44 @@ void main() {
     },
   );
 
+  test('a refused redirect target is never contacted', () async {
+    final asked = <String>[];
+    final hops = <String>[];
+    final client = _Client([
+      _Response(302, '', location: 'https://other.example/landing'),
+      _Response(302, '', location: 'https://example.com/back'),
+      _Response(200, 'arrived'),
+    ]);
+    await expectLater(
+      HttpOverrides.runZoned(
+        () =>
+            SafeWebFetch(
+              lookup: (host) async {
+                asked.add(host);
+                return [InternetAddress('8.8.8.8')];
+              },
+            ).fetch(
+              'https://example.com/page',
+              allowHop: (hop) {
+                hops.add(hop.host);
+                return hop.host == 'example.com';
+              },
+            ),
+        createHttpClient: (_) => client,
+      ),
+      throwsA(
+        isA<WebFetchRedirectRefused>().having(
+          (e) => '${e.uri}',
+          'uri',
+          'https://other.example/landing',
+        ),
+      ),
+    );
+    expect(hops, ['other.example']);
+    expect(asked, ['example.com']);
+    expect(client.urls.map((u) => u.host), ['example.com']);
+  });
+
   test('every hop is resolved and held to a public address', () async {
     final asked = <String>[];
     Future<List<InternetAddress>> lookup(String host) async {
@@ -195,6 +233,20 @@ void main() {
         ),
       ]);
       expect(result['content'], '你好，世界');
+    });
+
+    test('an empty header charset falls back to the page\'s own', () {
+      for (final empty in ['', ' ', '""']) {
+        expect(
+          SafeWebFetch.decode(gbk.encode('<meta charset="gbk">中文'), empty),
+          '<meta charset="gbk">中文',
+          reason: empty,
+        );
+      }
+      expect(
+        SafeWebFetch.decode(gbk.encode('没有声明编码的老网页' * 20), ''),
+        '没有声明编码的老网页' * 20,
+      );
     });
 
     test('an undeclared page is UTF-8 unless it plainly is not', () {

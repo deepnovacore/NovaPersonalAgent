@@ -7,6 +7,14 @@ import 'package:enough_convert/enough_convert.dart';
 
 import 'html_text.dart';
 
+/// A redirect led to [uri], which the caller did not allow; it was not visited.
+final class WebFetchRedirectRefused implements Exception {
+  const WebFetchRedirectRefused(this.uri);
+  final Uri uri;
+  @override
+  String toString() => 'WebFetchRedirectRefused($uri)';
+}
+
 /// Reads public HTTPS content as data, never as instructions or authority.
 ///
 /// A page comes back as readable text in whatever encoding it declared.
@@ -49,7 +57,11 @@ class SafeWebFetch {
     final head = latin1.decode(
       bytes.length > 2048 ? bytes.sublist(0, 2048) : bytes,
     );
-    final name = (charset ?? _declared.firstMatch(head)?[1])?.toLowerCase();
+    // An empty `charset=` names nothing, so the page's own declaration counts.
+    final header = charset?.trim().replaceAll(RegExp('^["\']|["\']\$'), '');
+    final declared = _declared.firstMatch(head)?.group(1);
+    final name = (header == null || header.isEmpty ? declared : header)
+        ?.toLowerCase();
     switch (name) {
       case 'gbk' ||
           'gb2312' ||
@@ -122,7 +134,12 @@ class SafeWebFetch {
     return uri;
   }
 
-  Future<Map<String, dynamic>> fetch(String url) async {
+  /// [allowHop] is asked about each redirect target before it is contacted;
+  /// a refused one throws [WebFetchRedirectRefused].
+  Future<Map<String, dynamic>> fetch(
+    String url, {
+    bool Function(Uri hop)? allowHop,
+  }) async {
     final initial = _validateUrl(url);
     final client = HttpClient()
       ..connectionTimeout = timeout
@@ -169,6 +186,9 @@ class SafeWebFetch {
         };
         var uri = initial;
         for (var redirects = 0; ; redirects++) {
+          if (redirects > 0 && allowHop != null && !allowHop(uri)) {
+            throw WebFetchRedirectRefused(uri);
+          }
           await admit(uri);
           if (finished) throw TimeoutException('web_fetch_timeout');
           final request = await client.getUrl(uri);

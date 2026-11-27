@@ -131,11 +131,11 @@ Build 任务（每个任务 2 次）：4B 16/16；2B 11/16。
 - **本地视觉**：runtime 的模型目录把 `self-hosted` 标为纯文本，需要按本地模型的能力放开图片输入。
 - **mobile-use**：桌面执行器的 `EXECUTOR_BASE_URL/MODEL/MODEL_FAMILY` 指向本地 VLM。
 - **语音级联**：基于 sherpa-onnx、兼容现有 self-hosted ASR/TTS 协议的本地语音服务，加上设置页的 ASR/TTS 卡片。
-- **iOS**：非界面部分已在 `feat/ios-local-models` 实现，见下一节；界面入口、真机端到端验证未完成。
+- **iOS**：见下一节；真机端到端验证未完成。
 
 ## iOS 端侧模型
 
-状态：非界面部分已实现（`feat/ios-local-models`），界面入口等 UI 评审通过后再做。Flutter 应用里的整条链路还没有在真机上端到端跑过。
+状态：非界面部分和界面入口（模型服务页、对话模型页「本地」分段、语音服务的本机离线语音）都已实现。Flutter 应用里的整条链路还没有在真机上端到端跑过。
 
 ### 边界
 
