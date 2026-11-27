@@ -1122,7 +1122,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   /// Hands [text] to the main chat without touching what is written there.
   void _discuss(String text) {
     _show(() => tab = HomeTab.chat);
-    drafts.append('chat:main', text);
+    drafts.append('chat:main', text, offered: true);
   }
 
   late final _mode = DictationMode(chat)..addListener(_changed);
@@ -2101,7 +2101,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           ),
           onSettings: () => _settings(controller!),
           onDelegate: _discuss,
-          onSharedIdea: _ideaLanguage == null ? null : _sendIdea,
+          onSharedIdea: _ideaLanguage == null ? null : _discuss,
         ),
       ),
     ],

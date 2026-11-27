@@ -21,6 +21,9 @@ class LifeToolBridge {
     }
   });
   void detach() => channel.setMethodCallHandler(null);
+  static String _short(String note) => note.runes.length <= 120
+      ? note
+      : '${String.fromCharCodes(note.runes.take(120))}…';
   Future<Map<String, dynamic>> handle(
     String method,
     Map<String, dynamic> args,
@@ -30,15 +33,28 @@ class LifeToolBridge {
       final life = repository.life;
       return {
         'todos': (life['todos'] as List).take(100).toList(),
+        // Newest first and short, so ideas cannot crowd out the request.
+        'ideas': [
+          for (final row
+              in (life['ideas'] as List).reversed
+                  .where((r) => r['status'] != 'archived')
+                  .take(50))
+            {
+              for (final key in ['id', 'title', 'status', 'version', 'goal_id'])
+                key: row[key],
+              'note': _short('${row['note'] ?? ''}'),
+            },
+        ],
         'goals': life['goals'],
         'todo_limit': 100,
+        'idea_limit': 50,
       };
     }
     if (!['validate', 'mutate'].contains(method)) {
       throw StateError('unsupported_life_tool');
     }
     final input = Map<String, dynamic>.from(args['input'] as Map);
-    if (!['todo', 'goal'].contains(input['kind']) ||
+    if (!['todo', 'idea', 'goal'].contains(input['kind']) ||
         !['create', 'update'].contains(input['op'])) {
       throw StateError('unsupported_life_tool');
     }

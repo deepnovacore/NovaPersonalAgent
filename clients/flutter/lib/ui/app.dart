@@ -1322,10 +1322,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _delegate(String text) async {
-    if (agentCore == null) {
+    if (!mounted) return;
+    if (startupError != null) {
+      // The chat did not open; its retry is on the Nova tab.
+      setState(() => _tab = HomeTab.chat);
       return;
     }
-    if (!mounted || chatId == null) return;
+    if (agentCore == null || chatId == null) {
+      // Nothing to hold the text yet; say so instead of dropping the tap.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _t(
+              'Nova 还在准备，稍等再点一次。',
+              'Nova is still getting ready. Tap again in a moment.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     setState(() {
       _tab = HomeTab.chat;
     });
@@ -1905,36 +1921,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
-  bool _sendingSharedIdea = false;
-
-  Future<void> _sendIdeaFromPage(String text) async {
-    final host = agentCore;
-    if (_sendingSharedIdea || host == null) return;
-    _sendingSharedIdea = true;
-    setState(() => _tab = HomeTab.chat);
-    try {
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || !identical(host, agentCore)) return;
-      final panel = localConversation.currentState;
-      if (panel != null && panel.canSendSharedIdea) {
-        await panel.sendSharedIdea(text);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '这个话题没发出去，等一下再点一次。',
-                'That didn’t send. Tap it again in a moment.',
-              ),
-            ),
-          ),
-        );
-      }
-    } finally {
-      _sendingSharedIdea = false;
-    }
-  }
-
   Widget _workbench(int page) => ListenableBuilder(
     listenable: Listenable.merge([lifeHost, _profileChanges, _photoChanges]),
     builder: (context, _) {
@@ -1960,7 +1946,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ),
         onSettings: _settings,
         onDelegate: _delegate,
-        onSharedIdea: (text) => unawaited(_sendIdeaFromPage(text)),
+        // Topics are left in the composer too, never sent for the user.
+        onSharedIdea: _delegate,
         // Pushed pages return to the shell; a tab is already there.
         onOpenConversation: () {
           final shell = ModalRoute.of(this.context);

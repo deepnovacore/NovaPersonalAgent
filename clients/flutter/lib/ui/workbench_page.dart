@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../personal/personal_store.dart';
 import '../personal/commands.dart';
 import 'components.dart';
+import 'draft_examples.dart';
 import 'strings.dart';
 import 'reason_copy.dart';
 import 'task_details.dart';
@@ -175,8 +176,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         lines: limit > 200 ? 4 : 1,
       );
 
+  /// Goals and ideas start as a whole example sentence in the main chat,
+  /// left for the user to change and send. To-dos keep their own sheet.
   Future<void> _create() async {
-    final kind = _kind;
+    final kind = _kind, delegate = widget.onDelegate;
+    if (kind != 'todo' && delegate != null) {
+      delegate(DraftExamples.pick(kind, widget.language));
+      return;
+    }
     final title = await _edit('New $kind', '');
     if (title == null || title.isEmpty) return;
     final result = await _run(
@@ -250,15 +257,51 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (action == 'cancel') await _status(row, 'cancelled');
   }
 
+  /// Turns [row], an idea, into a to-do or goal. Only a row this action made
+  /// can be undone; a repeat returns the earlier row, which stays.
+  Future<void> _convert(Map<String, dynamic> row, String target) async {
+    final result = await _run(
+      () => store.mutate({
+        'op': 'convert',
+        'id': row['id'],
+        'expected_version': row['version'],
+        'target': target,
+      }),
+    );
+    if (!mounted || result is! Map || result['created'] != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${row['title']} · ${t(target == 'todo' ? 'Now a todo' : 'Now a goal')}',
+        ),
+        action: SnackBarAction(
+          label: t('Undo'),
+          onPressed: () => _run(
+            () => store.mutate({
+              'op': 'undo_create',
+              'kind': target,
+              'id': result['id'],
+              'expected_version': 1,
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _rowActions(Map<String, dynamic> row) async {
-    final kind = row['kind'] as String;
+    final kind = row['kind'] as String, delegate = widget.onDelegate;
     final action = await showNovaActions(
       context,
       language: widget.language,
       title: '${row['title']}',
       actions: [
-        (value: 'title', label: t('Edit title'), destructive: false),
-        (value: 'note', label: t('Edit notes'), destructive: false),
+        if (delegate != null)
+          (value: 'edit', label: t('Edit'), destructive: false)
+        else ...[
+          (value: 'title', label: t('Edit title'), destructive: false),
+          (value: 'note', label: t('Edit notes'), destructive: false),
+        ],
         if (kind == 'idea') ...[
           (value: 'todo', label: t('Convert to todo'), destructive: false),
           (value: 'goal', label: t('Convert to goal'), destructive: false),
@@ -275,7 +318,11 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       ],
     );
     if (!mounted || action == null) return;
-    if (action == 'title' || action == 'note') {
+    if (action == 'edit') {
+      delegate?.call(
+        DraftExamples.edit(kind, '${row['title']}', widget.language),
+      );
+    } else if (action == 'title' || action == 'note') {
       final note = action == 'note';
       final value = await _edit(
         note ? 'Notes' : 'Title',
@@ -285,14 +332,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       if (value == null || (!note && value.isEmpty)) return;
       await _run(() => store.updateItem(row, {note ? 'note' : 'title': value}));
     } else if (action == 'todo' || action == 'goal') {
-      await _run(
-        () => store.mutate({
-          'op': 'convert',
-          'id': row['id'],
-          'expected_version': row['version'],
-          'target': action,
-        }),
-      );
+      await _convert(row, action);
     } else {
       await _status(row, action);
     }
@@ -1047,7 +1087,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 child: FloatingActionButton(
                   // The Goals tab stays mounted beside other tabs' buttons.
                   heroTag: null,
-                  tooltip: 'New $_kind',
+                  tooltip: t('New $_kind'),
                   onPressed: store.available ? _create : null,
                   backgroundColor: store.available
                       ? Nova.accent
