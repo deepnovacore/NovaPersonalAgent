@@ -379,9 +379,10 @@ void main() {
         await tester.pump();
         expect(find.byKey(const ValueKey('voice-captions')), findsOneWidget);
         expect(find.text(session.caption), findsOneWidget);
-        expect(find.text('你'), findsOneWidget);
+        // The caption carries no speaker label.
+        expect(find.text('你'), findsNothing);
         expect(
-          tester.getBottomRight(find.byTooltip('结束通话')).dy,
+          tester.getBottomRight(find.byTooltip('挂断')).dy,
           lessThanOrEqualTo(layout.size.height),
         );
         expect(tester.takeException(), isNull);
@@ -456,7 +457,7 @@ void main() {
       await tester.tap(find.byTooltip('返回通话'));
       expect(expansions, 1);
       expect(session.active, isTrue);
-      await tester.tap(find.byTooltip('结束通话'));
+      await tester.tap(find.byTooltip('挂断'));
       await tester.pump();
       expect(session.endings, 1);
       expect(session.active, isFalse);
@@ -492,7 +493,7 @@ void main() {
       expect(session.interruptions, 1);
       expect(session.taskCancellations, 0);
       session.finishStop = Completer<void>();
-      await tester.tap(find.byTooltip('结束通话'));
+      await tester.tap(find.byTooltip('挂断'));
       await tester.pump();
       expect(minimized, 0);
       expect(ended, 1);
@@ -504,6 +505,78 @@ void main() {
       expect(session.endings, 1);
     },
   );
+
+  test('captions keep only the latest sentence', () {
+    expect(lastSentence(''), '');
+    expect(lastSentence('周末想留一点时间，读书和散步。'), '周末想留一点时间，读书和散步。');
+    expect(lastSentence('好的。明天 15:00 提醒你取快递。'), '明天 15:00 提醒你取快递。');
+    expect(lastSentence('Sure. I set it for 3 pm'), 'I set it for 3 pm');
+    expect(lastSentence('真的吗？\n'), '真的吗？');
+    expect(lastSentence('好。真的吗？！'), '真的吗？！');
+    expect(lastSentence('她说：“明天见。”'), '她说：“明天见。”');
+    expect(lastSentence('Version 1.2 is out'), 'Version 1.2 is out');
+  });
+
+  testWidgets('a live call shows a timer and no labelled empty caption', (
+    tester,
+  ) async {
+    final session = PanelSession()..caption = '';
+    addTearDown(session.dispose);
+    await tester.pumpWidget(panelHost(session, reduced: true));
+    String status() =>
+        tester.widget<Text>(find.byKey(const ValueKey('voice-status'))).data!;
+    String clock() =>
+        tester.widget<Text>(find.byKey(const ValueKey('voice-clock'))).data!;
+    expect(status(), '我在听');
+    expect(clock(), '00:00 · ');
+    // The clock reads wall time, so only its shape is checked here.
+    await tester.pump(const Duration(seconds: 2));
+    expect(clock(), matches(RegExp(r'^\d\d:\d\d · $')));
+    // Minimizing and expanding keeps the call's start.
+    final since = session.liveSince;
+    expect(since, isNotNull);
+    await tester.pumpWidget(panelHost(session, reduced: true, compact: true));
+    await tester.pumpWidget(panelHost(session, reduced: true));
+    expect(session.liveSince, since);
+    expect(find.text('实时字幕'), findsNothing);
+    expect(find.textContaining('文字会显示在这里'), findsNothing);
+    // Voice settings cannot change a running call.
+    expect(find.byTooltip('语音设置'), findsNothing);
+    await tester.tap(find.byTooltip('挂断'));
+    await tester.pump();
+    // The timer goes with the call.
+    expect(find.byKey(const ValueKey('voice-clock')), findsNothing);
+    expect(session.liveSince, isNull);
+    expect(find.byTooltip('语音设置'), findsOneWidget);
+  });
+
+  testWidgets('waves follow your voice and the glow follows Nova', (
+    tester,
+  ) async {
+    final session = PanelSession();
+    addTearDown(session.dispose);
+    await tester.pumpWidget(panelHost(session));
+    await tester.pump(const Duration(milliseconds: 100));
+    dynamic aura() => tester
+        .widget<CustomPaint>(find.byKey(const ValueKey('voice-pet-rings')))
+        .painter;
+    expect(aura().waves, isNull);
+    expect(aura().glow, isNull);
+    session
+      ..userSpeaking = true
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(aura().waves, isNotNull);
+    session
+      ..userSpeaking = false
+      ..playing = true
+      ..phase = 'speaking'
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(aura().waves, isNull);
+    expect(aura().glow, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('real levels reach visual and reduced motion stops ticker', (
     tester,

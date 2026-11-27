@@ -2,6 +2,7 @@ import 'push_invitation_dialog.dart';
 import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
 import '../persona/persona.dart';
+import '../persona/persona_page.dart';
 import '../experience/persona.dart';
 import '../generic/shared_ideas.dart';
 import '../generic/nova_opening.dart';
@@ -55,6 +56,7 @@ import 'host_panel.dart';
 import 'source_panel.dart';
 import 'space_dialog.dart';
 import 'space_leave.dart';
+import 'space_samples.dart';
 import 'chat_message.dart';
 import 'space_call_controller.dart';
 import 'space_call_panel.dart';
@@ -183,6 +185,7 @@ class _SpaceRootState extends State<SpaceRoot> {
     if (!mounted) return;
     if (id == null || catalog.selectedId == id) return;
     if (_leave.loss == null) {
+      _closePages();
       await catalog.select(id, ignoreMissing: true);
       return;
     }
@@ -204,6 +207,21 @@ class _SpaceRootState extends State<SpaceRoot> {
 
   /// Leaves the current Space, asking first when that cuts something short.
   Future<void> _requestSelect(String? id) async {
+    if (!await _confirmLeave()) return;
+    if (id == null) _previousId = catalog.selectedId;
+    _closePages();
+    await catalog.select(id, ignoreMissing: true);
+  }
+
+  /// Pages pushed from the Space being left (its settings, 「Nova 的样子」)
+  /// go with it rather than outliving its stores.
+  void _closePages() {
+    if (mounted) Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
+  }
+
+  /// Whether leaving the current Space may go ahead; asks only when that
+  /// cuts something short.
+  Future<bool> _confirmLeave() async {
     final loss = _leave.loss;
     if (loss != null) {
       final leave = await showCupertinoDialog<bool>(
@@ -224,11 +242,26 @@ class _SpaceRootState extends State<SpaceRoot> {
           ],
         ),
       );
-      if (leave != true || !mounted) return;
+      if (leave != true || !mounted) return false;
     }
-    if (id == null) _previousId = catalog.selectedId;
-    await catalog.select(id, ignoreMissing: true);
+    return true;
   }
+
+  /// The sample people, opened from a Space's 「Nova 的样子」.
+  SpaceSamples? get _samples =>
+      experienceUnavailable || ExperiencePersona.choices.isEmpty
+      ? null
+      : (page) => unawaited(
+          Navigator.of(page).push(
+            MaterialPageRoute<void>(
+              builder: (_) => ExperienceChooser(
+                catalog: catalog,
+                language: language,
+                leave: _confirmLeave,
+              ),
+            ),
+          ),
+        );
 
   @override
   void dispose() {
@@ -292,26 +325,29 @@ class _SpaceRootState extends State<SpaceRoot> {
               }
               return SpaceLeaveScope(
                 leave: _leave,
-                child: KeyedSubtree(
-                  key: ValueKey(selected.id),
-                  child: selected.mode == SpaceMode.standalone
-                      ? widget.standalonePageBuilder(
-                          selected,
-                          () => unawaited(_requestSelect(null)),
-                        )
-                      : widget.clientBuilder?.call(selected) ??
-                            SpaceClientScreen(
-                              space: selected,
-                              onSwitchSpace: () =>
-                                  unawaited(_requestSelect(null)),
-                              drafts: _drafts.putIfAbsent(
-                                selected.id,
-                                () => {},
+                child: SpaceSamplesScope(
+                  open: _samples,
+                  child: KeyedSubtree(
+                    key: ValueKey(selected.id),
+                    child: selected.mode == SpaceMode.standalone
+                        ? widget.standalonePageBuilder(
+                            selected,
+                            () => unawaited(_requestSelect(null)),
+                          )
+                        : widget.clientBuilder?.call(selected) ??
+                              SpaceClientScreen(
+                                space: selected,
+                                onSwitchSpace: () =>
+                                    unawaited(_requestSelect(null)),
+                                drafts: _drafts.putIfAbsent(
+                                  selected.id,
+                                  () => {},
+                                ),
+                                audio: widget.audio,
+                                requestMicrophone: widget.requestMicrophone,
+                                audioOwner: widget.audioOwner,
                               ),
-                              audio: widget.audio,
-                              requestMicrophone: widget.requestMicrophone,
-                              audioOwner: widget.audioOwner,
-                            ),
+                  ),
                 ),
               );
             },
@@ -598,30 +634,6 @@ class _SpaceChooserState extends State<_SpaceChooser>
             style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.4),
           ),
         ),
-        if (widget.experienceUnavailable)
-          ListTile(
-            enabled: false,
-            leading: Icon(LucideIcons.sparkles),
-            title: Text(t('体验 Space 暂不可用', 'Experience Spaces unavailable')),
-            subtitle: Text(
-              t(
-                '示例资料不完整或已损坏，请更新应用后重试。普通 Space 不受影响。',
-                'Sample data is incomplete or damaged. Update the app and retry. Other Spaces are unaffected.',
-              ),
-            ),
-          )
-        else if (ExperiencePersona.choices.isNotEmpty)
-          ListTile(
-            leading: const Icon(LucideIcons.sparkles),
-            title: Text(t('体验 Space', 'Experience Spaces')),
-            subtitle: Text(t('选择示例人物', 'Choose a sample persona')),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) =>
-                    ExperienceChooser(catalog: catalog, language: language),
-              ),
-            ),
-          ),
         if (catalog.spaces.isNotEmpty)
           NovaSection(
             surface: Nova.sheetCell,
@@ -1122,7 +1134,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   /// Hands [text] to the main chat without touching what is written there.
   void _discuss(String text) {
     _show(() => tab = HomeTab.chat);
-    drafts.append('chat:main', text);
+    drafts.append('chat:main', text, offered: true);
   }
 
   late final _mode = DictationMode(chat)..addListener(_changed);
@@ -2101,7 +2113,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           ),
           onSettings: () => _settings(controller!),
           onDelegate: _discuss,
-          onSharedIdea: _ideaLanguage == null ? null : _sendIdea,
+          onSharedIdea: _ideaLanguage == null ? null : _discuss,
         ),
       ),
     ],
@@ -2621,16 +2633,25 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         : defaultAssistantName;
   }
 
+  /// 「Nova 的样子」: the Host owns the persona, so only the portrait here.
+  void _openNova(SpaceClientController c) => unawaited(
+    openPersonaPage(
+      context,
+      avatar: petAvatar,
+      name: _assistantName(c),
+      onSamples: SpaceSamplesScope.read(context),
+      language: language,
+    ),
+  );
+
   Widget _me(SpaceClientController c) => MyOverview(
     onSettings: () => unawaited(_settings(c)),
     avatar: PetAvatar(
       store: petAvatar,
-      size: 44,
-      borderRadius: BorderRadius.circular(22),
+      size: 64,
+      borderRadius: BorderRadius.circular(32),
     ),
-    onPetAvatar: () => unawaited(
-      showPetAvatarSettings(context, petAvatar, language: language),
-    ),
+    onNova: () => _openNova(c),
     language: language,
     profile: ProfileSummary(view: _profileView(c), language: language),
     diary: _diaries(c.state)?.firstOrNull,
@@ -2655,11 +2676,10 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         ('model_services', t('模型服务', 'Model services'), LucideIcons.server),
         ('api_keys', t('API 密钥', 'API keys'), LucideIcons.lock),
       ]),
-      SettingsSection(t('对话', 'Conversation'), [
-        if (_voiceMessages != null)
+      if (_voiceMessages != null)
+        SettingsSection(t('对话', 'Conversation'), [
           ('speech', t('语音播放', 'Voice playback'), LucideIcons.volume2),
-        ('pet_avatar', t('头像', 'Avatar'), LucideIcons.circleUserRound),
-      ]),
+        ]),
       SettingsSection(t('Space 与电脑', 'Space and computer'), [
         ('devices', t('设备', 'Devices'), LucideIcons.monitor),
       ]),
@@ -2685,8 +2705,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           t('API 密钥', 'API keys'),
           () => _hostSection(c, 'credentials'),
         );
-      case 'pet_avatar':
-        await showPetAvatarSettings(context, petAvatar, language: language);
       case 'assistant':
         await _openPersonalPage(
           t('助手设置', 'Assistant settings'),
@@ -2709,18 +2727,16 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     : t('未连接', 'Not connected');
                 return ConnectorsPage(
                   language: language,
+                  // Set up on the computer; the row opens its page there.
                   feishuStatus: (
                     label: label,
-                    subtitle: connected
-                        ? t(
-                            '从电脑同步已授权的消息与资料',
-                            'Syncs authorized messages and documents from the computer',
-                          )
-                        : t(
-                            '在电脑上完成飞书授权',
-                            'Complete Feishu authorization on the computer',
-                          ),
-                    tone: connected ? NovaTone.success : NovaTone.warning,
+                    tone: connected
+                        ? NovaTone.success
+                        : feishu['login_pending'] == true ||
+                              feishu['unverified'] == true
+                        ? NovaTone.warning
+                        : NovaTone.neutral,
+                    connect: false,
                   ),
                   onOpenFeishu: () => _openPersonalPage(
                     t('飞书', 'Feishu'),
@@ -2732,7 +2748,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                     ConnectorItem(
                       id: 'phone_input',
                       title: t('手机采集与授权', 'Phone input & permissions'),
-                      icon: LucideIcons.smartphone,
+                      icon: AppIconTile.symbol(LucideIcons.smartphone),
                       detail: t(
                         '手动提交内容，管理上传与处理授权。',
                         'Submit content manually and manage upload and processing permissions.',
@@ -3007,6 +3023,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 ),
                 onMenu: _openDrawer,
                 onCall: _callFromHeader,
+                onAvatar: () => _openNova(c),
               )
             : NovaPageBar(
                 language: language,

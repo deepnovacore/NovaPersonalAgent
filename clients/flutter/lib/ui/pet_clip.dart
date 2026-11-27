@@ -21,6 +21,37 @@ const petClipBackdrop = Color(0xFFFEFBF1);
 EdgeInsets petClipFramePadding(double size) =>
     const EdgeInsets.fromLTRB(9, 6, 9, 12) * (size / 148);
 
+/// The default pet's clip on its round cream backdrop, [size] points across.
+///
+/// The backdrop is drawn on its own and the frames are not clipped to it: in
+/// many frames the tail swings past the circle, and a round clip cut it off.
+/// The frames stay inside the square, so nothing reaches past [size]. Where
+/// the tail runs into the right edge of the clip's own canvas, the last few
+/// percent of each frame fade out, so the canvas edge never shows as a cut.
+class PetClipStage extends StatelessWidget {
+  const PetClipStage({super.key, required this.size, required this.clip});
+  final double size;
+  final Widget clip;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        const DecoratedBox(
+          key: ValueKey('pet-clip-backdrop'),
+          decoration: BoxDecoration(
+            color: petClipBackdrop,
+            shape: BoxShape.circle,
+          ),
+        ),
+        clip,
+      ],
+    ),
+  );
+}
+
 /// Plays an animated image asset frame by frame, either looping or once.
 ///
 /// [placeholder] shows until the first frame is decoded and again if decoding
@@ -229,10 +260,19 @@ class _PetClipState extends State<PetClip> with WidgetsBindingObserver {
     if (frame == null) return widget.placeholder;
     return Padding(
       padding: widget.framePadding,
-      child: RawImage(
-        image: frame,
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.medium,
+      // The clips' canvas cuts the tail at its right edge in some frames;
+      // fading the last few percent hides that edge.
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) => const LinearGradient(
+          colors: [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+          stops: [0, .93, 1],
+        ).createShader(bounds),
+        child: RawImage(
+          image: frame,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+        ),
       ),
     );
   }

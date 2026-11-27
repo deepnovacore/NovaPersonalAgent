@@ -242,6 +242,11 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   VoiceProvider? _provider;
   int _epoch = 0, _capture = 0, _playbackEpoch = 0;
   bool active = false, connecting = false, muted = false, speaker = false;
+
+  /// When this call connected, kept here rather than on a screen so the call
+  /// timer survives minimizing and expanding. Set and cleared by the call
+  /// screen as the call goes live and ends.
+  DateTime? liveSince;
   bool recordingCompatible = false;
   bool _disposed = false, _userSpeaking = false, _hostResponsePending = false;
   String? conversationId, error, cleanupError;

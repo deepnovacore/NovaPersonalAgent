@@ -32,14 +32,17 @@ import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
 import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
-import '../ui/chatgpt_settings.dart';
+import '../ui/account_login_panel.dart';
+import '../agent_core/openrouter_account.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
@@ -49,6 +52,8 @@ import 'dart:convert';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
+import '../voice/auto_read.dart';
+import '../voice/speech_player.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -62,7 +67,20 @@ Future<void> showLocalModelSettings(
       !support && experienceDefault && await settings.hasConversationSelection()
       ? () => clearConversationSelectionWithUndo(settings)
       : null;
-  final chatGptActive = !support && await settings.chatGpt.active() != null;
+  final openRouter = OpenRouterAccount(settings);
+  // Made once: the panel rebuilds while busy, and a cancel must reach the
+  // very instance whose sign-in is running.
+  final services = <LoginService>[
+    ChatGptLogin(settings),
+    OpenRouterLogin(openRouter),
+  ];
+  final AccountRoute? accountInUse = support
+      ? null
+      : await settings.chatGpt.active() != null
+      ? AccountRoute.chatGpt
+      : await openRouter.modelInUse() != null
+      ? AccountRoute.openRouter
+      : null;
   // Null off iOS; background work never runs on device, so only the
   // conversation lane offers it.
   final localModels = support ? null : await LocalRuntime.instance.manager();
@@ -81,14 +99,14 @@ Future<void> showLocalModelSettings(
         onChanged: settings.refreshApiKeyProjection,
       );
     },
-    chatGpt: support
+    accounts: support
         ? null
-        : (context, onActiveChanged) => ChatGptAccountPanel(
-            settings: settings,
+        : (context, onInUse) => AccountLoginPanel(
+            services: services,
             language: language,
-            onActiveChanged: onActiveChanged,
+            onInUse: onInUse,
           ),
-    chatGptActive: chatGptActive,
+    accountInUse: accountInUse,
     localModels: localModels,
   );
 }
@@ -110,13 +128,6 @@ Future<Future<void> Function()?> clearConversationSelectionWithUndo(
   // Undo never overwrites a model picked after the clear.
   return () =>
       settings.restoreConversationSelection(snapshot, onlyIfCleared: true);
-}
-
-/// A spoken message just sent, which the user may still take back.
-class _Spoken {
-  _Spoken(this.conversationId, this.text, this.expiry);
-  final String conversationId, text;
-  final Timer expiry;
 }
 
 class _TurnActions {
@@ -154,6 +165,8 @@ class LocalChatPanel extends StatefulWidget {
     this.calls,
     this.onOpenCall,
     this.onCallSettings,
+    this.speech,
+    this.onConnectWeather,
   });
 
   /// The phone call being placed for this conversation, shown as a card.
@@ -164,6 +177,14 @@ class LocalChatPanel extends StatefulWidget {
 
   /// Opens the calls settings page for a call failure only the owner can fix.
   final VoidCallback? onCallSettings;
+
+  /// Reads finished replies aloud while [AutoRead] is on.
+  final SpeechPlayer? speech;
+
+  /// Connects the Weather connector from under a reply that needed it;
+  /// answers whether weather can be read now. Null while it is connected
+  /// or where this phone has no Weather connector.
+  final Future<bool> Function()? onConnectWeather;
 
   /// Extra room below the last message while something drawn over the list
   /// (the browser's question strip) would otherwise cover it.
@@ -198,6 +219,12 @@ class LocalChatPanel extends StatefulWidget {
 }
 
 class LocalChatPanelState extends State<LocalChatPanel> {
+  /// Opens an outside page (Apple Weather's attribution); swapped in tests.
+  @visibleForTesting
+  static Future<bool> Function(Uri) openExternal = (url) =>
+      launchUrl(url, mode: LaunchMode.externalApplication);
+
+  bool _connectingWeather = false;
   final input = TextEditingController();
   final scroll = ScrollController();
   late final ComposerDrafts drafts;
@@ -233,9 +260,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   int _readyCheck = 0;
   AppLifecycleListener? _lifecycle;
   String? _spokenPending;
-  _Spoken? _spoken;
-  Timer? _tooLate;
-  static const _undoWindow = Duration(seconds: 5);
   bool atBottom = true;
   Map<String, _TurnActions> _actions = const {};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
@@ -294,6 +318,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     widget.host.addListener(_changed);
     widget.host.store.addListener(_changed);
+    widget.host.addListener(_autoRead);
+    AutoRead.enabled.addListener(_autoReadSwitched);
+    _syncRunning();
+    unawaited(AutoRead.load());
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
     });
@@ -311,7 +339,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   }
 
   void _draftChanged() {
-    if (input.text.isNotEmpty) _dismissUndo();
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 800), _saveDrafts);
   }
@@ -347,12 +374,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _spokenPending = null;
     input.text = spoken;
     // Unless something else took the lane while the words were recognized.
-    if (_sendsOnRelease('')) unawaited(_send(spoken: true));
+    if (_sendsOnRelease('')) unawaited(_send());
   }
 
   /// Releasing the pad sends straight away only when nothing else is in the
-  /// composer and the words go to this chat's own lane, where an undo can
-  /// take them back. Otherwise they wait in the text field, as typed text.
+  /// composer and the words go to this chat's own lane. Otherwise they wait
+  /// in the text field, as typed text.
   bool _sendsOnRelease(String base) =>
       mounted &&
       base.isEmpty &&
@@ -424,64 +451,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _mode.open();
   }
 
-  void _offerUndo(String conversationId, String text) {
-    _dismissUndo();
-    _tooLate?.cancel();
-    _tooLate = null;
-    _spoken = _Spoken(
-      conversationId,
-      text,
-      Timer(_undoWindow, () {
-        _spoken = null;
-        if (mounted) setState(() {});
-      }),
-    );
-    if (mounted) setState(() {});
-  }
-
-  void _dismissUndo() {
-    final spoken = _spoken;
-    if (spoken == null) return;
-    spoken.expiry.cancel();
-    _spoken = null;
-    if (mounted) setState(() {});
-  }
-
-  /// The spoken message goes back into the text field, its turn removed, so
-  /// a misheard word can be fixed before sending again.
-  Future<void> _undo() async {
-    final spoken = _spoken;
-    if (spoken == null) return;
-    _dismissUndo();
-    final taken = await widget.host.retract(spoken.conversationId, spoken.text);
-    if (!mounted) return;
-    if (!taken) {
-      _tooLate?.cancel();
-      _tooLate = Timer(const Duration(seconds: 3), () {
-        _tooLate = null;
-        if (mounted) setState(() {});
-      });
-      setState(() {});
-      return;
-    }
-    // A failed send may already have put the words back.
-    if (drafts.text(spoken.conversationId).trim().isEmpty) {
-      drafts.put(spoken.conversationId, spoken.text);
-    }
-    if (spoken.conversationId != widget.conversationId) return;
-    unawaited(dictation?.cancel());
-    _mode.close();
-    setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _inputFocus.requestFocus();
-    });
-  }
-
   void _beginDictation() {
     if (widget.voiceBusy || !widget.active || widget.host.busy) return;
-    _dismissUndo();
-    _tooLate?.cancel();
-    _tooLate = null;
     FocusManager.instance.primaryFocus?.unfocus();
     _dictationBase = input.text;
     unawaited(dictation?.begin(widget.language));
@@ -511,10 +482,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
   }
 
+  /// Leaves [text], offered by another page, after the unsent draft.
   void appendDraft(String text, {required String conversationId}) {
     final current = conversationId == widget.conversationId;
     if (current) unawaited(dictation?.cancel());
-    drafts.append(conversationId, text);
+    drafts.append(conversationId, text, offered: true);
     _draftChanged();
     if (current && mounted) setState(() {});
   }
@@ -580,6 +552,147 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   bool _followQueued = false;
 
+  bool _runningHere = false;
+  int _autoReadSeq = 0;
+
+  /// What the conversation held when the running turn began, so only a reply
+  /// that turn added is ever read.
+  int _turnStartMessages = 0;
+  Object? _turnStartLast;
+
+  bool get _isRunningHere =>
+      widget.host.busy &&
+      widget.host.activeConversationId == widget.conversationId;
+
+  List get _messages {
+    try {
+      return widget.host.store.conversation(widget.conversationId)['messages']
+          as List;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Takes the turn state as it is now (the panel, its host or its
+  /// conversation just changed): a turn already running counts as started now.
+  void _syncRunning() {
+    _runningHere = _isRunningHere;
+    if (_runningHere) _markTurnStart();
+  }
+
+  /// A reply replacing another (regenerate) keeps the count, so the last
+  /// message's identity counts too.
+  void _markTurnStart() {
+    final messages = _messages;
+    _turnStartMessages = messages.length;
+    _turnStartLast = messages.isEmpty ? null : _identity(messages.last);
+  }
+
+  static Object? _identity(Object? message) =>
+      message is Map ? message['time'] ?? message : message;
+
+  /// Turning the switch off silences what is being read at once.
+  void _autoReadSwitched() {
+    if (!AutoRead.enabled.value) _stopAutoRead();
+  }
+
+  /// A reply starting stops the last one being read; a reply finishing
+  /// cleanly is read aloud when [AutoRead] is on.
+  void _autoRead() {
+    final was = _runningHere, now = _runningHere = _isRunningHere;
+    if (was == now) return;
+    if (now) {
+      _markTurnStart();
+      _stopAutoRead();
+      return;
+    }
+    final speech = widget.speech;
+    if (speech == null ||
+        !AutoRead.enabled.value ||
+        !widget.active ||
+        widget.voiceBusy ||
+        dictating ||
+        !widget.host.lastTurnCompleted) {
+      return;
+    }
+    final messages = _messages;
+    // A turn that failed before anything was stored added nothing: the last
+    // reply is an old one, already read.
+    if (messages.isEmpty ||
+        (messages.length <= _turnStartMessages &&
+            _identity(messages.last) == _turnStartLast)) {
+      return;
+    }
+    final last = messages.last;
+    if (last is! Map ||
+        last['role'] != 'assistant' ||
+        last['error'] != null ||
+        last['nova_welcome'] == true ||
+        (last['tool_calls'] as List? ?? const []).isNotEmpty) {
+      return;
+    }
+    final pieces = AutoRead.pieces(
+      AutoRead.spoken(last['content'] as String? ?? ''),
+    );
+    if (pieces.isEmpty) return;
+    unawaited(_readAloud(speech, pieces, last['time']?.toString() ?? ''));
+  }
+
+  Future<void> _readAloud(
+    SpeechPlayer speech,
+    List<String> pieces,
+    String id,
+  ) async {
+    final seq = ++_autoReadSeq;
+    for (final (i, piece) in pieces.indexed) {
+      if (seq != _autoReadSeq || !AutoRead.enabled.value) return;
+      final result = await speech.speak(
+        AutoRead.tag,
+        piece,
+        id: '$id#$i',
+        // Switched off, or left for another conversation, while this clip
+        // waited behind another: it never starts.
+        proceed: () => seq == _autoReadSeq && AutoRead.enabled.value,
+      );
+      if (result.outcome == SpeechOutcome.completed) continue;
+      // Stopped by the user or busy with a call: the rest stays unread,
+      // quietly. Anything else is a failure nobody should have to guess at.
+      if (result.outcome == SpeechOutcome.unavailable ||
+          result.outcome == SpeechOutcome.failed) {
+        _autoReadFailed(result);
+      }
+      return;
+    }
+  }
+
+  void _autoReadFailed(SpeechResult result) {
+    debugPrint(
+      '[NovaSpeech] auto-read ${result.outcome.name}'
+      '${result.code == null ? '' : ' (${result.code})'}',
+    );
+    if (AutoRead.failureNoticed || !mounted) return;
+    AutoRead.failureNoticed = true;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        key: const ValueKey('autoRead.failed'),
+        content: Text(
+          t(
+            '这条回复没能朗读出来，请在语音设置里检查朗读声音。',
+            'Couldn’t read that reply aloud. Check the read-aloud voice in voice settings.',
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _stopAutoRead() {
+    _autoReadSeq++;
+    final speech = widget.speech;
+    if (speech != null && speech.tag == AutoRead.tag) {
+      unawaited(speech.stop());
+    }
+  }
+
   void _changed() {
     // Several notices can land in one frame; one jump follows them all.
     if (mounted && atBottom && !_followQueued) {
@@ -597,7 +710,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   void didUpdateWidget(covariant LocalChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     _watchReserve(oldWidget);
-    if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
+    if (!widget.active && oldWidget.active) {
+      unawaited(dictation?.cancel());
+      _stopAutoRead();
+    }
     if (widget.active && !oldWidget.active) _checkDictation();
     if (widget.language != oldWidget.language ||
         widget.active && !oldWidget.active) {
@@ -607,13 +723,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       unawaited(dictation?.cancel());
       oldWidget.host.removeListener(_changed);
       oldWidget.host.store.removeListener(_changed);
+      oldWidget.host.removeListener(_autoRead);
+      widget.host.addListener(_autoRead);
+      _stopAutoRead();
+      _syncRunning();
       widget.host.addListener(_changed);
       widget.host.store.addListener(_changed);
       _watchModel();
     }
     if (oldWidget.conversationId != widget.conversationId) {
+      // Another conversation: what was being read is not this one's.
+      _stopAutoRead();
+      _syncRunning();
       unawaited(dictation?.cancel());
-      _dismissUndo();
       _mode.reset();
       drafts.show(widget.conversationId);
       _settleComposer();
@@ -637,10 +759,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.bottomReserve?.removeListener(_reserveChanged);
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
+    widget.host.removeListener(_autoRead);
+    AutoRead.enabled.removeListener(_autoReadSwitched);
+    _stopAutoRead();
     _modelSub?.cancel();
     _accountSub?.cancel();
-    _spoken?.expiry.cancel();
-    _tooLate?.cancel();
     _lifecycle?.dispose();
     VoiceSettings.saved.removeListener(_checkDictation);
     dictation?.removeListener(_dictationChanged);
@@ -654,11 +777,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   /// The one approval path of this composer: typed, spoken and shared
   /// messages all reach tools through it, so a misheard utterance can change
-  /// nothing on its own that a typed one could not. Being asked to confirm
-  /// means the message was read, which ends its undo.
+  /// nothing on its own that a typed one could not.
   Future<bool> _approve(ApprovalOffer offer) async {
     if (!mounted) return false;
-    _dismissUndo();
     // The dialog waits in the app; outside it nobody would see the request.
     String? noticeId;
     if (!appInForeground()) {
@@ -1037,8 +1158,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     await widget.host.send(ConversationStore.mainId, text, approve: _approve);
   }
 
-  /// [spoken]: the text was dictated and sent on release, so it may be undone.
-  Future<void> _send({bool spoken = false}) async {
+  Future<void> _send() async {
     final host = widget.host;
     if (host.busy && host.activeConversationId == widget.conversationId) {
       host.cancel();
@@ -1107,7 +1227,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     // and come back only if the message never reached the conversation.
     attachmentDrafts[origin]?.removeWhere(files.contains);
     _settleComposer();
-    if (spoken) _offerUndo(origin, draft);
     setState(() {});
     void restoreAttachments() {
       final kept = attachmentDrafts.putIfAbsent(origin, () => []);
@@ -1238,6 +1357,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'The operation did not complete. See its result.',
     ),
     'cancelled' => t('已停止生成', 'Response stopped'),
+    'empty_response' => t(
+      '模型这次没有写出文字回复。',
+      'The model didn’t write a text reply this time.',
+    ),
     'model_timeout' => t(
       '模型半天没回应，我先停下了。说「继续」我接着做。',
       'The model went quiet, so I stopped. Say “continue” and I’ll pick it up.',
@@ -1503,6 +1626,168 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         reply > user &&
         messages[reply]['time'] == message['time'];
   }
+
+  /// Why the latest turn could not read the weather, when connecting Weather
+  /// would fix it: `weather_not_connected` or `location_off`.
+  String? _weatherBlocked(List messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message is! Map || message['role'] == 'user') return null;
+      if (message['tool_name'] != 'weather_now') continue;
+      try {
+        final result = jsonDecode(message['content'] as String) as Map;
+        final data = result['data'] is Map ? result['data'] as Map : result;
+        final reason = data['reason'];
+        if (data['available'] == false &&
+            (reason == 'weather_not_connected' || reason == 'location_off')) {
+          return reason as String;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// The final reply of each turn that read the weather, with where Apple
+  /// Weather's legal attribution lives. WeatherKit data is shown with it.
+  Map<int, Map> _weatherReplies(List messages) {
+    final replies = <int, Map>{};
+    Map? legal;
+    int? reply;
+    void close() {
+      if (legal != null && reply != null) replies[reply!] = legal!;
+      legal = null;
+      reply = null;
+    }
+
+    for (var i = 0; i < messages.length; i++) {
+      final m = messages[i];
+      if (m is! Map) continue;
+      if (m['role'] == 'user') {
+        close();
+      } else if (m['tool_name'] == 'weather_now') {
+        try {
+          final result = jsonDecode(m['content'] as String) as Map;
+          final data = result['data'] is Map ? result['data'] as Map : result;
+          if (data['available'] == true) legal = data;
+        } catch (_) {}
+      } else if (m['role'] == 'assistant' &&
+          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['tool_calls'] as List? ?? []).isEmpty) {
+        reply = i;
+      }
+    }
+    close();
+    return replies;
+  }
+
+  Widget _weatherAttribution(Map data) {
+    Uri? https(Object? value) => switch (value) {
+      final String text when Uri.tryParse(text)?.scheme == 'https' => Uri.parse(
+        text,
+      ),
+      _ => null,
+    };
+    final legal =
+        https(data['legal_url']) ??
+        Uri.parse('https://weatherkit.apple.com/legal-attribution.html');
+    final mark = https(data[Nova.dark ? 'mark_dark_url' : 'mark_light_url']);
+    final style = TextStyle(color: Nova.tertiary, fontSize: 12);
+    const fallback = '\uF8FF Weather';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: GestureDetector(
+          key: const ValueKey('chat.weather.attribution'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => unawaited(openExternal(legal)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Apple's artwork of the mark; its name in text until it loads
+              // or where it cannot.
+              if (mark == null)
+                Text(fallback, style: style)
+              else
+                Image.network(
+                  mark.toString(),
+                  height: 12,
+                  semanticLabel: 'Apple Weather',
+                  errorBuilder: (_, _, _) => Text(fallback, style: style),
+                ),
+              Text(' · ${t('数据来源', 'Data sources')}', style: style),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Connects Weather, then answers the question that needed it again.
+  Future<void> _connectWeather() async {
+    final connect = widget.onConnectWeather;
+    if (connect == null || _connectingWeather) return;
+    // The reply under the button, fixed before the permission dialog: only
+    // it is answered again, and only if it is still the latest here.
+    final id = widget.conversationId;
+    final messages = widget.host.store.conversation(id)['messages'] as List;
+    final reply = messages.cast<Map>().lastWhere(
+      (m) =>
+          m['role'] == 'assistant' &&
+          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['tool_calls'] as List? ?? []).isEmpty,
+      orElse: () => const {},
+    );
+    setState(() => _connectingWeather = true);
+    try {
+      if (!await connect() || !mounted) return;
+      if (reply.isNotEmpty &&
+          id == widget.conversationId &&
+          _weatherBlocked(
+                widget.host.store.conversation(id)['messages'] as List,
+              ) !=
+              null &&
+          _latestReply(reply)) {
+        await _regenerate(reply);
+      }
+    } finally {
+      if (mounted) setState(() => _connectingWeather = false);
+    }
+  }
+
+  Widget _weatherConnect(String reason) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: CupertinoButton(
+        key: const ValueKey('chat.weather.connect'),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 14, 8),
+        minimumSize: const Size(44, 44),
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        onPressed: _connectingWeather
+            ? null
+            : () => unawaited(_connectWeather()),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppIconTile.weather(size: 24),
+            const SizedBox(width: 8),
+            Text(
+              reason == 'location_off'
+                  ? t('开启定位', 'Turn on location')
+                  : t('连接天气', 'Connect Weather'),
+              style: TextStyle(
+                color: Nova.accent,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _regenerate(Map message) async {
     if (!_canRegenerate) return;
@@ -1902,6 +2187,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
+      final weatherReplies = _weatherReplies(messages);
       final hintReply = _onLocalModel == true
           ? ConversationStore.localHintReply(conversation)
           : null;
@@ -2015,6 +2301,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             ),
           );
           runInternalWidgets++;
+        }
+      }
+
+      // Under the reply that could not read the weather: connect it here.
+      if (!runningHere && widget.onConnectWeather != null) {
+        if (_weatherBlocked(messages) case final reason?) {
+          messageWidgets.add(_weatherConnect(reason));
         }
       }
 
@@ -2161,6 +2454,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               message['time'] == hintReply['time']) {
             messageWidgets.add(_localHint());
           }
+          // Newest first: the attribution goes in before (under) its reply.
+          if (weatherReplies[index] case final legal?) {
+            messageWidgets.add(_weatherAttribution(legal));
+          }
           messageWidgets.add(_message(message));
         }
       }
@@ -2226,7 +2523,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   host.activeConversationId ==
                                       widget.conversationId)
                                 ChatActivity(
-                                  label: !widget.showProcess
+                                  label: host.localModelWaking
+                                      ? t(
+                                          '正在唤醒本地模型',
+                                          'Waking the on-device model',
+                                        )
+                                      : !widget.showProcess
                                       ? t('正在回复', 'Waiting for reply')
                                       : switch (host.activeTool) {
                                           'file_write' || 'file_edit' => t(
@@ -2248,6 +2550,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                           'reminders_list' => t(
                                             '正在读取提醒事项',
                                             'Reading Reminders',
+                                          ),
+                                          'weather_now' => t(
+                                            '正在看天气',
+                                            'Checking the weather',
                                           ),
                                           'device_run_task' => t(
                                             '正在执行手机任务',
@@ -2337,7 +2643,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                               )
                                             else if (liveReasoning.isEmpty)
                                               Text(
-                                                host.draft.isEmpty
+                                                host.localModelWaking
+                                                    ? t(
+                                                        '正在把模型读进内存，第一次要多等一会儿。',
+                                                        'Loading the model into memory; the first reply takes a little longer.',
+                                                      )
+                                                    : host.draft.isEmpty
                                                     ? t(
                                                         '正在等待模型输出；收到内容后会显示在这里。',
                                                         'Waiting for model output; received content will appear here.',
@@ -2448,11 +2759,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     sends: _sendsOnRelease(
                       dictation!.busy ? _dictationBase : input.text,
                     ),
-                    onUndo: _spoken?.conversationId == widget.conversationId
-                        ? () => unawaited(_undo())
-                        : null,
-                    undoFor: _undoWindow,
-                    tooLate: _tooLate != null,
                   ),
                 SafeArea(
                   top: false,

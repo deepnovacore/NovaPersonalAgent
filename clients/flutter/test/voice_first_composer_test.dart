@@ -288,8 +288,8 @@ void main() {
       await _settle(tester);
       expect(fixture.messages.first['content'], '明天提醒我买牛奶');
       expect(find.byType(DictationPad), findsOneWidget);
-      expect(find.text('已发送'), findsOneWidget);
-      expect(find.text('撤回'), findsOneWidget);
+      // Sent is sent: no take-back offer lingers over the pad.
+      expect(find.text('撤回'), findsNothing);
       // While the agent runs the stop key stays.
       expect(find.byTooltip('停止'), findsOneWidget);
       fixture.model.cancel();
@@ -345,92 +345,8 @@ void main() {
     });
   });
 
-  group('undo', () {
-    testWidgets('removes the turn and gives the words back to edit', (
-      tester,
-    ) async {
-      final fixture = _Fixture();
-      await fixture.open();
-      await tester.pumpWidget(fixture.panel(fixture.first));
-      await _settle(tester);
-      await fixture.speak(tester, '给王总打电话');
-      await _settle(tester);
-      expect(fixture.messages, isNotEmpty);
-      await tester.tap(find.text('撤回'));
-      await _settle(tester);
-      expect(fixture.messages, isEmpty);
-      expect(fixture.host.busy, isFalse);
-      expect(fixture.host.error, isNull);
-      expect(find.byType(TextField), findsOneWidget);
-      expect(fixture.state.input.text, '给王总打电话');
-      expect(tester.testTextInput.isVisible, isTrue);
-      expect(find.text('这条回复没说完'), findsNothing);
-      await fixture.close(tester);
-    });
-
-    testWidgets('says so when it is too late, losing nothing', (tester) async {
-      final fixture = _Fixture();
-      await fixture.open();
-      await tester.pumpWidget(fixture.panel(fixture.first));
-      await _settle(tester);
-      await fixture.speak(tester, '你好');
-      fixture.model.cancel();
-      await _settle(tester);
-      // Another conversation took a turn since.
-      await fixture.host.send(
-        fixture.second,
-        'elsewhere',
-        approve: (_) async => true,
-      );
-      await _settle(tester);
-      await tester.tap(find.text('撤回'));
-      await _settle(tester);
-      expect(find.text('来不及撤回了'), findsOneWidget);
-      expect(fixture.messages.first['content'], '你好');
-      expect(find.byType(DictationPad), findsOneWidget);
-      await tester.pump(const Duration(seconds: 3));
-      expect(find.text('来不及撤回了'), findsNothing);
-      await fixture.close(tester);
-    });
-
-    testWidgets('goes away after five seconds', (tester) async {
-      final fixture = _Fixture();
-      await fixture.open();
-      await tester.pumpWidget(fixture.panel(fixture.first));
-      await _settle(tester);
-      await fixture.speak(tester, '你好');
-      await _settle(tester);
-      expect(find.text('撤回'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pump();
-      expect(find.text('撤回'), findsNothing);
-      await fixture.close(tester);
-    });
-
-    testWidgets('ends when a new recording starts', (tester) async {
-      final fixture = _Fixture();
-      await fixture.open();
-      await tester.pumpWidget(fixture.panel(fixture.first));
-      await _settle(tester);
-      await fixture.speak(tester, '你好');
-      fixture.model.cancel();
-      await _settle(tester);
-      expect(find.text('撤回'), findsOneWidget);
-      final gesture = await tester.startGesture(
-        tester.getCenter(find.byType(DictationPad)),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-      await _settle(tester);
-      expect(find.text('撤回'), findsNothing);
-      await fixture.state.cancelDictation();
-      await gesture.up();
-      await _settle(tester);
-      await fixture.close(tester);
-    });
-
-    testWidgets('a spoken message asks before a tool acts, which ends undo', (
-      tester,
-    ) async {
+  group('spoken messages', () {
+    testWidgets('a spoken message asks before a tool acts', (tester) async {
       final fixture = _Fixture(tool: true);
       await fixture.open();
       await tester.pumpWidget(fixture.panel(fixture.first));
@@ -439,149 +355,12 @@ void main() {
       await _settle(tester);
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(fixture.writes, 0);
-      expect(find.text('撤回'), findsNothing);
       await tester.tap(find.text('拒绝'));
       fixture.model.cancel();
       await _settle(tester);
       expect(fixture.writes, 0);
       await fixture.close(tester);
     });
-  });
-
-  group('retract', () {
-    late ConversationStore store;
-    late AgentCoreHost host;
-    late _HeldModel model;
-    late String id, other;
-
-    setUp(() async {
-      FlutterSecureStorage.setMockInitialValues({});
-      store = ConversationStore(MemoryPersistence());
-      await store.open();
-      id = await store.create();
-      other = await store.create();
-      final settings = ModelSettings(native: FakeNative());
-      await settings.save(
-        endpoint: 'https://example.com',
-        model: 'm',
-        key: 'secret',
-      );
-      model = _HeldModel();
-      host = AgentCoreHost(
-        store: store,
-        settings: settings,
-        clientFactory: () => model,
-      );
-    });
-    tearDown(() {
-      model.cancel();
-      host.dispose();
-    });
-
-    List messages(String id) => store.conversation(id)['messages'] as List;
-
-    Future<void> until(bool Function() done) async {
-      for (var i = 0; i < 100 && !done(); i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      expect(done(), isTrue);
-    }
-
-    test('stops the running turn and removes only it', () async {
-      model.release.complete();
-      await host.send(id, 'first', approve: (_) async => true);
-      model.release = Completer<void>();
-      final run = host.send(id, 'second', approve: (_) async => true);
-      await until(() => messages(id).length == 3);
-      expect(await host.retract(id, 'second'), isTrue);
-      await run;
-      expect([for (final m in messages(id)) m['content']], ['first', 'Sure']);
-      expect(store.conversation(id)['active_turn'], isNull);
-      expect(host.error, isNull);
-    });
-
-    test('a finished turn can be taken back, an earlier one never', () async {
-      model.release.complete();
-      await host.send(id, 'same', approve: (_) async => true);
-      await host.send(id, 'same', approve: (_) async => true);
-      expect(await host.retract(id, 'same'), isTrue);
-      expect([for (final m in messages(id)) m['content']], ['same', 'Sure']);
-      // The remaining turn is an earlier one: not this host's newest.
-      expect(await host.retract(id, 'same'), isFalse);
-      expect(messages(id), hasLength(2));
-    });
-
-    test('refuses after a later turn elsewhere or a different text', () async {
-      model.release.complete();
-      await host.send(id, 'mine', approve: (_) async => true);
-      expect(await host.retract(id, 'not mine'), isFalse);
-      expect(await host.retract(other, 'mine'), isFalse);
-      await host.send(other, 'later', approve: (_) async => true);
-      expect(await host.retract(id, 'mine'), isFalse);
-      expect(messages(id), hasLength(2));
-    });
-
-    test('never runs while another conversation owns the lane', () async {
-      model.release.complete();
-      await host.send(id, 'mine', approve: (_) async => true);
-      model.release = Completer<void>();
-      final run = host.send(other, 'busy', approve: (_) async => true);
-      await until(() => messages(other).isNotEmpty);
-      expect(await host.retract(id, 'mine'), isFalse);
-      expect(await host.retract(other, 'mine'), isFalse);
-      expect(host.busy, isTrue);
-      model.cancel();
-      await run;
-      expect(messages(id), hasLength(2));
-      expect(messages(other), hasLength(2));
-    });
-
-    test('keeps what arrived from outside during the turn', () async {
-      model.release.complete();
-      await host.send(id, 'ask', approve: (_) async => true);
-      await store.append(id, {
-        'role': 'assistant',
-        'content': 'call summary',
-      }, external: true);
-      expect(await host.retract(id, 'ask'), isTrue);
-      expect([for (final m in messages(id)) m['content']], ['call summary']);
-    });
-  });
-
-  group('ConversationStore.retractTurn', () {
-    test(
-      'removes from the newest user message, keeping outside rows',
-      () async {
-        final store = ConversationStore(MemoryPersistence());
-        await store.open();
-        final id = await store.create();
-        await store.append(id, {'role': 'user', 'content': 'a'});
-        await store.append(id, {'role': 'assistant', 'content': 'b'});
-        await store.append(id, {'role': 'user', 'content': 'c'});
-        await store.checkpointTurn(id, {'draft': ''});
-        await store.append(id, {
-          'role': 'assistant',
-          'content': 'task done',
-          'delegate_id': 't',
-          'delegate_status': 'completed',
-        }, external: true);
-        await store.append(id, {'role': 'assistant', 'content': 'd'});
-        final messages = store.conversation(id)['messages'] as List;
-        final first = messages[0]['time'] as String;
-        final newest = messages[2]['time'] as String;
-        expect(await store.retractTurn(id, first), isFalse);
-        expect(store.conversation(id)['messages'], hasLength(5));
-        expect(await store.retractTurn(id, newest), isTrue);
-        expect(
-          [
-            for (final m in store.conversation(id)['messages'] as List)
-              m['content'],
-          ],
-          ['a', 'b', 'task done'],
-        );
-        expect(store.conversation(id)['active_turn'], isNull);
-      },
-    );
   });
 
   testWidgets('the send key icon stays a stop square while running', (

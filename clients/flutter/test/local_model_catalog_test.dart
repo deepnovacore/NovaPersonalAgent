@@ -195,11 +195,14 @@ void main() {
     expect(() => LocalModelCatalog.parse('not json'), throwsFormatException);
   });
 
-  test('device fit follows physical memory with a quarter-GiB tolerance', () {
+  test('device fit compares the marketed memory size', () {
     final model = _parse([_model()]).models.single;
-    expect(model.iosFit(4 * _gib), LocalModelFit.unsupported);
+    // A "4 GB" phone reports about 3.75 GiB.
+    expect(model.iosFit(4026531840), LocalModelFit.unsupported);
+    // A "6 GB" phone reports about 5.5 GiB.
+    expect(model.iosFit(5905580032), LocalModelFit.supported);
     expect(model.iosFit(6 * _gib), LocalModelFit.supported);
-    expect(model.iosFit((7.8 * _gib).round()), LocalModelFit.recommended);
-    expect(model.iosFit((7.7 * _gib).round()), LocalModelFit.supported);
+    // An "8 GB" phone reports about 7.5 GiB.
+    expect(model.iosFit(8053063680), LocalModelFit.recommended);
   });
 }

@@ -69,7 +69,8 @@ void main() {
       VoiceConfiguration? initial,
       bool withPlayer = true,
       Completer<void>? gate,
-      bool speechOnly = false,
+      // Speech is set on the reading page; calls only point to it.
+      bool speechOnly = true,
     }) async {
       tester.view.physicalSize = const Size(1000, 2400);
       tester.view.devicePixelRatio = 1;
@@ -196,7 +197,7 @@ void main() {
       expect(owner.busy, false);
     });
 
-    testWidgets('integrated mode configures and previews speech too', (
+    testWidgets('the reading page previews speech whatever the call mode', (
       tester,
     ) async {
       final base = speakable(

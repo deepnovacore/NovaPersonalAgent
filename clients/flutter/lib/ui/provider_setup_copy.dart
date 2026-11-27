@@ -19,8 +19,6 @@ class ProviderSetupCopy {
   String get keyGroup => t('填 API Key', 'Use an API key');
   String get chatGptRowSubtitle =>
       t('用 Plus / Pro 套餐的额度', 'Use your Plus / Pro plan allowance');
-  String get keyNote =>
-      t('API Key 只保存在这台手机上，加密存放。', 'API keys stay on this phone, encrypted.');
   String get inUse => t('正在使用', 'In use');
   String get manageCredentials => t('管理服务密钥', 'Manage provider credentials');
 
@@ -28,10 +26,8 @@ class ProviderSetupCopy {
   String get apiKey => t('API 密钥', 'API key');
   String get keyHint => t('粘贴服务商给的 Key', 'Paste the key from the provider');
   String get keyOptional => t('本地服务可不填', 'Optional for local services');
-  String get keySavedHint => t(
-    '已保存的密钥不会回显；留空时使用此服务已保存的密钥',
-    'Saved keys stay hidden. Leave blank to use the saved key.',
-  );
+  String get keySavedHint =>
+      t('留空则沿用已保存的密钥', 'Leave blank to keep the saved key');
   String get show => t('显示', 'Show');
   String get showKey => t('显示密钥', 'Show key');
   String get hide => t('隐藏', 'Hide');
@@ -51,8 +47,8 @@ class ProviderSetupCopy {
   String get manualOn => t('手动填写模型名', 'Enter a model name');
   String get manualOff => t('不填模型名', 'Don’t enter a model name');
   String get manualNote => t(
-    '填了模型名，「测试并保存」就只用它试调用：这家不提供模型列表、列表里没有它、列模型出错都不影响，试调用通了才保存。',
-    'With a model name, Test and save only tries that model. A missing list, a list without it or a listing error do not matter; it is saved only if the call works.',
+    '只用这个模型试调用，通了才保存。',
+    'Only this model is tried; it is saved if the call works.',
   );
   String get noListCustom => t(
     '这个地址列不出模型：可能这家不提供模型列表，也可能地址填错了。填一个模型名再点「测试并保存」，用它试调用一次就知道。',
@@ -254,10 +250,6 @@ class ProviderSetupCopy {
   String get refresh => t('刷新', 'Refresh');
   String viewAll(int n) => t('查看全部 $n 个', 'View all $n');
   String allModelsTitle(String name) => t('$name · 全部模型', '$name · all models');
-  String get modelsNote => t(
-    '标签是服务商给的信息，只作参考；使用哪个模型请到模型设置中选择。',
-    'Tags come from the provider and are for reference. Choose a model in model settings.',
-  );
   String truncatedNote(int n) => t(
     '只显示了前 $n 个模型，这家列出的比这更多。',
     'Only the first $n models are shown; this provider lists more.',

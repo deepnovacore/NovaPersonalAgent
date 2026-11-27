@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../context/profile_text.dart';
@@ -9,6 +10,7 @@ import '../context/profile_text.dart';
 const defaultAssistantName = 'Nova';
 const personaStyleMax = 1000;
 const personaNameMax = 40;
+const personaSummaryMax = 40;
 
 /// Preference key holding the standalone persona as JSON.
 const personaPreferenceKey = 'nova.persona';
@@ -20,12 +22,17 @@ class Persona {
   const Persona({
     this.name = defaultAssistantName,
     this.style = '',
+    this.summary,
     this.preset,
     this.version = 0,
   });
 
   final String name;
   final String style;
+
+  /// A one-line gist of [style] written with it; display only. Null when the
+  /// style was typed by hand, so the gist is read off the style itself.
+  final String? summary;
 
   /// The template it started from; display only, never sent to a model.
   final String? preset;
@@ -36,6 +43,7 @@ class Persona {
   Map<String, Object?> toJson() => {
     'name': name,
     'style': style,
+    if (summary != null) 'summary': summary,
     if (preset != null) 'preset': preset,
     'version': version,
   };
@@ -45,14 +53,15 @@ class Persona {
   static Persona fromJson(Object? raw) {
     if (raw is! Map) return initial;
     final name = raw['name'], style = raw['style'], preset = raw['preset'];
-    final version = raw['version'];
+    final version = raw['version'], summary = raw['summary'];
     return Persona(
       name: name is String && personaNameValid(name)
           ? name.trim()
           : defaultAssistantName,
-      style: style is String
-          ? style.substring(0, style.length.clamp(0, personaStyleMax))
-          : '',
+      style: style is String ? clipUtf16(style, personaStyleMax) : '',
+      summary: summary is String && personaSummaryValid(summary)
+          ? summary.trim()
+          : null,
       preset:
           preset is String &&
               RegExp(r'^[a-z0-9][a-z0-9-]{0,39}$').hasMatch(preset)
@@ -67,12 +76,68 @@ class Persona {
       other is Persona &&
       other.name == name &&
       other.style == style &&
+      other.summary == summary &&
       other.preset == preset &&
       other.version == version;
 
   @override
-  int get hashCode => Object.hash(name, style, preset, version);
+  int get hashCode => Object.hash(name, style, summary, preset, version);
 }
+
+bool personaSummaryValid(String summary) {
+  final value = summary.trim();
+  return value.isNotEmpty &&
+      value.length <= personaSummaryMax &&
+      !value.contains('<!--') &&
+      !RegExp(r'[\p{Cc}\p{Cf}]', unicode: true).hasMatch(value);
+}
+
+/// One line on how [persona] comes across: its written gist, else the first
+/// clause of its style, else how the default Nova talks.
+String personaSummary(Persona persona, String language) {
+  if (persona.summary case final summary? when summary.isNotEmpty) {
+    return summary;
+  }
+  final first = persona.style
+      .split(RegExp(r'[。！？!?；;\n]|\.\s'))
+      .map((part) => part.trim())
+      .firstWhere((part) => part.isNotEmpty, orElse: () => '');
+  if (first.isEmpty) {
+    return language == 'zh' ? '温和、直接，偶尔开个玩笑' : 'Warm, direct, the odd joke';
+  }
+  // Counted in characters as seen, so an emoji or a flag is never cut open.
+  final shown = first.characters;
+  return shown.length <= 24 ? first : '${shown.take(24)}…';
+}
+
+/// [text] cut to at most [max] UTF-16 units (the runtime's measure) without
+/// splitting a character the reader sees as one: a surrogate pair, a flag, an
+/// emoji with its modifiers all stay whole or go whole.
+String clipUtf16(String text, int max) {
+  if (text.length <= max) return text;
+  var used = 0;
+  final kept = StringBuffer();
+  for (final character in text.characters) {
+    used += character.length;
+    if (used > max) break;
+    kept.write(character);
+  }
+  return kept.toString();
+}
+
+/// A built-in starting point. Only reviewed public characters may be listed
+/// (see docs/ASSET_PUBLICATION.md); kept in step with the desktop's
+/// `PERSONA_PRESETS` in clients/desktop/src/renderer/persona-file.mjs.
+typedef PersonaPreset = ({
+  String id,
+  String name,
+  String styleZh,
+  String styleEn,
+});
+
+const publicPersonaPresets = <PersonaPreset>[
+  (id: 'nova', name: defaultAssistantName, styleZh: '', styleEn: ''),
+];
 
 /// The runtime's name rules: at most 40 UTF-16 units, no control or format
 /// characters.
@@ -103,8 +168,15 @@ class PersonaStore extends ChangeNotifier {
   Persona get persona => _persona;
   bool get loaded => _loaded;
 
-  /// Never throws: unreadable preferences leave the default persona.
-  Future<void> load() async {
+  /// Never throws: unreadable preferences leave the default persona. Runs
+  /// behind any write already queued, so it can't put an older value over it.
+  Future<void> load() {
+    final run = _tail.then((_) => _load());
+    _tail = run;
+    return run;
+  }
+
+  Future<void> _load() async {
     try {
       final raw = (await _preferences()).getString(personaPreferenceKey);
       _persona = raw == null
@@ -124,10 +196,13 @@ class PersonaStore extends ChangeNotifier {
   Future<Persona> apply({
     required String name,
     required String style,
+    String? summary,
     String? preset,
     int? expectedVersion,
   }) {
-    final run = _tail.then((_) => _apply(name, style, preset, expectedVersion));
+    final run = _tail.then(
+      (_) => _apply(name, style, summary, preset, expectedVersion),
+    );
     _tail = run.then((_) {}, onError: (Object _) {});
     return run;
   }
@@ -135,6 +210,7 @@ class PersonaStore extends ChangeNotifier {
   Future<Persona> _apply(
     String name,
     String style,
+    String? summary,
     String? preset,
     int? expectedVersion,
   ) async {
@@ -145,10 +221,14 @@ class PersonaStore extends ChangeNotifier {
     if (style.length > personaStyleMax || style.contains('<!--')) {
       throw ArgumentError.value(style, 'style');
     }
+    if (summary != null && !personaSummaryValid(summary)) {
+      throw ArgumentError.value(summary, 'summary');
+    }
     final previous = _persona;
     final next = Persona(
       name: name.trim(),
       style: style.trim(),
+      summary: summary?.trim(),
       preset: preset,
       version: previous.version + 1,
     );
@@ -177,7 +257,7 @@ String _canonical(Object? value) {
 /// background that never grants authority. Kept byte-identical; the shared
 /// fixture in tests/fixtures/persona checks both sides.
 String? personaStyleContext(String style) {
-  final raw = style.substring(0, style.length.clamp(0, personaStyleMax));
+  final raw = clipUtf16(style, personaStyleMax);
   // A credential pasted into the style never reaches a model: it is redacted
   // like the runtime does, and a style left with nothing else is dropped.
   final scrubbed = profileSafeText(raw);

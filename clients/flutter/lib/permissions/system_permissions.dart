@@ -6,15 +6,20 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../agent/local_agent.dart';
 
-/// OS permissions Nova asks for on demand. `calendar` covers calendar and
-/// reminders together: they are one row and one decision for the user.
+/// OS permissions Nova asks for on demand. `calendar` is the Calendar row and
+/// asks for calendar only: Reminders is a separate grant, asked for the first
+/// time a reminders tool needs it (see [PermissionPart.reminders]), never at
+/// Connect.
 enum SystemPermission {
-  calendar([PermissionPart.calendar, PermissionPart.reminders]),
+  calendar([PermissionPart.calendar]),
   notifications([PermissionPart.notifications]),
 
   /// The photo library, read only to tag it on this phone. Limited access
   /// counts as granted here; [PhotoIndexer.access] tells the two apart.
-  photos([PermissionPart.photos]);
+  photos([PermissionPart.photos]),
+
+  /// Approximate location while Nova is in use, for the Weather connector.
+  location([PermissionPart.location]);
 
   const SystemPermission(this.parts);
 
@@ -22,15 +27,20 @@ enum SystemPermission {
   final List<PermissionPart> parts;
 }
 
-/// One OS answer. Calendar and reminders are separate EventKit grants, so a
-/// row can be half on.
-enum PermissionPart { calendar, reminders, notifications, photos }
+/// One OS answer. Calendar and reminders are separate EventKit grants: the
+/// Calendar row follows calendar alone; reminders is read for what the
+/// profile can use and is asked for on first use.
+enum PermissionPart { calendar, reminders, notifications, photos, location }
 
 enum PermissionStatus {
   notDetermined,
   granted,
   denied,
   restricted,
+
+  /// Calendar events can be added but not read (iOS "Add Events Only"). Not
+  /// denied: Nova can still write, and only Settings can grant full access.
+  writeOnly,
 
   /// This platform or runtime has no such permission to manage here.
   unavailable,
@@ -41,6 +51,7 @@ PermissionStatus _parse(Object? value) => switch (value) {
   'granted' => PermissionStatus.granted,
   'denied' => PermissionStatus.denied,
   'restricted' => PermissionStatus.restricted,
+  'write_only' => PermissionStatus.writeOnly,
   _ => PermissionStatus.unavailable,
 };
 
@@ -62,11 +73,14 @@ PermissionStatus _combine(Iterable<PermissionStatus> parts) {
     PermissionStatus.notDetermined,
     PermissionStatus.denied,
     PermissionStatus.restricted,
+    PermissionStatus.writeOnly,
   ]) {
     if (all.contains(status)) return status;
   }
   return PermissionStatus.granted;
 }
+
+void _log(String message) => debugPrint('[NovaPermission] $message');
 
 /// Where statuses come from and where the OS dialog is shown. Both calls
 /// answer with every part the platform manages.
@@ -90,7 +104,8 @@ class NativePermissionBackend implements PermissionBackend {
     if (!_supported) return const {};
     try {
       return _parseAll(await agent.call('permissionStatus'));
-    } catch (_) {
+    } catch (error) {
+      _log('permissionStatus failed: $error');
       return const {};
     }
   }
@@ -100,11 +115,17 @@ class NativePermissionBackend implements PermissionBackend {
     SystemPermission permission,
   ) async {
     if (!_supported) return const {};
+    _log('requestPermission ${permission.name}');
     try {
-      return _parseAll(
-        await agent.call('requestPermission', {'permission': permission.name}),
-      );
-    } catch (_) {
+      final reply = await agent.call('requestPermission', {
+        'permission': permission.name,
+      });
+      _log('requestPermission ${permission.name} -> $reply');
+      return _parseAll(reply);
+    } catch (error) {
+      // The error code says why (foreground_required, permission_request_failed);
+      // the coordinator then re-reads the statuses and keeps the row retryable.
+      _log('requestPermission ${permission.name} failed: $error');
       return const {};
     }
   }
@@ -144,6 +165,7 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
   final bool Function() _isForeground, _stillOnScreen;
   final Map<PermissionPart, PermissionStatus> _statuses = {};
   final Map<SystemPermission, Future<PermissionStatus>> _pending = {};
+  final Set<SystemPermission> _failed = {};
   Future<void> _tail = Future.value();
   bool _observing = false, _disposed = false;
 
@@ -153,6 +175,13 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
 
   PermissionStatus part(PermissionPart part) =>
       _statuses[part] ?? PermissionStatus.unavailable;
+
+  /// The last ask got no answer from the OS (the app was not active, the
+  /// request errored or timed out) and the row is still undecided: it is
+  /// worth another Connect, and the row says so rather than looking untouched.
+  bool failed(SystemPermission permission) =>
+      _failed.contains(permission) &&
+      status(permission) == PermissionStatus.notDetermined;
 
   /// Re-reads statuses whenever the app comes back, e.g. from system Settings.
   void observeLifecycle() {
@@ -168,7 +197,8 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> refresh() async {
     final next = await backend.statuses();
-    if (_disposed) return;
+    // A read that failed says nothing: keep what was known.
+    if (_disposed || next.isEmpty) return;
     if (mapEquals(next, _statuses)) return;
     _statuses
       ..clear()
@@ -203,12 +233,31 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
     final result = _tail.then((_) async {
       // The app may have left the foreground, or this owner gone away, while
       // an earlier dialog was up.
-      if (_disposed || !_stillOnScreen()) return status(permission);
-      _merge(
-        await backend
+      if (_disposed) return status(permission);
+      if (!_stillOnScreen()) {
+        // The tap is dropped, not lost without a trace: the row says to retry.
+        if (_failed.add(permission)) notifyListeners();
+        return status(permission);
+      }
+      if (_failed.remove(permission)) notifyListeners();
+      Map<PermissionPart, PermissionStatus> answer;
+      try {
+        answer = await backend
             .request(permission)
-            .timeout(requestTimeout, onTimeout: () => const {}),
-      );
+            .timeout(requestTimeout, onTimeout: () => const {});
+      } catch (error) {
+        _log('request ${permission.name} threw: $error');
+        await _failedRequest(permission);
+        rethrow;
+      }
+      _merge(answer);
+      if (answer.isEmpty ||
+          status(permission) == PermissionStatus.notDetermined) {
+        // Asked, yet nothing was decided: the dialog never came up or the
+        // answer was lost. Re-read the OS and leave the row retryable.
+        _log('request ${permission.name} left ${status(permission).name}');
+        await _failedRequest(permission);
+      }
       return status(permission);
     });
     _pending[permission] = result;
@@ -216,6 +265,15 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
     return result.whenComplete(() {
       if (identical(_pending[permission], result)) _pending.remove(permission);
     });
+  }
+
+  Future<void> _failedRequest(SystemPermission permission) async {
+    if (_disposed) return;
+    // Say so first: the re-read below must not hold back the hint (or the
+    // queue) if the host is just as unresponsive as the request was.
+    _failed.add(permission);
+    notifyListeners();
+    await refresh().timeout(const Duration(seconds: 5), onTimeout: () {});
   }
 
   @override

@@ -50,6 +50,79 @@ void main() {
     expect(find.text('Saved desktop article'), findsOneWidget);
   });
 
+  testWidgets('news narrows to a topic and keeps sources in the menu', (
+    tester,
+  ) async {
+    final store = PersonalStore(send: (_) => false);
+    addTearDown(store.dispose);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'news': {
+        'interests': [
+          {'text': 'running'},
+          {'text': 'machine learning'},
+        ],
+        'sources': [
+          {'id': 'a', 'name': 'Source A', 'last_success': null},
+          {'id': 'c', 'name': 'Source C', 'error': 'source_unavailable'},
+        ],
+        'items': [
+          {'id': '1', 'title': 'Marathon running season opens'},
+          {'id': '2', 'title': 'A new riverside walk'},
+          {'id': '3', 'title': 'New approaches to learning'},
+        ],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(store: store, page: 1, onSettings: () {}),
+      ),
+    );
+    // Source health is not in the list while some sources still work.
+    expect(find.text('Source C'), findsNothing);
+    expect(find.textContaining('Some sources'), findsNothing);
+    expect(find.text('A new riverside walk'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('news.topic.running')));
+    await tester.pump();
+    expect(find.text('Marathon running season opens'), findsOneWidget);
+    expect(find.text('A new riverside walk'), findsNothing);
+    // Partial matches count, as they do for the ranking.
+    await tester.tap(find.byKey(const ValueKey('news.topic.machine learning')));
+    await tester.pump();
+    expect(find.text('New approaches to learning'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('news.menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('Source C'), findsOneWidget);
+    expect(find.text('Temporarily unavailable'), findsOneWidget);
+  });
+
+  testWidgets('news says so only when every source fails', (tester) async {
+    final store = PersonalStore(send: (_) => false);
+    addTearDown(store.dispose);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'news': {
+        'interests': [],
+        'sources': [
+          {'id': 'c', 'name': 'Source C', 'error': 'source_unavailable'},
+        ],
+        'items': [],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(store: store, page: 1, onSettings: () {}),
+      ),
+    );
+    expect(
+      find.text('Sources are unreachable right now. Try again in a moment.'),
+      findsOneWidget,
+    );
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
   testWidgets('Todos edits use the item version', (tester) async {
     final sent = <Map<String, dynamic>>[];
     final store = PersonalStore(

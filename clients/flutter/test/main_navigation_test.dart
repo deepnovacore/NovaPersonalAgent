@@ -133,11 +133,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Connectors'));
       await tester.pumpAndSettle();
-      expect(find.text('External services'), findsOneWidget);
+      expect(find.text('Services'), findsOneWidget);
       expect(find.text('Feishu / Lark'), findsOneWidget);
-      expect(find.text('Add a custom connector'), findsOneWidget);
+      expect(find.text('Add an MCP server'), findsOneWidget);
       // This test host manages no OS permissions, so no system rows show.
-      expect(find.text('Calendar & reminders'), findsNothing);
+      expect(find.text('Calendar'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -230,6 +230,61 @@ void main() {
         isNot(containsPair('content', contains('I want to set a goal'))),
       ),
     );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('new goals and ideas leave one example in the chat, unsent', (
+    tester,
+  ) async {
+    final repo = LocalLife(MemoryLifePersistence());
+    await repo.open();
+    await openChat(tester, lifeHost: LifeHost(repository: repo));
+    String composer() => tester
+        .widget<TextField>(
+          find.descendant(
+            of: find.byType(LocalChatPanel),
+            matching: find.byType(TextField),
+          ),
+        )
+        .controller!
+        .text;
+    // The fixture leaves an unsent draft; nothing replaces it.
+    final kept = composer();
+    expect(kept, isNotEmpty);
+    await tab(tester, 'Goals');
+    await tester.tap(find.text('Write one myself'));
+    await tester.pumpAndSettle();
+    final first = composer();
+    expect(first, startsWith('$kept\n\nHelp me set a goal: '));
+    await tab(tester, 'Goals');
+    await tester.tap(find.byTooltip('New goal'));
+    await tester.pumpAndSettle();
+    // An untouched example is swapped, never stacked or repeated.
+    final second = composer();
+    expect(second, startsWith('$kept\n\nHelp me set a goal: '));
+    expect(second, isNot(first));
+    expect('\n\n'.allMatches(second), hasLength(1));
+    // What the user wrote stays; the example goes after it.
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(LocalChatPanel),
+        matching: find.byType(TextField),
+      ),
+      'my own words',
+    );
+    await tab(tester, 'Goals');
+    await tester.tap(find.byKey(const ValueKey('goals.ideas')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Note an idea'));
+    await tester.pumpAndSettle();
+    expect(composer(), startsWith('my own words\n\nNote down an idea: '));
+    final panel = tester.widget<LocalChatPanel>(find.byType(LocalChatPanel));
+    expect(
+      panel.host.store.conversation('chat:main')['messages'],
+      everyElement(isNot(containsPair('role', 'user'))),
+    );
+    expect(repo.life['goals'], isEmpty);
+    expect(repo.life['ideas'], isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
 

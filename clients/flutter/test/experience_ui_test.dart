@@ -29,10 +29,7 @@ void main() {
           home: ExperienceChooser(catalog: catalog, language: 'en'),
         ),
       );
-      expect(
-        find.text('Choose a sample persona and browse the sample data.'),
-        findsOneWidget,
-      );
+      expect(find.text('Sample people'), findsOneWidget);
       expect(find.text('Experience code'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());

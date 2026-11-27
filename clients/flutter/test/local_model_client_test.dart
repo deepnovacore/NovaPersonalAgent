@@ -197,6 +197,7 @@ void main() {
         ..done();
       await done.future;
       expect(deltas, [
+        {localWakingDelta: true},
         localServedByDelta,
         {'reasoning': 'think'},
         {'content': 'Hi'},
@@ -514,6 +515,7 @@ void main() {
   });
 
   test('cancel stops the generation in the engine', () async {
+    await runtime.ensureLlm(iosLocalLlmId);
     final client = LocalModelClient(_Cloud(), runtime: runtime);
     final result = expectLater(
       client.stream(_local, [
@@ -542,6 +544,7 @@ void main() {
   });
 
   test('engine errors map to agent failures', () async {
+    await runtime.ensureLlm(iosLocalLlmId);
     for (final (code, expected) in [
       ('context_overflow', 'local_model_context_overflow'),
       ('busy', 'local_model_busy'),
@@ -577,18 +580,22 @@ void main() {
         ModelClient(),
         runtime: runtime,
       ).stream(_local, const []),
-      emitsError(
-        isA<AgentFailure>().having(
-          (e) => e.code,
-          'code',
-          'local_model_load_failed',
+      emitsInOrder([
+        {localWakingDelta: true},
+        emitsError(
+          isA<AgentFailure>().having(
+            (e) => e.code,
+            'code',
+            'local_model_load_failed',
+          ),
         ),
-      ),
+      ]),
     );
     expect(runtime.loadedLlmDirectory, isNull);
   });
 
   test('output beyond maxOutputBytes stops the generation', () async {
+    await runtime.ensureLlm(iosLocalLlmId);
     final client = LocalModelClient(
       _Cloud(maxOutputBytes: 4),
       runtime: runtime,
@@ -613,6 +620,145 @@ void main() {
     await result;
     expect(llm.cancelledStreams, 1);
   });
+
+  test(
+    'the host says the model is waking only while it loads, never for a loaded one',
+    () async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final conversation = await store.create();
+      final host = AgentCoreHost(
+        store: store,
+        settings: _LocalSettings(),
+        clientFactory: () => LocalModelClient(ModelClient(), runtime: runtime),
+      );
+      addTearDown(host.dispose);
+      llm.loadGate = Completer<void>();
+      final sent = host.send(conversation, '你好');
+      for (var i = 0; i < 20 && !host.localModelWaking; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(host.localModelWaking, isTrue);
+      llm.loadGate!.complete();
+      await started();
+      await Future<void>.delayed(Duration.zero);
+      expect(host.localModelWaking, isFalse, reason: 'loaded: now thinking');
+      llm
+        ..text('你好！')
+        ..done();
+      await sent;
+      expect(host.localModelWaking, isFalse);
+
+      llm.current = null;
+      final again = host.send(conversation, '在吗');
+      await started();
+      expect(host.localModelWaking, isFalse);
+      llm
+        ..text('在')
+        ..done();
+      await again;
+      expect(llm.loads, hasLength(1));
+    },
+  );
+
+  test(
+    'a turn sent again during a cold load still says the model is waking',
+    () async {
+      llm.loadGate = Completer<void>();
+      final first = LocalModelClient(ModelClient(), runtime: runtime);
+      final firstDeltas = <Map<String, dynamic>>[];
+      first
+          .stream(_local, [
+            {'role': 'user', 'content': 'q'},
+          ])
+          .listen(firstDeltas.add, onError: (Object _) {});
+      for (var i = 0; i < 20 && firstDeltas.isEmpty; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(firstDeltas, [
+        {localWakingDelta: true},
+      ]);
+      first.cancel();
+      final second = expectLater(
+        LocalModelClient(ModelClient(), runtime: runtime).stream(_local, [
+          {'role': 'user', 'content': 'q'},
+        ]),
+        emitsInOrder([
+          {localWakingDelta: true},
+          localServedByDelta,
+          {'content': 'a'},
+          emitsDone,
+        ]),
+      );
+      await Future<void>.delayed(Duration.zero);
+      llm.loadGate!.complete();
+      await started();
+      llm
+        ..text('a')
+        ..done();
+      await second;
+      expect(llm.loads, hasLength(1));
+    },
+  );
+
+  test(
+    'a reply that only reasoned fails as empty_response, not an empty answer',
+    () async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final conversation = await store.create();
+      final host = AgentCoreHost(
+        store: store,
+        settings: _LocalSettings(),
+        clientFactory: () =>
+            LocalModelClient(ModelClient(), runtime: runtime, thinking: true),
+      );
+      addTearDown(host.dispose);
+      final sent = host.send(conversation, '1+1=?');
+      await started();
+      llm
+        ..reasoning('Let me think about this for a very long time')
+        ..done();
+      await sent;
+      expect(host.error, 'empty_response');
+      final messages = store.conversation(conversation)['messages'] as List;
+      // Kept only as the interrupted turn the error is shown on.
+      final reply = messages.last as Map;
+      expect(reply['role'], 'assistant');
+      expect(reply['content'], '');
+      expect(reply['interrupted'], isTrue);
+      expect(reply['error'], 'empty_response');
+    },
+  );
+
+  test(
+    'memory pressure during a reply neither stops it nor unloads the model',
+    () async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final conversation = await store.create();
+      final host = AgentCoreHost(
+        store: store,
+        settings: _LocalSettings(),
+        clientFactory: () => LocalModelClient(ModelClient(), runtime: runtime),
+      );
+      addTearDown(host.dispose);
+      final sent = host.send(conversation, '讲个故事');
+      await started();
+      llm.text('从前');
+      TestWidgetsFlutterBinding.instance.handleMemoryPressure();
+      await Future<void>.delayed(Duration.zero);
+      llm
+        ..text('有座山。')
+        ..done();
+      await sent;
+      expect(host.error, isNull);
+      expect([llm.cancels, llm.unloads], [0, 0]);
+      expect(runtime.loadedLlmDirectory, isNotNull);
+      final messages = store.conversation(conversation)['messages'] as List;
+      expect(messages.last['content'], '从前有座山。');
+    },
+  );
 
   group('localChatTurns', () {
     test('keeps the newest turns that fit and always the system prompt', () {

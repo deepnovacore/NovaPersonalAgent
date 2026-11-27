@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -9,6 +10,7 @@ import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/provider_credentials.dart';
 import '../local_models/local_model_catalog.dart';
+import '../local_models/local_runtime.dart';
 
 enum VoicePipeline { integrated, cascaded }
 
@@ -513,11 +515,41 @@ class VoiceConfiguration {
   }
 }
 
+enum LocalVoiceAdoptionOutcome {
+  /// Recognition and synthesis now run on the phone.
+  adopted,
+
+  /// A cloud voice the user set up works; it was left as it is.
+  ownCloud,
+
+  /// Already on the phone, or the settings could not be read.
+  unchanged,
+}
+
+/// What [VoiceSettings.adoptLocalVoice] did, and what undoing it puts back.
+class LocalVoiceAdoption {
+  const LocalVoiceAdoption._(this.outcome, {this.previous, this.adopted});
+  final LocalVoiceAdoptionOutcome outcome;
+
+  /// The saved record before; null when nothing had been saved.
+  final VoiceConfiguration? previous;
+
+  /// The record written, so an undo can tell whether it is still in place.
+  final VoiceConfiguration? adopted;
+}
+
 /// Independent of text settings and never projected to a other Spaces.
 class VoiceSettings {
-  VoiceSettings({this.storage = const FlutterSecureStorage()})
-    : modelSettings = ModelSettings(storage: storage);
+  /// [localInstalled] tells whether an offline model is on the phone (tests
+  /// replace it); by default the shared local runtime answers.
+  VoiceSettings({
+    this.storage = const FlutterSecureStorage(),
+    Future<bool> Function(String id)? localInstalled,
+  }) : modelSettings = ModelSettings(storage: storage),
+       _localInstalled =
+           localInstalled ?? ((id) => LocalRuntime.instance.installed(id));
   final FlutterSecureStorage storage;
+  final Future<bool> Function(String id) _localInstalled;
   final ModelSettings modelSettings;
   ProviderCredentials get credentials => modelSettings.credentials;
   final String _scopedKey = SpaceStorage.secureKey(storageKey);
@@ -525,6 +557,23 @@ class VoiceSettings {
 
   /// Bumped after every save, so composers re-check whether they can dictate.
   static final saved = ValueNotifier<int>(0);
+
+  /// Every write of the record for one Space, through any instance, runs
+  /// one at a time: a read-check-write never loses a save made meanwhile.
+  static final _writers = <String, Future<void>>{};
+
+  Future<T> _exclusive<T>(Future<T> Function() body) {
+    final key = _scopedKey;
+    final result = (_writers[key] ?? Future<void>.value()).then((_) => body());
+    final done = result.then<void>((_) {}, onError: (Object _) {});
+    _writers[key] = done;
+    unawaited(
+      done.whenComplete(() {
+        if (identical(_writers[key], done)) _writers.remove(key);
+      }),
+    );
+    return result;
+  }
 
   Future<VoiceConfiguration?> read() async {
     try {
@@ -555,22 +604,48 @@ class VoiceSettings {
     }
   }
 
-  /// Speech output needs only TTS, whatever the call pipeline is.
+  /// Speech output needs only TTS, whatever the call pipeline is. When the
+  /// saved cloud voice cannot speak (no key, or it fails validation) and the
+  /// offline voice is on the phone, that speaks instead: nobody has to find a
+  /// setting for what the system can decide. Null when nothing is saved and
+  /// nothing offline exists; throws `speech_settings_required` when the saved
+  /// voice is unusable and there is no offline one.
   Future<VoiceConfiguration?> readForSpeech() async {
+    final VoiceConfiguration? draft;
     try {
-      final draft = await readDraft();
-      if (draft == null) return null;
-      final config = draft.copyWith(
-        tts: await _resolveService(
-          draft.tts,
-          useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
-        ),
-      );
-      config.validateTts();
-      return config;
+      draft = await readDraft();
     } catch (_) {
       throw const AgentFailure('speech_settings_required');
     }
+    if (draft != null) {
+      try {
+        final config = draft.copyWith(
+          tts: await _resolveService(
+            draft.tts,
+            useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+          ),
+        );
+        config.validateTts();
+        // A saved offline voice whose files are gone cannot speak either.
+        if (config.ttsProvider != SpeechProvider.local ||
+            await _localInstalled(config.tts.model)) {
+          return config;
+        }
+      } catch (_) {
+        // Falls through to the offline voice, if there is one.
+      }
+    }
+    if (await _localInstalled(iosDefaultTtsId)) {
+      return (draft ?? const VoiceConfiguration()).copyWith(
+        ttsProvider: SpeechProvider.local,
+        tts: VoiceConfiguration.speechDefaults(
+          SpeechProvider.local,
+          asr: false,
+        ),
+      );
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('speech_settings_required');
   }
 
   /// A form draft made speakable without saving it. Its key comes only from the
@@ -637,7 +712,10 @@ class VoiceSettings {
     }
   }
 
-  Future<VoiceConfiguration> save(VoiceConfiguration draft) async {
+  Future<VoiceConfiguration> save(VoiceConfiguration draft) =>
+      _exclusive(() => _save(draft));
+
+  Future<VoiceConfiguration> _save(VoiceConfiguration draft) async {
     final merged = _mergeDraft(draft, await readDraft());
     _validateLocalStages(merged);
     return _stage((tx) async {
@@ -715,6 +793,11 @@ class VoiceSettings {
   Future<VoiceConfiguration> saveAsr({
     required SpeechProvider provider,
     required VoiceServiceConfiguration asr,
+  }) => _exclusive(() => _saveAsr(provider: provider, asr: asr));
+
+  Future<VoiceConfiguration> _saveAsr({
+    required SpeechProvider provider,
+    required VoiceServiceConfiguration asr,
   }) async {
     final old = await readDraft();
     final draft = (old ?? const VoiceConfiguration()).copyWith(
@@ -739,6 +822,11 @@ class VoiceSettings {
 
   /// Saves speech output alone; calls and dictation keep their own setup.
   Future<VoiceConfiguration> saveTts({
+    required SpeechProvider provider,
+    required VoiceServiceConfiguration tts,
+  }) => _exclusive(() => _saveTts(provider: provider, tts: tts));
+
+  Future<VoiceConfiguration> _saveTts({
     required SpeechProvider provider,
     required VoiceServiceConfiguration tts,
   }) async {
@@ -776,7 +864,10 @@ class VoiceSettings {
   /// Puts every on-device stage that runs one of [ids] back to the stock
   /// cloud default, the same as a slot never saved: it works again only once a
   /// key for that service is saved. Other stages are left as they are.
-  Future<void> forgetLocalModels(Set<String> ids) async {
+  Future<void> forgetLocalModels(Set<String> ids) =>
+      _exclusive(() => _forgetLocalModels(ids));
+
+  Future<void> _forgetLocalModels(Set<String> ids) async {
     final old = await readDraft();
     if (old == null) return;
     const stock = VoiceConfiguration();
@@ -790,6 +881,120 @@ class VoiceSettings {
       next = next.copyWith(ttsProvider: stock.ttsProvider, tts: stock.tts);
     }
     if (!identical(next, old)) await _write(next);
+  }
+
+  /// The offline voice pack has just been installed: when no cloud voice the
+  /// user set up works, recognition and synthesis both move to it (and the
+  /// call pipeline to cascaded, the one that runs them). Every other field is
+  /// kept. A cloud voice that works is never touched. Never throws; anything
+  /// it cannot read leaves the settings as they are.
+  Future<LocalVoiceAdoption> adoptLocalVoice() => _exclusive(_adoptLocalVoice);
+
+  Future<LocalVoiceAdoption> _adoptLocalVoice() async {
+    try {
+      final old = await readDraft();
+      final next = (old ?? const VoiceConfiguration()).copyWith(
+        pipeline: VoicePipeline.cascaded,
+        asrProvider: SpeechProvider.local,
+        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+        ttsProvider: SpeechProvider.local,
+        tts: VoiceConfiguration.speechDefaults(
+          SpeechProvider.local,
+          asr: false,
+        ),
+      );
+      if (old != null && await _ownCloudVoice(old)) {
+        return const LocalVoiceAdoption._(LocalVoiceAdoptionOutcome.ownCloud);
+      }
+      // Both stages may already be on the phone, set one at a time, with the
+      // call pipeline left on a realtime service that has no key: calls
+      // still move to cascaded then.
+      if (old != null &&
+          old.pipeline == VoicePipeline.cascaded &&
+          old.asrProvider == SpeechProvider.local &&
+          old.ttsProvider == SpeechProvider.local) {
+        return const LocalVoiceAdoption._(LocalVoiceAdoptionOutcome.unchanged);
+      }
+      await _write(next);
+      return LocalVoiceAdoption._(
+        LocalVoiceAdoptionOutcome.adopted,
+        previous: old,
+        adopted: next,
+      );
+    } catch (_) {
+      return const LocalVoiceAdoption._(LocalVoiceAdoptionOutcome.unchanged);
+    }
+  }
+
+  /// Puts back what [adoption] replaced, unless the settings were changed
+  /// since: a later choice of the user's is never overwritten. True when the
+  /// earlier settings are back.
+  Future<bool> undoLocalVoice(LocalVoiceAdoption adoption) =>
+      _exclusive(() => _undoLocalVoice(adoption));
+
+  Future<bool> _undoLocalVoice(LocalVoiceAdoption adoption) async {
+    final adopted = adoption.adopted;
+    if (adoption.outcome != LocalVoiceAdoptionOutcome.adopted ||
+        adopted == null) {
+      return false;
+    }
+    try {
+      final current = await readDraft();
+      if (current == null ||
+          jsonEncode(current.toJson()) != jsonEncode(adopted.toJson())) {
+        return false;
+      }
+      final previous = adoption.previous;
+      if (previous != null) {
+        await _write(previous);
+      } else {
+        await storage.delete(key: _scopedKey);
+        saved.value++;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether a cloud stage the user set up works as saved: the realtime
+  /// service of the integrated pipeline, or a cloud recogniser or synthesiser
+  /// whose key resolves. Throws when the keys cannot be read.
+  Future<bool> _ownCloudVoice(VoiceConfiguration draft) async {
+    bool valid(void Function() check) {
+      try {
+        check();
+        return true;
+      } on AgentFailure {
+        return false;
+      }
+    }
+
+    if (draft.pipeline == VoicePipeline.integrated) {
+      final value = draft.copyWith(
+        integrated: await _resolveService(draft.integrated),
+      );
+      if (valid(value.validate)) return true;
+    }
+    if (draft.asrProvider != SpeechProvider.local) {
+      final value = draft.copyWith(
+        asr: await _resolveService(
+          draft.asr,
+          useDefault: draft.asrProvider != SpeechProvider.selfHosted,
+        ),
+      );
+      if (valid(value.validateAsr)) return true;
+    }
+    if (draft.ttsProvider != SpeechProvider.local) {
+      final value = draft.copyWith(
+        tts: await _resolveService(
+          draft.tts,
+          useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+        ),
+      );
+      if (valid(value.validateTts)) return true;
+    }
+    return false;
   }
 
   /// Stages [service]'s typed key in [tx] and replaces it with a reference.

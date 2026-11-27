@@ -37,7 +37,7 @@ const _en = <String, String>{
   'origin:inferred': 'Inferred',
 };
 const _zh = <String, String>{
-  'Interests': '关注方向',
+  'Interests': '关注词',
   'Add interest': '添加关注词',
   'Remove interest': '移除关注',
   'Add your introduction here. Information from connected sources appears below.':
@@ -383,6 +383,15 @@ const _zh = <String, String>{
   'No active reminders': '暂时没有提醒',
   'Reminders': '提醒',
   'Feeds': '资讯',
+  'All': '全部',
+  'Retry': '重试',
+  'Sources are unreachable right now. Showing saved news.': '来源暂时都打不开，先看已缓存的',
+  'Nothing new under this topic yet': '这个关注词下暂时没有新内容',
+  'Sources are unreachable right now. Try again in a moment.':
+      '来源暂时都打不开，过一会儿再试',
+  'Add a topic and Nova picks a few stories each day.': '加一个关注词，Nova 每天替你挑几条。',
+  'What would you like to read?': '想看点什么？',
+  'Add a topic': '加个关注词',
   'Todos': '待办',
   'Ideas': '想法',
   'Goals': '目标',

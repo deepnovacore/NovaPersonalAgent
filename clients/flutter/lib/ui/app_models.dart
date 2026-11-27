@@ -2,15 +2,40 @@ part of 'app.dart';
 
 /// Model and model-service pages of the standalone shell.
 extension _ModelRoutes on _WorkbenchShellState {
+  /// Why the conversation model can't be changed right now, or null when it
+  /// can: no conversation host yet, or a reply under way that it would
+  /// change under.
+  String? get _chatModelBlock {
+    final host = agentCore;
+    if (host == null) {
+      return _t('正在准备，稍后再试', 'Getting ready. Try again in a moment.');
+    }
+    if (host.busy) {
+      return _t('正在回复，结束后再改', 'Replying now. Change it afterwards.');
+    }
+    return null;
+  }
+
   Future<void> _chooseConversationModel([BuildContext? pageContext]) async {
     final host = agentCore;
-    if (host == null || host.busy) return;
+    if (host == null || host.busy) {
+      // Said, never swallowed: a tap that does nothing reads as broken.
+      final why = _chatModelBlock;
+      if (why != null && mounted) {
+        ScaffoldMessenger.maybeOf(
+          pageContext ?? context,
+        )?.showSnackBar(SnackBar(content: Text(why)));
+      }
+      return;
+    }
     try {
       await showLocalModelSettings(
         pageContext ?? context,
         host.settings,
         language: language,
-        experienceDefault: _canUseExperience,
+        // 「改回体验模型」 only makes sense once a code has been redeemed.
+        experienceDefault:
+            _canUseExperience && await _experienceSession.enrolled(),
       );
       if (mounted) {
         _update(() => _modelRevision++);
@@ -33,25 +58,46 @@ extension _ModelRoutes on _WorkbenchShellState {
     }
   }
 
-  /// Whether recognition or synthesis is set to the on-device voice pack.
-  Future<bool> _offlineVoiceInUse() async {
+  /// What the 「通话」 and 「朗读」 rows say they use, read from the saved
+  /// voice settings. A row not on the phone's own voice says when that voice
+  /// is ready, and 「自动朗读开」 joins the reading row when it is on.
+  Future<(String, String)> _voiceNotes(LocalModelManager? localModels) async {
+    VoiceConfiguration? voice;
     try {
-      final voice = await voiceSettings.readDraft();
-      return voice != null &&
+      voice = await voiceSettings.readDraft();
+    } catch (_) {}
+    var packReady = false;
+    try {
+      packReady =
+          localModels != null &&
+          OfflineVoiceAutoEnable.pack.every(localModels.installed);
+    } catch (_) {}
+    var (call, read) = voiceSummary(voice, language);
+    final available = _t('本机离线可用', 'on-device available');
+    if (packReady && voice != null) {
+      // A call already using part of the phone's voice needs no hint.
+      final callUsesPhone =
+          callModeOf(voice) != CallMode.realtime &&
           (voice.asrProvider == SpeechProvider.local ||
               voice.ttsProvider == SpeechProvider.local);
-    } catch (_) {
-      return false;
+      if (!callUsesPhone) call = '$call · $available';
+      if (voice.ttsProvider != SpeechProvider.local) {
+        read = '$read · $available';
+      }
     }
+    if (AutoRead.enabled.value) {
+      read = _t('$read · 自动朗读开', '$read · reads replies');
+    }
+    return (call, read);
   }
 
   Future<void> _modelServices() async {
     final settings = agentCore?.settings ?? ModelSettings();
     try {
       var support = await settings.readSupportDraft();
-      var offlineVoice = await _offlineVoiceInUse();
       // Null off iOS: the on-device group is not shown at all there.
       final localModels = await LocalRuntime.instance.manager();
+      var voiceNotes = await _voiceNotes(localModels);
       // Deleting a model first undoes the choices that use it.
       final selections = SettingsLocalModelSelections(
         model: settings,
@@ -65,8 +111,24 @@ extension _ModelRoutes on _WorkbenchShellState {
       void Function()? refreshVoice;
       void voiceSaved() => refreshVoice?.call();
       VoiceSettings.saved.addListener(voiceSaved);
-      if (!mounted) {
+      AutoRead.enabled.addListener(voiceSaved);
+      // A pack finishing (or going) here changes the note too.
+      final packChanges = localModels?.events.listen((event) {
+        if (event is LocalModelStateEvent) voiceSaved();
+      });
+      // The conversation going busy or idle redraws the rows at once.
+      void Function()? redraw;
+      void coreChanged() => redraw?.call();
+      final core = agentCore?..addListener(coreChanged);
+      void stopWatching() {
         VoiceSettings.saved.removeListener(voiceSaved);
+        AutoRead.enabled.removeListener(voiceSaved);
+        core?.removeListener(coreChanged);
+        unawaited(packChanges?.cancel());
+      }
+
+      if (!mounted) {
+        stopWatching();
         return;
       }
       await Navigator.of(context)
@@ -74,9 +136,12 @@ extension _ModelRoutes on _WorkbenchShellState {
             CupertinoPageRoute(
               builder: (context) => StatefulBuilder(
                 builder: (context, update) {
+                  redraw = () {
+                    if (context.mounted) update(() {});
+                  };
                   refreshVoice = () async {
-                    final voice = await _offlineVoiceInUse();
-                    if (context.mounted) update(() => offlineVoice = voice);
+                    final notes = await _voiceNotes(localModels);
+                    if (context.mounted) update(() => voiceNotes = notes);
                   };
                   return Scaffold(
                     backgroundColor: Nova.sheet,
@@ -98,10 +163,11 @@ extension _ModelRoutes on _WorkbenchShellState {
                               _t('信息整理', 'Information processing'),
                               LucideIcons.sparkles,
                             ),
+                            ('call', _t('通话', 'Calls'), LucideIcons.phone),
                             (
-                              'voice',
-                              _t('语音服务', 'Voice services'),
-                              LucideIcons.mic,
+                              'read',
+                              _t('朗读', 'Read aloud'),
+                              LucideIcons.volume2,
                             ),
                           ],
                           subtitles: {
@@ -111,8 +177,9 @@ extension _ModelRoutes on _WorkbenchShellState {
                                     '独立配置 · ${support!['model']}',
                                     'Separate model · ${support!['model']}',
                                   ),
-                            if (offlineVoice)
-                              'voice': _t('本机离线语音', 'On-device voice'),
+                            'call': voiceNotes.$1,
+                            'read': voiceNotes.$2,
+                            'chat_model': ?_chatModelBlock,
                           },
                           onSelected: (choice) async {
                             try {
@@ -128,15 +195,17 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   );
                                   if (mounted) _update(() => _modelRevision++);
                                   profileGeneration?.wake();
-                                case 'voice':
+                                case 'call':
                                   await _voiceSettings();
+                                case 'read':
+                                  await _readAloudSettings();
                               }
                               final next = await settings.readSupportDraft();
-                              final voice = await _offlineVoiceInUse();
+                              final notes = await _voiceNotes(localModels);
                               if (context.mounted) {
                                 update(() {
                                   support = next;
-                                  offlineVoice = voice;
+                                  voiceNotes = notes;
                                 });
                               }
                             } catch (_) {
@@ -164,8 +233,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                             ),
                             surface: Nova.sheetCell,
                             footer: _t(
-                              '本地模型只能聊天。查资料、记日程这些要办的事，仍然用云端模型。',
-                              'On-device models can only chat. For things to get done — looking things up, scheduling — Nova still uses a cloud model.',
+                              '本地模型只陪聊，要办的事仍用云端模型。',
+                              'On-device models only chat; tasks still use a cloud model.',
                             ),
                             children: [
                               LocalModelRow.voicePack(
@@ -189,7 +258,7 @@ extension _ModelRoutes on _WorkbenchShellState {
               ),
             ),
           )
-          .whenComplete(() => VoiceSettings.saved.removeListener(voiceSaved));
+          .whenComplete(stopWatching);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

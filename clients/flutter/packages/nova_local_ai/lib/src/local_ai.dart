@@ -108,8 +108,9 @@ class NovaLocalAi {
   //   llm.cancel   {id: String?}  stops that generation (null: whatever is running); its last event
   //                is error `cancelled`. Unknown or finished ids are ignored.
   //   llm.unload   {}  frees the model; a running generation ends with error `cancelled`.
-  //   {type:'llm_unloaded', reason:'background'|'memory'|'request'}  pushed whenever the engine
-  //                drops the model, including on its own (app backgrounded, memory warning).
+  //   {type:'llm_unloaded', reason:'background'|'request'}  pushed whenever the engine
+  //                drops the model, including on its own (app backgrounded). A memory warning
+  //                only sheds caches; the model and a running generation stay.
   // Error codes (PlatformException codes for methods, `error` values for events): `not_loaded`,
   // `busy`, `load_failed`, `generation_failed`, `cancelled`, `context_overflow`,
   // `engine_unavailable`, `invalid_arguments`, and `background` (llm.load / llm.generate called

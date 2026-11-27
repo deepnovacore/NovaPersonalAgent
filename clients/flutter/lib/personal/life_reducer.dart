@@ -77,7 +77,7 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
       'success_criteria',
     ],
     'convert' => ['op', 'id', 'target', 'expected_version'],
-    'undo_create' => ['op', 'id', 'expected_version'],
+    'undo_create' => ['op', 'kind', 'id', 'expected_version'],
     'profile' => ['op', 'about', 'expected_version'],
     _ => throw StateError('unsupported_local_operation'),
   };
@@ -155,6 +155,8 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
     if (p['importance'] != null) 'importance': p['importance'],
   };
   Map<String, dynamic> result;
+  // A conversion that made a new row, which only this operation may undo.
+  var created = false;
   if (op == 'profile') {
     if (p['about'] is! String) throw StateError('invalid_about');
     if (next['profile']['version'] != p['expected_version']) {
@@ -227,10 +229,17 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
       );
       rows.add(row);
       result = row;
+      created = true;
     }
   } else {
+    if (op == 'undo_create' && !['todo', 'goal', null].contains(kind)) {
+      throw StateError('invalid_kind');
+    }
     final rows =
-        next[op == 'undo_create' ? 'todos' : lifeCollection(kind!)] as List;
+        next[op == 'undo_create'
+                ? lifeCollection(kind ?? 'todo')
+                : lifeCollection(kind!)]
+            as List;
     final row = rows.where((r) => r['id'] == p['id']).firstOrNull;
     if (row == null) throw StateError('item_not_found');
     if (row['version'] != p['expected_version']) {
@@ -238,6 +247,13 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
     }
     if (op == 'undo_create') {
       if (p['expected_version'] != 1) throw StateError('version_conflict');
+      if (kind == 'goal' &&
+          [
+            ...next['todos'] as List,
+            ...next['ideas'] as List,
+          ].any((r) => r['goal_id'] == row['id'])) {
+        throw StateError('goal_has_links');
+      }
       rows.remove(row);
       result = Map<String, dynamic>.from(row);
     } else {
@@ -271,7 +287,11 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
   }
   return (
     state: next,
-    result: {'id': result['id'], 'version': result['version']},
+    result: {
+      'id': result['id'],
+      'version': result['version'],
+      if (created) 'created': true,
+    },
   );
 }
 

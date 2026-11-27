@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'strings.dart';
+import '../personal/local_news.dart';
+import 'theme.dart';
 
 /// Inline only: updating news preferences never records personal facts.
 class NewsInterests extends StatefulWidget {
@@ -103,5 +105,97 @@ class _NewsInterestsState extends State<NewsInterests> {
   void dispose() {
     _word.dispose();
     super.dispose();
+  }
+}
+
+/// The interest words in a news snapshot, in their saved order.
+List<String> newsInterestWords(Map news) => (news['interests'] as List? ?? [])
+    .map((i) => i is Map ? '${i['text']}' : '$i')
+    .toList();
+
+/// Whether [article] belongs under the interest word [topic] in [news]:
+/// the match the ranking recorded for it when there is one (a desktop
+/// ranking may match across languages), else the same measure the local
+/// ranking uses.
+bool newsArticleMatches(Map news, Map article, String topic) {
+  final interest = (news['interests'] as List? ?? [])
+      .whereType<Map>()
+      .where((i) => '${i['text']}' == topic)
+      .firstOrNull;
+  final matches = (article['ranking'] as Map?)?['matches'];
+  if (interest?['id'] != null && matches is List) {
+    if (matches.any((m) => m is Map && m['interest_id'] == interest!['id'])) {
+      return true;
+    }
+  }
+  return newsInterestScore(article, topic) > 0;
+}
+
+/// One row of topic chips over the news: "All", each interest word, then a
+/// round "+" that opens the interest editor. Scrolls sideways when long.
+class NewsTopicBar extends StatelessWidget {
+  const NewsTopicBar({
+    super.key,
+    required this.interests,
+    required this.selected,
+    required this.onSelect,
+    required this.onAdd,
+    this.language = 'en',
+  });
+  final List<String> interests;
+  final String? selected;
+  final ValueChanged<String?> onSelect;
+  final VoidCallback? onAdd;
+  final String language;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String text) => tr(language, text);
+    Widget chip(String label, String? value) {
+      final on = selected == value;
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: ChoiceChip(
+          key: ValueKey('news.topic.${value ?? '*'}'),
+          label: Text(label),
+          selected: on,
+          showCheckmark: false,
+          onSelected: (_) => onSelect(value),
+          visualDensity: VisualDensity.compact,
+          shape: const StadiumBorder(),
+          side: BorderSide.none,
+          backgroundColor: Nova.inset,
+          selectedColor: Nova.text,
+          labelStyle: TextStyle(
+            fontSize: 13,
+            color: on ? Nova.page : Nova.text,
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        children: [
+          chip(t('All'), null),
+          for (final word in interests) chip(word, word),
+          Center(
+            child: IconButton(
+              tooltip: t('Add interest'),
+              onPressed: onAdd,
+              style: IconButton.styleFrom(
+                backgroundColor: Nova.inset,
+                fixedSize: const Size(34, 34),
+                minimumSize: const Size(34, 34),
+              ),
+              icon: Icon(LucideIcons.plus, size: 17, color: Nova.text),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

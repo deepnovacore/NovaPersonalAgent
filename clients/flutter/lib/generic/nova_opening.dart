@@ -18,9 +18,7 @@ class NovaOpening {
     required DateTime now,
   }) => NovaOpening(
     intro: _greeting(now, language == 'zh'),
-    lead: language == 'zh'
-        ? '我刚想到一个话题，要不要从这儿聊起？'
-        : 'Something just came to mind. Shall we start here?',
+    lead: _lead(now, language == 'zh'),
     topics: ideas.take(3).toList(),
     at: now,
   );
@@ -78,6 +76,31 @@ class NovaOpening {
       if (at case final at?) 'at': at.toUtc().toIso8601String(),
     },
   };
+
+  /// Hands the topic over without pretending Nova just thought of it: the
+  /// topics come from a shared list and are worded as the user's own question.
+  /// Picked by the hour, so one opening keeps its line when redrawn.
+  static String _lead(DateTime now, bool zh) {
+    const zhLeads = [
+      '有人在聊这个，你好奇吗？',
+      '随口一问：',
+      '要不要一起琢磨琢磨这个？',
+      '没想好聊什么的话，可以从这个开始：',
+      '今天的小问题：',
+      '这个你想过吗？',
+    ];
+    const enLeads = [
+      'People have been asking this. Curious?',
+      'A small question for today:',
+      'Want to puzzle over this together?',
+      'If nothing comes to mind, we could start here:',
+      'Here’s one to chew on:',
+      'Ever wondered about this?',
+    ];
+    final leads = zh ? zhLeads : enLeads;
+    final hours = now.difference(DateTime(2000)).inHours;
+    return leads[hours % leads.length];
+  }
 
   static String _greeting(DateTime now, bool zh) => switch (now.hour) {
     >= 5 && < 11 => zh ? '早上好呀。' : 'Good morning.',

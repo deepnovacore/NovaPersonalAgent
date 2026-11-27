@@ -11,6 +11,7 @@ import 'package:nova_mobile/photos/photo_evidence_source.dart';
 import 'package:nova_mobile/photos/photo_index.dart';
 import 'package:nova_mobile/photos/photo_insight.dart';
 import 'package:nova_mobile/photos/photo_summary.dart';
+import 'package:nova_mobile/ui/connector_row.dart';
 import 'package:nova_mobile/ui/connectors_page.dart';
 import 'package:nova_mobile/ui/profile/photo_bubbles.dart';
 import 'package:nova_mobile/ui/profile/profile_page.dart';
@@ -675,8 +676,8 @@ void connectorRows() {
       photos: photos,
       onOpenPhotos: () {},
     ).single;
-    expect(row.access, isNull);
-    expect(row.detail, '已看 2 / 2 张 · 照片不上传');
+    expect(row.access, ConnectorAccess.connected);
+    expect((row.end! as ConnectorState).text, '已连接');
     expect(row.onTap, isNotNull);
 
     // Without a tagger on this phone there is no row.

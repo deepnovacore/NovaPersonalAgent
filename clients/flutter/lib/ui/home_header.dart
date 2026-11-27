@@ -32,6 +32,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     required this.onCall,
     this.name = 'Nova',
     this.persona,
+    this.onAvatar,
     this.calling = false,
     this.callVisible = true,
     this.callAvailable = true,
@@ -54,9 +55,11 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onCall;
   final String name;
 
-  /// The standalone persona; its name replaces [name] and the avatar sheet
-  /// edits it.
+  /// The standalone persona; its name replaces [name].
   final PersonaStore? persona;
+
+  /// Opens 「Nova 的样子」, the same page as the card in 我的.
+  final VoidCallback? onAvatar;
 
   /// A voice call is running: the pet wears the voice ring and the call key
   /// leads back to it.
@@ -128,7 +131,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                     builder: (context, _) => _Presence(
                       avatar: avatar,
                       name: persona?.persona.name ?? name,
-                      persona: persona,
+                      onTap: onAvatar,
                       calling: calling,
                       language: language,
                       size: compact ? 54 : 78,
@@ -157,12 +160,12 @@ class _Presence extends StatefulWidget {
     required this.calling,
     required this.language,
     required this.size,
-    this.persona,
+    this.onTap,
     this.nudge,
   });
   final PetAvatarStore avatar;
   final String name;
-  final PersonaStore? persona;
+  final VoidCallback? onTap;
   final bool calling;
   final String language;
   final double size;
@@ -181,7 +184,6 @@ class _PresenceState extends State<_Presence> {
 
   PetAvatarStore get avatar => widget.avatar;
   String get name => widget.name;
-  PersonaStore? get persona => widget.persona;
   bool get calling => widget.calling;
   String get language => widget.language;
   double get size => widget.size;
@@ -229,32 +231,27 @@ class _PresenceState extends State<_Presence> {
         MediaQuery.disableAnimationsOf(context)) {
       return still;
     }
-    return ClipOval(
-      child: ColoredBox(
-        color: petClipBackdrop,
-        child: SizedBox.square(
-          dimension: size,
-          child: PetClip(
-            asset: PetClips.connecting,
-            loop: false,
-            decodeWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
-            framePadding: petClipFramePadding(size),
-            placeholder: still,
-            // A queued nudge replays under a fresh key.
-            key: ValueKey(_plays),
-            onDone: () {
-              if (!mounted) return;
-              setState(() {
-                if (_queued > 0) {
-                  _queued = 0;
-                  _plays++;
-                } else {
-                  _moving = false;
-                }
-              });
-            },
-          ),
-        ),
+    return PetClipStage(
+      size: size,
+      clip: PetClip(
+        asset: PetClips.connecting,
+        loop: false,
+        decodeWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+        framePadding: petClipFramePadding(size),
+        placeholder: still,
+        // A queued nudge replays under a fresh key.
+        key: ValueKey(_plays),
+        onDone: () {
+          if (!mounted) return;
+          setState(() {
+            if (_queued > 0) {
+              _queued = 0;
+              _plays++;
+            } else {
+              _moving = false;
+            }
+          });
+        },
       ),
     );
   }
@@ -262,16 +259,11 @@ class _PresenceState extends State<_Presence> {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: language == 'zh' ? '$name · 头像' : '$name · Avatar',
+    label: language == 'zh' ? '$name 的样子' : 'How $name shows up',
     child: GestureDetector(
       key: const ValueKey('home.avatar'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => showPetAvatarSettings(
-        context,
-        avatar,
-        language: language,
-        persona: persona,
-      ),
+      onTap: widget.onTap,
       child: ExcludeSemantics(
         child: ConstrainedBox(
           // Clear of the two 44 pt keys either side.

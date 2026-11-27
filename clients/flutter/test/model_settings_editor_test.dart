@@ -149,8 +149,8 @@ Future<void> _open(
   WidgetTester tester,
   ModelSettingsBackend backend, {
   ClearSelection? onClearSelection,
-  ChatGptPanelBuilder? chatGpt,
-  bool chatGptActive = false,
+  AccountPanelBuilder? chatGpt,
+  AccountRoute? accountInUse,
 }) => _pumpHost(
   tester,
   (context) => showModelSettingsEditor(
@@ -160,8 +160,8 @@ Future<void> _open(
     title: 'Host chat model',
     description: 'Follow the Host chat model.',
     onClearSelection: onClearSelection,
-    chatGpt: chatGpt,
-    chatGptActive: chatGptActive,
+    accounts: chatGpt,
+    accountInUse: accountInUse,
   ),
 );
 
@@ -358,14 +358,19 @@ void main() {
   });
 
   group('segments', () {
-    Widget panel(BuildContext context, ValueChanged<bool> active) =>
+    Widget panel(BuildContext context, ValueChanged<AccountRoute?> active) =>
         const Text('chatgpt-panel');
 
     testWidgets('an active ChatGPT login opens on the subscription', (
       tester,
     ) async {
       final backend = _Backend();
-      await _open(tester, backend, chatGpt: panel, chatGptActive: true);
+      await _open(
+        tester,
+        backend,
+        chatGpt: panel,
+        accountInUse: AccountRoute.chatGpt,
+      );
       expect(_key('model.segments'), findsOneWidget);
       expect(find.text('chatgpt-panel'), findsOneWidget);
       expect(_key('model.name'), findsNothing);
@@ -380,7 +385,7 @@ void main() {
         find.text('ChatGPT is in use now; saving switches to this API key.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('ChatGPT plan'));
+      await tester.tap(find.text('Account'));
       await tester.pumpAndSettle();
       expect(find.text('chatgpt-panel'), findsOneWidget);
     });
@@ -401,7 +406,7 @@ void main() {
     testWidgets('the panel reports a new sign-in to the API half', (
       tester,
     ) async {
-      ValueChanged<bool>? report;
+      ValueChanged<AccountRoute?>? report;
       await _open(
         tester,
         _Backend(),
@@ -410,9 +415,9 @@ void main() {
           return const Text('chatgpt-panel');
         },
       );
-      await tester.tap(find.text('ChatGPT plan'));
+      await tester.tap(find.text('Account'));
       await tester.pumpAndSettle();
-      report!(true);
+      report!(AccountRoute.chatGpt);
       await tester.tap(find.text('API key'));
       await tester.pumpAndSettle();
       expect(
@@ -517,6 +522,52 @@ void main() {
       expect(find.text('alpha-large'), findsNothing);
     });
 
+    testWidgets('picking the protocol already chosen asks for no new list', (
+      tester,
+    ) async {
+      final backend = _CustomDiscovery();
+      await _open(tester, backend);
+      expect(backend.calls, 1);
+      await tester.tap(_key('model.protocol'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chat Completions').last);
+      await tester.pumpAndSettle();
+      expect(backend.calls, 1, reason: 'same protocol: nothing to reload');
+      await tester.tap(_key('model.protocol'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Responses'));
+      await tester.pumpAndSettle();
+      expect(backend.calls, 2);
+    });
+
+    testWidgets('a long list is searched by id as well as by name', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        (context) => showChoiceSheet<String>(
+          context,
+          title: 'Pick',
+          options: [
+            for (var i = 0; i < 20; i++) ('vendor/model-$i', 'Name $i'),
+          ],
+          current: null,
+        ),
+      );
+      expect(find.text('Name 7'), findsOneWidget);
+      await tester.enterText(
+        find.byType(CupertinoSearchTextField),
+        'vendor/model-7',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Name 7'), findsOneWidget);
+      expect(find.text('Name 3'), findsNothing);
+      await tester.enterText(find.byType(CupertinoSearchTextField), 'name 3');
+      await tester.pumpAndSettle();
+      expect(find.text('Name 3'), findsOneWidget);
+      expect(find.text('Name 7'), findsNothing);
+    });
+
     testWidgets('a failed fetch offers an inline retry', (tester) async {
       final backend = _Discovery(fail: true);
       await _open(tester, backend);
@@ -541,7 +592,7 @@ void main() {
         tester,
         backend,
         chatGpt: (context, _) => const _FakeSignIn(),
-        chatGptActive: true,
+        accountInUse: AccountRoute.chatGpt,
         onClearSelection: () async {
           cleared++;
           return null;
@@ -698,7 +749,7 @@ void main() {
       tester,
       backend,
       chatGpt: (context, _) => const Text('panel'),
-      chatGptActive: true,
+      accountInUse: AccountRoute.chatGpt,
       onClearSelection: () async =>
           () async => restored++,
     );
@@ -799,7 +850,7 @@ void main() {
                     language: language,
                     onClearSelection: () async => null,
                     onManageCredentials: (_) async {},
-                    chatGpt: (context, _) => const Text('panel'),
+                    accounts: (context, _) => const Text('panel'),
                   ),
                   child: const Text('Open'),
                 ),
@@ -839,7 +890,7 @@ class _FakeSignIn extends StatelessWidget {
   const _FakeSignIn();
   @override
   Widget build(BuildContext context) {
-    final activity = context.getInheritedWidgetOfExactType<ChatGptActivity>()!;
+    final activity = context.getInheritedWidgetOfExactType<AccountActivity>()!;
     return Column(
       children: [
         TextButton(
@@ -913,6 +964,32 @@ class _Unreadable extends _KeyEntry {
 }
 
 /// [_Discovery] behind a form that takes a typed key.
+/// A custom OpenAI-compatible endpoint with a saved key, so its model list
+/// is fetched; counts the fetches.
+class _CustomDiscovery extends ModelSettingsBackend {
+  var calls = 0;
+
+  @override
+  Future<ModelSettingsView> load() async => const ModelSettingsView(
+    providerId: null,
+    endpoint: 'https://custom.example/v1',
+    model: 'm',
+    providers: [],
+  );
+
+  @override
+  Future<bool> hasCredential(String? providerId, String endpoint) async => true;
+
+  @override
+  Future<List<String>> listModels(ModelSettingsInput input) async {
+    calls++;
+    return ['m', 'n'];
+  }
+
+  @override
+  Future<void> save(ModelSettingsInput input) async {}
+}
+
 class _KeyEntry extends ModelSettingsBackend {
   _KeyEntry(this.inner);
   final _Discovery inner;

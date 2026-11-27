@@ -62,7 +62,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Conversation model'), findsOneWidget);
       expect(find.text('Information processing'), findsOneWidget);
-      expect(find.text('Voice services'), findsOneWidget);
+      expect(find.text('Calls'), findsOneWidget);
+      expect(find.text('Read aloud'), findsOneWidget);
       expect(find.text('Provider credentials'), findsNothing);
       expect(find.text('Configure keys'), findsNothing);
       expect(find.text('Separate model · organizer'), findsOneWidget);
@@ -94,7 +95,8 @@ void main() {
       expect(find.text('Follow chat model'), findsOneWidget);
       for (final (entry, leave) in [
         ('Conversation model', find.byType(BackButton)),
-        ('Voice services', find.text('Cancel')),
+        ('Calls', find.text('Cancel')),
+        ('Read aloud', find.text('Cancel')),
       ]) {
         await tester.tap(find.text(entry));
         await tester.pumpAndSettle();
@@ -113,6 +115,56 @@ void main() {
       expect(find.text('Configure keys'), findsOneWidget);
       expect(find.text('Providers'), findsOneWidget);
       expect(find.text('hidden-key'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'the conversation model row says why it is held while a reply runs, and follows the host',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'language': 'en'});
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = ConversationStore(MemoryLifePersistence());
+      await store.open();
+      final host = AgentCoreHost(store: store, settings: ModelSettings())
+        ..busy = true;
+      addTearDown(host.dispose);
+      await tester.pumpWidget(
+        NovaApp(
+          audio: FakeAudio(),
+          requestMicrophone: () async => false,
+          agentCore: host,
+          lifeHost: LifeHost(repository: LocalLife(MemoryLifePersistence())),
+          preferences: Preferences(await SharedPreferences.getInstance()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Model services'));
+      await tester.pumpAndSettle();
+      const reason = 'Replying now. Change it afterwards.';
+      expect(find.text(reason), findsOneWidget);
+      await tester.tap(find.text('Conversation model'));
+      await tester.pumpAndSettle();
+      // Held: no page opened over the list.
+      expect(find.text('Model services'), findsOneWidget);
+      expect(find.text('Provider'), findsNothing);
+      // The reply ends; the row frees itself without leaving the page.
+      host.busy = false;
+      // ignore: invalid_use_of_protected_member
+      host.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text(reason), findsNothing);
+      await tester.tap(find.text('Conversation model'));
+      await tester.pumpAndSettle();
+      expect(find.text('Model services'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());
@@ -165,15 +217,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model services'));
       await tester.pumpAndSettle();
-      expect(find.text('On-device voice'), findsOneWidget);
+      // Launch adopts the installed pack for speech too: both rows say so.
+      expect(find.text('On-device'), findsNWidgets(2));
       expect(find.text('Offline voice and on-device chat'), findsOneWidget);
-      expect(find.text('Offline voice pack'), findsOneWidget);
+      expect(find.text('Offline voice'), findsOneWidget);
       expect(find.text('Installed'), findsOneWidget);
       expect(find.text('On-device chat model'), findsOneWidget);
-      expect(
-        find.textContaining('On-device models can only chat.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('On-device models only chat'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());

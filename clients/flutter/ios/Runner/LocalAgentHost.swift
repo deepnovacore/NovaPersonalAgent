@@ -3,6 +3,22 @@ import Flutter
 import Foundation
 import UIKit
 import UserNotifications
+import os
+
+/// Permission traces for a device run:
+/// `idevicesyslog -u <udid> | grep -E 'NovaPermission|permission'`.
+enum NovaPermissionLog {
+  private static let log = OSLog(subsystem: Bundle.main.bundleIdentifier ?? "com.nova.novaMobile", category: "permission")
+  static func info(_ message: String) { os_log("%{public}@", log: log, type: .default, message) }
+  static func error(_ message: String) { os_log("%{public}@", log: log, type: .error, message) }
+  @MainActor static var appState: String {
+    switch UIApplication.shared.applicationState {
+    case .active: return "active"
+    case .inactive: return "inactive"
+    default: return "background"
+    }
+  }
+}
 
 /// One OS permission dialog at a time. Concurrent asks for the same permission
 /// share one dialog; different ones wait in order. Never asks unless Nova is
@@ -11,6 +27,11 @@ import UserNotifications
   static let shared = NovaPermissionPrompts()
   private var tail: Task<Void, Never>?
   private var pending: [String: Task<Bool, Never>] = [:]
+  /// Keys whose last dialog failed in the OS call itself, so every caller that
+  /// shared that dialog reports the same reason.
+  private var failedKeys: Set<String> = []
+  func noteFailure(_ key: String, _ failed: Bool) { if failed { failedKeys.insert(key) } else { failedKeys.remove(key) } }
+  func failed(_ key: String) -> Bool { failedKeys.contains(key) }
   func prompt(_ key: String, _ body: @escaping @MainActor () async -> Bool) async -> Bool {
     if let running = pending[key] { return await running.value }
     // Registered before any wait, so a second ask for the same key joins this
@@ -41,14 +62,41 @@ import UserNotifications
   /// Active, or the inactive moment a just-dismissed dialog leaves behind.
   static var onScreenOrSettling: Bool { UIApplication.shared.applicationState != .background }
   /// A dismissed system dialog leaves Nova `.inactive` until UIKit delivers
-  /// didBecomeActive, which may come after the answer: wait briefly for it.
-  /// Polled, so no notification can slip in between a check and a subscribe.
-  static func readyToPrompt(timeout: TimeInterval = 1.5) async -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while UIApplication.shared.applicationState == .inactive, Date() < deadline {
-      try? await Task.sleep(nanoseconds: 50_000_000)
+  /// didBecomeActive, which may come after the answer: wait for that
+  /// notification (up to [timeout]) rather than a guess. Background never
+  /// waits: nothing is asked while Nova is not on screen.
+  static func readyToPrompt(timeout: TimeInterval = 5) async -> Bool {
+    let state = UIApplication.shared.applicationState
+    guard state == .inactive else { return state == .active }
+    let started = Date()
+    NovaPermissionLog.info("waiting for the app to become active")
+    let ready = await ActivationWait().run(timeout: timeout)
+    NovaPermissionLog.info("wait for active ended ready=\(ready) after \(String(format: "%.2f", Date().timeIntervalSince(started)))s state=\(NovaPermissionLog.appState)")
+    return ready
+  }
+  /// Waits for didBecomeActive. The observer is added before the last state
+  /// check, so an activation in between cannot be missed. Everything here runs
+  /// on the main thread (the notification queue, the main-actor timeout task
+  /// and the synchronous setup), so the plain state needs no lock.
+  private final class ActivationWait {
+    private var done = false
+    private var observer: NSObjectProtocol?
+    @MainActor func run(timeout: TimeInterval) async -> Bool {
+      await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+        let finish: (Bool) -> Void = { [self] value in
+          guard !done else { return }
+          done = true
+          if let observer = observer { NotificationCenter.default.removeObserver(observer) }
+          answer.resume(returning: value)
+        }
+        observer = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in finish(true) }
+        if MainActor.assumeIsolated({ UIApplication.shared.applicationState }) == .active { finish(true); return }
+        Task { @MainActor in
+          try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+          finish(UIApplication.shared.applicationState == .active)
+        }
+      }
     }
-    return onScreen
   }
   private final class Once { var done = false }
   /// [task]'s answer, or false once [seconds] pass first.
@@ -72,12 +120,13 @@ import UserNotifications
     case .fullAccess: return "granted"
     case .notDetermined: return "not_determined"
     case .restricted: return "restricted"
-    default: return "denied" // denied, or write-only, which cannot read
+    case .writeOnly: return "write_only" // add events, cannot read: not "denied"
+    default: return "denied"
     }
   }
   static func statuses() async -> [String: String] {
     ["calendar": eventStatus(.event), "reminders": eventStatus(.reminder), "notifications": await notificationStatus(),
-     "photos": PhotoInsight.permissionStatus()]
+     "photos": PhotoInsight.permissionStatus(), "location": NovaWeather.shared.status]
   }
   static func notificationStatus() async -> String {
     switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
@@ -162,23 +211,38 @@ import UserNotifications
     switch method {
     case "capabilities": return ["platform": "ios", "model_runtime": true, "model_configured": try settings.read() != nil,
       "native_tools": ["nova", "calendar", "reminders"], "foreground_only": false, "background_execution": "system_managed"]
-    case "apps": return [["package": "nova", "label": tr("Nova 待办与目标", "Nova to-dos & goals")], ["package": "calendar", "label": tr("系统日历", "Calendar")], ["package": "reminders", "label": tr("系统提醒事项", "Reminders")]]
+    case "apps": return [["package": "nova", "label": tr("Nova 待办、想法与目标", "Nova to-dos, ideas & goals")], ["package": "calendar", "label": tr("系统日历", "Calendar")], ["package": "reminders", "label": tr("系统提醒事项", "Reminders")]]
     case "permissionStatus":
       return await NovaPermissionPrompts.statuses()
     case "requestPermission":
       // Connectors → Connect. Prompts only while Nova is on screen, and only
       // for what is still undecided (calendar asks for whichever of calendar
       // and reminders is); either way it replies with every current status.
-      guard let name = input["permission"] as? String, ["calendar", "notifications", "photos"].contains(name) else { throw LocalAgentError("invalid_permission") }
+      guard let name = input["permission"] as? String, ["calendar", "notifications", "photos", "location"].contains(name) else { throw LocalAgentError("invalid_permission") }
+      NovaPermissionLog.info("requestPermission \(name) start state=\(NovaPermissionLog.appState)")
       // A request queued behind an earlier dialog may arrive while that one
-      // still leaves Nova inactive.
-      if await NovaPermissionPrompts.readyToPrompt() {
-        if name == "calendar" {
-          for scope in ["calendar", "reminders"] { try? await tools.permission(scope) }
-        } else if name == "photos" { await PhotoInsight.request()
-        } else { _ = await NovaPermissionPrompts.shared.requestNotifications() }
+      // still leaves Nova inactive: wait for active, and say so if it never is.
+      guard await NovaPermissionPrompts.readyToPrompt() else {
+        NovaPermissionLog.error("requestPermission \(name) failed: foreground_required state=\(NovaPermissionLog.appState)")
+        throw LocalAgentError("foreground_required")
       }
-      return await NovaPermissionPrompts.statuses()
+      do {
+        // Calendar asks for calendar only; Reminders is asked for the first
+        // time a reminders tool needs it.
+        if name == "calendar" { try await tools.permission("calendar")
+        } else if name == "photos" { await PhotoInsight.request()
+        } else if name == "location" { await NovaWeather.shared.request()
+        } else { _ = await NovaPermissionPrompts.shared.requestNotifications() }
+      } catch let error as LocalAgentError where ["permission_denied", "permission_required_in_settings"].contains(error.code) {
+        // The user's answer, not a failure: the statuses below carry it.
+        NovaPermissionLog.info("requestPermission \(name) answered: \(error.code)")
+      } catch {
+        NovaPermissionLog.error("requestPermission \(name) failed: \((error as? LocalAgentError)?.code ?? "\(error)")")
+        throw error
+      }
+      let statuses = await NovaPermissionPrompts.statuses()
+      NovaPermissionLog.info("requestPermission \(name) result \(statuses)")
+      return statuses
     case "query":
       guard let scope = input["scope"] as? String, ["calendar", "reminders"].contains(scope) else { throw LocalAgentError("invalid_native_scope") }
       do {
@@ -189,6 +253,13 @@ import UserNotifications
       } catch {
         return ["scope": scope, "available": false, "error": (error as? LocalAgentError)?.code ?? "native_query_failed"]
       }
+    case "weatherNow":
+      // The weather_now tool: never prompts; Dart checks the connector first.
+      return try await NovaWeather.shared.now()
+    case "weatherClear":
+      NovaWeather.shared.clear()
+      // A dictionary: the reply is serialized as a JSON object.
+      return ["cleared": true]
     case "tasks": return journal.tasks
     case "modelSettings": return try settings.status()
     case "clearChatGptSettings":
@@ -372,7 +443,7 @@ import UserNotifications
   }
   private func schema(_ scope: String) -> [String: Any] {
     let detail = scope == "nova"
-      ? "Nova input: op create or update; kind todo or goal; title, note, importance normal/high, todo due YYYY-MM-DD or goal_id, goal success_criteria. Update requires observed id and integer expected_version; status todo open/doing/waiting/done/cancelled or goal active/paused/completed/archived."
+      ? "Nova input: op create or update; kind todo, idea or goal; title, note, importance normal/high, todo due YYYY-MM-DD, todo or idea goal_id, goal success_criteria. Update requires observed id and integer expected_version; status todo open/doing/waiting/done/cancelled, idea active/archived or goal active/paused/completed/archived."
       : "Native input: op create or update; title, note. Create requires observed calendar_id. Update requires observed id and string expected_version; cannot move calendar or edit recurring/shared attendee events. Calendar create requires ISO8601 start and end with timezone. Calendar events also take location (the place name or address as text) and alarm_minutes (whole minutes before the start to alert, 0 to 10080); set them when the request names a place or asks to be reminded. Reminders supports ISO8601 due and boolean completed."
     return ["type": "object", "additionalProperties": false, "required": ["kind", "summary"], "properties": [
       "kind": ["type": "string", "enum": ["action", "complete", "wait"]], "summary": ["type": "string"],

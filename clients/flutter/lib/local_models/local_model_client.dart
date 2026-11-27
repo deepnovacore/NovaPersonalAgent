@@ -279,6 +279,9 @@ class LocalModelClient extends ModelClient {
       final contextTokens = await runtime.ensureLlm(
         configuration.model,
         epoch: epoch,
+        onLoading: () {
+          if (!out.isClosed) out.add({localWakingDelta: true});
+        },
       );
       if (out.isClosed) return;
       final maxTokens = math.min(maxOutputTokens ?? 1024, contextTokens ~/ 2);

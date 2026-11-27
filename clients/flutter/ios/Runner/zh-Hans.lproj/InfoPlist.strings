@@ -6,3 +6,4 @@
 "NSMicrophoneUsageDescription" = "只在你开始通话或语音输入后使用麦克风。";
 "NSPhotoLibraryUsageDescription" = "你选的照片会用作星核兽头像，或随聊天消息发给你选的模型。连接相册后，Nova 会在这台手机上为近期照片打标签（场景、日期、人数和宠物数），照片不会上传。查地名时会把坐标发给 Apple，可以关闭。";
 "NSCameraUsageDescription" = "拍照后在聊天里发送，或扫描 Nova 主机的配对码。";
+"NSLocationWhenInUseUsageDescription" = "天气用你在使用 Nova 时的大致位置，取整到约一公里后发给 Apple 天气。";

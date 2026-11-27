@@ -169,6 +169,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  test(
+    'the lead varies by hour, stays put within it, never claims a thought',
+    () {
+      String lead(int hour, [int minute = 0, String language = 'zh']) =>
+          NovaOpening.compose(
+            [(id: 'one', text: 'First idea')],
+            language: language,
+            now: DateTime(2026, 11, 27, hour, minute),
+          ).lead;
+      expect(lead(15), lead(15, 59));
+      expect({for (var h = 0; h < 24; h++) lead(h)}.length, greaterThan(3));
+      for (var h = 0; h < 24; h++) {
+        expect(lead(h), isNot(contains('想到')));
+        expect(lead(h, 0, 'en'), isNot(contains('came to mind')));
+        expect(lead(h, 0, 'en'), isNotEmpty);
+      }
+    },
+  );
+
   test('the opening never joins a chat that already has messages', () async {
     final store = ConversationStore(MemoryPersistence());
     await store.open();

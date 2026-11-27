@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'components.dart';
+import 'home_tab_icons.dart';
+import 'theme.dart';
 import 'timeline_page.dart';
 import 'timeline_briefs.dart';
 import 'profile_tags.dart';
@@ -105,6 +108,7 @@ class LocalProfileResults extends StatelessWidget
     this.revision = 0,
     this.language = 'zh',
     this.onOpenConnectors,
+    this.connectHint,
     this.emptyHint,
     this.adoptTodo,
     this.onAction,
@@ -129,6 +133,11 @@ class LocalProfileResults extends StatelessWidget
   final int revision;
   final String language;
   final VoidCallback? onOpenConnectors;
+
+  /// Why the empty Timeline sends the user to Connectors when the reason is
+  /// not the default one (nothing connected yet), e.g. Feishu needs
+  /// reconnecting.
+  final String? connectHint;
 
   /// The reason nothing can be shown right now, supplied by the shell so the
   /// empty state names the real cause instead of guessing.
@@ -269,7 +278,6 @@ class LocalProfileResults extends StatelessWidget
             loading: loading,
             failed: failed,
             retry: retry,
-            emptyHint: emptyHint,
           ),
         );
       }
@@ -288,7 +296,6 @@ class LocalProfileResults extends StatelessWidget
                 loading: false,
                 failed: false,
                 retry: retry,
-                emptyHint: emptyHint,
               ),
             )
           : const SizedBox.shrink();
@@ -412,7 +419,51 @@ class LocalProfileResults extends StatelessWidget
     );
   }
 
-  Widget _emptyStatus() => ProfileGenerationStatus(
+  /// With the progress line on the page, the round's state is said there, so
+  /// an empty Timeline shows its invitation instead (nothing while a card is
+  /// being written: its skeleton stands in).
+  Widget _emptyStatus() => kind == 'timeline' && _lineShown
+      ? ListenableBuilder(
+          listenable: generation!,
+          builder: (context, _) => switch (generation!.phase) {
+            ProfileGenerationPhase.working => const SizedBox.shrink(),
+            ProfileGenerationPhase.continuing ||
+            ProfileGenerationPhase.paused ||
+            ProfileGenerationPhase.failed ||
+            ProfileGenerationPhase.ready => _timelineEmpty(),
+            _ => _generationStatus(),
+          },
+        )
+      : _generationStatus();
+
+  /// The empty Timeline: an invitation, with the way to Connectors while no
+  /// source feeds it. Todos already fill the section, so it gives way to them.
+  Widget _timelineEmpty() => Builder(
+    builder: (context) =>
+        (TimelineTodos.maybeOf(context)?.rows ?? const []).isNotEmpty
+        ? const SizedBox.shrink()
+        : EmptyNote(
+            key: const ValueKey('timeline.empty'),
+            onOpenConnectors != null
+                ? connectHint ??
+                      t(
+                        '连上日历和相册，Nova 会把你最近在忙的事整理到这里。',
+                        'Connect your calendar and photos, and Nova will gather what you’ve been up to here.',
+                      )
+                : t(
+                    '和 Nova 聊聊、记下日程，整理好的近况会出现在这里。',
+                    'Chat with Nova or add events, and your recent updates will show up here.',
+                  ),
+            title: t('这里还空空如也', 'Nothing here yet'),
+            glyph: DayArcIcon(color: Nova.tertiary, size: 34),
+            actions: [
+              if (onOpenConnectors case final open?)
+                (label: t('去连接', 'Connect'), onPressed: open),
+            ],
+          ),
+  );
+
+  Widget _generationStatus() => ProfileGenerationStatus(
     generation: generation!,
     language: language,
     empty: true,
@@ -563,67 +614,35 @@ class LocalProfileResults extends StatelessWidget
     required bool loading,
     required bool failed,
     required VoidCallback retry,
-    String? emptyHint,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (loading) ...[
-          const LinearProgressIndicator(minHeight: 2),
-          const SizedBox(height: 12),
-          Text(
-            t('正在加载近况…', 'Loading updates…'),
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ] else ...[
-          Text(
-            failed
-                ? t('暂时无法加载近况', 'Could not load updates')
-                : t('还没有近况', 'No updates yet'),
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              height: 1.5,
-            ),
-          ),
-          if (failed)
-            TextButton(onPressed: retry, child: Text(t('重试', 'Retry')))
-          else ...[
-            const SizedBox(height: 6),
-            Text(
-              t(
-                '有了聊天、日程或事项，会自动整理到这里。',
-                'Updates appear here once there are chats, events or items to go on.',
-              ),
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 13,
-                height: 1.5,
-              ),
-            ),
-            if (emptyHint != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                emptyHint,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontSize: 13,
-                  height: 1.5,
+  }) => !loading && !failed
+      ? _timelineEmpty()
+      : Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (loading) ...[
+                const LinearProgressIndicator(minHeight: 2),
+                const SizedBox(height: 12),
+                Text(
+                  t('正在加载近况…', 'Loading updates…'),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
+              ] else ...[
+                Text(
+                  t('暂时无法加载近况', 'Could not load updates'),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+                ),
+                TextButton(onPressed: retry, child: Text(t('重试', 'Retry'))),
+              ],
             ],
-            if (onOpenConnectors != null)
-              TextButton(
-                onPressed: onOpenConnectors,
-                child: Text(t('前往连接器', 'Open connectors')),
-              ),
-          ],
-        ],
-      ],
-    ),
-  );
+          ),
+        );
 
   String _spaceId() {
     try {

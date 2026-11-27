@@ -1,4 +1,5 @@
 import '../persona/persona.dart';
+import '../persona/persona_page.dart';
 import '../persona/profile_remark.dart';
 import '../space/space_root.dart';
 import '../experience/persona.dart';
@@ -8,6 +9,7 @@ import '../experience/experience_code_dialog.dart';
 import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
+import '../space/space_samples.dart';
 import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -44,6 +46,7 @@ import '../voice/phone_voice_panel.dart';
 import '../voice/voice_delegate.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
+import '../voice/auto_read.dart';
 import '../voice/voice_provider_factory.dart';
 import '../agent/native_chat_task.dart';
 import '../agent/phone_channel.dart';
@@ -66,6 +69,7 @@ import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
 import '../permissions/system_permissions.dart';
+import '../weather/weather_connector.dart';
 import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
@@ -108,6 +112,8 @@ import '../context/local_evidence_sources.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
 import '../local_models/local_model_selections.dart';
+import '../local_models/local_model_manager.dart';
+import '../local_models/offline_voice_auto_enable.dart';
 import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
@@ -121,6 +127,7 @@ import 'quick_entry_page.dart';
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
+import '../agent_core/dev_key_seed.dart';
 import 'package:path_provider/path_provider.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
@@ -342,6 +349,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The photo library as tagged on this phone (iOS, personal standalone
   /// Space only); null elsewhere and until its file is open.
   PhotoIndexer? _photos;
+  Future<void>? _photosOpening;
+
+  /// The Weather connector (iOS, personal standalone Space only).
+  WeatherConnector? _weather;
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
   int _profileRevision = 0;
@@ -390,6 +401,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     };
     final previous = _evidenceGrants;
     _evidenceGrants = granted;
+    // The empty Timeline offers Connectors only while no calendar is allowed.
+    if (previous != null &&
+        (previous.length != granted.length || !previous.containsAll(granted)) &&
+        mounted) {
+      setState(() {});
+    }
     if (previous != null && !previous.containsAll(granted)) {
       profileGeneration?.wake();
     }
@@ -527,6 +544,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     WidgetsBinding.instance.addObserver(_resumed);
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     unawaited(_mcp.reload());
+    if (devKeysEnabled) unawaited(seedDevKeys());
     unawaited(
       ProviderCredentials()
           .resolve(McpHub.bailianEndpoint)
@@ -650,6 +668,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         : 'en';
     unawaited(_openAgentCore());
     unawaited((feishu ??= FeishuHost()).open().catchError((Object _) {}));
+    unawaited(_watchOfflineVoice());
     // iOS asks nothing at launch: calendar, reminders and notifications are
     // requested from Connectors or by the first task that needs them.
     if (defaultTargetPlatform == TargetPlatform.android) {
@@ -657,6 +676,57 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (mounted) unawaited(_prepareStartupPermissions());
       });
     }
+  }
+
+  OfflineVoiceAutoEnable? _offlineVoice;
+
+  /// A finished offline voice download is put to use at once; see
+  /// [OfflineVoiceAutoEnable]. Null off iOS, where there is no voice pack.
+  Future<void> _watchOfflineVoice() async {
+    final manager = await LocalRuntime.instance.manager();
+    if (manager == null || !mounted || _offlineVoice != null) return;
+    _offlineVoice = OfflineVoiceAutoEnable(
+      manager: manager,
+      settings: voiceSettings,
+      onAdopted: _offlineVoiceAdopted,
+    );
+    // A pack installed before this existed gets the same treatment at launch.
+    unawaited(_offlineVoice!.adoptInstalled());
+  }
+
+  void _offlineVoiceAdopted(LocalVoiceAdoption adoption) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        key: const ValueKey('offlineVoice.adopted'),
+        duration: const Duration(seconds: 8),
+        content: Text(_t('已改用离线语音', 'Now using offline voice')),
+        action: SnackBarAction(
+          key: const ValueKey('offlineVoice.undo'),
+          label: _t('撤销', 'Undo'),
+          onPressed: () => unawaited(_undoOfflineVoice(adoption)),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _undoOfflineVoice(LocalVoiceAdoption adoption) async {
+    // Undoing is the user's answer: no later launch or download overrides it.
+    await OfflineVoiceAutoEnable.markDeclined();
+    final restored = await voiceSettings.undoLocalVoice(adoption);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          restored
+              ? _t('已改回原来的语音设置', 'Voice settings restored')
+              : _t(
+                  '语音设置之后又改过，没有撤销',
+                  'Voice settings changed since, so nothing was undone',
+                ),
+        ),
+      ),
+    );
   }
 
   Future<void> _restorePreferences() async {
@@ -830,6 +900,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             now: DateTime.now(),
                             language: language,
                           ),
+                    readWeather: iosTasks == null
+                        ? null
+                        : () async =>
+                              await _weather?.now() ??
+                              {
+                                'available': false,
+                                'reason': 'weather_not_connected',
+                              },
                     automaticExecution: true,
                     external: [_mcp],
                     browser: browser == null
@@ -909,7 +987,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
             defaultTargetPlatform == TargetPlatform.iOS) {
-          unawaited(_openPhotos().catchError((Object _) {}));
+          _openWeather();
+          // A failed open leaves Photos on Connect, which opens it again.
+          unawaited(
+            _openPhotos().catchError((Object error) {
+              debugPrint('photos: could not open the index: $error');
+            }),
+          );
         }
         phoneVoice!.onRestorePresentation = () async {
           final call = phoneVoice;
@@ -1222,6 +1306,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     language: language,
   );
 
+  /// Whether the empty Timeline should send the user to Connectors: Feishu
+  /// needs reconnecting, or nothing feeds it yet (no Feishu, no calendar and
+  /// no Photos connected on this phone).
+  bool _timelineNeedsSource(({String hint, bool connect}) hint) {
+    if (!hint.connect) return false;
+    if (feishu?.auth.configured ?? false) return true;
+    final calendar =
+        _permissions.part(PermissionPart.calendar) == PermissionStatus.granted;
+    final photos =
+        (_photos?.index.enabled ?? false) &&
+        _permissions.status(SystemPermission.photos) ==
+            PermissionStatus.granted;
+    return !calendar && !photos;
+  }
+
   /// The pet portrait beside Nova's progress lines.
   Widget get _progressAvatar => PetAvatar(
     store: petAvatarStore,
@@ -1301,10 +1400,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _delegate(String text) async {
-    if (agentCore == null) {
+    if (!mounted) return;
+    if (startupError != null) {
+      // The chat did not open; its retry is on the Nova tab.
+      setState(() => _tab = HomeTab.chat);
       return;
     }
-    if (!mounted || chatId == null) return;
+    if (agentCore == null || chatId == null) {
+      // Nothing to hold the text yet; say so instead of dropping the tap.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _t(
+              'Nova 还在准备，稍等再点一次。',
+              'Nova is still getting ready. Tap again in a moment.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     setState(() {
       _tab = HomeTab.chat;
     });
@@ -1419,8 +1534,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   /// Opens the photo index of this Space and starts tagging if Photos is
-  /// allowed and connected. Never prompts.
-  Future<void> _openPhotos() async {
+  /// allowed and connected. Never prompts. Concurrent calls share one open;
+  /// a failed one can be tried again.
+  Future<void> _openPhotos() => _photosOpening ??= _openPhotosOnce()
+      .whenComplete(() => _photosOpening = null);
+
+  Future<void> _openPhotosOnce() async {
     if (_photos != null) return;
     final directory = await SpaceStorage.directory();
     final index = PhotoIndex(
@@ -1583,8 +1702,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               ],
               subtitles: {
                 'on': _t(
-                  'Nova 会在打开应用时，把最近几天你说的话和事项发给当前对话模型，写成日记',
-                  'When the app is open, Nova sends what you said and kept over the last few days to your current chat model to write its diary',
+                  '用最近几天的对话和事项，交给云端模型来写',
+                  'Written by a cloud model from the last few days’ chats and items',
                 ),
                 'off': _t('已写的日记会保留', 'Entries already written are kept'),
               },
@@ -1656,23 +1775,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return MyOverview(
       onSettings: () => unawaited(_settings()),
       assistantName: _assistantName,
-      personaEditable: _ownPersona != null,
+      personaSummary: switch (_ownPersona) {
+        final persona? => personaSummary(persona.persona, language),
+        null => null,
+      },
       avatar: PetAvatar(
         store: petAvatarStore,
-        size: 44,
-        borderRadius: BorderRadius.circular(22),
+        size: 64,
+        borderRadius: BorderRadius.circular(32),
       ),
       onExperienceCode: _canUseExperience
           ? () => unawaited(_openExperienceCode())
           : null,
-      onPetAvatar: () => unawaited(
-        showPetAvatarSettings(
-          context,
-          petAvatarStore,
-          language: language,
-          persona: _ownPersona,
-        ),
-      ),
+      onNova: () => unawaited(_openNova()),
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
@@ -1787,6 +1902,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// The reading voice and auto-read, apart from how calls connect.
+  Future<void> _readAloudSettings() async {
+    await showVoiceSettings(
+      context,
+      voiceSettings,
+      speechOnly: true,
+      language: language,
+      speech: speechPlayer,
+    );
+  }
+
   /// Pulses when profile consent or the source identity changes, so a running
   /// turn holding a profile_read result is fenced.
   final _profileAccessChanged = ValueNotifier<int>(0);
@@ -1844,7 +1970,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     });
     try {
       await localConversation.currentState?.cancelDictation();
-      var config = await voiceSettings.read();
+      // Settings that cannot start a call yet open the voice page, as unset
+      // ones do: offline voice alone, for one, still needs a forebrain.
+      Future<VoiceConfiguration?> ready() =>
+          voiceSettings.read().catchError((Object _) => null);
+      var config = await ready();
       if (!mounted) return;
       if (config == null) {
         await showVoiceSettings(
@@ -1853,7 +1983,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           language: language,
           speech: speechPlayer,
         );
-        config = await voiceSettings.read();
+        config = await ready();
       }
       if (!mounted || config == null || chatId != id) return;
       String personal = '';
@@ -1884,36 +2014,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
-  bool _sendingSharedIdea = false;
-
-  Future<void> _sendIdeaFromPage(String text) async {
-    final host = agentCore;
-    if (_sendingSharedIdea || host == null) return;
-    _sendingSharedIdea = true;
-    setState(() => _tab = HomeTab.chat);
-    try {
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || !identical(host, agentCore)) return;
-      final panel = localConversation.currentState;
-      if (panel != null && panel.canSendSharedIdea) {
-        await panel.sendSharedIdea(text);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '这个话题没发出去，等一下再点一次。',
-                'That didn’t send. Tap it again in a moment.',
-              ),
-            ),
-          ),
-        );
-      }
-    } finally {
-      _sendingSharedIdea = false;
-    }
-  }
-
   Widget _workbench(int page) => ListenableBuilder(
     listenable: Listenable.merge([lifeHost, _profileChanges, _photoChanges]),
     builder: (context, _) {
@@ -1939,7 +2039,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ),
         onSettings: _settings,
         onDelegate: _delegate,
-        onSharedIdea: (text) => unawaited(_sendIdeaFromPage(text)),
+        // Topics are left in the composer too, never sent for the user.
+        onSharedIdea: _delegate,
         // Pushed pages return to the shell; a tab is already there.
         onOpenConversation: () {
           final shell = ModalRoute.of(this.context);
@@ -2266,10 +2367,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     callController?.dispose();
     callRecords?.dispose();
     _speechPlayer?.dispose();
+    _offlineVoice?.dispose();
     _closeDiary?.call();
     _permissions.removeListener(_photoAccessChanged);
     _photos?.removeListener(_photosChanged);
     _photos?.dispose();
+    _weather?.removeListener(_weatherChanged);
+    _weather?.dispose();
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
@@ -2443,6 +2547,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PreferredSizeWidget _novaBar() => NovaHomeHeader(
     avatar: petAvatarStore,
     persona: _ownPersona,
+    onAvatar: () => unawaited(_openNova()),
     compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
     language: language,
     calling: _voiceLive,
@@ -2898,6 +3003,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 if (hasChat)
                                   LocalChatPanel(
                                     key: localConversation,
+                                    speech: speechPlayer,
                                     bottomReserve: _chatReserve,
                                     onChooseModel: _chooseConversationModel,
                                     onExperienceCode: _canUseExperience
@@ -2910,6 +3016,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     dictationAudio: audio,
                                     requestMicrophone: requestMicrophone,
                                     voiceSettings: voiceSettings,
+                                    onConnectWeather:
+                                        _weather == null || _weather!.connected
+                                        ? null
+                                        : _connectWeather,
                                     externalTaskBusy:
                                         voiceDelegates?.busy == true &&
                                         (voiceDelegates?.conversationId ==
@@ -2997,7 +3107,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           emptyHint: profileHint.hint,
                                           onAction: (draft) =>
                                               unawaited(_delegate(draft)),
-                                          onOpenConnectors: profileHint.connect
+                                          connectHint:
+                                              (feishu?.auth.configured ?? false)
+                                              ? profileHint.hint
+                                              : null,
+                                          onOpenConnectors:
+                                              _timelineNeedsSource(profileHint)
                                               ? () =>
                                                     unawaited(_openConnectors())
                                               : null,

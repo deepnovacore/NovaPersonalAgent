@@ -1,11 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/call/call_task.dart';
 import 'package:nova_mobile/persona/persona.dart';
-import 'package:nova_mobile/persona/persona_fields.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -104,37 +103,6 @@ void main() {
     },
   );
 
-  testWidgets('saving the persona can be undone in place', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final store = PersonaStore();
-    await store.load();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: PersonaFields(store: store)),
-      ),
-    );
-    final save = find.byKey(const ValueKey('persona.save'));
-    expect(tester.widget<FilledButton>(save).onPressed, isNull);
-    await tester.enterText(find.byKey(const ValueKey('persona.name')), '阿简');
-    await tester.enterText(find.byKey(const ValueKey('persona.style')), '温和幽默');
-    await tester.pump();
-    await tester.tap(save);
-    await tester.pumpAndSettle();
-    expect(store.persona.name, '阿简');
-    expect(store.persona.style, '温和幽默');
-    await tester.tap(find.byKey(const ValueKey('persona.undo')));
-    await tester.pumpAndSettle();
-    expect(store.persona.name, defaultAssistantName);
-    expect(store.persona.style, '');
-    expect(find.byKey(const ValueKey('persona.undo')), findsNothing);
-    await tester.enterText(
-      find.byKey(const ValueKey('persona.name')),
-      'a\u200bb',
-    );
-    await tester.pump();
-    expect(tester.widget<FilledButton>(save).onPressed, isNull);
-  });
-
   test('a third-party call speaks only a plain persona name', () {
     expect(callAssistantName(' 阿简 '), '阿简');
     expect(callAssistantName('Ada Lovelace'), 'Ada Lovelace');
@@ -154,6 +122,54 @@ void main() {
       await expectLater(second, throwsA(isA<StateError>()));
       expect(store.persona.name, '阿简');
       expect(store.persona.version, 1);
+    },
+  );
+
+  bool wellFormed(String text) =>
+      text.runes.every((r) => r < 0xD800 || r > 0xDFFF);
+
+  test('limits cut by character, never through an emoji or a flag', () {
+    // 501 emoji are 1002 UTF-16 units; the cut keeps whole ones only.
+    final stored = Persona.fromJson({'name': 'x', 'style': '😀' * 501});
+    expect(wellFormed(stored.style), isTrue);
+    expect(stored.style, '😀' * 500);
+    expect(clipUtf16('a🇨🇳🇨🇳', 5), 'a🇨🇳');
+    expect(clipUtf16('short', 40), 'short');
+    // The gist shows 24 characters as seen, so a family stays whole.
+    final family = '👨‍👩‍👧' * 30;
+    expect(personaSummary(Persona(style: family), 'zh'), '${'👨‍👩‍👧' * 24}…');
+    final context = personaStyleContext('好' * 999 + '😀😀')!;
+    expect(wellFormed(context), isTrue);
+    expect(context, contains('好' * 999));
+    expect(context, isNot(contains('😀')));
+  });
+
+  test(
+    'a load queues behind a write, so no write meets an unread store',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        personaPreferenceKey: jsonEncode(
+          const Persona(name: '阿简', style: '温和', version: 5).toJson(),
+        ),
+      });
+      final gate = Completer<void>();
+      final store = PersonaStore(
+        preferences: () async {
+          await gate.future;
+          return SharedPreferences.getInstance();
+        },
+      );
+      final loading = store.load();
+      // Issued while the first read is still out: it waits its turn.
+      final applying = store.apply(name: '小满', style: '', expectedVersion: 5);
+      gate.complete();
+      await loading;
+      expect((await applying).name, '阿简');
+      expect(store.persona.name, '小满');
+      expect(store.persona.version, 6);
+      // A later load reads what the write left.
+      await store.load();
+      expect(store.persona.name, '小满');
     },
   );
 }

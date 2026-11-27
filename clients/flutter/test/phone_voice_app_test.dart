@@ -322,7 +322,7 @@ void main() {
         addTearDown(() {
           if (!gate.isCompleted) gate.complete();
         });
-        await tester.tap(find.byTooltip('End call'));
+        await tester.tap(find.byTooltip('End'));
         await tester.pump();
         expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
         expect(find.byKey(const ValueKey('voice-compact-bar')), findsNothing);
@@ -407,7 +407,7 @@ void main() {
         if (!gate.isCompleted) gate.complete();
       });
       audio.failStop = true;
-      await tester.tap(find.byTooltip('End call'));
+      await tester.tap(find.byTooltip('End'));
       await tester.pump();
       expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
       expect(find.byType(LocalChatPanel), findsOneWidget);

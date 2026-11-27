@@ -167,5 +167,12 @@ void main() {
     await host.send(id, 'Edit the site', approve: (_) async => true);
     expect(host.error, 'empty_response');
     expect(jsonEncode(store.conversation(id)), isNot(contains('DSML')));
+    // Only the interrupted turn the error is shown on, never an empty answer.
+    final replies = [
+      for (final m in store.conversation(id)['messages'] as List)
+        if (m['role'] == 'assistant') m,
+    ];
+    expect(replies, hasLength(1));
+    expect(replies.single['interrupted'], isTrue);
   });
 }

@@ -15,15 +15,20 @@ import 'local_dialog.dart';
 import 'local_model_row.dart';
 import 'theme.dart';
 
-/// Builds the embedded ChatGPT subscription half of the page. The panel calls
-/// [onActiveChanged] with whether a ChatGPT account is the one in use.
-typedef ChatGptPanelBuilder =
-    Widget Function(BuildContext context, ValueChanged<bool> onActiveChanged);
+/// An account route the conversation can run on: signed in from the
+/// "Account" segment rather than set up with a pasted key.
+enum AccountRoute { chatGpt, openRouter }
+
+/// Builds the "Account" segment of the page. The panel calls [onInUse] with
+/// the account route in use after each change, or null when none is.
+typedef AccountPanelBuilder =
+    Widget Function(BuildContext context, ValueChanged<AccountRoute?> onInUse);
 
 /// One page for local secure storage and paired Host model settings.
 ///
-/// With [chatGpt], the page offers a ChatGPT subscription beside the API key
-/// form and opens on whichever is in use ([chatGptActive]). With
+/// With [accounts], the page offers account sign-in (ChatGPT, OpenRouter)
+/// beside the API key form and opens on whichever is in use
+/// ([accountInUse]). With
 /// [localModels], it also offers the on-device chat model, where this device
 /// can run it.
 Future<void> showModelSettingsEditor(
@@ -34,8 +39,8 @@ Future<void> showModelSettingsEditor(
   String? description,
   ClearSelection? onClearSelection,
   Future<void> Function(BuildContext)? onManageCredentials,
-  ChatGptPanelBuilder? chatGpt,
-  bool chatGptActive = false,
+  AccountPanelBuilder? accounts,
+  AccountRoute? accountInUse,
   LocalModelManager? localModels,
 }) async {
   final view = await backend.load();
@@ -50,8 +55,8 @@ Future<void> showModelSettingsEditor(
         description: description,
         onClearSelection: onClearSelection,
         onManageCredentials: onManageCredentials,
-        chatGpt: chatGpt,
-        chatGptActive: chatGptActive,
+        accounts: accounts,
+        accountInUse: accountInUse,
         localModels: localModels,
       ),
     ),
@@ -64,16 +69,16 @@ Future<void> showModelSettingsEditor(
 /// to restore.
 typedef ClearSelection = Future<Future<void> Function()?> Function();
 
-enum _Plan { chatGpt, api, local }
+enum _Plan { account, api, local }
 
 /// A key that could not be read is not a missing key: no new one is offered
 /// over it, and the read can be retried.
 enum _KeyState { checking, saved, missing, unreadable }
 
-/// Lets the embedded ChatGPT panel tell the page when an account operation
+/// Lets the embedded account panel tell the page when an account operation
 /// is running, so the page holds back what would race it.
-class ChatGptActivity extends InheritedWidget {
-  const ChatGptActivity({
+class AccountActivity extends InheritedWidget {
+  const AccountActivity({
     super.key,
     required this.report,
     required super.child,
@@ -81,7 +86,7 @@ class ChatGptActivity extends InheritedWidget {
   final void Function({required bool busy, required bool signingIn}) report;
 
   @override
-  bool updateShouldNotify(ChatGptActivity oldWidget) => false;
+  bool updateShouldNotify(AccountActivity oldWidget) => false;
 }
 
 const _customId = 'custom';
@@ -99,8 +104,8 @@ class ModelSettingsPage extends StatefulWidget {
     this.description,
     this.onClearSelection,
     this.onManageCredentials,
-    this.chatGpt,
-    this.chatGptActive = false,
+    this.accounts,
+    this.accountInUse,
     this.localModels,
   });
   final ModelSettingsBackend backend;
@@ -109,8 +114,8 @@ class ModelSettingsPage extends StatefulWidget {
   final String? title, description;
   final ClearSelection? onClearSelection;
   final Future<void> Function(BuildContext)? onManageCredentials;
-  final ChatGptPanelBuilder? chatGpt;
-  final bool chatGptActive;
+  final AccountPanelBuilder? accounts;
+  final AccountRoute? accountInUse;
 
   /// Offers the on-device chat model when this device can run it.
   final LocalModelManager? localModels;
@@ -128,21 +133,23 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   late String? _providerId = widget.view.providerId;
   late var _following = widget.view.canFollow && widget.view.following;
   // Opens on the provider in effect, in the order ModelSettings.read() uses:
-  // an active ChatGPT account wins over the stored record, local or API.
-  late var _plan = widget.chatGpt != null && widget.chatGptActive
-      ? _Plan.chatGpt
+  // an active ChatGPT account wins over the stored record, local or API; an
+  // OpenRouter sign-in is the stored record.
+  late var _plan = _offersAccounts && widget.accountInUse != null
+      ? _Plan.account
       : _offersLocal && _localStored
       ? _Plan.local
       : _Plan.api;
-  late var _chatGptActive = widget.chatGptActive;
+  late var _accountInUse = _offersAccounts ? widget.accountInUse : null;
+  bool get _offersAccounts => widget.accounts != null;
+  bool get _chatGptActive => _accountInUse == AccountRoute.chatGpt;
 
   /// The stored record names the on-device model. It is dormant while a
   /// ChatGPT account is active.
   late var _localStored = widget.view.localModel == iosLocalLlmId;
 
   /// Whether conversations run on the on-device model now.
-  bool get _localActive =>
-      _localStored && !(widget.chatGpt != null && _chatGptActive);
+  bool get _localActive => _localStored && _accountInUse == null;
 
   /// Only the conversation lane, and only where this device can run the model:
   /// a device that cannot gets no segment at all, not a disabled one.
@@ -175,9 +182,9 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     _key,
   ], () => (_protocol, _providerId, _following));
 
-  /// A ChatGPT account operation is running in the panel; a sign-in may still
-  /// make that account the one in use, so nothing that competes with it may
-  /// happen meanwhile.
+  /// An account operation is running in the panel; a sign-in may still make
+  /// that account the one in use, so nothing that competes with it may happen
+  /// meanwhile.
   var _accountBusy = false;
 
   /// Whether the chosen provider has a saved key.
@@ -209,8 +216,8 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   bool get _formShown => !(_view.canFollow && _following) && _plan == _Plan.api;
   bool get _locked => _saving || _view.readOnly;
 
-  /// Saving, or a ChatGPT account operation that must finish (or be
-  /// cancelled) first.
+  /// Saving, or an account operation that must finish (or be cancelled)
+  /// first.
   bool get _held => _saving || _accountBusy;
 
   ModelSettingsInput get _input => ModelSettingsInput(
@@ -385,6 +392,52 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     _refreshCredential();
   }
 
+  /// The account panel says which account route is in use now, after any
+  /// account change (a new model, a key signed out). Such a change may
+  /// rewrite the stored record, so the API form is read again unless it holds
+  /// edits of the person's own: saving it must never put back an older choice.
+  void _onAccountInUse(AccountRoute? route) {
+    if (!mounted) return;
+    if (route != null && route != _accountInUse) _dropUndo();
+    setState(() {
+      _accountInUse = route;
+      // The OpenRouter route replaced whatever record was stored.
+      if (route == AccountRoute.openRouter) _localStored = false;
+    });
+    // The panel's first word only confirms what the page opened with.
+    final confirming = !_heardFromAccounts && route == widget.accountInUse;
+    _heardFromAccounts = true;
+    if (!confirming && !_dirty() && !_saving) unawaited(_reloadView());
+  }
+
+  var _heardFromAccounts = false;
+
+  /// Only the newest reread may fill the form.
+  var _viewRevision = 0;
+
+  Future<void> _reloadView() async {
+    final revision = ++_viewRevision;
+    final ModelSettingsView next;
+    try {
+      next = await widget.backend.load();
+    } catch (_) {
+      return; // The form keeps what it shows; saving still works from it.
+    }
+    if (!mounted || revision != _viewRevision || _dirty() || _saving) return;
+    setState(() {
+      _view = next;
+      _providerId = next.providerId;
+      _endpoint.text = next.endpoint;
+      _model.text = next.model;
+      _protocol = next.protocol;
+      _key.clear();
+      _localStored = next.localModel == iosLocalLlmId;
+      _error = null;
+    });
+    _dirty = _snapshot();
+    _refreshCredential();
+  }
+
   Future<void> _manageCredentials() async {
     try {
       await widget.onManageCredentials!(context);
@@ -463,7 +516,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       setState(() {
         _saving = false;
         _localStored = true;
-        _chatGptActive = false;
+        _accountInUse = null;
       });
     } catch (_) {
       if (!mounted) return;
@@ -590,18 +643,12 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   // --- pickers -------------------------------------------------------------
 
   Future<T?> _choose<T>(String title, List<(T, String)> options, T? current) =>
-      showModalBottomSheet<T>(
-        context: context,
-        useSafeArea: true,
-        isScrollControlled: true,
-        backgroundColor: Nova.sheet,
-        builder: (context) => _ChoiceSheet<T>(
-          title: title,
-          options: options,
-          current: current,
-          filterHint: t('搜索', 'Search'),
-          emptyText: t('没有匹配的项', 'Nothing matches'),
-        ),
+      showChoiceSheet<T>(
+        context,
+        title: title,
+        options: options,
+        current: current,
+        language: widget.language,
       );
 
   Future<void> _pickProvider() async {
@@ -610,10 +657,11 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     final index = {
       for (var i = 0; i < _view.providers.length; i++) _view.providers[i].id: i,
     };
-    final providers = [..._view.providers]..sort((a, b) {
-      final cmp = (rank[a.id] ?? 999).compareTo(rank[b.id] ?? 999);
-      return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
-    });
+    final providers = [..._view.providers]
+      ..sort((a, b) {
+        final cmp = (rank[a.id] ?? 999).compareTo(rank[b.id] ?? 999);
+        return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
+      });
     final options = <(String, String)>[
       for (final p in providers)
         // Providers iOS cannot chat with stay hidden, unless already chosen.
@@ -640,8 +688,9 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       (ModelProtocol.chatCompletions, 'Chat Completions'),
       (ModelProtocol.responses, 'Responses'),
     ], _protocol);
-    if (picked != null && mounted) setState(() => _protocol = picked);
-    if (picked != null) _scheduleModels(now: true);
+    if (picked == null || !mounted || picked == _protocol) return;
+    setState(() => _protocol = picked);
+    _scheduleModels(now: true);
   }
 
   List<String> get _modelOptions =>
@@ -929,7 +978,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
             'The on-device model is in use now; saving switches to this API key.',
           ),
         )
-      else if (_chatGptActive && widget.chatGpt != null)
+      else if (_chatGptActive)
         _caption(
           t(
             '现在使用的是 ChatGPT 订阅；保存后改用这里的 API 密钥。',
@@ -949,7 +998,6 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final view = _view;
-    final offersChatGpt = widget.chatGpt != null;
     final following = view.canFollow && _following;
     final showSave = following || _plan == _Plan.api;
     return UnsavedGuard(
@@ -1018,7 +1066,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
               if (view.notice != null) _caption(view.notice!),
               if (_error != null) NovaNotice(_error!),
               if (!following) ...[
-                if (offersChatGpt || _offersLocal)
+                if (_offersAccounts || _offersLocal)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                     child: SizedBox(
@@ -1039,10 +1087,8 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                                 }
                               },
                         children: {
-                          if (offersChatGpt)
-                            _Plan.chatGpt: _segment(
-                              t('ChatGPT 订阅', 'ChatGPT plan'),
-                            ),
+                          if (_offersAccounts)
+                            _Plan.account: _segment(t('账号登录', 'Account')),
                           _Plan.api: _segment(t('API 密钥', 'API key')),
                           if (_offersLocal)
                             _Plan.local: _segment(t('本地', 'On-device')),
@@ -1052,23 +1098,18 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                   ),
                 // The panel stays mounted on the API segment, so an account
                 // operation it started is never orphaned.
-                if (offersChatGpt)
+                if (_offersAccounts)
                   Visibility(
-                    visible: _plan == _Plan.chatGpt,
+                    visible: _plan == _Plan.account,
                     maintainState: true,
-                    child: ChatGptActivity(
+                    child: AccountActivity(
                       report: ({required busy, required signingIn}) {
                         if (!mounted) return;
                         setState(() => _accountBusy = busy);
                       },
                       child: Builder(
                         builder: (context) =>
-                            widget.chatGpt!(context, (active) {
-                              if (mounted && active != _chatGptActive) {
-                                if (active) _dropUndo();
-                                setState(() => _chatGptActive = active);
-                              }
-                            }),
+                            widget.accounts!(context, _onAccountInUse),
                       ),
                     ),
                   ),
@@ -1121,8 +1162,35 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   );
 }
 
-/// A bottom-sheet list with a check on the current choice; long lists (a
-/// provider's full model catalogue) get a search field.
+/// A bottom-sheet list with a check on the current choice. Long lists (a
+/// provider's full model catalogue) get a search field; [recommended] options
+/// come first in a section of their own until a search is typed.
+Future<T?> showChoiceSheet<T>(
+  BuildContext context, {
+  required String title,
+  required List<(T, String)> options,
+  required T? current,
+  String language = 'en',
+  List<(T, String)> recommended = const [],
+}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  return showModalBottomSheet<T>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    backgroundColor: Nova.sheet,
+    builder: (context) => _ChoiceSheet<T>(
+      title: title,
+      options: options,
+      recommended: recommended,
+      recommendedTitle: t('推荐', 'Suggested'),
+      current: current,
+      filterHint: t('搜索', 'Search'),
+      emptyText: t('没有匹配的项', 'Nothing matches'),
+    ),
+  );
+}
+
 class _ChoiceSheet<T> extends StatefulWidget {
   const _ChoiceSheet({
     required this.title,
@@ -1130,9 +1198,11 @@ class _ChoiceSheet<T> extends StatefulWidget {
     required this.current,
     required this.filterHint,
     required this.emptyText,
+    this.recommended = const [],
+    this.recommendedTitle = '',
   });
-  final String title, filterHint, emptyText;
-  final List<(T, String)> options;
+  final String title, filterHint, emptyText, recommendedTitle;
+  final List<(T, String)> options, recommended;
   final T? current;
 
   @override
@@ -1142,13 +1212,34 @@ class _ChoiceSheet<T> extends StatefulWidget {
 class _ChoiceSheetState<T> extends State<_ChoiceSheet<T>> {
   var _query = '';
 
+  // The check is drawn; a screen reader hears it too.
+  Widget _option(T value, String label) => Semantics(
+    container: true,
+    selected: value == widget.current,
+    inMutuallyExclusiveGroup: true,
+    child: NovaTile(
+      surface: Nova.sheetCell,
+      title: label,
+      trailing: value == widget.current
+          ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
+          : null,
+      onTap: () => Navigator.pop(context, value),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final searchable = widget.options.length > 12;
     final query = _query.trim().toLowerCase();
+    // Suggestions stand on their own only until a search narrows the list.
+    final pinned = query.isEmpty ? widget.recommended : <(T, String)>[];
     final shown = [
       for (final option in widget.options)
-        if (query.isEmpty || option.$2.toLowerCase().contains(query)) option,
+        if (query.isEmpty ||
+            option.$2.toLowerCase().contains(query) ||
+            (option.$1 is String &&
+                (option.$1 as String).toLowerCase().contains(query)))
+          option,
     ];
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -1171,7 +1262,7 @@ class _ChoiceSheetState<T> extends State<_ChoiceSheet<T>> {
                   onChanged: (value) => setState(() => _query = value),
                 ),
               ),
-            if (shown.isEmpty)
+            if (shown.isEmpty && pinned.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
@@ -1183,29 +1274,28 @@ class _ChoiceSheetState<T> extends State<_ChoiceSheet<T>> {
             else
               Flexible(
                 child: SingleChildScrollView(
-                  child: NovaSection(
-                    surface: Nova.sheetCell,
-                    margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                    header: widget.title,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (final (value, label) in shown)
-                        // The check is drawn; a screen reader hears it too.
-                        Semantics(
-                          container: true,
-                          selected: value == widget.current,
-                          inMutuallyExclusiveGroup: true,
-                          child: NovaTile(
-                            surface: Nova.sheetCell,
-                            title: label,
-                            trailing: value == widget.current
-                                ? Icon(
-                                    LucideIcons.check,
-                                    size: 18,
-                                    color: Nova.accent,
-                                  )
-                                : null,
-                            onTap: () => Navigator.pop(context, value),
-                          ),
+                      if (pinned.isNotEmpty)
+                        NovaSection(
+                          surface: Nova.sheetCell,
+                          margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          header: widget.recommendedTitle,
+                          children: [
+                            for (final (value, label) in pinned)
+                              _option(value, label),
+                          ],
+                        ),
+                      if (shown.isNotEmpty)
+                        NovaSection(
+                          surface: Nova.sheetCell,
+                          margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                          header: widget.title,
+                          children: [
+                            for (final (value, label) in shown)
+                              _option(value, label),
+                          ],
                         ),
                     ],
                   ),

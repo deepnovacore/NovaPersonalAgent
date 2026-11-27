@@ -20,23 +20,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
     };
     return [
       if (_canUseExperience)
-        SettingsSection(
-          _t('体验与额度', 'Trial access'),
-          [
-            (
-              'experience_code',
-              _t('体验码', 'Experience code'),
-              LucideIcons.ticket,
-            ),
-          ],
-          subtitles: {
-            'experience_code': _t(
-              '没有自己的模型密钥时使用；兑换后本机所有 Space 共用',
-              'Use it until you add your own model key; shared by every Space on this device',
-            ),
-          },
-          disabled: locked,
-        ),
+        SettingsSection(_t('体验与额度', 'Trial access'), [
+          ('experience_code', _t('体验码', 'Experience code'), LucideIcons.ticket),
+        ], disabled: locked),
       SettingsSection(_t('模型与密钥', 'Models and keys'), [
         if (_canUseExperience)
           (
@@ -57,13 +43,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
-        (
-          'pet_avatar',
-          _ownPersona != null
-              ? _t('头像与人设', 'Avatar & persona')
-              : _t('头像', 'Avatar'),
-          LucideIcons.circleUserRound,
-        ),
       ]),
       SettingsSection(_t('手机与设备', 'Phone and devices'), [
         ...phoneControlSettingsRows(language, available: phoneChannel != null),
@@ -74,11 +53,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
             LucideIcons.keyRound,
           ),
         if (defaultTargetPlatform == TargetPlatform.iOS)
-          (
-            'quick_entry',
-            _t('更快交给 Nova', 'Send to Nova faster'),
-            LucideIcons.zap,
-          ),
+          ('quick_entry', _t('分享到 Nova', 'Share to Nova'), LucideIcons.share),
         ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
       ]),
       SettingsSection(_t('数据', 'Data'), [
@@ -147,13 +122,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _modelServices();
       case 'devices':
         await _devices();
-      case 'pet_avatar':
-        await showPetAvatarSettings(
-          context,
-          petAvatarStore,
-          language: language,
-          persona: _ownPersona,
-        );
       case 'phone_control':
         final channel = phoneChannel;
         if (channel != null && mounted) {
@@ -188,6 +156,22 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ),
         );
     }
+  }
+
+  /// 「Nova 的样子」, from the card in 我的 and the pet in the chat header.
+  Future<void> _openNova() async {
+    if (!mounted) return;
+    final settings = agentCore?.settings;
+    await openPersonaPage(
+      context,
+      avatar: petAvatarStore,
+      persona: _ownPersona,
+      name: _assistantName,
+      language: language,
+      model: settings == null ? null : settingsDiaryModel(settings),
+      onModelServices: () => unawaited(_modelServices()),
+      onSamples: SpaceSamplesScope.read(context),
+    );
   }
 
   Future<void> _openExperienceCode() async {
@@ -236,16 +220,17 @@ extension _SettingsRoutes on _WorkbenchShellState {
               context,
               _t('消息显示', 'Message display'),
               [
-                ('full', _t('完整过程', 'Full process'), LucideIcons.listChecks),
-                ('concise', _t('简洁', 'Concise'), LucideIcons.messageSquareText),
-              ],
-              subtitles: {
-                'full': _t(
-                  '显示回复、思考和工具执行过程',
-                  'Show replies, thinking and tool activity',
+                (
+                  'full',
+                  _t('连同思考和步骤', 'With thinking and steps'),
+                  LucideIcons.listChecks,
                 ),
-                'concise': _t('只显示最终回复', 'Show final replies only'),
-              },
+                (
+                  'concise',
+                  _t('只看回复', 'Replies only'),
+                  LucideIcons.messageSquareText,
+                ),
+              ],
               selected: showProcess ? 'full' : 'concise',
               onSelected: (choice) => Navigator.pop(context, choice == 'full'),
             ),
@@ -334,11 +319,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
     selected: selected,
     onSelected: onSelected,
     disabled: {
-      if (agentCore?.busy == true) ...{
-        'chat_model',
-        'experience_code',
-        'credentials',
-      },
+      if (_chatModelBlock != null) 'chat_model',
+      if (agentCore?.busy == true) ...{'experience_code', 'credentials'},
     },
   );
 }

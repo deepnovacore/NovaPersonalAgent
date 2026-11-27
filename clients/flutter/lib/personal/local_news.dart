@@ -312,14 +312,37 @@ class LocalNews extends ChangeNotifier {
     _clients.add(client);
     try {
       return await (() async {
-        final request = await client.getUrl(Uri.parse(source.url));
-        request.followRedirects = false;
-        request.headers.set(
-          'Accept',
-          'application/rss+xml, application/atom+xml, application/xml, text/xml',
-        );
-        request.headers.set('User-Agent', 'NovaPersonalAgent-News/0.3');
-        final response = await request.close();
+        var uri = Uri.parse(source.url);
+        HttpClientResponse response;
+        for (var hops = 0; ; hops++) {
+          final request = await client.getUrl(uri);
+          request.followRedirects = false;
+          request.headers.set(
+            'Accept',
+            'application/rss+xml, application/atom+xml, application/xml, text/xml',
+          );
+          request.headers.set('User-Agent', 'NovaPersonalAgent-News/0.3');
+          response = await request.close();
+          if (!response.isRedirect) break;
+          // A feed that moved within its own site is still that feed; a
+          // redirect anywhere else, or too many, stays unavailable.
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          final next = location == null ? null : uri.resolve(location);
+          if (hops >= 3 || next == null || !sameNewsSite(uri, next)) {
+            // Not followed: the body is never read; closing the client in
+            // `finally` drops the connection.
+            throw const FormatException('source_unavailable');
+          }
+          // A redirect body is a few bytes; a long one is not a feed moving.
+          var skipped = 0;
+          await for (final chunk in response) {
+            skipped += chunk.length;
+            if (skipped > 64 * 1024) {
+              throw const FormatException('source_unavailable');
+            }
+          }
+          uri = next;
+        }
         if (response.statusCode != 200 ||
             response.headers.contentType?.mimeType == 'text/html') {
           throw const FormatException('source_unavailable');
@@ -535,19 +558,10 @@ class LocalNews extends ChangeNotifier {
           ..sort(_compare);
     final interests = (_state['interests'] as List).cast<Map>();
     double weight(Map item) {
-      final text = '${item['title']} ${item['summary']}'.toLowerCase();
       var best = 0.0;
       for (final interest in interests) {
-        final phrase = '${interest['text']}'.toLowerCase();
-        final words = phrase
-            .split(RegExp(r'[^a-z0-9\u3400-\u9fff]+'))
-            .where((w) => w.isNotEmpty)
-            .toList();
-        final overlap = words.isEmpty
-            ? 0.0
-            : words.where(text.contains).length / words.length;
         final score =
-            (text.contains(phrase) ? 1.0 : overlap) *
+            newsInterestScore(item, '${interest['text']}') *
             (interest['weight'] as num).toDouble();
         if (score > best) best = score;
       }
@@ -675,4 +689,42 @@ class LocalNews extends ChangeNotifier {
     _clients.clear();
     super.dispose();
   }
+}
+
+/// Whether a feed redirect from [from] to [to] stays on the same site: the
+/// same host give or take a leading `www.` and the same port, never
+/// downgraded from https. An `http` feed may move to `https` on its default
+/// port, the usual upgrade.
+@visibleForTesting
+bool sameNewsSite(Uri from, Uri to) {
+  String bare(String host) {
+    final lower = host.toLowerCase();
+    return lower.startsWith('www.') ? lower.substring(4) : lower;
+  }
+
+  final fromScheme = from.scheme.toLowerCase(),
+      toScheme = to.scheme.toLowerCase();
+  if (bare(from.host) != bare(to.host)) return false;
+  // `Uri.port` is the effective port: an absent one reads as the scheme's own.
+  if (toScheme == fromScheme) {
+    return (toScheme == 'https' || toScheme == 'http') && from.port == to.port;
+  }
+  return fromScheme == 'http' &&
+      toScheme == 'https' &&
+      from.port == 80 &&
+      to.port == 443;
+}
+
+/// How well [item] matches one interest [phrase], from 0 to 1: the whole
+/// phrase in the title or summary counts fully, otherwise the share of its
+/// words that appear. Ranking and the topic chips use the same measure.
+double newsInterestScore(Map item, String phrase) {
+  final text = '${item['title']} ${item['summary']}'.toLowerCase();
+  final lower = phrase.toLowerCase();
+  if (text.contains(lower)) return 1;
+  final words = lower
+      .split(RegExp(r'[^a-z0-9\u3400-\u9fff]+'))
+      .where((w) => w.isNotEmpty)
+      .toList();
+  return words.isEmpty ? 0 : words.where(text.contains).length / words.length;
 }

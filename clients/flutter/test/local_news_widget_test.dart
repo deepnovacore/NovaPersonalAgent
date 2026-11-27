@@ -69,7 +69,8 @@ void main() {
         await tester.tap(find.text('收藏'));
         await tester.pumpAndSettle();
         checkContrast();
-        expect(find.byTooltip('刷新'), findsOneWidget);
+        // Pull to refresh; the page has no refresh button.
+        expect(find.byTooltip('刷新'), findsNothing);
       },
     );
   }
@@ -179,7 +180,7 @@ void main() {
         (news.snapshot()['sources'] as List).map((s) => s['id']),
         publicNewsSources.where((s) => s.language == 'zh-CN').map((s) => s.id),
       );
-      expect(find.text('公开资讯 · 按时间排序'), findsOneWidget);
+      expect(find.text('最新'), findsOneWidget);
     },
   );
 }
@@ -219,18 +220,25 @@ void interestWidgetTests() {
         ),
       );
       await tester.pumpAndSettle();
+      // The "+" at the end of the topic chips opens the editor.
+      await tester.tap(find.byTooltip('Add interest'));
+      await tester.pumpAndSettle();
       expect(find.text('Interests'), findsOneWidget);
       await tester.enterText(
         find.byKey(const ValueKey('news.interest.word')),
         'Gardening',
       );
-      await tester.tap(find.byTooltip('Add interest'));
+      await tester.tap(find.byTooltip('Add interest').last);
       await tester.pumpAndSettle();
       expect(
         (news.snapshot()['interests'] as List).single['text'],
         'Gardening',
       );
       expect(find.byType(InputChip), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('news.topic.Gardening')),
+        findsOneWidget,
+      );
       await tester.tap(find.byTooltip('Remove interest'));
       await tester.pumpAndSettle();
       expect(news.snapshot()['interests'], isEmpty);

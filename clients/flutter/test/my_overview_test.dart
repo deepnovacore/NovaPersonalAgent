@@ -59,6 +59,37 @@ void main() {
     expect(find.text('Nova’s diary'), findsNothing);
   });
 
+  testWidgets('Nova is one card on top that opens 「Nova 的样子」', (tester) async {
+    var nova = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MyOverview(
+            language: 'zh',
+            assistantName: '阿简',
+            personaSummary: '简短、务实',
+            avatar: const SizedBox.square(dimension: 64),
+            onNova: () => nova++,
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    final card = find.byKey(const ValueKey('my-overview-nova'));
+    expect(
+      tester.getTopLeft(card).dy,
+      lessThan(tester.getTopLeft(find.text('关于你')).dy),
+    );
+    expect(find.text('阿简'), findsOneWidget);
+    expect(find.text('简短、务实'), findsOneWidget);
+    // One entry only: no separate avatar row underneath.
+    for (final label in ['我的样子', '头像', '头像与人设']) {
+      expect(find.text(label), findsNothing);
+    }
+    await tester.tap(card);
+    expect(nova, 1);
+  });
+
   testWidgets('compact large text fits', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;

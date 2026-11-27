@@ -32,6 +32,13 @@ Future<void> openDictationSettings(
   await tester.pumpAndSettle();
 }
 
+Future<void> openAdvanced(WidgetTester tester, String slot) async {
+  final tile = find.byKey(ValueKey('$slot.advanced'));
+  await tester.ensureVisible(tile);
+  await tester.tap(tile);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -42,12 +49,14 @@ void main() {
       await openDictationSettings(tester);
       expect(find.text('语音输入设置'), findsOneWidget);
       expect(find.byKey(const ValueKey('asr.provider')), findsOneWidget);
-      expect(find.byKey(const ValueKey('ASR.endpoint')), findsOneWidget);
+      // A known service keeps its address behind 「高级」.
+      expect(find.byKey(const ValueKey('ASR.endpoint')), findsNothing);
+      expect(find.byKey(const ValueKey('ASR.advanced')), findsOneWidget);
       expect(find.byKey(const ValueKey('voice.pipeline')), findsNothing);
       expect(find.byKey(const ValueKey('integrated.provider')), findsNothing);
       expect(find.byKey(const ValueKey('fastLlm.protocol')), findsNothing);
       expect(find.byKey(const ValueKey('tts.provider')), findsNothing);
-      expect(find.textContaining('转写结果仅填入输入框'), findsOneWidget);
+      expect(find.textContaining('转出的文字只填进输入框'), findsOneWidget);
       expect(find.textContaining('AOQ'), findsNothing);
       expect(find.byKey(const ValueKey('ASR.key')), findsNothing);
       await ProviderCredentials().save(
@@ -85,9 +94,9 @@ void main() {
       });
       await openDictationSettings(tester, language: 'en');
       expect(find.text('Voice input settings'), findsOneWidget);
-      expect(find.text('Speech recognition service'), findsOneWidget);
+      expect(find.text('Service'), findsOneWidget);
       expect(
-        find.textContaining('transcript only fills the message draft'),
+        find.textContaining('the text only fills the draft'),
         findsOneWidget,
       );
       final visibleText = tester
@@ -96,6 +105,7 @@ void main() {
           .join(' ');
       expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(visibleText), isFalse);
       expect(find.byKey(const ValueKey('ASR.key')), findsNothing);
+      await openAdvanced(tester, 'ASR');
       await tester.enterText(
         find.byKey(const ValueKey('ASR.model')),
         'updated-asr-model',
@@ -129,6 +139,7 @@ void main() {
       });
       await openDictationSettings(tester, language: 'en');
       expect(find.byKey(const ValueKey('ASR.key')), findsNothing);
+      await openAdvanced(tester, 'ASR');
       await tester.enterText(
         find.byKey(const ValueKey('ASR.endpoint')),
         'https://another.example/v1beta',

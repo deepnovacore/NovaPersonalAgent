@@ -182,6 +182,29 @@ class ModelSettings {
     _changed();
   });
 
+  /// Drops the stored API record when it still uses [endpoint]'s key (read
+  /// and dropped in one queued step, so a newer selection is never lost). An
+  /// active ChatGPT account stays in use; without one the conversation goes
+  /// back to the trial model, as [clearConversationSelection] does.
+  Future<void> clearApiRecordFor(String endpoint) =>
+      _serializeProjection(() async {
+        final record = await _readRecord();
+        final address = record?['endpoint'];
+        if (address is! String ||
+            record!['protocol'] == ModelProtocol.local.name ||
+            ProviderCredentials.scopeForEndpoint(address) !=
+                ProviderCredentials.scopeForEndpoint(endpoint)) {
+          return;
+        }
+        if (!headless && await chatGpt.active() == null) {
+          await native.call('clearModelSettings', _nativeScope);
+          _projection = null;
+        }
+        _bump();
+        await storage.delete(key: _scopedKey);
+        _changed();
+      });
+
   Future<ModelConfiguration?> read() => _read(retry: true);
 
   Future<ModelConfiguration?> _read({

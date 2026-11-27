@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../personal/personal_store.dart';
 import '../personal/commands.dart';
 import 'components.dart';
+import 'draft_examples.dart';
 import 'strings.dart';
 import 'reason_copy.dart';
 import 'task_details.dart';
@@ -175,8 +176,15 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         lines: limit > 200 ? 4 : 1,
       );
 
+  /// To-dos, goals and ideas all start the same way: a whole example
+  /// sentence in the main chat, left for the user to change and send. The
+  /// sheet is only for hosts without a chat to hand it to.
   Future<void> _create() async {
-    final kind = _kind;
+    final kind = _kind, delegate = widget.onDelegate;
+    if (delegate != null) {
+      delegate(DraftExamples.pick(kind, widget.language));
+      return;
+    }
     final title = await _edit('New $kind', '');
     if (title == null || title.isEmpty) return;
     final result = await _run(
@@ -250,15 +258,51 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (action == 'cancel') await _status(row, 'cancelled');
   }
 
+  /// Turns [row], an idea, into a to-do or goal. Only a row this action made
+  /// can be undone; a repeat returns the earlier row, which stays.
+  Future<void> _convert(Map<String, dynamic> row, String target) async {
+    final result = await _run(
+      () => store.mutate({
+        'op': 'convert',
+        'id': row['id'],
+        'expected_version': row['version'],
+        'target': target,
+      }),
+    );
+    if (!mounted || result is! Map || result['created'] != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${row['title']} · ${t(target == 'todo' ? 'Now a todo' : 'Now a goal')}',
+        ),
+        action: SnackBarAction(
+          label: t('Undo'),
+          onPressed: () => _run(
+            () => store.mutate({
+              'op': 'undo_create',
+              'kind': target,
+              'id': result['id'],
+              'expected_version': 1,
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _rowActions(Map<String, dynamic> row) async {
-    final kind = row['kind'] as String;
+    final kind = row['kind'] as String, delegate = widget.onDelegate;
     final action = await showNovaActions(
       context,
       language: widget.language,
       title: '${row['title']}',
       actions: [
-        (value: 'title', label: t('Edit title'), destructive: false),
-        (value: 'note', label: t('Edit notes'), destructive: false),
+        if (delegate != null)
+          (value: 'edit', label: t('Edit'), destructive: false)
+        else ...[
+          (value: 'title', label: t('Edit title'), destructive: false),
+          (value: 'note', label: t('Edit notes'), destructive: false),
+        ],
         if (kind == 'idea') ...[
           (value: 'todo', label: t('Convert to todo'), destructive: false),
           (value: 'goal', label: t('Convert to goal'), destructive: false),
@@ -275,7 +319,11 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       ],
     );
     if (!mounted || action == null) return;
-    if (action == 'title' || action == 'note') {
+    if (action == 'edit') {
+      delegate?.call(
+        DraftExamples.edit(kind, '${row['title']}', widget.language),
+      );
+    } else if (action == 'title' || action == 'note') {
       final note = action == 'note';
       final value = await _edit(
         note ? 'Notes' : 'Title',
@@ -285,14 +333,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       if (value == null || (!note && value.isEmpty)) return;
       await _run(() => store.updateItem(row, {note ? 'note' : 'title': value}));
     } else if (action == 'todo' || action == 'goal') {
-      await _run(
-        () => store.mutate({
-          'op': 'convert',
-          'id': row['id'],
-          'expected_version': row['version'],
-          'target': action,
-        }),
-      );
+      await _convert(row, action);
     } else {
       await _status(row, action);
     }
@@ -860,60 +901,401 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     ),
   );
 
-  Widget _article(Map<String, dynamic> article) => NovaTile(
-    title: article['title'] as String? ?? 'Article',
-    titleLines: 2,
-    subtitle: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        MetaLine([
-          article['source_name'] as String? ?? article['source_id'] as String?,
-          relativeTime(article['published_at'] as String?, widget.language),
-          if (article['saved'] == true) t('Saved'),
-          if (article['read'] == true) t('Read'),
-        ]),
-        if ((article['summary'] as String? ?? '').isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text(
-              article['summary'] as String,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+  /// The interest word the news list is narrowed to; null shows everything.
+  String? _topic;
+
+  Future<void> _configureNews(Map news, List<String> interests) async {
+    await store.command('news.configure', {
+      'enabled': news['enabled'] ?? true,
+      'explore': news['explore'] ?? true,
+      'interests': interests,
+      'keep_mined': true,
+      if (news['profile_version'] != null)
+        'expected_version': news['profile_version'],
+    });
+  }
+
+  /// Content first: a header with Latest / Saved and a menu, the topic
+  /// chips, then the articles. Sources and their health live in the menu;
+  /// the list only speaks up when every source fails.
+  List<Widget> _newsPage(
+    Map<String, dynamic> news,
+    List<Map<String, dynamic>> articles,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final interests = newsInterestWords(news);
+    final topic = !_saved && interests.contains(_topic) ? _topic : null;
+    final shown = topic == null
+        ? articles
+        : articles.where((a) => newsArticleMatches(news, a, topic)).toList();
+    final sources = _rows(news['sources']);
+    final allFailing =
+        sources.isNotEmpty && sources.every((s) => s['error'] != null);
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 8, 8),
+        child: Row(
+          children: [
+            if (widget.showHeading)
+              Expanded(
+                child: Text(
+                  t('Feeds'),
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -.5,
+                  ),
+                ),
+              )
+            else
+              const Spacer(),
+            CupertinoSlidingSegmentedControl<bool>(
+              groupValue: _saved,
+              backgroundColor: colors.surfaceContainerHighest,
+              thumbColor: colors.surface,
+              children: {
+                false: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    t(news['mode'] == 'personalized' ? 'For you' : 'Latest'),
+                    style: TextStyle(color: colors.onSurface, fontSize: 13),
+                  ),
+                ),
+                true: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    t('Saved'),
+                    style: TextStyle(color: colors.onSurface, fontSize: 13),
+                  ),
+                ),
+              },
+              onValueChanged: (value) =>
+                  setState(() => _saved = value ?? false),
+            ),
+            IconButton(
+              key: const ValueKey('news.menu'),
+              tooltip: t('News sources'),
+              icon: const Icon(LucideIcons.ellipsis),
+              onPressed: () => _newsMenu(),
+            ),
+          ],
+        ),
+      ),
+      if (news['refreshing'] == true)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: LinearProgressIndicator(minHeight: 2),
+        ),
+      if (!_saved)
+        NewsTopicBar(
+          interests: interests,
+          selected: topic,
+          language: widget.language,
+          onSelect: (word) => setState(() => _topic = word),
+          onAdd: store.available ? _editInterests : null,
+        ),
+      if (!store.available)
+        _notice(t('Offline · cached data. Reconnect to make changes.')),
+      if (store.error != null)
+        _notice(store.error!, icon: LucideIcons.circleAlert),
+      if (news['error'] != null)
+        _notice(
+          t('Could not save news. Please try again.'),
+          icon: LucideIcons.circleAlert,
+        ),
+      // Cached articles still show when every source fails, so the failure
+      // is said above them, with a way to retry.
+      if (allFailing && !_saved && shown.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
+          child: Row(
+            children: [
+              Icon(LucideIcons.wifiOff, size: 16, color: Nova.amber),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  t('Sources are unreachable right now. Showing saved news.'),
+                  style: TextStyle(color: Nova.amber, fontSize: 13),
+                ),
+              ),
+              TextButton(
+                onPressed: store.available
+                    ? () => _runNews(() => store.command('news.refresh'))
+                    : null,
+                child: Text(t('Retry')),
+              ),
+            ],
+          ),
+        ),
+      const SizedBox(height: 8),
+      if (shown.isEmpty)
+        _newsEmpty(news, interests, topic: topic, allFailing: allFailing)
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            children: [
+              for (final (i, article) in shown.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _article(article, lead: i == 0 && !_saved),
+                ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  Widget _newsEmpty(
+    Map<String, dynamic> news,
+    List<String> interests, {
+    required String? topic,
+    required bool allFailing,
+  }) {
+    if (_saved) {
+      return EmptyNote(t('No saved articles yet'), icon: LucideIcons.bookmark);
+    }
+    if (news['refreshing'] == true) {
+      return EmptyNote(t('Loading public news…'), icon: LucideIcons.newspaper);
+    }
+    void retry() => _runNews(() => store.command('news.refresh'));
+    if (allFailing) {
+      return EmptyNote(
+        t('Sources are unreachable right now. Try again in a moment.'),
+        icon: LucideIcons.wifiOff,
+        actions: [
+          (label: t('Retry'), onPressed: store.available ? retry : null),
+        ],
+      );
+    }
+    if (topic != null) {
+      return EmptyNote(
+        t('Nothing new under this topic yet'),
+        icon: LucideIcons.newspaper,
+      );
+    }
+    if (interests.isEmpty) {
+      return EmptyNote(
+        t('Add a topic and Nova picks a few stories each day.'),
+        title: t('What would you like to read?'),
+        icon: LucideIcons.rss,
+        actions: [
+          (
+            label: t('Add a topic'),
+            onPressed: store.available ? _editInterests : null,
+          ),
+        ],
+      );
+    }
+    return EmptyNote(
+      t('No articles yet. Pull down to retry.'),
+      icon: LucideIcons.newspaper,
+    );
+  }
+
+  /// Interest words, edited in a sheet so the page stays about reading.
+  Future<void> _editInterests() => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (context) => Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final news = store.snapshot?.object('news') ?? {};
+          // Scrolls once many long words and the keyboard leave little room.
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                NewsInterests(
+                  news: news,
+                  language: widget.language,
+                  available: store.available,
+                  configure: (interests) => _configureNews(news, interests),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
+  /// Where the news comes from and how each source is doing, plus the
+  /// interest words: everything that is set once and rarely looked at.
+  Future<void> _newsMenu() => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => ListenableBuilder(
+      listenable: store,
+      builder: (sheet, _) {
+        final news = store.snapshot?.object('news') ?? {};
+        final interests = newsInterestWords(news);
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(0, 0, 0, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                NovaSection(
+                  header: t('News sources'),
+                  children: [
+                    for (final source in _rows(news['sources']))
+                      NovaTile(
+                        title:
+                            source['name'] as String? ??
+                            source['id'] as String? ??
+                            '',
+                        trailing: Text(
+                          source['error'] != null
+                              ? t('Temporarily unavailable')
+                              : source['last_success'] == null
+                              ? t('Waiting for first update')
+                              : relativeTime(
+                                  source['last_success'] as String?,
+                                  widget.language,
+                                ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: source['error'] != null
+                                ? Nova.amber
+                                : Nova.secondary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                NovaSection(
+                  children: [
+                    NovaTile(
+                      title: t('Interests'),
+                      subtitle: interests.isEmpty
+                          ? null
+                          : Text(
+                              interests.join('、'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                      onTap: store.available
+                          ? () {
+                              Navigator.of(sheet).pop();
+                              unawaited(_editInterests());
+                            }
+                          : null,
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-      ],
-    ),
-    trailing: IconButton(
-      tooltip: t(article['saved'] == true ? 'Unsave article' : 'Save article'),
-      icon: Icon(
-        article['saved'] == true
-            ? LucideIcons.bookmarkCheck
-            : LucideIcons.bookmark,
-        color: article['saved'] == true ? Nova.accent : Nova.secondary,
-      ),
-      onPressed: !store.available
-          ? null
-          : () => _runNews(
-              () => store.command('news.action', {
-                'action': 'save',
-                'id': article['id'],
-                'value': article['saved'] != true,
-              }),
-            ),
-    ),
-    onTap: () async {
-      if (store.available) {
-        await _runNews(
-          () => store.command('news.action', {
-            'action': 'read',
-            'id': article['id'],
-            'value': true,
-          }),
         );
-      }
-      if (mounted) await _openArticle(article);
-    },
+      },
+    ),
   );
+
+  /// A card per article; the first of the latest list leads, bigger and with
+  /// a longer summary. Read articles step back in colour.
+  Widget _article(Map<String, dynamic> article, {bool lead = false}) {
+    final read = article['read'] == true, saved = article['saved'] == true;
+    final summary = article['summary'] as String? ?? '';
+    return Material(
+      color: Nova.sheetCell,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          if (store.available) {
+            await _runNews(
+              () => store.command('news.action', {
+                'action': 'read',
+                'id': article['id'],
+                'value': true,
+              }),
+            );
+          }
+          if (mounted) await _openArticle(article);
+        },
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, lead ? 14 : 10, 4, lead ? 16 : 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: MetaLine([
+                      article['source_name'] as String? ??
+                          article['source_id'] as String?,
+                      relativeTime(
+                        article['published_at'] as String?,
+                        widget.language,
+                      ),
+                    ]),
+                  ),
+                  IconButton(
+                    tooltip: t(saved ? 'Unsave article' : 'Save article'),
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      saved ? LucideIcons.bookmarkCheck : LucideIcons.bookmark,
+                      size: 19,
+                      color: saved ? Nova.accent : Nova.tertiary,
+                    ),
+                    onPressed: !store.available
+                        ? null
+                        : () => _runNews(
+                            () => store.command('news.action', {
+                              'action': 'save',
+                              'id': article['id'],
+                              'value': !saved,
+                            }),
+                          ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      article['title'] as String? ?? 'Article',
+                      maxLines: lead ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: lead ? 19 : 16,
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                        color: read ? Nova.secondary : Nova.text,
+                      ),
+                    ),
+                    if (summary.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        summary,
+                        maxLines: lead ? 3 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.45,
+                          color: Nova.secondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Future<void> _openArticle(Map<String, dynamic> article) =>
       showModalBottomSheet<void>(
@@ -1023,7 +1405,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           .where((t) => activePhases.contains(t['phase']))
           .toList();
       final news = snapshot?.object('news') ?? {};
-      final colors = Theme.of(context).colorScheme;
       final articles = _rows(news[_saved ? 'saved' : 'items']);
       final rows = widget.page == 3 || widget.page == 4
           ? _rows(
@@ -1047,7 +1428,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 child: FloatingActionButton(
                   // The Goals tab stays mounted beside other tabs' buttons.
                   heroTag: null,
-                  tooltip: 'New $_kind',
+                  tooltip: t('New $_kind'),
                   onPressed: store.available ? _create : null,
                   backgroundColor: store.available
                       ? Nova.accent
@@ -1079,7 +1460,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 bottom: 104 + MediaQuery.paddingOf(context).bottom,
               ),
               children: [
-                if (widget.showHeading)
+                // The news page draws its own header, with its controls.
+                if (widget.showHeading && widget.page != 1)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                     child: Text(
@@ -1100,11 +1482,12 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       ),
                     ),
                   ),
-                if (!store.available)
+                // The news page shows these under its own header.
+                if (!store.available && widget.page != 1)
                   _notice(
                     t('Offline · cached data. Reconnect to make changes.'),
                   ),
-                if (store.error != null)
+                if (store.error != null && widget.page != 1)
                   _notice(store.error!, icon: LucideIcons.circleAlert),
                 if (widget.page == 0 &&
                     snapshot?.object('capabilities')['schedules'] == true) ...[
@@ -1166,145 +1549,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     EmptyNote(t('No active reminders'), icon: LucideIcons.bell),
                   ...feeds.map(_feed),
                 ],
-                if (widget.page == 1) ...[
-                  NewsInterests(
-                    news: news,
-                    language: widget.language,
-                    available: store.available,
-                    configure: (interests) async {
-                      await store.command('news.configure', {
-                        'enabled': news['enabled'] ?? true,
-                        'explore': news['explore'] ?? true,
-                        'interests': interests,
-                        'keep_mined': true,
-                        if (news['profile_version'] != null)
-                          'expected_version': news['profile_version'],
-                      });
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 16, 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            t(
-                              news['mode'] == 'personalized'
-                                  ? 'For you'
-                                  : 'Public news, newest first',
-                            ),
-                            style: TextStyle(
-                              color: Nova.secondary,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        if (news['refreshing'] == true)
-                          const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        else
-                          IconButton(
-                            tooltip: t('Refresh'),
-                            icon: const Icon(LucideIcons.refreshCw),
-                            onPressed: !store.available
-                                ? null
-                                : () => _runNews(
-                                    () => store.command('news.refresh'),
-                                  ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (_rows(news['sources']).isNotEmpty)
-                    ExpansionTile(
-                      title: Text(
-                        t('News sources'),
-                        style: TextStyle(fontSize: 13, color: Nova.secondary),
-                      ),
-                      tilePadding: const EdgeInsets.symmetric(horizontal: 20),
-                      dense: true,
-                      children: [
-                        for (final source in _rows(news['sources']))
-                          ListTile(
-                            dense: true,
-                            title: Text(
-                              source['name'] as String? ??
-                                  source['id'] as String? ??
-                                  '',
-                            ),
-                            subtitle: Text(
-                              source['last_success'] == null
-                                  ? t(
-                                      source['error'] != null
-                                          ? 'Temporarily unavailable'
-                                          : 'Waiting for first update',
-                                    )
-                                  : '${t('Last updated')} ${relativeTime(source['last_success'] as String?, widget.language)}',
-                            ),
-                            trailing: source['error'] != null
-                                ? Icon(
-                                    LucideIcons.circleAlert,
-                                    color: Nova.amber,
-                                    size: 18,
-                                  )
-                                : null,
-                          ),
-                      ],
-                    ),
-                  if (news['error'] != null ||
-                      _rows(news['sources']).any((s) => s['error'] != null))
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                      child: Text(
-                        t(
-                          news['error'] != null
-                              ? 'Could not save news. Please try again.'
-                              : 'Some sources are unavailable. Saved news is still available.',
-                        ),
-                        style: TextStyle(color: Nova.amber, fontSize: 13),
-                      ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                    child: CupertinoSlidingSegmentedControl<bool>(
-                      groupValue: _saved,
-                      backgroundColor: colors.surfaceContainerHighest,
-                      thumbColor: colors.surface,
-                      children: {
-                        false: Text(
-                          t(
-                            news['mode'] == 'personalized'
-                                ? 'For you'
-                                : 'Latest',
-                          ),
-                          style: TextStyle(color: colors.onSurface),
-                        ),
-                        true: Text(
-                          t('Saved'),
-                          style: TextStyle(color: colors.onSurface),
-                        ),
-                      },
-                      onValueChanged: (value) =>
-                          setState(() => _saved = value ?? false),
-                    ),
-                  ),
-                  if (articles.isEmpty)
-                    EmptyNote(
-                      t(
-                        _saved
-                            ? 'No saved articles yet'
-                            : news['refreshing'] == true
-                            ? 'Loading public news…'
-                            : 'No articles yet. Pull down to retry.',
-                      ),
-                      icon: LucideIcons.newspaper,
-                    )
-                  else
-                    NovaSection(children: articles.map(_article).toList()),
-                ],
+                if (widget.page == 1) ..._newsPage(news, articles),
                 if (widget.page == 2) ...[
                   ..._todoGroups(todos),
                   ..._suggestions(

@@ -110,6 +110,8 @@ test('device assessment follows physical memory and refuses Intel Macs', () => {
   assert.equal(assessModel(model, {platform: 'macos', ramBytes: 4 * GIB, arch: 'arm64'}), 'unsupported')
   assert.equal(assessModel(model, {platform: 'macos', ramBytes: 64 * GIB, arch: 'x64'}), 'unsupported')
   assert.equal(assessModel(model, {platform: 'ios', ramBytes: 6 * GIB}), 'supported')
+  // A "6 GB" iPhone reports about 5.5 GiB.
+  assert.equal(assessModel(model, {platform: 'ios', ramBytes: 5905580032}), 'supported')
 })
 
 test('default selection prefers the largest recommended Chinese-first LLM and the standard speech models', () => {

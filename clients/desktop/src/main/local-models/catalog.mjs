@@ -90,8 +90,10 @@ export function assessModel(model, {platform = 'macos', ramBytes = totalmem(), a
   if (platform === 'macos' && arch !== 'arm64') return 'unsupported'
   const requirement = model.requirements[platform]
   if (!requirement) return 'unsupported'
-  // Marketing "8 GB" Macs report slightly less than 8 GiB of usable physical memory.
-  const ramGB = ramBytes / GIB + 0.25
+  // Marketing "8 GB" Macs report slightly less than 8 GiB of usable physical memory; iPhones report
+  // far less than their marketed size (a "6 GB" phone about 5.5 GiB), so iOS compares nominal decimal GB,
+  // as the Flutter client does.
+  const ramGB = platform === 'ios' ? Math.round(ramBytes / 1e9) : ramBytes / GIB + 0.25
   if (ramGB < requirement.minRamGB) return 'unsupported'
   return ramGB < requirement.recommendedRamGB ? 'supported' : 'recommended'
 }

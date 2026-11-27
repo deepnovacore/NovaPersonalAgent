@@ -445,9 +445,6 @@ class DictationStatus extends StatelessWidget {
     required this.language,
     required this.onSettings,
     this.sends = false,
-    this.onUndo,
-    this.undoFor = Duration.zero,
-    this.tooLate = false,
   });
   final PhoneDictation dictation;
   final DictationMode mode;
@@ -456,13 +453,6 @@ class DictationStatus extends StatelessWidget {
 
   /// Releasing sends the words instead of leaving them as a draft.
   final bool sends;
-
-  /// Takes back what was just spoken and sent, offered for [undoFor].
-  final VoidCallback? onUndo;
-  final Duration undoFor;
-
-  /// An undo arrived after the message could no longer be taken back.
-  final bool tooLate;
 
   String t(String zh, String en) => _t(language, zh, en);
 
@@ -571,56 +561,6 @@ class DictationStatus extends StatelessWidget {
             : sends
             ? t('按住说话，松开发送', 'Hold to speak, release to send')
             : t('按住说话，松开转文字', 'Hold to speak, release to transcribe'),
-        textAlign: TextAlign.center,
-        style: style,
-      );
-    } else if (onUndo != null) {
-      final undo = Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(t('已发送', 'Sent'), style: style),
-          Text(' · ', style: style),
-          TextButton(
-            key: const ValueKey('dictation-undo'),
-            onPressed: onUndo,
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(48, 32),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: Text(t('撤回', 'Undo'), style: const TextStyle(fontSize: 13)),
-          ),
-        ],
-      );
-      final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          undo,
-          // The window closing, drawn as a line that runs out; without
-          // motion the line simply goes away with the offer.
-          if (!still)
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 1, end: 0),
-              duration: undoFor,
-              builder: (_, value, _) => ExcludeSemantics(
-                child: SizedBox(
-                  width: 96,
-                  child: LinearProgressIndicator(
-                    value: value,
-                    minHeight: 2,
-                    color: Nova.tertiary,
-                    backgroundColor: Nova.separator,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      );
-    } else if (tooLate) {
-      content = Text(
-        t('来不及撤回了', 'Too late to undo'),
         textAlign: TextAlign.center,
         style: style,
       );

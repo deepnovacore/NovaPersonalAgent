@@ -68,7 +68,11 @@ class _Fixture {
   late final profile = ProfileRepository(disk, publication, sources);
   final life = PersonalStore(send: (_) => false);
 
-  Future<void> open({bool publish = true, String? anchorDate}) async {
+  Future<void> open({
+    bool publish = true,
+    bool todos = true,
+    String? anchorDate,
+  }) async {
     await publication.open();
     await sources.bind('self', 1);
     final times = [
@@ -141,6 +145,7 @@ class _Fixture {
         provider: 'p',
       );
     }
+    if (!todos) return;
     life.receive({
       'type': 'personal.state',
       'revision': 1,
@@ -277,14 +282,15 @@ void main() {
       expect(find.text('近期'), findsOneWidget);
       expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
       expect(find.text('正在加载近况…'), findsOneWidget);
-      expect(find.text('还没有近况'), findsNothing);
+      expect(find.text('这里还空空如也'), findsNothing);
       f.disk.pending!.completeError(StateError('locked'));
       await tester.pumpAndSettle();
       expect(find.text('无法读取此前生成的资料'), findsOneWidget);
       f.disk.pending = null;
       await tester.tap(find.text('重试'));
       await tester.pumpAndSettle();
-      expect(find.text('还没有近况'), findsOneWidget);
+      // The todo fills the section, so the empty invitation gives way.
+      expect(find.text('这里还空空如也'), findsNothing);
       expect(find.text('无法读取此前生成的资料'), findsNothing);
       expect(find.text('独立的待办安排'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -300,7 +306,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final f = _Fixture();
-        await f.open(publish: false);
+        await f.open(publish: false, todos: false);
         f.disk.pending = Completer<String?>();
         await tester.pumpWidget(f.app(scale: 2, language: 'en'));
         expect(find.text('Today'), findsOneWidget);
@@ -316,10 +322,10 @@ void main() {
         f.disk.pending = null;
         await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
-        expect(find.text('No updates yet'), findsOneWidget);
+        expect(find.text('Nothing here yet'), findsOneWidget);
         expect(
           find.text(
-            'Updates appear here once there are chats, events or items to go on.',
+            'Chat with Nova or add events, and your recent updates will show up here.',
           ),
           findsOneWidget,
         );
@@ -379,46 +385,45 @@ void main() {
       await tester.pumpAndSettle();
       expect(host.ready, false);
       expect(find.text('最新的项目进展：确认已完成的部分，并保留下一步尚待讨论的安排。'), findsOneWidget);
-      expect(find.text('还没有近况'), findsNothing);
+      expect(find.text('这里还空空如也'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       host.dispose();
     },
   );
 
-  testWidgets(
-    'timeline empty state renders the real reason and connect action',
-    (tester) async {
-      final f = _Fixture();
-      await f.open(publish: false);
-      final host = _RestoredOnlyHost(f.sources);
-      var opened = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: novaTheme(),
-          home: Scaffold(
-            body: TimelinePage(
-              store: f.life,
-              language: 'zh',
-              now: f.now,
-              sourceTimeline: LocalProfileResults(
-                host: host,
-                publication: f.publication,
-                repository: f.profile,
-                kind: 'timeline',
-                emptyHint: '打开连接器并连接数据源，之后会自动整理到这里。',
-                onOpenConnectors: () => opened++,
-              ),
+  testWidgets('timeline empty state invites connecting a source', (
+    tester,
+  ) async {
+    final f = _Fixture();
+    await f.open(publish: false, todos: false);
+    final host = _RestoredOnlyHost(f.sources);
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          body: TimelinePage(
+            store: f.life,
+            language: 'zh',
+            now: f.now,
+            sourceTimeline: LocalProfileResults(
+              host: host,
+              publication: f.publication,
+              repository: f.profile,
+              kind: 'timeline',
+              emptyHint: '打开连接器并连接数据源，之后会自动整理到这里。',
+              onOpenConnectors: () => opened++,
             ),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('还没有近况'), findsOneWidget);
-      expect(find.text('打开连接器并连接数据源，之后会自动整理到这里。'), findsOneWidget);
-      await tester.tap(find.text('前往连接器'));
-      expect(opened, 1);
-      await tester.pumpWidget(const SizedBox());
-      host.dispose();
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('这里还空空如也'), findsOneWidget);
+    expect(find.text('连上日历和相册，Nova 会把你最近在忙的事整理到这里。'), findsOneWidget);
+    await tester.tap(find.text('去连接'));
+    expect(opened, 1);
+    await tester.pumpWidget(const SizedBox());
+    host.dispose();
+  });
 }

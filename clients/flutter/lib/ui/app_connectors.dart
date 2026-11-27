@@ -57,7 +57,10 @@ extension _ConnectorRoutes on _WorkbenchShellState {
             ?connector,
             ?profileGeneration,
             _permissions,
-            ?_photos,
+            // Bumped by a Photos index opened or changed after this route
+            // was built (a retried open, say).
+            _photoChanges,
+            ?_weather,
           ]),
           builder: (context, _) => ConnectorsPage(
             language: language,
@@ -67,8 +70,13 @@ extension _ConnectorRoutes on _WorkbenchShellState {
               _permissions,
               language: language,
               onOpenSettings: () => unawaited(openAppSystemSettings()),
+              // Photos and Weather run on this phone wherever Weather does.
+              photosSupported: _weather != null,
               photos: _photos,
+              onConnectPhotos: () => unawaited(_connectPhotos()),
               onOpenPhotos: _openPhotoSettings,
+              weather: _weather,
+              onConnectWeather: () => unawaited(_connectWeather()),
             ),
             mcpHub: _mcp,
             onAddBailianKey: _addBailianKey,
@@ -76,6 +84,48 @@ extension _ConnectorRoutes on _WorkbenchShellState {
         ),
       ),
     );
+  }
+
+  /// Connectors → Photos → Connect: the one place Photos access is asked
+  /// for. The index opens here if it could not at launch, so a failed open
+  /// is retried by tapping again.
+  Future<void> _connectPhotos() async {
+    try {
+      final status = await _permissions.request(SystemPermission.photos);
+      await _openPhotos();
+      if (status == PermissionStatus.granted) await _photos?.enable();
+    } catch (error) {
+      debugPrint('photos: could not connect: $error');
+    }
+  }
+
+  /// Connect on the Weather row, or under a reply that needed it. Location
+  /// is asked for only now; already refused, the tap goes to Settings.
+  Future<bool> _connectWeather() async {
+    final weather = _weather;
+    if (weather == null) return false;
+    final location = weather.location;
+    if (weather.wanted &&
+        (location == PermissionStatus.denied ||
+            location == PermissionStatus.restricted)) {
+      unawaited(openAppSystemSettings());
+      return false;
+    }
+    return await weather.connect() == PermissionStatus.granted;
+  }
+
+  /// The Weather connector of this Space (iOS standalone only), made inside
+  /// the setState that adopts the chat. Reading the saved choice never asks
+  /// for anything.
+  void _openWeather() {
+    if (_weather != null) return;
+    _weather = WeatherConnector(permissions: _permissions)
+      ..addListener(_weatherChanged);
+    unawaited(_weather!.load());
+  }
+
+  void _weatherChanged() {
+    if (mounted) _update(() {});
   }
 
   /// Connectors → Photos.
@@ -112,42 +162,38 @@ extension _ConnectorRoutes on _WorkbenchShellState {
 
   FeishuConnectorStatus _feishuConnectorStatus() {
     final connector = feishu;
-    final subtitle = _t(
-      '读取你授权的飞书消息，用于近况与时间线。',
-      'Read authorized Feishu messages for updates and timeline.',
-    );
     if (connector == null || !connector.restored) {
       return (
-        label: _t('正在读取本机资料…', 'Reading local data…'),
-        subtitle: subtitle,
+        label: _t('正在读取…', 'Reading…'),
         tone: NovaTone.neutral,
+        connect: false,
       );
     }
     if (!connector.auth.configured) {
       return (
         label: _t('未连接', 'Not connected'),
-        subtitle: subtitle,
         tone: NovaTone.neutral,
+        connect: true,
       );
     }
     if (!connector.auth.authorized) {
       return (
         label: _t('等待授权', 'Waiting for authorization'),
-        subtitle: subtitle,
         tone: NovaTone.warning,
+        connect: false,
       );
     }
     if (connector.collection.running) {
       return (
-        label: _t('正在同步消息', 'Syncing messages'),
-        subtitle: subtitle,
+        label: _t('正在同步', 'Syncing'),
         tone: NovaTone.active,
+        connect: false,
       );
     }
     return (
       label: _t('已连接', 'Connected'),
-      subtitle: subtitle,
       tone: NovaTone.success,
+      connect: false,
     );
   }
 }

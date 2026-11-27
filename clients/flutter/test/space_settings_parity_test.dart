@@ -71,14 +71,11 @@ void main() {
               .expand((group) => group.rows.map((row) => row.$1))
               .toSet(),
         );
-        for (final key in [
-          'model_services',
-          'devices',
-          'pet_avatar',
-          'connectors',
-        ]) {
+        for (final key in ['model_services', 'devices', 'connectors']) {
           expect(entries.last, contains(key), reason: 'persona: $persona');
         }
+        // The portrait and persona live on the Nova card in 我的 alone.
+        expect(entries.last, isNot(contains('pet_avatar')));
         // Connectors replaced the separate online-tools page.
         expect(entries.last, isNot(contains('mcp')));
         await tester.tap(find.text('Model services'));
@@ -87,7 +84,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         expect(find.text('Conversation model'), findsOneWidget);
         expect(find.text('Information processing'), findsOneWidget);
-        await tester.tap(find.text('Voice services'));
+        await tester.tap(find.text('Calls'));
         await tester.pump();
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));

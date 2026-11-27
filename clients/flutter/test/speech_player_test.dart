@@ -112,6 +112,25 @@ void main() {
     await tester.pump();
   });
 
+  test('a clip that is no longer wanted by the time it may start never '
+      'does', () async {
+    final spoken = <String>[];
+    tts = FakeTts(chunks: [pcm(4800)], onCall: spoken.add);
+    final player = make(grace: const Duration(seconds: 30));
+    final first = player.speak('m1', 'first');
+    await pumpEventQueue();
+    expect(player.phase, SpeechPhase.playing);
+
+    var wanted = true;
+    final second = player.speak('m2', 'second', proceed: () => wanted);
+    // Dropped while it waits for the first clip to let go.
+    wanted = false;
+    expect((await first).outcome, SpeechOutcome.stopped);
+    expect((await second).outcome, SpeechOutcome.stopped);
+    expect(spoken, ['first']);
+    expect(player.phase, SpeechPhase.idle);
+  });
+
   test('plays without capture and ends on the native done event', () async {
     final player = make(grace: const Duration(seconds: 30));
     final result = player.speak('m1', 'hello');

@@ -199,8 +199,8 @@ Future<void> _openEditor(
   WidgetTester tester,
   ModelSettingsBackend backend, {
   LocalModelManager? localModels,
-  ChatGptPanelBuilder? chatGpt,
-  bool chatGptActive = false,
+  AccountPanelBuilder? chatGpt,
+  AccountRoute? accountInUse,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -211,8 +211,8 @@ Future<void> _openEditor(
             backend,
             language: 'en',
             localModels: localModels,
-            chatGpt: chatGpt,
-            chatGptActive: chatGptActive,
+            accounts: chatGpt,
+            accountInUse: accountInUse,
           ),
           child: const Text('Open'),
         ),
@@ -250,7 +250,7 @@ void main() {
         manager.total(iosDefaultAsrId) + manager.total(iosDefaultTtsId),
       );
       await _pumpRow(tester, LocalModelRow.voicePack(manager));
-      expect(find.text('听写和朗读不用联网 · 约 $size'), findsOneWidget);
+      expect(find.text('没网也能语音输入和朗读 · $size'), findsOneWidget);
       await tester.tap(_key('localModels.voicePack.download'));
       await tester.pump();
       expect(manager.calls, ['download $iosDefaultAsrId']);
@@ -347,7 +347,7 @@ void main() {
       await _pumpRow(tester, LocalModelRow.voicePack(manager));
       await tester.tap(_key('localModels.voicePack.download'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('离线语音包约'), findsOneWidget);
+      expect(find.textContaining('离线语音约'), findsOneWidget);
       await tester.tap(_key('localModels.cellular.use'));
       await tester.pumpAndSettle();
       expect(manager.policies, [true]);
@@ -696,10 +696,10 @@ void main() {
     testWidgets('a phone with too little memory gets a greyed row, no action', (
       tester,
     ) async {
-      final manager = _FakeManager(ramGB: 6);
+      final manager = _FakeManager(ramGB: 4);
       await _pumpRow(tester, LocalModelRow.chat(manager));
       expect(find.text('这台手机内存不够'), findsOneWidget);
-      expect(find.text('本地对话需要 8 GB 内存，离线语音仍可用'), findsOneWidget);
+      expect(find.text('本地对话需要 6 GB 内存，离线语音仍可用'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
       // Offline voice needs less and stays available.
       await _pumpRow(tester, LocalModelRow.voicePack(manager));
@@ -725,7 +725,7 @@ void main() {
       await _openEditor(
         tester,
         _LocalBackend(),
-        localModels: _FakeManager(ramGB: 6),
+        localModels: _FakeManager(ramGB: 4),
       );
       expect(find.text('On-device'), findsNothing);
     });
@@ -793,10 +793,10 @@ void main() {
 
     // Stands in for the ChatGPT account panel: one button makes an account
     // the one in use, as signing in or switching to it does.
-    ChatGptPanelBuilder accountPanel() =>
+    AccountPanelBuilder accountPanel() =>
         (context, onActiveChanged) => TextButton(
           key: const ValueKey('test.activateChatGpt'),
-          onPressed: () => onActiveChanged(true),
+          onPressed: () => onActiveChanged(AccountRoute.chatGpt),
           child: const Text('Use account'),
         );
 
@@ -813,7 +813,7 @@ void main() {
         chatGpt: accountPanel(),
       );
       expect(localCheck(), findsOneWidget);
-      await tester.tap(find.text('ChatGPT plan'));
+      await tester.tap(find.text('Account'));
       await tester.pumpAndSettle();
       await tester.tap(_key('test.activateChatGpt'));
       await tester.pumpAndSettle();
@@ -847,7 +847,7 @@ void main() {
           backend,
           localModels: manager,
           chatGpt: accountPanel(),
-          chatGptActive: true,
+          accountInUse: AccountRoute.chatGpt,
         );
         expect(_key('test.activateChatGpt'), findsOneWidget);
         expect(_key('model.local.select'), findsNothing);
@@ -870,7 +870,13 @@ void main() {
       _FakeManager manager, {
       VoiceSettings? settings,
       VoiceConfiguration? initial,
+      bool dictationOnly = true,
+      bool speechOnly = false,
     }) async {
+      tester.view.physicalSize = const Size(1000, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
@@ -880,7 +886,8 @@ void main() {
                   builder: (_) => VoiceSettingsSheet(
                     settings: settings ?? VoiceSettings(),
                     initial: initial,
-                    dictationOnly: true,
+                    dictationOnly: dictationOnly,
+                    speechOnly: speechOnly,
                     language: 'en',
                     localModels: manager,
                   ),
@@ -912,7 +919,7 @@ void main() {
         ..put(iosDefaultTtsId, LocalModelState.installed);
       await tester.pumpAndSettle();
       expect(_key('localModels.voicePack'), findsNothing);
-      expect(_key('ASR.endpoint'), findsOneWidget);
+      expect(_key('ASR.advanced'), findsOneWidget);
       await tester.tap(_key('asr.provider'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('On-device').last);
@@ -921,6 +928,156 @@ void main() {
       expect(_key('ASR.endpoint'), findsNothing);
       expect(_key('ASR.model'), findsNothing);
       expect(_key('ASR.credentials'), findsNothing);
+    });
+
+    _FakeManager packInstalled() => _FakeManager()
+      ..put(iosDefaultAsrId, LocalModelState.installed)
+      ..put(iosDefaultTtsId, LocalModelState.installed);
+
+    testWidgets(
+      'calls offer on-device as a mode, and step by step comes back',
+      (tester) async {
+        await openSheet(
+          tester,
+          packInstalled(),
+          dictationOnly: false,
+          initial: const VoiceConfiguration().copyWith(
+            pipeline: VoicePipeline.cascaded,
+          ),
+        );
+        expect(_key('pipeline.tab.offline'), findsOneWidget);
+        await tester.tap(_key('pipeline.tab.offline'));
+        await tester.pumpAndSettle();
+        expect(_key('ASR.local'), findsOneWidget);
+        expect(_key('TTS.local'), findsOneWidget);
+        expect(_key('asr.provider'), findsNothing);
+        // Back to step by step: the cloud recognition chosen before returns.
+        await tester.tap(_key('pipeline.tab.cascaded'));
+        await tester.pumpAndSettle();
+        expect(_key('asr.provider'), findsOneWidget);
+        expect(_key('ASR.local'), findsNothing);
+        expect(find.text('Gemini'), findsWidgets);
+      },
+    );
+
+    testWidgets('trying on-device, then saving realtime, keeps the cloud '
+        'recognition and reading voice', (tester) async {
+      await VoiceSettings().save(
+        const VoiceConfiguration().copyWith(
+          integrated: const VoiceConfiguration().integrated.copyWith(
+            key: 'realtime-key',
+          ),
+          asr: const VoiceConfiguration().asr.copyWith(key: 'speech-key'),
+          tts: const VoiceConfiguration().tts.copyWith(key: 'speech-key'),
+        ),
+      );
+      final initial = await VoiceSettings().readDraft();
+      // The pack fits this phone but is not downloaded yet.
+      await openSheet(
+        tester,
+        _FakeManager(),
+        dictationOnly: false,
+        initial: initial,
+      );
+      await tester.tap(_key('pipeline.tab.offline'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('pipeline.tab.integrated'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('voice.save'));
+      await tester.pumpAndSettle();
+      final saved = (await VoiceSettings().readDraft())!;
+      expect(saved.pipeline, VoicePipeline.integrated);
+      expect(saved.asrProvider, initial!.asrProvider);
+      expect(saved.ttsProvider, initial.ttsProvider);
+      expect(saved.asrProvider, isNot(SpeechProvider.local));
+    });
+
+    testWidgets(
+      'on-device, realtime, then step by step lands on step by step',
+      (tester) async {
+        await openSheet(
+          tester,
+          packInstalled(),
+          dictationOnly: false,
+          initial: const VoiceConfiguration().copyWith(
+            pipeline: VoicePipeline.cascaded,
+          ),
+        );
+        await tester.tap(_key('pipeline.tab.offline'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('pipeline.tab.integrated'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('pipeline.tab.cascaded'));
+        await tester.pumpAndSettle();
+        expect(_key('asr.provider'), findsOneWidget);
+        expect(_key('ASR.local'), findsNothing);
+      },
+    );
+
+    testWidgets('a saved on-device reading voice keeps the way to the cloud', (
+      tester,
+    ) async {
+      // A phone that cannot run the pack, with on-device speech saved.
+      await openSheet(
+        tester,
+        _FakeManager(ramGB: 2),
+        dictationOnly: false,
+        speechOnly: true,
+        initial: const VoiceConfiguration().copyWith(
+          ttsProvider: SpeechProvider.local,
+          tts: VoiceConfiguration.speechDefaults(
+            SpeechProvider.local,
+            asr: false,
+          ),
+        ),
+      );
+      expect(_key('TTS.localMissing'), findsOneWidget);
+      await tester.tap(_key('tts.source.cloud'));
+      await tester.pumpAndSettle();
+      expect(_key('tts.provider'), findsOneWidget);
+    });
+
+    testWidgets('calls hide the on-device mode until the phone can use it', (
+      tester,
+    ) async {
+      await openSheet(tester, _FakeManager(ramGB: 2), dictationOnly: false);
+      expect(_key('pipeline.tab.offline'), findsNothing);
+    });
+
+    testWidgets('the reading page: auto-read first, then the voice source', (
+      tester,
+    ) async {
+      await openSheet(
+        tester,
+        packInstalled(),
+        dictationOnly: false,
+        speechOnly: true,
+        initial: const VoiceConfiguration().copyWith(
+          ttsProvider: SpeechProvider.local,
+          tts: VoiceConfiguration.speechDefaults(
+            SpeechProvider.local,
+            asr: false,
+          ),
+        ),
+      );
+      expect(find.text('Read aloud'), findsOneWidget);
+      expect(_key('TTS.autoRead'), findsOneWidget);
+      expect(
+        tester.getTopLeft(_key('TTS.autoRead')).dy,
+        lessThan(tester.getTopLeft(_key('tts.source.local')).dy),
+      );
+      expect(_key('TTS.local'), findsOneWidget);
+      expect(_key('tts.provider'), findsNothing);
+      expect(find.textContaining('use this voice too'), findsOneWidget);
+      // A cloud voice without a key says the phone's own voice reads meanwhile.
+      await tester.tap(_key('tts.source.cloud'));
+      await tester.pumpAndSettle();
+      expect(_key('tts.provider'), findsOneWidget);
+      expect(_key('TTS.fallback'), findsOneWidget);
+      expect(_key('TTS.endpoint'), findsNothing);
+      await tester.tap(_key('tts.source.local'));
+      await tester.pumpAndSettle();
+      expect(_key('TTS.local'), findsOneWidget);
     });
 
     testWidgets('a phone that cannot run the pack is not offered it', (
@@ -982,7 +1139,7 @@ void main() {
         expect(settings.asrSaves, 0);
         expect(
           find.text(
-            'The offline voice pack was deleted. Download it before saving, or choose another service.',
+            'The offline voice is not on this phone yet. Download it before saving, or choose another service.',
           ),
           findsOneWidget,
         );
@@ -992,7 +1149,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(_key('ASR.localMissing'), findsNothing);
         expect(_key('ASR.local'), findsOneWidget);
-        expect(find.textContaining('was deleted'), findsNothing);
+        expect(find.textContaining('not on this phone yet'), findsNothing);
         await tester.tap(_key('voice.save'));
         await tester.pumpAndSettle();
         expect(settings.asrSaves, 1);
