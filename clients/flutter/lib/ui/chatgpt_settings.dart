@@ -6,7 +6,7 @@ import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import 'components.dart';
-import 'model_settings_editor.dart' show ChatGptActivity;
+import 'model_settings_editor.dart' show AccountActivity;
 import 'theme.dart';
 
 enum _AccountNotice {
@@ -72,7 +72,7 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
 
   /// Tells the page what may not happen alongside an account operation.
   void _report() => context
-      .getInheritedWidgetOfExactType<ChatGptActivity>()
+      .getInheritedWidgetOfExactType<AccountActivity>()
       ?.report(busy: _busy, signingIn: _signingIn);
 
   Future<void> _reload({bool catalogIfChanged = false}) async {
@@ -181,6 +181,22 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
     await _settings.chatGpt.select(id);
   }, reloadCatalog: true);
 
+  /// Signing out drops the account's tokens on this phone; asked first.
+  Future<void> _confirmSignOut(String id) async {
+    final confirmed = await showNovaActions(
+      context,
+      language: widget.language,
+      title: t(
+        '退出后要重新登录才能用这个账号对话。',
+        'You’ll need to sign in again to chat with this account.',
+      ),
+      actions: [
+        (value: 'logout', label: t('退出此账号', 'Sign out'), destructive: true),
+      ],
+    );
+    if (confirmed == 'logout' && mounted) await _signOut(id);
+  }
+
   Future<void> _signOut(String id) => _run(() async {
     final revoked = await _settings.chatGpt.signOut(id);
     if (_data?['active'] == id) await _settings.clearNativeChatGpt();
@@ -231,7 +247,7 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
             enabled: !_busy,
             icon: Icon(LucideIcons.ellipsis, size: 20, color: Nova.secondary),
             onSelected: (value) => switch (value) {
-              'logout' => _signOut(id),
+              'logout' => _confirmSignOut(id),
               'signin' => _signIn(clientId: id),
               'enable' => _signIn(clientId: id, enablePlan: true),
               _ => _use(id),

@@ -199,8 +199,8 @@ Future<void> _openEditor(
   WidgetTester tester,
   ModelSettingsBackend backend, {
   LocalModelManager? localModels,
-  ChatGptPanelBuilder? chatGpt,
-  bool chatGptActive = false,
+  AccountPanelBuilder? chatGpt,
+  AccountRoute? accountInUse,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -211,8 +211,8 @@ Future<void> _openEditor(
             backend,
             language: 'en',
             localModels: localModels,
-            chatGpt: chatGpt,
-            chatGptActive: chatGptActive,
+            accounts: chatGpt,
+            accountInUse: accountInUse,
           ),
           child: const Text('Open'),
         ),
@@ -793,10 +793,10 @@ void main() {
 
     // Stands in for the ChatGPT account panel: one button makes an account
     // the one in use, as signing in or switching to it does.
-    ChatGptPanelBuilder accountPanel() =>
+    AccountPanelBuilder accountPanel() =>
         (context, onActiveChanged) => TextButton(
           key: const ValueKey('test.activateChatGpt'),
-          onPressed: () => onActiveChanged(true),
+          onPressed: () => onActiveChanged(AccountRoute.chatGpt),
           child: const Text('Use account'),
         );
 
@@ -813,7 +813,7 @@ void main() {
         chatGpt: accountPanel(),
       );
       expect(localCheck(), findsOneWidget);
-      await tester.tap(find.text('ChatGPT plan'));
+      await tester.tap(find.text('Account'));
       await tester.pumpAndSettle();
       await tester.tap(_key('test.activateChatGpt'));
       await tester.pumpAndSettle();
@@ -847,7 +847,7 @@ void main() {
           backend,
           localModels: manager,
           chatGpt: accountPanel(),
-          chatGptActive: true,
+          accountInUse: AccountRoute.chatGpt,
         );
         expect(_key('test.activateChatGpt'), findsOneWidget);
         expect(_key('model.local.select'), findsNothing);

@@ -37,7 +37,8 @@ import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
-import '../ui/chatgpt_settings.dart';
+import '../ui/account_login_panel.dart';
+import '../agent_core/openrouter_account.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
@@ -60,7 +61,20 @@ Future<void> showLocalModelSettings(
       !support && experienceDefault && await settings.hasConversationSelection()
       ? () => clearConversationSelectionWithUndo(settings)
       : null;
-  final chatGptActive = !support && await settings.chatGpt.active() != null;
+  final openRouter = OpenRouterAccount(settings);
+  // Made once: the panel rebuilds while busy, and a cancel must reach the
+  // very instance whose sign-in is running.
+  final services = <LoginService>[
+    ChatGptLogin(settings),
+    OpenRouterLogin(openRouter),
+  ];
+  final AccountRoute? accountInUse = support
+      ? null
+      : await settings.chatGpt.active() != null
+      ? AccountRoute.chatGpt
+      : await openRouter.modelInUse() != null
+      ? AccountRoute.openRouter
+      : null;
   // Null off iOS; background work never runs on device, so only the
   // conversation lane offers it.
   final localModels = support ? null : await LocalRuntime.instance.manager();
@@ -79,14 +93,14 @@ Future<void> showLocalModelSettings(
         onChanged: settings.refreshApiKeyProjection,
       );
     },
-    chatGpt: support
+    accounts: support
         ? null
-        : (context, onActiveChanged) => ChatGptAccountPanel(
-            settings: settings,
+        : (context, onInUse) => AccountLoginPanel(
+            services: services,
             language: language,
-            onActiveChanged: onActiveChanged,
+            onInUse: onInUse,
           ),
-    chatGptActive: chatGptActive,
+    accountInUse: accountInUse,
     localModels: localModels,
   );
 }

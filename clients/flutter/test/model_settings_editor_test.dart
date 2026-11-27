@@ -149,8 +149,8 @@ Future<void> _open(
   WidgetTester tester,
   ModelSettingsBackend backend, {
   ClearSelection? onClearSelection,
-  ChatGptPanelBuilder? chatGpt,
-  bool chatGptActive = false,
+  AccountPanelBuilder? chatGpt,
+  AccountRoute? accountInUse,
 }) => _pumpHost(
   tester,
   (context) => showModelSettingsEditor(
@@ -160,8 +160,8 @@ Future<void> _open(
     title: 'Host chat model',
     description: 'Follow the Host chat model.',
     onClearSelection: onClearSelection,
-    chatGpt: chatGpt,
-    chatGptActive: chatGptActive,
+    accounts: chatGpt,
+    accountInUse: accountInUse,
   ),
 );
 
@@ -358,14 +358,14 @@ void main() {
   });
 
   group('segments', () {
-    Widget panel(BuildContext context, ValueChanged<bool> active) =>
+    Widget panel(BuildContext context, ValueChanged<AccountRoute?> active) =>
         const Text('chatgpt-panel');
 
     testWidgets('an active ChatGPT login opens on the subscription', (
       tester,
     ) async {
       final backend = _Backend();
-      await _open(tester, backend, chatGpt: panel, chatGptActive: true);
+      await _open(tester, backend, chatGpt: panel, accountInUse: AccountRoute.chatGpt);
       expect(_key('model.segments'), findsOneWidget);
       expect(find.text('chatgpt-panel'), findsOneWidget);
       expect(_key('model.name'), findsNothing);
@@ -380,7 +380,7 @@ void main() {
         find.text('ChatGPT is in use now; saving switches to this API key.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('ChatGPT plan'));
+      await tester.tap(find.text('Account'));
       await tester.pumpAndSettle();
       expect(find.text('chatgpt-panel'), findsOneWidget);
     });
@@ -401,7 +401,7 @@ void main() {
     testWidgets('the panel reports a new sign-in to the API half', (
       tester,
     ) async {
-      ValueChanged<bool>? report;
+      ValueChanged<AccountRoute?>? report;
       await _open(
         tester,
         _Backend(),
@@ -410,9 +410,9 @@ void main() {
           return const Text('chatgpt-panel');
         },
       );
-      await tester.tap(find.text('ChatGPT plan'));
+      await tester.tap(find.text('Account'));
       await tester.pumpAndSettle();
-      report!(true);
+      report!(AccountRoute.chatGpt);
       await tester.tap(find.text('API key'));
       await tester.pumpAndSettle();
       expect(
@@ -541,7 +541,7 @@ void main() {
         tester,
         backend,
         chatGpt: (context, _) => const _FakeSignIn(),
-        chatGptActive: true,
+        accountInUse: AccountRoute.chatGpt,
         onClearSelection: () async {
           cleared++;
           return null;
@@ -698,7 +698,7 @@ void main() {
       tester,
       backend,
       chatGpt: (context, _) => const Text('panel'),
-      chatGptActive: true,
+      accountInUse: AccountRoute.chatGpt,
       onClearSelection: () async =>
           () async => restored++,
     );
@@ -799,7 +799,7 @@ void main() {
                     language: language,
                     onClearSelection: () async => null,
                     onManageCredentials: (_) async {},
-                    chatGpt: (context, _) => const Text('panel'),
+                    accounts: (context, _) => const Text('panel'),
                   ),
                   child: const Text('Open'),
                 ),
@@ -839,7 +839,7 @@ class _FakeSignIn extends StatelessWidget {
   const _FakeSignIn();
   @override
   Widget build(BuildContext context) {
-    final activity = context.getInheritedWidgetOfExactType<ChatGptActivity>()!;
+    final activity = context.getInheritedWidgetOfExactType<AccountActivity>()!;
     return Column(
       children: [
         TextButton(
