@@ -17,6 +17,8 @@ import 'profile_pipeline_checkpoint.dart';
 import 'profile_budget.dart';
 import 'profile_observation_checkpoint.dart';
 import 'profile_generation_coordinator.dart';
+import 'evidence_source.dart';
+import 'host_cards.dart';
 
 /// Distinguish a planned pause from provider/network and permission failures.
 class ProfileRunFailure extends AgentFailure {
@@ -154,10 +156,17 @@ class ProfileAgent extends ChangeNotifier {
     this.publication,
     this.models, {
     this.onProgress,
+    this.localSources,
+    this.language = 'zh',
     this.useTimelinePipeline = true,
     this.maxDuration = const Duration(minutes: 15),
   });
   final _spaceScope = SpaceStorage.scope;
+
+  /// This agent's own phone sources; unset reads [EvidenceHub.localSources].
+  final List<EvidenceSource>? localSources;
+  final String language;
+  EvidenceHub get hub => repository.hub;
   final Duration maxDuration;
   final bool useTimelinePipeline;
   bool _timedOut = false;
@@ -175,13 +184,10 @@ class ProfileAgent extends ChangeNotifier {
       SpaceStorage.runScoped(_spaceScope, _inspectGeneration);
 
   Future<ProfileGenerationSnapshot?> _inspectGeneration() async {
-    if (_disposed ||
-        busy ||
-        !connector.ready ||
-        !publication.canPublish ||
-        connector.collection.running) {
-      return null;
-    }
+    if (_disposed || busy || !publication.canPublish) return null;
+    // Feishu takes part only while it is connected; a sync in progress is
+    // waited for so its messages are read once it settles.
+    if (connector.ready && connector.collection.running) return null;
     if (budget != null) {
       final raw = await SecureContextPersistence(receiptKey).read();
       var receipt = raw == null ? null : jsonDecode(raw);
@@ -202,32 +208,55 @@ class ProfileAgent extends ChangeNotifier {
         throw AgentFailure(failure);
       }
     }
+    await repository.open();
+    final localRecords = await hub.readLocal();
+    if (_disposed || busy) return null;
+    // Cards the host can write itself need no model: they are there as soon
+    // as the records are.
+    await _publishHostCards(localRecords);
+    final feishuConfigured =
+        connector.ready && connector.sources.sources.isNotEmpty;
+    if (!feishuConfigured && localRecords.isEmpty) return null;
     final model = await models.readForPurpose(ModelPurpose.support);
     if (model == null) throw const AgentFailure('model_required');
     final provider = '${model.endpoint}|${model.model}';
-    if (connector.sources.sources.isEmpty) return null;
-    await connector.sources.enableDefaultProcessing(provider);
+    if (feishuConfigured) {
+      await connector.sources.enableDefaultProcessing(provider);
+    }
+    // Without the user's consent for Feishu the phone's own sources still
+    // run; with nothing else to read the missing consent is the answer.
+    final useFeishu =
+        feishuConfigured &&
+        (hub.feishuGranted(provider) || localRecords.isEmpty);
     final consent = connector.sources.processingRevision;
     final sourceRevision = connector.sources.revision,
         generation = connector.auth.generation,
         authorizationEpoch = connector.auth.authorizationEpoch;
-    connector.sources.validateProcessing(provider, 'profile', consent);
-    await repository.open();
+    if (useFeishu) {
+      connector.sources.validateProcessing(provider, 'profile', consent);
+    }
     final evidence = await ProfileEvidence.build(
-      await connector.sources.readAuthorizedEvidenceAsync(provider, 'profile'),
+      await hub.read(
+        provider,
+        withFeishu: useFeishu,
+        localRecords: localRecords,
+      ),
       validThrough: connector.sources.now().add(maxDuration),
     );
-    if (_disposed || busy || !connector.ready || connector.collection.running) {
+    if (_disposed || busy || (useFeishu && connector.collection.running)) {
       return null;
     }
     publication.requireCurrent();
-    connector.sources.validateProcessing(provider, 'profile', consent);
-    if (connector.auth.generation != generation ||
-        connector.auth.authorizationEpoch != authorizationEpoch) {
-      throw StateError('authorization_changed');
-    }
-    if (connector.sources.revision != sourceRevision) {
-      throw StateError('stale_inputs');
+    if (useFeishu) {
+      if (!connector.ready) return null;
+      connector.sources.validateProcessing(provider, 'profile', consent);
+      if (connector.auth.generation != generation ||
+          connector.auth.authorizationEpoch != authorizationEpoch) {
+        throw StateError('authorization_changed');
+      }
+      if (connector.sources.revision != sourceRevision) {
+        throw StateError('stale_inputs');
+      }
     }
     if (evidence.expired(connector.sources.now())) {
       throw const AgentFailure('source_expired');
@@ -268,6 +297,36 @@ class ProfileAgent extends ChangeNotifier {
           : 0,
       total: evidence.records.length,
     );
+  }
+
+  /// Publishes host-written cards for records no current card covers yet.
+  /// Never fails an inspection or a run: the cards are a head start only.
+  Future<void> _publishHostCards(List<Map<String, dynamic>> records) async {
+    try {
+      final current = repository.value;
+      final available = {
+        ...current?['available_evidence_ids'] as List? ?? const [],
+      };
+      final covered = {
+        for (final entry in current?['entries'] as List? ?? const [])
+          if (entry is Map &&
+              entry['kind'] == 'timeline' &&
+              (entry['evidence_ids'] as List).every(available.contains))
+            ...entry['evidence_ids'] as List,
+      };
+      final fresh = [
+        for (final record in records)
+          if (record['card'] is Map && !covered.contains(record['evidence_id']))
+            record,
+      ];
+      if (fresh.isEmpty) return;
+      final cards = hostTimelineCards(fresh, now: hub.now());
+      if (cards.isEmpty) return;
+      await repository.publishHostCards(cards, localRecords: records);
+      if (!_disposed) notifyListeners();
+    } catch (_) {
+      // The model run that follows covers these records anyway.
+    }
   }
 
   static String _localDay(DateTime now) =>
@@ -318,6 +377,7 @@ class ProfileAgent extends ChangeNotifier {
     connector.sources,
     // Removed manual corrections: cleared on open, never read.
     legacyCorrections: SecureContextPersistence('nova.profile.corrections.v1'),
+    localSources: localSources,
   );
   int _compactionRequests = 0, _compactionServed = 0;
   bool get _compactionRequested => _compactionRequests != _compactionServed;
@@ -431,26 +491,45 @@ class ProfileAgent extends ChangeNotifier {
   }) async {
     final model = await models.readForPurpose(ModelPurpose.support);
     if (model == null) throw const AgentFailure('model_required');
-    if (!connector.ready) throw const AgentFailure('connector_unavailable');
     final provider = '${model.endpoint}|${model.model}';
-    await connector.sources.enableDefaultProcessing(provider);
+    final feishuConfigured =
+        connector.ready && connector.sources.sources.isNotEmpty;
+    if (feishuConfigured) {
+      await connector.sources.enableDefaultProcessing(provider);
+    }
+    // One snapshot of the phone's own sources serves the whole run.
+    final localRecords = await hub.readLocal();
+    if (!connector.ready && localRecords.isEmpty) {
+      throw const AgentFailure('connector_unavailable');
+    }
+    final useFeishu = feishuConfigured
+        ? hub.feishuGranted(provider) || localRecords.isEmpty
+        : connector.ready && localRecords.isEmpty;
     final generation = connector.auth.generation,
         authorizationEpoch = connector.auth.authorizationEpoch,
         sourceRevision = connector.sources.revision,
         consentRevision = connector.sources.processingRevision;
     publication.requireCurrent();
-    connector.sources.validateProcessing(provider, 'profile', consentRevision);
+    if (useFeishu) {
+      connector.sources.validateProcessing(
+        provider,
+        'profile',
+        consentRevision,
+      );
+    }
     await repository.open();
-    final originals = await connector.sources.readAuthorizedEvidenceAsync(
+    final originals = await hub.read(
       provider,
-      'profile',
+      withFeishu: useFeishu,
+      localRecords: localRecords,
     );
     if (_cancelled) {
       throw _invalidationFailure ?? const AgentFailure('cancelled');
     }
-    if (!connector.ready ||
-        connector.auth.generation != generation ||
-        connector.auth.authorizationEpoch != authorizationEpoch) {
+    if (useFeishu &&
+        (!connector.ready ||
+            connector.auth.generation != generation ||
+            connector.auth.authorizationEpoch != authorizationEpoch)) {
       throw StateError('authorization_changed');
     }
     publication.requireCurrent();
@@ -458,6 +537,11 @@ class ProfileAgent extends ChangeNotifier {
       originals,
       validThrough: connector.sources.now().add(maxDuration),
     );
+    // Checkpoints live as long as the shortest-lived record read; with only
+    // the phone's own sources, as long as Feishu access would.
+    final checkpointExpiry =
+        evidence.expiresAt ??
+        connector.sources.now().toUtc().add(const Duration(days: 30));
     void checkRun({bool ignoreCancellation = false}) {
       if (_cancelled && !ignoreCancellation) {
         throw _invalidationFailure ?? const AgentFailure('cancelled');
@@ -468,12 +552,13 @@ class ProfileAgent extends ChangeNotifier {
     }
 
     void validateSourceScope() {
+      publication.requireCurrent();
+      if (!useFeishu) return;
       if (!connector.ready ||
           connector.auth.generation != generation ||
           connector.auth.authorizationEpoch != authorizationEpoch) {
         throw StateError('authorization_changed');
       }
-      publication.requireCurrent();
       connector.sources.validateProcessing(
         provider,
         'profile',
@@ -500,40 +585,36 @@ class ProfileAgent extends ChangeNotifier {
       validateSourceScope();
     }
 
-    final checkpoint = evidence.expiresAt == null
-        ? null
-        : ProfileObservationCheckpoint(
-            SecureContextPersistence(
-              ProfileObservationCheckpoint.incrementalStorageKey,
-            ),
-            scope: ProfileObservationCheckpoint.digest({
-              'algorithm': ProfileObservationCheckpoint.algorithm,
-              'credential': ProfileObservationCheckpoint.digest(model.key),
-              'provider': provider,
-              'protocol': model.protocol.name,
-              'account': connector.sources.identity,
-              'auth_generation': generation,
-              'source_generation': connector.sources.generation,
-              'space': publication.spaceId,
-              'device': publication.deviceId,
-              'consent_revision': consentRevision,
-            }),
-            expiresAt: evidence.expiresAt!,
-            maxBytes: 4 * 1024 * 1024,
-            now: connector.sources.now,
-            authorize: () => validate(ignoreCancellation: true),
-          );
+    final checkpoint = ProfileObservationCheckpoint(
+      SecureContextPersistence(
+        ProfileObservationCheckpoint.incrementalStorageKey,
+      ),
+      scope: ProfileObservationCheckpoint.digest({
+        'algorithm': ProfileObservationCheckpoint.algorithm,
+        'credential': ProfileObservationCheckpoint.digest(model.key),
+        'provider': provider,
+        'protocol': model.protocol.name,
+        'account': connector.sources.identity,
+        'auth_generation': generation,
+        'source_generation': connector.sources.generation,
+        'space': publication.spaceId,
+        'device': publication.deviceId,
+        'consent_revision': consentRevision,
+      }),
+      expiresAt: checkpointExpiry,
+      maxBytes: 4 * 1024 * 1024,
+      now: connector.sources.now,
+      authorize: () => validate(ignoreCancellation: true),
+    );
 
     final generationScope = _generationScope(model, evidence);
-    final pipelineCheckpoint = evidence.expiresAt == null
-        ? null
-        : ProfilePipelineCheckpoint(
-            SecureContextPersistence(ProfilePipelineCheckpoint.storageKey),
-            scope: generationScope,
-            expiresAt: evidence.expiresAt!,
-            now: connector.sources.now,
-            authorize: () => validate(ignoreCancellation: true),
-          );
+    final pipelineCheckpoint = ProfilePipelineCheckpoint(
+      SecureContextPersistence(ProfilePipelineCheckpoint.storageKey),
+      scope: generationScope,
+      expiresAt: checkpointExpiry,
+      now: connector.sources.now,
+      authorize: () => validate(ignoreCancellation: true),
+    );
     const pipelineStages = {
       'timeline_select',
       'timeline_reconcile',
@@ -753,6 +834,8 @@ class ProfileAgent extends ChangeNotifier {
         timelineBasisCorrections: correctionDigest,
         profileState: writer.profileState,
         invalidatedProfileSections: writer.invalidatedProfileSections,
+        withFeishu: useFeishu,
+        localRecords: localRecords,
       );
       await validate();
       _report('已保存核对完成的内容，正在继续整理…');
@@ -764,8 +847,8 @@ class ProfileAgent extends ChangeNotifier {
             authorize: validate,
             cacheScope: generationScope,
             evidenceIdentities: originalIds,
-            loadCheckpoint: pipelineCheckpoint?.load,
-            saveCheckpoint: pipelineCheckpoint?.save,
+            loadCheckpoint: pipelineCheckpoint.load,
+            saveCheckpoint: pipelineCheckpoint.save,
             onPublish: (result) async {
               writer.updatePipelineCoverage(result.coverage);
               writer.updateTimelineEvidence(pipeline!.readEvidenceIds);
@@ -785,41 +868,33 @@ class ProfileAgent extends ChangeNotifier {
           publishProgress(entries, coverage, partial: writer.isPartial),
       complete: complete,
       onProgress: _report,
-      loadReusableObservations: checkpoint == null
-          ? null
-          : (messages) async {
-              await validate();
-              final reused = await checkpoint.loadReusable(
-                evidence.checkpointRecords(messages),
-              );
-              await validate();
-              return ProfileObservationReuse(
-                evidence.restoreCheckpointIds(reused.recordIds),
-                evidence.restoreCheckpointFacts(reused.facts),
-              );
-            },
-      loadValidatedBatch: checkpoint == null
-          ? null
-          : (messages) async {
-              await validate();
-              final value = await checkpoint.load(
-                evidence.checkpointRecords(messages),
-              );
-              await validate();
-              return value == null
-                  ? null
-                  : evidence.restoreCheckpointFacts(value);
-            },
-      saveValidatedBatch: checkpoint == null
-          ? null
-          : (messages, facts) async {
-              await validate();
-              await checkpoint.save(
-                evidence.checkpointRecords(messages),
-                evidence.checkpointFacts(facts),
-              );
-              await validate();
-            },
+      loadReusableObservations: (messages) async {
+        await validate();
+        final reused = await checkpoint.loadReusable(
+          evidence.checkpointRecords(messages),
+        );
+        await validate();
+        return ProfileObservationReuse(
+          evidence.restoreCheckpointIds(reused.recordIds),
+          evidence.restoreCheckpointFacts(reused.facts),
+        );
+      },
+      loadValidatedBatch: (messages) async {
+        await validate();
+        final value = await checkpoint.load(
+          evidence.checkpointRecords(messages),
+        );
+        await validate();
+        return value == null ? null : evidence.restoreCheckpointFacts(value);
+      },
+      saveValidatedBatch: (messages, facts) async {
+        await validate();
+        await checkpoint.save(
+          evidence.checkpointRecords(messages),
+          evidence.checkpointFacts(facts),
+        );
+        await validate();
+      },
     );
     // The published profile in this run's local ids. Derived text whose
     // durable sources are not all still authorized, readable and unchanged
@@ -887,7 +962,7 @@ class ProfileAgent extends ChangeNotifier {
         }),
       );
       _report(
-        '正在分批归纳飞书文本…${evidence.expiringCount == 0 ? '' : '已跳过 ${evidence.expiringCount} 条将在处理期间到期的消息。'}',
+        '正在分批归纳${hub.sourceNames(originals, language).join('、')}文本…${evidence.expiringCount == 0 ? '' : '已跳过 ${evidence.expiringCount} 条将在处理期间到期的消息。'}',
       );
       final entries = await writer.generate(
         evidence.records,
@@ -915,6 +990,8 @@ class ProfileAgent extends ChangeNotifier {
         timelineBasisCorrections: correctionDigest,
         profileState: writer.profileState,
         invalidatedProfileSections: writer.invalidatedProfileSections,
+        withFeishu: useFeishu,
+        localRecords: localRecords,
         timelineInputBasis: pipeline == null
             ? null
             : timelineBasis(
@@ -956,8 +1033,8 @@ class ProfileAgent extends ChangeNotifier {
       try {
         await validate(ignoreCancellation: true);
       } catch (validationError) {
-        await checkpoint?.clear();
-        await pipelineCheckpoint?.clear();
+        await checkpoint.clear();
+        await pipelineCheckpoint.clear();
         if (const {
           'source_expired',
           'authorization_changed',

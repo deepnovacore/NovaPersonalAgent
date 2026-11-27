@@ -4,6 +4,7 @@ import '../context/local_publication.dart';
 import '../personal/local_life.dart';
 import '../personal/life_reducer.dart';
 import 'display_contract.dart' show profileEntryKey;
+import 'evidence_source.dart';
 import 'source_store.dart';
 import 'profile_entries.dart';
 import 'timeline_brief.dart';
@@ -399,13 +400,36 @@ class ProfileRepository {
     this.publication,
     this.sources, {
     this.legacyCorrections,
-  });
+    List<EvidenceSource>? localSources,
+  }) : hub = EvidenceHub(sources, ownSources: localSources);
+
+  /// Feishu and the sources on this phone, read through one place.
+  final EvidenceHub hub;
 
   /// Storage of the removed manual profile corrections
   /// (`nova.profile.corrections.v1`). [open] clears it; its content is never
   /// read, so a corrupt value cannot fail a profile read.
   final LifePersistence? legacyCorrections;
+
+  /// The Space owns a result. The Feishu account is part of the scope only
+  /// while one is bound, so a profile built from this phone alone has one too.
   String get ownerScope => '${publication.spaceId}|${sources.identity}';
+
+  /// Stored entries the current owner may see. Entries that cite Feishu
+  /// belong to the account they were written under; entries that cite only
+  /// this phone's own sources belong to the Space.
+  static List<dynamic> _ownedEntries(
+    Map<String, dynamic> stored,
+    bool foreign,
+  ) => [
+    for (final entry in stored['entries'] as List)
+      if (!foreign ||
+          entry is Map &&
+              entry['evidence_ids'] is List &&
+              (entry['evidence_ids'] as List).every(isLocalEvidence))
+        entry,
+  ];
+
   final LifePersistence persistence;
   final LocalPublicationContext publication;
   final SourceStore sources;
@@ -430,10 +454,11 @@ class ProfileRepository {
     final historicalSnapshot =
         const {1, 2}.contains(current['history_schema']) &&
         current['evidence_fingerprints'] is Map;
+    final foreign =
+        historicalSnapshot && current['source_identity'] != sources.identity;
+    if (foreign && _ownedEntries(current, true).isEmpty) return null;
     if (historicalSnapshot) {
-      if (current['source_identity'] != sources.identity) {
-        return null;
-      }
+      // Checked per entry below.
     } else if (current['source_revision'] != sources.revision ||
         current['consent_revision'] != sources.processingRevision) {
       // Legacy output cannot be assigned an identity or original content digest
@@ -458,16 +483,16 @@ class ProfileRepository {
             current['consent_revision'] == sources.processingRevision;
       }
     }
-    final trustedEntries = (current['entries'] as List)
-        .where(_trustedTimeline)
-        .toList();
+    final ownedEntries = _ownedEntries(current, foreign);
+    final trustedEntries = ownedEntries.where(_trustedTimeline).toList();
     final refs = trustedEntries
         .expand((entry) => entry['evidence_ids'] as List)
         .toSet();
+    // Consent gates Feishu originals only; what the user keeps on this phone
+    // is theirs to read.
     final originals = {
-      if (evidenceAllowed)
-        for (final m in sources.messagesByEvidenceIds(refs))
-          if (m['status'] == 'available') m['evidence_id']: m,
+      for (final m in hub.byIds(refs, feishuAllowed: evidenceAllowed))
+        if (m['status'] == 'available') m['evidence_id']: m,
     };
     final available = refs
         .where(
@@ -483,6 +508,15 @@ class ProfileRepository {
         .toList();
     if (!historicalSnapshot && available.length != refs.length) return null;
     final result = copyJson(current);
+    final availableNow = available.toSet();
+    // A card the host wrote for a record that is gone or changed goes with it.
+    final hostKeys = {...current['host_keys'] as List? ?? const []};
+    result['entries'] = [
+      for (final entry in _ownedEntries(result, foreign))
+        if (!(hostKeys.contains(entry['key']) &&
+            !(entry['evidence_ids'] as List).every(availableNow.contains)))
+          entry,
+    ];
     result['available_evidence_ids'] = available;
     result['historical'] =
         (current['preserved_history'] as int? ?? 0) > 0 ||
@@ -783,23 +817,47 @@ class ProfileRepository {
     String? timelineBasisCorrections,
     Map<String, dynamic>? profileState,
     Set<String> invalidatedProfileSections = const {},
+    // Whether this run read Feishu. Without it the Feishu consent and
+    // revision fences do not apply and no entry may cite a Feishu message.
+    bool withFeishu = true,
+    // Cards the host wrote itself: added to the stored result, whose run
+    // bookkeeping (scope, coverage, partial state) stays as it was.
+    bool hostCards = false,
+    List<Map<String, dynamic>>? localRecords,
   }) {
     final result = _tail.then((_) async {
       final previous = _value;
-      publication.requireCurrent();
-      sources.validateProcessing(provider, 'profile', consentRevision);
-      if (sources.revision != sourceRevision) throw StateError('stale_inputs');
+      final feishu = withFeishu && !hostCards;
+      void fence() {
+        publication.requireCurrent();
+        if (!feishu) return;
+        sources.validateProcessing(provider, 'profile', consentRevision);
+        if (sources.revision != sourceRevision) {
+          throw StateError('stale_inputs');
+        }
+      }
+
+      fence();
       if (partial) {
         validatePartialCoverage(coverage, generationScope: generationScope);
       }
       var entries = jsonDecode(encoded);
-      final evidence = await sources.readAuthorizedEvidenceAsync(
+      if (!feishu &&
+          entries is List &&
+          entries.any(
+            (entry) =>
+                entry is Map &&
+                entry['evidence_ids'] is List &&
+                !(entry['evidence_ids'] as List).every(isLocalEvidence),
+          )) {
+        throw StateError('processing_consent_required');
+      }
+      final evidence = await hub.read(
         provider,
-        'profile',
+        withFeishu: feishu,
+        localRecords: localRecords,
       );
-      publication.requireCurrent();
-      sources.validateProcessing(provider, 'profile', consentRevision);
-      if (sources.revision != sourceRevision) throw StateError('stale_inputs');
+      fence();
       final originals = {for (final e in evidence) e['evidence_id']: e};
       // Model responses stay capped at 100 per batch. A host-assembled snapshot
       // can contain many independently validated batches.
@@ -818,7 +876,13 @@ class ProfileRepository {
       // publication itself.
       final oldEntries = retained == null
           ? <dynamic>[]
-          : _value!['entries'] as List;
+          : _ownedEntries(
+              _value!,
+              _value!['source_identity'] != sources.identity,
+            );
+      final oldHostKeys = {
+        if (retained != null) ..._value!['host_keys'] as List? ?? const [],
+      };
       final newProfileKeys = entries
           .where((e) => (e['kind'] ?? 'profile') == 'profile')
           .map((e) => e['key'])
@@ -835,7 +899,7 @@ class ProfileRepository {
         final kind = e['kind'] ?? 'profile';
         return kind == 'timeline'
             ? !newTimelineKeys.contains(e['key']) &&
-                  (!hasNewTimeline || mergeTimelineHistory)
+                  (!hasNewTimeline || mergeTimelineHistory || hostCards)
             // A section is replaced only by new content under the same key:
             // a legacy single-text work or interests section stays until
             // structured items for it are published, through empty,
@@ -886,7 +950,7 @@ class ProfileRepository {
       final reverify = preservedIds.where(verified.contains).toSet();
       final current = {
         if (reverify.isNotEmpty)
-          for (final m in sources.messagesByEvidenceIds(reverify))
+          for (final m in hub.byIds(reverify))
             if (m['status'] == 'available') m['evidence_id']: m,
       };
       final fingerprints = {
@@ -931,14 +995,27 @@ class ProfileRepository {
         'entries': publishedEntries,
         'preserved_history': preserved.length,
         // Timeline cards carried over from an earlier run, by final key.
+        // A standing host card is current for as long as its record is.
         'preserved_keys': [
           for (final entry in preserved)
-            if ((entry as Map)['kind'] == 'timeline') entry['key'],
+            if ((entry as Map)['kind'] == 'timeline' &&
+                !oldHostKeys.contains(entry['key']))
+              entry['key'],
         ],
         'incomplete_batches': incompleteBatches,
         'partial': partial,
         'generation_scope': ?generationScope,
         if (coverage != null) 'coverage': Map<String, int>.from(coverage),
+        // Host cards still standing: this publication's own, and earlier ones
+        // no model card has taken over.
+        'host_keys': [
+          for (final entry in publishedEntries)
+            if ((entry as Map)['kind'] == 'timeline' &&
+                (hostCards && newTimelineKeys.contains(entry['key']) ||
+                    oldHostKeys.contains(entry['key']) &&
+                        !newTimelineKeys.contains(entry['key'])))
+              entry['key'],
+        ],
         // Append/compaction bookkeeping; kept across timeline-only updates.
         if (profileState != null)
           'profile_state': copyJson(profileState)
@@ -949,13 +1026,38 @@ class ProfileRepository {
         if (retained != null && _value?['suppressed'] is List)
           'suppressed': _value!['suppressed'],
       };
+      if (hostCards && retained != null) {
+        // Adding host cards is not a run: what the last run recorded stays.
+        final kept = publishedEntries.map((entry) => entry['key']).toSet();
+        for (final field in const [
+          'processing_provider',
+          'source_identity',
+          'source_generation',
+          'source_revision',
+          'consent_revision',
+          'timeline_input_basis',
+          'timeline_basis_corrections',
+          'preserved_history',
+          'incomplete_batches',
+          'partial',
+          'generation_scope',
+          'coverage',
+        ]) {
+          if (_value!.containsKey(field)) {
+            next[field] = _value![field];
+          } else {
+            next.remove(field);
+          }
+        }
+        next['preserved_keys'] = [
+          for (final key in _value!['preserved_keys'] as List? ?? const [])
+            if (kept.contains(key)) key,
+        ];
+      }
       await persistence.write(jsonEncode(next));
       try {
-        publication.requireCurrent();
-        sources.validateProcessing(provider, 'profile', consentRevision);
-        if (sources.revision != sourceRevision || !publication.canPublish) {
-          throw StateError('stale_inputs');
-        }
+        fence();
+        if (!publication.canPublish) throw StateError('stale_inputs');
       } catch (_) {
         // A failed replacement must not erase the prior committed success.
         await persistence.write(jsonEncode(previous));
@@ -968,6 +1070,21 @@ class ProfileRepository {
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
   }
+
+  /// Adds timeline cards the host wrote from this phone's own records
+  /// (see `hostTimelineCards`). They pass the same validation as any other
+  /// publication and replace an earlier card with the same key.
+  Future<Map<String, dynamic>> publishHostCards(
+    List<Map<String, dynamic>> cards, {
+    List<Map<String, dynamic>>? localRecords,
+  }) => publish(
+    jsonEncode(cards),
+    sourceRevision: sources.revision,
+    consentRevision: sources.processingRevision,
+    provider: _value?['processing_provider'] as String? ?? 'host',
+    hostCards: true,
+    localRecords: localRecords,
+  );
 
   /// Only an explicit user adoption calls this method. The existing Life mutation
   /// owns persistence, synchronization and operation-id deduplication.

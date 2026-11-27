@@ -94,6 +94,8 @@ import '../personal/life_host.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/background_execution.dart';
 import '../agent_core/ios_model_client.dart';
+import '../context/evidence_source.dart';
+import '../context/local_evidence_sources.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
@@ -887,7 +889,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await connector.open();
     final models = agentCore?.settings;
     if (!mounted || models == null) return;
-    final profile = ProfileAgent(connector, lifeHost.publication, models);
+    _registerEvidenceSources();
+    final profile = ProfileAgent(
+      connector,
+      lifeHost.publication,
+      models,
+      language: language,
+    );
     final generation = ProfileGenerationCoordinator(
       pauseAfterRound: const bool.fromEnvironment(
         'NOVA_PROFILE_PAUSE_AFTER_ROUND',
@@ -926,6 +934,29 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     });
     _profileChanges.value++;
     await generation.start();
+  }
+
+  /// What the profile and timeline may read on this phone besides Feishu.
+  /// Each source looks its store up when read, so one opened later (memory,
+  /// the diary) is picked up without registering again.
+  void _registerEvidenceSources() {
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    EvidenceHub.localSources = [
+      ConversationEvidenceSource(() => agentCore?.store),
+      MemoryEvidenceSource(() => _localMemory),
+      if (ios)
+        CalendarEvidenceSource(
+          (input) async => Map<String, dynamic>.from(
+            await const NativeLocalAgent().call('query', input) as Map,
+          ),
+          language: language,
+        ),
+      DiaryEvidenceSource(() => _diary?.entries ?? const []),
+      ItemsEvidenceSource(
+        () => lifeHost.repo == null ? null : lifeHost.snapshot(),
+        language: language,
+      ),
+    ];
   }
 
   void _profileChanged() {
