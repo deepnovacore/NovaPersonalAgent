@@ -19,7 +19,8 @@ class ProfileStageEvent {
 
   /// `reading`, `host_cards`, `observing`, `profile_items`,
   /// `profile_compacting`, `timeline_selecting`, `timeline_writing`,
-  /// `timeline_card`, `timeline_reviewing`, `done`.
+  /// `timeline_card`, `timeline_reviewing`, `done`; `indexing` for the
+  /// photo tagger, which runs apart from the profile.
   final String stage;
 
   /// Batches finished and in all, where the stage has batches.

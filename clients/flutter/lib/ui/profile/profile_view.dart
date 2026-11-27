@@ -1,6 +1,7 @@
 import '../../context/display_contract.dart' show profileEntryKey;
 import '../../context/profile_entries.dart';
 import '../../memory/local_memory_store.dart';
+import '../../photos/photo_index.dart' show PhotoCount;
 import '../profile_tags.dart' show profileInterestItems, profileKeywordItems;
 
 /// The one thing the user can do to let the profile move on again.
@@ -57,6 +58,38 @@ class ProfileItem {
       : '$section:${names.map(profileEntryKey).join('|')}';
 }
 
+/// 「照片里的你」: what the photos tagged on this phone show, and how far
+/// tagging got. Labels and places only; the photos never leave the phone.
+class ProfilePhotos {
+  const ProfilePhotos({
+    this.labels = const [],
+    this.places = const [],
+    this.people = 0,
+    this.pets = 0,
+    this.seen = 0,
+    this.total = 0,
+    this.indexing = false,
+    this.limited = false,
+  });
+
+  /// Display labels and place names, most frequent first.
+  final List<PhotoCount> labels, places;
+
+  /// Photos showing people, and pets.
+  final int people, pets;
+
+  /// Photos tagged so far, and in the window.
+  final int seen, total;
+  final bool indexing;
+
+  /// Only the photos the user picked in iOS are visible.
+  final bool limited;
+
+  bool get hasContent =>
+      labels.isNotEmpty || places.isNotEmpty || people > 0 || pets > 0;
+  bool get isEmpty => !hasContent && !indexing;
+}
+
 /// What the profile page shows, built the same way for both modes.
 class ProfileView {
   const ProfileView({
@@ -71,7 +104,11 @@ class ProfileView {
     this.action,
     this.local = false,
     this.remark,
+    this.photos,
   });
+
+  /// What the photos show; null where this phone does not tag them.
+  final ProfilePhotos? photos;
 
   /// The introduction; what the user wrote wins over what Nova drafted.
   final ProfileItem? about;
@@ -150,6 +187,23 @@ class ProfileView {
     action: action,
     local: local,
     remark: value == null || value.trim().isEmpty ? null : value.trim(),
+    photos: photos,
+  );
+
+  /// The same view with what the photos show.
+  ProfileView withPhotos(ProfilePhotos? value) => ProfileView(
+    about: about,
+    coreTags: coreTags,
+    workItems: workItems,
+    interests: interests,
+    keywords: keywords,
+    memory: memory,
+    organizing: organizing,
+    running: running,
+    action: action,
+    local: local,
+    remark: remark,
+    photos: value,
   );
 
   static const shownInterests = 5, shownMemory = 5, shownTags = 3;
@@ -159,7 +213,8 @@ class ProfileView {
       workItems.isNotEmpty ||
       interests.isNotEmpty ||
       coreTags.isNotEmpty ||
-      memory.isNotEmpty;
+      memory.isNotEmpty ||
+      (photos?.hasContent ?? false);
 
   /// Truly nothing: no content, nothing being read and nothing to fix.
   bool get isEmpty => !hasContent && !organizing && action == null;
@@ -187,6 +242,8 @@ class ProfileView {
       action: action,
       local: local,
       remark: remark,
+      // Photo labels are counts, not profile entries: nothing to forget.
+      photos: photos,
     );
   }
 

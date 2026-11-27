@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../mcp/mcp_hub.dart';
 import '../mcp/mcp_tool_source.dart';
 import '../permissions/system_permissions.dart';
+import '../photos/photo_insight.dart';
 import 'components.dart';
 import 'mcp_page.dart';
 import 'theme.dart';
@@ -50,11 +51,17 @@ class ConnectorItem {
 
 /// The phone's own services that Nova can use right now. A permission this
 /// platform does not manage has no row: what does not work does not appear.
+///
+/// [photos] is the photo tagger where this phone runs one; once connected its
+/// row shows how far tagging got and opens [onOpenPhotos].
 List<ConnectorItem> systemConnectorItems(
   PermissionCoordinator permissions, {
   required String language,
   VoidCallback? onOpenSettings,
+  PhotoIndexer? photos,
+  VoidCallback? onOpenPhotos,
 }) {
+  final photosOff = photos != null && !photos.index.enabled;
   String t(String zh, String en) => language == 'zh' ? zh : en;
   final rows = [
     (
@@ -66,6 +73,16 @@ List<ConnectorItem> systemConnectorItems(
         'Read when you ask about your schedule. Nova asks before changing it.',
       ),
     ),
+    if (photos != null)
+      (
+        permission: SystemPermission.photos,
+        title: t('相册', 'Photos'),
+        icon: LucideIcons.image,
+        detail: t(
+          '在这台手机上给照片打标签，照片不上传。',
+          'Tags your photos on this phone. Photos are never uploaded.',
+        ),
+      ),
     (
       permission: SystemPermission.notifications,
       title: t('通知', 'Notifications'),
@@ -80,6 +97,7 @@ List<ConnectorItem> systemConnectorItems(
     PermissionPart.calendar => t('日历', 'Calendar'),
     PermissionPart.reminders => t('提醒事项', 'Reminders'),
     PermissionPart.notifications => t('通知', 'Notifications'),
+    PermissionPart.photos => t('相册', 'Photos'),
   };
   // The single part of a shared row that is in [status] while the rest are not.
   PermissionPart? alone(SystemPermission permission, PermissionStatus status) {
@@ -96,33 +114,81 @@ List<ConnectorItem> systemConnectorItems(
     for (final row in rows)
       if (permissions.status(row.permission) case final status
           when status != PermissionStatus.unavailable)
-        ConnectorItem(
-          id: row.permission.name,
-          title: row.title,
-          icon: row.icon,
-          detail: row.detail,
-          access: switch (status) {
-            PermissionStatus.granted => ConnectorAccess.connected,
-            PermissionStatus.notDetermined => ConnectorAccess.notRequested,
-            PermissionStatus.restricted => ConnectorAccess.restricted,
-            _ => ConnectorAccess.turnedOff,
-          },
-          note: switch ((status, alone(row.permission, status))) {
-            (PermissionStatus.denied, final PermissionPart part) => t(
-              '${partName(part)}已在系统设置里关闭',
-              '${partName(part)} turned off in system Settings',
-            ),
-            (PermissionStatus.restricted, final PermissionPart part) => t(
-              '${partName(part)}受系统限制，无法开启',
-              '${partName(part)} restricted on this device',
-            ),
-            _ => null,
-          },
-          onConnect: () => unawaited(permissions.request(row.permission)),
-          onTurnOn: onOpenSettings,
-        ),
+        if (row.permission == SystemPermission.photos &&
+            status == PermissionStatus.granted &&
+            photosOff)
+          // Allowed in iOS, disconnected in Nova: connecting again is a tap.
+          ConnectorItem(
+            id: row.permission.name,
+            title: row.title,
+            icon: row.icon,
+            detail: row.detail,
+            access: ConnectorAccess.notRequested,
+            onConnect: () => unawaited(photos.enable()),
+          )
+        else if (row.permission == SystemPermission.photos &&
+            status == PermissionStatus.granted &&
+            photos != null)
+          ConnectorItem(
+            id: row.permission.name,
+            title: row.title,
+            icon: row.icon,
+            detail: photoProgressText(photos, language),
+            onTap: onOpenPhotos,
+          )
+        else
+          ConnectorItem(
+            id: row.permission.name,
+            title: row.title,
+            icon: row.icon,
+            detail: row.detail,
+            access: switch (status) {
+              PermissionStatus.granted => ConnectorAccess.connected,
+              PermissionStatus.notDetermined => ConnectorAccess.notRequested,
+              PermissionStatus.restricted => ConnectorAccess.restricted,
+              _ => ConnectorAccess.turnedOff,
+            },
+            note: switch ((status, alone(row.permission, status))) {
+              (PermissionStatus.denied, final PermissionPart part) => t(
+                '${partName(part)}已在系统设置里关闭',
+                '${partName(part)} turned off in system Settings',
+              ),
+              (PermissionStatus.restricted, final PermissionPart part) => t(
+                '${partName(part)}受系统限制，无法开启',
+                '${partName(part)} restricted on this device',
+              ),
+              _ => null,
+            },
+            onConnect: () => unawaited(() async {
+              await permissions.request(row.permission);
+              // The first answer may come with access already: start at once.
+              if (row.permission == SystemPermission.photos) {
+                await photos?.enable();
+              }
+            }()),
+            onTurnOn: onOpenSettings,
+          ),
   ];
 }
+
+/// How far photo tagging got, for the Connectors row: 「已看 640 / 1,820 张 ·
+/// 照片不上传」, and the scope when only some photos are allowed.
+String photoProgressText(PhotoIndexer photos, String language) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final limited = photos.access == PhotoAccess.limited;
+  final progress = photos.total == 0
+      ? (limited ? t('仅部分照片', 'Selected photos only') : t('已连接', 'Connected'))
+      : t(
+          '${limited ? '仅部分照片 · ' : ''}已看 ${_count(photos.seen)} / ${_count(photos.total)} 张',
+          '${limited ? 'Selected only · ' : ''}${_count(photos.seen)} of ${_count(photos.total)} seen',
+        );
+  return '$progress · ${t('照片不上传', 'never uploaded')}';
+}
+
+String _count(int value) => value.toString().replaceAllMapped(
+  RegExp(r'\B(?=(\d{3})+(?!\d))'),
+  (_) => ',',
+);
 
 /// Everything Nova can reach beyond the chat: the phone's own services and
 /// outside ones. One page, opened from Settings and from the drawer.

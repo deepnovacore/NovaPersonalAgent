@@ -66,6 +66,10 @@ import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
 import '../permissions/system_permissions.dart';
+import '../photos/photo_evidence_source.dart';
+import '../photos/photo_index.dart';
+import '../photos/photo_insight.dart';
+import '../photos/photo_summary.dart';
 import 'local_tasks.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
@@ -83,6 +87,8 @@ import 'local_dialog.dart';
 import 'workbench_page.dart';
 import 'components.dart';
 import 'connectors_page.dart';
+import 'photo_settings_page.dart';
+import 'progress_phrases.dart';
 import 'settings_sheet.dart';
 import 'settings_page.dart';
 import 'home_header.dart';
@@ -332,6 +338,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   AgentCoreHost? agentCore;
   TaskOutcomeNotifier? _taskNotifier;
   LocalMemoryStore? _localMemory;
+
+  /// The photo library as tagged on this phone (iOS, personal standalone
+  /// Space only); null elsewhere and until its file is open.
+  PhotoIndexer? _photos;
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
   int _profileRevision = 0;
@@ -409,6 +419,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_takeOpenedTask());
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
+    // New photos since the last visit, or access changed in Settings.
+    if (_photos case final photos?) unawaited(photos.run());
   });
   bool _takingShared = false;
 
@@ -788,6 +800,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     search: (query, count) =>
                         _webSearch.search(query, count: count),
                     readProfile: _readProfileForModel,
+                    readPhotos: iosTasks == null
+                        ? null
+                        : (args) async => photoSummary(
+                            _readablePhotos(),
+                            args,
+                            now: DateTime.now(),
+                            language: language,
+                          ),
                     automaticExecution: true,
                     external: [_mcp],
                     browser: browser == null
@@ -864,6 +884,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         phoneVoice = call;
         _localMemory = localMemory;
         memoryAdopted = true;
+        if (spaceMode == SpaceMode.standalone &&
+            !_experience &&
+            defaultTargetPlatform == TargetPlatform.iOS) {
+          unawaited(_openPhotos().catchError((Object _) {}));
+        }
         phoneVoice!.onRestorePresentation = () async {
           final call = phoneVoice;
           if (!mounted || call?.active != true) return false;
@@ -1031,22 +1056,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       return;
     }
     final ios = defaultTargetPlatform == TargetPlatform.iOS;
-    EvidenceHub.register(_evidenceSources = [
-      ConversationEvidenceSource(() => agentCore?.store),
-      MemoryEvidenceSource(() => _localMemory),
-      if (ios)
-        CalendarEvidenceSource(
-          (input) async => Map<String, dynamic>.from(
-            await const NativeLocalAgent().call('query', input) as Map,
+    EvidenceHub.register(
+      _evidenceSources = [
+        ConversationEvidenceSource(() => agentCore?.store),
+        MemoryEvidenceSource(() => _localMemory),
+        if (ios)
+          CalendarEvidenceSource(
+            (input) async => Map<String, dynamic>.from(
+              await const NativeLocalAgent().call('query', input) as Map,
+            ),
+            language: language,
           ),
+        if (ios) PhotoEvidenceSource(_readablePhotos, language: language),
+        DiaryEvidenceSource(() => _diary?.writtenEntries ?? const []),
+        ItemsEvidenceSource(
+          () => lifeHost.repo == null ? null : lifeHost.snapshot(),
           language: language,
         ),
-      DiaryEvidenceSource(() => _diary?.writtenEntries ?? const []),
-      ItemsEvidenceSource(
-        () => lifeHost.repo == null ? null : lifeHost.snapshot(),
-        language: language,
-      ),
-    ]);
+      ],
+    );
   }
 
   void _profileChanged() {
@@ -1366,6 +1394,73 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     } finally {
       if (current()) setState(() => _personaRefreshing = false);
     }
+  }
+
+  /// Opens the photo index of this Space and starts tagging if Photos is
+  /// allowed and connected. Never prompts.
+  Future<void> _openPhotos() async {
+    if (_photos != null) return;
+    final directory = await SpaceStorage.directory();
+    final index = PhotoIndex(
+      FileLifePersistence(File('${directory.path}/photo-index-v1.json')),
+    );
+    await index.open();
+    if (!mounted || _photos != null) return;
+    final photos = PhotoIndexer(index: index, language: language)
+      ..addListener(_photosChanged);
+    setState(() => _photos = photos);
+    _permissions.addListener(_photoAccessChanged);
+    unawaited(photos.run());
+  }
+
+  /// The index while Photos is connected here and still allowed in iOS:
+  /// access revoked in Settings hides it from the model at once.
+  PhotoIndex? _readablePhotos() {
+    final photos = _photos;
+    if (photos == null || !photos.index.enabled) return null;
+    final allowed =
+        _permissions.status(SystemPermission.photos) ==
+        PermissionStatus.granted;
+    return allowed && photos.readable && photos.reconciled
+        ? photos.index
+        : null;
+  }
+
+  /// Access granted (Connectors, or Settings) starts a run at once.
+  void _photoAccessChanged() {
+    final photos = _photos;
+    if (photos == null) return;
+    // A run reads access again first: it tags once allowed and hides the
+    // index once revoked.
+    if (_permissions.status(SystemPermission.photos) !=
+        PermissionStatus.unavailable) {
+      unawaited(photos.run());
+    }
+  }
+
+  void _photosChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// What the profile page shows of the photos.
+  ProfilePhotos? _profilePhotos() {
+    final photos = _photos;
+    if (photos == null || !photos.index.enabled || !photos.readable) {
+      return null;
+    }
+    final now = DateTime.now();
+    final from = now.subtract(Duration(days: photos.days));
+    final records = photos.index.within(from, now);
+    return ProfilePhotos(
+      labels: photos.index.labelCounts(from, now, language: language),
+      places: photos.index.placeCounts(from, now),
+      people: records.where((r) => r.faces > 0).length,
+      pets: records.where((r) => r.pets > 0).length,
+      seen: photos.seen,
+      total: photos.total,
+      indexing: photos.running,
+      limited: photos.access == PhotoAccess.limited,
+    );
   }
 
   /// The diary Nova writes on this phone; null outside a personal standalone
@@ -1918,8 +2013,22 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       space = '';
     }
     final generation = profileGeneration, progress = profileProgress;
+    final photos = _photos;
+    final photoPhrase = photos == null || !photos.running || photos.last == null
+        ? null
+        : progressPhrase(photos.last!, language);
     return ProfilePage(
-      view: _localProfileView(value),
+      view: _localProfileView(value).withPhotos(_profilePhotos()),
+      photoProgress: photoPhrase == null
+          ? null
+          : Padding(
+              key: const ValueKey('photo-progress-line'),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+              child: NovaSaying(photoPhrase, avatar: _progressAvatar),
+            ),
+      onOpenPhotos: photos == null
+          ? null
+          : () => unawaited(photos.native.openPhotos()),
       progress: generation == null || progress == null
           ? null
           : NovaProgressLine(
@@ -2126,6 +2235,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     callRecords?.dispose();
     _speechPlayer?.dispose();
     _closeDiary?.call();
+    _permissions.removeListener(_photoAccessChanged);
+    _photos?.removeListener(_photosChanged);
+    _photos?.dispose();
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);

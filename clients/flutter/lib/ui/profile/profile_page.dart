@@ -9,9 +9,11 @@ import '../appear_once.dart';
 import '../components.dart';
 import '../theme.dart';
 import 'pending_forget.dart';
+import 'photo_bubbles.dart';
 import 'profile_detail_sheet.dart';
 import 'profile_export.dart';
 import 'profile_view.dart';
+import '../../photos/photo_index.dart' show PhotoCount;
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
 ///
@@ -36,7 +38,16 @@ class ProfilePage extends StatefulWidget {
     this.forgotten = const [],
     this.onRestore,
     this.progress,
+    this.photoProgress,
+    this.onOpenPhotos,
   });
+
+  /// Nova's line while it tags photos, apart from [progress]: that one's
+  /// pause button is the profile's.
+  final Widget? photoProgress;
+
+  /// Opens the system Photos app.
+  final VoidCallback? onOpenPhotos;
 
   final ProfileView view;
 
@@ -523,6 +534,10 @@ class _ProfilePageState extends State<ProfilePage> {
           _interests(view)
         else if (view.fillingIn)
           const ProfileSkeleton(chips: true),
+        if (view.photos case final photos? when !photos.isEmpty) ...[
+          ?widget.photoProgress,
+          _photos(photos),
+        ],
         if (memory.isNotEmpty) _memory(view, memory),
         ?_forgottenEntry(),
       ],
@@ -841,6 +856,212 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
         ],
       ),
+    );
+  }
+
+  static String _number(int value) => value.toString().replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+
+  /// 「照片里的你」: packed bubbles, then places and people and pet counts.
+  Widget _photos(ProfilePhotos photos) {
+    final secondary = TextStyle(color: Nova.secondary, fontSize: 13);
+    final tertiary = TextStyle(color: Nova.tertiary, fontSize: 12);
+    final extras = [
+      if (photos.people > 0)
+        t(
+          '有人的 ${_number(photos.people)} 张',
+          '${_number(photos.people)} with people',
+        ),
+      if (photos.pets > 0)
+        t(
+          '有宠物的 ${_number(photos.pets)} 张',
+          '${_number(photos.pets)} with pets',
+        ),
+    ];
+    return Column(
+      key: const ValueKey('profile-photos'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 7),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  t('照片里的你', 'You in photos'),
+                  style: secondary.copyWith(fontWeight: FontWeight.w500),
+                ),
+              ),
+              if (photos.total > 0 &&
+                  (photos.indexing || photos.seen < photos.total))
+                Text(
+                  t(
+                    '已看 ${_number(photos.seen)} / ${_number(photos.total)} 张',
+                    '${_number(photos.seen)} of ${_number(photos.total)} seen',
+                  ),
+                  style: tertiary,
+                )
+              else if (photos.limited)
+                Text(t('仅部分照片', 'Selected photos only'), style: tertiary),
+            ],
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
+          decoration: BoxDecoration(
+            color: Nova.cell,
+            borderRadius: BorderRadius.circular(NovaRadius.panel),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PhotoBubbles(
+                language: widget.language,
+                bubbles: [
+                  for (final label in photos.labels)
+                    (name: label.name, count: label.count),
+                ],
+                onTap: (bubble) => _photoDays(
+                  photos.labels.firstWhere((l) => l.name == bubble.name),
+                ),
+              ),
+              if (photos.places.isNotEmpty || extras.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
+                  child: Divider(
+                    height: 1,
+                    thickness: .6,
+                    color: Nova.separator,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final (i, place) in photos.places.take(3).indexed)
+                        InkWell(
+                          onTap: () => _photoDays(place),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (i == 0) ...[
+                                Icon(
+                                  LucideIcons.mapPin,
+                                  size: 14,
+                                  color: Nova.secondary,
+                                ),
+                                const SizedBox(width: 5),
+                              ],
+                              Text(
+                                place.name,
+                                style: TextStyle(
+                                  color: Nova.text,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(' ${place.count}', style: secondary),
+                            ],
+                          ),
+                        ),
+                      if (extras.isNotEmpty)
+                        Text(
+                          '${photos.places.isEmpty ? '' : '· '}${extras.join(' · ')}',
+                          style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          child: Text(
+            t(
+              '照片只在这台手机上分析，不会上传。',
+              'Photos are analyzed on this phone and never uploaded.',
+            ),
+            style: TextStyle(color: Nova.tertiary, fontSize: 13, height: 1.5),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The days a label or place shows up on, newest first.
+  Future<void> _photoDays(PhotoCount count) => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheet) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.only(bottom: 12),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text(
+              count.name,
+              style: TextStyle(
+                color: Nova.text,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              t(
+                '近 90 天 ${_number(count.count)} 张，在 ${count.days.length} 天里',
+                '${_number(count.count)} photos on ${count.days.length} days in the last 90',
+              ),
+              style: TextStyle(color: Nova.secondary, fontSize: 15),
+            ),
+          ),
+          for (final day in count.days.take(10))
+            ListTile(
+              dense: true,
+              title: Text(_photoDate(day.day)),
+              trailing: Text(
+                t('${day.count} 张', '${day.count}'),
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
+              ),
+            ),
+          if (widget.onOpenPhotos != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: TextButton(
+                key: const ValueKey('profile-photos-open'),
+                onPressed: () {
+                  Navigator.of(sheet).pop();
+                  widget.onOpenPhotos!();
+                },
+                child: Text(t('在系统相册里看这些照片', 'See these in Photos')),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  String _photoDate(String day) {
+    final date = DateTime.tryParse(day);
+    if (date == null) return day;
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return t(
+      '${date.month}月${date.day}日',
+      '${months[date.month - 1]} ${date.day}',
     );
   }
 

@@ -9,7 +9,7 @@ String hostCardKey(String evidenceId) =>
     'host_${ProfileObservationCheckpoint.digest(evidenceId).substring(0, 24)}';
 
 /// Timeline cards the host writes itself, without a model, for records that
-/// carry a ready-made `card` (calendar events, reminders, todos). Each card
+/// carry a ready-made `card` (calendar events, reminders, todos, photo days). Each card
 /// cites exactly its own record and goes through the same validation as a
 /// card a model wrote; one that does not pass, or falls outside the recent
 /// window, is left out on its own.
@@ -60,9 +60,12 @@ List<Map<String, dynamic>> hostTimelineCards(
                           'uncertainty': '',
                           'temporal': day is String
                               ? {
-                                  'kind': card['role'] == 'scheduled'
-                                      ? 'scheduled'
-                                      : 'deadline',
+                                  'kind': switch (card['role']) {
+                                    'scheduled' => 'scheduled',
+                                    // A day that already happened (photos).
+                                    'occurred' => 'event',
+                                    _ => 'deadline',
+                                  },
                                   'dates': [
                                     {
                                       'role': card['role'],

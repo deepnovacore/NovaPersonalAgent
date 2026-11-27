@@ -57,6 +57,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
             ?connector,
             ?profileGeneration,
             _permissions,
+            ?_photos,
           ]),
           builder: (context, _) => ConnectorsPage(
             language: language,
@@ -66,9 +67,28 @@ extension _ConnectorRoutes on _WorkbenchShellState {
               _permissions,
               language: language,
               onOpenSettings: () => unawaited(openAppSystemSettings()),
+              photos: _photos,
+              onOpenPhotos: _openPhotoSettings,
             ),
             mcpHub: _mcp,
             onAddBailianKey: _addBailianKey,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Connectors → Photos.
+  void _openPhotoSettings() {
+    final photos = _photos;
+    if (photos == null) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => PhotoSettingsPage(
+            photos: photos,
+            language: language,
+            onOpenSettings: () => unawaited(openAppSystemSettings()),
           ),
         ),
       ),

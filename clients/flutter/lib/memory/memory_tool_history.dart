@@ -6,7 +6,7 @@ bool isMemoryTool(Object? name) =>
 /// Tools whose personal payloads exist only during the live turn: memory and
 /// the confirmed profile/timeline projection. Durable history keeps receipts.
 bool isLiveOnlyTool(Object? name) =>
-    isMemoryTool(name) || name == 'profile_read';
+    isMemoryTool(name) || name == 'profile_read' || name == 'photos_summary';
 
 /// Durable memory receipts contain metadata only. Apply to old history too, so
 /// forgotten payloads cannot be revived from legacy tool results on restart.

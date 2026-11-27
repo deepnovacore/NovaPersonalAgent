@@ -166,6 +166,7 @@ import Network
       scopeObserver = NotificationCenter.default.addObserver(forName: NovaSpaceScope.changed, object: nil, queue: .main) { _ in updateScope() }
       updateScope()
       NovaSpaceScope.install(messenger: messenger)
+      PhotoInsight.shared.install(messenger: messenger)
     }
   }
 }
