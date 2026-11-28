@@ -34,7 +34,14 @@ struct LlmTurn: Equatable {
 
 private extension LlmTurn {
     var pictures: [UserInput.Image] {
-        images.compactMap { CIImage(data: $0, options: [.applyOrientationProperty: true]).map { UserInput.Image.ciImage($0) } }
+        images.compactMap { data in
+            CIImage(data: data, options: [.applyOrientationProperty: true]).map { image in
+                let (own, size) = (image.extent, PictureShape.padded(width: image.extent.width, height: image.extent.height))
+                guard size.width > own.width || size.height > own.height else { return .ciImage(image) }
+                let white = CIImage(color: .white).cropped(to: CGRect(origin: own.origin, size: CGSize(width: size.width, height: size.height)))
+                return .ciImage(image.composited(over: white))
+            }
+        }
     }
 }
 

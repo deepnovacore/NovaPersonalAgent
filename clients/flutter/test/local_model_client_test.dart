@@ -890,7 +890,7 @@ void main() {
         {'role': 'user', 'content': 'what colour?'},
       ], 3000);
       expect(turns.first, {'role': 'user', 'content': 'old\n[image]'});
-      expect(turns[2]['content'], '');
+      expect(turns[2]['content'], '[more images not shown: 1]');
       expect(turns[2]['images'], [
         [0, 0, 0],
         [0, 0, 0],

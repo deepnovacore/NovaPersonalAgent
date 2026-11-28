@@ -272,7 +272,7 @@ final class MiniCPMVModel: Module, VLMModel {
     }
 
     /// Text embeddings with the pictures' features written over their placeholders.
-    private func embeddings(_ ids: MLXArray, tokens: [Int], image: LMInput.ProcessedImage?) -> MLXArray {
+    private func embeddings(_ ids: MLXArray, tokens: [Int], image: LMInput.ProcessedImage?) throws -> MLXArray {
         let embedded = language.embedding(ids)
         let places = tokens.indices.filter { tokens[$0] == config.markers.image }
         guard let image, let frames = image.frames, !places.isEmpty else { return embedded }
@@ -280,6 +280,8 @@ final class MiniCPMVModel: Module, VLMModel {
         var crops: [MLXArray] = []
         let dtype = vision.embeddings.patchEmbedding.weight.dtype
         for frame in frames {
+            // Stop, or leaving the foreground (where GPU work is forbidden), ends the picture between crops.
+            try Task.checkCancellation()
             let count = frame.h * frame.w
             let patches = image.pixels[offset..<(offset + count)].asType(dtype)
             let encoded = features(patches: patches, rows: frame.h, columns: frame.w)
@@ -307,7 +309,7 @@ final class MiniCPMVModel: Module, VLMModel {
         let start = cached == 0 ? 0 : (state?[nextPositionKey] ?? cached)
         let grids = (input.image?.frames ?? []).map { (rows: $0.h, columns: $0.w) }
         let positions = MiniCPMVCanvas.positions(ids: tokens, start: start, grids: grids, markers: config.markers)
-        let embedded = embeddings(ids, tokens: tokens, image: input.image)
+        let embedded = try embeddings(ids, tokens: tokens, image: input.image)
 
         func forward(_ range: Range<Int>) -> MLXArray {
             let flat = [positions.t, positions.h, positions.w].flatMap { $0[range].map { Int32($0) } }

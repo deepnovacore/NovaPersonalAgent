@@ -123,7 +123,7 @@ const _maxImages = 2;
 /// most; the newest turn is kept even if only its end fits.
 ///
 /// The newest user message that has pictures keeps up to two of them as `images` (bytes); other
-/// pictures are only mentioned.
+/// pictures, its third and fourth included, are only mentioned.
 List<Map<String, Object>> localChatTurns(
   List<Map<String, dynamic>> messages,
   int budget,
@@ -170,8 +170,12 @@ List<Map<String, Object>> localChatTurns(
           if (image is Map && image['data'] is String)
             base64Decode(image['data'] as String),
     ];
-    if (images.isEmpty && pictures(message).isNotEmpty) {
+    // A picture the model does not get is named, so it never answers as if it had seen them all.
+    final unseen = pictures(message).length - images.length;
+    if (images.isEmpty && unseen > 0) {
       content = '$content\n[image]'.trim();
+    } else if (unseen > 0) {
+      content = '$content\n[more images not shown: $unseen]'.trim();
     }
     if (content.isEmpty && images.isEmpty) continue;
     if (turns.isNotEmpty && turns.last['role'] == role) {

@@ -27,6 +27,17 @@ final class MiniCPMVImageTests: XCTestCase {
         XCTAssertEqual(MiniCPMVImage.patches(crops[0]).values.first!, 200.0 / 255 * 2 - 1, accuracy: 1e-6)
     }
 
+    func testNarrowPicturesArePaddedToAShapeQwenReads() {
+        for (width, height) in [(1280.0, 16.0), (16, 1280), (20, 20), (8192, 1)] {
+            let size = PictureShape.padded(width: width, height: height)
+            XCTAssertGreaterThanOrEqual(min(size.width, size.height), 32)
+            XCTAssertLessThan(max(size.width, size.height) / min(size.width, size.height), 200)
+            XCTAssertTrue(size.width >= width && size.height >= height)
+        }
+        let ordinary = PictureShape.padded(width: 1179, height: 2556)
+        XCTAssertEqual([ordinary.width, ordinary.height], [1179, 2556])
+    }
+
     func testPlaceholderLayout() {
         let ids = MiniCPMVImage.placeholder(tokens: [2, 1, 1, 1, 1], grid: (2, 2), number: [7], markers: markers)
         XCTAssertEqual(ids, [7, 1, 9, 9, 2, 3, 9, 4, 3, 9, 4, 5, 3, 9, 4, 3, 9, 4])

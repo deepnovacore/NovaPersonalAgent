@@ -8,15 +8,6 @@ enum MiniCPMV {
 
     static func load(from directory: URL, using tokenizerLoader: any TokenizerLoader) async throws -> ModelContext {
         let tokenizer = try await tokenizerLoader.load(from: directory)
-        let (model, eos) = try await withCheckedThrowingContinuation { done in
-            // Reading and quantizing block, so they stay off Swift's cooperative threads.
-            DispatchQueue.global(qos: .userInitiated).async { done.resume(with: Result { try model(in: directory) }) }
-        }
-        let configuration = ModelConfiguration(directory: directory, eosTokenIds: eos)
-        return ModelContext(configuration: configuration, model: model, processor: MiniCPMVProcessor(tokenizer: tokenizer), tokenizer: tokenizer)
-    }
-
-    private static func model(in directory: URL) throws -> (MiniCPMVModel, Set<Int>) {
         func json<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
             try JSONDecoder().decode(type, from: Data(contentsOf: directory.appendingPathComponent(name)))
         }
@@ -32,7 +23,9 @@ enum MiniCPMV {
             quantization?.perLayerQuantization = Dictionary(
                 layers.map { (MiniCPMVModel.path($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
         }
-        try loadWeights(modelDirectory: directory, model: model, perLayerQuantization: quantization)
-        return (model, eos)
+        // The library's async load: off Swift's cooperative threads, and an MLX failure is thrown, not fatal.
+        try await loadWeights(modelDirectory: directory, model: model, perLayerQuantization: quantization)
+        let configuration = ModelConfiguration(directory: directory, eosTokenIds: eos)
+        return ModelContext(configuration: configuration, model: model, processor: MiniCPMVProcessor(tokenizer: tokenizer), tokenizer: tokenizer)
     }
 }
