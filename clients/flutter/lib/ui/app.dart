@@ -1239,7 +1239,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         localModel: () async {
           if (await models.readSupportDraft() != null) return null;
           final conversation = await models.read();
-          return conversation?.isLocal == true ? conversation!.model : null;
+          // Only on the model whose memory extraction was evaluated.
+          return conversation?.isLocal == true &&
+                  conversation!.model == iosLocalLlmId
+              ? conversation.model
+              : null;
         },
         // This Space's own conversations only: never the global evidence
         // hub, which also reaches other sources (calendar, photos).

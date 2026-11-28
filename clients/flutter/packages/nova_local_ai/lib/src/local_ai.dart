@@ -98,12 +98,13 @@ class NovaLocalAi {
       _channel.invokeMethod<void>('excludeFromBackup', {'path': path});
 
   // ---------------------------------------------------------------------------
-  // On-device LLM: text-only chat, no tools, one model loaded at a time.
+  // On-device LLM: chat only, no tools, one MLX model loaded at a time. Every model reads pictures.
   //
   // Wire contract (method channel `nova/local_ai/v1`, event channel `nova/local_ai/events`):
   //   llm.load     {directory: String, contextTokens: int}  completes once the model is ready.
-  //   llm.generate {id: String, messages: [{role, content}], maxTokens: int, thinking: bool}
-  //                returns immediately; roles are system/user/assistant. Output is pushed as events:
+  //   llm.generate {id: String, messages: [{role, content, images?}], maxTokens: int, thinking: bool}
+  //                returns immediately; roles are system/user/assistant; `images` is a list of encoded
+  //                pictures (bytes) on a user turn. Output is pushed as events:
   //                  {type:'llm', id, text: String}        answer delta
   //                  {type:'llm', id, reasoning: String}   thinking delta (only with thinking:true)
   //                  {type:'llm', id, done:true, promptTokens:int, outputTokens:int}   last event
@@ -146,7 +147,7 @@ class NovaLocalAi {
   /// event channel closes first. Cancelling the subscription sends
   /// `llm.cancel`; events of any other generation are ignored.
   Stream<LocalLlmEvent> llmGenerate(
-    List<Map<String, String>> messages, {
+    List<Map<String, Object>> messages, {
     int maxTokens = 1024,
     bool thinking = false,
   }) {
@@ -207,7 +208,11 @@ class NovaLocalAi {
               'id': id,
               'messages': [
                 for (final message in messages)
-                  {'role': message['role'], 'content': message['content']},
+                  {
+                    'role': message['role'],
+                    'content': message['content'],
+                    'images': ?message['images'],
+                  },
               ],
               'maxTokens': maxTokens,
               'thinking': thinking,

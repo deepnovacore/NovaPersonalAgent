@@ -1,6 +1,8 @@
 {
   "listed": [
     "qwen3.5-2b-mlx",
+    "qwen3.5-0.8b-mlx",
+    "minicpm-v4.7-1b-mlx",
     "sensevoice-small-int8",
     "kokoro-zh-en-v1.1-int8"
   ],
@@ -21,6 +23,16 @@
       "download": "unsupported_model"
     },
     "qwen3.5-2b-mlx": {
+      "installed": true,
+      "installedModel": "ok",
+      "download": "installed"
+    },
+    "qwen3.5-0.8b-mlx": {
+      "installed": true,
+      "installedModel": "ok",
+      "download": "installed"
+    },
+    "minicpm-v4.7-1b-mlx": {
       "installed": true,
       "installedModel": "ok",
       "download": "installed"

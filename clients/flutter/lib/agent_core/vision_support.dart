@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../local_models/local_model_catalog.dart';
 import 'model_catalog.dart';
 import 'model_client.dart';
 
@@ -130,11 +131,16 @@ VisionSupport visionSupportByName(String model) {
 }
 
 /// What the chosen conversation model can do with an image. No model, or the
-/// text-only experience service, counts as unsupported. So does the on-device
-/// model, which runs text-only on iOS.
+/// text-only experience service, counts as unsupported. Every on-device model
+/// the app offers reads pictures.
 Future<VisionSupport> visionSupportFor(ModelConfiguration? config) async {
-  if (config == null || config.isLocal || config.isExperienceGateway) {
+  if (config == null || config.isExperienceGateway) {
     return VisionSupport.unsupported;
+  }
+  if (config.isLocal) {
+    return iosLocalLlmIds.contains(config.model)
+        ? VisionSupport.supported
+        : VisionSupport.unsupported;
   }
   final known = await VisionCapabilityCache.lookup(
     config.endpoint,

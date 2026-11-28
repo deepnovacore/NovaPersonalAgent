@@ -112,12 +112,19 @@ String? _hostLanguage(List<Map<String, dynamic>> messages) {
   return null;
 }
 
-/// The conversation as plain text turns the on-device model can take: system, user and
-/// assistant text only (tool calls, tool results and images are dropped), consecutive turns of
-/// one role merged, and only the newest turns that fit [budget] characters. One character is
-/// counted as one token, which errs on the safe side for Chinese text. The system prompt is
-/// always kept, cut to half the budget at most; the newest turn is kept even if only its end fits.
-List<Map<String, String>> localChatTurns(
+/// What one picture takes of the context at most: the engine scales it to 512 tokens or fewer.
+const localImageTokens = 512;
+const _maxImages = 2;
+
+/// The conversation as the turns the on-device model can take: system, user and assistant text
+/// (tool calls and tool results are dropped), consecutive turns of one role merged, and only the
+/// newest turns that fit [budget] characters. One character is counted as one token, which errs
+/// on the safe side for Chinese text. The system prompt is always kept, cut to half the budget at
+/// most; the newest turn is kept even if only its end fits.
+///
+/// The newest user message that has pictures keeps up to two of them as `images` (bytes); other
+/// pictures, its third and fourth included, are only mentioned.
+List<Map<String, Object>> localChatTurns(
   List<Map<String, dynamic>> messages,
   int budget,
 ) {
@@ -133,38 +140,80 @@ List<Map<String, String>> localChatTurns(
     for (final message in messages)
       if (message['role'] == 'system') text(message['content']).trim(),
   ].where((value) => value.isNotEmpty).join('\n\n');
-  final turns = <Map<String, String>>[];
+  List<Object?> pictures(Map<String, dynamic> message) {
+    final images = message['_nova_images'];
+    return message['role'] == 'user' && images is List ? images : const [];
+  }
+
+  final shown = messages
+      .where((message) => pictures(message).isNotEmpty)
+      .lastOrNull;
+  Map<String, Object> turn(
+    String role,
+    String content,
+    List<Uint8List> images,
+  ) => {
+    'role': role,
+    'content': content,
+    if (images.isNotEmpty) 'images': images,
+  };
+  List<Uint8List> imagesOf(Map<String, Object> turn) =>
+      turn['images'] as List<Uint8List>? ?? const [];
+  final turns = <Map<String, Object>>[];
   for (final message in messages) {
     final role = message['role'];
     if (role != 'user' && role != 'assistant') continue;
-    final content = text(message['content']).trim();
-    if (content.isEmpty) continue;
+    var content = text(message['content']).trim();
+    final images = [
+      if (identical(message, shown))
+        for (final image in pictures(message).take(_maxImages))
+          if (image is Map && image['data'] is String)
+            base64Decode(image['data'] as String),
+    ];
+    // A picture the model does not get is named, so it never answers as if it had seen them all.
+    final unseen = pictures(message).length - images.length;
+    if (images.isEmpty && unseen > 0) {
+      content = '$content\n[image]'.trim();
+    } else if (unseen > 0) {
+      content = '$content\n[more images not shown: $unseen]'.trim();
+    }
+    if (content.isEmpty && images.isEmpty) continue;
     if (turns.isNotEmpty && turns.last['role'] == role) {
-      turns.last = {
-        'role': role as String,
-        'content': '${turns.last['content']}\n\n$content',
-      };
+      turns.last = turn(
+        role as String,
+        '${turns.last['content']}\n\n$content'.trim(),
+        [...imagesOf(turns.last), ...images],
+      );
     } else {
-      turns.add({'role': role as String, 'content': content});
+      turns.add(turn(role as String, content, images));
     }
   }
   final keptSystem = system.length > budget ~/ 2
       ? system.substring(0, budget ~/ 2)
       : system;
   var remaining = budget - keptSystem.length;
-  final kept = <Map<String, String>>[];
-  for (final turn in turns.reversed) {
-    final content = turn['content']!;
-    if (content.length <= remaining) {
-      kept.add(turn);
-      remaining -= content.length;
+  final kept = <Map<String, Object>>[];
+  for (final candidate in turns.reversed) {
+    final content = candidate['content'] as String;
+    final images = imagesOf(candidate);
+    final cost = content.length + images.length * localImageTokens;
+    if (cost <= remaining) {
+      kept.add(candidate);
+      remaining -= cost;
       continue;
     }
     if (kept.isEmpty && remaining > 0) {
-      kept.add({
-        'role': turn['role']!,
-        'content': content.substring(content.length - remaining),
-      });
+      // The pictures of the newest turn go before its text, if they fit at all.
+      final room = remaining - images.length * localImageTokens;
+      final fits = room >= 0;
+      final length = math.min(content.length, fits ? room : remaining);
+      kept.add(
+        turn(
+          candidate['role'] as String,
+          content.substring(content.length - length),
+          fits ? images : const [],
+        ),
+      );
     }
     break;
   }
