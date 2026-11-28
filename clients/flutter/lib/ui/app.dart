@@ -115,6 +115,7 @@ import '../agent_core/ios_model_client.dart';
 import '../agent_core/model_activity.dart';
 import '../context/evidence_source.dart';
 import '../context/local_evidence_sources.dart';
+import '../local_models/local_model_catalog.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
 import '../local_models/local_model_selections.dart';
@@ -1223,7 +1224,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         localModel: () async {
           if (await models.readSupportDraft() != null) return null;
           final conversation = await models.read();
-          return conversation?.isLocal == true ? conversation!.model : null;
+          // Only on the model whose memory extraction was evaluated.
+          return conversation?.isLocal == true &&
+                  conversation!.model == iosLocalLlmId
+              ? conversation.model
+              : null;
         },
         // This Space's own conversations only: never the global evidence
         // hub, which also reaches other sources (calendar, photos).

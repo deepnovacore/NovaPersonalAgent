@@ -86,7 +86,8 @@ public final class NovaLocalAiPlugin: NSObject, FlutterPlugin, FlutterStreamHand
             guard let id = string("id"), let raw = args["messages"] as? [[String: Any]], let maxTokens = (args["maxTokens"] as? NSNumber)?.intValue, maxTokens > 0 else { return invalid() }
             let messages = raw.compactMap { item -> LlmTurn? in
                 guard let role = item["role"] as? String, let content = item["content"] as? String else { return nil }
-                return LlmTurn(role: role, content: content)
+                let images = (item["images"] as? [FlutterStandardTypedData])?.map(\.data) ?? []
+                return LlmTurn(role: role, content: content, images: images)
             }
             guard messages.count == raw.count else { return invalid() }
             result(llm.generate(id: id, owner: token, messages: messages, maxTokens: maxTokens, thinking: args["thinking"] as? Bool ?? false).map(Self.flutterError))

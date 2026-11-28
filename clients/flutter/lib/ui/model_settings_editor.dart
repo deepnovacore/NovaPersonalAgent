@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, setEquals;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -144,30 +144,39 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   bool get _offersAccounts => widget.accounts != null;
   bool get _chatGptActive => _accountInUse == AccountRoute.chatGpt;
 
-  /// The stored record names the on-device model. It is dormant while a
+  /// The on-device model the stored record names. It is dormant while a
   /// ChatGPT account is active.
-  late var _localStored = widget.view.localModel == iosLocalLlmId;
+  late var _localModel = widget.view.localModel;
+  late var _localStored = iosLocalLlmIds.contains(_localModel);
 
   /// Whether conversations run on the on-device model now.
   bool get _localActive => _localStored && _accountInUse == null;
 
-  /// Only the conversation lane, and only where this device can run the model:
-  /// a device that cannot gets no segment at all, not a disabled one.
-  late final bool _offersLocal = () {
+  /// Only the conversation lane, and only the models this device can run: a
+  /// device that can run none gets no segment at all, not a disabled one.
+  late final List<String> _localOffered = () {
     final manager = widget.localModels;
-    final model = manager?.catalog.find(iosLocalLlmId);
-    return manager != null &&
-        !widget.view.canFollow &&
-        model != null &&
-        model.runsOnIos &&
-        model.iosFit(manager.ramBytes) != LocalModelFit.unsupported;
+    if (manager == null || widget.view.canFollow) return const <String>[];
+    return [
+      for (final id in iosLocalLlmIds)
+        if (manager.catalog.find(id) case final model?
+            when model.runsOnIos &&
+                model.iosFit(manager.ramBytes) != LocalModelFit.unsupported)
+          id,
+    ];
   }();
-  late var _localInstalled = _offersLocal && _localIsInstalled();
+  bool get _offersLocal => _localOffered.isNotEmpty;
+  late var _localInstalled = _localInstalledNow();
   StreamSubscription<LocalModelEvent>? _localEvents;
 
-  bool _localIsInstalled() {
+  Set<String> _localInstalledNow() => {
+    for (final id in _localOffered)
+      if (_localIsInstalled(id)) id,
+  };
+
+  bool _localIsInstalled(String id) {
     try {
-      return widget.localModels!.installed(iosLocalLlmId);
+      return widget.localModels!.installed(id);
     } catch (_) {
       return false;
     }
@@ -238,12 +247,12 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       // without leaving the page.
       _localEvents = widget.localModels!.events.listen((event) {
         if (event is! LocalModelStateEvent ||
-            event.id != iosLocalLlmId ||
+            !_localOffered.contains(event.id) ||
             !mounted) {
           return;
         }
-        final installed = _localIsInstalled();
-        if (installed != _localInstalled) {
+        final installed = _localInstalledNow();
+        if (!setEquals(installed, _localInstalled)) {
           setState(() => _localInstalled = installed);
         }
       });
@@ -431,7 +440,8 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _model.text = next.model;
       _protocol = next.protocol;
       _key.clear();
-      _localStored = next.localModel == iosLocalLlmId;
+      _localModel = next.localModel;
+      _localStored = iosLocalLlmIds.contains(_localModel);
       _error = null;
     });
     _dirty = _snapshot();
@@ -502,19 +512,20 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     }
   }
 
-  Future<void> _selectLocal() async {
-    if (_held || _localActive) return;
+  Future<void> _selectLocal(String id) async {
+    if (_held || (_localActive && _localModel == id)) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.backend.useLocal(iosLocalLlmId);
+      await widget.backend.useLocal(id);
       if (!mounted) return;
       _dropUndo();
       // useLocal also leaves ChatGPT account mode, as saving an API key does.
       setState(() {
         _saving = false;
+        _localModel = id;
         _localStored = true;
         _accountInUse = null;
       });
@@ -530,9 +541,34 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     }
   }
 
-  List<Widget> _localPanel() {
+  Widget _localRow(String id) {
     final manager = widget.localModels!;
-    final model = manager.model(iosLocalLlmId);
+    if (!_localInstalled.contains(id)) {
+      return LocalModelRow.chat(manager, id: id, language: widget.language);
+    }
+    final model = manager.model(id);
+    final active = _localActive && _localModel == id;
+    return Semantics(
+      container: true,
+      selected: active,
+      inMutuallyExclusiveGroup: true,
+      child: NovaTile(
+        key: ValueKey(
+          id == iosLocalLlmId ? 'model.local.select' : 'model.local.select.$id',
+        ),
+        surface: Nova.sheetCell,
+        leading: NovaIconTile(LucideIcons.cpu),
+        title: model.name,
+        subtitle: Text(localModelSize(model.iosDownloadBytes)),
+        trailing: active
+            ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
+            : null,
+        onTap: _held || active ? null : () => _selectLocal(id),
+      ),
+    );
+  }
+
+  List<Widget> _localPanel() {
     return [
       NovaSection(
         surface: Nova.sheetCell,
@@ -540,30 +576,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
           '只能聊天，办事请用云端模型。',
           'Chat only. For things to get done, use a cloud model.',
         ),
-        children: [
-          if (_localInstalled)
-            Semantics(
-              container: true,
-              selected: _localActive,
-              inMutuallyExclusiveGroup: true,
-              child: NovaTile(
-                key: const ValueKey('model.local.select'),
-                surface: Nova.sheetCell,
-                leading: NovaIconTile(LucideIcons.cpu),
-                title: model.name,
-                subtitle: Text(
-                  '${t('在这台手机上运行', 'Runs on this phone')} · '
-                  '${localModelSize(model.iosDownloadBytes)}',
-                ),
-                trailing: _localActive
-                    ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
-                    : null,
-                onTap: _held || _localActive ? null : _selectLocal,
-              ),
-            )
-          else
-            LocalModelRow.chat(manager, language: widget.language),
-        ],
+        children: [for (final id in _localOffered) _localRow(id)],
       ),
     ];
   }

@@ -45,7 +45,7 @@ LocalModelManager installedManager(
 class FakeLlm implements LocalLlmEngine {
   final loads = <(String, int)>[];
   final generations =
-      <({List<Map<String, String>> messages, int maxTokens, bool thinking})>[];
+      <({List<Map<String, Object>> messages, int maxTokens, bool thinking})>[];
   int cancels = 0, unloads = 0, cancelledStreams = 0;
   Object? loadError;
   Completer<void>? loadGate, cancelGate;
@@ -68,7 +68,7 @@ class FakeLlm implements LocalLlmEngine {
 
   @override
   Stream<LocalLlmEvent> generate(
-    List<Map<String, String>> messages, {
+    List<Map<String, Object>> messages, {
     int maxTokens = 1024,
     bool thinking = false,
   }) {

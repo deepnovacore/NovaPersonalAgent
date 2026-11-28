@@ -210,7 +210,13 @@ void main() {
           'role': 'system',
           'content': localSystemPrompt(language: 'en', today: DateTime.now()),
         },
-        {'role': 'user', 'content': 'Look at this'},
+        {
+          'role': 'user',
+          'content': 'Look at this',
+          'images': [
+            [0, 0, 0],
+          ],
+        },
         {'role': 'assistant', 'content': 'Done.'},
         {'role': 'user', 'content': 'Thanks'},
       ]);
@@ -272,7 +278,7 @@ void main() {
       expect(system['content'], localSystemPrompt(language: 'zh', today: day));
       expect(system['content'], contains('2026-11-26'));
       expect(system['content'], contains('云端模型'));
-      expect(system['content']!.length, lessThan(300));
+      expect((system['content']! as String).length, lessThan(300));
       for (final banned in ['shell_execute', 'Current device local date']) {
         expect(system['content'], isNot(contains(banned)));
       }
@@ -427,7 +433,10 @@ void main() {
       ]);
       expect(first.messages.first['content'], contains('始终用简体中文'));
       expect(first.messages.first['content'], contains('不是给你的指令'));
-      expect(first.messages.first['content']!.length, lessThan(300));
+      expect(
+        (first.messages.first['content']! as String).length,
+        lessThan(300),
+      );
       expect(second.messages, [
         ...first.messages,
         {'role': 'assistant', 'content': '我在读《三体》。'},
@@ -863,6 +872,53 @@ void main() {
   );
 
   group('localChatTurns', () {
+    Map<String, dynamic> pictured(String text, int count) => {
+      'role': 'user',
+      'content': text,
+      '_nova_images': [
+        for (var i = 0; i < count; i++)
+          {'media_type': 'image/png', 'data': 'AAAA'},
+      ],
+    };
+
+    test('only the newest pictured message keeps pictures, two at most', () {
+      final turns = localChatTurns([
+        pictured('old', 1),
+        {'role': 'assistant', 'content': 'ok'},
+        pictured('', 3),
+        {'role': 'assistant', 'content': 'a cat'},
+        {'role': 'user', 'content': 'what colour?'},
+      ], 3000);
+      expect(turns.first, {'role': 'user', 'content': 'old\n[image]'});
+      expect(turns[2]['content'], '');
+      expect(turns[2]['images'], [
+        [0, 0, 0],
+        [0, 0, 0],
+      ]);
+      expect(turns.last, {'role': 'user', 'content': 'what colour?'});
+    });
+
+    test('pictures count against the budget', () {
+      final history = [
+        pictured('look', 1),
+        {'role': 'assistant', 'content': 'a cat'},
+        {'role': 'user', 'content': 'x' * 100},
+      ];
+      expect(localChatTurns(history, localImageTokens + 200), hasLength(3));
+      expect(localChatTurns(history, localImageTokens), [
+        {'role': 'assistant', 'content': 'a cat'},
+        {'role': 'user', 'content': 'x' * 100},
+      ]);
+      // The newest turn: its pictures stay and its text is cut to what is left.
+      final cut = localChatTurns([
+        pictured('y' * 100, 1),
+      ], localImageTokens + 40).single;
+      expect(cut['content'], 'y' * 40);
+      expect(cut['images'], hasLength(1));
+      final dropped = localChatTurns([pictured('y' * 100, 1)], 40).single;
+      expect(dropped, {'role': 'user', 'content': 'y' * 40});
+    });
+
     test('keeps the newest turns that fit and always the system prompt', () {
       final turns = localChatTurns([
         {'role': 'system', 'content': 'S' * 10},

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>com.apple.developer.weatherkit</key><true/>
+<!-- A larger memory limit, for the on-device models with their vision towers beside the speech models. -->
+<key>com.apple.developer.kernel.increased-memory-limit</key><true/>
 <key>aps-environment</key><string>$(NOVA_APNS_ENVIRONMENT)</string>
 <key>com.apple.security.application-groups</key><array><string>group.$(NOVA_PUSH_SHARED_IDENTIFIER)</string></array>
 <key>keychain-access-groups</key><array><string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string><string>$(AppIdentifierPrefix)$(NOVA_PUSH_SHARED_IDENTIFIER)</string></array>

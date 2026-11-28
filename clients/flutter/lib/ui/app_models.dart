@@ -243,12 +243,14 @@ extension _ModelRoutes on _WorkbenchShellState {
                                 selections: selections,
                                 canDelete: canDelete,
                               ),
-                              LocalModelRow.chat(
-                                localModels,
-                                language: language,
-                                selections: selections,
-                                canDelete: canDelete,
-                              ),
+                              for (final id in localChatModelRows(localModels))
+                                LocalModelRow.chat(
+                                  localModels,
+                                  id: id,
+                                  language: language,
+                                  selections: selections,
+                                  canDelete: canDelete,
+                                ),
                             ],
                           ),
                       ],

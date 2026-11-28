@@ -90,6 +90,7 @@ flutter:
     - assets/personas/mallow.webp
     - assets/personas/pip.webp
     - assets/licenses/NovaDocumentSansSC-OFL.txt
+    - assets/licenses/mlx-vlm-MIT.txt
     # Agent browser page script, adapted from Mika (Apache-2.0).
     - assets/browser/page.js
     - assets/local_models/catalog.json

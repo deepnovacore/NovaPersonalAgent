@@ -222,7 +222,9 @@ void main() {
       expect(find.text('Offline voice and on-device chat'), findsOneWidget);
       expect(find.text('Offline voice'), findsOneWidget);
       expect(find.text('Installed'), findsOneWidget);
-      expect(find.text('On-device chat model'), findsOneWidget);
+      for (final name in ['Qwen3.5 2B', 'Qwen3.5 0.8B', 'MiniCPM-V 4.7 1B']) {
+        expect(find.text(name), findsOneWidget);
+      }
       expect(find.textContaining('On-device models only chat'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();

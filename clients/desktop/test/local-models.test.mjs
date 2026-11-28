@@ -87,7 +87,7 @@ test('the MLX entry is for iOS only: mirrored per file and invisible to the desk
   }
   const desktop = loadDesktopCatalog()
   assert.ok(desktop.models.every(model => model.engine !== 'mlx'))
-  assert.equal(desktop.models.length, loadCatalog().models.length - 1)
+  assert.equal(desktop.models.length, loadCatalog().models.filter(model => model.engine !== 'mlx').length)
   for (const ramGB of [8, 16, 64]) {
     assert.notEqual(defaultLocalSelection(desktop, {platform: 'macos', ramBytes: ramGB * GIB, arch: 'arm64'}).llm, 'qwen3.5-2b-mlx')
   }

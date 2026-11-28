@@ -1,7 +1,7 @@
 import Foundation
 import MLX
-import MLXLLM
 import MLXLMCommon
+import MLXVLM
 import Tokenizers
 import UIKit
 
@@ -26,7 +26,29 @@ private struct TokenizerDirectory: TokenizerLoader {
     }
 }
 
-struct LlmTurn: Equatable { let role: String, content: String }
+/// One conversation turn. [images] are encoded pictures (JPEG, PNG, HEIC…) of a user turn.
+struct LlmTurn: Equatable {
+    let role: String, content: String
+    var images: [Data] = []
+}
+
+private extension LlmTurn {
+    var pictures: [UserInput.Image] {
+        images.compactMap { CIImage(data: $0, options: [.applyOrientationProperty: true]).map { UserInput.Image.ciImage($0) } }
+    }
+}
+
+/// How a picture is scaled before a Qwen model reads it: to at most 512 of its 32-pixel tokens, the share of the
+/// context the app budgets per picture. The session's default would shrink it to 512 pixels a side, too small to read
+/// a screenshot. MiniCPM-V slices pictures itself and ignores this.
+private let pictureProcessing = UserInput.Processing(maxPixels: 512 * 32 * 32)
+
+/// The model directory's `model_type`, which decides how it is loaded.
+private func modelType(of directory: String) -> String? {
+    struct Config: Decodable { let model_type: String }
+    let data = try? Data(contentsOf: URL(fileURLWithPath: directory).appendingPathComponent("config.json"))
+    return data.flatMap { try? JSONDecoder().decode(Config.self, from: $0) }?.model_type
+}
 
 /// The process's one MLX model and at most one generation at a time, shared by every Flutter engine's plugin instance
 /// (the app's and the headless schedule engine's), so a second engine never loads a second model. All state is
@@ -40,6 +62,8 @@ final class LlmEngine {
         self?.observers[owner]?(fields.merging(["type": "llm", "id": id]) { current, _ in current })
     }
     private var container: ModelContainer?
+    /// The loaded model is MiniCPM-V, which samples as its model card says.
+    private var isMiniCPM = false
     private var loading: Task<Void, Never>?
     /// The session keeps the KV cache of `transcript`; a request that extends it only encodes the new turn.
     private var session: ChatSession?
@@ -92,8 +116,16 @@ final class LlmEngine {
         MLX.Memory.cacheLimit = Self.cacheLimit
         loading = Task { [weak self] in
             let outcome: Result<ModelContainer, Error>
-            do { outcome = .success(try await loadModelContainer(from: URL(fileURLWithPath: directory, isDirectory: true), using: TokenizerDirectory())) }
-            catch { outcome = .failure(error) }
+            let folder = URL(fileURLWithPath: directory, isDirectory: true)
+            let miniCPM = modelType(of: directory) == MiniCPMV.modelType
+            do {
+                // Every model reads pictures. A vision tower is read into memory with the first picture.
+                if miniCPM {
+                    outcome = .success(ModelContainer(context: try await MiniCPMV.load(from: folder, using: TokenizerDirectory())))
+                } else {
+                    outcome = .success(try await VLMModelFactory.shared.loadContainer(from: folder, using: TokenizerDirectory()))
+                }
+            } catch { outcome = .failure(error) }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 var failure: LocalAiError?
@@ -103,7 +135,7 @@ final class LlmEngine {
                 self.loading = nil
                 switch finished.outcome {
                 case .loaded:
-                    if case .success(let container) = outcome { self.container = container }
+                    if case .success(let container) = outcome { self.container = container; self.isMiniCPM = miniCPM }
                     finished.waiters.forEach { $0(nil) }
                 case .failed(let error):
                     finished.waiters.forEach { $0(error) }
@@ -133,10 +165,17 @@ final class LlmEngine {
                 var parameters = GenerateParameters()
                 parameters.maxTokens = maxTokens
                 parameters.maxKVSize = contextTokens
+                if self.isMiniCPM {
+                    // The model card's sampling.
+                    parameters.temperature = 0.7
+                    parameters.topP = 0.95
+                    parameters.topK = 100
+                    parameters.repetitionPenalty = 1.03
+                }
                 active = ChatSession(
                     container, instructions: instructions,
-                    history: prior.map { $0.role == "assistant" ? Chat.Message.assistant($0.content) : Chat.Message.user($0.content) },
-                    generateParameters: parameters, additionalContext: ["enable_thinking": thinking])
+                    history: prior.map { $0.role == "assistant" ? Chat.Message.assistant($0.content) : Chat.Message.user($0.content, images: $0.pictures) },
+                    generateParameters: parameters, processing: pictureProcessing, additionalContext: ["enable_thinking": thinking])
                 self.sessionKey = key
             }
             // Until the turn completes the session's cache no longer matches any transcript we know.
@@ -147,7 +186,7 @@ final class LlmEngine {
                 var failure: String?
                 var counts = (prompt: 0, output: 0)
                 do {
-                    for try await item in active.streamDetails(to: prompt.content) {
+                    for try await item in active.streamDetails(to: prompt.content, images: prompt.pictures) {
                         if Task.isCancelled { break }
                         switch item {
                         case .chunk(let text):

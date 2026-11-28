@@ -17,7 +17,7 @@ abstract interface class LocalLlmEngine {
   /// Fails with a [PlatformException] carrying the engine's error code; cancelling the
   /// subscription cancels the generation.
   Stream<LocalLlmEvent> generate(
-    List<Map<String, String>> messages, {
+    List<Map<String, Object>> messages, {
     int maxTokens = 1024,
     bool thinking = false,
   });
@@ -57,7 +57,7 @@ class _PluginLlm implements LocalLlmEngine {
       _ai.llmLoad(directory: directory, contextTokens: contextTokens);
   @override
   Stream<LocalLlmEvent> generate(
-    List<Map<String, String>> messages, {
+    List<Map<String, Object>> messages, {
     int maxTokens = 1024,
     bool thinking = false,
   }) => _ai.llmGenerate(messages, maxTokens: maxTokens, thinking: thinking);
@@ -397,7 +397,7 @@ class LocalRuntime with WidgetsBindingObserver {
   /// with `cancelled` and is repeated by its caller later.
   Stream<LocalLlmEvent> generate(
     int epoch,
-    List<Map<String, String>> messages, {
+    List<Map<String, Object>> messages, {
     int maxTokens = 1024,
     bool thinking = false,
   }) {

@@ -14,6 +14,21 @@ String localModelSize(int bytes) => bytes >= 1000000000
     ? '${(bytes / 1000000000).toStringAsFixed(2)} GB'
     : '${(bytes / 1000000).round()} MB';
 
+/// The chat models a phone with [manager]'s memory can run; the default alone
+/// when it can run none, so one row says why.
+List<String> localChatModelRows(LocalModelManager manager) {
+  final fitting = [
+    for (final id in iosLocalLlmIds)
+      if (manager.catalog.find(id)?.iosFit(manager.ramBytes) !=
+          LocalModelFit.unsupported)
+        id,
+  ];
+  return fitting.isEmpty ? const [iosLocalLlmId] : fitting;
+}
+
+/// The default model keeps the plain `chat` keys.
+String _chatKey(String id) => id == iosLocalLlmId ? 'chat' : 'chat.$id';
+
 /// The disk-full message the manager last reported per model; it carries the
 /// space still needed, which the status alone does not.
 final _lastErrors = <String, String>{};
@@ -50,17 +65,18 @@ class LocalModelRow extends StatefulWidget {
     canDelete: canDelete,
   );
 
-  /// The one on-device chat model.
+  /// One of the on-device chat models ([iosLocalLlmIds]).
   factory LocalModelRow.chat(
     LocalModelManager manager, {
     Key? key,
+    String id = iosLocalLlmId,
     String language = 'zh',
     LocalModelSelections? selections,
     bool Function()? canDelete,
   }) => LocalModelRow._(
-    key: key ?? const ValueKey('localModels.chat'),
+    key: key ?? ValueKey('localModels.${_chatKey(id)}'),
     manager: manager,
-    ids: const [iosLocalLlmId],
+    ids: [id],
     voicePack: false,
     language: language,
     selections: selections,
@@ -211,7 +227,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
   Future<String?> _askAboutCellular() {
     final name = widget.voicePack
         ? t('离线语音', 'Offline voice')
-        : t('本地对话模型', 'The on-device chat model');
+        : _models.single.name;
     final size = localModelSize(_total);
     return showModalBottomSheet<String>(
       context: context,
@@ -241,7 +257,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
                 padding: const EdgeInsets.fromLTRB(4, 8, 4, 16),
                 child: Text(
                   t(
-                    '$name约 $size，用流量下载会用掉这么多。可以等连上 Wi-Fi 再自动下载。',
+                    '$name${widget.voicePack ? '' : ' '}约 $size，用流量下载会用掉这么多。可以等连上 Wi-Fi 再自动下载。',
                     '$name is about $size, and downloading it now uses that much data. It can download by itself once you are on Wi-Fi.',
                   ),
                   style: TextStyle(
@@ -543,7 +559,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
   Widget build(BuildContext context) {
     final title = widget.voicePack
         ? t('离线语音', 'Offline voice')
-        : t('本地对话模型', 'On-device chat model');
+        : _models.single.name;
     final icon = widget.voicePack ? LucideIcons.mic : LucideIcons.cpu;
     final size = localModelSize(_total);
     final summary = widget.voicePack
@@ -551,8 +567,8 @@ class _LocalModelRowState extends State<LocalModelRow> {
             '没网也能语音输入和朗读 · $size',
             'Voice input and read-aloud without a network · $size',
           )
-        : '${_models.single.name} · $size';
-    final key = widget.voicePack ? 'voicePack' : 'chat';
+        : size;
+    final key = widget.voicePack ? 'voicePack' : _chatKey(widget.ids.single);
 
     final unsupported = _models.where(
       (model) => model.iosFit(_manager.ramBytes) == LocalModelFit.unsupported,
