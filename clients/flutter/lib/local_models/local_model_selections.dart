@@ -4,7 +4,14 @@ import '../voice/voice_settings.dart';
 import 'local_runtime.dart';
 
 /// A saved choice that runs on an on-device model.
-enum LocalModelUse { conversation, dictation, readAloud }
+enum LocalModelUse {
+  conversation,
+  dictation,
+  readAloud,
+
+  /// Calls think with it ([FastLlmProtocol.local]).
+  calls,
+}
 
 /// What deleting a set of models would take away, said before it happens.
 class LocalModelUsage {
@@ -63,6 +70,9 @@ class SettingsLocalModelSelections implements LocalModelSelections {
       if (draft.ttsProvider == SpeechProvider.local &&
           ids.contains(draft.tts.model)) {
         uses.add(LocalModelUse.readAloud);
+      }
+      if (draft.localFastLlm && ids.contains(draft.fastLlm.model)) {
+        uses.add(LocalModelUse.calls);
       }
     }
     var ready = false;

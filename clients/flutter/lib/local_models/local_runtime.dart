@@ -269,13 +269,14 @@ class LocalRuntime with WidgetsBindingObserver {
     }
   }
 
-  /// Whether [id] is installed and [LocalModel.runsOnIos].
+  /// Whether [id] is installed and [LocalModel.runsOnIos]. An earlier version of it
+  /// ([LocalModelManager.outdated]) still counts: it keeps working until its update replaces it.
   Future<bool> installed(String id) async {
     try {
       final manager = await this.manager();
       return manager != null &&
           manager.model(id).runsOnIos &&
-          manager.installed(id);
+          manager.runnable(id);
     } catch (_) {
       return false;
     }
@@ -297,7 +298,7 @@ class LocalRuntime with WidgetsBindingObserver {
         '这个模型不能在这台设备上运行',
       );
     }
-    if (model == null || model.stage != stage || !manager.installed(id)) {
+    if (model == null || model.stage != stage || !manager.runnable(id)) {
       throw const LocalModelException('local_model_missing', '本地模型尚未下载');
     }
     return (model: model, directory: manager.modelDirectory(id));

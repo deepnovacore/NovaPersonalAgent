@@ -772,7 +772,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       SnackBar(
         key: const ValueKey('offlineVoice.adopted'),
         duration: const Duration(seconds: 8),
-        content: Text(_t('已改用离线语音', 'Now using offline voice')),
+        content: Text(
+          adoption.adopted?.localFastLlm == true
+              ? _t('通话已改为全程离线', 'Calls now run fully offline')
+              : _t('已改用离线语音', 'Now using offline voice'),
+        ),
         action: SnackBarAction(
           key: const ValueKey('offlineVoice.undo'),
           label: _t('撤销', 'Undo'),
@@ -2132,6 +2136,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         personalContext: personal,
         language: language,
       );
+      // Only once the call is admitted and the microphone allowed: a refused
+      // call must not leave the model loading.
+      if (call.active || call.connecting) prewarmVoiceModel(config);
     } catch (_) {
       if (mounted) {
         setState(

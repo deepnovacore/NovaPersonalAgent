@@ -316,10 +316,23 @@ class _LocalModelRowState extends State<LocalModelRow> {
   /// What deleting does for this person, in their terms.
   String _deleteConsequence(LocalModelUsage? usage) {
     final uses = usage?.uses ?? const <LocalModelUse>{};
+    if (uses.contains(LocalModelUse.conversation) &&
+        uses.contains(LocalModelUse.calls)) {
+      return t(
+        '对话和离线通话都在用这个模型。删除后两边都要重新选择模型。',
+        'Chat and offline calls both use this model. After deleting, choose a model for each again.',
+      );
+    }
     if (uses.contains(LocalModelUse.conversation)) {
       return t(
         '对话正在用这个模型。删除后对话会停用本地模型，需要重新选择模型。',
         'Conversations use this model now. Deleting it turns off on-device chat; you will need to choose a model again.',
+      );
+    }
+    if (uses.contains(LocalModelUse.calls)) {
+      return t(
+        '离线通话正在用它来回答。删除后通话要先在语音服务里选好语音对话模型。',
+        'Offline calls answer with it now. After deleting, choose a voice model in Voice services before calling.',
       );
     }
     final dictation = uses.contains(LocalModelUse.dictation);
@@ -765,7 +778,22 @@ class _LocalModelRowState extends State<LocalModelRow> {
     }
 
     final kept = _received;
-    if (kept > 0) {
+    // A model swapped under the same id: the older copy still sits there.
+    final update = widget.ids.any((id) {
+      try {
+        return _manager.outdated(id);
+      } catch (_) {
+        return false;
+      }
+    });
+    // With an update waiting, only bytes of a member still to come make a
+    // paused download; an installed member's own size would hide 「更新」.
+    final partial = widget.ids.any(
+      (id) =>
+          _status[id]?.state != LocalModelState.installed &&
+          (_status[id]?.receivedBytes ?? 0) > 0,
+    );
+    if (kept > 0 && (!update || partial)) {
       return NovaTile(
         surface: Nova.sheetCell,
         leading: NovaIconTile(icon),
@@ -789,9 +817,11 @@ class _LocalModelRowState extends State<LocalModelRow> {
       surface: Nova.sheetCell,
       leading: NovaIconTile(icon),
       title: title,
-      subtitle: Text(summary),
+      subtitle: Text(
+        update ? t('有新版本 · $size', 'Update available · $size') : summary,
+      ),
       trailing: _pill(
-        t('下载', 'Download'),
+        update ? t('更新', 'Update') : t('下载', 'Download'),
         _download,
         key: ValueKey('localModels.$key.download'),
       ),

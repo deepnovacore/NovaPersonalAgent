@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/local_models/local_model_manager.dart';
+import 'package:nova_mobile/local_models/offline_voice_auto_enable.dart';
 import 'package:nova_mobile/local_models/local_model_selections.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/ui/local_model_row.dart';
@@ -35,6 +37,12 @@ class _FakeManager extends LocalModelManager {
       );
 
   final states = <String, LocalModelStatus>{};
+
+  /// Ids with an earlier version on disk (see [LocalModelManager.outdated]).
+  final older = <String>{};
+
+  @override
+  bool outdated(String id) => older.contains(id) && !installed(id);
   final _out = StreamController<LocalModelEvent>.broadcast();
   final calls = <String>[];
 
@@ -435,6 +443,17 @@ void main() {
         expect(_key('localModels.voicePack.resume'), findsOneWidget);
       },
     );
+
+    testWidgets('an earlier speech model beside an installed voice offers '
+        'an update, not a paused download', (tester) async {
+      final manager = _FakeManager()
+        ..put(iosDefaultTtsId, LocalModelState.installed)
+        ..older.add(iosDefaultAsrId);
+      await _pumpRow(tester, LocalModelRow.voicePack(manager));
+      expect(_key('localModels.voicePack.resume'), findsNothing);
+      expect(find.text('更新'), findsOneWidget);
+      expect(find.textContaining('有新版本'), findsOneWidget);
+    });
 
     testWidgets('closing the page mid-download still installs the whole pack', (
       tester,
@@ -863,7 +882,10 @@ void main() {
   });
 
   group('voice settings', () {
-    setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+    });
 
     Future<void> openSheet(
       WidgetTester tester,
@@ -959,6 +981,171 @@ void main() {
         expect(find.text('Gemini'), findsWidgets);
       },
     );
+
+    group('thinking on 「本机离线」', () {
+      const offline = VoiceConfiguration(
+        pipeline: VoicePipeline.cascaded,
+        asrProvider: SpeechProvider.local,
+        asr: VoiceServiceConfiguration(model: iosDefaultAsrId),
+        ttsProvider: SpeechProvider.local,
+        tts: VoiceServiceConfiguration(model: iosDefaultTtsId),
+      );
+      bool checked(String key) => find
+          .descendant(of: _key(key), matching: find.byIcon(LucideIcons.check))
+          .evaluate()
+          .isNotEmpty;
+
+      testWidgets('until the model is downloaded its row is the download, '
+          'and it is picked the moment it lands', (tester) async {
+        final manager = packInstalled();
+        await openSheet(
+          tester,
+          manager,
+          dictationOnly: false,
+          initial: offline,
+        );
+        expect(_key('localModels.chat.download'), findsOneWidget);
+        expect(_key('call.think.phone'), findsNothing);
+        expect(checked('call.think.cloud'), isTrue);
+        expect(_key('fastLlm.provider'), findsOneWidget);
+
+        manager.put(iosLocalLlmId, LocalModelState.installed);
+        await tester.pumpAndSettle();
+        expect(checked('call.think.phone'), isTrue);
+        expect(_key('fastLlm.provider'), findsNothing);
+        expect(_key('call.think.phoneNote'), findsOneWidget);
+        expect(find.textContaining('airplane mode'), findsOneWidget);
+
+        await tester.tap(_key('voice.save'));
+        await tester.pumpAndSettle();
+        final saved = (await VoiceSettings().readDraft())!;
+        expect(saved.fastLlmProtocol, FastLlmProtocol.local);
+        expect(saved.fastLlm.model, iosLocalLlmId);
+        expect(saved.fastLlm.endpoint, isEmpty);
+      });
+
+      testWidgets('cloud and phone switch back and forth within one edit', (
+        tester,
+      ) async {
+        await openSheet(
+          tester,
+          packInstalled()..put(iosLocalLlmId, LocalModelState.installed),
+          dictationOnly: false,
+          initial: offline.copyWith(
+            fastLlm: const VoiceServiceConfiguration(
+              endpoint: 'https://llm.example/v1',
+              model: 'fast',
+            ),
+          ),
+        );
+        expect(checked('call.think.cloud'), isTrue);
+        await tester.tap(_key('call.think.phone'));
+        await tester.pumpAndSettle();
+        expect(checked('call.think.phone'), isTrue);
+        expect(_key('fastLlm.provider'), findsNothing);
+        await tester.tap(_key('call.think.cloud'));
+        await tester.pumpAndSettle();
+        expect(_key('fastLlm.provider'), findsOneWidget);
+        expect(find.text('https://llm.example/v1'), findsOneWidget);
+        // Leaving 「本机离线」 never carries the phone into step by step.
+        await tester.tap(_key('call.think.phone'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('pipeline.tab.cascaded'));
+        await tester.pumpAndSettle();
+        expect(_key('fastLlm.provider'), findsOneWidget);
+        expect(_key('call.think.phone'), findsNothing);
+      });
+
+      testWidgets('a call left thinking on the phone with a cloud reading '
+          'voice shows that choice in step by step and saves as it is', (
+        tester,
+      ) async {
+        await VoiceSettings().save(
+          offline.copyWith(
+            fastLlmProtocol: FastLlmProtocol.local,
+            fastLlm: VoiceConfiguration.localFastLlmService,
+          ),
+        );
+        await VoiceSettings().saveTts(
+          provider: SpeechProvider.gemini,
+          tts: const VoiceConfiguration().tts.copyWith(key: 'speech-key'),
+        );
+        await openSheet(
+          tester,
+          packInstalled()..put(iosLocalLlmId, LocalModelState.installed),
+          dictationOnly: false,
+          initial: await VoiceSettings().readDraft(),
+        );
+        expect(checked('call.think.phone'), isTrue);
+        expect(_key('fastLlm.provider'), findsNothing);
+        await tester.tap(_key('voice.save'));
+        await tester.pumpAndSettle();
+        expect(
+          (await VoiceSettings().readDraft())!.fastLlmProtocol,
+          FastLlmProtocol.local,
+        );
+      });
+
+      testWidgets('with the model manager unavailable, a phone choice still '
+          'renders and cloud can be picked', (tester) async {
+        tester.view.physicalSize = const Size(1000, 2400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: VoiceSettingsSheet(
+              settings: VoiceSettings(),
+              initial: offline.copyWith(
+                fastLlmProtocol: FastLlmProtocol.local,
+                fastLlm: VoiceConfiguration.localFastLlmService,
+              ),
+              language: 'en',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(checked('call.think.phone'), isTrue);
+        await tester.tap(_key('call.think.cloud'));
+        await tester.pumpAndSettle();
+        expect(_key('fastLlm.provider'), findsOneWidget);
+      });
+
+      testWidgets('after an undone automatic switch, a finished download is '
+          'not picked by itself', (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        await OfflineVoiceAutoEnable.markDeclined();
+        addTearDown(OfflineVoiceAutoEnable.resetDeclined);
+        final manager = packInstalled();
+        await openSheet(
+          tester,
+          manager,
+          dictationOnly: false,
+          initial: offline,
+        );
+        manager.put(iosLocalLlmId, LocalModelState.installed);
+        await tester.pumpAndSettle();
+        expect(checked('call.think.cloud'), isTrue);
+        expect(checked('call.think.phone'), isFalse);
+      });
+
+      testWidgets('a phone that cannot run the model is not offered it', (
+        tester,
+      ) async {
+        await openSheet(
+          tester,
+          _FakeManager(ramGB: 4)
+            ..put(iosDefaultAsrId, LocalModelState.installed)
+            ..put(iosDefaultTtsId, LocalModelState.installed),
+          dictationOnly: false,
+          initial: offline,
+        );
+        expect(_key('call.think.phone'), findsNothing);
+        expect(_key('localModels.chat'), findsNothing);
+        expect(_key('fastLlm.provider'), findsOneWidget);
+      });
+    });
 
     testWidgets('trying on-device, then saving realtime, keeps the cloud '
         'recognition and reading voice', (tester) async {

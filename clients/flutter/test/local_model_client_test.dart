@@ -902,4 +902,89 @@ void main() {
       );
     });
   });
+
+  group('spoken (calls)', () {
+    final day = DateTime(2026, 11, 27);
+    const callInstructions =
+        'Current device local date and time: 2026-11-27T10:00:00. Use Simplified Chinese for user-facing speech and task summaries unless the user explicitly asks for another language. You are Nova, a personal AI in a live phone conversation. Use delegate_task only for explicit user requests needing tools.';
+
+    test('a call gets the short spoken prompt in its own language, capped '
+        'output and no tools', () async {
+      final client = LocalModelClient(
+        ModelClient(),
+        runtime: runtime,
+        spoken: true,
+        uiLanguage: () => 'en',
+        clock: () => day,
+      );
+      final deltas = <Map<String, dynamic>>[];
+      final done = client
+          .stream(
+            _local,
+            [
+              {'role': 'system', 'content': callInstructions},
+              {'role': 'user', 'content': '你好呀'},
+            ],
+            tools: [
+              {
+                'type': 'function',
+                'function': {'name': 'delegate_task', 'parameters': {}},
+              },
+            ],
+          )
+          .listen(deltas.add)
+          .asFuture<void>()
+          .catchError((Object _) {});
+      await started();
+      llm
+        ..text('你好！')
+        ..done();
+      await done;
+      final [generation] = llm.generations;
+      expect(generation.messages, [
+        {
+          'role': 'system',
+          'content': localVoiceSystemPrompt(language: 'zh', today: day),
+        },
+        {'role': 'user', 'content': '你好呀'},
+      ]);
+      expect(generation.maxTokens, LocalModelClient.spokenMaxTokens);
+      expect(generation.thinking, isFalse);
+      expect(
+        deltas.where((d) => d.containsKey('content')).map((d) => d['content']),
+        ['你好！'],
+      );
+    });
+
+    test('the spoken prompt forbids what a voice cannot say', () {
+      for (final language in ['zh', 'en']) {
+        final prompt = localVoiceSystemPrompt(language: language, today: day);
+        expect(prompt, contains('2026-11-27'));
+        expect(prompt.length, lessThan(800));
+      }
+      expect(
+        localVoiceSystemPrompt(language: 'zh', today: day),
+        allOf(contains('Markdown'), contains('一两句')),
+      );
+      expect(
+        localVoiceSystemPrompt(language: 'en', today: day),
+        allOf(contains('Markdown'), contains('one or two short')),
+      );
+    });
+
+    test('wrap passes spoken through', () {
+      final client =
+          LocalModelClient.wrap(
+                ModelClient.new,
+                runtime: runtime,
+                spoken: true,
+              )()
+              as LocalModelClient;
+      expect(client.spoken, isTrue);
+      expect(
+        (LocalModelClient.wrap(ModelClient.new)() as LocalModelClient).spoken,
+        isFalse,
+      );
+    });
+  });
 }
