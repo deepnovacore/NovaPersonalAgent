@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'browser_return.dart';
 
 import 'model_client.dart';
 import 'model_presets.dart';
@@ -239,6 +240,7 @@ class OpenRouterAccount {
     returned.future.ignore();
     final servers = <HttpServer>[];
     var opened = false, browserShut = false;
+    BrowserReturn? backedOut;
     try {
       final v4 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       servers.add(v4);
@@ -272,6 +274,8 @@ class OpenRouterAccount {
         });
       }
       _ensureCurrent(attempt);
+      // Watched before the browser opens, so leaving for it is seen.
+      if (!Platform.isIOS) backedOut = BrowserReturn.watch(_browserClosed);
       opened = await openBrowser(
         openRouterAuthorizeUri(callback: callback, pkce: pkce, state: state),
       );
@@ -309,6 +313,7 @@ class OpenRouterAccount {
       _ensureCurrent(attempt);
       return key;
     } finally {
+      backedOut?.stop();
       for (final server in servers) {
         await server.close(force: true);
       }

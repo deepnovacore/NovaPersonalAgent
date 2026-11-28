@@ -14,6 +14,7 @@ import 'package:nova_mobile/ui/app.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
+import 'support/mobile_navigation.dart';
 
 void main() {
   testWidgets('Nova tab shows local chat when an agent core is available', (
@@ -71,6 +72,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     expect(find.text('Model services'), findsOneWidget);
+    await scrollSettingsTo(tester, 'Devices');
     await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
     expect(find.text('This device'), findsOneWidget);

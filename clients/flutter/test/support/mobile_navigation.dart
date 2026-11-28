@@ -27,6 +27,23 @@ Future<void> openSettings(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 500));
 }
 
+/// Settings builds its rows lazily: scroll until [item] is built, then fully
+/// on screen.
+Future<void> scrollSettingsTo(WidgetTester tester, String item) async {
+  await tester.scrollUntilVisible(
+    find.text(item),
+    200,
+    scrollable: find
+        .descendant(
+          of: find.byKey(const ValueKey('settings.list')),
+          matching: find.byType(Scrollable),
+        )
+        .first,
+  );
+  await tester.ensureVisible(find.text(item));
+  await tester.pump();
+}
+
 Future<void> openSettingsItem(WidgetTester tester, String item) async {
   FocusManager.instance.primaryFocus?.unfocus();
   await tester.pump();
@@ -39,7 +56,7 @@ Future<void> openSettingsItem(WidgetTester tester, String item) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 500));
   await openSettings(tester);
-  await tester.ensureVisible(find.text(item));
+  await scrollSettingsTo(tester, item);
   await tester.pump();
   await tester.tap(find.text(item));
   await tester.pump();
