@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../persona/persona.dart' show named;
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -145,7 +146,6 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
         _items = items;
         _sources = sources;
         _failed = false;
-        if (!items.any((item) => item.type == _type)) _type = null;
       });
     } catch (_) {
       if (mounted && generation == _generation) setState(() => _failed = true);
@@ -162,32 +162,34 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     ArtifactType.video => t('视频', 'Video'),
   };
 
-  List<(IconData, Color, String, String)> get _starters => [
-    (
-      LucideIcons.appWindow,
-      Nova.accent,
-      t('网页', 'Web page'),
-      t('帮我做一个网页：', 'Make me a web page: '),
-    ),
-    (
-      LucideIcons.fileText,
-      Nova.voice,
-      t('文档', 'Document'),
-      t('帮我写一份文档：', 'Write me a document: '),
-    ),
-    (
-      LucideIcons.table,
-      Nova.ok,
-      t('表格', 'Sheet'),
-      t('帮我做一个表格：', 'Make me a spreadsheet: '),
-    ),
-    (
-      LucideIcons.chartColumn,
-      Nova.amber,
-      t('图表', 'Chart'),
-      t('帮我做一个图表：', 'Make me a chart: '),
-    ),
+  /// The four kinds people ask for most, then any other kind that exists.
+  static const _mainTypes = [
+    ArtifactType.web,
+    ArtifactType.document,
+    ArtifactType.sheet,
+    ArtifactType.image,
   ];
+
+  (IconData, Color) _typeLook(ArtifactType type) => switch (type) {
+    ArtifactType.web => (LucideIcons.appWindow, Nova.accent),
+    ArtifactType.document => (LucideIcons.fileText, Nova.voice),
+    ArtifactType.sheet => (LucideIcons.table, Nova.ok),
+    ArtifactType.image => (LucideIcons.chartColumn, Nova.amber),
+    ArtifactType.slides => (LucideIcons.presentation, Nova.accent),
+    ArtifactType.audio => (LucideIcons.audioLines, Nova.voice),
+    ArtifactType.video => (LucideIcons.clapperboard, Nova.amber),
+  };
+
+  /// The unsent request an empty kind offers to start.
+  String _draft(ArtifactType type) => switch (type) {
+    ArtifactType.web => t('帮我做一个网页：', 'Make me a web page: '),
+    ArtifactType.document => t('帮我写一份文档：', 'Write me a document: '),
+    ArtifactType.sheet => t('帮我做一个表格：', 'Make me a spreadsheet: '),
+    ArtifactType.image => t('帮我做一张图：', 'Make me a chart or picture: '),
+    ArtifactType.slides => t('帮我做一份演示：', 'Make me a slide deck: '),
+    ArtifactType.audio => t('帮我做一段音频：', 'Make me an audio clip: '),
+    ArtifactType.video => t('帮我做一段视频：', 'Make me a video: '),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -211,8 +213,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
-            if (widget.onCreate != null)
-              SliverToBoxAdapter(child: _starterRow()),
+            SliverToBoxAdapter(child: _typeRow(items ?? const [])),
             if (items == null)
               SliverToBoxAdapter(
                 child: _failed
@@ -230,22 +231,22 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
                         ),
                       ),
               )
-            else if (items.isEmpty)
+            else if (items.isEmpty && _type == null)
               SliverToBoxAdapter(
                 child: EmptyNote(
                   t(
-                    'Nova 做好的网页和文档会出现在这里',
-                    'Pages and documents Nova makes will appear here',
+                    named('Nova 做好的网页和文档会出现在这里'),
+                    named('Pages and documents Nova makes will appear here'),
                   ),
                   icon: LucideIcons.layoutGrid,
                 ),
               )
+            else if (items.isEmpty)
+              SliverToBoxAdapter(child: _noMatch(''))
             else ...[
               SliverToBoxAdapter(child: _filters(items)),
               if (visible.isEmpty)
-                SliverToBoxAdapter(
-                  child: EmptyNote(t('没有找到作品', 'No artifacts found')),
-                )
+                SliverToBoxAdapter(child: _noMatch(query))
               else
                 _grid(context, box.maxWidth, visible),
             ],
@@ -260,106 +261,159 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     );
   }
 
-  Widget _starterRow() => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-    child: Row(
-      children: [
-        for (final (index, (icon, color, label, draft)) in _starters.indexed)
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(left: index == 0 ? 0 : 8),
-              child: Semantics(
-                button: true,
-                label: t('新建$label', 'New: $label'),
-                excludeSemantics: true,
-                onTap: () => widget.onCreate!(draft),
-                child: Material(
-                  color: Nova.cell,
-                  borderRadius: BorderRadius.circular(NovaRadius.panel),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    key: ValueKey('artifact-new-$index'),
-                    onTap: () => widget.onCreate!(draft),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 12,
+  /// The kinds as filters: a tap shows only that kind, a second tap all of
+  /// them. Each says how many there are; an empty one stays tappable and
+  /// offers to make one.
+  Widget _typeRow(List<WorkspaceArtifact> items) {
+    final types = [
+      ..._mainTypes,
+      for (final type in ArtifactType.values)
+        if (!_mainTypes.contains(type) && items.any((i) => i.type == type))
+          type,
+    ];
+    Widget tile(ArtifactType type) {
+      final (icon, color) = _typeLook(type);
+      final count = items.where((item) => item.type == type).length;
+      final selected = _type == type;
+      final label = _typeName(type);
+      return Semantics(
+        button: true,
+        selected: selected,
+        label: t('$label，$count 个', '$label, $count'),
+        excludeSemantics: true,
+        onTap: () => setState(() => _type = selected ? null : type),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          decoration: BoxDecoration(
+            color: selected ? color.withValues(alpha: 0.14) : Nova.cell,
+            borderRadius: BorderRadius.circular(NovaRadius.panel),
+            border: Border.all(
+              color: selected ? color : Colors.transparent,
+              width: 1.5,
+            ),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: ValueKey('artifact-type-${type.name}'),
+              borderRadius: BorderRadius.circular(NovaRadius.panel),
+              onTap: () => setState(() => _type = selected ? null : type),
+              child: Opacity(
+                opacity: count == 0 && !selected ? 0.55 : 1,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 10,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 22, color: color),
+                      const SizedBox(height: 6),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 13,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                        ),
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(icon, size: 22, color: color),
-                          const SizedBox(height: 7),
-                          Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: Nova.text, fontSize: 13),
-                          ),
-                        ],
+                      Text(
+                        '$count',
+                        style: TextStyle(
+                          color: selected ? color : Nova.secondary,
+                          fontSize: 11,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-      ],
-    ),
-  );
-
-  Widget _filters(List<WorkspaceArtifact> items) {
-    final types = ArtifactType.values
-        .where((type) => items.any((item) => item.type == type))
-        .toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: TextField(
-            onChanged: (value) => setState(() => _query = value),
-            textInputAction: TextInputAction.search,
-            textAlignVertical: TextAlignVertical.center,
-            decoration: InputDecoration(
-              // Collapsed: the theme's underline border reserves room for a
-              // floating label and would push the hint off the icon's line.
-              isCollapsed: true,
-              fillColor: Nova.cell,
-              hintText: t('搜索作品', 'Search artifacts'),
-              contentPadding: const EdgeInsets.symmetric(vertical: 11),
-              prefixIcon: const Icon(LucideIcons.search, size: 18),
-              prefixIconConstraints: const BoxConstraints(
-                minWidth: 42,
-                minHeight: 44,
-              ),
-            ),
-          ),
         ),
-        if (types.length > 1)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Row(
-              children: [
-                for (final type in [null, ...types])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(
-                        type == null ? t('全部', 'All') : _typeName(type),
-                      ),
-                      selected: _type == type,
-                      showCheckmark: false,
-                      onSelected: (_) => setState(() => _type = type),
-                    ),
-                  ),
-              ],
+      );
+    }
+
+    const gap = 8.0;
+    if (types.length <= 4) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Row(
+          children: [
+            for (final (index, type) in types.indexed)
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(left: index == 0 ? 0 : gap),
+                  child: tile(type),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        children: [
+          for (final (index, type) in types.indexed)
+            Padding(
+              padding: EdgeInsets.only(left: index == 0 ? 0 : gap),
+              child: SizedBox(width: 78, child: tile(type)),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// Nothing to show: a search that found nothing, or a kind with none yet,
+  /// which is where a new one can be asked for.
+  Widget _noMatch(String query) {
+    final type = _type, create = widget.onCreate;
+    if (query.isNotEmpty || type == null) {
+      return EmptyNote(t('没有找到作品', 'No artifacts found'));
+    }
+    final name = _typeName(type);
+    return EmptyNote(
+      t('还没有$name', 'No ${name.toLowerCase()} yet'),
+      icon: _typeLook(type).$1,
+      actions: [
+        if (create != null)
+          (
+            label: named(t('让 Nova 做一个', 'Ask Nova to make one')),
+            onPressed: () => create(_draft(type)),
           ),
       ],
     );
   }
+
+  Widget _filters(List<WorkspaceArtifact> items) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+    child: TextField(
+      onChanged: (value) => setState(() => _query = value),
+      textInputAction: TextInputAction.search,
+      textAlignVertical: TextAlignVertical.center,
+      decoration: InputDecoration(
+        // Collapsed: the theme's underline border reserves room for a
+        // floating label and would push the hint off the icon's line.
+        isCollapsed: true,
+        fillColor: Nova.cell,
+        hintText: t('搜索作品', 'Search artifacts'),
+        contentPadding: const EdgeInsets.symmetric(vertical: 11),
+        prefixIcon: const Icon(LucideIcons.search, size: 18),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 42,
+          minHeight: 44,
+        ),
+      ),
+    ),
+  );
 
   Widget _grid(
     BuildContext context,

@@ -17,6 +17,9 @@ enum NovaInboxBridge {
           let output = input.flatMap { NovaInbox.jpeg($0) }.map { FlutterStandardTypedData(bytes: $0) }
           DispatchQueue.main.async { reply(output) }
         }
+      case "setAssistantName":
+        if let name = call.arguments as? String { NovaInbox.assistantName = name }
+        reply(nil)
       case "remove":
         if let id = (call.arguments as? [String: Any])?["id"] as? String { NovaInbox.remove(id) }
         reply(nil)

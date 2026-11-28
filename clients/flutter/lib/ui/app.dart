@@ -307,6 +307,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       _ownPersona?.persona.name ?? defaultAssistantName;
 
   void _personaChanged() {
+    announceAssistantName(_assistantName);
     if (mounted) setState(() {});
   }
 
@@ -649,6 +650,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // At once, so the Space this one replaces never lends it its sources.
     _registerEvidenceSources();
     PersonaStore.shared.addListener(_personaChanged);
+    _personaChanged();
     unawaited(lifeHost.open().catchError((Object _) {}));
     final nativeAudio = ChannelAudio();
     audio = widget.audio ?? nativeAudio;
@@ -773,6 +775,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         key: const ValueKey('offlineVoice.adopted'),
         duration: const Duration(seconds: 8),
         content: Text(
@@ -2010,6 +2013,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         content: Text(notice.title),
         action: SnackBarAction(
           label: _t('查看', 'View'),
@@ -2671,6 +2675,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (!mounted || companion == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        showCloseIcon: true,
         content: Text(
           _t(
             '允许 NovaCore 显示在其他应用上层后，切到别的 App 时也能看到任务进度。',
@@ -2730,7 +2735,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return NovaDrawer(
       avatar: petAvatarStore,
       language: language,
-      title: 'Nova',
+      title: _assistantName,
       subtitle: space == null
           ? _t('在这台手机上', 'On this phone')
           : _t('${space.name} · 独立运行', '${space.name} · On this device'),

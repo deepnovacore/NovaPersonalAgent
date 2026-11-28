@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../persona/persona.dart' show named;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'tool_timeline.dart';
@@ -119,7 +120,7 @@ class ToolStep extends StatelessWidget {
       'cancelled_before_execution' => t('未执行', 'Not executed'),
       'device_busy' => t('手机正忙，未执行', 'Phone busy; not executed'),
       'denied' => t('你未允许，未执行', 'Not executed because you did not allow it'),
-      'rejected' => t('Nova 未执行', 'Nova did not execute this'),
+      'rejected' => named(t('Nova 未执行', 'Nova did not execute this')),
       'outcome_unknown' => t('无法确认结果', 'Unable to confirm the result'),
       'failed' || 'error' => t('未完成', 'Failed'),
       _ => t('未完成', 'Incomplete'),

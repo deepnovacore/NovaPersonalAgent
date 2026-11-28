@@ -193,6 +193,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (!mounted || result is! Map || kind != 'todo') return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         content: Text(t('Todo created')),
         action: SnackBarAction(
           label: t('Undo'),
@@ -213,6 +214,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (!mounted || result is! Map) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         content: Text('${row['title']} · ${t(status)}'),
         action: SnackBarAction(
           label: t('Undo'),
@@ -272,6 +274,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (!mounted || result is! Map || result['created'] != true) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         content: Text(
           '${row['title']} · ${t(target == 'todo' ? 'Now a todo' : 'Now a goal')}',
         ),

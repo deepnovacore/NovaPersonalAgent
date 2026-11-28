@@ -127,17 +127,27 @@ void main() {
     );
   });
 
-  testWidgets('type cards hand over an unsent draft', (tester) async {
+  testWidgets('a kind with nothing yet offers to make one', (tester) async {
     final drafts = <String>[];
     await tester.pumpWidget(_app(_Workspace([]), onCreate: drafts.add));
     await tester.pumpAndSettle();
-    for (final label in ['网页', '文档', '表格', '图表']) {
-      await tester.tap(find.text(label));
-    }
-    expect(drafts, ['帮我做一个网页：', '帮我写一份文档：', '帮我做一个表格：', '帮我做一个图表：']);
+    // Tapping a kind filters; it never jumps to making one.
+    await tester.tap(find.byKey(const ValueKey('artifact-type-web')));
+    await tester.pumpAndSettle();
+    expect(drafts, isEmpty);
+    expect(find.text('还没有网页'), findsOneWidget);
+    await tester.tap(find.text('让 Nova 做一个'));
+    await tester.tap(find.byKey(const ValueKey('artifact-type-sheet')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('让 Nova 做一个'));
+    expect(drafts, ['帮我做一个网页：', '帮我做一个表格：']);
+    // A second tap on the chosen kind shows everything again.
+    await tester.tap(find.byKey(const ValueKey('artifact-type-sheet')));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有表格'), findsNothing);
   });
 
-  testWidgets('search and type chips filter the gallery', (tester) async {
+  testWidgets('search and the kind tiles filter the gallery', (tester) async {
     final workspace = _Workspace([
       _item('outputs/潮汐.pdf', ArtifactType.document),
       _item('clock/index.html', ArtifactType.web),
@@ -151,13 +161,22 @@ void main() {
       tester.getTopLeft(find.text('潮汐')).dy,
       tester.getTopLeft(find.text('clock')).dy,
     );
-    // Only types that exist are offered.
-    expect(find.byType(ChoiceChip), findsNWidgets(4));
-    await tester.tap(find.widgetWithText(ChoiceChip, '文档'));
+    expect(find.byType(ChoiceChip), findsNothing);
+    final documents = find.byKey(const ValueKey('artifact-type-document'));
+    expect(
+      tester.getSemantics(documents.first),
+      matchesSemantics(
+        label: '文档，1 个',
+        isButton: true,
+        hasTapAction: true,
+        hasSelectedState: true,
+      ),
+    );
+    await tester.tap(documents);
     await tester.pumpAndSettle();
     expect(find.text('潮汐'), findsOneWidget);
     expect(find.text('clock'), findsNothing);
-    await tester.tap(find.widgetWithText(ChoiceChip, '全部'));
+    await tester.tap(documents);
     await tester.enterText(find.byType(TextField), 'BUDG');
     await tester.pumpAndSettle();
     expect(find.text('budget'), findsOneWidget);

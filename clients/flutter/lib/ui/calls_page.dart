@@ -976,6 +976,7 @@ class _NumbersPageState extends State<_NumbersPage> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
+          persist: false,
           content: Text(
             widget.language == 'zh' ? '已移除 $number' : 'Removed $number',
           ),

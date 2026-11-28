@@ -10,19 +10,21 @@ final class ShareViewController: UIViewController {
   private let status = UILabel()
   private var chinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") ?? false }
   private func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+  /// Copy that names the assistant: it follows the name the user chose in the app.
+  private func n(_ zh: String, _ en: String) -> String { NovaInbox.named(t(zh, en)) }
 
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
     let title = UILabel()
-    title.text = t("交给 Nova", "Send to Nova")
+    title.text = n("交给 Nova", "Send to Nova")
     title.font = .preferredFont(forTextStyle: .headline)
-    note.placeholder = t("想让 Nova 做什么？可以不填", "What should Nova do? Optional")
+    note.placeholder = n("想让 Nova 做什么？可以不填", "What should Nova do? Optional")
     note.borderStyle = .roundedRect
     note.returnKeyType = .send
     note.addTarget(self, action: #selector(submit), for: .editingDidEndOnExit)
     var filled = UIButton.Configuration.filled()
-    filled.title = t("交给 Nova", "Send to Nova")
+    filled.title = n("交给 Nova", "Send to Nova")
     send.configuration = filled
     send.addTarget(self, action: #selector(submit), for: .touchUpInside)
     let cancel = UIButton(type: .system)
@@ -58,12 +60,12 @@ final class ShareViewController: UIViewController {
       let shared = await collect()
       do {
         let id = try NovaInbox.add(note: words, text: shared.text, url: shared.url, files: shared.files)
-        if await notify(id) {
+        if await notify(id, shared: shared) {
           extensionContext?.completeRequest(returningItems: nil)
         } else {
           // Without a notification nothing would say it arrived: say it here and let the user close.
           done = true
-          status.text = t("已交给 Nova。打开 Nova 就能看到。", "Sent to Nova. Open Nova to see it.")
+          status.text = n("已交给 Nova。打开应用就能看到。", "Sent to Nova. Open the app to see it.")
           var filled = UIButton.Configuration.filled()
           filled.title = t("好", "Done")
           send.configuration = filled
@@ -139,13 +141,31 @@ final class ShareViewController: UIViewController {
     }
   }
 
+  /// 「啾啾收到了 报销说明.pdf」: what was kept, by name when it is one file.
+  /// Only the sentence is renamed; a file called SuperNova.pdf keeps its name.
+  private func received(_ shared: (text: String?, url: String?, files: [(name: String, data: Data)], skipped: Bool)) -> String {
+    let files = NovaInbox.kept(shared.files).map(\.name)
+    if files.count == 1 {
+      let picture = files[0].range(of: "^image-\\d+\\.jpg$", options: .regularExpression) != nil
+      return picture ? n("Nova 收到了一张图片", "Nova got a picture") : n("Nova 收到了", "Nova got") + " " + files[0]
+    }
+    if files.count > 1 {
+      let pictures = files.allSatisfy { $0.hasPrefix("image-") }
+      return pictures
+        ? n("Nova 收到了 \(files.count) 张图片", "Nova got \(files.count) pictures")
+        : n("Nova 收到了 \(files.count) 个文件", "Nova got \(files.count) files")
+    }
+    if shared.url != nil { return n("Nova 收到了一个链接", "Nova got a link") }
+    return n("Nova 收到了一段文字", "Nova got some text")
+  }
+
   /// Shown only if the app was already allowed to notify; never asks here. Returns whether it was shown.
-  private func notify(_ id: String) async -> Bool {
+  private func notify(_ id: String, shared: (text: String?, url: String?, files: [(name: String, data: Data)], skipped: Bool)) async -> Bool {
     let center = UNUserNotificationCenter.current()
     guard await center.notificationSettings().authorizationStatus == .authorized else { return false }
     let content = UNMutableNotificationContent()
-    content.title = t("Nova 收到了", "Nova has it")
-    content.body = t("点开查看。", "Tap to open.")
+    content.title = received(shared)
+    content.body = t("点开，一起看看。", "Tap to go through it together.")
     content.userInfo = ["nova_inbox": id]
     do {
       try await center.add(UNNotificationRequest(identifier: "nova.inbox.\(id)", content: content, trigger: nil))

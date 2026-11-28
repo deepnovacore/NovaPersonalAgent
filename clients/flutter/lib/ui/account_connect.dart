@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../persona/persona.dart' show named;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
@@ -164,8 +165,12 @@ class _GitHubCodeSheet extends StatelessWidget {
               const SizedBox(height: 12),
               Text(
                 t(
-                  'GitHub 会授权读写你的仓库（含私有仓库）；Nova 只用来搜索、读文件、建 issue 和评论，每次写入都会先问你。',
-                  'GitHub grants read and write access to your repositories, private ones included. Nova only uses it to search, read files, open issues and comment, and asks before every write.',
+                  named(
+                    'GitHub 会授权读写你的仓库（含私有仓库）；Nova 只用来搜索、读文件、建 issue 和评论，每次写入都会先问你。',
+                  ),
+                  named(
+                    'GitHub grants read and write access to your repositories, private ones included. Nova only uses it to search, read files, open issues and comment, and asks before every write.',
+                  ),
                 ),
                 key: const ValueKey('github.scope_note'),
                 textAlign: TextAlign.center,

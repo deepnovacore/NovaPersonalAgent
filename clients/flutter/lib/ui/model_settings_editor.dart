@@ -613,6 +613,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     var undone = false;
     messenger.showSnackBar(
       SnackBar(
+        persist: false,
         content: Text(done),
         duration: const Duration(seconds: 5),
         action: restore == null

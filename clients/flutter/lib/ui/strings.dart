@@ -1,5 +1,9 @@
-String tr(String language, String text) =>
-    language == 'zh' ? (_zh[text] ?? _en[text] ?? text) : (_en[text] ?? text);
+import '../persona/persona.dart' show named;
+
+/// [text] in [language]; copy that names the assistant follows its current name.
+String tr(String language, String text) => named(
+  language == 'zh' ? (_zh[text] ?? _en[text] ?? text) : (_en[text] ?? text),
+);
 
 /// English labels for host enum keys (`kind:fact`, `phase:running`, ...).
 const _en = <String, String>{

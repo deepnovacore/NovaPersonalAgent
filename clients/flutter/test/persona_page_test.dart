@@ -215,6 +215,32 @@ void main() {
     expect(find.text('这不是一个能用的人设文件。'), findsOneWidget);
   });
 
+  testWidgets('the 已换成 bar with undo goes away on its own', (tester) async {
+    await stores();
+    final previous = pickPersonaFile;
+    addTearDown(() => pickPersonaFile = previous);
+    pickPersonaFile = () async => Uint8List.fromList(
+      utf8.encode(
+        jsonEncode({
+          'format': 'nova-persona',
+          'version': 1,
+          'name': '小满',
+          'style': {'zh-CN': '慢条斯理', 'en': 'Unhurried'},
+        }),
+      ),
+    );
+    await pump(tester, store: persona);
+    await tester.tap(find.text('导入人设文件'));
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(const ValueKey('persona.import.use')));
+    expect(find.text('已换成小满'), findsOneWidget);
+    // An action no longer pins the bar (Flutter's default since 3.29).
+    await tester.pump(const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+    expect(find.text('已换成小满'), findsNothing);
+    expect(persona.persona.name, '小满');
+  });
+
   testWidgets('undoing an import puts the portrait back too', (tester) async {
     await stores();
     final previous = pickPersonaFile;

@@ -158,6 +158,8 @@ class _PersonaPageState extends State<PersonaPage> {
     messenger.hideCurrentSnackBar();
     final bar = messenger.showSnackBar(
       SnackBar(
+        persist: false,
+        duration: Duration(seconds: undo == null ? 4 : 6),
         content: Text(text),
         action: undo == null
             ? null

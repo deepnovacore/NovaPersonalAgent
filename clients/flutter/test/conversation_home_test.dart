@@ -268,7 +268,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('作品尚未就绪'), findsNothing);
     expect(find.byType(ArtifactsPage), findsOneWidget);
+    // A kind filters; an empty one offers to make one.
     await tester.tap(find.text('表格'));
+    await tester.pumpAndSettle();
+    expect(drafts, isEmpty);
+    await tester.tap(find.text('让 Nova 做一个'));
     expect(drafts, ['帮我做一个表格：']);
     await tester.tap(find.text('定时'));
     await tester.pumpAndSettle();

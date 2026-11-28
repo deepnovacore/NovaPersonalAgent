@@ -9,10 +9,44 @@ enum NovaInbox {
   static let itemLimit = 20, fileLimit = 4, textLimit = 20_000, fileBytes = 25 * 1024 * 1024
   private static let idPattern = try! NSRegularExpression(pattern: "^[A-F0-9-]{36}$")
 
+  private static var group: String? {
+    (Bundle.main.object(forInfoDictionaryKey: "NovaAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 }
+  }
+
   static var root: URL? {
-    guard let group = Bundle.main.object(forInfoDictionaryKey: "NovaAppGroup") as? String, !group.isEmpty,
-      let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
+    guard let group, let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
     return base.appendingPathComponent("inbox", isDirectory: true)
+  }
+
+  /// What the user calls the assistant, set by the app, for copy shown outside it
+  /// (the share sheet, notifications). "Nova" until the app says otherwise.
+  static var assistantName: String {
+    get {
+      let name = group.flatMap { UserDefaults(suiteName: $0) }?.string(forKey: "assistant_name")?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return name.isEmpty ? "Nova" : name
+    }
+    set { group.flatMap { UserDefaults(suiteName: $0) }?.set(String(newValue.prefix(40)), forKey: "assistant_name") }
+  }
+
+  /// [text] with the assistant's name (Nova) changed to [assistantName]. A CJK name
+  /// drops the spaces that only set a Latin word apart from Chinese.
+  static func named(_ text: String) -> String {
+    let name = assistantName
+    guard name != "Nova" else { return text }
+    var out = text
+    if !name.unicodeScalars.allSatisfy({ $0.value < 0x2E80 }) {
+      // A space between the name and Chinese on either side goes.
+      let cjk = "[\\u2E80-\\uFFFF]"
+      out = out.replacingOccurrences(of: "(?<=\(cjk)) Nova(?![A-Za-z])", with: "Nova", options: .regularExpression)
+      out = out.replacingOccurrences(of: "Nova(?![A-Za-z]) (?=\(cjk))", with: "Nova", options: .regularExpression)
+    }
+    return out.replacingOccurrences(of: "Nova(?![A-Za-z])", with: NSRegularExpression.escapedTemplate(for: name), options: .regularExpression)
+  }
+
+  /// The files an item keeps: at most [fileLimit], none empty or over [fileBytes].
+  static func kept(_ files: [(name: String, data: Data)]) -> [(name: String, data: Data)] {
+    files.prefix(fileLimit).filter { !$0.data.isEmpty && $0.data.count <= fileBytes }
   }
 
   /// Writes one item completely or not at all, and returns its id.
@@ -21,7 +55,7 @@ enum NovaInbox {
     guard let root else { throw CocoaError(.fileNoSuchFile) }
     let note = String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
     let text = text.map { String($0.prefix(textLimit)) }
-    let files = files.prefix(fileLimit).filter { !$0.data.isEmpty && $0.data.count <= fileBytes }
+    let files = kept(files)
     guard !files.isEmpty || !(text ?? "").isEmpty || !(url ?? "").isEmpty else { throw CocoaError(.fileReadCorruptFile) }
     let manager = FileManager.default
     try manager.createDirectory(at: root, withIntermediateDirectories: true)

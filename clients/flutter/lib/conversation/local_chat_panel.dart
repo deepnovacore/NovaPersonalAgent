@@ -1,4 +1,6 @@
 import '../ui/connector_approval.dart';
+import 'message_files.dart';
+import '../persona/persona.dart' show named;
 import '../voice/audio_owner.dart';
 import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
@@ -1473,8 +1475,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'I lost the connection to the model service before finishing. Say “continue” and I’ll pick it up.',
     ),
     'model_output_limit' => t(
-      '这次生成达到模型输出上限，请让 Nova 分步完成。',
-      'This generation reached the model output limit. Ask Nova to build it in steps.',
+      named('这次生成达到模型输出上限，请让 Nova 分步完成。'),
+      named(
+        'This generation reached the model output limit. Ask Nova to build it in steps.',
+      ),
     ),
     'tool_denied' => t(
       '你拒绝了一步操作，这次就停在这里。要换种方式可以告诉我。',
@@ -2085,6 +2089,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final photos = user
         ? [for (final image in storedImages(message)) image['path'] as String]
         : const <String>[];
+    // What the user sees of their own message: the model's markers for
+    // attached files and shared text become cards.
+    final parts = user
+        ? splitUserMessage(text)
+        : (text: text, files: const <String>[], quote: '');
     if (text.isEmpty &&
         reasoning.isEmpty &&
         photos.isEmpty &&
@@ -2108,21 +2117,43 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               : '')
         : actions?.copy ?? (process || message['time'] is! String ? '' : text);
     final regenerate = actions?.regenerate == true && _canRegenerate;
-    final bubble = _messageBody(message, text, reasoning, user, process);
-    final body = photos.isEmpty
+    final shown = parts.text;
+    final bubble = _messageBody(
+      message,
+      shown,
+      reasoning,
+      user,
+      process,
+      quote: parts.quote,
+    );
+    final body = photos.isEmpty && parts.files.isEmpty
         ? bubble
         : Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 300),
-                child: MessageImages(
-                  paths: photos,
-                  load: _loadImage,
-                  language: widget.language,
+              if (photos.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: MessageImages(
+                    paths: photos,
+                    load: _loadImage,
+                    language: widget.language,
+                  ),
                 ),
-              ),
-              if (text.isNotEmpty || message['interrupted'] == true) ...[
+              if (photos.isNotEmpty && parts.files.isNotEmpty)
+                const SizedBox(height: 6),
+              if (parts.files.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: MessageFiles(
+                    paths: parts.files,
+                    onOpen: (path) => unawaited(_openArtifact(path)),
+                    language: widget.language,
+                  ),
+                ),
+              if (shown.isNotEmpty ||
+                  parts.quote.isNotEmpty ||
+                  message['interrupted'] == true) ...[
                 const SizedBox(height: 6),
                 bubble,
               ],
@@ -2151,8 +2182,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     String text,
     String reasoning,
     bool user,
-    bool process,
-  ) {
+    bool process, {
+    String quote = '',
+  }) {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
         : null;
@@ -2217,6 +2249,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       style: const TextStyle(fontSize: 16, height: 1.6),
                       child: AssistantText(text, onArtifactLink: _openArtifact),
                     ),
+            if (quote.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
+                child: SharedQuote(text: quote, language: widget.language),
+              ),
             if (user &&
                 (message['voice_transcript_final'] == false ||
                     message['voice_input_origin_verified'] == false))

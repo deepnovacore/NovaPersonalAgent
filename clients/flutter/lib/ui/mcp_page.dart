@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../persona/persona.dart' show named;
 
 import 'package:flutter/cupertino.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -163,7 +164,10 @@ class McpServerRows {
           language: language,
           title:
               '${note == null ? '' : '$note\n'}'
-              '${t('这个服务器的工具变了。采用后 Nova 会按新的说明使用：${names.join('、')}', 'This server changed its tools. Nova will use the new list once you accept: ${names.join(', ')}')}',
+              // Only the sentence follows the assistant's name; the server's
+              // tool names are shown exactly as they will be pinned.
+              '${named(t('这个服务器的工具变了。采用后 Nova 会按新的说明使用：', 'This server changed its tools. Nova will use the new list once you accept: '))}'
+              '${names.join(t('、', ', '))}',
           actions: [
             (
               value: 'accept',
@@ -337,8 +341,10 @@ class _AddServerDialogState extends State<_AddServerDialog> {
           const SizedBox(height: 6),
           Text(
             t(
-              '只添加你信任的服务器：Nova 会把查询内容发给它，并读取它返回的结果。',
-              'Add only servers you trust: Nova sends them your lookups and reads what they return.',
+              named('只添加你信任的服务器：Nova 会把查询内容发给它，并读取它返回的结果。'),
+              named(
+                'Add only servers you trust: Nova sends them your lookups and reads what they return.',
+              ),
             ),
             style: TextStyle(color: Nova.secondary, fontSize: 13),
           ),

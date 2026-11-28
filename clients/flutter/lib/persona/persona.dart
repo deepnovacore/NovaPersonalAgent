@@ -8,6 +8,33 @@ import '../context/profile_text.dart';
 
 /// The product name; also the assistant's name until the user picks another.
 const defaultAssistantName = 'Nova';
+
+/// What copy calls the assistant right now. The shell in front sets it (the
+/// standalone persona, or a Space host's name); copy that is not handed a name
+/// reads it through [named].
+String activeAssistantName = defaultAssistantName;
+
+final _novaWord = RegExp(r'( ?)Nova(?![A-Za-z])( ?)');
+
+bool _cjk(String char) => char.isNotEmpty && char.codeUnitAt(0) >= 0x2E80;
+
+/// [text] with the assistant's name, `Nova` (not NovaCore), changed to [name]
+/// or [activeAssistantName]. A CJK name drops the spaces that only set a Latin
+/// word apart from Chinese: 「和 Nova 聊聊」 becomes 「和啾啾聊聊」.
+String named(String text, [String? name]) {
+  final to = (name ?? activeAssistantName).trim();
+  if (to.isEmpty || to == defaultAssistantName) return text;
+  final latin = !to.characters.any(_cjk);
+  return text.replaceAllMapped(_novaWord, (m) {
+    if (latin) return '${m[1]}$to${m[2]}';
+    final before = m.start > 0 ? text[m.start - 1] : '';
+    final after = m.end < text.length ? text[m.end] : '';
+    final lead = m[1]!.isNotEmpty && before.isNotEmpty && !_cjk(before);
+    final trail = m[2]!.isNotEmpty && after.isNotEmpty && !_cjk(after);
+    return '${lead ? ' ' : ''}$to${trail ? ' ' : ''}';
+  });
+}
+
 const personaStyleMax = 1000;
 const personaNameMax = 40;
 const personaSummaryMax = 40;

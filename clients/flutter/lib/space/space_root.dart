@@ -3,6 +3,7 @@ import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
 import '../persona/persona.dart';
 import '../persona/persona_page.dart';
+import '../conversation/share_inbox.dart' show announceAssistantName;
 import '../experience/persona.dart';
 import '../generic/shared_ideas.dart';
 import '../generic/nova_opening.dart';
@@ -197,6 +198,7 @@ class _SpaceRootState extends State<SpaceRoot> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
+          persist: false,
           content: Text(t('「$name」有新通知', 'New notification in “$name”')),
           action: SnackBarAction(
             label: t('打开', 'Open'),
@@ -1182,7 +1184,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   Widget _drawer(SpaceClientController c) => NovaDrawer(
     avatar: petAvatar,
     language: language,
-    title: 'Nova',
+    title: _assistantName(c),
     subtitle: '${widget.space.name} · ${_hostLine(c.state)}',
     headerActions: [
       NovaDrawerItem(
@@ -2629,9 +2631,12 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     final identity =
         (c.state.snapshot['host_settings'] as Map?)?['identity'] as Map?;
     final name = identity?['assistant_name'];
-    return name is String && name.trim().isNotEmpty
+    final shown = name is String && name.trim().isNotEmpty
         ? name.trim()
         : defaultAssistantName;
+    // The shell in front sets the name the rest of the copy reads.
+    announceAssistantName(shown);
+    return shown;
   }
 
   /// 「Nova 的样子」: the Host owns the persona, so only the portrait here.

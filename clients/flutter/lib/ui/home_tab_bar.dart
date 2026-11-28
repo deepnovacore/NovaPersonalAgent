@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../persona/persona.dart' show activeAssistantName;
 import 'home_tab_icons.dart';
 import 'theme.dart';
 
@@ -12,7 +13,7 @@ extension HomeTabLabel on HomeTab {
   String label(String language) => switch (this) {
     HomeTab.timeline => language == 'zh' ? '时间线' : 'Timeline',
     HomeTab.tasks => language == 'zh' ? '任务' : 'Tasks',
-    HomeTab.chat => 'Nova',
+    HomeTab.chat => activeAssistantName,
     HomeTab.goals => language == 'zh' ? '目标' : 'Goals',
     HomeTab.me => language == 'zh' ? '我的' : 'Me',
   };

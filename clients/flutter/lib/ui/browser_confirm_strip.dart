@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../persona/persona.dart' show named;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import '../browser/browser_view_state.dart';
@@ -14,7 +15,8 @@ String browserConfirmSentence(BrowserConfirm confirm, String language) {
     'new_site' => zh ? '打开新网站 $host？' : 'Open a new site, $host?',
     'long_query' =>
       zh ? '把一段较长的内容带到 $host？' : 'Send a long piece of text to $host?',
-    _ => zh ? '允许 Nova 在 $host 继续？' : 'Let Nova continue on $host?',
+    _ =>
+      zh ? named('允许 Nova 在 $host 继续？') : named('Let Nova continue on $host?'),
   };
 }
 
@@ -41,8 +43,10 @@ String browserHandoverCopy(String? reason, String language) {
 }
 
 String browserWaitingLine(String? reason, String language) => language == 'zh'
-    ? 'Nova 在等你：${browserHandoverCopy(reason, language)}'
-    : 'Nova is waiting for you: ${browserHandoverCopy(reason, language)}';
+    ? named('Nova 在等你：${browserHandoverCopy(reason, language)}')
+    : named(
+        'Nova is waiting for you: ${browserHandoverCopy(reason, language)}',
+      );
 
 /// Shared amber-tinted shell of the confirm and handover strips.
 class _Strip extends StatelessWidget {
@@ -247,7 +251,7 @@ String phoneHandoverLine(PhoneRun run, String language) {
   final zh = language == 'zh';
   if (run.takeoverActive) {
     return zh
-        ? '这个 App 现在在你的屏幕上。处理完点“处理好了”，Nova 接着做。'
+        ? named('这个 App 现在在你的屏幕上。处理完点“处理好了”，Nova 接着做。')
         : 'The app is on your screen now. Tap Done when you have handled it.';
   }
   final reason = run.takeoverReason?.trim() ?? '';
@@ -257,7 +261,7 @@ String phoneHandoverLine(PhoneRun run, String language) {
       : reason.isEmpty || RegExp(r'^[a-z0-9_]+$').hasMatch(reason)
       ? (zh ? '有一步需要你来处理' : 'a step needs you')
       : reason;
-  return zh ? 'Nova 在等你：$why' : 'Nova is waiting for you: $why';
+  return zh ? named('Nova 在等你：$why') : named('Nova is waiting for you: $why');
 }
 
 /// Banner for a phone run that needs the user: says why and offers the next
