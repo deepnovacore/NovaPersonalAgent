@@ -20,6 +20,7 @@ import '../context/secure_persistence.dart';
 import '../context/source_store.dart' show sourceAccessExpiry;
 import '../context/local_publication.dart';
 import '../context/profile_entries.dart';
+import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import 'profile/profile_view.dart' show ProfileItem;
 
@@ -170,6 +171,7 @@ class LocalProfileResults extends StatelessWidget
     return entries.whereType<Map>().where((entry) {
       if ((entry['kind'] ?? 'profile') != 'timeline') return false;
       if (entry['brief'] is! Map) return false;
+      if (photoOnlyTimelineEntry(entry)) return false;
       final at = timelineEntryDay(entry);
       return at != null &&
           at.year == day.year &&
@@ -287,6 +289,7 @@ class LocalProfileResults extends StatelessWidget
     final entries = (value['entries'] as List)
         .cast<Map>()
         .where((e) => kind == 'all' || (e['kind'] ?? 'profile') == kind)
+        .where((e) => !photoOnlyTimelineEntry(e))
         .toList();
     if (entries.isEmpty) {
       if (generation != null) return _withTail(_emptyStatus());
@@ -448,9 +451,9 @@ class LocalProfileResults extends StatelessWidget
             onOpenConnectors != null
                 ? connectHint ??
                       t(
-                        named('连上日历和相册，Nova 会把你最近在忙的事整理到这里。'),
+                        named('连上日历，Nova 会把你最近在忙的事整理到这里。'),
                         named(
-                          'Connect your calendar and photos, and Nova will gather what you’ve been up to here.',
+                          'Connect your calendar, and Nova will gather what you’ve been up to here.',
                         ),
                       )
                 : t(

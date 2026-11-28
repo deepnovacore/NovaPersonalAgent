@@ -18,40 +18,32 @@ const photoRecordFields = {
   'text',
   'status',
   'no_expiry',
-  'card',
-};
-
-/// Every field of a photo record's host card.
-const photoCardFields = {
-  'kind',
-  'category',
-  'title',
-  'status_label',
-  'fact',
-  'why_now',
-  'date',
-  'role',
 };
 
 /// The photo library, as tagged on this phone: one record per day, e.g.
-/// 「2026-11-20 · 西湖 · 23 张 · 湖、日落、合照」. Days of the last two weeks
-/// carry a host-written timeline card. Reading never prompts: without
-/// access the index is simply empty.
+/// 「2026-11-20 · 西湖 · 23 张 · 湖、日落、合照」. Evidence for the profile
+/// only: a day of photos is no timeline event (see [photoOnlyTimelineEntry]).
+/// Reading never prompts: without access the index is simply empty.
+/// Whether a timeline [entry] rests on photos alone. Such a card only says
+/// where the photos were taken, so the timeline leaves it out; the days still
+/// inform the profile, and 「照片里的你」 shows them. This also drops the day
+/// cards earlier versions published.
+bool photoOnlyTimelineEntry(Map entry) {
+  final ids = entry['evidence_ids'];
+  return entry['kind'] == 'timeline' &&
+      ids is List &&
+      ids.isNotEmpty &&
+      ids.every(
+        (id) => id is String && id.startsWith('${localEvidencePrefix}photos:'),
+      );
+}
+
 class PhotoEvidenceSource implements EvidenceSource {
-  PhotoEvidenceSource(
-    this.index, {
-    this.language = 'zh',
-    DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  PhotoEvidenceSource(this.index, {this.language = 'zh'});
 
   /// The index, or null while it is not open.
   final PhotoIndex? Function() index;
   final String language;
-  final DateTime Function() _now;
-
-  static const cardDays = 14;
-
-  String _t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
   String get id => 'photos';
@@ -65,10 +57,6 @@ class PhotoEvidenceSource implements EvidenceSource {
   List<Map<String, dynamic>> _records(DateTime from, DateTime to) {
     final photos = index();
     if (photos == null || !photos.opened) return const [];
-    final today = _now();
-    final cardsSince = localDay(
-      DateTime(today.year, today.month, today.day - cardDays),
-    );
     return [
       for (final day in photos.days(from, to, language: language).reversed)
         if (DateTime.tryParse('${day.day}T12:00:00') case final noon?)
@@ -80,32 +68,8 @@ class PhotoEvidenceSource implements EvidenceSource {
             at: noon,
             localDate: day.day,
             text: photoDayText(day, language),
-            card: day.day.compareTo(cardsSince) < 0 ? null : _card(day),
           ),
     ];
-  }
-
-  Map<String, dynamic> _card(PhotoDay day) {
-    final place = day.places.firstOrNull;
-    final labels = day.labels.take(3).toList();
-    return {
-      'kind': 'insight',
-      'category': _t('相册', 'Photos'),
-      // The place is where most of the day's located photos were taken; the
-      // count is the whole day's, so the two are never joined.
-      'title': place == null
-          ? _t('拍了 ${day.count} 张照片', '${day.count} photos')
-          : _t('去了$place', 'At $place'),
-      'status_label': '',
-      'fact': [
-        day.day,
-        _t('${day.count} 张', '${day.count} photos'),
-        if (labels.isNotEmpty) labels.join(_t('、', ', ')),
-      ].join(' · '),
-      'why_now': _t('来自相册 · 只用了标签和地点', 'From Photos · labels and places only'),
-      'date': day.day,
-      'role': 'occurred',
-    };
   }
 
   @override
