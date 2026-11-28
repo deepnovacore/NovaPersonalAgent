@@ -26,7 +26,7 @@ class NovaSpaceTools(private val activity: Activity, messenger: BinaryMessenger)
         channel.setMethodCallHandler { call, reply ->
             val input = call.arguments as? Map<*, *>
             val tool = input?.get("tool") as? String
-            if (tool !in setOf("calendar.read", "camera.capture")) {
+            if (tool !in setOf("calendar.read", "reminder.create", "camera.capture")) {
                 reply.error("unsupported", "This system tool is unavailable on Android.", null)
             } else if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) {
                 reply.error("unavailable", "Open the app to use this tool.", null)
@@ -39,20 +39,31 @@ class NovaSpaceTools(private val activity: Activity, messenger: BinaryMessenger)
                     else if (!granted(tool!!)) reply.error("permission_denied", null, null)
                     else {
                         busy = true
-                        if (tool == "calendar.read") readCalendar(args, reply) else capture(reply)
+                        when (tool) {
+                            "calendar.read" -> readCalendar(args, reply)
+                            "reminder.create" -> createReminder(args, reply)
+                            else -> capture(reply)
+                        }
                     }
                 }
                 else -> reply.notImplemented()
             }
         }
     }
-    private fun permission(tool: String) = if (tool == "calendar.read") Manifest.permission.READ_CALENDAR else Manifest.permission.CAMERA
-    private fun granted(tool: String) = activity.checkSelfPermission(permission(tool)) == PackageManager.PERMISSION_GRANTED
+    private fun permissions(tool: String) = when (tool) {
+        "calendar.read" -> arrayOf(Manifest.permission.READ_CALENDAR)
+        // Android has no Reminders: a reminder is a calendar event with an alert.
+        "reminder.create" -> arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        else -> arrayOf(Manifest.permission.CAMERA)
+    }
+    private fun granted(tool: String) = permissions(tool).all { activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     private fun requestPermission(tool: String, reply: MethodChannel.Result) {
         if (permissionReply != null || busy) { reply.error("unavailable", null, null); return }
         if (granted(tool)) { reply.success(true); return }
         permissionReply = reply
-        activity.requestPermissions(arrayOf(permission(tool)), PERMISSION)
+        // Shared history: the Connectors row then knows calendar was asked.
+        if (tool != "camera.capture") NovaPermissions.markAsked(activity, "calendar")
+        activity.requestPermissions(permissions(tool), PERMISSION)
     }
     fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {
         if (requestCode != PERMISSION) return false
@@ -89,6 +100,26 @@ class NovaSpaceTools(private val activity: Activity, messenger: BinaryMessenger)
                     activity.runOnUiThread { busy = false; reply.success(mapOf("items" to items, "truncated" to truncated)) }
                 } catch (_: SecurityException) { activity.runOnUiThread { fail(reply, "permission_denied") } }
                   catch (_: Exception) { activity.runOnUiThread { fail(reply, "unavailable") } }
+            }}.show()
+    }
+    /** Same arguments and reply as the iOS `reminder.create`, kept as a calendar event with an alert at its start. */
+    private fun createReminder(args: Map<*, *>, reply: MethodChannel.Result) {
+        val title = args["title"] as? String
+        val dueText = args["due"] as? String
+        val due = dueText?.let { LocalEventContract.date(it) }
+        if (!args.keys.all { it == "title" || it == "due" } || title == null || title.isBlank() || title.length > 200 ||
+            args["due"] != null && due == null) { fail(reply, "invalid_arguments"); return }
+        AlertDialog.Builder(activity).setTitle("Create reminder?")
+            .setMessage(title + (dueText?.let { "\n" + it } ?: ""))
+            .setNegativeButton("Cancel") { _, _ -> fail(reply, "permission_denied") }
+            .setOnCancelListener { fail(reply, "permission_denied") }
+            .setPositiveButton("Create") { _, _ -> worker.execute {
+                try {
+                    val event = LocalEventTools(activity).createReminder(title, due)
+                    activity.runOnUiThread { busy = false; reply.success(mapOf("id" to event.getString("id"), "title" to title, "due" to (dueText ?: ""))) }
+                } catch (error: LocalEventException) {
+                    activity.runOnUiThread { fail(reply, if (error.code == "calendar_required") "unavailable" else "outcome_unknown") }
+                } catch (_: Exception) { activity.runOnUiThread { fail(reply, "outcome_unknown") } }
             }}.show()
     }
     @Suppress("DEPRECATION")

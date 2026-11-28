@@ -128,6 +128,15 @@ class LocalModel {
     _ => false,
   };
 
+  /// Whether Android can run this entry: only the sherpa-onnx speech models iOS runs (SenseVoice
+  /// ASR, Kokoro TTS). Android has no on-device LLM yet, so no `llm` entry (MLX or GGUF) is one.
+  /// Android phones use the same [ios] memory requirement and [iosFiles].
+  bool get runsOnAndroid => switch (stage) {
+    'asr' => kind == 'sense-voice',
+    'tts' => kind == 'kokoro',
+    _ => false,
+  };
+
   /// Device fit from physical memory alone, as the desktop `assessModel` does for iOS.
   LocalModelFit iosFit(int ramBytes) {
     // iPhones report physical memory below their marketed size (a "6 GB"

@@ -1,0 +1,76 @@
+{
+  "listed": [
+    "qwen3.5-2b-mlx",
+    "qwen3.5-0.8b-mlx",
+    "minicpm-v4.7-1b-mlx",
+    "sensevoice-small-int8",
+    "kokoro-zh-en-v1.1-int8"
+  ],
+  "models": {
+    "qwen3.5-0.8b": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    },
+    "minicpm-v4.7-1b": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    },
+    "qwen3.5-2b": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    },
+    "qwen3.5-2b-mlx": {
+      "installed": true,
+      "installedModel": "ok",
+      "download": "installed"
+    },
+    "qwen3.5-0.8b-mlx": {
+      "installed": true,
+      "installedModel": "ok",
+      "download": "installed"
+    },
+    "minicpm-v4.7-1b-mlx": {
+      "installed": true,
+      "installedModel": "ok",
+      "download": "installed"
+    },
+    "gemma-4-e2b": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    },
+    "qwen3.5-4b": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    },
+    "sensevoice-small-int8": {
+      "installed": true,
+      "installedModel": "ok",
+      "download": "installed"
+    },
+    "paraformer-zh-en-streaming-int8": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    },
+    "qwen3-asr-0.6b-int8": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    },
+    "kokoro-zh-en-v1.1-int8": {
+      "installed": true,
+      "installedModel": "ok",
+      "download": "installed"
+    },
+    "matcha-zh-en": {
+      "installed": false,
+      "installedModel": "local_model_unsupported",
+      "download": "unsupported_model"
+    }
+  }
+}

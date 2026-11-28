@@ -128,7 +128,7 @@ Future<T> _mapped<T>(Future<T> Function() action) async {
   }
 }
 
-/// [LocalModelTransport] over the iOS plugin.
+/// [LocalModelTransport] over the nova_local_ai plugin (iOS and Android).
 class NovaLocalAiTransport implements LocalModelTransport {
   NovaLocalAiTransport([NovaLocalAi? ai]) : ai = ai ?? NovaLocalAi.instance;
   final NovaLocalAi ai;
@@ -191,7 +191,9 @@ class NovaLocalAiTransport implements LocalModelTransport {
       _mapped(() => ai.excludeFromBackup(path));
 }
 
-Future<LocalModelManager> _openPlatformManager() async {
+Future<LocalModelManager> _openPlatformManager(
+  bool Function(LocalModel model) runsHere,
+) async {
   final support = await getApplicationSupportDirectory();
   final catalog = await LocalModelCatalog.load();
   final ai = NovaLocalAi.instance;
@@ -201,6 +203,7 @@ Future<LocalModelManager> _openPlatformManager() async {
     catalog: catalog,
     transport: NovaLocalAiTransport(ai),
     ramBytes: ram,
+    runsHere: runsHere,
     language: () => PlatformDispatcher.instance.locale.languageCode == 'zh'
         ? 'zh-CN'
         : 'en',
@@ -211,18 +214,35 @@ Future<LocalModelManager> _openPlatformManager() async {
 /// unloading everything when the app leaves the foreground. Low memory frees only the speech
 /// models; the engine itself sheds its buffer cache and keeps the LLM, so a reply in progress
 /// goes on (see `LlmEngine`). Nothing happens
-/// until first use; off iOS every entry point reports `local_model_unavailable`.
+/// until first use. iOS has offline speech and on-device chat; Android has offline speech only
+/// ([speechSupported] without [llmSupported]); elsewhere every entry point reports
+/// `local_model_unavailable`.
 class LocalRuntime with WidgetsBindingObserver {
+  /// [supported] turns on both halves; [speechSupported] and [llmSupported] override it.
   LocalRuntime({
-    required this.supported,
-    Future<LocalModelManager> Function()? openManager,
+    bool supported = false,
+    bool? speechSupported,
+    bool? llmSupported,
+    this._openManager,
     this._llm,
     this._speech,
-  }) : _openManager = openManager ?? _openPlatformManager;
+  }) : speechSupported = speechSupported ?? supported,
+       llmSupported = llmSupported ?? supported;
+
+  /// What each platform runs on device: iOS both halves, Android speech only.
+  static ({bool speech, bool llm}) capabilitiesFor({
+    required bool ios,
+    required bool android,
+  }) => (speech: ios || android, llm: ios);
 
   static LocalRuntime? _instance;
-  static LocalRuntime get instance =>
-      _instance ??= LocalRuntime(supported: Platform.isIOS);
+  static LocalRuntime get instance => _instance ??= () {
+    final can = capabilitiesFor(
+      ios: Platform.isIOS,
+      android: Platform.isAndroid,
+    );
+    return LocalRuntime(speechSupported: can.speech, llmSupported: can.llm);
+  }();
 
   /// Replaces the shared runtime (tests); null restores the platform default on next use.
   @visibleForTesting
@@ -231,8 +251,22 @@ class LocalRuntime with WidgetsBindingObserver {
     _instance = value;
   }
 
-  final bool supported;
-  final Future<LocalModelManager> Function() _openManager;
+  /// Offline ASR/TTS (sherpa-onnx) and the model downloads they need.
+  final bool speechSupported;
+
+  /// The on-device chat model. Implies [speechSupported] wherever it is true today (iOS).
+  final bool llmSupported;
+
+  /// Whether the download manager and the speech or chat models are available at all.
+  bool get supported => speechSupported || llmSupported;
+
+  /// Whether this device runs catalog entry [model]: every entry iOS runs where the on-device
+  /// LLM is supported, otherwise only the speech entries Android runs.
+  bool runsHere(LocalModel model) =>
+      llmSupported ? model.runsOnIos : speechSupported && model.runsOnAndroid;
+
+  /// Null: the platform manager, which lists and downloads only what [runsHere].
+  final Future<LocalModelManager> Function()? _openManager;
   LocalLlmEngine? _llm;
   LocalSpeechEngine? _speech;
   LocalLlmEngine get llm => _llm ??= _PluginLlm();
@@ -257,32 +291,33 @@ class LocalRuntime with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
   }
 
-  /// Null off iOS or when the catalog/plugin cannot be opened.
+  /// Null where nothing runs on device ([supported]) or when the catalog/plugin cannot be opened.
   Future<LocalModelManager?> manager() async {
     if (!supported || _disposed) return null;
     _observe();
     try {
-      return await (_manager ??= _openManager());
+      return await (_manager ??=
+          _openManager?.call() ?? _openPlatformManager(runsHere));
     } catch (_) {
       _manager = null;
       return null;
     }
   }
 
-  /// Whether [id] is installed and [LocalModel.runsOnIos]. An earlier version of it
+  /// Whether [id] is installed and [runsHere]. An earlier version of it
   /// ([LocalModelManager.outdated]) still counts: it keeps working until its update replaces it.
   Future<bool> installed(String id) async {
     try {
       final manager = await this.manager();
       return manager != null &&
-          manager.model(id).runsOnIos &&
+          runsHere(manager.model(id)) &&
           manager.runnable(id);
     } catch (_) {
       return false;
     }
   }
 
-  /// The installed directory of [id] if it is a catalog model of [stage] that [LocalModel.runsOnIos].
+  /// The installed directory of [id] if it is a catalog model of [stage] that [runsHere].
   Future<({LocalModel model, String directory})> installedModel(
     String id,
     String stage,
@@ -292,7 +327,7 @@ class LocalRuntime with WidgetsBindingObserver {
       throw const LocalModelException('local_model_unavailable', '这台设备不支持本地模型');
     }
     final model = manager.catalog.find(id);
-    if (model != null && model.stage == stage && !model.runsOnIos) {
+    if (model != null && model.stage == stage && !runsHere(model)) {
       throw const LocalModelException(
         'local_model_unsupported',
         '这个模型不能在这台设备上运行',

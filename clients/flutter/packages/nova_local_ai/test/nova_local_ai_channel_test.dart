@@ -53,6 +53,7 @@ void main() {
           'url': 'https://example.com/m.tar.bz2',
           'partPath': '/p/m.part',
           'expectedBytes': 99,
+          'allowExpensive': true,
         },
       ],
       [

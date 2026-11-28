@@ -110,7 +110,7 @@ Future<bool?> showVoiceSettings(
   SpeechPlayer? speech,
 }) async {
   final existing = await settings.readDraft();
-  // Null off iOS, where no on-device voice is offered.
+  // Null where no on-device voice is offered (neither iOS nor Android).
   final localModels = await LocalRuntime.instance.manager();
   if (!context.mounted) return null;
   // A full page that slides up from the bottom: the provider, model, voice and
@@ -271,7 +271,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     return [iosDefaultAsrId, iosDefaultTtsId].every((id) {
       final model = manager.catalog.find(id);
       return model != null &&
-          model.runsOnIos &&
+          manager.runsHere(model) &&
           model.iosFit(manager.ramBytes) != LocalModelFit.unsupported;
     });
   }

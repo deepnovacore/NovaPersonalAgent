@@ -13,9 +13,10 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 /**
- * Lends Dart a JPEG encoder, as iOS does on the same channel (`nova/inbox/v1`, method `jpeg`). Without it a picked
- * screenshot went out as a PNG several times larger. Encodes off the main thread; null when the bytes are not a
- * picture. The share inbox itself is iOS-only, so its other methods are not implemented here.
+ * The app's side of the share inbox on `nova/inbox/v1`, the same contract as iOS (`NovaInboxBridge.swift`): `list`
+ * what is waiting, `remove` an item once it is in a conversation, and `jpeg`, the encoder Dart itself lacks (without
+ * it a picked screenshot went out as a PNG several times larger; null when the bytes are not a picture).
+ * Inbox calls run on the inbox's own worker, behind any share still being copied in.
  */
 object NovaImageBridge {
     private const val MAX_EDGE = 1280
@@ -23,13 +24,28 @@ object NovaImageBridge {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    fun register(engine: FlutterEngine) {
+    fun register(context: android.content.Context, engine: FlutterEngine) {
         MethodChannel(engine.dartExecutor.binaryMessenger, "nova/inbox/v1").setMethodCallHandler { call, result ->
-            if (call.method != "jpeg") return@setMethodCallHandler result.notImplemented()
-            val bytes = call.arguments as? ByteArray ?: return@setMethodCallHandler result.success(null)
-            worker.execute {
-                val out = runCatching { jpeg(bytes) }.getOrNull()
-                main.post { result.success(out) }
+            when (call.method) {
+                "jpeg" -> {
+                    val bytes = call.arguments as? ByteArray ?: return@setMethodCallHandler result.success(null)
+                    worker.execute {
+                        val out = runCatching { jpeg(bytes) }.getOrNull()
+                        main.post { result.success(out) }
+                    }
+                }
+                "list" -> NovaShareInbox.worker.execute {
+                    val items = runCatching { NovaShareInbox.list(NovaShareInbox.root(context)) }.getOrDefault(emptyList())
+                    main.post { result.success(items) }
+                }
+                "remove" -> {
+                    val id = (call.arguments as? Map<*, *>)?.get("id") as? String
+                    NovaShareInbox.worker.execute {
+                        if (id != null) runCatching { NovaShareInbox.remove(NovaShareInbox.root(context), id) }
+                        main.post { result.success(null) }
+                    }
+                }
+                else -> result.notImplemented()
             }
         }
     }

@@ -160,7 +160,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     return [
       for (final id in iosLocalLlmIds)
         if (manager.catalog.find(id) case final model?
-            when model.runsOnIos &&
+            when manager.runsHere(model) &&
                 model.iosFit(manager.ramBytes) != LocalModelFit.unsupported)
           id,
     ];

@@ -1,0 +1,82 @@
+{
+  "calls.noPack": [
+    "call.modeCaption",
+    "integrated.advanced",
+    "integrated.credentials",
+    "integrated.provider",
+    "integrated.voice",
+    "integrated.voice.rebuild.qwen.qwen-audio-3.0-realtime-plus",
+    "pipeline.tab.cascaded",
+    "pipeline.tab.integrated",
+    "pipeline.tab.offline",
+    "pipeline.tabs",
+    "voice.cancel",
+    "voice.save"
+  ],
+  "dictation.noPack": [
+    "ASR.advanced",
+    "ASR.credentials",
+    "asr.provider",
+    "localModels.voicePack",
+    "voice.cancel",
+    "voice.save"
+  ],
+  "readAloud.noPack": [
+    "TTS.advanced",
+    "TTS.autoRead",
+    "TTS.credentials",
+    "TTS.voice",
+    "tts.provider",
+    "tts.source.cloud",
+    "tts.source.local",
+    "voice.cancel",
+    "voice.save"
+  ],
+  "calls.packInstalled": [
+    "call.modeCaption",
+    "integrated.advanced",
+    "integrated.credentials",
+    "integrated.provider",
+    "integrated.voice",
+    "integrated.voice.rebuild.qwen.qwen-audio-3.0-realtime-plus",
+    "pipeline.tab.cascaded",
+    "pipeline.tab.integrated",
+    "pipeline.tab.offline",
+    "pipeline.tabs",
+    "voice.cancel",
+    "voice.save"
+  ],
+  "dictation.packInstalled": [
+    "ASR.advanced",
+    "ASR.credentials",
+    "asr.provider",
+    "localModels.voicePack",
+    "localModels.voicePack.installed",
+    "voice.cancel",
+    "voice.save"
+  ],
+  "readAloud.packInstalled": [
+    "TTS.advanced",
+    "TTS.autoRead",
+    "TTS.credentials",
+    "TTS.voice",
+    "tts.provider",
+    "tts.source.cloud",
+    "tts.source.local",
+    "voice.cancel",
+    "voice.save"
+  ],
+  "calls.noManager": [
+    "call.modeCaption",
+    "integrated.advanced",
+    "integrated.credentials",
+    "integrated.provider",
+    "integrated.voice",
+    "integrated.voice.rebuild.qwen.qwen-audio-3.0-realtime-plus",
+    "pipeline.tab.cascaded",
+    "pipeline.tab.integrated",
+    "pipeline.tabs",
+    "voice.cancel",
+    "voice.save"
+  ]
+}

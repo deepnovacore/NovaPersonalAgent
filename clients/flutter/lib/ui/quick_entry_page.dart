@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'components.dart';
@@ -6,6 +7,8 @@ import 'theme.dart';
 
 /// 「分享到 Nova」: how to hand things to Nova from anywhere on an iPhone,
 /// as steps only. Sharing needs no setup; the back tap is one gesture.
+/// Android has neither Shortcuts nor Back Tap: there it is the share sheet
+/// and the launcher icon's 「发给 Nova」, which sends what was copied.
 class QuickEntryPage extends StatelessWidget {
   const QuickEntryPage({super.key, this.language = 'zh'});
   final String language;
@@ -54,7 +57,41 @@ class QuickEntryPage extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => NovaPage(
+  Widget build(BuildContext context) =>
+      defaultTargetPlatform == TargetPlatform.android ? _android() : _ios();
+
+  Widget _android() => NovaPage(
+    title: t('分享到 Nova', 'Share to Nova'),
+    body: ListView(
+      padding: const EdgeInsets.only(top: 8, bottom: 32),
+      children: [
+        _steps(t('从任意 App', 'From any app'), [
+          (
+            LucideIcons.share2,
+            t('点「分享」，截屏后也能分享', 'Tap Share; screenshots can be shared too'),
+          ),
+          (LucideIcons.send, t('在分享面板里选 NovaCore', 'Choose NovaCore')),
+          (
+            LucideIcons.messageCircle,
+            t('Nova 打开就开始办', 'Nova opens and gets on it'),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        _steps(t('长按 NovaCore 图标', 'Long-press the NovaCore icon'), [
+          (
+            LucideIcons.copy,
+            t('先复制文字、链接或图片', 'Copy text, a link or a picture'),
+          ),
+          (
+            LucideIcons.pointer,
+            t('长按图标，点「发给 Nova」', 'Long-press it and tap Send to Nova'),
+          ),
+        ]),
+      ],
+    ),
+  );
+
+  Widget _ios() => NovaPage(
     title: t('分享到 Nova', 'Share to Nova'),
     body: ListView(
       padding: const EdgeInsets.only(top: 8, bottom: 32),

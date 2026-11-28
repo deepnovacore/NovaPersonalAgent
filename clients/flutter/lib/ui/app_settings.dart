@@ -56,7 +56,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
             _t('网站登录', 'Website sign-ins'),
             LucideIcons.keyRound,
           ),
-        if (defaultTargetPlatform == TargetPlatform.iOS)
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)
           ('quick_entry', _t('分享到 Nova', 'Share to Nova'), LucideIcons.share),
         ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
       ]),
