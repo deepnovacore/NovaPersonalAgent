@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,6 +99,9 @@ void main() {
   });
 
   test('weather_now is a tool only where the connector exists', () async {
+    // The Apple Weather wording is the iPhone's; Android names Open-Meteo.
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     expect(
       _registry().definitions.map((e) => e.wireName),
       isNot(contains('weather_now')),

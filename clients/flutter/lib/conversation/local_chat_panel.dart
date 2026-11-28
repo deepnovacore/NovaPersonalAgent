@@ -1771,7 +1771,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         Uri.parse('https://weatherkit.apple.com/legal-attribution.html');
     final mark = https(data[Nova.dark ? 'mark_dark_url' : 'mark_light_url']);
     final style = TextStyle(color: Nova.tertiary, fontSize: 12);
-    const fallback = '\uF8FF Weather';
+    // Android's forecast comes from Open-Meteo and carries no artwork.
+    final fallback = data['source'] == 'Open-Meteo'
+        ? 'Open-Meteo'
+        : '\uF8FF Weather';
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Align(

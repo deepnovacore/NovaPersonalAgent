@@ -117,8 +117,70 @@ ConnectorApproval? connectorApproval(
       t('新建', 'Create'),
       'Notion',
     ),
+    'calendar.save' => card(
+      s('op') == 'update'
+          ? t('修改日历里的这个日程？', 'Change this calendar event?')
+          : t('添加到日历：「${s('title')}」？', 'Add “${s('title')}” to Calendar?'),
+      [
+        // An update names its target and shows each field it changes,
+        // including the ones it clears.
+        if (s('op') == 'update') t('日程编号：${s('id')}', 'Event ID: ${s('id')}'),
+        if (s('op') == 'update' && args.containsKey('title'))
+          t('标题改为：${s('title')}', 'New title: ${s('title')}'),
+        if (s('calendar_id').isNotEmpty)
+          t('日历编号：${s('calendar_id')}', 'Calendar ID: ${s('calendar_id')}'),
+        if (args.containsKey('start') && args.containsKey('end'))
+          t(
+            '时间：${_when(args['start'], args['end'], language) ?? '${s('start')} – ${s('end')}'}',
+            'When: ${_when(args['start'], args['end'], language) ?? '${s('start')} – ${s('end')}'}',
+          )
+        else ...[
+          if (args.containsKey('start'))
+            t(
+              '开始改为：${_when(args['start'], null, language) ?? s('start')}',
+              'New start: ${_when(args['start'], null, language) ?? s('start')}',
+            ),
+          if (args.containsKey('end'))
+            t(
+              '结束改为：${_when(args['end'], null, language) ?? s('end')}',
+              'New end: ${_when(args['end'], null, language) ?? s('end')}',
+            ),
+        ],
+        if (args.containsKey('location'))
+          s('location').isEmpty
+              ? t('清除地点', 'Remove the place')
+              : t('地点：${s('location')}', 'Where: ${s('location')}'),
+        if (args['alarm_minutes'] case final int minutes)
+          minutes == 0
+              ? t('提醒：开始时', 'Alert: at start')
+              : t('提醒：提前 $minutes 分钟', 'Alert: $minutes min before'),
+        if (args.containsKey('note') && s('note').isEmpty)
+          t('清除备注', 'Remove the note'),
+      ],
+      s('note'),
+      s('op') == 'update' ? t('修改', 'Change') : t('添加', 'Add'),
+      t('日历', 'Calendar'),
+    ),
     _ => null,
   };
+}
+
+/// "11月28日 15:00–16:00" in the phone's time zone, or null when unreadable.
+String? _when(Object? start, Object? end, String language) {
+  final from = start is String ? DateTime.tryParse(start)?.toLocal() : null;
+  if (from == null) return null;
+  final to = end is String ? DateTime.tryParse(end)?.toLocal() : null;
+  String two(int value) => value.toString().padLeft(2, '0');
+  String clock(DateTime d) => '${two(d.hour)}:${two(d.minute)}';
+  final day = language == 'zh'
+      ? '${from.month}月${from.day}日'
+      : '${from.year}-${two(from.month)}-${two(from.day)}';
+  if (to == null) return '$day ${clock(from)}';
+  final sameDay =
+      to.year == from.year && to.month == from.month && to.day == from.day;
+  return sameDay
+      ? '$day ${clock(from)}–${clock(to)}'
+      : '$day ${clock(from)} – ${_when(end, null, language)}';
 }
 
 /// The text a write will send, cut at [ConnectorApproval.clipAt] with a

@@ -82,7 +82,7 @@ object NovaScheduleBridge {
                     "release" -> { if (owner === engine) release(); result.success(null) }
                     "requestNotifications" -> {
                         activity.get()?.let { current ->
-                            if (Build.VERSION.SDK_INT >= 33 && current.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) current.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 48271)
+                            if (Build.VERSION.SDK_INT >= 33 && current.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) { NovaPermissions.markAsked(current, "notifications"); current.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 48271) }
                         }
                         result.success(null)
                     }

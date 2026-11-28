@@ -91,13 +91,16 @@ abstract interface class PermissionBackend {
   );
 }
 
-/// iOS: the `nova/local_agent/v1` channel, which owns EventKit and
-/// UserNotifications. Other platforms report nothing to manage.
+/// iOS and Android: the `nova/local_agent/v1` channel, which owns EventKit /
+/// CalendarContract, notifications and location. Other platforms report
+/// nothing to manage.
 class NativePermissionBackend implements PermissionBackend {
   const NativePermissionBackend([this.agent = const NativeLocalAgent()]);
   final LocalAgent agent;
 
-  bool get _supported => defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _supported =>
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android;
 
   @override
   Future<Map<PermissionPart, PermissionStatus>> statuses() async {
@@ -286,6 +289,15 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
 
 /// Opens Nova's own page in system Settings.
 Future<bool> openAppSystemSettings() async {
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    // Android has no `app-settings:` URL: the native side opens App info.
+    try {
+      await const NativeLocalAgent().call('openAppSettings');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
   try {
     return await launchUrl(Uri.parse('app-settings:'));
   } catch (_) {

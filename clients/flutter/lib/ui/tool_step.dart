@@ -276,6 +276,7 @@ String toolLabel(String raw, {String language = 'zh'}) {
     'phone_call' => t('打电话', 'Make a call'),
     'phone_find_number' => t('查电话号码', 'Look up a number'),
     'calendar_list' => t('读取日历', 'Read calendar'),
+    'calendar_save' => t('写入日历', 'Save to calendar'),
     'reminders_list' => t('读取提醒事项', 'Read reminders'),
     'weather_now' => t('看天气', 'Check the weather'),
     'life_create' => t('新建事项', 'Add an item'),

@@ -669,6 +669,14 @@ class AgentCoreHost extends ChangeNotifier {
           },
           if (readiness != null && readiness.isNotEmpty)
             {'role': 'system', 'content': readiness},
+          // Android writes the system Calendar through calendar_save, which
+          // asks the user first; never by operating the Calendar app.
+          if (!noTools && tools?.registry.writeNative != null)
+            {
+              'role': 'system',
+              'content':
+                  'On this phone, system calendar events and reminders are written only with calendar_save, never with device_run_task.',
+            },
           if (_openingShown(roundMessages) case final opening?)
             {
               'role': 'system',

@@ -34,7 +34,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                         else {
                             val current = owner.get()
                             if (current == null) reply.error("activity_unavailable", null, null)
-                            else { permissionReply = reply; current.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permissionCode) }
+                            else { permissionReply = reply; NovaPermissions.markAsked(current, "notifications"); current.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permissionCode) }
                         }
                     } else reply.success(app.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
                 }
