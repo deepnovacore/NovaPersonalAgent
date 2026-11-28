@@ -7,6 +7,10 @@ import 'cascaded/speech_adapters.dart';
 import 'cascaded/model_llm.dart';
 import 'cascaded/volc_speech.dart';
 import 'cascaded/ark_llm.dart';
+import '../agent_core/model_client.dart';
+import '../local_models/local_model_client.dart';
+import '../local_models/local_runtime.dart';
+import 'dart:async';
 import '../local_models/local_speech.dart';
 
 VoiceProvider createVoiceProvider(VoiceConfiguration config) {
@@ -42,8 +46,31 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
       FastLlmProtocol.arkResponses => ArkResponsesCascadeLlm(
         configuration: config.fastLlmConfiguration,
       ),
+      // On the phone: short spoken replies, no tools (none reach the engine).
+      FastLlmProtocol.local => ChatCompletionsCascadeLlm(
+        configuration: config.fastLlmConfiguration,
+        clientFactory: LocalModelClient.wrap(
+          () => ModelClient(
+            maxOutputBytes: 32000,
+            maxDuration: const Duration(minutes: 2),
+            disableThinking: true,
+          ),
+          spoken: true,
+        ),
+      ),
     },
     tts: createVoiceTts(config),
+  );
+}
+
+/// Starts loading the on-device voice model as a call connects, so the first
+/// reply does not also wait for the weights. Failures surface on that reply.
+void prewarmVoiceModel(VoiceConfiguration config, {LocalRuntime? runtime}) {
+  if (config.pipeline != VoicePipeline.cascaded || !config.localFastLlm) return;
+  unawaited(
+    (runtime ?? LocalRuntime.instance)
+        .ensureLlm(config.fastLlm.model)
+        .then((_) {}, onError: (Object _) {}),
   );
 }
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
@@ -540,5 +541,35 @@ void main() {
         ),
       );
     });
+  });
+
+  test('an earlier version of a model keeps working until its update '
+      'replaces it', () async {
+    final root = Directory.systemTemp.createTempSync('outdated');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File('${root.path}/$iosDefaultAsrId/$localModelMarker')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode({
+          'id': iosDefaultAsrId,
+          'files': {'sense-voice.tar.bz2': 'an-older-sha256'},
+        }),
+      );
+    final manager = installedManager(root);
+    expect(manager.installed(iosDefaultAsrId), isFalse);
+    expect(manager.outdated(iosDefaultAsrId), isTrue);
+    expect(manager.runnable(iosDefaultAsrId), isTrue);
+    final runtime = fakeRuntime(manager);
+    addTearDown(runtime.dispose);
+    expect(await runtime.installed(iosDefaultAsrId), isTrue);
+    final (:model, :directory) = await runtime.installedModel(
+      iosDefaultAsrId,
+      'asr',
+    );
+    expect(model.id, iosDefaultAsrId);
+    expect(directory, manager.modelDirectory(iosDefaultAsrId));
+    // A directory without a marker is not a model at all.
+    expect(manager.outdated(iosDefaultTtsId), isFalse);
+    expect(await runtime.installed(iosDefaultTtsId), isFalse);
   });
 }

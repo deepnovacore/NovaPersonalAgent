@@ -287,8 +287,10 @@ class SherpaSpeechEngine implements SpeechEngine {
           senseVoice: sherpa.OfflineSenseVoiceModelConfig(
             model: _require(directory, ['model.int8.onnx', 'model.onnx']),
             language: 'auto',
-            // Off: with the pinned 2025-09-09 model, ITN drops the first
-            // Chinese word and does not convert numbers.
+            // Off: the 2025-09-09 Cantonese fine-tune drops the first
+            // Chinese word with it, and a phone may still run that version
+            // until its update replaces it. (The 2024-07-17 default would
+            // only gain punctuation and digits.)
             useInverseTextNormalization: false,
           ),
           tokens: _require(directory, ['tokens.txt']),

@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/voice_settings_sheet.dart';
@@ -580,5 +581,58 @@ void main() {
       find.byKey(const ValueKey('integrated.credentials')),
       findsOneWidget,
     );
+  });
+
+  group('on-device voice model', () {
+    const local = VoiceConfiguration(
+      pipeline: VoicePipeline.cascaded,
+      asrProvider: SpeechProvider.local,
+      asr: VoiceServiceConfiguration(model: iosDefaultAsrId),
+      ttsProvider: SpeechProvider.local,
+      tts: VoiceServiceConfiguration(model: iosDefaultTtsId),
+      fastLlmProtocol: FastLlmProtocol.local,
+      fastLlm: VoiceConfiguration.localFastLlmService,
+    );
+
+    test('needs no endpoint or key and runs as the local protocol', () {
+      local.validate();
+      final model = local.fastLlmConfiguration;
+      expect(model.protocol, ModelProtocol.local);
+      expect(model.endpoint, localModelEndpoint);
+      expect(model.model, iosLocalLlmId);
+      expect(model.key, isEmpty);
+      final back = VoiceConfiguration.fromJson(
+        jsonDecode(jsonEncode(local.toJson())) as Map<String, dynamic>,
+      );
+      expect(back.fastLlmProtocol, FastLlmProtocol.local);
+      expect(back.toJson(), local.toJson());
+    });
+
+    test('a leftover endpoint, key or voice is refused', () {
+      for (final service in const [
+        VoiceServiceConfiguration(
+          endpoint: 'https://llm.example/v1',
+          model: iosLocalLlmId,
+        ),
+        VoiceServiceConfiguration(model: iosLocalLlmId, key: 'k'),
+        VoiceServiceConfiguration(model: iosLocalLlmId, voice: '3'),
+        VoiceServiceConfiguration(),
+      ]) {
+        expect(
+          () => local.copyWith(fastLlm: service).validate(),
+          throwsA(isA<AgentFailure>()),
+        );
+      }
+    });
+
+    test('saves without any credential', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final saved = await VoiceSettings().save(local);
+      expect(saved.fastLlmConfiguration.isLocal, isTrue);
+      expect(
+        (await VoiceSettings().readDraft())!.fastLlmProtocol,
+        FastLlmProtocol.local,
+      );
+    });
   });
 }

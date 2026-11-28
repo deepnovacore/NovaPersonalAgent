@@ -193,6 +193,24 @@ class LocalModelManager {
     }
   }
 
+  /// An earlier version of [id] is on the phone: its marker names it, but the catalog now pins
+  /// other files (a model swapped under the same id). It no longer counts as installed; downloading
+  /// replaces it in place.
+  bool outdated(String id) {
+    if (installed(id)) return false;
+    try {
+      final marker = jsonDecode(
+        File('${modelDirectory(id)}/$localModelMarker').readAsStringSync(),
+      );
+      return marker is Map && marker['id'] == id && marker['files'] is Map;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// On the phone and usable: installed, or an earlier version not yet replaced by its update.
+  bool runnable(String id) => installed(id) || outdated(id);
+
   /// Absolute paths of an installed model's files, keyed by role; archives resolve to the model directory.
   Map<String, String>? installedFiles(String id) {
     final model = this.model(id);

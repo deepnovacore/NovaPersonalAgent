@@ -207,6 +207,103 @@ void main() {
       expect(draft.asrProvider, stock.asrProvider);
       expect(draft.ttsProvider, stock.ttsProvider);
     });
+
+    test('with the on-device model installed, calls think on the phone too '
+        'and undo puts the cloud forebrain back', () async {
+      final stock = const VoiceConfiguration().copyWith(
+        fastLlm: const VoiceServiceConfiguration(
+          endpoint: 'https://llm.example/v1',
+          model: 'fast',
+        ),
+      );
+      FlutterSecureStorage.setMockInitialValues({
+        VoiceSettings.storageKey: jsonEncode(stock.toJson()),
+      });
+      final voice = VoiceSettings(localInstalled: (_) async => true);
+      final adoption = await voice.adoptLocalVoice();
+      expect(adoption.outcome, LocalVoiceAdoptionOutcome.adopted);
+      final draft = (await voice.readDraft())!;
+      expect(draft.fastLlmProtocol, FastLlmProtocol.local);
+      expect(draft.fastLlm.model, iosLocalLlmId);
+      expect(draft.fastLlm.endpoint, isEmpty);
+      // The whole call is usable without any key.
+      final config = (await voice.read())!;
+      expect(config.fastLlmConfiguration.isLocal, isTrue);
+
+      expect(await voice.undoLocalVoice(adoption), isTrue);
+      expect((await voice.readDraft())!.toJson(), stock.toJson());
+    });
+
+    test(
+      'a working cloud forebrain is kept while speech moves on-device',
+      () async {
+        final voice = VoiceSettings(localInstalled: (_) async => true);
+        await voice.save(
+          const VoiceConfiguration(
+            pipeline: VoicePipeline.cascaded,
+            asrProvider: SpeechProvider.local,
+            asr: VoiceServiceConfiguration(model: iosDefaultAsrId),
+            ttsProvider: SpeechProvider.local,
+            tts: VoiceServiceConfiguration(model: iosDefaultTtsId),
+            fastLlm: VoiceServiceConfiguration(
+              endpoint: 'https://llm.example/v1',
+              model: 'fast',
+              key: 'test-llm-key',
+            ),
+          ),
+        );
+        final adoption = await voice.adoptLocalVoice();
+        expect(adoption.outcome, LocalVoiceAdoptionOutcome.unchanged);
+        final draft = (await voice.readDraft())!;
+        expect(draft.fastLlmProtocol, FastLlmProtocol.chatCompletions);
+        expect(draft.fastLlm.endpoint, 'https://llm.example/v1');
+      },
+    );
+
+    test('the model landing after the pack moves an offline call with no '
+        'working forebrain to it', () async {
+      var llm = false;
+      final voice = VoiceSettings(
+        localInstalled: (id) async => id != iosLocalLlmId || llm,
+      );
+      await voice.adoptLocalVoice();
+      expect(
+        (await voice.readDraft())!.fastLlmProtocol,
+        FastLlmProtocol.chatCompletions,
+      );
+      // A speaker chosen meanwhile stays when only the forebrain moves.
+      final adopted = (await voice.readDraft())!;
+      await voice.saveTts(
+        provider: SpeechProvider.local,
+        tts: adopted.tts.copyWith(voice: '7'),
+      );
+      llm = true;
+      final adoption = await voice.adoptLocalVoice();
+      expect((await voice.readDraft())!.tts.voice, '7');
+      expect(adoption.outcome, LocalVoiceAdoptionOutcome.adopted);
+      expect((await voice.readDraft())!.fastLlmProtocol, FastLlmProtocol.local);
+      // Once there, nothing more to do.
+      expect(
+        (await voice.adoptLocalVoice()).outcome,
+        LocalVoiceAdoptionOutcome.unchanged,
+      );
+    });
+
+    test(
+      'deleting the on-device model puts the forebrain back to stock',
+      () async {
+        final voice = VoiceSettings(localInstalled: (_) async => true);
+        await voice.adoptLocalVoice();
+        await voice.forgetLocalModels({iosLocalLlmId});
+        final draft = (await voice.readDraft())!;
+        const stock = VoiceConfiguration();
+        expect(draft.fastLlmProtocol, stock.fastLlmProtocol);
+        expect(draft.fastLlm.toJson(), stock.fastLlm.toJson());
+        // Speech stays on the phone.
+        expect(draft.asrProvider, SpeechProvider.local);
+        expect(draft.ttsProvider, SpeechProvider.local);
+      },
+    );
   });
 
   group('OfflineVoiceAutoEnable', () {

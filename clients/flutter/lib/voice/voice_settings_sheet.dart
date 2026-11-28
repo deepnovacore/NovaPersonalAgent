@@ -10,7 +10,8 @@ import '../agent_core/model_presets.dart';
 import '../local_models/local_model_catalog.dart';
 import '../local_models/local_model_manager.dart';
 import '../local_models/local_runtime.dart';
-import '../ui/components.dart' show NovaSection;
+import '../local_models/offline_voice_auto_enable.dart';
+import '../ui/components.dart' show NovaIconTile, NovaSection, NovaTile;
 import '../ui/local_dialog.dart';
 import '../ui/local_model_row.dart';
 import '../ui/provider_credentials_sheet.dart';
@@ -88,7 +89,10 @@ CallMode callModeOf(VoiceConfiguration config) =>
       '${integratedServiceLabel(config.integratedProfile)} 实时',
       '${integratedServiceLabel(config.integratedProfile)} realtime',
     ),
-    CallMode.offline => t('本机离线', 'On-device'),
+    CallMode.offline =>
+      config.localFastLlm
+          ? t('本机离线 · 全程不联网', 'On-device · fully offline')
+          : t('本机离线', 'On-device'),
     CallMode.stepwise => t(
       '分步 · ${speechProviderLabel(config.asrProvider, asr: true, language: language)}',
       'Step by step · ${speechProviderLabel(config.asrProvider, asr: true, language: language)}',
@@ -234,11 +238,26 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   late var _asrInstalled = _installed(iosDefaultAsrId);
   late var _ttsInstalled = _installed(iosDefaultTtsId);
+  late var _llmInstalled = _installed(iosLocalLlmId);
+
+  /// Whether this phone can run the on-device voice model; where it cannot,
+  /// 「这台手机」 is not offered for thinking at all.
+  bool get _llmFits {
+    final manager = widget.localModels;
+    final model = manager?.catalog.find(iosLocalLlmId);
+    return model != null &&
+        model.runsOnIos &&
+        model.iosFit(manager!.ramBytes) != LocalModelFit.unsupported;
+  }
+
+  /// The cloud voice model this edit had before 「这台手机」 was picked, so
+  /// picking 「云端模型」 again brings it back.
+  (FastLlmProtocol, VoiceServiceConfiguration)? _cloudForebrain;
   StreamSubscription<LocalModelEvent>? _localEvents;
 
   bool _installed(String id) {
     try {
-      return widget.localModels?.installed(id) ?? false;
+      return widget.localModels?.runnable(id) ?? false;
     } catch (_) {
       return false;
     }
@@ -289,6 +308,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   bool get _savesTts =>
       !widget.dictationOnly &&
       (widget.speechOnly || _draft.pipeline == VoicePipeline.cascaded);
+
+  String get _missingLlmMessage => t(
+    '本机模型还没装好。下载完成后才能保存，或改用云端模型。',
+    'The on-device model is not on this phone yet. Download it before saving, or use a cloud model.',
+  );
 
   String get _missingSaveMessage => t(
     '离线语音还没装好。下载完成后才能保存，或换一个语音服务。',
@@ -508,6 +532,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     // A pack finishing its download here becomes selectable right away.
     _localEvents = widget.localModels?.events.listen((event) {
       if (event is! LocalModelStateEvent || !mounted) return;
+      final llm = _installed(iosLocalLlmId);
+      if (llm != _llmInstalled) {
+        setState(() => _llmInstalled = llm);
+        if (llm) unawaited(_adoptLocalForebrain());
+      }
       final asr = _installed(iosDefaultAsrId),
           tts = _installed(iosDefaultTtsId);
       if (asr != _asrInstalled || tts != _ttsInstalled) {
@@ -553,8 +582,18 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   Future<void> _save() async {
     if ((_savesAsr && _localMissing(asr: true)) ||
-        (_savesTts && _localMissing(asr: false))) {
-      setState(() => _error = _missingSaveMessage);
+        (_savesTts && _localMissing(asr: false)) ||
+        (!widget.dictationOnly &&
+            !widget.speechOnly &&
+            _draft.localFastLlm &&
+            !_llmInstalled)) {
+      setState(
+        () => _error =
+            (_savesAsr && _localMissing(asr: true)) ||
+                (_savesTts && _localMissing(asr: false))
+            ? _missingSaveMessage
+            : _missingLlmMessage,
+      );
       return;
     }
     setState(() {
@@ -652,6 +691,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     final current = callModeOf(_draft);
     if (current == mode) return;
     setState(() {
+      if (mode != CallMode.offline && _draft.localFastLlm) _thinkInCloud();
       switch (mode) {
         case CallMode.realtime:
           _draft = _draft.copyWith(pipeline: VoicePipeline.integrated);
@@ -777,10 +817,21 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       '先把你的话转成文字，交给语音对话模型，再念出来。三步可以用不同的服务。',
       'Your words become text for the voice model, and its reply is read aloud. Each step can use a different service.',
     ),
-    CallMode.offline => t(
-      '听和说都在这台手机上，不联网。回答仍由语音对话模型来想。',
-      'Listening and speaking stay on this phone, offline. Replies still come from the voice model.',
-    ),
+    CallMode.offline =>
+      _draft.localFastLlm
+          ? t(
+              '听、想、说都在这台手机上，飞行模式也能打。',
+              'Listening, thinking and speaking all stay on this phone. Works in airplane mode.',
+            )
+          : _llmFits && !_llmInstalled
+          ? t(
+              '听和说在这台手机上。下载本机模型后，想也能在手机上，飞行模式也能打。',
+              'Listening and speaking stay on this phone. Download the on-device model to think here too, even in airplane mode.',
+            )
+          : t(
+              '听和说在这台手机上，回答由云端模型来想，需要联网。',
+              'Listening and speaking stay on this phone; a cloud model thinks, so it needs a network.',
+            ),
   };
 
   Widget _section(String title) => Padding(
@@ -1305,8 +1356,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   }
 
   /// Thinking: the voice model that answers in a call.
-  List<Widget> _forebrainFields() => [
-    _section(t('想', 'Think')),
+  List<Widget> _forebrainFields({bool header = true}) => [
+    if (header) _section(t('想', 'Think')),
     DropdownButtonFormField<String>(
       borderRadius: BorderRadius.circular(NovaRadius.panel),
       dropdownColor: Nova.inset,
@@ -1411,7 +1462,9 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   List<Widget> _stepwiseFields() => [
     _section(t('听', 'Listen')),
     ..._asrFields(),
-    ..._forebrainFields(),
+    // A call left thinking on the phone (its reading voice moved to the cloud
+    // on its own page, say) shows that choice until it is changed.
+    ...(_draft.localFastLlm ? _offlineThinkFields() : _forebrainFields()),
     _section(t('说', 'Speak')),
     _readingVoiceTile(),
     if (_draft.asrProvider == SpeechProvider.selfHosted)
@@ -1439,8 +1492,127 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       if (_previewError != null) _previewNotice(),
     ],
     ..._voicePackOffer(),
-    ..._forebrainFields(),
+    ..._offlineThinkFields(),
   ];
+
+  /// Thinking on 「本机离线」: this phone or a cloud model. The phone is
+  /// offered only where it can run the model; until it is downloaded its row
+  /// is the download.
+  List<Widget> _offlineThinkFields() {
+    final manager = widget.localModels;
+    if (!(_llmFits || _draft.localFastLlm)) return _forebrainFields();
+    final local = _draft.localFastLlm;
+    Widget check(bool on) => on
+        ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
+        : const SizedBox(width: 18);
+    return [
+      _section(t('想', 'Think')),
+      NovaSection(
+        surface: Nova.sheetCell,
+        children: [
+          if (_llmInstalled || local)
+            Semantics(
+              container: true,
+              selected: local,
+              inMutuallyExclusiveGroup: true,
+              child: NovaTile(
+                key: const ValueKey('call.think.phone'),
+                surface: Nova.sheetCell,
+                leading: NovaIconTile(LucideIcons.cpu),
+                title: t('这台手机', 'This phone'),
+                subtitle: Text(
+                  manager == null
+                      ? t('本机模型暂时用不了', 'The on-device model is unavailable')
+                      : _llmInstalled
+                      ? manager.model(iosLocalLlmId).name
+                      : t('本机模型已删除，下载后才能用', 'Deleted. Download it to use it'),
+                ),
+                trailing: check(local),
+                onTap: _saving || local ? null : () => setState(_thinkOnPhone),
+              ),
+            )
+          else if (manager != null)
+            LocalModelRow.chat(manager, language: widget.language),
+          Semantics(
+            container: true,
+            selected: !local,
+            inMutuallyExclusiveGroup: true,
+            child: NovaTile(
+              key: const ValueKey('call.think.cloud'),
+              surface: Nova.sheetCell,
+              leading: NovaIconTile(LucideIcons.cloud),
+              title: t('云端模型', 'Cloud model'),
+              subtitle: Text(t('通话里也能派活', 'Can also get things done in calls')),
+              trailing: check(!local),
+              onTap: _saving || !local ? null : () => setState(_thinkInCloud),
+            ),
+          ),
+        ],
+      ),
+      if (local)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            t(
+              '本机只陪你聊天，不能在通话里办事。',
+              'On this phone it only chats; it cannot get things done in calls.',
+            ),
+            key: const ValueKey('call.think.phoneNote'),
+            style: NovaText.caption,
+          ),
+        )
+      else ...[
+        const SizedBox(height: 12),
+        ..._forebrainFields(header: false),
+      ],
+    ];
+  }
+
+  void _thinkOnPhone() {
+    if (_draft.localFastLlm) return;
+    _cloudForebrain = (_draft.fastLlmProtocol, _llm.value);
+    _llm.replace(VoiceConfiguration.localFastLlmService);
+    _forebrainPreset = null;
+    _draft = _draft.copyWith(fastLlmProtocol: FastLlmProtocol.local);
+    if (_error == _missingLlmMessage) _error = null;
+  }
+
+  void _thinkInCloud() {
+    if (!_draft.localFastLlm) return;
+    final (protocol, service) =
+        _cloudForebrain ??
+        (
+          const VoiceConfiguration().fastLlmProtocol,
+          const VoiceConfiguration().fastLlm,
+        );
+    _llm.replace(service);
+    _forebrainPreset = ModelPreset.forEndpoint(service.endpoint);
+    _draft = _draft.copyWith(fastLlmProtocol: protocol);
+    if (_error == _missingLlmMessage) _error = null;
+  }
+
+  /// The model finished downloading while this page is open: on 「本机离线」
+  /// with no cloud voice model that works, it is picked at once.
+  /// Never after the user undid an automatic switch; never over a choice
+  /// made while it was checking.
+  Future<void> _adoptLocalForebrain() async {
+    if (callModeOf(_draft) != CallMode.offline || _draft.localFastLlm) return;
+    final asked = jsonEncode(_edited.toJson());
+    var works = true;
+    try {
+      works =
+          await OfflineVoiceAutoEnable.declined() ||
+          await widget.settings.cloudFastLlmWorks(_edited);
+    } catch (_) {}
+    if (!mounted ||
+        works ||
+        _saving ||
+        !_llmInstalled ||
+        jsonEncode(_edited.toJson()) != asked) {
+      return;
+    }
+    setState(_thinkOnPhone);
+  }
 
   Widget _readingVoiceTile() => ListTile(
     key: const ValueKey('call.readingVoice'),

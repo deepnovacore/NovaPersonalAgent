@@ -459,4 +459,25 @@ void main() {
       await audio.controller.close();
     });
   });
+
+  test('the offline voice gets names it would skip in a form it can say', () {
+    expect(
+      kokoroSpeakable('我在你的 iPhone 上用 MLX 运行'),
+      '我在你的 i Phone 上用 M L X 运行',
+    );
+    expect(kokoroSpeakable('Open GitHub now.'), 'Open Git Hub now.');
+    expect(
+      kokoroSpeakable('Ask ChatGPT or OpenAI'),
+      'Ask Chat G P T or Open A I',
+    );
+    // Ordinary words, sentences and Chinese are left as they are.
+    for (final plain in [
+      'Sure, I can help.',
+      'Nova',
+      '明天下午三点半',
+      'HELLO there',
+    ]) {
+      expect(kokoroSpeakable(plain), plain);
+    }
+  });
 }

@@ -109,6 +109,21 @@ class LocalAsr implements CascadeAsr {
   }
 }
 
+/// [text] as the offline voice (Kokoro) can say it. It reads English only from its lexicon and
+/// silently skips any other word, which takes names like iPhone, GitHub or MLX out of a reply.
+/// Split at their case changes and spelled out, their parts are in it: `iPhone` → `i Phone`,
+/// `GitHub` → `Git Hub`, `MLX` → `M L X`, `ChatGPT` → `Chat G P T`. Checked by ear and by
+/// recognising the synthesised audio again.
+String kokoroSpeakable(String text) => text
+    .replaceAllMapped(
+      RegExp(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])'),
+      (_) => ' ',
+    )
+    .replaceAllMapped(
+      RegExp(r'(?<![A-Za-z])[A-Z]{2,4}(?![A-Za-z])'),
+      (match) => match[0]!.split('').join(' '),
+    );
+
 class LocalTts implements CascadeTts {
   LocalTts({required this.model, this.voice = '', this._runtime});
   final String model;
@@ -133,7 +148,7 @@ class LocalTts implements CascadeTts {
     _ensureCurrent(runtime, epoch);
     final chunks = StreamIterator(
       runtime.speech.synthesize(
-        text,
+        kind == 'kokoro' ? kokoroSpeakable(text) : text,
         directory: directory,
         kind: kind,
         speakerId: int.tryParse(voice),

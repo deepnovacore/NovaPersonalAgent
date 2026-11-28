@@ -38,7 +38,15 @@ enum SpeechProvider {
   elevenLabs,
 }
 
-enum FastLlmProtocol { chatCompletions, arkResponses, responses }
+enum FastLlmProtocol {
+  chatCompletions,
+  arkResponses,
+  responses,
+
+  /// The on-device model answers in calls: `fastLlm.model` is its catalog id,
+  /// with no endpoint or key.
+  local,
+}
 
 /// Official realtime endpoints and built-in model/voice catalog for the
 /// integrated (realtime) voice service. The phone app only connects to these
@@ -434,14 +442,38 @@ class VoiceConfiguration {
   static const volcengineTtsEndpoint =
       'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
 
-  ModelConfiguration get fastLlmConfiguration => ModelConfiguration(
-    endpoint: fastLlm.endpoint,
-    model: fastLlm.model,
-    key: fastLlm.key,
-    protocol: fastLlmProtocol == FastLlmProtocol.responses
-        ? ModelProtocol.responses
-        : ModelProtocol.chatCompletions,
+  ModelConfiguration get fastLlmConfiguration =>
+      fastLlmProtocol == FastLlmProtocol.local
+      ? ModelConfiguration(
+          endpoint: localModelEndpoint,
+          model: fastLlm.model,
+          key: '',
+          protocol: ModelProtocol.local,
+        )
+      : ModelConfiguration(
+          endpoint: fastLlm.endpoint,
+          model: fastLlm.model,
+          key: fastLlm.key,
+          protocol: fastLlmProtocol == FastLlmProtocol.responses
+              ? ModelProtocol.responses
+              : ModelProtocol.chatCompletions,
+        );
+
+  /// Whether calls are answered by the on-device model.
+  bool get localFastLlm => fastLlmProtocol == FastLlmProtocol.local;
+
+  /// The voice model answering on the phone: stock on-device settings.
+  static const localFastLlmService = VoiceServiceConfiguration(
+    model: iosLocalLlmId,
   );
+
+  /// An on-device voice model carries nothing but its catalog id.
+  void validateFastLlmLocal() {
+    if (fastLlm.voice.isNotEmpty) {
+      throw const AgentFailure('invalid_voice_settings');
+    }
+    fastLlm.validateLocal();
+  }
 
   void validateAsr() => asrProvider == SpeechProvider.elevenLabs
       ? throw const AgentFailure('invalid_voice_settings')
@@ -485,7 +517,11 @@ class VoiceConfiguration {
     } else {
       validateAsr();
       validateTts();
-      fastLlm.validate(websocket: false);
+      if (localFastLlm) {
+        validateFastLlmLocal();
+      } else {
+        fastLlm.validate(websocket: false);
+      }
       fastLlmConfiguration;
     }
   }
@@ -559,7 +595,8 @@ class VoiceConfiguration {
 }
 
 enum LocalVoiceAdoptionOutcome {
-  /// Recognition and synthesis now run on the phone.
+  /// Recognition and synthesis now run on the phone (and, when that model is
+  /// installed and no cloud voice model works, so does the call's thinking).
   adopted,
 
   /// A cloud voice the user set up works; it was left as it is.
@@ -753,6 +790,7 @@ class VoiceSettings {
     if (tts && value.ttsProvider == SpeechProvider.local) {
       value.tts.validateLocal();
     }
+    if (asr && tts && value.localFastLlm) value.validateFastLlmLocal();
   }
 
   Future<VoiceConfiguration> save(VoiceConfiguration draft) =>
@@ -904,8 +942,8 @@ class VoiceSettings {
     });
   }
 
-  /// Puts every on-device stage that runs one of [ids] back to the stock
-  /// cloud default, the same as a slot never saved: it works again only once a
+  /// Puts every on-device stage (the call's voice model included) that runs
+  /// one of [ids] back to the stock cloud default, the same as a slot never saved: it works again only once a
   /// key for that service is saved. Other stages are left as they are.
   Future<void> forgetLocalModels(Set<String> ids) =>
       _exclusive(() => _forgetLocalModels(ids));
@@ -923,36 +961,65 @@ class VoiceSettings {
         ids.contains(old.tts.model)) {
       next = next.copyWith(ttsProvider: stock.ttsProvider, tts: stock.tts);
     }
+    if (old.localFastLlm && ids.contains(old.fastLlm.model)) {
+      next = next.copyWith(
+        fastLlmProtocol: stock.fastLlmProtocol,
+        fastLlm: stock.fastLlm,
+      );
+    }
     if (!identical(next, old)) await _write(next);
   }
 
   /// The offline voice pack has just been installed: when no cloud voice the
   /// user set up works, recognition and synthesis both move to it (and the
-  /// call pipeline to cascaded, the one that runs them). Every other field is
-  /// kept. A cloud voice that works is never touched. Never throws; anything
+  /// call pipeline to cascaded, the one that runs them). With the on-device
+  /// model installed and no working cloud voice model, calls think on the
+  /// phone as well (also when the model arrives after the pack). Every other
+  /// field is kept. A cloud voice that works is never touched. Never throws; anything
   /// it cannot read leaves the settings as they are.
   Future<LocalVoiceAdoption> adoptLocalVoice() => _exclusive(_adoptLocalVoice);
 
   Future<LocalVoiceAdoption> _adoptLocalVoice() async {
     try {
       final old = await readDraft();
-      final next = (old ?? const VoiceConfiguration()).copyWith(
+      // A stage already on the phone keeps its own settings (a chosen speaker, say).
+      var next = (old ?? const VoiceConfiguration()).copyWith(
         pipeline: VoicePipeline.cascaded,
         asrProvider: SpeechProvider.local,
-        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+        asr: old?.asrProvider == SpeechProvider.local
+            ? old!.asr
+            : VoiceConfiguration.speechDefaults(
+                SpeechProvider.local,
+                asr: true,
+              ),
         ttsProvider: SpeechProvider.local,
-        tts: VoiceConfiguration.speechDefaults(
-          SpeechProvider.local,
-          asr: false,
-        ),
+        tts: old?.ttsProvider == SpeechProvider.local
+            ? old!.tts
+            : VoiceConfiguration.speechDefaults(
+                SpeechProvider.local,
+                asr: false,
+              ),
       );
       if (old != null && await _ownCloudVoice(old)) {
         return const LocalVoiceAdoption._(LocalVoiceAdoptionOutcome.ownCloud);
+      }
+      // The on-device model answers calls too once it is on the phone, unless
+      // a cloud voice model the user set up works.
+      final thinkLocally =
+          old?.localFastLlm != true &&
+          await _localInstalled(iosLocalLlmId) &&
+          !(old != null && await cloudFastLlmWorks(old));
+      if (thinkLocally) {
+        next = next.copyWith(
+          fastLlmProtocol: FastLlmProtocol.local,
+          fastLlm: VoiceConfiguration.localFastLlmService,
+        );
       }
       // Both stages may already be on the phone, set one at a time, with the
       // call pipeline left on a realtime service that has no key: calls
       // still move to cascaded then.
       if (old != null &&
+          !thinkLocally &&
           old.pipeline == VoicePipeline.cascaded &&
           old.asrProvider == SpeechProvider.local &&
           old.ttsProvider == SpeechProvider.local) {
@@ -996,6 +1063,20 @@ class VoiceSettings {
       }
       return true;
     } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether the call's cloud voice model works as saved: its key resolves
+  /// and the settings are valid. Throws when the keys cannot be read.
+  Future<bool> cloudFastLlmWorks(VoiceConfiguration draft) async {
+    if (draft.localFastLlm) return false;
+    final value = draft.copyWith(fastLlm: await _resolveService(draft.fastLlm));
+    try {
+      value.fastLlm.validate(websocket: false);
+      value.fastLlmConfiguration;
+      return true;
+    } on AgentFailure {
       return false;
     }
   }
