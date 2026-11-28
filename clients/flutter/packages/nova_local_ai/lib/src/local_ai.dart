@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 ///
 /// Failures are [PlatformException]s with codes `cancelled`, `download_failed`, `size_mismatch`,
 /// `archive_invalid`, `io_error` or `invalid_arguments`.
+///
+/// Implemented on iOS (background URLSession) and Android (resumable HTTP transfers kept alive by a
+/// `dataSync` foreground service), with the same arguments, results, errors and events.
 class NovaLocalAi {
   NovaLocalAi._();
   static final NovaLocalAi instance = NovaLocalAi._();
@@ -118,6 +121,8 @@ class NovaLocalAi {
   // pushes `llm_unloaded` with reason `background`). Two concurrent llm.load calls for the same
   // directory with different contextTokens: the earlier fails with `cancelled`, only the newest
   // succeeds; with that model already loaded a new contextTokens takes effect at once.
+  // Android has no on-device LLM yet: every llm.* call fails with `unsupported`, and the app
+  // never offers on-device chat there (`LocalRuntime.llmSupported`).
   // The native engine is one per process, shared by every Flutter engine: a generation's `llm`
   // events go only to the engine whose event channel was being listened to when it called
   // llm.generate (so [llmGenerate] subscribes first), while `llm_unloaded` and download progress

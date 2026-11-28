@@ -83,8 +83,9 @@ Future<void> showLocalModelSettings(
       : await openRouter.modelInUse() != null
       ? AccountRoute.openRouter
       : null;
-  // Null off iOS; background work never runs on device, so only the
-  // conversation lane offers it.
+  // Null off iOS and Android; background work never runs on device, so only
+  // the conversation lane offers it. Android's manager has no chat model, so
+  // the editor offers none there.
   final localModels = support ? null : await LocalRuntime.instance.manager();
   if (!context.mounted) return;
   await showModelSettingsEditor(

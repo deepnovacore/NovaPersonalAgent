@@ -159,7 +159,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     return manager != null &&
         !widget.view.canFollow &&
         model != null &&
-        model.runsOnIos &&
+        manager.runsHere(model) &&
         model.iosFit(manager.ramBytes) != LocalModelFit.unsupported;
   }();
   late var _localInstalled = _offersLocal && _localIsInstalled();
