@@ -108,6 +108,7 @@ import 'provider_credentials_sheet.dart';
 import 'theme.dart';
 import 'local_workspace.dart';
 import '../agent/local_agent.dart';
+import 'native_abilities.dart';
 import '../personal/life_host.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/background_execution.dart';
@@ -885,6 +886,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       final iosTasks = defaultTargetPlatform == TargetPlatform.iOS
           ? nativeTasks
           : null;
+      // Android runs the system Calendar and Weather like iOS; Photos and
+      // the native chat task stay iOS only.
+      final android = defaultTargetPlatform == TargetPlatform.android;
       final workspace =
           !AgentWorkspace.supportsPlatform(defaultTargetPlatform) ||
               widget.agentCore != null
@@ -972,7 +976,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             now: DateTime.now(),
                             language: language,
                           ),
-                    readWeather: iosTasks == null
+                    readWeather: iosTasks == null && !android
                         ? null
                         : () async =>
                               await _weather?.now() ??
@@ -993,12 +997,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
                     shell: workspace == null ? null : WorkspaceShell(workspace),
-                    queryNative: iosTasks == null
+                    queryNative: iosTasks == null && !android
                         ? null
                         : (input) async => Map<String, dynamic>.from(
                             await const NativeLocalAgent().call('query', input)
                                 as Map,
                           ),
+                    writeNative: android
+                        ? (input) => saveNativeCalendar(
+                            const NativeLocalAgent(),
+                            input,
+                          )
+                        : null,
                     runChatTask: iosTasks?.run,
                     cancelChatTask: nativeTasks.cancel,
                     deviceReadiness: _phoneReadiness,
@@ -1058,8 +1068,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         memoryAdopted = true;
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
-            defaultTargetPlatform == TargetPlatform.iOS) {
+            nativeWeatherSupported(defaultTargetPlatform)) {
           _openWeather();
+        }
+        if (spaceMode == SpaceMode.standalone &&
+            !_experience &&
+            defaultTargetPlatform == TargetPlatform.iOS) {
           // A failed open leaves Photos on Connect, which opens it again.
           unawaited(
             _openPhotos().catchError((Object error) {
@@ -1297,7 +1311,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       _evidenceSources = [
         ConversationEvidenceSource(() => agentCore?.store),
         MemoryEvidenceSource(() => _localMemory),
-        if (ios)
+        if (nativeCalendarSupported(defaultTargetPlatform))
           CalendarEvidenceSource(
             (input) async => Map<String, dynamic>.from(
               await const NativeLocalAgent().call('query', input) as Map,

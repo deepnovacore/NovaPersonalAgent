@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
         super.onPause()
     }
     override fun onDestroy() {
+        NovaPermissions.detach(this)
         spacePush?.detach(this)
         spaceTools?.close()
         artifactHost?.dispose()
@@ -38,6 +39,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun onCreate(savedInstanceState:android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        NovaPermissions.attach(this)
         NovaScheduleBridge.opened(intent)
         // The isolated acceptance package stays visible while waiting for consent.
         // Production app and device-wide screen timeout are unaffected.
@@ -55,6 +57,7 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(code, permissions, grantResults)
         spacePush?.onRequestPermissionsResult(code, grantResults)
         spaceTools?.onRequestPermissionsResult(code, grantResults)
+        NovaPermissions.onRequestPermissionsResult(code)
         CallBridge.onRequestPermissionsResult(code)
     }
     override fun onActivityResult(code: Int, resultCode: Int, data: Intent?) {

@@ -72,7 +72,9 @@ extension _ConnectorRoutes on _WorkbenchShellState {
               language: language,
               onOpenSettings: () => unawaited(openAppSystemSettings()),
               // Photos and Weather run on this phone wherever Weather does.
-              photosSupported: _weather != null,
+              photosSupported:
+                  _weather != null &&
+                  nativePhotosSupported(defaultTargetPlatform),
               photos: _photos,
               onConnectPhotos: () => unawaited(_connectPhotos()),
               onOpenPhotos: _openPhotoSettings,
