@@ -96,6 +96,8 @@ flutter:
     # Third-party service marks shown beside their connector; see
     # docs/ASSET_PUBLICATION.md.
     - assets/connectors/feishu.png
+    - assets/connectors/github.png
+    - assets/connectors/notion.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:
