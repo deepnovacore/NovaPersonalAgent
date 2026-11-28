@@ -28,12 +28,14 @@ class _NoTransport implements LocalModelTransport {
 
 /// A manager whose state the test sets; it records what the UI asks of it.
 class _FakeManager extends LocalModelManager {
-  _FakeManager({int ramGB = 8})
+  /// [android]: the Android manager, which runs offline voice only.
+  _FakeManager({int ramGB = 8, bool android = false})
     : super(
         root: '/nonexistent-local-models',
         catalog: _catalog,
         transport: _NoTransport(),
         ramBytes: ramGB << 30,
+        runsHere: android ? (model) => model.runsOnAndroid : null,
       );
 
   final states = <String, LocalModelStatus>{};
@@ -749,6 +751,17 @@ void main() {
       expect(find.text('On-device'), findsNothing);
     });
 
+    testWidgets('Android offers no on-device chat model', (tester) async {
+      await _openEditor(
+        tester,
+        _LocalBackend(),
+        localModels: _FakeManager(android: true),
+      );
+      expect(_key('model.segments'), findsNothing);
+      expect(find.text('On-device'), findsNothing);
+      expect(_key('localModels.chat.download'), findsNothing);
+    });
+
     testWidgets('not installed: the same download row, then selectable', (
       tester,
     ) async {
@@ -950,6 +963,23 @@ void main() {
       expect(_key('ASR.endpoint'), findsNothing);
       expect(_key('ASR.model'), findsNothing);
       expect(_key('ASR.credentials'), findsNothing);
+    });
+
+    testWidgets('Android offers the offline voice pack, then on-device', (
+      tester,
+    ) async {
+      final manager = _FakeManager(android: true);
+      await openSheet(tester, manager);
+      expect(_key('localModels.voicePack.download'), findsOneWidget);
+      manager
+        ..put(iosDefaultAsrId, LocalModelState.installed)
+        ..put(iosDefaultTtsId, LocalModelState.installed);
+      await tester.pumpAndSettle();
+      await tester.tap(_key('asr.provider'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('On-device').last);
+      await tester.pumpAndSettle();
+      expect(_key('ASR.local'), findsOneWidget);
     });
 
     _FakeManager packInstalled() => _FakeManager()

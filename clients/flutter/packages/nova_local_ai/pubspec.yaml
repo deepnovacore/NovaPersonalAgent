@@ -16,5 +16,8 @@ dev_dependencies:
 flutter:
   plugin:
     platforms:
+      android:
+        package: com.nova.nova_local_ai
+        pluginClass: NovaLocalAiPlugin
       ios:
         pluginClass: NovaLocalAiPlugin

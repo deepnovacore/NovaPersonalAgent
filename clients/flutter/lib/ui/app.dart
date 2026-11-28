@@ -115,6 +115,7 @@ import '../agent_core/ios_model_client.dart';
 import '../agent_core/model_activity.dart';
 import '../context/evidence_source.dart';
 import '../context/local_evidence_sources.dart';
+import '../local_models/local_model_catalog.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
 import '../local_models/local_model_selections.dart';
@@ -753,7 +754,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   OfflineVoiceAutoEnable? _offlineVoice;
 
   /// A finished offline voice download is put to use at once; see
-  /// [OfflineVoiceAutoEnable]. Null off iOS, where there is no voice pack.
+  /// [OfflineVoiceAutoEnable]. Null off iOS and Android, where there is no
+  /// voice pack.
   Future<void> _watchOfflineVoice() async {
     final manager = await LocalRuntime.instance.manager();
     if (manager == null || !mounted || _offlineVoice != null) return;

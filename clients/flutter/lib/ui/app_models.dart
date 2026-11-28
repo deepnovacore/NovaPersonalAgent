@@ -95,8 +95,14 @@ extension _ModelRoutes on _WorkbenchShellState {
     final settings = agentCore?.settings ?? ModelSettings();
     try {
       var support = await settings.readSupportDraft();
-      // Null off iOS: the on-device group is not shown at all there.
+      // Null off iOS and Android: the on-device group is not shown at all
+      // there. Android runs offline voice only, so it gets no chat row.
       final localModels = await LocalRuntime.instance.manager();
+      final chatModel = localModels?.catalog.find(iosLocalLlmId);
+      final localChat =
+          localModels != null &&
+          chatModel != null &&
+          localModels.runsHere(chatModel);
       var voiceNotes = await _voiceNotes(localModels);
       // Deleting a model first undoes the choices that use it.
       final selections = SettingsLocalModelSelections(
@@ -227,15 +233,19 @@ extension _ModelRoutes on _WorkbenchShellState {
                         if (localModels != null)
                           NovaSection(
                             key: const ValueKey('modelServices.local'),
-                            header: _t(
-                              '离线语音与本地对话',
-                              'Offline voice and on-device chat',
-                            ),
+                            header: localChat
+                                ? _t(
+                                    '离线语音与本地对话',
+                                    'Offline voice and on-device chat',
+                                  )
+                                : _t('离线语音', 'Offline voice'),
                             surface: Nova.sheetCell,
-                            footer: _t(
-                              '本地模型只陪聊，要办的事仍用云端模型。',
-                              'On-device models only chat; tasks still use a cloud model.',
-                            ),
+                            footer: localChat
+                                ? _t(
+                                    '本地模型只陪聊，要办的事仍用云端模型。',
+                                    'On-device models only chat; tasks still use a cloud model.',
+                                  )
+                                : null,
                             children: [
                               LocalModelRow.voicePack(
                                 localModels,
@@ -243,12 +253,13 @@ extension _ModelRoutes on _WorkbenchShellState {
                                 selections: selections,
                                 canDelete: canDelete,
                               ),
-                              LocalModelRow.chat(
-                                localModels,
-                                language: language,
-                                selections: selections,
-                                canDelete: canDelete,
-                              ),
+                              if (localChat)
+                                LocalModelRow.chat(
+                                  localModels,
+                                  language: language,
+                                  selections: selections,
+                                  canDelete: canDelete,
+                                ),
                             ],
                           ),
                       ],

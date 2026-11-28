@@ -146,7 +146,9 @@ class LocalModelManager {
     String Function()? language,
     DateTime Function()? clock,
     MirrorLatencyProber? mirrorProber,
+    bool Function(LocalModel model)? runsHere,
   }) : root = Directory(root).absolute.path,
+       runsHere = runsHere ?? _runsOnIos,
        language = language ?? (() => 'en'),
        clock = clock ?? DateTime.now,
        _mirrorProber =
@@ -159,6 +161,12 @@ class LocalModelManager {
   final String Function() language;
   final DateTime Function() clock;
   final MirrorLatencyProber _mirrorProber;
+
+  /// Whether this device's engines can run a catalog entry: [LocalModel.runsOnIos] unless the
+  /// platform says otherwise (Android passes [LocalModel.runsOnAndroid]). Listing and downloading
+  /// both use it.
+  final bool Function(LocalModel model) runsHere;
+  static bool _runsOnIos(LocalModel model) => model.runsOnIos;
 
   final _events = StreamController<LocalModelEvent>.broadcast();
   final _active = <String, _Transfer>{};
@@ -404,11 +412,11 @@ class LocalModelManager {
     }
   }
 
-  /// Entries the iOS engines cannot run ([LocalModel.runsOnIos]) are omitted, so no list built
-  /// from this can offer them.
+  /// Entries this device cannot run ([runsHere]) are omitted, so no list built from this can
+  /// offer them.
   Future<List<LocalModelStatus>> statuses() => Future.wait([
     for (final model in catalog.models)
-      if (model.runsOnIos) status(model.id),
+      if (runsHere(model)) status(model.id),
   ]);
 
   Future<({int installedBytes, int? freeBytes})> usage() async {
@@ -434,7 +442,7 @@ class LocalModelManager {
     void Function()? onArrived,
   }) => Future.sync(() {
     final model = this.model(id);
-    if (!model.runsOnIos) {
+    if (!runsHere(model)) {
       throw const LocalModelException('unsupported_model', '这个模型不能在这台设备上运行');
     }
     // Before the installed check: files being deleted must never be handed out.
