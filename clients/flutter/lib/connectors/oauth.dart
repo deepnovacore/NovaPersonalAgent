@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../agent_core/browser_return.dart';
 import '../agent_core/openrouter_account.dart' show OpenRouterPkce;
 import 'account_connector.dart';
 
@@ -188,6 +189,7 @@ class McpOAuth {
     final server = await discover();
     final listener = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     var opened = false;
+    BrowserReturn? backedOut;
     try {
       final path = '/oauth/${_random(12)}';
       final redirect = Uri.parse('http://127.0.0.1:${listener.port}$path');
@@ -218,6 +220,13 @@ class McpOAuth {
       if (Platform.isIOS) {
         _browserChannel.setMethodCallHandler((call) async {
           if (call.method == 'closed' && !returned.isCompleted) {
+            returned.completeError(const ConnectorFailure('cancelled'));
+          }
+        });
+      } else {
+        // Backing out of the browser comes back to Nova with no redirect.
+        backedOut = BrowserReturn.watch(() {
+          if (!returned.isCompleted) {
             returned.completeError(const ConnectorFailure('cancelled'));
           }
         });
@@ -258,6 +267,7 @@ class McpOAuth {
         'resource': server.resource,
       });
     } finally {
+      backedOut?.stop();
       await listener.close(force: true);
       if (opened) {
         try {

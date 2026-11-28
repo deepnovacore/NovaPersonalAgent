@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'browser_return.dart';
 import '../protocol/request_id.dart';
 import 'chatgpt_identity.dart';
 import 'model_client.dart';
@@ -132,6 +133,7 @@ class ChatGptAccounts {
     final attempt = ++_attempt;
     HttpServer? server;
     StreamSubscription<HttpRequest>? listener;
+    BrowserReturn? backedOut;
     try {
       final prepared = await _exclusive(() async {
         final data = await read();
@@ -160,6 +162,9 @@ class ChatGptAccounts {
         ) async {
           if (call.method == 'closed') _browserClosed();
         });
+      } else {
+        // Backing out of the browser comes back to Nova with no callback.
+        backedOut = BrowserReturn.watch(_browserClosed);
       }
       listener = server.listen((incoming) async {
         final uri = incoming.uri;
@@ -269,6 +274,7 @@ class ChatGptAccounts {
     } on TimeoutException {
       throw const AgentFailure('chatgpt_sign_in_timeout');
     } finally {
+      backedOut?.stop();
       await listener?.cancel();
       await server?.close(force: true);
       if (Platform.isIOS) {

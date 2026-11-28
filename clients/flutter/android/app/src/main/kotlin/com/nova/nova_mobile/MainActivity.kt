@@ -39,6 +39,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState:android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         NovaScheduleBridge.opened(intent)
+        // A recreated activity gets its first intent again; that share is already in the inbox.
+        if (savedInstanceState == null) takeShared(intent)
         // The isolated acceptance package stays visible while waiting for consent.
         // Production app and device-wide screen timeout are unaffected.
         if(packageName.endsWith(".autonomy") && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -47,9 +49,14 @@ class MainActivity : FlutterActivity() {
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent); NovaSpacePush.opened(intent)
+        takeShared(intent)
         if (NovaScheduleBridge.opened(intent)) flutterEngine?.dartExecutor?.binaryMessenger?.let {
             io.flutter.plugin.common.MethodChannel(it, NovaScheduleBridge.OPENED_CHANNEL).invokeMethod("opened", null)
         }
+    }
+    /** A share handed on by ShareTargetActivity goes to the inbox, where Dart looks on resume. */
+    private fun takeShared(intent: Intent?) {
+        NovaShareInbox.accept(this, intent)
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grantResults)
@@ -65,7 +72,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         PhoneBridge.register(this, flutterEngine)
         CallBridge.register(this, flutterEngine)
-        NovaImageBridge.register(flutterEngine)
+        NovaImageBridge.register(applicationContext, flutterEngine)
         NovaScheduleBridge.install(this, flutterEngine)
         spacePush = runtime.attachPush(this)
         spaceTools = NovaSpaceTools(this, flutterEngine.dartExecutor.binaryMessenger)
