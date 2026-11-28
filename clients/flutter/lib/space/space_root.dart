@@ -2329,28 +2329,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
             child: DecoratedBox(
               decoration: novaFloating(context, radius: 28),
               child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  dictation != null ? 6 : 18,
-                  6,
-                  6,
-                  6,
-                ),
+                padding: EdgeInsets.fromLTRB(18, 6, 6, 6),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    if (dictation != null)
-                      DictationToggle(
-                        key: const ValueKey('space.dictation.toggle'),
-                        dictation: dictation!,
-                        mode: _mode,
-                        language: language,
-                        focus: _chatFocus,
-                        enabled: !sending,
-                      ),
                     Expanded(
                       child: dictation != null && _mode.pad
                           ? DictationPad(
@@ -2389,6 +2375,15 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                               onSubmitted: (_) => send(),
                             ),
                     ),
+                    if (dictation != null)
+                      DictationToggle(
+                        key: const ValueKey('space.dictation.toggle'),
+                        dictation: dictation!,
+                        mode: _mode,
+                        language: language,
+                        focus: _chatFocus,
+                        enabled: !sending,
+                      ),
                     DictationCollapse(
                       collapsed: _mode.holding,
                       child: ValueListenableBuilder<TextEditingValue>(

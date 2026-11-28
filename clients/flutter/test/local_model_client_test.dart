@@ -330,11 +330,6 @@ void main() {
 
       await turn('你好', '你好！');
       expect(replies().single['served_by'], 'local');
-      expect(store.conversation(conversation)['local_hint_shown'], isNull);
-      expect(
-        ConversationStore.localHintReply(store.conversation(conversation)),
-        same(replies().single),
-      );
       expect(client.tools.single, isEmpty);
       expect(contextAsked, 0);
       final system = client.sent.single
@@ -344,14 +339,8 @@ void main() {
       expect(system, isNot(contains('shell_execute')));
       expect(system, isNot(contains('Private connector context')));
 
-      // Writing on moves past the hint, for good.
       await turn('再聊聊', '好呀。');
-      expect(store.conversation(conversation)['local_hint_shown'], isTrue);
       expect(replies().map((m) => m['served_by']), ['local', 'local']);
-      expect(
-        ConversationStore.localHintReply(store.conversation(conversation)),
-        isNull,
-      );
     },
   );
 
@@ -371,10 +360,6 @@ void main() {
       final reply = (store.conversation(conversation)['messages'] as List).last;
       expect(reply['content'], 'cloud');
       expect((reply as Map).containsKey('served_by'), isFalse);
-      expect(
-        ConversationStore.localHintReply(store.conversation(conversation)),
-        isNull,
-      );
     },
   );
 
