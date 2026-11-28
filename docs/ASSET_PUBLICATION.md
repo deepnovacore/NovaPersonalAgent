@@ -338,4 +338,6 @@ Connector rows show the service's own logo so it can be recognised. These are th
 | File | SHA-256 | Source |
 | --- | --- | --- |
 | `clients/flutter/assets/connectors/feishu.png` | `d14bdd87a95f69e5e69e36a9a6a515210c890a6cbc4bc6ee5aed9acbdef1c113` | Feishu logo supplied by the project owner on 2026-11-27; trimmed, squared on white and scaled to 192 px |
+| `clients/flutter/assets/connectors/github.png` | `1290519b51e21c8b0121847581d0f39a4cbd4686cb6c23fbd8d57de70c613692` | GitHub logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
+| `clients/flutter/assets/connectors/notion.png` | `5176e54c76ae66d2cce126991938b2eb04cc4bc730677853d80e8055f3c5f7b0` | Notion logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
 

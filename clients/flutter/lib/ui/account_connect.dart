@@ -12,9 +12,9 @@ import 'theme.dart';
 
 /// The icon of an account connector's row.
 Widget accountIcon(String id, {double size = 30}) => switch (id) {
-  'github' => AppIconTile.mark('GH', const Color(0xff24292f), size: size),
-  'notion' => AppIconTile.mark('N', const Color(0xff191919), size: size),
-  _ => AppIconTile.mark('?', const Color(0xff8e8e93), size: size),
+  'github' => AppIconTile.asset('assets/connectors/github.png', size: size),
+  'notion' => AppIconTile.asset('assets/connectors/notion.png', size: size),
+  _ => AppIconTile.mcp(size: size),
 };
 
 String accountTitle(String id) => switch (id) {
