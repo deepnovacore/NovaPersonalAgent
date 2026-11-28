@@ -173,10 +173,15 @@ class LocalChatPanel extends StatefulWidget {
     this.speech,
     this.onConnectWeather,
     this.notionPageTitle,
+    this.scheduleRule,
   });
 
   /// Notion's own title for a page a write will go to, for the confirm card.
   final Future<String?> Function(String page)? notionPageTitle;
+
+  /// The saved schedule an id names, for the confirm card of a delete or a
+  /// resume; null when there is none.
+  final Map<String, dynamic>? Function(String id)? scheduleRule;
 
   /// The phone call being placed for this conversation, shown as a card.
   final CallController? calls;
@@ -818,7 +823,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.language,
       pageTitle: pageTitle,
       priorUnknown: offer.priorUnknown,
+      schedule: args['id'] is String && offer.tool.startsWith('schedule.')
+          ? widget.scheduleRule?.call(args['id'] as String)
+          : null,
     );
+    // A delete or resume the phone cannot show the rule for is not asked
+    // about: the user could not tell what they would be allowing.
+    if (described == null && offer.tool.startsWith('schedule.')) {
+      if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
+      return false;
+    }
     try {
       return await showLocalDialog<bool>(
             context: context,

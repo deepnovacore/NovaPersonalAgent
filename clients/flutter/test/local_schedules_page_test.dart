@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/schedule_repository.dart';
@@ -41,6 +42,7 @@ void main() {
     WidgetTester tester, {
     Map<String, dynamic>? seed,
     ModelSettings? settings,
+    ValueChanged<String>? onAsk,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
@@ -72,7 +74,9 @@ void main() {
       life.dispose();
     });
     await tester.pumpWidget(
-      MaterialApp(home: LocalSchedulesPage(runner: runner)),
+      MaterialApp(
+        home: LocalSchedulesPage(runner: runner, onAsk: onAsk),
+      ),
     );
     await tester.pump();
     return runner;
@@ -85,55 +89,93 @@ void main() {
     }
   }
 
+  testWidgets('examples start a chat draft; nothing is saved', (tester) async {
+    final asked = <String>[];
+    final runner = await open(tester, onAsk: asked.add);
+    await tester.tap(
+      find.byKey(
+        ValueKey('schedule.example:${scheduleExamples('zh').first.$2}'),
+      ),
+    );
+    await settle(tester);
+    expect(asked, [scheduleExamples('zh').first.$2]);
+    expect(runner.repository.items, isEmpty);
+    // There is no "+": the manual form sits behind a quiet link.
+    expect(find.byIcon(LucideIcons.plus), findsNothing);
+    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
+  });
+
   testWidgets('creating states the chosen permission and the device zone', (
     tester,
   ) async {
     final runner = await open(tester);
-    await tester.tap(find.byTooltip('新建定时任务'));
+    await tester.tap(find.byKey(const ValueKey('schedule.manual')));
     await settle(tester);
-    // The device zone, not a hard-coded UTC, is offered.
-    final zone = find.widgetWithText(TextField, 'Asia/Kathmandu');
-    expect(zone, findsOneWidget);
+    expect(find.text('新的定时任务'), findsOneWidget);
+    // Saving waits for what to do.
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('schedule.save')))
+          .onPressed,
+      isNull,
+    );
+    // The device zone, not a hard-coded UTC, is offered, folded away.
+    expect(find.text('Asia/Kathmandu'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('schedule.zone')));
+    await settle(tester);
     // Fixture hosts can only compute UTC calendars.
-    await tester.enterText(zone, 'UTC');
+    await tester.enterText(
+      find.widgetWithText(TextField, '时区，例如 Asia/Shanghai'),
+      'UTC',
+    );
     // The old blanket promise was untrue for workspace writes.
     expect(find.textContaining('写入或访问新网站仍需你确认'), findsNothing);
+    final auto = find.byKey(const ValueKey('schedule.permission.auto'));
+    await tester.dragUntilVisible(
+      find.textContaining('不会修改事项、文件'),
+      find.byType(ListView),
+      const Offset(0, -300),
+    );
     expect(find.textContaining('不会修改事项、文件'), findsOneWidget);
-    await tester.ensureVisible(find.text('只读'));
-    await tester.tap(find.text('只读'));
-    await settle(tester);
-    expect(find.text('每次确认'), findsWidgets);
-    await tester.tap(find.text('自动执行').last);
+    await tester.ensureVisible(auto);
+    await tester.tap(find.byKey(const ValueKey('schedule.permission.auto')));
     await settle(tester);
     expect(find.textContaining('前台后台都不再询问'), findsOneWidget);
+    await tester.dragUntilVisible(
+      find.widgetWithText(TextField, '名称'),
+      find.byType(ListView),
+      const Offset(0, 300),
+    );
     await tester.enterText(find.widgetWithText(TextField, '名称'), 'Nightly');
     await tester.enterText(find.widgetWithText(TextField, '具体要做什么'), 'Tidy');
-    await tester.enterText(find.widgetWithText(TextField, '时间 HH:mm'), '23:59');
-    await tester.ensureVisible(find.widgetWithText(TextField, '名称'));
-    await tester.tap(find.text('授权并创建'));
+    // The time is picked on a wheel and kept until 完成.
+    await tester.tap(find.byKey(const ValueKey('schedule.time')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('schedule.wheel.done')));
+    await settle(tester);
+    expect(find.text('09:00'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('schedule.save')));
     await settle(tester);
     await settle(tester);
     final item = runner.repository.items.single;
     expect(item['permission'], 'auto');
-    expect(item['rule']['timezone'], 'UTC');
-    expect(find.textContaining('自动执行'), findsOneWidget);
+    expect(item['rule'], {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'});
+    expect(find.textContaining('直接执行'), findsOneWidget);
   });
 
   testWidgets('with only the on-device model nothing is authorized', (
     tester,
   ) async {
     Future<String> attempt(ModelSettings settings) async {
+      // A fresh tree each time, so no page or route carries over.
+      await tester.pumpWidget(const SizedBox());
       final runner = await open(tester, settings: settings);
-      await tester.tap(find.byTooltip('新建定时任务'));
+      await tester.tap(find.byKey(const ValueKey('schedule.manual')));
       await settle(tester);
       await tester.enterText(find.widgetWithText(TextField, '名称'), 'Nightly');
       await tester.enterText(find.widgetWithText(TextField, '具体要做什么'), 'Tidy');
-      await tester.enterText(
-        find.widgetWithText(TextField, '时间 HH:mm'),
-        '23:59',
-      );
-      await tester.ensureVisible(find.text('授权并创建'));
-      await tester.tap(find.text('授权并创建'));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('schedule.save')));
       await settle(tester);
       await settle(tester);
       expect(runner.repository.items, isEmpty);

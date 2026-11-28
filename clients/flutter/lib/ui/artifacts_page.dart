@@ -68,6 +68,7 @@ class ArtifactsPage extends StatefulWidget {
     this.onOpenTask,
     this.onCreate,
     this.thumbnails,
+    this.search,
   });
   final AgentWorkspace workspace;
 
@@ -79,6 +80,10 @@ class ArtifactsPage extends StatefulWidget {
   /// Starts a task with this draft. The draft is never sent for the user.
   final ValueChanged<String>? onCreate;
   final ArtifactThumbnails? thumbnails;
+
+  /// Whether the search field is open, when a search key on the page bar
+  /// opens it; without one the field is always shown.
+  final ValueNotifier<bool>? search;
   @override
   State<ArtifactsPage> createState() => _ArtifactsPageState();
 }
@@ -99,6 +104,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   @override
   void initState() {
     super.initState();
+    widget.search?.addListener(_searchChanged);
     widget.host?.store.addListener(_changed);
     unawaited(_reload());
   }
@@ -106,6 +112,10 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   @override
   void didUpdateWidget(ArtifactsPage old) {
     super.didUpdateWidget(old);
+    if (!identical(old.search, widget.search)) {
+      old.search?.removeListener(_searchChanged);
+      widget.search?.addListener(_searchChanged);
+    }
     if (!identical(old.host?.store, widget.host?.store)) {
       old.host?.store.removeListener(_changed);
       widget.host?.store.addListener(_changed);
@@ -120,9 +130,23 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    widget.search?.removeListener(_searchChanged);
     widget.host?.store.removeListener(_changed);
+    _searchText.dispose();
     super.dispose();
   }
+
+  final _searchText = TextEditingController();
+
+  bool get _searching => widget.search?.value ?? true;
+
+  // Closing the search also drops what it was filtering by.
+  void _searchChanged() => setState(() {
+    if (!_searching) {
+      _query = '';
+      _searchText.clear();
+    }
+  });
 
   // A run appends many messages; look at the files once it pauses.
   void _changed() {
@@ -244,7 +268,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
             else if (items.isEmpty)
               SliverToBoxAdapter(child: _noMatch(''))
             else ...[
-              SliverToBoxAdapter(child: _filters(items)),
+              if (_searching) SliverToBoxAdapter(child: _filters(items)),
               if (visible.isEmpty)
                 SliverToBoxAdapter(child: _noMatch(query))
               else
@@ -395,23 +419,36 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
 
   Widget _filters(List<WorkspaceArtifact> items) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-    child: TextField(
-      onChanged: (value) => setState(() => _query = value),
-      textInputAction: TextInputAction.search,
-      textAlignVertical: TextAlignVertical.center,
-      decoration: InputDecoration(
-        // Collapsed: the theme's underline border reserves room for a
-        // floating label and would push the hint off the icon's line.
-        isCollapsed: true,
-        fillColor: Nova.cell,
-        hintText: t('搜索作品', 'Search artifacts'),
-        contentPadding: const EdgeInsets.symmetric(vertical: 11),
-        prefixIcon: const Icon(LucideIcons.search, size: 18),
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: 42,
-          minHeight: 44,
-        ),
-      ),
+    child: Row(
+      children: [
+        Expanded(child: _searchField()),
+        if (widget.search case final search?)
+          TextButton(
+            key: const ValueKey('artifact-search-close'),
+            onPressed: () => search.value = false,
+            child: Text(t('取消', 'Cancel')),
+          ),
+      ],
+    ),
+  );
+
+  Widget _searchField() => TextField(
+    key: const ValueKey('artifact-search'),
+    controller: _searchText,
+    // Opened from the bar: the keyboard comes with it.
+    autofocus: widget.search != null,
+    onChanged: (value) => setState(() => _query = value),
+    textInputAction: TextInputAction.search,
+    textAlignVertical: TextAlignVertical.center,
+    decoration: InputDecoration(
+      // Collapsed: the theme's underline border reserves room for a
+      // floating label and would push the hint off the icon's line.
+      isCollapsed: true,
+      fillColor: Nova.cell,
+      hintText: t('搜索作品', 'Search artifacts'),
+      contentPadding: const EdgeInsets.symmetric(vertical: 11),
+      prefixIcon: const Icon(LucideIcons.search, size: 18),
+      prefixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 44),
     ),
   );
 

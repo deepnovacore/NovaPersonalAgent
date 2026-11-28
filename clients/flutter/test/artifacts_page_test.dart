@@ -75,6 +75,7 @@ Widget _app(
   ValueChanged<String>? onCreate,
   ArtifactThumbnails? thumbnails,
   double textScale = 1,
+  ValueNotifier<bool>? search,
 }) => MaterialApp(
   theme: novaTheme(brightness),
   home: NovaBrightness(
@@ -89,6 +90,7 @@ Widget _app(
           onOpenTask: onOpenTask,
           onCreate: onCreate ?? (_) {},
           thumbnails: thumbnails,
+          search: search,
         ),
       ),
     ),
@@ -145,6 +147,35 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('artifact-type-sheet')));
     await tester.pumpAndSettle();
     expect(find.text('还没有表格'), findsNothing);
+  });
+
+  testWidgets('the bar\'s search key opens and closes the field', (
+    tester,
+  ) async {
+    final search = ValueNotifier(false);
+    addTearDown(search.dispose);
+    await tester.pumpWidget(
+      _app(
+        _Workspace([
+          _item('outputs/潮汐.pdf', ArtifactType.document),
+          _item('clock/index.html', ArtifactType.web),
+        ]),
+        search: search,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    search.value = true;
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'clock');
+    await tester.pumpAndSettle();
+    expect(find.text('潮汐'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('artifact-search-close')));
+    await tester.pumpAndSettle();
+    expect(search.value, isFalse);
+    expect(find.byType(TextField), findsNothing);
+    // Closing the field drops its filter.
+    expect(find.text('潮汐'), findsOneWidget);
   });
 
   testWidgets('search and the kind tiles filter the gallery', (tester) async {

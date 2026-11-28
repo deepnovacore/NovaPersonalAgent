@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -251,17 +252,22 @@ class _PresenceState extends State<_Presence> {
 }
 
 /// The slim bar of every other root page: only the drawer key, since the
-/// bottom bar already names the page. [trailing] holds a page's own actions.
+/// bottom bar already names the page. [trailing] holds a page's own actions
+/// and [center] its sections, so a page needs no second header row.
 class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
   const NovaPageBar({
     super.key,
     this.onMenu,
     this.leading,
+    this.center,
     this.trailing = const [],
     this.language = 'zh',
     this.wash = false,
   });
   final VoidCallback? onMenu;
+
+  /// Centred on the bar, e.g. a page's [NovaSegments].
+  final Widget? center;
 
   /// Paints the timeline's wash behind the bar so it continues into the page.
   final bool wash;
@@ -288,20 +294,22 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
         height: novaPageBarHeight,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
-          child: Row(
-            children: [
-              leading ??
-                  (onMenu == null
-                      ? const SizedBox.shrink()
-                      : HeaderKey(
-                          key: const ValueKey('home.menu'),
-                          icon: LucideIcons.menu,
-                          tooltip: language == 'zh' ? '菜单' : 'Menu',
-                          onPressed: onMenu,
-                        )),
-              const Spacer(),
-              ...trailing,
-            ],
+          child: NavigationToolbar(
+            middleSpacing: 8,
+            leading:
+                leading ??
+                (onMenu == null
+                    ? null
+                    : HeaderKey(
+                        key: const ValueKey('home.menu'),
+                        icon: LucideIcons.menu,
+                        tooltip: language == 'zh' ? '菜单' : 'Menu',
+                        onPressed: onMenu,
+                      )),
+            middle: center,
+            trailing: trailing.isEmpty
+                ? null
+                : Row(mainAxisSize: MainAxisSize.min, children: trailing),
           ),
         ),
       ),
@@ -371,4 +379,61 @@ class HeaderKey extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A page's sections as one segmented control, the same on every page that
+/// has them (Tasks, Goals). Each segment gets the key `[keyPrefix].[name]`.
+class NovaSegments<T extends Enum> extends StatelessWidget {
+  const NovaSegments({
+    super.key,
+    required this.values,
+    required this.selected,
+    required this.label,
+    required this.onSelect,
+    this.keyPrefix,
+  });
+  final List<T> values;
+  final T selected;
+  final String Function(T value) label;
+  final ValueChanged<T> onSelect;
+  final String? keyPrefix;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 240),
+    child: CupertinoSlidingSegmentedControl<T>(
+      groupValue: selected,
+      backgroundColor: Nova.cell,
+      // Dark sheetCell equals cell, which would hide the selection.
+      thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
+      padding: const EdgeInsets.all(3),
+      children: {
+        for (final value in values)
+          value: Padding(
+            key: keyPrefix == null
+                ? null
+                : ValueKey('$keyPrefix.${value.name}'),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: Text(
+              label(value),
+              maxLines: 1,
+              overflow: TextOverflow.fade,
+              softWrap: false,
+              style: TextStyle(
+                color: Nova.text,
+                fontSize: 13,
+                fontWeight: value == selected
+                    ? FontWeight.w600
+                    : FontWeight.normal,
+              ),
+            ),
+          ),
+      },
+      onValueChanged: (value) {
+        if (value == null || value == selected) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        onSelect(value);
+      },
+    ),
+  );
 }

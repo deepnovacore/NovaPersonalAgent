@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../agent_core/schedule_tools.dart' show scheduleWhen;
 import '../connectors/notion/notion_connector.dart' show notionPageId;
 
 /// A write to the user's GitHub or Notion, put in words for the confirm
@@ -27,6 +28,7 @@ ConnectorApproval? connectorApproval(
   String language, {
   String? pageTitle,
   bool priorUnknown = false,
+  Map<String, dynamic>? schedule,
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   String s(String key) {
@@ -161,8 +163,68 @@ ConnectorApproval? connectorApproval(
       s('op') == 'update' ? t('修改', 'Change') : t('添加', 'Add'),
       t('日历', 'Calendar'),
     ),
+    // Runs later without the user, so the card says when, what it may
+    // reach and what it may change, from the arguments that will be saved.
+    'schedule.create' => card(
+      t('新建定时任务「${s('title')}」？', 'Schedule “${s('title')}”?'),
+      [
+        t(
+          '时间：${scheduleWhen(args, language)}',
+          'When: ${scheduleWhen(args, language)}',
+        ),
+        t(
+          '会用到：${[if (args['life'] == true) '本机事项', if (args['web'] == true) '网页', if (args['workspace'] == true) '工作区文件与命令'].join('、').ifEmpty('只用对话模型')}',
+          'Uses: ${[if (args['life'] == true) 'your items', if (args['web'] == true) 'web pages', if (args['workspace'] == true) 'workspace files and commands'].join(', ').ifEmpty('the model only')}',
+        ),
+        args['permission'] == 'confirm'
+            ? t('要改动什么时，每次先问你', 'Asks you before changing anything')
+            : t('只读，不会改动任何东西', 'Read only; changes nothing'),
+        t('每次要做：', 'Each time:'),
+      ],
+      s('goal'),
+      t('允许', 'Allow'),
+      '',
+    ),
+    // The rule the id names, read from the phone, never the model's words;
+    // two rules may share a title, so the time and task are shown too.
+    'schedule.delete' when schedule != null => card(
+      t('删除定时任务「${schedule['title']}」？', 'Delete “${schedule['title']}”?'),
+      [
+        _scheduleLine(schedule, language),
+        t(
+          '它的运行记录和结果也会一起删除，无法恢复。',
+          'Its runs and results go too. This can’t be undone.',
+        ),
+      ],
+      '${schedule['goal'] ?? ''}',
+      t('删除', 'Delete'),
+      '',
+    ),
+    'schedule.set_enabled' when schedule != null => card(
+      t('恢复定时任务「${schedule['title']}」？', 'Resume “${schedule['title']}”?'),
+      [
+        _scheduleLine(schedule, language),
+        switch (schedule['permission']) {
+          'auto' => t(
+            '会直接执行，不再询问（修改事项、写文件、运行命令）',
+            'Runs without asking (changes items, writes files, runs commands)',
+          ),
+          'confirm' => t('要改动什么时，每次先问你', 'Asks you before changing anything'),
+          _ => t('只读，不会改动任何东西', 'Read only; changes nothing'),
+        },
+      ],
+      '${schedule['goal'] ?? ''}',
+      t('恢复', 'Resume'),
+      '',
+    ),
     _ => null,
   };
+}
+
+String _scheduleLine(Map<String, dynamic> schedule, String language) {
+  final rule = schedule['rule'] is Map ? schedule['rule'] as Map : const {};
+  final when = scheduleWhen(rule, language);
+  return language == 'zh' ? '时间：$when' : 'When: $when';
 }
 
 /// "11月28日 15:00–16:00" in the phone's time zone, or null when unreadable.
@@ -229,4 +291,8 @@ class _ConnectorPreviewTextState extends State<ConnectorPreviewText> {
       ],
     );
   }
+}
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }

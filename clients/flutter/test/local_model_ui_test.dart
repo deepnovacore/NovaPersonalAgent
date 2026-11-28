@@ -1003,8 +1003,8 @@ void main() {
         expect(_key('ASR.local'), findsOneWidget);
         expect(_key('TTS.local'), findsOneWidget);
         expect(_key('asr.provider'), findsNothing);
-        // Back to step by step: the cloud recognition chosen before returns.
-        await tester.tap(_key('pipeline.tab.cascaded'));
+        // Switching on-device off: the cloud recognition chosen before returns.
+        await tester.tap(_key('pipeline.tab.offline'));
         await tester.pumpAndSettle();
         expect(_key('asr.provider'), findsOneWidget);
         expect(_key('ASR.local'), findsNothing);
@@ -1080,7 +1080,7 @@ void main() {
         // Leaving 「本机离线」 never carries the phone into step by step.
         await tester.tap(_key('call.think.phone'));
         await tester.pumpAndSettle();
-        await tester.tap(_key('pipeline.tab.cascaded'));
+        await tester.tap(_key('pipeline.tab.offline'));
         await tester.pumpAndSettle();
         expect(_key('fastLlm.provider'), findsOneWidget);
         expect(_key('call.think.phone'), findsNothing);
@@ -1196,6 +1196,9 @@ void main() {
         dictationOnly: false,
         initial: initial,
       );
+      // On-device is a switch under 分步.
+      await tester.tap(_key('pipeline.tab.cascaded'));
+      await tester.pumpAndSettle();
       await tester.tap(_key('pipeline.tab.offline'));
       await tester.pumpAndSettle();
       await tester.tap(_key('pipeline.tab.integrated'));

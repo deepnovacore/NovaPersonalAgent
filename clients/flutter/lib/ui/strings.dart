@@ -44,6 +44,11 @@ const _zh = <String, String>{
   'Interests': '关注词',
   'Add interest': '添加关注词',
   'Remove interest': '移除关注',
+  'What do you want to follow?': '关注什么？',
+  'Related stories come first. Up to 8.': '相关的会排在前面，最多 8 个。',
+  'Add a word or phrase': '输入一个词或短语',
+  'Worth a look': '可以试试',
+  'Stop following': '不再关注',
   'Add your introduction here. Information from connected sources appears below.':
       '这里可以补充个人介绍，连接器整理的信息会显示在下方。',
   "This schedule changed. Load its latest version before saving.":

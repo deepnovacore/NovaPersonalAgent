@@ -7,7 +7,7 @@ import 'package:nova_mobile/conversation/share_inbox.dart';
 void main() {
   test('a sent message shows the words, not the markers', () {
     final parts = splitUserMessage(
-      '解读下\n\n${localAttachmentHeader}/workspace/inbox/abc/报销说明.pdf\n'
+      '解读下\n\n$localAttachmentHeader/workspace/inbox/abc/报销说明.pdf\n'
       '/workspace/inbox/def/note.txt',
     );
     expect(parts.text, '解读下');

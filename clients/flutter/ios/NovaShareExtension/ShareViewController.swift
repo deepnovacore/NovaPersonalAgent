@@ -2,47 +2,225 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
-/// The share sheet's "Nova" target. It only stores what was shared and says
-/// so: an extension cannot open its app, so a notification leads there.
-final class ShareViewController: UIViewController {
-  private let note = UITextField()
-  private let send = UIButton(type: .system)
+/// The share sheet's "Nova" target: a preview of what is being shared, an
+/// optional word on what to do with it, and Send. It only stores what was
+/// shared and says so: an extension cannot open its app, so a notification
+/// leads there.
+final class ShareViewController: UIViewController, UITextViewDelegate {
+  private typealias Shared = (text: String?, url: String?, files: [(name: String, data: Data)], skipped: Bool)
+  private let note = UITextView()
+  private let placeholder = UILabel()
   private let status = UILabel()
+  private let previews = UIStackView()
+  private var sendItem: UIBarButtonItem!
+  /// What the host app handed over, read once when the sheet opens.
+  private var shared: Shared?
   private var chinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") ?? false }
   private func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
   /// Copy that names the assistant: it follows the name the user chose in the app.
   private func n(_ zh: String, _ en: String) -> String { NovaInbox.named(t(zh, en)) }
 
+  /// One tap fills in a common ask; the words stay editable.
+  private var intents: [(label: String, words: String)] {
+    [
+      (t("总结一下", "Summarize"), t("总结一下", "Summarize it")),
+      (t("翻译", "Translate"), t("翻译成中文", "Translate it")),
+      (t("帮我办", "Do it"), t("帮我办了", "Take care of it")),
+      (t("先存着", "Keep for later"), t("先存着，之后再说", "Just keep it for later")),
+    ]
+  }
+
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .systemBackground
-    let title = UILabel()
-    title.text = n("交给 Nova", "Send to Nova")
-    title.font = .preferredFont(forTextStyle: .headline)
-    note.placeholder = n("想让 Nova 做什么？可以不填", "What should Nova do? Optional")
-    note.borderStyle = .roundedRect
-    note.returnKeyType = .send
-    note.addTarget(self, action: #selector(submit), for: .editingDidEndOnExit)
-    var filled = UIButton.Configuration.filled()
-    filled.title = n("交给 Nova", "Send to Nova")
-    send.configuration = filled
-    send.addTarget(self, action: #selector(submit), for: .touchUpInside)
-    let cancel = UIButton(type: .system)
-    cancel.setTitle(t("取消", "Cancel"), for: .normal)
-    cancel.addTarget(self, action: #selector(dismissSheet), for: .touchUpInside)
+    view.backgroundColor = .systemGroupedBackground
+
+    let bar = UINavigationBar()
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    let item = UINavigationItem(title: n("交给 Nova", "Send to Nova"))
+    item.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismissSheet() })
+    sendItem = UIBarButtonItem(title: t("发送", "Send"), style: .done, target: self, action: #selector(submit))
+    sendItem.isEnabled = false
+    item.rightBarButtonItem = sendItem
+    bar.items = [item]
+    let appearance = UINavigationBarAppearance()
+    appearance.configureWithTransparentBackground()
+    bar.standardAppearance = appearance
+    view.addSubview(bar)
+
+    let strip = UIScrollView()
+    strip.showsHorizontalScrollIndicator = false
+    previews.axis = .horizontal
+    previews.spacing = 10
+    previews.alignment = .center
+    previews.translatesAutoresizingMaskIntoConstraints = false
+    strip.addSubview(previews)
+    NSLayoutConstraint.activate([
+      previews.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor),
+      previews.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor),
+      previews.topAnchor.constraint(equalTo: strip.contentLayoutGuide.topAnchor),
+      previews.bottomAnchor.constraint(equalTo: strip.contentLayoutGuide.bottomAnchor),
+      previews.heightAnchor.constraint(equalTo: strip.frameLayoutGuide.heightAnchor),
+      strip.heightAnchor.constraint(equalToConstant: 76),
+    ])
+    let loading = UIActivityIndicatorView(style: .medium)
+    loading.startAnimating()
+    previews.addArrangedSubview(loading)
+
+    let box = UIView()
+    box.backgroundColor = .secondarySystemGroupedBackground
+    box.layer.cornerRadius = 14
+    note.font = .preferredFont(forTextStyle: .body)
+    note.adjustsFontForContentSizeCategory = true
+    note.backgroundColor = .clear
+    note.delegate = self
+    note.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
+    placeholder.text = n("想让 Nova 做什么？（可不填）", "What should Nova do? (optional)")
+    placeholder.font = note.font
+    placeholder.textColor = .placeholderText
+    placeholder.numberOfLines = 0
+    for view in [note, placeholder] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      box.addSubview(view)
+    }
+    NSLayoutConstraint.activate([
+      note.topAnchor.constraint(equalTo: box.topAnchor),
+      note.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+      note.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+      note.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+      note.heightAnchor.constraint(greaterThanOrEqualToConstant: 104),
+      placeholder.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+      placeholder.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 15),
+      placeholder.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -15),
+    ])
+
+    let chips = UIStackView(arrangedSubviews: intents.map { intent in
+      var style = UIButton.Configuration.gray()
+      style.title = intent.label
+      style.cornerStyle = .capsule
+      style.buttonSize = .small
+      return UIButton(configuration: style, primaryAction: UIAction { [weak self] _ in self?.fill(intent.words) })
+    })
+    chips.axis = .horizontal
+    chips.spacing = 8
+    let chipStrip = UIScrollView()
+    chipStrip.showsHorizontalScrollIndicator = false
+    chips.translatesAutoresizingMaskIntoConstraints = false
+    chipStrip.addSubview(chips)
+    NSLayoutConstraint.activate([
+      chips.leadingAnchor.constraint(equalTo: chipStrip.contentLayoutGuide.leadingAnchor),
+      chips.trailingAnchor.constraint(equalTo: chipStrip.contentLayoutGuide.trailingAnchor),
+      chips.topAnchor.constraint(equalTo: chipStrip.contentLayoutGuide.topAnchor),
+      chips.bottomAnchor.constraint(equalTo: chipStrip.contentLayoutGuide.bottomAnchor),
+      chips.heightAnchor.constraint(equalTo: chipStrip.frameLayoutGuide.heightAnchor),
+      chipStrip.heightAnchor.constraint(equalToConstant: 34),
+    ])
+
     status.font = .preferredFont(forTextStyle: .footnote)
     status.textColor = .secondaryLabel
     status.numberOfLines = 0
-    let stack = UIStackView(arrangedSubviews: [title, note, send, cancel, status])
+
+    let stack = UIStackView(arrangedSubviews: [strip, box, chipStrip, status])
     stack.axis = .vertical
     stack.spacing = 14
     stack.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(stack)
     NSLayoutConstraint.activate([
-      stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+      bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      stack.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8),
       stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
       stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
     ])
+
+    Task { @MainActor in
+      let collected = await collect()
+      // Only what the inbox will keep stays in memory while the user writes.
+      let shared: Shared = (collected.text, collected.url, NovaInbox.kept(collected.files), collected.skipped)
+      self.shared = shared
+      loading.removeFromSuperview()
+      show(shared)
+      sendItem.isEnabled = true
+    }
+  }
+
+  func textViewDidChange(_ textView: UITextView) {
+    placeholder.isHidden = !textView.text.isEmpty
+  }
+
+  /// An intent replaces an earlier intent or an empty note; typed words keep theirs.
+  private func fill(_ words: String) {
+    let current = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    note.text = current.isEmpty || intents.contains(where: { $0.words == current }) ? words : current + " " + words
+    textViewDidChange(note)
+  }
+
+  /// A tile per thing shared: pictures as thumbnails, files by name, then the link or text.
+  private func show(_ shared: Shared) {
+    for file in NovaInbox.kept(shared.files) {
+      if file.name.hasPrefix("image-"), let image = UIImage(data: file.data) {
+        let picture = UIImageView(image: image)
+        picture.contentMode = .scaleAspectFill
+        picture.clipsToBounds = true
+        picture.layer.cornerRadius = 10
+        picture.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+          picture.widthAnchor.constraint(equalToConstant: 72),
+          picture.heightAnchor.constraint(equalToConstant: 72),
+        ])
+        previews.addArrangedSubview(picture)
+      } else {
+        let ext = (file.name as NSString).pathExtension.lowercased()
+        let symbol = ext == "pdf" ? "doc.richtext" : ["xlsx", "csv"].contains(ext) ? "tablecells" : "doc.text"
+        previews.addArrangedSubview(tile(symbol, file.name, width: 156))
+      }
+    }
+    if let url = shared.url {
+      previews.addArrangedSubview(tile("link", URL(string: url)?.host ?? url, detail: url, width: 220))
+    }
+    if let text = shared.text, !text.isEmpty {
+      previews.addArrangedSubview(tile("text.quote", String(text.prefix(120)), width: 220))
+    }
+    if previews.arrangedSubviews.isEmpty {
+      status.text = reason(CocoaError(.fileReadCorruptFile), skipped: shared.skipped)
+    }
+  }
+
+  private func tile(_ symbol: String, _ title: String, detail: String? = nil, width: CGFloat) -> UIView {
+    let card = UIView()
+    card.backgroundColor = .secondarySystemGroupedBackground
+    card.layer.cornerRadius = 12
+    let icon = UIImageView(image: UIImage(systemName: symbol))
+    icon.tintColor = .secondaryLabel
+    icon.setContentHuggingPriority(.required, for: .horizontal)
+    let name = UILabel()
+    name.text = title
+    name.font = .preferredFont(forTextStyle: .subheadline)
+    name.numberOfLines = detail == nil ? 3 : 1
+    let lines = UIStackView(arrangedSubviews: [name])
+    lines.axis = .vertical
+    lines.spacing = 2
+    if let detail {
+      let small = UILabel()
+      small.text = detail
+      small.font = .preferredFont(forTextStyle: .caption1)
+      small.textColor = .secondaryLabel
+      small.numberOfLines = 2
+      lines.addArrangedSubview(small)
+    }
+    let row = UIStackView(arrangedSubviews: [icon, lines])
+    row.spacing = 8
+    row.alignment = .center
+    row.translatesAutoresizingMaskIntoConstraints = false
+    card.addSubview(row)
+    NSLayoutConstraint.activate([
+      card.widthAnchor.constraint(equalToConstant: width),
+      card.heightAnchor.constraint(equalToConstant: 72),
+      row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+      row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+      row.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+    ])
+    return card
   }
 
   @objc private func dismissSheet() {
@@ -50,14 +228,13 @@ final class ShareViewController: UIViewController {
   }
 
   @objc private func submit() {
-    guard send.isEnabled else { return }
+    guard sendItem.isEnabled, let shared else { return }
     if done { extensionContext?.completeRequest(returningItems: nil); return }
-    send.isEnabled = false
-    note.isEnabled = false
+    sendItem.isEnabled = false
+    note.isEditable = false
     status.text = nil
     let words = note.text ?? ""
     Task { @MainActor in
-      let shared = await collect()
       do {
         let id = try NovaInbox.add(note: words, text: shared.text, url: shared.url, files: shared.files)
         if await notify(id, shared: shared) {
@@ -66,15 +243,13 @@ final class ShareViewController: UIViewController {
           // Without a notification nothing would say it arrived: say it here and let the user close.
           done = true
           status.text = n("已交给 Nova。打开应用就能看到。", "Sent to Nova. Open the app to see it.")
-          var filled = UIButton.Configuration.filled()
-          filled.title = t("好", "Done")
-          send.configuration = filled
-          send.isEnabled = true
+          sendItem.title = t("好", "Done")
+          sendItem.isEnabled = true
         }
       } catch {
         status.text = reason(error, skipped: shared.skipped)
-        send.isEnabled = true
-        note.isEnabled = true
+        sendItem.isEnabled = true
+        note.isEditable = true
       }
     }
   }
@@ -104,7 +279,7 @@ final class ShareViewController: UIViewController {
     ("org.openxmlformats.spreadsheetml.sheet", "xlsx"), ("net.daringfireball.markdown", "md"),
   ].compactMap { id, ext in UTType(id).map { (type: $0, ext: ext) } }
 
-  private func collect() async -> (text: String?, url: String?, files: [(name: String, data: Data)], skipped: Bool) {
+  private func collect() async -> Shared {
     var text: String?, url: String?, skipped = false
     var files: [(name: String, data: Data)] = []
     let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
@@ -143,7 +318,7 @@ final class ShareViewController: UIViewController {
 
   /// 「啾啾收到了 报销说明.pdf」: what was kept, by name when it is one file.
   /// Only the sentence is renamed; a file called SuperNova.pdf keeps its name.
-  private func received(_ shared: (text: String?, url: String?, files: [(name: String, data: Data)], skipped: Bool)) -> String {
+  private func received(_ shared: Shared) -> String {
     let files = NovaInbox.kept(shared.files).map(\.name)
     if files.count == 1 {
       let picture = files[0].range(of: "^image-\\d+\\.jpg$", options: .regularExpression) != nil
@@ -160,7 +335,7 @@ final class ShareViewController: UIViewController {
   }
 
   /// Shown only if the app was already allowed to notify; never asks here. Returns whether it was shown.
-  private func notify(_ id: String, shared: (text: String?, url: String?, files: [(name: String, data: Data)], skipped: Bool)) async -> Bool {
+  private func notify(_ id: String, shared: Shared) async -> Bool {
     let center = UNUserNotificationCenter.current()
     guard await center.notificationSettings().authorizationStatus == .authorized else { return false }
     let content = UNMutableNotificationContent()

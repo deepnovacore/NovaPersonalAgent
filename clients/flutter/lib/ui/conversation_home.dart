@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'home_header.dart' show NovaSegments;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/agent_core_host.dart';
@@ -10,7 +11,29 @@ import 'components.dart';
 import 'local_schedules_page.dart';
 import 'theme.dart';
 
-enum _HomeSegment { all, schedules, artifacts }
+/// The Tasks tab's sections; the phone-only ones are schedules and artifacts.
+enum HomeSegment { all, schedules, artifacts }
+
+/// The Tasks tab's sections for the page bar's centre; keys `tasks.<name>`.
+Widget homeSegments({
+  required HomeSegment segment,
+  required ValueChanged<HomeSegment> onSegment,
+  String language = 'zh',
+}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  return NovaSegments<HomeSegment>(
+    key: const ValueKey('tasks.segments'),
+    keyPrefix: 'tasks',
+    values: HomeSegment.values,
+    selected: segment,
+    onSelect: onSegment,
+    label: (value) => switch (value) {
+      HomeSegment.all => t('全部', 'All'),
+      HomeSegment.schedules => t('定时', 'Scheduled'),
+      HomeSegment.artifacts => t('作品', 'Artifacts'),
+    },
+  );
+}
 
 /// Conversation metadata is derived from saved messages; opening the home page
 /// never creates an empty conversation or changes the user's stored content.
@@ -28,6 +51,8 @@ class ConversationHome extends StatefulWidget {
     this.schedules,
     this.workspace,
     this.onCreateArtifact,
+    this.segment,
+    this.artifactSearch,
   }) : assert(host != null || (conversations != null && changes != null));
   final AgentCoreHost? host;
   final List<Map<String, dynamic>> Function()? conversations;
@@ -47,15 +72,23 @@ class ConversationHome extends StatefulWidget {
   /// The phone agent's files; null until its tools have opened.
   final AgentWorkspace? workspace;
 
-  /// Starts a task with a draft the user still has to send.
+  /// Starts a task with a draft the user still has to send: a piece of work
+  /// from Artifacts, or a schedule said in words from Schedules.
   final ValueChanged<String>? onCreateArtifact;
+
+  /// The section, when the shell shows [homeSegments] on its page bar;
+  /// otherwise the page shows its own control.
+  final HomeSegment? segment;
+
+  /// Whether the artifact search field is open; its key sits on the bar.
+  final ValueNotifier<bool>? artifactSearch;
   @override
   State<ConversationHome> createState() => _ConversationHomeState();
 }
 
 class _ConversationHomeState extends State<ConversationHome> {
   bool searching = false;
-  _HomeSegment segment = _HomeSegment.all;
+  HomeSegment segment = HomeSegment.all;
   String query = '';
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -109,10 +142,13 @@ class _ConversationHomeState extends State<ConversationHome> {
         : formatSessionDuration(span, widget.language);
   }
 
-  void _selectSegment(_HomeSegment value) {
+  void _selectSegment(HomeSegment value) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => segment = value);
   }
+
+  HomeSegment get _segment =>
+      widget.showSchedules ? (widget.segment ?? segment) : HomeSegment.all;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -146,19 +182,19 @@ class _ConversationHomeState extends State<ConversationHome> {
           .toList();
       return Column(
         children: [
-          if (widget.showSchedules)
+          if (widget.showSchedules && widget.segment == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
-              child: CupertinoSlidingSegmentedControl<_HomeSegment>(
+              child: CupertinoSlidingSegmentedControl<HomeSegment>(
                 groupValue: segment,
                 backgroundColor: Nova.cell,
                 // Dark sheetCell equals cell, which would hide the selection.
                 thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
                 children: {
                   for (final (value, label) in [
-                    (_HomeSegment.all, t('全部', 'All')),
-                    (_HomeSegment.schedules, t('定时', 'Scheduled')),
-                    (_HomeSegment.artifacts, t('作品', 'Artifacts')),
+                    (HomeSegment.all, t('全部', 'All')),
+                    (HomeSegment.schedules, t('定时', 'Scheduled')),
+                    (HomeSegment.artifacts, t('作品', 'Artifacts')),
                   ])
                     value: Text(
                       label,
@@ -166,14 +202,14 @@ class _ConversationHomeState extends State<ConversationHome> {
                     ),
                 },
                 onValueChanged: (value) =>
-                    _selectSegment(value ?? _HomeSegment.all),
+                    _selectSegment(value ?? HomeSegment.all),
               ),
             ),
           Expanded(
-            child: switch (segment) {
-              _HomeSegment.all => _tasksBody(rows, visible),
-              _HomeSegment.schedules => _schedulesBody(),
-              _HomeSegment.artifacts => _artifactsBody(),
+            child: switch (_segment) {
+              HomeSegment.all => _tasksBody(rows, visible),
+              HomeSegment.schedules => _schedulesBody(),
+              HomeSegment.artifacts => _artifactsBody(),
             },
           ),
         ],
@@ -191,7 +227,12 @@ class _ConversationHomeState extends State<ConversationHome> {
     }
     return SafeArea(
       top: false,
-      child: LocalSchedulesPage(runner: runner, embedded: true),
+      child: LocalSchedulesPage(
+        runner: runner,
+        embedded: true,
+        onAsk: widget.onCreateArtifact,
+        language: widget.language,
+      ),
     );
   }
 
@@ -209,6 +250,7 @@ class _ConversationHomeState extends State<ConversationHome> {
       language: widget.language,
       onOpenTask: widget.onOpen,
       onCreate: widget.onCreateArtifact,
+      search: widget.artifactSearch,
     );
   }
 

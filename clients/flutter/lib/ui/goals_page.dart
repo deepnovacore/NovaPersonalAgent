@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'theme.dart';
+import 'home_header.dart';
 
 /// The three collections of the Goals tab, with their [WorkbenchPage] index.
 enum GoalsSection {
@@ -13,122 +13,35 @@ enum GoalsSection {
 }
 
 /// The Goals tab: what the user is working towards, what is left to do and
-/// what might come next. Both shells supply their own workbench body.
+/// what might come next. Both shells supply their own workbench body, and
+/// put [GoalsPage.segments] on their page bar, so the sections share the
+/// drawer key's row instead of taking a row of their own.
 class GoalsPage extends StatelessWidget {
-  const GoalsPage({
-    super.key,
-    required this.section,
-    required this.onSection,
-    required this.body,
-    this.language = 'zh',
-  });
+  const GoalsPage({super.key, required this.section, required this.body});
   final GoalsSection section;
-  final ValueChanged<GoalsSection> onSection;
   final Widget Function(GoalsSection section) body;
-  final String language;
-  String t(String zh, String en) => language == 'zh' ? zh : en;
 
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      // Scrolls sideways rather than overflowing at large text.
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
-          child: Row(
-            children: [
-              for (final item in GoalsSection.values)
-                _Label(
-                  key: ValueKey('goals.${item.name}'),
-                  label: switch (item) {
-                    GoalsSection.goals => t('目标', 'Goals'),
-                    GoalsSection.todos => t('待办', 'To-dos'),
-                    GoalsSection.ideas => t('想法', 'Ideas'),
-                  },
-                  selected: item == section,
-                  onTap: () => onSection(item),
-                ),
-            ],
-          ),
-        ),
-      ),
-      Expanded(child: body(section)),
-    ],
-  );
-}
-
-/// One heading-sized label of the Goals tab, a dot under the chosen one.
-class _Label extends StatelessWidget {
-  const _Label({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 180);
-    return Semantics(
-      container: true,
-      selected: selected,
-      button: true,
-      inMutuallyExclusiveGroup: true,
-      label: label,
-      onTap: onTap,
-      child: InkWell(
-        // Focusable, and Enter or Space picks it, like the control it
-        // replaced; no ripple on a heading.
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        splashFactory: NoSplash.splashFactory,
-        highlightColor: Colors.transparent,
-        excludeFromSemantics: true,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 44, minHeight: 48),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: ExcludeSemantics(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AnimatedDefaultTextStyle(
-                    duration: duration,
-                    style: TextStyle(
-                      color: selected ? Nova.text : Nova.tertiary,
-                      fontSize: selected ? 20 : 17,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      height: 1.3,
-                    ),
-                    child: Text(label),
-                  ),
-                  const SizedBox(height: 3),
-                  AnimatedOpacity(
-                    duration: duration,
-                    opacity: selected ? 1 : 0,
-                    child: Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: Nova.accent,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+  /// The sections for the page bar's centre; keys `goals.<name>`.
+  static Widget segments({
+    required GoalsSection section,
+    required ValueChanged<GoalsSection> onSection,
+    String language = 'zh',
+  }) {
+    String t(String zh, String en) => language == 'zh' ? zh : en;
+    return NovaSegments<GoalsSection>(
+      key: const ValueKey('goals.segments'),
+      keyPrefix: 'goals',
+      values: GoalsSection.values,
+      selected: section,
+      onSelect: onSection,
+      label: (item) => switch (item) {
+        GoalsSection.goals => t('目标', 'Goals'),
+        GoalsSection.todos => t('待办', 'To-dos'),
+        GoalsSection.ideas => t('想法', 'Ideas'),
+      },
     );
   }
+
+  @override
+  Widget build(BuildContext context) => body(section);
 }

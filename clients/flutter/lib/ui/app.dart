@@ -32,6 +32,7 @@ import 'feishu_direct_page.dart';
 import 'local_profile_results.dart';
 import 'nova_progress_line.dart';
 import 'local_schedules_page.dart';
+import '../agent_core/schedule_tools.dart' show runScheduleTool;
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
 import '../call/call_answering.dart';
@@ -365,6 +366,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PetAvatarStore? _petAvatarStore;
   HomeTab _tab = HomeTab.chat;
   GoalsSection _goalsSection = GoalsSection.goals;
+
+  /// The Tasks tab's section; it sits on the page bar.
+  HomeSegment _taskSegment = HomeSegment.all;
+
+  /// Whether the artifact search is open; its key is on the page bar.
+  final _artifactSearch = ValueNotifier(false);
+
+  void _selectTaskSegment(HomeSegment segment) {
+    _artifactSearch.value = false;
+    setState(() => _taskSegment = segment);
+  }
+
   AgentCoreHost? agentCore;
   TaskOutcomeNotifier? _taskNotifier;
   LocalMemoryStore? _localMemory;
@@ -993,6 +1006,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 'available': false,
                                 'reason': 'weather_not_connected',
                               },
+                    // Opened after the chat; until then the tools say so.
+                    schedules: (tool, args) =>
+                        runScheduleTool(localSchedules, tool, args),
                     automaticExecution: true,
                     external: [_mcp, ..._accounts],
                     browser: browser == null
@@ -2407,8 +2423,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   Widget _goalsPage() => GoalsPage(
     section: _goalsSection,
-    onSection: (section) => setState(() => _goalsSection = section),
-    language: language,
     body: (section) => _workbench(section.page),
   );
 
@@ -2515,6 +2529,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(_resumed);
+    _artifactSearch.dispose();
     unawaited(_credentialChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
@@ -2715,11 +2730,41 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
 
   /// Every other root page: the bottom bar names it, so only the drawer key.
-  PreferredSizeWidget _pageBar() => NovaPageBar(
-    onMenu: _openDrawer,
-    language: language,
-    wash: _tab == HomeTab.timeline,
-  );
+  PreferredSizeWidget _pageBar() {
+    final tasks = _tab == HomeTab.tasks && agentCore != null;
+    return NovaPageBar(
+      onMenu: _openDrawer,
+      language: language,
+      wash: _tab == HomeTab.timeline,
+      center: _tab == HomeTab.goals
+          ? GoalsPage.segments(
+              section: _goalsSection,
+              onSection: (section) => setState(() => _goalsSection = section),
+              language: language,
+            )
+          : tasks
+          ? homeSegments(
+              segment: _taskSegment,
+              onSegment: _selectTaskSegment,
+              language: language,
+            )
+          : null,
+      trailing: [
+        if (tasks && _taskSegment == HomeSegment.artifacts)
+          ValueListenableBuilder(
+            valueListenable: _artifactSearch,
+            builder: (context, open, _) => HeaderKey(
+              key: const ValueKey('artifact-search-open'),
+              icon: open ? LucideIcons.x : LucideIcons.search,
+              tooltip: open
+                  ? _t('收起搜索', 'Close search')
+                  : _t('搜索作品', 'Search artifacts'),
+              onPressed: () => _artifactSearch.value = !open,
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _drawer() {
     final host = agentCore;
@@ -3134,6 +3179,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     onNew: _newChat,
                                     onCreateArtifact: (draft) =>
                                         unawaited(_newChat(draft: draft)),
+                                    segment: _taskSegment,
+                                    artifactSearch: _artifactSearch,
                                     onOpen: (id) => setState(() {
                                       taskChatId = id;
                                       _taskOpen = true;
@@ -3176,6 +3223,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     requestMicrophone: requestMicrophone,
                                     voiceSettings: voiceSettings,
                                     notionPageTitle: _notion.pageTitle,
+                                    scheduleRule: (id) => localSchedules
+                                        ?.repository
+                                        .items
+                                        .where((e) => e['id'] == id)
+                                        .firstOrNull,
                                     onConnectWeather:
                                         _weather == null || _weather!.connected
                                         ? null

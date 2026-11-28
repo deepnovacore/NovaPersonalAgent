@@ -2094,8 +2094,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   Widget _goals() => GoalsPage(
     section: goalsSection,
-    onSection: (section) => setState(() => goalsSection = section),
-    language: language,
     body: (section) => _workbench(section.page),
   );
 
@@ -3043,6 +3041,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 language: language,
                 wash: tab == HomeTab.timeline && !disconnected,
                 onMenu: openTask ? null : _openDrawer,
+                center: tab == HomeTab.goals
+                    ? GoalsPage.segments(
+                        section: goalsSection,
+                        onSection: (section) =>
+                            setState(() => goalsSection = section),
+                        language: language,
+                      )
+                    : null,
                 leading: openTask
                     ? IconButton(
                         tooltip: t('返回任务', 'Back to tasks'),

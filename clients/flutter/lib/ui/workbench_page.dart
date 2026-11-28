@@ -996,6 +996,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           language: widget.language,
           onSelect: (word) => setState(() => _topic = word),
           onAdd: store.available ? _editInterests : null,
+          onRemove: store.available
+              ? (word) => _runNews(
+                  () => _configureNews(
+                    news,
+                    interests.where((i) => i != word).toList(),
+                  ),
+                )
+              : null,
         ),
       if (!store.available)
         _notice(t('Offline · cached data. Reconnect to make changes.')),
@@ -1117,8 +1125,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               children: [
                 NewsInterests(
                   news: news,
+                  heading: true,
                   language: widget.language,
                   available: store.available,
+                  suggestions: newsSuggestedTopics(
+                    _rows(news['items']),
+                    newsInterestWords(news),
+                    language: widget.language,
+                  ),
                   configure: (interests) => _configureNews(news, interests),
                 ),
               ],

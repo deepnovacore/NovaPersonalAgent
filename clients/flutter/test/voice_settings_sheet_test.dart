@@ -202,7 +202,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Qwen'), findsOneWidget);
-    expect(find.text(IntegratedVoiceCatalog.qwenDefaultModel), findsOneWidget);
+    // In the dropdown and in the 模型与地址 summary.
+    expect(find.text(IntegratedVoiceCatalog.qwenDefaultModel), findsWidgets);
     expect(find.text(IntegratedVoiceCatalog.qwenDefaultVoice), findsOneWidget);
 
     // Switching tabs swaps the fields entirely.
@@ -305,7 +306,7 @@ void main() {
       await _selectDropdown(tester, _providerKey, 'OpenAI');
       expect(
         find.text(IntegratedVoiceCatalog.openaiDefaultModel),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(
         find.text(IntegratedVoiceCatalog.openaiDefaultVoice),
@@ -316,7 +317,7 @@ void main() {
       await _selectDropdown(tester, _providerKey, 'Gemini Live');
       expect(
         find.text(IntegratedVoiceCatalog.geminiDefaultModel),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(
         find.text(IntegratedVoiceCatalog.geminiDefaultVoice),
@@ -326,7 +327,7 @@ void main() {
       await _selectDropdown(tester, _providerKey, 'StepFun');
       expect(
         find.text(IntegratedVoiceCatalog.stepfunDefaultModel),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(
         find.text(IntegratedVoiceCatalog.stepfunDefaultVoice),
@@ -377,7 +378,7 @@ void main() {
     );
     await _openSettings(tester, initial: initial);
     await _openAdvanced(tester, 'integrated');
-    expect(find.text(savedModel), findsOneWidget);
+    expect(find.text(savedModel), findsWidgets);
     expect(find.text(savedVoice), findsOneWidget);
 
     await _openDropdown(tester, _modelKey);
@@ -528,7 +529,7 @@ void main() {
     expect(find.text('Step by step'), findsOneWidget);
     expect(find.text('Service'), findsOneWidget);
     expect(find.text('Model'), findsNothing);
-    expect(find.text('Advanced'), findsOneWidget);
+    expect(find.text('Model and address'), findsOneWidget);
     expect(find.text('Voice'), findsOneWidget);
     expect(find.text('API key'), findsNothing);
     expect(find.text('Set up'), findsOneWidget);
@@ -543,7 +544,7 @@ void main() {
     expect(find.text('Service'), findsOneWidget);
     expect(find.text('The reading voice'), findsOneWidget);
     expect(find.text('API protocol'), findsOneWidget);
-    expect(find.text('Think'), findsOneWidget);
+    expect(find.text('Conversation model'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(_visibleText(tester)), isFalse);
   });
@@ -578,7 +579,7 @@ void main() {
       expect(find.text('服务'), findsOneWidget);
       expect(find.text('ASR'), findsNothing);
       expect(find.byKey(const ValueKey('ASR.endpoint')), findsNothing);
-      expect(find.text('想'), findsOneWidget);
+      expect(find.text('对话模型'), findsOneWidget);
       expect(find.text('快速前脑模型'), findsNothing);
       expect(
         _textField(tester, const ValueKey('fastLlm.endpoint')).controller!.text,
