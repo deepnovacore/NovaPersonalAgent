@@ -276,6 +276,41 @@ void main() {
     },
   );
 
+  test(
+    'a call held in the background keeps its speech, not the chat model',
+    () async {
+      await runtime.ensureLlm(iosLocalLlmId);
+      await useSpeech();
+      final release = runtime.holdSpeechInBackground();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await pumpEventQueue();
+      expect(llm.unloads, 1);
+      expect(speech.unloads, 0);
+      speech.transcript = null;
+      await useSpeech();
+      expect(speech.transcribed, hasLength(2));
+      await expectLater(runtime.ensureLlm(iosLocalLlmId), background());
+      // The call ends while the app is still away: speech goes with it.
+      release();
+      release();
+      await pumpEventQueue();
+      expect(speech.unloads, 1);
+      await expectLater(
+        LocalAsr(
+          model: iosDefaultAsrId,
+          runtime: runtime,
+        ).transcribe(Uint8List(320), CascadeCancellation()).toList(),
+        throwsA(
+          isA<CascadeFailure>().having(
+            (e) => e.code,
+            'code',
+            'local_model_background',
+          ),
+        ),
+      );
+    },
+  );
+
   test('no model is loaded while the app is in the background', () async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await expectLater(

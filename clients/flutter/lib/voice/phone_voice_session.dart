@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import '../local_models/local_runtime.dart';
 import '../memory/local_memory_store.dart';
 import '../memory/local_memory_tools.dart';
 import '../persona/persona.dart';
@@ -214,6 +215,9 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<String>? _companionEvents;
   Future<void>? _startingCompanion;
   bool _companionAttempted = false, _backgroundReady = false;
+
+  /// Keeps on-device speech running while the call goes on behind Picture in Picture.
+  void Function()? _releaseBackgroundSpeech;
   (bool, String)? _publishedPresentation;
   bool floatingSupported = false, floatingActive = false;
   Future<bool> Function()? onRestorePresentation;
@@ -534,6 +538,11 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       _backgroundReady = companion != null;
+      if (_backgroundReady) {
+        _releaseBackgroundSpeech?.call();
+        _releaseBackgroundSpeech = LocalRuntime.instance
+            .holdSpeechInBackground();
+      }
       connecting = false;
       active = true;
       muted = false;
@@ -1522,6 +1531,8 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     _startingCompanion = null;
     _backgroundReady = false;
+    _releaseBackgroundSpeech?.call();
+    _releaseBackgroundSpeech = null;
     _publishedPresentation = null;
     floatingActive = floatingSupported = false;
     if (_companionAttempted) {
