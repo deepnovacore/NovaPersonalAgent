@@ -6,7 +6,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:nova_local_ai/nova_local_ai.dart'
-    show LocalLlmDone, LocalLlmEvent, LocalLlmReasoning, LocalLlmText;
+    show
+        LocalLlmDone,
+        LocalLlmEvent,
+        LocalLlmReadingImage,
+        LocalLlmReasoning,
+        LocalLlmText;
 
 import '../agent_core/model_activity.dart';
 import '../agent_core/model_client.dart';
@@ -441,10 +446,15 @@ class LocalModelClient extends ModelClient {
           )
           .listen(
             (event) {
+              if (event case LocalLlmReadingImage(:final index, :final count)) {
+                return out.add({
+                  localReadingImageDelta: [index, count],
+                });
+              }
               final delta = switch (event) {
                 LocalLlmText(:final text) => {'content': text},
                 LocalLlmReasoning(:final text) => {'reasoning': text},
-                LocalLlmDone() => null,
+                LocalLlmDone() || LocalLlmReadingImage() => null,
               };
               if (!kReleaseMode && (delta == null || texts++ == 0)) {
                 debugPrint(

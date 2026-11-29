@@ -54,6 +54,7 @@ import '../agent_core/openrouter_account.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
+import '../local_models/local_model_catalog.dart';
 import '../local_models/local_runtime.dart';
 import '../agent_core/tool_registry.dart';
 import 'dart:convert';
@@ -296,6 +297,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   bool atBottom = true;
   Map<String, _TurnActions> _actions = const {};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  /// The on-device model is reading this turn's pictures before it answers.
+  String _readingImageLabel(({int index, int count, String model}) reading) =>
+      reading.count > 1
+      ? t(
+          '正在看图 · 第 ${reading.index}/${reading.count} 张',
+          'Reading picture ${reading.index} of ${reading.count}',
+        )
+      : t('正在看图', 'Reading the picture');
   SharedIdeas? _ideas;
   bool _openingChat = false;
 
@@ -2936,6 +2946,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                           '正在唤醒本地模型',
                                           'Waking the on-device model',
                                         )
+                                      : host.localReadingImage != null
+                                      ? _readingImageLabel(
+                                          host.localReadingImage!,
+                                        )
                                       : !widget.showProcess
                                       ? t('正在回复', 'Waiting for reply')
                                       : switch (host.activeTool) {
@@ -2994,6 +3008,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   startedAt:
                                       host.turnStartedAt ?? DateTime.now(),
                                   language: widget.language,
+                                  // Only a model known to read slowly says so,
+                                  // and only once it has kept the reader waiting.
+                                  note:
+                                      androidSlowPictureLlmIds.contains(
+                                        host.localReadingImage?.model,
+                                      )
+                                      ? t(
+                                          '这个模型看图较慢，可随时停止。',
+                                          'This model reads pictures slowly; you can stop it any time.',
+                                        )
+                                      : null,
+                                  noteDelay: const Duration(seconds: 5),
                                   details: !widget.showProcess
                                       ? null
                                       : Column(

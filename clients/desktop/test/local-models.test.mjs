@@ -9,7 +9,7 @@ import {join, resolve} from 'node:path'
 import test from 'node:test'
 import tar from 'tar-stream'
 
-import {assessModel, defaultLocalSelection, loadCatalog, loadDesktopCatalog, validateCatalog} from '../src/main/local-models/catalog.mjs'
+import {assessModel, defaultLocalSelection, loadCatalog, loadDesktopCatalog, modelDownloadBytes, validateCatalog} from '../src/main/local-models/catalog.mjs'
 import {LocalModelManager, orderSources, selectArchiveEntry} from '../src/main/local-models/manager.mjs'
 
 const GIB = 1024 ** 3
@@ -101,6 +101,24 @@ test('catalog validation refuses unsafe sources and archive rules', () => {
   assert.throws(() => catalogWith([file]), /sources/)
   assert.throws(() => catalogWith([{...file, sources: ['https://example.com/m?token=1']}]), /sources/)
   assert.throws(() => catalogWith([{...file, role: 'archive', name: 'm.tar.bz2', sources: ['https://example.com/m'], extract: ['../x']}]), /extract/)
+})
+
+test('Android additions are validated but never change what the desktop downloads', () => {
+  const file = role => ({role, name: `${role}.gguf`, bytes: 10, sha256: 'a'.repeat(64), sources: ['https://example.com/m']})
+  const files = [file('model'), file('mmproj')]
+  const requirements = {macos: {minRamGB: 8, recommendedRamGB: 16}, ios: {minRamGB: 6, recommendedRamGB: 8}, android: {minRamGB: 4, recommendedRamGB: 6}}
+  const catalog = catalogWith(files, {requirements, android: {imageMaxTokens: 256}})
+  assert.deepEqual(catalog.models[0].files, files)
+  assert.throws(() => catalogWith(files, {android: {imageMaxTokens: 256}}), /requirements/)
+  assert.throws(() => catalogWith(files, {requirements: {...requirements, android: {minRamGB: 6, recommendedRamGB: 4}}}), /requirements/)
+  assert.throws(() => catalogWith(files, {requirements, android: {imageMaxTokens: 8}}), /imageMaxTokens/)
+  assert.throws(() => catalogWith(files, {requirements, android: {files: []}}), /android/)
+
+  // The shipped entries: the desktop still downloads the same projector as before.
+  const shipped = loadCatalog().models.find(model => model.id === 'qwen3.5-0.8b')
+  assert.equal(shipped.files.find(entry => entry.role === 'mmproj').bytes, 204987232)
+  assert.equal(shipped.android.imageMaxTokens, 256)
+  assert.equal(modelDownloadBytes(shipped), 532517120 + 204987232)
 })
 
 test('device assessment follows physical memory and refuses Intel Macs', () => {

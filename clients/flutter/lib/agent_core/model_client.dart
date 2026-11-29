@@ -47,6 +47,11 @@ const localModelEndpoint = 'local://on-device';
 /// generate; any later delta of the turn means the model is ready.
 const localWakingDelta = '_nova_local_waking';
 
+/// Delta key the on-device route sets to `[index, count]` when the engine starts reading picture
+/// `index` (1-based) of the `count` this turn carries (Android); any later delta without it means
+/// the pictures are read.
+const localReadingImageDelta = '_nova_local_reading_image';
+
 class ModelConfiguration {
   ModelConfiguration({
     required this.endpoint,

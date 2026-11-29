@@ -167,4 +167,31 @@ void main() {
     expect(find.byType(ShaderMask), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('a note waits for its delay and goes when it is cleared', (
+    tester,
+  ) async {
+    Widget activity(String? note) => MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: ChatActivity(
+          label: '正在看图',
+          startedAt: DateTime.now(),
+          language: 'zh',
+          note: note,
+          noteDelay: const Duration(seconds: 5),
+        ),
+      ),
+    );
+    const note = '这个模型看图较慢，可随时停止。';
+    await tester.pumpWidget(activity(null));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpWidget(activity(note));
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text(note), findsNothing, reason: 'timed from the note');
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text(note), findsOneWidget);
+    await tester.pumpWidget(activity(null));
+    expect(find.text(note), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

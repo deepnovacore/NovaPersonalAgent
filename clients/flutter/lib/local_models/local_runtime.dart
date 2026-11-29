@@ -12,7 +12,14 @@ import 'local_model_manager.dart';
 
 /// The LLM half of the native engine (see `NovaLocalAi` for the wire contract).
 abstract interface class LocalLlmEngine {
-  Future<void> load({required String directory, required int contextTokens});
+  /// [imageMaxTokens] caps the tokens one picture is encoded into and [visionGpu] runs the vision
+  /// encoder on the GPU; both are Android-only and never sent on iOS.
+  Future<void> load({
+    required String directory,
+    required int contextTokens,
+    int? imageMaxTokens,
+    bool visionGpu = false,
+  });
 
   /// Fails with a [PlatformException] carrying the engine's error code; cancelling the
   /// subscription cancels the generation.
@@ -44,6 +51,10 @@ abstract interface class LocalSpeechEngine {
   Future<void> unload();
 }
 
+/// Android runs MiniCPM-V's vision encoder on the GPU (OpenCL): on the CPU one picture takes
+/// minutes. Qwen's encoder is fast on the CPU (and fails on the phone's OpenCL driver).
+const androidVisionGpuLlmIds = {androidMiniCpmLlmId};
+
 /// The engine never gets a context outside 2K–4K tokens on iOS.
 int localContextTokens(LocalModel model) {
   final value = model.runtime['contextTokens'];
@@ -53,8 +64,17 @@ int localContextTokens(LocalModel model) {
 class _PluginLlm implements LocalLlmEngine {
   NovaLocalAi get _ai => NovaLocalAi.instance;
   @override
-  Future<void> load({required String directory, required int contextTokens}) =>
-      _ai.llmLoad(directory: directory, contextTokens: contextTokens);
+  Future<void> load({
+    required String directory,
+    required int contextTokens,
+    int? imageMaxTokens,
+    bool visionGpu = false,
+  }) => _ai.llmLoad(
+    directory: directory,
+    contextTokens: contextTokens,
+    imageMaxTokens: imageMaxTokens,
+    visionGpu: visionGpu,
+  );
   @override
   Stream<LocalLlmEvent> generate(
     List<Map<String, Object>> messages, {
@@ -193,6 +213,7 @@ class NovaLocalAiTransport implements LocalModelTransport {
 
 Future<LocalModelManager> _openPlatformManager(
   bool Function(LocalModel model) runsHere,
+  LocalModelTarget target,
 ) async {
   final support = await getApplicationSupportDirectory();
   final catalog = await LocalModelCatalog.load();
@@ -204,6 +225,7 @@ Future<LocalModelManager> _openPlatformManager(
     transport: NovaLocalAiTransport(ai),
     ramBytes: ram,
     runsHere: runsHere,
+    target: target,
     language: () => PlatformDispatcher.instance.locale.languageCode == 'zh'
         ? 'zh-CN'
         : 'en',
@@ -214,9 +236,8 @@ Future<LocalModelManager> _openPlatformManager(
 /// unloading everything when the app leaves the foreground. Low memory frees only the speech
 /// models; the engine itself sheds its buffer cache and keeps the LLM, so a reply in progress
 /// goes on (see `LlmEngine`). Nothing happens
-/// until first use. iOS has offline speech and on-device chat; Android has offline speech only
-/// ([speechSupported] without [llmSupported]); elsewhere every entry point reports
-/// `local_model_unavailable`.
+/// until first use. iOS and Android have offline speech and on-device chat, each with its own
+/// models ([target]); elsewhere every entry point reports `local_model_unavailable`.
 class LocalRuntime with WidgetsBindingObserver {
   /// [supported] turns on both halves; [speechSupported] and [llmSupported] override it.
   LocalRuntime({
@@ -226,14 +247,15 @@ class LocalRuntime with WidgetsBindingObserver {
     this._openManager,
     this._llm,
     this._speech,
+    this.target = LocalModelTarget.ios,
   }) : speechSupported = speechSupported ?? supported,
        llmSupported = llmSupported ?? supported;
 
-  /// What each platform runs on device: iOS both halves, Android speech only.
+  /// What each platform runs on device: both halves on iOS and Android.
   static ({bool speech, bool llm}) capabilitiesFor({
     required bool ios,
     required bool android,
-  }) => (speech: ios || android, llm: ios);
+  }) => (speech: ios || android, llm: ios || android);
 
   static LocalRuntime? _instance;
   static LocalRuntime get instance => _instance ??= () {
@@ -241,7 +263,13 @@ class LocalRuntime with WidgetsBindingObserver {
       ios: Platform.isIOS,
       android: Platform.isAndroid,
     );
-    return LocalRuntime(speechSupported: can.speech, llmSupported: can.llm);
+    return LocalRuntime(
+      speechSupported: can.speech,
+      llmSupported: can.llm,
+      target: Platform.isAndroid
+          ? LocalModelTarget.android
+          : LocalModelTarget.ios,
+    );
   }();
 
   /// Replaces the shared runtime (tests); null restores the platform default on next use.
@@ -254,16 +282,28 @@ class LocalRuntime with WidgetsBindingObserver {
   /// Offline ASR/TTS (sherpa-onnx) and the model downloads they need.
   final bool speechSupported;
 
-  /// The on-device chat model. Implies [speechSupported] wherever it is true today (iOS).
+  /// The on-device chat model. Implies [speechSupported] wherever it is true today (iOS, Android).
   final bool llmSupported;
+
+  /// Whose engines run here: which entries [runsHere], which files are downloaded and how a
+  /// model is loaded.
+  final LocalModelTarget target;
 
   /// Whether the download manager and the speech or chat models are available at all.
   bool get supported => speechSupported || llmSupported;
 
-  /// Whether this device runs catalog entry [model]: every entry iOS runs where the on-device
-  /// LLM is supported, otherwise only the speech entries Android runs.
-  bool runsHere(LocalModel model) =>
-      llmSupported ? model.runsOnIos : speechSupported && model.runsOnAndroid;
+  /// Whether this device runs catalog entry [model]. On iOS: every entry iOS runs where the
+  /// on-device LLM is supported, otherwise only the speech entries Android runs. On Android: the
+  /// entries Android runs, chat models only where the on-device LLM is supported.
+  bool runsHere(LocalModel model) => switch (target) {
+    LocalModelTarget.ios =>
+      llmSupported
+          ? model.runsOnIos
+          : speechSupported && model.stage != 'llm' && model.runsOnAndroid,
+    LocalModelTarget.android =>
+      model.runsOnAndroid &&
+          (model.stage == 'llm' ? llmSupported : speechSupported),
+  };
 
   /// Null: the platform manager, which lists and downloads only what [runsHere].
   final Future<LocalModelManager> Function()? _openManager;
@@ -297,7 +337,7 @@ class LocalRuntime with WidgetsBindingObserver {
     _observe();
     try {
       return await (_manager ??=
-          _openManager?.call() ?? _openPlatformManager(runsHere));
+          _openManager?.call() ?? _openPlatformManager(runsHere, target));
     } catch (_) {
       _manager = null;
       return null;
@@ -468,8 +508,16 @@ class LocalRuntime with WidgetsBindingObserver {
       // may leave nothing: nothing counts as loaded until this load succeeds.
       _loadedLlm = null;
       wake();
+      final android = target == LocalModelTarget.android;
       await _engine(
-        () => llm.load(directory: directory, contextTokens: contextTokens),
+        () => android
+            ? llm.load(
+                directory: directory,
+                contextTokens: contextTokens,
+                imageMaxTokens: model.androidImageMaxTokens,
+                visionGpu: androidVisionGpuLlmIds.contains(model.id),
+              )
+            : llm.load(directory: directory, contextTokens: contextTokens),
       );
       try {
         ensureCurrent(started);

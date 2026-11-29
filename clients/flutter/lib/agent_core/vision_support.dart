@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -132,13 +133,19 @@ VisionSupport visionSupportByName(String model) {
 
 /// What the chosen conversation model can do with an image. No model, or the
 /// text-only experience service, counts as unsupported. Every on-device model
-/// the app offers reads pictures.
-Future<VisionSupport> visionSupportFor(ModelConfiguration? config) async {
+/// the app offers reads pictures; Android's only on Android ([android]
+/// defaults to this phone).
+Future<VisionSupport> visionSupportFor(
+  ModelConfiguration? config, {
+  bool? android,
+}) async {
   if (config == null || config.isExperienceGateway) {
     return VisionSupport.unsupported;
   }
   if (config.isLocal) {
-    return iosLocalLlmIds.contains(config.model)
+    return iosLocalLlmIds.contains(config.model) ||
+            ((android ?? Platform.isAndroid) &&
+                androidLocalLlmIds.contains(config.model))
         ? VisionSupport.supported
         : VisionSupport.unsupported;
   }

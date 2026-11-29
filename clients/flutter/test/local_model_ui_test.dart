@@ -32,14 +32,19 @@ class _NoTransport implements LocalModelTransport {
 
 /// A manager whose state the test sets; it records what the UI asks of it.
 class _FakeManager extends LocalModelManager {
-  /// [android]: the Android manager, which runs offline voice only.
-  _FakeManager({int ramGB = 8, bool android = false})
+  /// [android]: the Android manager; with [androidChat] false it runs
+  /// offline voice only, as a phone without the chat engine does.
+  _FakeManager({int ramGB = 8, bool android = false, bool androidChat = true})
     : super(
         root: '/nonexistent-local-models',
         catalog: _catalog,
         transport: _NoTransport(),
         ramBytes: ramGB << 30,
-        runsHere: android ? (model) => model.runsOnAndroid : null,
+        runsHere: android
+            ? (model) =>
+                  model.runsOnAndroid && (androidChat || model.stage != 'llm')
+            : null,
+        target: android ? LocalModelTarget.android : LocalModelTarget.ios,
       );
 
   final states = <String, LocalModelStatus>{};
@@ -77,7 +82,7 @@ class _FakeManager extends LocalModelManager {
   Future<int?> installedBytes(String id) async =>
       installed(id) ? (sizes.containsKey(id) ? sizes[id] : total(id)) : null;
 
-  int total(String id) => model(id).iosDownloadBytes;
+  int total(String id) => downloadBytes(model(id));
 
   void put(
     String id,
@@ -732,6 +737,50 @@ void main() {
       expect(_key('localModels.voicePack.download'), findsOneWidget);
     });
 
+    testWidgets('Android lists its two chat models; the slow one says so', (
+      tester,
+    ) async {
+      final manager = _FakeManager(android: true);
+      expect(localChatModelRows(manager), androidLocalLlmIds);
+      String size(String id) =>
+          localModelSize(_catalog.find(id)!.androidDownloadBytes);
+      await _pumpRow(
+        tester,
+        LocalModelRow.chat(manager, id: androidLocalLlmId),
+      );
+      expect(_key('localModels.chat.download'), findsOneWidget);
+      expect(find.text('Qwen3.5 0.8B'), findsOneWidget);
+      expect(find.text(size(androidLocalLlmId)), findsOneWidget);
+      expect(find.textContaining('看图较慢'), findsNothing);
+      await _pumpRow(
+        tester,
+        LocalModelRow.chat(manager, id: androidMiniCpmLlmId),
+      );
+      expect(_key('localModels.chat.$androidMiniCpmLlmId.download'), findsOne);
+      expect(find.text('${size(androidMiniCpmLlmId)} · 看图较慢'), findsOne);
+      await _pumpRow(
+        tester,
+        LocalModelRow.chat(manager, id: androidMiniCpmLlmId, language: 'en'),
+      );
+      expect(
+        find.text('${size(androidMiniCpmLlmId)} · Slow with pictures'),
+        findsOne,
+      );
+    });
+
+    testWidgets('Android memory decides which chat models are offered', (
+      tester,
+    ) async {
+      expect(localChatModelRows(_FakeManager(android: true, ramGB: 4)), [
+        androidLocalLlmId,
+      ]);
+      final small = _FakeManager(android: true, ramGB: 3);
+      expect(localChatModelRows(small), [androidLocalLlmId]);
+      await _pumpRow(tester, LocalModelRow.chat(small, id: androidLocalLlmId));
+      expect(find.text('本地对话需要 4 GB 内存，离线语音仍可用'), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+    });
+
     testWidgets('English wording', (tester) async {
       final manager = _FakeManager();
       await _pumpRow(tester, LocalModelRow.chat(manager, language: 'en'));
@@ -757,15 +806,43 @@ void main() {
       expect(find.text('On-device'), findsNothing);
     });
 
-    testWidgets('Android offers no on-device chat model', (tester) async {
+    testWidgets('Android without the chat engine offers no on-device chat', (
+      tester,
+    ) async {
       await _openEditor(
         tester,
         _LocalBackend(),
-        localModels: _FakeManager(android: true),
+        localModels: _FakeManager(android: true, androidChat: false),
       );
       expect(_key('model.segments'), findsNothing);
       expect(find.text('On-device'), findsNothing);
       expect(_key('localModels.chat.download'), findsNothing);
+    });
+
+    testWidgets('Android offers both chat models and selects the default', (
+      tester,
+    ) async {
+      final manager = _FakeManager(android: true);
+      final backend = _LocalBackend();
+      await _openEditor(tester, backend, localModels: manager);
+      await tester.tap(find.text('On-device'));
+      await tester.pumpAndSettle();
+      expect(_key('localModels.chat.download'), findsOneWidget);
+      expect(_key('localModels.chat.$androidMiniCpmLlmId.download'), findsOne);
+      manager
+        ..put(androidLocalLlmId, LocalModelState.installed)
+        ..put(androidMiniCpmLlmId, LocalModelState.installed);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: _key('model.local.select.$androidMiniCpmLlmId'),
+          matching: find.textContaining('Slow with pictures'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(_key('model.local.select'));
+      await tester.pumpAndSettle();
+      expect(backend.usedLocal, [androidLocalLlmId]);
     });
 
     testWidgets('not installed: the same download row, then selectable', (

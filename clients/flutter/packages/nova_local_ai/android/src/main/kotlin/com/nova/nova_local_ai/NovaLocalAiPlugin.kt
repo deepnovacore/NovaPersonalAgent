@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -15,10 +17,9 @@ import java.util.concurrent.Executors
 
 /**
  * Android side of `nova/local_ai/v1` and `nova/local_ai/events`, with the same arguments, results, error codes and
- * events as the iOS plugin. Downloads, hashing, archives and device facts are implemented; the on-device LLM is not
- * (yet) on Android, so every `llm.*` call fails with `unsupported`.
+ * events as the iOS plugin: downloads, hashing, archives, device facts and the on-device LLM (llama.cpp, [LlmEngine]).
  */
-class NovaLocalAiPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+class NovaLocalAiPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler, ActivityAware {
     private lateinit var context: Context
     private var methods: MethodChannel? = null
     private var events: EventChannel? = null
@@ -51,6 +52,7 @@ class NovaLocalAiPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
         ModelDownloads.attach(context)
+        LlmEngine.attach(context)
         watchActivities(context)
         methods = MethodChannel(binding.binaryMessenger, "nova/local_ai/v1").also { it.setMethodCallHandler(this) }
         events = EventChannel(binding.binaryMessenger, "nova/local_ai/events").also { it.setStreamHandler(this) }
@@ -64,11 +66,17 @@ class NovaLocalAiPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
         events = null
     }
 
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) = LlmEngine.activityAttached(binding.activity)
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = LlmEngine.activityAttached(binding.activity)
+    override fun onDetachedFromActivityForConfigChanges() {}
+    override fun onDetachedFromActivity() {}
+
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
         sink = events
         ModelDownloads.observeProgress(token) { key, received ->
             sink?.success(mapOf("type" to "download", "key" to key, "receivedBytes" to received))
         }
+        LlmEngine.observe(token) { event -> sink?.success(event) }
     }
 
     override fun onCancel(arguments: Any?) = stopObserving()
@@ -76,6 +84,7 @@ class NovaLocalAiPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     private fun stopObserving() {
         sink = null
         ModelDownloads.observeProgress(token, null)
+        LlmEngine.observe(token, null)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -119,11 +128,38 @@ class NovaLocalAiPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
             "physicalMemoryBytes" -> result.success(ModelFiles.physicalMemoryBytes(context))
             // The app opts out of Android backup altogether (allowBackup="false"), so there is nothing to exclude.
             "excludeFromBackup" -> if (string("path") == null) invalid() else result.success(null)
-            else -> if (call.method.startsWith("llm.")) {
-                result.error("unsupported", "The on-device LLM is not available on Android yet", null)
-            } else {
-                result.notImplemented()
+            "llm.load" -> {
+                val directory = string("directory")
+                val context = long("contextTokens")?.toInt()
+                val imageMaxTokens = long("imageMaxTokens")?.toInt()
+                if (directory == null || context == null || context <= 0 || (imageMaxTokens != null && imageMaxTokens <= 0)) {
+                    return invalid()
+                }
+                val request = LlmLoadRequest(directory, context, imageMaxTokens, call.argument<Any>("visionGpu") == true)
+                LlmEngine.load(request) { error -> if (error == null) result.success(null) else result.error(error.code, error.message, null) }
             }
+            "llm.generate" -> {
+                val id = string("id")
+                val raw = call.argument<Any>("messages") as? List<*>
+                val maxTokens = long("maxTokens")?.toInt()
+                if (id == null || raw == null || maxTokens == null || maxTokens <= 0) return invalid()
+                val messages = raw.mapNotNull { item ->
+                    val map = item as? Map<*, *> ?: return@mapNotNull null
+                    val role = map["role"] as? String ?: return@mapNotNull null
+                    val content = map["content"] as? String ?: return@mapNotNull null
+                    val images = (map["images"] as? List<*>)?.map { it as? ByteArray ?: return@mapNotNull null } ?: emptyList()
+                    LlmTurn(role, content, images)
+                }
+                if (messages.size != raw.size) return invalid()
+                val error = LlmEngine.generate(id, token, messages, maxTokens, call.argument<Any>("thinking") == true)
+                if (error == null) result.success(null) else result.error(error.code, error.message, null)
+            }
+            "llm.cancel" -> LlmEngine.cancel(string("id")) { result.success(null) }
+            "llm.unload" -> {
+                LlmEngine.unload("request")
+                result.success(null)
+            }
+            else -> result.notImplemented()
         }
     }
 

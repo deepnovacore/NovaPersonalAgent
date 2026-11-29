@@ -147,7 +147,11 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   /// The on-device model the stored record names. It is dormant while a
   /// ChatGPT account is active.
   late var _localModel = widget.view.localModel;
-  late var _localStored = iosLocalLlmIds.contains(_localModel);
+  late var _localStored = _phoneLlmIds.contains(_localModel);
+
+  /// This phone's chat models; iOS's when no manager says which phone.
+  List<String> get _phoneLlmIds =>
+      widget.localModels?.target.llmIds ?? iosLocalLlmIds;
 
   /// Whether conversations run on the on-device model now.
   bool get _localActive => _localStored && _accountInUse == null;
@@ -158,10 +162,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     final manager = widget.localModels;
     if (manager == null || widget.view.canFollow) return const <String>[];
     return [
-      for (final id in iosLocalLlmIds)
+      for (final id in manager.target.llmIds)
         if (manager.catalog.find(id) case final model?
             when manager.runsHere(model) &&
-                model.iosFit(manager.ramBytes) != LocalModelFit.unsupported)
+                manager.fit(model) != LocalModelFit.unsupported)
           id,
     ];
   }();
@@ -441,7 +445,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _protocol = next.protocol;
       _key.clear();
       _localModel = next.localModel;
-      _localStored = iosLocalLlmIds.contains(_localModel);
+      _localStored = _phoneLlmIds.contains(_localModel);
       _error = null;
     });
     _dirty = _snapshot();
@@ -554,12 +558,16 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       inMutuallyExclusiveGroup: true,
       child: NovaTile(
         key: ValueKey(
-          id == iosLocalLlmId ? 'model.local.select' : 'model.local.select.$id',
+          id == manager.target.defaultLlmId
+              ? 'model.local.select'
+              : 'model.local.select.$id',
         ),
         surface: Nova.sheetCell,
         leading: NovaIconTile(LucideIcons.cpu),
         title: model.name,
-        subtitle: Text(localModelSize(model.iosDownloadBytes)),
+        subtitle: Text(
+          localChatModelSummary(manager, model, language: widget.language),
+        ),
         trailing: active
             ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
             : null,
