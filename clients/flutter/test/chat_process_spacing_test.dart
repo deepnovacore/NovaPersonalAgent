@@ -7,7 +7,6 @@ import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
-import 'package:nova_mobile/ui/assistant_text.dart';
 import 'package:nova_mobile/ui/thinking_block.dart';
 import 'package:nova_mobile/ui/tool_timeline.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
@@ -108,7 +107,7 @@ void main() {
         );
         Finder reply(String text) => find.ancestor(
           of: find.text(text, findRichText: true),
-          matching: find.byType(AssistantText),
+          matching: find.byKey(const ValueKey('reply.bubble')),
         );
         double gap(Finder before, Finder after) =>
             tester.getTopLeft(after).dy - tester.getBottomLeft(before).dy;
@@ -117,10 +116,7 @@ void main() {
         expect(gap(tools.at(0), thoughts.at(0)), closeTo(8, .01));
         expect(gap(thoughts.at(0), reply('Tool preamble')), closeTo(8, .01));
         expect(gap(reply('Tool preamble'), tools.at(1)), closeTo(8, .01));
-        expect(
-          gap(find.widgetWithText(ListTile, 'page.html'), thoughts.at(1)),
-          closeTo(16, .01),
-        );
+        expect(gap(tools.at(1), thoughts.at(1)), closeTo(8, .01));
         // Messages carry no action row: every text keeps 24 px below it.
         expect(
           gap(reply('Final paragraph one'), reply('Final paragraph two')),
@@ -131,7 +127,12 @@ void main() {
               widget is Container && widget.constraints?.maxWidth == 300,
         );
         expect(gap(users.first, tools.at(0)), closeTo(24, .01));
-        expect(gap(reply('Final paragraph two'), users.last), closeTo(24, .01));
+        // The saved page's card closes the turn, under its last reply.
+        final card = find.byKey(
+          const ValueKey('reply.file:/workspace/page.html'),
+        );
+        expect(gap(reply('Final paragraph two'), card), closeTo(24, .01));
+        expect(gap(card, users.last), closeTo(24, .01));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

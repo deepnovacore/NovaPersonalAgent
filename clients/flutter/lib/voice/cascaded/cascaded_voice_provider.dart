@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart';
+
 import '../voice_provider.dart';
 import '../../memory/memory_context_budget.dart';
 import 'ports.dart';
@@ -130,7 +132,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
       if (history[i].role == 'user' &&
           history[i + 1].role == 'assistant' &&
           // A breath heard as "嗯" and its reply only steer a small model off course.
-          !isFillerUtterance(history[i].text) &&
+          !_isFiller(history[i].text) &&
           history[i].text.length <= 4000 &&
           history[i + 1].text.length <= 4000) {
         _history.addAll([
@@ -248,7 +250,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     if (_closed || epoch != _epoch) return;
     final text = transcript.trim();
     debugPrint('[Cascade] aside transcript "$text"');
-    if (isFillerUtterance(text) || _speechId != null) return;
+    if (_isFiller(text) || _speechId != null) return;
     _interrupt();
     _emit(VoiceEventKind.speechStart, itemId: itemId);
     _emit(VoiceEventKind.speechEnd, itemId: itemId);
@@ -281,6 +283,9 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     try {
       if (audio != null) {
         var finalReceived = false, transcript = '', count = 0;
+        // Held back while it is only a filler, so a breath or a tap that the
+        // recogniser hears as 「嗯」 never shows up or gets an answer.
+        var withheld = false, shown = false;
         await for (final result in asr.transcribe(audio, cancel)) {
           if (!owns()) return;
           if (++count > 256 || finalReceived || result.text.length > 4000) {
@@ -293,8 +298,28 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
           if (result.isFinal) {
             debugPrint('[Cascade] transcript "$transcript"');
           }
-          if (result.isFinal && isFillerUtterance(transcript)) {
-            // Only "嗯" or "啊": not a turn. Clear what was shown and do not answer.
+          finalReceived = result.isFinal;
+          if (_isFiller(transcript)) {
+            withheld = true;
+            continue;
+          }
+          _emit(
+            VoiceEventKind.transcript,
+            itemId: itemId,
+            text: withheld ? transcript : result.text,
+            isFinal: result.isFinal,
+            replace: result.replace || withheld,
+          );
+          withheld = false;
+          shown = true;
+        }
+        if (!owns()) return;
+        if (!finalReceived) throw const CascadeFailure('asr_missing_final');
+        text = transcript.trim();
+        if (_isFiller(text)) {
+          // Take back any words shown before the recogniser withdrew them,
+          // and release the turn so the call does not sit in 「正在思考」.
+          if (shown) {
             _emit(
               VoiceEventKind.transcript,
               itemId: itemId,
@@ -302,21 +327,10 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
               isFinal: true,
               replace: true,
             );
-            return;
           }
-          _emit(
-            VoiceEventKind.transcript,
-            itemId: itemId,
-            text: result.text,
-            isFinal: result.isFinal,
-            replace: result.replace,
-          );
-          finalReceived = result.isFinal;
+          _emit(VoiceEventKind.speechEnd, itemId: itemId, code: 'turn_invalid');
+          return;
         }
-        if (!owns()) return;
-        if (!finalReceived) throw const CascadeFailure('asr_missing_final');
-        text = transcript.trim();
-        if (text.isEmpty) return;
       }
       if (!owns()) return;
       started = true;
@@ -672,4 +686,25 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     _history.clear();
     await _events.close();
   }
+}
+
+final _fillerMarks = RegExp(r'[\s\p{P}\p{S}]', unicode: true);
+final _repeats = RegExp(r'(.)\1+');
+// Fixed two-letter tokens after repeats collapse, so matching stays linear and
+// a lone letter such as 「M」 is still an answer.
+final _filler = RegExp(r'^(?:[嗯啊呃哦额唔噢嗷哼]|um|uh|hm|mh|ah|er|oh)+$');
+
+/// Either list: [isFillerUtterance] also knows 呀/哈/诶 and English words.
+bool _isFiller(String text) =>
+    isFillerTranscript(text) || isFillerUtterance(text);
+
+/// Nothing but a filler (or nothing at all): what an energy endpointer hands
+/// the recogniser for a breath, a tap or room noise.
+@visibleForTesting
+bool isFillerTranscript(String text) {
+  final bare = text
+      .replaceAll(_fillerMarks, '')
+      .toLowerCase()
+      .replaceAllMapped(_repeats, (m) => m[1]!);
+  return bare.isEmpty || _filler.hasMatch(bare);
 }

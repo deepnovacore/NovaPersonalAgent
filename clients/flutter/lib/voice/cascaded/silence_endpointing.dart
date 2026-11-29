@@ -27,7 +27,8 @@ abstract interface class Endpointing {
 class SilenceEndpointing implements Endpointing {
   SilenceEndpointing({
     this.preRollMs = 192,
-    this.minSpeechMs = 128,
+    // Long enough to skip a tap or a click, short enough for a quick 「停」.
+    this.minSpeechMs = 192,
     this.silenceEndMs = 640,
     this.speechPadMs = 96,
     this.maxUtteranceMs = 30000,

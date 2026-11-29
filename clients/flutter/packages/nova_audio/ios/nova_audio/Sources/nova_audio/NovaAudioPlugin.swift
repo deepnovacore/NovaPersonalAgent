@@ -97,7 +97,8 @@ import UIKit
         case "update":
             pip.update(id, muted: args["muted"] as? Bool ?? false,
                        phase: args["status"] as? String ?? "listening",
-                       language: args["language"] as? String ?? "zh")
+                       language: args["language"] as? String ?? "zh",
+                       dark: args["dark"] as? Bool ?? false)
             result(nil)
         case "minimize": pip.minimize(id) { result($0) }
         case "stop":

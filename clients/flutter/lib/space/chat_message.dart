@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../ui/components.dart';
+import '../ui/reply_bubble.dart';
 import '../ui/theme.dart';
 import 'voice_message.dart';
 
@@ -83,7 +84,7 @@ String spaceChatStatusText(
 }
 
 /// Same message look as the local chat: the user's words sit in a right-aligned
-/// bubble, the assistant's reply is plain full-width text.
+/// bubble, the assistant's words in a [ReplyBubble].
 class SpaceChatMessage extends StatelessWidget {
   const SpaceChatMessage({
     super.key,
@@ -183,15 +184,17 @@ class SpaceChatMessage extends StatelessWidget {
                     language: language,
                   )
                 else if (text.isNotEmpty)
-                  MessageHold(
-                    copy: text,
-                    language: language,
-                    child: Text(
-                      text,
-                      style: TextStyle(
-                        color: Nova.text,
-                        fontSize: 16,
-                        height: 1.6,
+                  ReplyBubble(
+                    child: MessageHold(
+                      copy: text,
+                      language: language,
+                      child: Text(
+                        text,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 16,
+                          height: 1.6,
+                        ),
                       ),
                     ),
                   ),

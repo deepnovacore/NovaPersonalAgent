@@ -522,6 +522,10 @@ void main() {
   testWidgets('an assistant turn copies whole; only the latest regenerates', (
     tester,
   ) async {
+    // Every message stays on screen to be held.
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final copied = mockClipboard(tester);
     final store = ConversationStore(MemoryPersistence());
     await store.open();

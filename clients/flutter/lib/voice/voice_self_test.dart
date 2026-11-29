@@ -15,10 +15,15 @@ import 'voice_settings.dart';
 Future<void> maybeRunVoiceSelfTest(
   Future<VoiceConfiguration?> Function() read,
 ) async {
-  if (kReleaseMode) return;
+  if (kReleaseMode || Platform.environment.containsKey('FLUTTER_TEST')) return;
   // Settings come from the environment or, as devicectl can copy files but a launch may drop
   // its environment, from Documents/selftest/run (KEY=VALUE lines), deleted once read.
-  final home = (await getApplicationDocumentsDirectory()).parent.path;
+  final String home;
+  try {
+    home = (await getApplicationDocumentsDirectory()).parent.path;
+  } catch (_) {
+    return;
+  }
   final settings = {...Platform.environment};
   final run = File('$home/Documents/selftest/run');
   if (run.existsSync()) {
