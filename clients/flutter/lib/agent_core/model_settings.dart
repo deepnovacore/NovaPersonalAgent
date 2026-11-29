@@ -182,6 +182,14 @@ class ModelSettings {
     _changed();
   });
 
+  /// Drops the stored record while a ChatGPT account is the route in use. The
+  /// account, signed in or not, and the native settings stay as they are.
+  Future<void> dropDormantRecord() => _serializeProjection(() async {
+    _bump();
+    await storage.delete(key: _scopedKey);
+    _changed();
+  });
+
   /// Drops the stored API record when it still uses [endpoint]'s key (read
   /// and dropped in one queued step, so a newer selection is never lost). An
   /// active ChatGPT account stays in use; without one the conversation goes
