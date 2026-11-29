@@ -22,6 +22,7 @@ class FakeCompanion implements VoiceCompanion {
   Object failure = StateError('native_unavailable');
   int starts = 0, stops = 0;
   final states = <bool>[];
+  final darks = <bool>[];
   @override
   Stream<String> get actions => events.stream;
   @override
@@ -42,8 +43,10 @@ class FakeCompanion implements VoiceCompanion {
     required bool muted,
     String status = 'listening',
     String language = 'zh',
+    bool dark = false,
   }) async {
     states.add(muted);
+    darks.add(dark);
   }
 
   @override
@@ -240,6 +243,16 @@ void main() {
       expect(audio.generation, isNull);
     },
   );
+  test('the floating window follows the call screen into night', () async {
+    await start();
+    session.presentationDark = true;
+    await settle();
+    expect(companion.darks.last, isTrue);
+    final sent = companion.darks.length;
+    session.presentationDark = true;
+    await settle();
+    expect(companion.darks, hasLength(sent));
+  });
   test(
     'native controls mute the same microphone and end the same call',
     () async {

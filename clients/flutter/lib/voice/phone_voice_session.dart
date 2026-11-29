@@ -218,7 +218,18 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Keeps on-device speech running while the call goes on behind Picture in Picture.
   void Function()? _releaseBackgroundSpeech;
-  (bool, String)? _publishedPresentation;
+  (bool, String, bool)? _publishedPresentation;
+
+  /// Whether the call screen is in its night palette; the floating call
+  /// window follows it, not the system appearance.
+  bool get presentationDark => _presentationDark;
+  bool _presentationDark = false;
+  set presentationDark(bool value) {
+    if (value == _presentationDark) return;
+    _presentationDark = value;
+    _changed();
+  }
+
   bool floatingSupported = false, floatingActive = false;
   Future<bool> Function()? onRestorePresentation;
   Future<bool> minimizeToFloating() async {
@@ -373,12 +384,17 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   void _changed() {
     if (active &&
         _backgroundReady &&
-        _publishedPresentation != (muted, status)) {
-      _publishedPresentation = (muted, status);
+        _publishedPresentation != (muted, status, _presentationDark)) {
+      _publishedPresentation = (muted, status, _presentationDark);
       final epoch = _epoch;
       unawaited(
         companion!
-            .update(muted: muted, status: status, language: _language)
+            .update(
+              muted: muted,
+              status: status,
+              language: _language,
+              dark: _presentationDark,
+            )
             .catchError((Object _) {
               if (epoch == _epoch && active) {
                 return _fail('call_controls_failed');
