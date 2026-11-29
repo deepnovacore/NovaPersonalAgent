@@ -649,7 +649,8 @@ class AgentCoreHost extends ChangeNotifier {
               e['nova_welcome'] != true &&
               !unconfirmedVoiceTurns.contains(e['voice_turn']),
         );
-        final inlined = noTools
+        // An on-device model gets no tools, but it does get the pictures.
+        final inlined = textOnly
             ? const <Object, _InlinedImages>{}
             : await _inlineImages(visibleMessages, imageCache);
         sentImages = inlined.values.any((v) => v.parts.isNotEmpty);

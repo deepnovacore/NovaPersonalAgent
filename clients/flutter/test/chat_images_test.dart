@@ -14,6 +14,7 @@ import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/agent_core/vision_support.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_core_test.dart' show MemoryPersistence;
@@ -36,6 +37,13 @@ class ModelOf extends ModelSettings {
           model: model!,
           key: 'k',
         );
+}
+
+class FixedSettings extends ModelSettings {
+  FixedSettings(this.config);
+  final ModelConfiguration config;
+  @override
+  Future<ModelConfiguration?> read() async => config;
 }
 
 class RefusingModel extends ModelClient {
@@ -267,6 +275,32 @@ void main() {
         ),
         VisionSupport.unsupported,
       );
+    });
+
+    test('every on-device model gets the pictures', () async {
+      for (final model in iosLocalLlmIds) {
+        final config = ModelConfiguration(
+          endpoint: localModelEndpoint,
+          model: model,
+          key: '',
+          protocol: ModelProtocol.local,
+        );
+        expect(await visionSupportFor(config), VisionSupport.supported);
+        final store = ConversationStore(MemoryPersistence());
+        await store.open();
+        final id = await store.create();
+        final client = PromptModel();
+        final host = AgentCoreHost(
+          store: store,
+          settings: FixedSettings(config),
+          clientFactory: () => client,
+          tools: toolsWith(workspace),
+        );
+        addTearDown(host.dispose);
+        await host.send(id, 'look', images: [await workspace.importImage(png)]);
+        expect(host.error, isNull);
+        expect(client.sent.any((m) => m['_nova_images'] != null), isTrue);
+      }
     });
 
     test('the text-only trial refuses photos', () async {

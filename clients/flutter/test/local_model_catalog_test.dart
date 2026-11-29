@@ -68,26 +68,37 @@ void main() {
         catalog.models
             .where((model) => model.stage == 'llm' && model.runsOnIos)
             .map((model) => model.id),
-        [iosLocalLlmId],
+        iosLocalLlmIds,
       );
     },
   );
 
-  test('the iOS LLM is the MLX entry and GGUF LLMs are never offered', () {
+  test('the iOS LLMs are MLX entries and GGUF LLMs are never offered', () {
     final catalog = LocalModelCatalog.parse(
       File('assets/local_models/catalog.json').readAsStringSync(),
     );
-    final llm = catalog.find(iosLocalLlmId)!;
-    expect(llm.engine, 'mlx');
-    expect(llm.iosFiles.map((file) => file.role), [
+    for (final id in iosLocalLlmIds) {
+      final llm = catalog.find(id)!;
+      expect(llm.engine, 'mlx', reason: id);
+      expect(llm.iosDownloadBytes, llm.downloadBytes, reason: id);
+      expect(localContextTokens(llm), 4096, reason: id);
+    }
+    expect(catalog.find(iosLocalLlmId)!.iosFiles.map((file) => file.role), [
       'model',
       'config',
       'template',
       'tokenizer',
       'tokenizer-config',
     ]);
-    expect(llm.iosDownloadBytes, llm.downloadBytes);
-    expect(localContextTokens(llm), 4096);
+    // MiniCPM-V also needs its end-of-sequence settings, and the publisher's format record
+    // without which its norm weights would be read wrongly.
+    expect(
+      catalog.find(iosMiniCpmLlmId)!.iosFiles.map((file) => file.name),
+      containsAll(['generation_config.json', 'jang_config.json']),
+    );
+    for (final id in iosLocalLlmIds) {
+      expect(catalog.find(id)!.capabilities['vision'], isTrue, reason: id);
+    }
     expect(catalog.find('qwen3.5-2b')!.runsOnIos, isFalse);
     expect(
       catalog.models.where((m) => m.engine == 'llama.cpp' && m.runsOnIos),
@@ -105,7 +116,7 @@ void main() {
     expect(catalog.find(iosDefaultTtsId)!.kind, 'kokoro');
     expect(
       catalog.models.where((m) => m.runsOnIos).map((m) => m.id),
-      unorderedEquals([iosLocalLlmId, iosDefaultAsrId, iosDefaultTtsId]),
+      unorderedEquals([...iosLocalLlmIds, iosDefaultAsrId, iosDefaultTtsId]),
     );
     for (final id in [
       'paraformer-zh-en-streaming-int8',

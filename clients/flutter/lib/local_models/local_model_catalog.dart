@@ -5,8 +5,12 @@ import 'package:flutter/services.dart' show rootBundle;
 /// Copied from clients/desktop/src/main/local-models/catalog.json by tool/sync_local_model_catalog.sh.
 const localModelCatalogAsset = 'assets/local_models/catalog.json';
 
-/// The only on-device LLM offered on iOS, and the default speech models.
+/// The on-device LLMs offered on iOS, all on MLX and all reading pictures: the default, a lighter
+/// one, and MiniCPM-V; and the default speech models.
 const iosLocalLlmId = 'qwen3.5-2b-mlx';
+const iosSmallLlmId = 'qwen3.5-0.8b-mlx';
+const iosMiniCpmLlmId = 'minicpm-v4.7-1b-mlx';
+const iosLocalLlmIds = [iosLocalLlmId, iosSmallLlmId, iosMiniCpmLlmId];
 const iosDefaultAsrId = 'sensevoice-small-int8';
 const iosDefaultTtsId = 'kokoro-zh-en-v1.1-int8';
 
@@ -108,17 +112,17 @@ class LocalModel {
 
   int get downloadBytes => files.fold(0, (sum, file) => sum + file.bytes);
 
-  /// iOS runs the LLM text-only, so its vision projector is never downloaded.
+  /// iOS runs its LLMs on MLX, so a GGUF vision projector is never downloaded.
   List<LocalModelFile> get iosFiles =>
       List.unmodifiable(files.where((file) => file.role != 'mmproj'));
 
   int get iosDownloadBytes => iosFiles.fold(0, (sum, file) => sum + file.bytes);
 
-  /// The one check for whether the iOS engines can run this entry: the MLX LLM [iosLocalLlmId]
-  /// (GGUF/llama.cpp entries are desktop models), SenseVoice ASR and Kokoro TTS. Listing,
+  /// The one check for whether the iOS engines can run this entry: the MLX LLMs
+  /// [iosLocalLlmIds] (GGUF entries are desktop models), SenseVoice ASR and Kokoro TTS. Listing,
   /// downloading and inference all use it.
   bool get runsOnIos => switch (stage) {
-    'llm' => engine == 'mlx' && id == iosLocalLlmId,
+    'llm' => engine == 'mlx' && iosLocalLlmIds.contains(id),
     'asr' => kind == 'sense-voice',
     'tts' => kind == 'kokoro',
     _ => false,

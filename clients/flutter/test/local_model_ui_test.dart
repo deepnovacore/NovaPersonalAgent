@@ -244,8 +244,8 @@ void main() {
     ) async {
       final manager = _FakeManager();
       await _pumpRow(tester, LocalModelRow.chat(manager));
-      expect(find.text('本地对话模型'), findsOneWidget);
-      expect(find.text('Qwen3.5 2B · $llmSize'), findsOneWidget);
+      expect(find.text('Qwen3.5 2B'), findsOneWidget);
+      expect(find.text(llmSize), findsOneWidget);
       expect(llmSize, '1.74 GB');
       await tester.tap(_key('localModels.chat.download'));
       await tester.pump();
@@ -288,7 +288,7 @@ void main() {
       expect(_key('localModels.cellularSheet'), findsOneWidget);
       expect(find.text('现在用的是蜂窝网络'), findsOneWidget);
       expect(
-        find.text('本地对话模型约 $llmSize，用流量下载会用掉这么多。可以等连上 Wi-Fi 再自动下载。'),
+        find.text('Qwen3.5 2B 约 $llmSize，用流量下载会用掉这么多。可以等连上 Wi-Fi 再自动下载。'),
         findsOneWidget,
       );
       await tester.tap(_key('localModels.cellular.wait'));
@@ -730,7 +730,8 @@ void main() {
     testWidgets('English wording', (tester) async {
       final manager = _FakeManager();
       await _pumpRow(tester, LocalModelRow.chat(manager, language: 'en'));
-      expect(find.text('On-device chat model'), findsOneWidget);
+      expect(find.text('Qwen3.5 2B'), findsOneWidget);
+      expect(find.text('1.74 GB'), findsOneWidget);
       expect(find.text('Download'), findsOneWidget);
     });
   });
@@ -790,6 +791,32 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('three models, one row each, and one is in use', (
+      tester,
+    ) async {
+      final manager = _FakeManager();
+      for (final id in iosLocalLlmIds) {
+        manager.put(id, LocalModelState.installed);
+      }
+      final backend = _LocalBackend(localModel: iosSmallLlmId);
+      await _openEditor(tester, backend, localModels: manager);
+      Finder row(String id) => _key(
+        id == iosLocalLlmId ? 'model.local.select' : 'model.local.select.$id',
+      );
+      Finder check(String id) => find.descendant(
+        of: row(id),
+        matching: find.byIcon(LucideIcons.check),
+      );
+      expect(find.text('1.69 GB'), findsOneWidget);
+      expect(check(iosSmallLlmId), findsOneWidget);
+      expect(check(iosLocalLlmId), findsNothing);
+      await tester.tap(row(iosMiniCpmLlmId));
+      await tester.pumpAndSettle();
+      expect(backend.usedLocal, [iosMiniCpmLlmId]);
+      expect(check(iosMiniCpmLlmId), findsOneWidget);
+      expect(check(iosSmallLlmId), findsNothing);
     });
 
     testWidgets('opens on the on-device model when it is in use', (

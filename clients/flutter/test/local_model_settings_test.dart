@@ -85,7 +85,7 @@ void main() {
     });
 
     test(
-      'network clients, probing and vision refuse a local configuration',
+      'network clients and probing refuse a local configuration; it reads photos',
       () async {
         await expectLater(
           ModelClient().stream(_local, const []),
@@ -126,7 +126,7 @@ void main() {
             'local_model_unsupported',
           ),
         );
-        expect(await visionSupportFor(_local), VisionSupport.unsupported);
+        expect(await visionSupportFor(_local), VisionSupport.supported);
       },
     );
   });

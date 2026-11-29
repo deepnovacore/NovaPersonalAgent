@@ -1,31 +1,43 @@
 {
   "3GB": {
     "qwen3.5-2b-mlx": "unsupported_device",
+    "qwen3.5-0.8b-mlx": "unsupported_device",
+    "minicpm-v4.7-1b-mlx": "unsupported_device",
     "sensevoice-small-int8": "unsupported_device",
     "kokoro-zh-en-v1.1-int8": "unsupported_device"
   },
   "4GB": {
     "qwen3.5-2b-mlx": "unsupported_device",
+    "qwen3.5-0.8b-mlx": "unsupported_device",
+    "minicpm-v4.7-1b-mlx": "unsupported_device",
     "sensevoice-small-int8": "download_failed",
     "kokoro-zh-en-v1.1-int8": "download_failed"
   },
   "6GB": {
     "qwen3.5-2b-mlx": "download_failed",
+    "qwen3.5-0.8b-mlx": "download_failed",
+    "minicpm-v4.7-1b-mlx": "download_failed",
     "sensevoice-small-int8": "download_failed",
     "kokoro-zh-en-v1.1-int8": "download_failed"
   },
   "8GB": {
     "qwen3.5-2b-mlx": "download_failed",
+    "qwen3.5-0.8b-mlx": "download_failed",
+    "minicpm-v4.7-1b-mlx": "download_failed",
     "sensevoice-small-int8": "download_failed",
     "kokoro-zh-en-v1.1-int8": "download_failed"
   },
   "12GB": {
     "qwen3.5-2b-mlx": "download_failed",
+    "qwen3.5-0.8b-mlx": "download_failed",
+    "minicpm-v4.7-1b-mlx": "download_failed",
     "sensevoice-small-int8": "download_failed",
     "kokoro-zh-en-v1.1-int8": "download_failed"
   },
   "16GB": {
     "qwen3.5-2b-mlx": "download_failed",
+    "qwen3.5-0.8b-mlx": "download_failed",
+    "minicpm-v4.7-1b-mlx": "download_failed",
     "sensevoice-small-int8": "download_failed",
     "kokoro-zh-en-v1.1-int8": "download_failed"
   }

@@ -109,7 +109,7 @@
       "tier": "2B",
       "languages": ["zh", "en"],
       "license": {"name": "Apache-2.0", "url": "https://huggingface.co/mlx-community/Qwen3.5-2B-4bit"},
-      "capabilities": {"vision": false, "tools": false, "taskExecution": "unsupported", "mobileUse": "unsupported"},
+      "capabilities": {"vision": true, "tools": false, "taskExecution": "unsupported", "mobileUse": "unsupported"},
       "requirements": {
         "macos": {"minRamGB": 8, "recommendedRamGB": 8},
         "ios": {"minRamGB": 6, "recommendedRamGB": 8}
@@ -154,6 +154,136 @@
           "sources": [
             "https://modelscope.cn/models/mlx-community/Qwen3.5-2B-4bit/resolve/master/tokenizer_config.json",
             "https://huggingface.co/mlx-community/Qwen3.5-2B-4bit/resolve/674aaa7240b91e8012fcad5d791b7dfe5ba90207/tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-0.8b-mlx",
+      "stage": "llm",
+      "engine": "mlx",
+      "name": "Qwen3.5 0.8B",
+      "tier": "0.8B",
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/mlx-community/Qwen3.5-0.8B-4bit"},
+      "capabilities": {"vision": true, "tools": false, "taskExecution": "unsupported", "mobileUse": "unsupported"},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 6, "recommendedRamGB": 6}
+      },
+      "runtime": {"contextTokens": 4096},
+      "files": [
+        {
+          "role": "model", "name": "model.safetensors", "bytes": 625229487,
+          "sha256": "f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e",
+          "sources": [
+            "https://modelscope.cn/models/mlx-community/Qwen3.5-0.8B-4bit/resolve/master/model.safetensors",
+            "https://huggingface.co/mlx-community/Qwen3.5-0.8B-4bit/resolve/da28692b5f139cb0ec58a356b437486b7dac7462/model.safetensors"
+          ]
+        },
+        {
+          "role": "config", "name": "config.json", "bytes": 3112,
+          "sha256": "ba7770da23eae5ebd6827571f086e331956b33f4442a9e876fb4aa10969a6772",
+          "sources": [
+            "https://modelscope.cn/models/mlx-community/Qwen3.5-0.8B-4bit/resolve/master/config.json",
+            "https://huggingface.co/mlx-community/Qwen3.5-0.8B-4bit/resolve/da28692b5f139cb0ec58a356b437486b7dac7462/config.json"
+          ]
+        },
+        {
+          "role": "template", "name": "chat_template.jinja", "bytes": 7755,
+          "sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80",
+          "sources": [
+            "https://modelscope.cn/models/mlx-community/Qwen3.5-0.8B-4bit/resolve/master/chat_template.jinja",
+            "https://huggingface.co/mlx-community/Qwen3.5-0.8B-4bit/resolve/da28692b5f139cb0ec58a356b437486b7dac7462/chat_template.jinja"
+          ]
+        },
+        {
+          "role": "tokenizer", "name": "tokenizer.json", "bytes": 19989343,
+          "sha256": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4",
+          "sources": [
+            "https://modelscope.cn/models/mlx-community/Qwen3.5-0.8B-4bit/resolve/master/tokenizer.json",
+            "https://huggingface.co/mlx-community/Qwen3.5-0.8B-4bit/resolve/da28692b5f139cb0ec58a356b437486b7dac7462/tokenizer.json"
+          ]
+        },
+        {
+          "role": "tokenizer-config", "name": "tokenizer_config.json", "bytes": 1139,
+          "sha256": "e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182",
+          "sources": [
+            "https://modelscope.cn/models/mlx-community/Qwen3.5-0.8B-4bit/resolve/master/tokenizer_config.json",
+            "https://huggingface.co/mlx-community/Qwen3.5-0.8B-4bit/resolve/da28692b5f139cb0ec58a356b437486b7dac7462/tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minicpm-v4.7-1b-mlx",
+      "stage": "llm",
+      "engine": "mlx",
+      "name": "MiniCPM-V 4.7 1B",
+      "tier": "1B",
+      "languages": ["zh", "en"],
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M"},
+      "capabilities": {"vision": true, "tools": false, "taskExecution": "unsupported", "mobileUse": "unsupported"},
+      "requirements": {
+        "macos": {"minRamGB": 8, "recommendedRamGB": 8},
+        "ios": {"minRamGB": 6, "recommendedRamGB": 8}
+      },
+      "runtime": {"contextTokens": 4096},
+      "files": [
+        {
+          "role": "model", "name": "model.safetensors", "bytes": 1674034600,
+          "sha256": "5db6fef143a6dfe22fcc8a0d406a6bab6e15e68cdf50f3700b0415b9d170aa3f",
+          "sources": [
+            "https://modelscope.cn/models/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/master/model-00001-of-00001.safetensors",
+            "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/37dbdd132fb60cc3ba7b87372f1c0c945a0896f5/model-00001-of-00001.safetensors"
+          ]
+        },
+        {
+          "role": "config", "name": "config.json", "bytes": 86959,
+          "sha256": "27828f9a25791882d2683321633c97c6eec8e09544ec5a168db8beb754a9e893",
+          "sources": [
+            "https://modelscope.cn/models/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/master/config.json",
+            "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/37dbdd132fb60cc3ba7b87372f1c0c945a0896f5/config.json"
+          ]
+        },
+        {
+          "role": "format", "name": "jang_config.json", "bytes": 3066,
+          "sha256": "40f40e9bc603a09d501b05b175280016576898e96aab6c2c5c916c8e7092ed6e",
+          "sources": [
+            "https://modelscope.cn/models/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/master/jang_config.json",
+            "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/37dbdd132fb60cc3ba7b87372f1c0c945a0896f5/jang_config.json"
+          ]
+        },
+        {
+          "role": "generation-config", "name": "generation_config.json", "bytes": 207,
+          "sha256": "b819d3f6b57c0f013475e106a46c69b041e1e298ec8c30ebe8c040b9a9f5faa4",
+          "sources": [
+            "https://modelscope.cn/models/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/master/generation_config.json",
+            "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/37dbdd132fb60cc3ba7b87372f1c0c945a0896f5/generation_config.json"
+          ]
+        },
+        {
+          "role": "template", "name": "chat_template.jinja", "bytes": 7250,
+          "sha256": "c4531cacbf2a0ab65170433d7a4f371d11b7599cf96c04b192e6372432636c70",
+          "sources": [
+            "https://modelscope.cn/models/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/master/chat_template.jinja",
+            "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/37dbdd132fb60cc3ba7b87372f1c0c945a0896f5/chat_template.jinja"
+          ]
+        },
+        {
+          "role": "tokenizer", "name": "tokenizer.json", "bytes": 19992481,
+          "sha256": "33861e37bb955af1e3f3061182b820f347eba2b9c2c1011c82794bf0d6e77b54",
+          "sources": [
+            "https://modelscope.cn/models/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/master/tokenizer.json",
+            "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/37dbdd132fb60cc3ba7b87372f1c0c945a0896f5/tokenizer.json"
+          ]
+        },
+        {
+          "role": "tokenizer-config", "name": "tokenizer_config.json", "bytes": 8947,
+          "sha256": "11d04ab77486ca63a9f2b2537e70bbd8f6b24e1850e53eedb32caa3ca771cb0d",
+          "sources": [
+            "https://modelscope.cn/models/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/master/tokenizer_config.json",
+            "https://huggingface.co/OsaurusAI/MiniCPM-V-4.7-1B-JANG_4M/resolve/37dbdd132fb60cc3ba7b87372f1c0c945a0896f5/tokenizer_config.json"
           ]
         }
       ]

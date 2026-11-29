@@ -106,6 +106,64 @@
       "contextTokens": 4096
     },
     {
+      "id": "qwen3.5-0.8b-mlx",
+      "stage": "llm",
+      "engine": "mlx",
+      "kind": null,
+      "runsOnIos": true,
+      "ios": [
+        6,
+        6
+      ],
+      "iosFiles": [
+        "model.safetensors",
+        "config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "iosDownloadBytes": 645230836,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "recommended",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "minicpm-v4.7-1b-mlx",
+      "stage": "llm",
+      "engine": "mlx",
+      "kind": null,
+      "runsOnIos": true,
+      "ios": [
+        6,
+        8
+      ],
+      "iosFiles": [
+        "model.safetensors",
+        "config.json",
+        "jang_config.json",
+        "generation_config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "iosDownloadBytes": 1694133510,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "supported",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
       "id": "gemma-4-e2b",
       "stage": "llm",
       "engine": "llama.cpp",
