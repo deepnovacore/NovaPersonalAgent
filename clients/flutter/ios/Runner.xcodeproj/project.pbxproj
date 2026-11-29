@@ -496,8 +496,8 @@
 		249021D3217E4FDB00AE95B9 /* Profile */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
-				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
+				NOVA_DISPLAY_NAME = "Nova Glass";
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -623,8 +623,8 @@
 		97C147031CF9000F007C117D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
-				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
+				NOVA_DISPLAY_NAME = "Nova Glass";
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -686,8 +686,8 @@
 		97C147041CF9000F007C117D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
-				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
+				NOVA_DISPLAY_NAME = "Nova Glass";
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
