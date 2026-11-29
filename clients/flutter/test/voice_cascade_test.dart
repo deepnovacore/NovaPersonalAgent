@@ -553,6 +553,66 @@ void main() {
     await p.close();
   });
 
+  test('back in front while the wait notice is being said, the turn is still '
+      'answered', () async {
+    var background = true;
+    final foreground = StreamController<void>.broadcast();
+    addTearDown(foreground.close);
+    final llm = _BackgroundLlm(), tts = FakeTts();
+    final p = CascadedVoiceProvider(
+      asr: FakeAsr(),
+      llm: llm,
+      tts: tts,
+      foregrounded: () => foreground.stream,
+      inBackground: () => background,
+    );
+    await p.connect(epoch: 1, instructions: '');
+    final notice = tts.gate = Completer<void>();
+    await p.submitText('hello');
+    await until(() => tts.segments.isNotEmpty);
+    background = false;
+    llm.inBackground = false;
+    foreground.add(null);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(llm.calls, 1);
+    notice.complete();
+    await until(() => llm.calls == 2);
+    expect(llm.last.last['content'], 'hello');
+    await p.close();
+  });
+
+  test(
+    'a reply cut off by the background keeps apart from the wait notice',
+    () async {
+      final llm = _BackgroundLlm()..partial = true, tts = FakeTts();
+      final p = CascadedVoiceProvider(
+        asr: FakeAsr(),
+        llm: llm,
+        tts: tts,
+        foregrounded: () => const Stream<void>.empty(),
+        inBackground: () => true,
+      );
+      final events = <VoiceEvent>[];
+      p.events.listen(events.add);
+      await p.connect(epoch: 1, instructions: '');
+      await submitAndComplete(p, 'hello');
+      final cut = events.firstWhere((e) => e.kind == VoiceEventKind.cancelled);
+      final notice = events.lastWhere((e) => e.kind == VoiceEventKind.text);
+      expect(notice.text, contains('minimized'));
+      expect(notice.responseId, isNot(cut.responseId));
+      expect(
+        events.where(
+          (e) =>
+              e.kind == VoiceEventKind.text && e.responseId == cut.responseId,
+        ),
+        everyElement(
+          predicate<VoiceEvent>((e) => !e.text!.contains('minimized')),
+        ),
+      );
+      await p.close();
+    },
+  );
+
   test('filler turns are not seeded into a call', () async {
     final llm = FakeLlm();
     final p = CascadedVoiceProvider(asr: FakeAsr(), llm: llm, tts: FakeTts());
@@ -1226,7 +1286,7 @@ class _LongTts implements CascadeTts {
 
 /// The on-device model as seen from the call: refused while the app is in the background.
 class _BackgroundLlm implements CascadeLlm {
-  bool inBackground = true;
+  bool inBackground = true, partial = false;
   int calls = 0;
   List<Map<String, dynamic>> last = const [];
   @override
@@ -1237,6 +1297,11 @@ class _BackgroundLlm implements CascadeLlm {
   ) async* {
     calls++;
     last = input;
+    if (partial) {
+      // Unloaded mid-reply as the app left.
+      yield const CascadeLlmDelta(text: 'Once upon a time. ');
+      throw const CascadeFailure('cancelled');
+    }
     if (inBackground) throw const CascadeFailure('local_model_background');
     yield const CascadeLlmDelta(text: 'Hello.');
   }
