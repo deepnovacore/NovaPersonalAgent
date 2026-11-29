@@ -127,6 +127,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
           CupertinoPageRoute(
             builder: (_) => DevTestCasesPage(
               language: language,
+              seeds: DemoSeedScope.read(context),
               onRun: (prompt) {
                 Navigator.of(context).popUntil((route) => route.isFirst);
                 unawaited(_newChat(send: prompt));

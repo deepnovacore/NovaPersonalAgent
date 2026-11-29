@@ -140,6 +140,7 @@ import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
 import 'quick_entry_page.dart';
 import 'dev_test_cases.dart';
+import '../dev/demo_seed.dart' show DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
