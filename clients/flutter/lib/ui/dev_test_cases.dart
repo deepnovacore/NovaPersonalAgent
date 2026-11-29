@@ -1,6 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ScaffoldMessenger, SnackBar;
 
+import '../dev/demo_seed.dart';
 import 'components.dart';
 import 'theme.dart';
 
@@ -227,9 +234,13 @@ class DevTestCasesPage extends StatelessWidget {
   const DevTestCasesPage({
     super.key,
     required this.onRun,
+    this.seeds,
     this.language = 'zh',
   });
   final void Function(String prompt) onRun;
+
+  /// Opens a seeded demo Space; absent where Spaces cannot be switched.
+  final DemoSeedScope? seeds;
   final String language;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
@@ -242,6 +253,27 @@ class DevTestCasesPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 32),
         children: [
+          if (seeds case final seeds?)
+            NovaSection(
+              header: t('演示数据', 'Demo data'),
+              children: [
+                NovaTile(
+                  key: const ValueKey('dev-seed-import'),
+                  title: t(
+                    '从 seed.json 灌入新 Space',
+                    'Seed a new Space from seed.json',
+                  ),
+                  subtitle: Text(
+                    t(
+                      '新建独立 Space，写入对话、记忆和待办后切过去',
+                      'Creates a standalone Space with chats, memories and to-dos, then opens it',
+                    ),
+                    style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                  ),
+                  onTap: () => unawaited(importDemoSeed(context, seeds, t)),
+                ),
+              ],
+            ),
           for (final MapEntry(key: category, value: label)
               in devCaseCategories.entries)
             if (cases.any((c) => c.category == category))
@@ -267,4 +299,64 @@ class DevTestCasesPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Which file the demo import reads; replaced in tests.
+@visibleForTesting
+Future<String?> Function() pickDemoSeed = () async {
+  final file = await FilePicker.pickFile(
+    type: FileType.custom,
+    allowedExtensions: ['json'],
+  );
+  final path = file?.path;
+  if (path == null) return null;
+  final handle = File(path);
+  if (await handle.length() > 2 * 1024 * 1024) {
+    throw const FormatException('seed_too_large');
+  }
+  return handle.readAsString();
+};
+
+/// Reads a seed file, compiles it for today and opens it as a new Space.
+Future<void> importDemoSeed(
+  BuildContext context,
+  DemoSeedScope seeds,
+  String Function(String zh, String en) t,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  void tell(String text) =>
+      messenger.showSnackBar(SnackBar(content: Text(text)));
+  final DemoSeed seed;
+  try {
+    final raw = await pickDemoSeed();
+    if (raw == null) return;
+    seed = DemoSeed.compile(
+      jsonDecode(raw) as Map<String, dynamic>,
+      DateTime.now(),
+    );
+  } catch (e) {
+    tell(t('这个 seed 读不了：$e', 'That seed can’t be read: $e'));
+    return;
+  }
+  try {
+    if (!await openDemoSeed(seeds, seed)) return;
+  } catch (e) {
+    tell(t('灌入失败：$e', 'Seeding failed: $e'));
+    return;
+  }
+  tell(
+    [
+      t(
+        '已打开「${seed.name}」：${seed.turns} 轮对话',
+        'Opened “${seed.name}”: ${seed.turns} turns',
+      ),
+      if (seed.skipped > 0)
+        t(
+          '${seed.skipped} 轮还没到时间，没写入',
+          '${seed.skipped} later today were left out',
+        ),
+      if (seed.weekdayMismatch case final day?)
+        t('语料按 $day 写，今天不是', 'written for a $day, today isn’t'),
+    ].join(t('；', '; ')),
+  );
 }

@@ -143,6 +143,7 @@ import 'quick_entry_page.dart';
 import 'dev_test_cases.dart';
 import '../experience/get_started.dart';
 import '../conversation/task_titles.dart';
+import '../dev/demo_seed.dart' show DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';

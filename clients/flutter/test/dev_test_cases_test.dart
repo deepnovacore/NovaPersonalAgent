@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'dart:convert';
+
+import 'package:nova_mobile/dev/demo_seed.dart';
+import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/ui/dev_test_cases.dart';
 
 void main() {
@@ -65,4 +69,53 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
+
+  testWidgets('the seed tile opens a new Space from the picked file', (
+    tester,
+  ) async {
+    SpaceRecord? opened;
+    var prepared = false;
+    pickDemoSeed = () async => jsonEncode({
+      'pack_id': 'widget',
+      'language': 'en',
+      'conversations': [
+        {
+          'id': 'chat:main',
+          'turns': [
+            {
+              'days_ago': -1,
+              'clock': '08:00',
+              'user': 'hi',
+              'assistant': 'Hi.',
+            },
+          ],
+        },
+      ],
+    });
+    addTearDown(() => pickDemoSeed = () async => null);
+    final scope = DemoSeedScope(
+      open: (space, prepare) async {
+        opened = space;
+        prepared = true; // The files themselves are covered elsewhere.
+        return true;
+      },
+      child: const SizedBox(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevTestCasesPage(onRun: (_) {}, seeds: scope),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('dev-seed-import')));
+    await tester.pumpAndSettle();
+    expect(opened?.name, 'Demo EN');
+    expect(opened?.mode, SpaceMode.standalone);
+    expect(prepared, isTrue);
+    expect(find.textContaining('Demo EN'), findsOneWidget);
+  });
+
+  testWidgets('without a scope there is no seed tile', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: DevTestCasesPage(onRun: (_) {})));
+    expect(find.byKey(const ValueKey('dev-seed-import')), findsNothing);
+  });
 }
