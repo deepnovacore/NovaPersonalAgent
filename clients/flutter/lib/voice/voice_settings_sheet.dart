@@ -253,6 +253,20 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// The cloud voice model this edit had before 「这台手机」 was picked, so
   /// picking 「云端模型」 again brings it back.
   (FastLlmProtocol, VoiceServiceConfiguration)? _cloudForebrain;
+
+  /// A cloud model the user already has a key for, offered when the call
+  /// has none of its own ([VoiceSettings.suggestedFastLlm]).
+  (FastLlmProtocol, VoiceServiceConfiguration)? _suggestedForebrain;
+
+  /// Whether the thinking fields still hold [_suggestedForebrain] as filled.
+  bool get _forebrainSuggested =>
+      _suggestedForebrain != null &&
+      !_draft.localFastLlm &&
+      _llm.endpoint.text == _suggestedForebrain!.$2.endpoint &&
+      _llm.model.text == _suggestedForebrain!.$2.model;
+
+  /// Rebuilds the provider menu when the fields are filled for the user.
+  int _forebrainFilled = 0;
   StreamSubscription<LocalModelEvent>? _localEvents;
 
   bool _installed(String id) {
@@ -529,6 +543,9 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     _forebrainPreset = ModelPreset.forEndpoint(_draft.fastLlm.endpoint);
     _speech?.addListener(_speechChanged);
     _opened = _edited;
+    if (_draft.localFastLlm || _draft.fastLlm.endpoint.trim().isEmpty) {
+      unawaited(_suggestForebrain());
+    }
     // A pack finishing its download here becomes selectable right away.
     _localEvents = widget.localModels?.events.listen((event) {
       if (event is! LocalModelStateEvent || !mounted) return;
@@ -845,7 +862,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        t('全部在这台手机上', 'All on this phone'),
+                        t('本机语音', 'On-device voice'),
                         style: TextStyle(
                           color: on ? Nova.accentInk : Nova.text,
                           fontSize: 15,
@@ -857,8 +874,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                         on
                             ? _modeCaption(CallMode.offline)
                             : t(
-                                '识别和合成都在本机，声音不出手机。',
-                                'Recognition and speech run here; your voice never leaves the phone.',
+                                '打开后识别和朗读都在手机上',
+                                'Recognition and reading aloud run on this phone',
                               ),
                         style: TextStyle(
                           color: on ? Nova.accentInk : Nova.secondary,
@@ -897,18 +914,15 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     ),
     CallMode.offline =>
       _draft.localFastLlm
-          ? t(
-              '听、想、说都在这台手机上，飞行模式也能打。',
-              'Listening, thinking and speaking all stay on this phone. Works in airplane mode.',
-            )
+          ? t('断网也能打', 'Works without a network')
           : _llmFits && !_llmInstalled
           ? t(
-              '听和说在这台手机上。下载本机模型后，想也能在手机上，飞行模式也能打。',
-              'Listening and speaking stay on this phone. Download the on-device model to think here too, even in airplane mode.',
+              '声音不上传。下载本机模型后断网也能打',
+              'Your voice stays here. Download the on-device model to call offline',
             )
           : t(
-              '听和说在这台手机上，回答由云端模型来想，需要联网。',
-              'Listening and speaking stay on this phone; a cloud model thinks, so it needs a network.',
+              '识别和朗读在手机上，声音不上传',
+              'Recognition and reading aloud stay here; your voice is not uploaded',
             ),
   };
 
@@ -1470,49 +1484,52 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// Thinking: the voice model that answers in a call.
   List<Widget> _forebrainFields({bool header = true}) => [
     if (header) _section(_thinkTitle),
-    DropdownButtonFormField<String>(
-      borderRadius: BorderRadius.circular(NovaRadius.panel),
-      dropdownColor: Nova.inset,
-      key: const ValueKey('fastLlm.provider'),
-      initialValue: _forebrainPreset?.id ?? 'custom',
-      isExpanded: true,
-      decoration: InputDecoration(labelText: t('模型服务', 'Model provider')),
-      items: [
-        for (final preset in modelPresets)
-          DropdownMenuItem(
-            value: preset.id,
-            child: Text(
-              preset.label(widget.language),
-              overflow: TextOverflow.ellipsis,
+    KeyedSubtree(
+      key: ValueKey(_forebrainFilled),
+      child: DropdownButtonFormField<String>(
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+        dropdownColor: Nova.inset,
+        key: const ValueKey('fastLlm.provider'),
+        initialValue: _forebrainPreset?.id ?? 'custom',
+        isExpanded: true,
+        decoration: InputDecoration(labelText: t('模型服务', 'Model provider')),
+        items: [
+          for (final preset in modelPresets)
+            DropdownMenuItem(
+              value: preset.id,
+              child: Text(
+                preset.label(widget.language),
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
+          DropdownMenuItem(
+            value: 'custom',
+            child: Text(t('OpenAI 兼容', 'OpenAI-compatible')),
           ),
-        DropdownMenuItem(
-          value: 'custom',
-          child: Text(t('OpenAI 兼容', 'OpenAI-compatible')),
-        ),
-      ],
-      onChanged: _saving
-          ? null
-          : (id) {
-              if (id == null) return;
-              setState(() {
-                _forebrainPreset = ModelPreset.byId(id);
-                _llm.credentialId = null;
-                final preset = _forebrainPreset;
-                if (preset == null) return;
-                _llm.replace(
-                  VoiceServiceConfiguration(
-                    endpoint: preset.endpoint,
-                    model: preset.recommendedModels.firstOrNull ?? '',
-                  ),
-                );
-                _draft = _draft.copyWith(
-                  fastLlmProtocol: preset.protocol == ModelProtocol.responses
-                      ? FastLlmProtocol.responses
-                      : FastLlmProtocol.chatCompletions,
-                );
-              });
-            },
+        ],
+        onChanged: _saving
+            ? null
+            : (id) {
+                if (id == null) return;
+                setState(() {
+                  _forebrainPreset = ModelPreset.byId(id);
+                  _llm.credentialId = null;
+                  final preset = _forebrainPreset;
+                  if (preset == null) return;
+                  _llm.replace(
+                    VoiceServiceConfiguration(
+                      endpoint: preset.endpoint,
+                      model: preset.recommendedModels.firstOrNull ?? '',
+                    ),
+                  );
+                  _draft = _draft.copyWith(
+                    fastLlmProtocol: preset.protocol == ModelProtocol.responses
+                        ? FastLlmProtocol.responses
+                        : FastLlmProtocol.chatCompletions,
+                  );
+                });
+              },
+      ),
     ),
     const SizedBox(height: 12),
     if (_forebrainPreset == null) ...[
@@ -1559,6 +1576,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             ? t(
                 '填写完整的 Ark /responses 地址。长任务仍交给手机后脑。',
                 'Use the full Ark /responses URL. Longer tasks stay with the phone brain.',
+              )
+            : _forebrainSuggested
+            ? t(
+                '先用你已配好密钥的模型，随时可以换。',
+                'Using a model you already have a key for; change it any time.',
               )
             : t(
                 '通话里的回答由它来想，长任务仍交给手机后脑。',
@@ -1689,10 +1711,35 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     if (_error == _missingLlmMessage) _error = null;
   }
 
+  /// Fills an empty cloud thinking model with one the user already has a
+  /// key for; never over anything typed or picked meanwhile, and not as an
+  /// unsaved edit.
+  Future<void> _suggestForebrain() async {
+    final asked = jsonEncode(_edited.toJson());
+    final suggested = await widget.settings.suggestedFastLlm();
+    if (suggested == null || !mounted) return;
+    _suggestedForebrain = suggested;
+    if (_draft.localFastLlm || _llm.endpoint.text.trim().isNotEmpty) return;
+    // Anything typed or picked while it was looking wins over the guess.
+    if (jsonEncode(_edited.toJson()) != asked) return;
+    final untouched =
+        jsonEncode(_edited.toJson()) == jsonEncode(_opened.toJson());
+    setState(() {
+      final (protocol, service) = suggested;
+      _llm.replace(service);
+      _forebrainPreset = ModelPreset.forEndpoint(service.endpoint);
+      _forebrainFilled++;
+      _draft = _draft.copyWith(fastLlmProtocol: protocol);
+      if (_error == _missingLlmMessage) _error = null;
+    });
+    if (untouched) _opened = _edited;
+  }
+
   void _thinkInCloud() {
     if (!_draft.localFastLlm) return;
     final (protocol, service) =
         _cloudForebrain ??
+        _suggestedForebrain ??
         (
           const VoiceConfiguration().fastLlmProtocol,
           const VoiceConfiguration().fastLlm,

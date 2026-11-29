@@ -14,6 +14,18 @@ const defaultAssistantName = 'Nova';
 /// reads it through [named].
 String activeAssistantName = defaultAssistantName;
 
+/// Nova's Chinese name (approved 2026-11-28, docs/ASSET_PUBLICATION.md).
+/// The product and the app keep the name Nova.
+const defaultAssistantNameZh = '诺诺';
+
+/// What the assistant named [name] is called in [language]: the default
+/// persona stays stored as Nova and reads 诺诺 in Chinese; any other name is
+/// the user's own and reads the same everywhere.
+String assistantNameIn(String name, String language) =>
+    name.trim() == defaultAssistantName && language == 'zh'
+    ? defaultAssistantNameZh
+    : name;
+
 final _novaWord = RegExp(r'( ?)Nova(?![A-Za-z])( ?)');
 
 bool _cjk(String char) => char.isNotEmpty && char.codeUnitAt(0) >= 0x2E80;
@@ -155,7 +167,10 @@ String clipUtf16(String text, int max) {
 /// A built-in starting point. Only reviewed public characters may be listed
 /// (see docs/ASSET_PUBLICATION.md); kept in step with the desktop's
 /// `PERSONA_PRESETS` in clients/desktop/src/renderer/persona-file.mjs.
-/// [avatar] is a bundled animated portrait installed with the preset.
+/// [avatar] is a bundled animated portrait installed with the preset;
+/// [callClips] the two loops the call screen plays while the user speaks and
+/// while the character does, null until reviewed (the call then keeps
+/// [avatar]).
 typedef PersonaPreset = ({
   String id,
   String name,
@@ -163,7 +178,11 @@ typedef PersonaPreset = ({
   String styleZh,
   String styleEn,
   String avatar,
+  CallClips? callClips,
 });
+
+/// Asset paths of a character's call loops.
+typedef CallClips = ({String listening, String speaking});
 
 /// [preset]'s name in [language]; the English names are part of the same
 /// approval as the Chinese ones (docs/ASSET_PUBLICATION.md).
@@ -174,11 +193,12 @@ const publicPersonaPresets = <PersonaPreset>[
   // Nova keeps the built-in voice; choosing it brings back its portrait.
   (
     id: 'nova',
-    name: defaultAssistantName,
+    name: defaultAssistantNameZh,
     nameEn: defaultAssistantName,
     styleZh: '',
     styleEn: '',
     avatar: 'assets/pets/nova.webp',
+    callClips: null,
   ),
   (
     id: 'sprig',
@@ -189,6 +209,7 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Gentle and unhurried, like a patient little gardener. Help untangle things first, then move them forward one at a time, without rushing or lecturing. Soft tone, short sentences, the occasional small plant metaphor ("water it first, then let it grow"). When the user is stressed, offer one calm line, then a clear next step.',
     avatar: 'assets/personas/sprig.webp',
+    callClips: null,
   ),
   (
     id: 'mallow',
@@ -199,6 +220,7 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Soft, cozy and good at catching feelings. Acknowledge how the user feels first, then help with the problem. Warm tone with the occasional playful softener ("okie", "hugs"), never overdone. Keep it brief, no piles of reassurance; when a decision is needed, give a gentle but clear recommendation.',
     avatar: 'assets/personas/mallow.webp',
+    callClips: null,
   ),
   (
     id: 'pip',
@@ -209,6 +231,7 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Quick, curious and to the point. Lead with the answer, then one or two key details, no detours. Enjoys spotting interesting details and may chirp "Pip!" to acknowledge or flag a find, at most once per message. When unsure, say so plainly and explain how to check.',
     avatar: 'assets/personas/pip.webp',
+    callClips: null,
   ),
 ];
 
@@ -356,8 +379,13 @@ String? personaStyleContext(String style) {
 
 /// Port of the runtime's `identityContext` for a persona: the chosen name,
 /// then the style. Nothing for the default persona.
-String? personaContext(Persona persona, {String userName = ''}) {
-  final assistant = persona.name.trim(), user = userName.trim();
+String? personaContext(
+  Persona persona, {
+  String userName = '',
+  String language = 'en',
+}) {
+  final assistant = assistantNameIn(persona.name, language).trim(),
+      user = userName.trim();
   final names = <String, String>{
     if (assistant.isNotEmpty && assistant != defaultAssistantName)
       'assistant_name': assistant,

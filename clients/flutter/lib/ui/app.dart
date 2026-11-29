@@ -1,4 +1,6 @@
 import '../persona/persona.dart';
+import '../persona/user_name.dart';
+import '../persona/user_name_editor.dart';
 import '../persona/persona_page.dart';
 import '../persona/profile_remark.dart';
 import '../space/space_root.dart';
@@ -43,6 +45,7 @@ import '../call/call_records.dart';
 import '../call/call_sheet.dart';
 import '../call/number_lookup.dart';
 import '../voice/audio_owner.dart';
+import '../voice/call_clips.dart';
 import '../voice/speech_player.dart';
 import '../voice/voice_companion.dart';
 import '../voice/phone_task_pet.dart';
@@ -123,6 +126,7 @@ import '../local_models/local_runtime.dart';
 import '../local_models/local_model_selections.dart';
 import '../local_models/local_model_manager.dart';
 import '../local_models/offline_voice_auto_enable.dart';
+import 'local_chat_models_page.dart';
 import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
@@ -304,8 +308,28 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PersonaStore? get _ownPersona => _experience ? null : PersonaStore.shared;
 
   /// What the copy calls the assistant.
-  String get _assistantName =>
-      _ownPersona?.persona.name ?? defaultAssistantName;
+  String get _assistantName => assistantNameIn(
+    _ownPersona?.persona.name ?? defaultAssistantName,
+    language,
+  );
+
+  /// `profile.set_user_name`: what the assistant calls the user from now on.
+  Future<Map<String, dynamic>> _saveUserName(String name) async {
+    final value = name.trim();
+    if (!userNameValid(value)) {
+      return {'status': 'failed', 'reason': 'invalid_name', 'effects': 'none'};
+    }
+    // Said in, or by the model answering, the chat on screen.
+    await UserNameStore.shared.setFromChat(value, conversationId: chatId);
+    return {'status': 'completed', 'name': value};
+  }
+
+  /// The tab, 「关于小雨」 and the prompts follow the name as soon as it is
+  /// saved.
+  void _userNameChanged() {
+    activeUserName = UserNameStore.shared.name;
+    if (mounted) setState(() {});
+  }
 
   void _personaChanged() {
     announceAssistantName(_assistantName);
@@ -346,6 +370,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   final voiceSettings = VoiceSettings();
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
+
+  /// The running call hears and speaks on the phone (the mint dot).
+  bool _callOnDevice = false;
+
+  Future<CallClips?> _callClips() => callClipsFor(
+    presetId: PersonaStore.shared.persona.preset,
+    avatar: petAvatarStore,
+  );
   bool _phoneVoiceWasActive = false, _phoneVoiceWasConnecting = false;
   String? _phoneVoiceStartError, _reportedCleanupError;
   final localConversation = GlobalKey<LocalChatPanelState>();
@@ -512,6 +544,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       _selectionQueued = false;
       if (!mounted) return;
       _update(() => _modelRevision++);
+      unawaited(_readOnDevice());
       profileGeneration?.wake();
       _scheduleMemoryObserver();
       unawaited(_diary?.check());
@@ -664,6 +697,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _registerEvidenceSources();
     PersonaStore.shared.addListener(_personaChanged);
     _personaChanged();
+    UserNameStore.shared.addListener(_userNameChanged);
+    _userNameChanged();
     unawaited(lifeHost.open().catchError((Object _) {}));
     final nativeAudio = ChannelAudio();
     audio = widget.audio ?? nativeAudio;
@@ -834,6 +869,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         language = saved.language(language);
         showProcess = saved.showProcess;
       });
+      announceAssistantName(_assistantName);
     }
     await saved.retireRuntimeConnection();
   }
@@ -942,7 +978,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             profileAccessChanged: _profileAccessChanged,
             additionalContext: (model) async {
               if (_experience) return _personaContext;
-              return personaContext(PersonaStore.shared.persona) ?? '';
+              return personaContext(
+                    PersonaStore.shared.persona,
+                    language: language,
+                    userName: UserNameStore.shared.name,
+                  ) ??
+                  '';
             },
             backgroundExecution: iosTasks == null
                 ? null
@@ -1009,6 +1050,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     // Opened after the chat; until then the tools say so.
                     schedules: (tool, args) =>
                         runScheduleTool(localSchedules, tool, args),
+                    // An experience Space is a demo: it never learns or
+                    // changes the owner's name.
+                    setUserName: _experience ? null : _saveUserName,
                     automaticExecution: true,
                     external: [_mcp, ..._accounts],
                     browser: browser == null
@@ -1073,6 +1117,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _selectionChanges = host.settings.changes.listen(
           (_) => _selectionChanged(),
         );
+        unawaited(_readOnDevice());
         _accountChanges ??= ChatGptAccounts.changes.stream.listen(
           (_) => _selectionChanged(),
         );
@@ -1949,6 +1994,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final connector = feishu;
     return MyOverview(
       onSettings: () => unawaited(_settings()),
+      onEditName: _experience
+          ? null
+          : () => unawaited(
+              editUserName(
+                context,
+                store: UserNameStore.shared,
+                language: language,
+              ),
+            ),
       assistantName: _assistantName,
       personaSummary: switch (_ownPersona) {
         final persona? => personaSummary(persona.persona, language),
@@ -2162,6 +2216,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         config = await ready();
       }
       if (!mounted || config == null || chatId != id) return;
+      final onDevice =
+          callModeOf(config) != CallMode.realtime &&
+          config.asrProvider == SpeechProvider.local &&
+          config.ttsProvider == SpeechProvider.local;
+      if (onDevice != _callOnDevice) setState(() => _callOnDevice = onDevice);
       String personal = '';
       try {
         // User profile only; tool access retrieves other personal data on demand.
@@ -2437,7 +2496,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           builder: (_) => _experience
               ? Scaffold(
                   backgroundColor: Nova.page,
-                  appBar: AppBar(title: Text(_t('关于你', 'About you'))),
+                  appBar: AppBar(title: Text(aboutUserTitle(language))),
                   body: ListView(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                     children: [_personaProfile()],
@@ -2453,7 +2512,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         builder: (_) => Scaffold(
           backgroundColor: Nova.sheet,
           appBar: AppBar(
-            title: Text(page == 1 ? _t('资讯', 'News') : _t('关于你', 'About you')),
+            title: Text(
+              page == 1 ? _t('资讯', 'News') : aboutUserTitle(language),
+            ),
           ),
           body: _workbench(page),
         ),
@@ -2534,6 +2595,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     WidgetsBinding.instance.removeObserver(_resumed);
     _artifactSearch.dispose();
+    _chatHeaderCollapsed.dispose();
+    _chatOnDevice.dispose();
     unawaited(_credentialChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
@@ -2573,6 +2636,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(phoneAudio.dispose());
     lifeHost.removeListener(_lifeChanged);
     PersonaStore.shared.removeListener(_personaChanged);
+    UserNameStore.shared.removeListener(_userNameChanged);
     profileGeneration?.removeListener(_profileChanged);
     ModelActivity.streaming.removeListener(_scheduleMemoryObserver);
     _memoryObserverTimer?.cancel();
@@ -2712,6 +2776,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   final _scaffold = GlobalKey<ScaffoldState>();
+
+  /// The Nova chat's header floats over its messages; true once they have
+  /// scrolled up under it (the pet then folds into a pill).
+  final _chatHeaderCollapsed = ValueNotifier<bool>(false);
+
+  /// Whether the chat runs on this phone's own model (the header's dot).
+  final _chatOnDevice = ValueNotifier<bool>(false);
+
+  Future<void> _readOnDevice() async {
+    try {
+      final model = await agentCore?.settings.read();
+      if (mounted) _chatOnDevice.value = model?.isLocal == true;
+    } catch (_) {
+      if (mounted) _chatOnDevice.value = false;
+    }
+  }
+
   void _openDrawer() {
     FocusManager.instance.primaryFocus?.unfocus();
     _scaffold.currentState?.openDrawer();
@@ -2722,8 +2803,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Nova chat's header: drawer, the pet, and a call to Nova. Which
   /// Space this is shows in the drawer.
-  PreferredSizeWidget _novaBar() => NovaHomeHeader(
+  PreferredSizeWidget _novaBar({bool floating = false}) => NovaHomeHeader(
     avatar: petAvatarStore,
+    collapsed: floating ? _chatHeaderCollapsed : null,
+    onDevice: _chatOnDevice,
     persona: _ownPersona,
     onAvatar: () => unawaited(_openNova()),
     compact: novaHomeHeaderCompact(MediaQuery.sizeOf(context)),
@@ -2829,7 +2912,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         NovaDrawerItem(
           id: 'about_you',
           icon: LucideIcons.userRound,
-          label: _t('关于你', 'About you'),
+          label: aboutUserTitle(language),
           onTap: () => unawaited(_workspace(5)),
         ),
         NovaDrawerItem(
@@ -3017,6 +3100,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   Widget _compactCallPanel() => PhoneVoicePanel(
     petAvatar: petAvatarStore,
+    onDevice: _callOnDevice,
     session: phoneVoice!,
     language: language,
     compact: true,
@@ -3078,10 +3162,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // stacking under it; other pages keep their bar and show it below.
     final taskChat = _tab == HomeTab.tasks && _taskOpen && host != null;
     final callInHeader = compactCall && (_tab == HomeTab.chat || taskChat);
+    // Only the Nova chat floats its header over the messages.
+    final floatingHeader = !callInHeader && _tab == HomeTab.chat;
     final appBar = callInHeader
         ? _callBar(back: taskChat)
         : _tab == HomeTab.chat
-        ? _novaBar()
+        ? _novaBar(floating: true)
         : taskChat
         ? _taskBar()
         : _pageBar();
@@ -3117,6 +3203,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 key: _scaffold,
                 backgroundColor: Nova.page,
                 extendBody: true,
+                extendBodyBehindAppBar: floatingHeader,
                 appBar: appBar,
                 // Rebuilt while open: a task starting greys out Clear.
                 drawer: ListenableBuilder(
@@ -3215,6 +3302,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     key: localConversation,
                                     speech: speechPlayer,
                                     bottomReserve: _chatReserve,
+                                    headerCollapsed: floatingHeader
+                                        ? _chatHeaderCollapsed
+                                        : null,
                                     onChooseModel: _chooseConversationModel,
                                     onExperienceCode: _canUseExperience
                                         ? _openExperienceCode
@@ -3262,6 +3352,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                       _taskOpen = true;
                                       _tab = HomeTab.tasks;
                                     }),
+                                    onUserName: _experience
+                                        ? null
+                                        : (name) => _saveUserName(name),
                                     onVoiceText:
                                         phoneVoice?.active == true &&
                                             phoneVoice?.conversationId == chatId
@@ -3370,6 +3463,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             Positioned.fill(
               child: PhoneVoicePanel(
                 petAvatar: petAvatarStore,
+                callClips: _callClips,
+                onDevice: _callOnDevice,
                 session: phoneVoice!,
                 startupError: _phoneVoiceStartError,
                 language: language,

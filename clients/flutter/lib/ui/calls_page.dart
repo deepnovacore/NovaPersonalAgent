@@ -14,6 +14,7 @@ import 'components.dart';
 import 'local_dialog.dart';
 import 'theme.dart';
 import '../call/call_sheet.dart' show callReasonCopy;
+import '../persona/user_name.dart';
 
 /// Opens AI phone calls: answering, placing, and the call log.
 Future<void> showCallsPage(
@@ -183,7 +184,9 @@ class _CallsPageState extends State<CallsPage> {
 
   Future<void> _editName() => _editText(
     _t('称呼', 'What to call you'),
-    _config.ownerName,
+    // Callers hear this name, so it is only ever saved here; the chat's
+    // name is offered, never used unasked.
+    _config.ownerName.isEmpty ? UserNameStore.shared.name : _config.ownerName,
     CallAnsweringConfig.maxName,
     (v) => unawaited(_update(_config.copyWith(ownerName: v))),
     hint: _t('例如：王先生', 'For example: Alex'),

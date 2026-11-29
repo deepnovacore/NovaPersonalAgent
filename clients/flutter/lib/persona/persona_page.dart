@@ -539,7 +539,7 @@ class _PersonaPageState extends State<PersonaPage> {
                 _field(
                   'persona.name',
                   t('名字', 'Name'),
-                  persona.name,
+                  assistantNameIn(persona.name, widget.language),
                   _editName,
                 ),
                 _field(
@@ -595,6 +595,8 @@ class _PersonaPageState extends State<PersonaPage> {
 
   Future<void> _applyPreset(PersonaPreset preset) async {
     final name = presetName(preset, widget.language);
+    // Nova stays stored as the default, so it reads 诺诺 or Nova by language.
+    final stored = preset.id == 'nova' ? defaultAssistantName : name;
     // Nova's portrait is the built-in default, not a copy of it, so it keeps
     // following the app's own artwork.
     Uint8List? image;
@@ -617,7 +619,7 @@ class _PersonaPageState extends State<PersonaPage> {
     if (!mounted) return;
     await _apply(
       Persona(
-        name: name,
+        name: stored,
         style: widget.language == 'zh' ? preset.styleZh : preset.styleEn,
         preset: preset.id,
       ),

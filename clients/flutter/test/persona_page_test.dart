@@ -490,7 +490,7 @@ void main() {
     expect(names['sprig'], ('芽芽', 'Sprig'));
     expect(names['mallow'], ('棉棉', 'Mallow'));
     expect(names['pip'], ('啾啾', 'Pip'));
-    expect(names['nova'], (defaultAssistantName, defaultAssistantName));
+    expect(names['nova'], ('诺诺', 'Nova'));
   });
 
   testWidgets('choosing Nova brings back the default portrait, and undo '
@@ -519,7 +519,7 @@ void main() {
         .removeCurrentSnackBar();
     await tester.pumpAndSettle();
 
-    await choose('Nova', () => persona.persona.preset == 'nova');
+    await choose('诺诺', () => persona.persona.preset == 'nova');
     expect(persona.persona.name, defaultAssistantName);
     // The built-in default, not a copy of it.
     expect(avatar.hasCustom, isFalse);

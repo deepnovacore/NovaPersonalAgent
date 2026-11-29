@@ -119,7 +119,7 @@ void main() {
         note: '快递放门口',
         language: 'zh',
       );
-      expect(zh, contains('我是 Nova，一个 AI 小助手'));
+      expect(zh, contains('我是诺诺，一个 AI 小助手'));
       expect(zh, contains('快递放门口'));
       expect(zh, contains('小明'));
       expect(zh, contains('Never agree to, buy, accept, confirm'));

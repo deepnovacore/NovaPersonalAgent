@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import '../persona/persona.dart';
+import '../persona/user_name.dart';
 import 'fact_fidelity.dart';
 import 'local_life.dart';
 
@@ -69,13 +70,8 @@ DiaryModel settingsDiaryModel(
   ModelSettings settings, {
   ModelClient Function(ModelConfiguration model)? client,
 }) =>
-    (messages, cancelled) => _settingsDiaryRequest(
-      settings,
-      client,
-      messages,
-      cancelled,
-      null,
-    );
+    (messages, cancelled) =>
+        _settingsDiaryRequest(settings, client, messages, cancelled, null);
 
 /// [settingsDiaryModel] reporting the reply so far as it streams (see
 /// [LocalDiary.streamModel]); with [onText] the reply is line by line, so the
@@ -89,13 +85,8 @@ settingsDiaryStreamModel(
   ModelSettings settings, {
   ModelClient Function(ModelConfiguration model)? client,
 }) =>
-    (messages, cancelled, onText) => _settingsDiaryRequest(
-      settings,
-      client,
-      messages,
-      cancelled,
-      onText,
-    );
+    (messages, cancelled, onText) =>
+        _settingsDiaryRequest(settings, client, messages, cancelled, onText);
 
 Future<String> _settingsDiaryRequest(
   ModelSettings settings,
@@ -486,7 +477,12 @@ class LocalDiary extends ChangeNotifier {
         _notify();
       }
 
-      final messages = _messages(day, sources, PersonaStore.shared.persona);
+      final messages = _messages(
+        day,
+        sources,
+        PersonaStore.shared.persona,
+        userName: UserNameStore.shared.name,
+      );
       try {
         raw = await Future.any([
           streamModel == null
@@ -628,14 +624,16 @@ class LocalDiary extends ChangeNotifier {
   static List<Map<String, dynamic>> messages(
     String day,
     List<DiarySource> sources,
-    Persona persona,
-  ) => _messages(day, sources, persona);
+    Persona persona, {
+    String userName = '',
+  }) => _messages(day, sources, persona, userName: userName);
 
   static List<Map<String, dynamic>> _messages(
     String day,
     List<DiarySource> sources,
-    Persona persona,
-  ) => [
+    Persona persona, {
+    String userName = '',
+  }) => [
     {
       'role': 'system',
       'content': [
@@ -653,6 +651,7 @@ class LocalDiary extends ChangeNotifier {
       'content': jsonEncode({
         'day': day,
         'assistant_name': persona.name,
+        if (userName.isNotEmpty) 'user_name': userName,
         'items': [
           for (final (index, source) in sources.indexed)
             {

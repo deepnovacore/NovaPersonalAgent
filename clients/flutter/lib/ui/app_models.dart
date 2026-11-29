@@ -104,6 +104,16 @@ extension _ModelRoutes on _WorkbenchShellState {
           chatModel != null &&
           localModels.runsHere(chatModel);
       var voiceNotes = await _voiceNotes(localModels);
+      var localInUse = await localChatModelInUse(settings);
+      // One entry when the phone runs at least one model; otherwise the
+      // single row that says why not stays inline.
+      final localChatFits =
+          localModels != null &&
+          localChatModelRows(localModels).any(
+            (id) =>
+                localModels.catalog.find(id)?.iosFit(localModels.ramBytes) !=
+                LocalModelFit.unsupported,
+          );
       // Deleting a model first undoes the choices that use it.
       final selections = SettingsLocalModelSelections(
         model: settings,
@@ -166,7 +176,7 @@ extension _ModelRoutes on _WorkbenchShellState {
                             ),
                             (
                               'support_model',
-                              _t('信息整理', 'Information processing'),
+                              _t('记忆生成', 'Memory writing'),
                               LucideIcons.sparkles,
                             ),
                             ('call', _t('通话', 'Calls'), LucideIcons.phone),
@@ -178,7 +188,10 @@ extension _ModelRoutes on _WorkbenchShellState {
                           ],
                           subtitles: {
                             'support_model': support == null
-                                ? _t('跟随对话模型', 'Follow chat model')
+                                ? _t(
+                                    '跟随对话模型 · 也用来写日记',
+                                    'Follows the chat model · also writes the diary',
+                                  )
                                 : _t(
                                     '独立配置 · ${support!['model']}',
                                     'Separate model · ${support!['model']}',
@@ -208,10 +221,12 @@ extension _ModelRoutes on _WorkbenchShellState {
                               }
                               final next = await settings.readSupportDraft();
                               final notes = await _voiceNotes(localModels);
+                              final local = await localChatModelInUse(settings);
                               if (context.mounted) {
                                 update(() {
                                   support = next;
                                   voiceNotes = notes;
+                                  localInUse = local;
                                 });
                               }
                             } catch (_) {
@@ -253,17 +268,56 @@ extension _ModelRoutes on _WorkbenchShellState {
                                 selections: selections,
                                 canDelete: canDelete,
                               ),
-                              if (localChat)
-                                for (final id in localChatModelRows(
-                                  localModels,
-                                ))
-                                  LocalModelRow.chat(
-                                    localModels,
-                                    id: id,
-                                    language: language,
-                                    selections: selections,
-                                    canDelete: canDelete,
+                              if (localChat && localChatFits)
+                                NovaTile(
+                                  key: const ValueKey('localModels.chatModels'),
+                                  surface: Nova.sheetCell,
+                                  leading: NovaIconTile(LucideIcons.cpu),
+                                  title: _t('本地对话模型', 'On-device chat models'),
+                                  subtitle: Text(
+                                    localChatModelsSummary(
+                                      localModels,
+                                      localInUse,
+                                      language,
+                                    ),
                                   ),
+                                  trailing: Icon(
+                                    LucideIcons.chevronRight,
+                                    size: 18,
+                                    color: Nova.tertiary,
+                                  ),
+                                  onTap: () async {
+                                    await Navigator.of(context).push<void>(
+                                      CupertinoPageRoute(
+                                        builder: (_) => LocalChatModelsPage(
+                                          manager: localModels,
+                                          settings: settings,
+                                          selections: selections,
+                                          canDelete: canDelete,
+                                          blocked: () => _chatModelBlock,
+                                          language: language,
+                                        ),
+                                      ),
+                                    );
+                                    final now = await localChatModelInUse(
+                                      settings,
+                                    );
+                                    if (mounted) {
+                                      _update(() => _modelRevision++);
+                                      unawaited(_readOnDevice());
+                                    }
+                                    if (context.mounted) {
+                                      update(() => localInUse = now);
+                                    }
+                                  },
+                                )
+                              else if (localChat)
+                                LocalModelRow.chat(
+                                  localModels,
+                                  language: language,
+                                  selections: selections,
+                                  canDelete: canDelete,
+                                ),
                             ],
                           ),
                       ],

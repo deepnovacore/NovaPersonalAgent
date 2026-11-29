@@ -331,6 +331,8 @@ Reference portraits were made with Codex's built-in image generation (1024 px); 
 
 The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
 
+On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. The stored default persona stays `Nova`, so the name follows the interface language.
+
 ## Third-party service marks
 
 Connector rows show the service's own logo so it can be recognised. These are the services' trademarks, used unmodified apart from scaling and only to identify the service; they are not Nova character media and carry no endorsement.

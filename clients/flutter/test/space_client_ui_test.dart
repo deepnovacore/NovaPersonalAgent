@@ -341,7 +341,7 @@ void main() {
   ) async {
     var switched = 0;
     await pumpClient(tester, seededState(), onSwitchSpace: () => switched++);
-    for (final label in ['Nova', '任务', '时间线', '目标', '我的']) {
+    for (final label in ['诺诺', '任务', '时间线', '目标', '我的']) {
       await tester.tap(homeTab(label));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('home.menu')));
@@ -361,7 +361,7 @@ void main() {
     final labels = tester
         .widgetList<Text>(find.descendant(of: bar, matching: find.byType(Text)))
         .map((text) => text.data);
-    expect(labels, ['时间线', '任务', 'Nova', '目标', '我的']);
+    expect(labels, ['时间线', '任务', '诺诺', '目标', '我的']);
     // The pet sits in the header now.
     expect(
       find.descendant(of: bar, matching: find.byType(PetAvatar)),
@@ -444,10 +444,10 @@ void main() {
     tester,
   ) async {
     await pumpClient(tester, seededState());
-    for (final label in ['任务', '时间线', '目标', '我的', 'Nova']) {
+    for (final label in ['任务', '时间线', '目标', '我的', '诺诺']) {
       await tester.tap(homeTab(label));
       await tester.pump();
-      final home = label == 'Nova';
+      final home = label == '诺诺';
       expect(find.byType(NovaHomeHeader), home ? findsOneWidget : findsNothing);
       expect(find.byType(NovaPageBar), home ? findsNothing : findsOneWidget);
       expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
@@ -1081,7 +1081,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'task draft');
     await tester.tap(find.byTooltip('返回任务'));
     await tester.pump();
-    await tester.tap(homeTab('Nova'));
+    await tester.tap(homeTab('诺诺'));
     await tester.pump();
     expect(text(), 'main draft');
     await tester.pumpWidget(const SizedBox());

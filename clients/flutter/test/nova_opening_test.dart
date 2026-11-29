@@ -8,6 +8,7 @@ import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/generic/nova_opening.dart';
 import 'package:nova_mobile/generic/shared_ideas.dart';
+import 'package:nova_mobile/persona/user_name.dart' show askedForUserName;
 import 'package:nova_mobile/ui/shared_idea_suggestions.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
@@ -188,6 +189,28 @@ void main() {
     },
   );
 
+  test('before the name is known, the opening asks for it', () {
+    NovaOpening open(
+      String language, {
+      String user = '',
+      String nova = 'Nova',
+    }) => NovaOpening.compose(
+      [(id: 'one', text: 'First idea')],
+      language: language,
+      now: DateTime(2026, 11, 25, 20),
+      userName: user,
+      assistantName: nova,
+    );
+    expect(open('zh').intro, '嗨，我是诺诺。怎么称呼你？');
+    expect(open('en').intro, 'Hi, I’m Nova. What should I call you?');
+    expect(open('zh', nova: '芽芽').intro, '嗨，我是芽芽。怎么称呼你？');
+    expect(open('zh', user: '小雨').intro, '晚上好呀。');
+    // The chat then reads 我是小雨 as the answer.
+    expect(askedForUserName(open('zh').text), isTrue);
+    expect(askedForUserName(open('en').text), isTrue);
+    expect(askedForUserName(open('zh', user: '小雨').text), isFalse);
+  });
+
   test('the opening never joins a chat that already has messages', () async {
     final store = ConversationStore(MemoryPersistence());
     await store.open();
@@ -195,6 +218,7 @@ void main() {
       [(id: 'one', text: 'First idea')],
       language: 'zh',
       now: DateTime(2026, 11, 25, 20),
+      userName: '小雨',
     );
     expect(opening.text, startsWith('晚上好'));
     expect(await store.writeOpening(opening), isFalse);

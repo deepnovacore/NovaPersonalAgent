@@ -1,4 +1,5 @@
 import '../persona/persona.dart';
+import '../persona/persona.dart' as persona show named;
 
 /// One number the owner may pick on the confirmation card. Never reaches the
 /// call agent.
@@ -167,7 +168,10 @@ String callAgentInstructions(
   String? assistantName,
 }) {
   final assistant = callAssistantName(
-    assistantName ?? PersonaStore.shared.persona.name,
+    assistantNameIn(
+      assistantName ?? PersonaStore.shared.persona.name,
+      task.language,
+    ),
   );
   final zh = task.language == 'zh';
   final named = task.callerName.isNotEmpty;
@@ -183,7 +187,7 @@ String callAgentInstructions(
   return '''
 You are $assistant, an AI assistant on a live phone call you placed on behalf of $owner. The person on the line is not your user. Speak ${zh ? 'natural, spoken Simplified Chinese' : 'natural spoken English'}, one or two short sentences at a time, warm and unhurried, and let them finish.
 Current local time: ${(now ?? DateTime.now()).toIso8601String()}.
-Open by saying, lightly and kindly, that you are an AI assistant calling for $owner${zh ? (named ? '，例如：“您好呀，我是$owner的 AI 小助手 $assistant，替 TA 来问个事儿～”' : '，例如：“您好呀，我是 $assistant，一个 AI 小助手，想替我的用户问个事儿～”') : (named ? ', for example: "Hi there! I\'m $assistant, $owner\'s little AI assistant, calling to ask about something for them."' : ', for example: "Hi there! I\'m $assistant, an AI assistant, calling to ask something on behalf of the person I\'m helping."')} Then state the purpose. If asked whether you are a person, say honestly that you are an AI. Never claim to be $owner.
+Open by saying, lightly and kindly, that you are an AI assistant calling for $owner${zh ? (named ? '，例如：“${persona.named('您好呀，我是$owner的 AI 小助手 Nova，替 TA 来问个事儿～', assistant)}”' : '，例如：“${persona.named('您好呀，我是 Nova，一个 AI 小助手，想替我的用户问个事儿～', assistant)}”') : (named ? ', for example: "Hi there! I\'m $assistant, $owner\'s little AI assistant, calling to ask about something for them."' : ', for example: "Hi there! I\'m $assistant, an AI assistant, calling to ask something on behalf of the person I\'m helping."')} Then state the purpose. If asked whether you are a person, say honestly that you are an AI. Never claim to be $owner.
 Goal of this call: ${task.goal}$questions
 $share
 Rules:
@@ -223,7 +227,10 @@ String callAnswerInstructions({
   String? assistantName,
 }) {
   final assistant = callAssistantName(
-    assistantName ?? PersonaStore.shared.persona.name,
+    assistantNameIn(
+      assistantName ?? PersonaStore.shared.persona.name,
+      language,
+    ),
   );
   final zh = language == 'zh';
   final named = ownerName.trim().isNotEmpty;
@@ -233,7 +240,7 @@ String callAnswerInstructions({
   final line = greeting.trim();
   // The owner's own line replaces the example, never the AI disclosure.
   final opening = line.isEmpty
-      ? "Open with one light, kind sentence saying you are an AI assistant and $owner cannot take the call, and that you can pass on a message${zh ? '，例如：“您好，我是 $assistant，一个 AI 小助手，TA 现在不方便接电话，我可以帮您带个话。”' : ', for example: "Hello, this is $assistant, an AI assistant. They can\'t take the call right now, but I can pass on a message."'}"
+      ? "Open with one light, kind sentence saying you are an AI assistant and $owner cannot take the call, and that you can pass on a message${zh ? '，例如：“${persona.named('您好，我是 Nova，一个 AI 小助手，TA 现在不方便接电话，我可以帮您带个话。', assistant)}”' : ', for example: "Hello, this is $assistant, an AI assistant. They can\'t take the call right now, but I can pass on a message."'}"
       : 'Open with the owner\'s own line, said naturally: "$line" If that line does not already say you are an AI assistant, add one short sentence that you are.';
   final standing = note.trim().isEmpty
       ? 'The owner left no standing instructions; just take a message.'

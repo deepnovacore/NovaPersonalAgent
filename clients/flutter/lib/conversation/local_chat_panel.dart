@@ -1,6 +1,9 @@
 import '../ui/connector_approval.dart';
 import 'message_files.dart';
 import '../persona/persona.dart' show named;
+import '../persona/user_name.dart'
+    show UserNameStore, askedForUserName, userNameFrom;
+import '../persona/user_name_editor.dart';
 import '../voice/audio_owner.dart';
 import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
@@ -15,6 +18,7 @@ import '../agent_core/model_client.dart' show ModelConfiguration;
 import '../agent_core/vision_support.dart';
 import 'message_images.dart';
 import '../ui/components.dart';
+import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
 import '../ui/theme.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
@@ -159,6 +163,8 @@ class LocalChatPanel extends StatefulWidget {
     this.requestMicrophone,
     this.voiceSettings,
     this.onVoiceText,
+    this.onUserName,
+    this.headerCollapsed,
     this.onTaskText,
     this.onOpenTask,
     this.externalTaskBusy = false,
@@ -219,6 +225,18 @@ class LocalChatPanel extends StatefulWidget {
   final Future<bool> Function()? requestMicrophone;
   final VoiceSettings? voiceSettings;
   final Future<void> Function(String)? onVoiceText;
+
+  /// A name the user just gave in a message (我叫小雨), found by
+  /// [userNameFrom] before the turn starts, so the reply already uses it,
+  /// with the on-device model too, which has no tools.
+  final Future<void> Function(String name)? onUserName;
+
+  /// Set when the shell's header floats over this chat (the Scaffold extends
+  /// the body behind it and says how tall it is in MediaQuery's top padding).
+  /// The messages then start below the header, fade out under it as they
+  /// scroll up, and this says whether they have, so the header can fold its
+  /// pet into a small pill.
+  final ValueNotifier<bool>? headerCollapsed;
   final Future<void> Function(String, ToolApproval)? onTaskText;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
@@ -338,6 +356,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     unawaited(AutoRead.load());
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
+      widget.headerCollapsed?.value =
+          scroll.hasClients && scroll.position.pixels > 8;
     });
     _watchModel();
     _readModel();
@@ -1304,6 +1324,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    // A receipt belongs to the message that set the name.
+    if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
+    final given = widget.onUserName == null || draft.isEmpty
+        ? null
+        : userNameFrom(draft, askedName: _askedName(origin));
+    if (given != null) {
+      try {
+        await widget.onUserName!(given);
+      } catch (_) {
+        // Not saved; the model can still ask or save it itself.
+      }
+      if (!mounted) return;
+    }
     final images = files.where((file) => file['kind'] == 'image').toList();
     final documents = files.where((file) => file['kind'] != 'image').toList();
     // The model may have changed since the photos were picked.
@@ -1365,6 +1398,58 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (!stored && mounted && host.error != null) {
       if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
     }
+  }
+
+  /// 「以后叫你小雨 · 改」 under the message that set the name: the change is
+  /// done, and one tap changes or undoes it.
+  Widget _nameReceipt(String name) => Center(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('chat.nameReceipt'),
+          onTap: () => unawaited(
+            editUserName(
+              context,
+              store: UserNameStore.shared,
+              language: widget.language,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: Text.rich(
+              TextSpan(
+                text: t('以后叫你$name · ', 'I’ll call you $name · '),
+                children: [
+                  TextSpan(
+                    text: t('改', 'Change'),
+                    style: TextStyle(
+                      color: Nova.accentInk,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              style: TextStyle(color: Nova.secondary, fontSize: 12.5),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// Whether the message just before this one is a reply asking what to
+  /// call the user, so a bare 我是小雨 answers it. A question the user has
+  /// already answered or talked past does not count.
+  bool _askedName(String conversationId) {
+    final messages =
+        widget.host.store.conversation(conversationId)['messages'] as List;
+    final last = messages.isEmpty ? null : messages.last;
+    if (last is! Map || last['role'] != 'assistant') return false;
+    return askedForUserName('${last['content'] ?? ''}');
   }
 
   bool _experienceCodeError(String code) => const {
@@ -2294,15 +2379,70 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     );
   }
 
-  static Widget _floatOver(Widget? floating, Widget child) => floating == null
-      ? child
-      : Stack(
-          fit: StackFit.expand,
-          children: [
-            child,
-            Positioned.fill(child: floating),
-          ],
-        );
+  bool get _floatingHeader => widget.headerCollapsed != null;
+
+  Widget _floatOver(Widget? floating, Widget child) {
+    final over = floating == null
+        ? child
+        : Stack(
+            fit: StackFit.expand,
+            children: [
+              child,
+              Positioned.fill(child: floating),
+            ],
+          );
+    if (!_floatingHeader) return over;
+    // Messages fade out just under the folded header instead of being
+    // covered by a block of colour (no blur: iOS keeps stale samples
+    // behind a BackdropFilter). At rest the list starts below the full
+    // header, so nothing is faded.
+    final start =
+        MediaQuery.viewPaddingOf(context).top + novaHomeHeaderCollapsedHeight;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ShaderMask(
+          key: const ValueKey('chat.fade'),
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) {
+            final height = rect.height <= 0 ? 1.0 : rect.height;
+            final from = (start / height).clamp(0.0, 1.0);
+            final to = ((start + 40) / height).clamp(from, 1.0);
+            return LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: const [
+                Color(0x00000000),
+                Color(0x00000000),
+                Color(0xFF000000),
+              ],
+              stops: [0, from, to],
+            ).createShader(rect);
+          },
+          child: over,
+        ),
+        // What would sit above the list (a phone task strip) floats just
+        // under the folded header instead.
+        if (widget.header != null || widget.phoneRun != null)
+          Positioned(
+            top: start,
+            left: 0,
+            right: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ?widget.header,
+                if (widget.phoneRun != null)
+                  PhoneHandoverStrip(
+                    tracker: widget.phoneRun!,
+                    language: widget.language,
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -2311,6 +2451,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.host.store,
       ?widget.phoneRun,
       ?widget.calls,
+      if (widget.onUserName != null) UserNameStore.shared.receipt,
     ]),
     builder: (context, _) {
       final host = widget.host;
@@ -2601,8 +2742,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           final compact = constraints.maxHeight < 260;
           return Column(
             children: [
-              ?widget.header,
-              if (widget.phoneRun != null)
+              if (!_floatingHeader) ?widget.header,
+              if (widget.phoneRun != null && !_floatingHeader)
                 PhoneHandoverStrip(
                   tracker: widget.phoneRun!,
                   language: widget.language,
@@ -2631,7 +2772,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 ScrollViewKeyboardDismissBehavior.onDrag,
                             padding: EdgeInsets.fromLTRB(
                               24,
-                              20,
+                              20 +
+                                  (_floatingHeader
+                                      ? MediaQuery.paddingOf(context).top
+                                      : 0),
                               24,
                               10 + (widget.bottomReserve?.value ?? 0),
                             ),
@@ -2644,6 +2788,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   'role': 'user',
                                   'content': host.pendingUserText,
                                 }),
+                              if (widget.onUserName != null &&
+                                  (UserNameStore.shared.receiptConversation ==
+                                          null ||
+                                      UserNameStore
+                                              .shared
+                                              .receiptConversation ==
+                                          widget.conversationId))
+                                if (UserNameStore.shared.receipt.value
+                                    case final name?)
+                                  _nameReceipt(name),
                               if (widget.showProcess &&
                                   host.draft.isNotEmpty &&
                                   host.activeConversationId ==

@@ -70,6 +70,8 @@ import '../ui/timeline_page.dart';
 import '../ui/timeline_briefs.dart';
 import '../ui/conversation_home.dart';
 import 'connection_status.dart';
+import '../persona/user_name.dart'
+    show aboutUserTitle, activeUserName, userNameValid;
 
 /// The App language preference, falling back to the platform language.
 Future<String> spaceSavedLanguage() async {
@@ -1232,7 +1234,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       NovaDrawerItem(
         id: 'about_you',
         icon: LucideIcons.userRound,
-        label: t('关于你', 'About you'),
+        label: aboutUserTitle(language),
         onTap: () => unawaited(_openProfile(c)),
       ),
       NovaDrawerItem(
@@ -2634,6 +2636,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         : defaultAssistantName;
     // The shell in front sets the name the rest of the copy reads.
     announceAssistantName(shown);
+    // And what the Host calls the user (the tab, 「关于小雨」).
+    final user = identity?['user_name'];
+    activeUserName = user is String && userNameValid(user) ? user.trim() : '';
     return shown;
   }
 

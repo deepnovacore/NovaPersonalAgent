@@ -3,12 +3,21 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/voice_settings_sheet.dart';
+
+class _Native implements LocalAgent {
+  @override
+  Future<dynamic> call(
+    String method, [
+    Map<String, dynamic> args = const {},
+  ]) async {}
+}
 
 VoiceConfiguration configured({String key = 'test-key'}) =>
     const VoiceConfiguration().copyWith(
@@ -18,6 +27,41 @@ VoiceConfiguration configured({String key = 'test-key'}) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  test(
+    'a call with no model of its own uses one the user has a key for',
+    () async {
+      final settings = VoiceSettings();
+      expect(await settings.suggestedFastLlm(), isNull);
+      // A key for a known provider: its recommended model.
+      await settings.credentials.save(
+        endpoint: 'https://api.deepseek.com',
+        key: 'deepseek-secret',
+      );
+      var (protocol, service) = (await settings.suggestedFastLlm())!;
+      expect(service.endpoint, 'https://api.deepseek.com');
+      expect(service.model, isNotEmpty);
+      expect(service.key, isEmpty, reason: 'the key stays in the credentials');
+      // The chat's own cloud model wins.
+      final chat = ModelSettings(native: _Native());
+      await chat.save(
+        endpoint: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        key: 'openai-secret',
+        protocol: ModelProtocol.responses,
+      );
+      (protocol, service) = (await settings.suggestedFastLlm())!;
+      expect(protocol, FastLlmProtocol.responses);
+      expect(
+        (service.endpoint, service.model),
+        ('https://api.openai.com/v1', 'gpt-4.1-mini'),
+      );
+      // On the phone's own model, the cloud model it left is still used.
+      await chat.useLocal('qwen3.5-0.8b');
+      (protocol, service) = (await settings.suggestedFastLlm())!;
+      expect(service.model, 'gpt-4.1-mini');
+    },
+  );
 
   test(
     'recording compatibility is opt-in and survives secure settings saves',

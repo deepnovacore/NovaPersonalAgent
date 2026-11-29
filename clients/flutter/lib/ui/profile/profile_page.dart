@@ -15,6 +15,7 @@ import 'profile_detail_sheet.dart';
 import 'profile_export.dart';
 import 'profile_view.dart';
 import '../../photos/photo_index.dart' show PhotoCount;
+import '../../persona/user_name.dart' show aboutUserTitle;
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
 ///
@@ -354,7 +355,7 @@ class _ProfilePageState extends State<ProfilePage> {
         backgroundColor: Nova.page,
         surfaceTintColor: Colors.transparent,
         centerTitle: true,
-        title: Text(t('关于你', 'About you')),
+        title: Text(aboutUserTitle(widget.language)),
         actions: [_menu(view)],
       ),
       // One scope for both states, so what the first round writes into an

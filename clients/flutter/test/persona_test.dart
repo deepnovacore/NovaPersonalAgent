@@ -31,6 +31,17 @@ void main() {
     }
   });
 
+  test('Nova is 诺诺 in Chinese and stays stored as Nova', () {
+    expect(assistantNameIn('Nova', 'zh'), '诺诺');
+    expect(assistantNameIn('Nova', 'en'), 'Nova');
+    expect(assistantNameIn('芽芽', 'en'), '芽芽');
+    expect(presetName(publicPersonaPresets.first, 'zh'), '诺诺');
+    expect(presetName(publicPersonaPresets.first, 'en'), 'Nova');
+    // The model calls itself 诺诺 in Chinese; English needs no name at all.
+    expect(personaContext(Persona.initial, language: 'zh'), contains('诺诺'));
+    expect(personaContext(Persona.initial, language: 'en'), isNull);
+  });
+
   test('a damaged stored persona reads as the default one', () {
     expect(Persona.fromJson('x'), Persona.initial);
     expect(
