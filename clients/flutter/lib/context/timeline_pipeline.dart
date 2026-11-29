@@ -556,7 +556,7 @@ class TimelinePipeline {
             }.contains(error.detail['reason']);
         if (titleRepair) requiredTitleTopics = _topicMembership(response);
         final titleInstruction = titleRepair
-            ? '\n只纠正标题：title必须是非空自然中文字符串，长度≤160字符，不含凭据、密钥或令牌。'
+            ? '\n只纠正标题：title必须是非空的自然语言字符串，语言与原文主要语言一致，长度≤160字符，不含凭据、密钥或令牌。'
                   '完整保留每个主题的观察成员，不得删除主题、合并主题或调整成员来规避标题错误。'
             : '';
         if (stage == 'timeline_select' &&

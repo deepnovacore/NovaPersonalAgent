@@ -118,9 +118,12 @@ class LocalAsr implements CascadeAsr {
 /// recognising the synthesised audio again.
 ///
 /// Emoji, `~`, markdown marks and other symbols have no reading and only make the engine log
-/// errors, so they are dropped; ℃ is read as 度.
+/// errors, so they are dropped; ℃ is read as 度 in Chinese text and as degrees otherwise.
 String kokoroSpeakable(String text) => text
-    .replaceAll('℃', '度')
+    .replaceAll(
+      _cjkText.hasMatch(text) ? '℃' : RegExp(r'\s*℃'),
+      _cjkText.hasMatch(text) ? '度' : ' degrees',
+    )
     .replaceAll(_unspeakable, '')
     .replaceAllMapped(
       RegExp(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])'),
@@ -130,6 +133,8 @@ String kokoroSpeakable(String text) => text
       RegExp(r'(?<![A-Za-z])[A-Z]{2,4}(?![A-Za-z])'),
       (match) => match[0]!.split('').join(' '),
     );
+
+final _cjkText = RegExp(r'[\u3400-\u9fff]');
 
 final _unspeakable = RegExp(
   r'[\p{So}\p{Sk}\p{Cs}\p{Co}\u200d\ufe0e\ufe0f~*#`_|^<>\[\]{}]',

@@ -72,8 +72,38 @@ class TestAgent implements LocalAgent {
   }
 }
 
+/// Every piece of text on screen that contains Chinese.
+List<String> chineseOnScreen(WidgetTester tester) => [
+  for (final text in tester.widgetList<RichText>(find.byType(RichText)))
+    if (RegExp(r'[\u3400-\u9fff]').hasMatch(text.text.toPlainText()))
+      text.text.toPlainText(),
+];
+
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets('English tasks page and request dialog show no Chinese', (
+    tester,
+  ) async {
+    final agent = TestAgent()
+      ..platform = 'ios'
+      ..phase = 'waiting_approval'
+      ..target = 'nova';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LocalTasksPage(agent: agent, language: 'en'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Approve this step'), findsOneWidget);
+    expect(chineseOnScreen(tester), isEmpty);
+    await tester.tap(find.text('New task'));
+    await tester.pumpAndSettle();
+    expect(find.text('Run on this phone'), findsOneWidget);
+    expect(chineseOnScreen(tester), isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('self GUI approval does not change the observed task card', (
     tester,
   ) async {

@@ -13,6 +13,11 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 /// SenseVoice; nobody has judged it by ear yet.
 const int kokoroDefaultSpeakerId = 3;
 
+/// Kokoro v1.1 speaker `af_maple` (ids 0-2 are English: af_maple, af_sol,
+/// bf_vale), the default when the app speaks English. Not judged by ear yet
+/// either.
+const int kokoroEnglishSpeakerId = 0;
+
 const _asrKinds = {'sense-voice'};
 const _ttsKinds = {'kokoro'};
 

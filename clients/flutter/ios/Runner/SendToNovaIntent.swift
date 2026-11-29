@@ -4,15 +4,16 @@ import UniformTypeIdentifiers
 
 /// "Send to Nova" for Shortcuts, Spotlight, Back Tap and the Action Button.
 /// It puts the content in the shared inbox and opens the app, which takes it
-/// from there exactly like something shared from another app.
+/// from there exactly like something shared from another app. Its English
+/// strings are keys into Localizable.strings.
 @available(iOS 16.0, *)
 struct SendToNovaIntent: AppIntent {
-  static var title: LocalizedStringResource = "发给 Nova"
-  static var description = IntentDescription("把截屏、图片、文件或一段文字交给 Nova。")
+  static var title: LocalizedStringResource = "Send to Nova"
+  static var description = IntentDescription("Hand Nova a screenshot, image, file or some text.")
   static var openAppWhenRun = true
 
-  @Parameter(title: "内容") var files: [IntentFile]?
-  @Parameter(title: "说明") var note: String?
+  @Parameter(title: "Content") var files: [IntentFile]?
+  @Parameter(title: "Note") var note: String?
 
   func perform() async throws -> some IntentResult {
     var attachments: [(name: String, data: Data)] = []
@@ -39,7 +40,7 @@ struct NovaShortcuts: AppShortcutsProvider {
     AppShortcut(
       intent: SendToNovaIntent(),
       phrases: ["发给 \(.applicationName)", "Send to \(.applicationName)"],
-      shortTitle: "发给 Nova",
+      shortTitle: "Send to Nova",
       systemImageName: "paperplane"
     )
   }

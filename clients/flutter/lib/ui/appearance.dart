@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import '../persona/persona.dart' show named;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +33,20 @@ ThemeMode parseThemeMode(String? wire) => ThemeMode.values.firstWhere(
 abstract final class NovaAppearance {
   static final theme = ValueNotifier<ThemeMode>(ThemeMode.system);
   static final pip = ValueNotifier<PipSize>(PipSize.medium);
+
+  /// The app's language (`zh` or `en`) as the locale of system widgets: text
+  /// selection menus, date pickers, tooltips. Null follows the system.
+  static final locale = ValueNotifier<Locale?>(null);
+  static void setLanguage(String language) {
+    final value = Locale(language == 'zh' ? 'zh' : 'en');
+    // MaterialApp listens: a change made while widgets build waits for the frame.
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      binding.addPostFrameCallback((_) => locale.value = value);
+    } else {
+      locale.value = value;
+    }
+  }
 
   static void load(Preferences saved) {
     theme.value = parseThemeMode(saved.themeMode);

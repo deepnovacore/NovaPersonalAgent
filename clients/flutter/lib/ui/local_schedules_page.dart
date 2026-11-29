@@ -64,6 +64,7 @@ class LocalSchedulesPage extends StatefulWidget {
 }
 
 class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   String? error;
   bool busy = false;
   Future<void> _result(Map<String, dynamic> run) async {
@@ -75,13 +76,13 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         title: Text(run['definition']['title']),
         content: SingleChildScrollView(
           child: SelectableText(
-            '${_runStatus(run['status'])}\n${humanReason(run['reason'])}\n\n$text',
+            '${_runStatus(run['status'])}\n${humanReason(run['reason'], language: widget.language)}\n\n$text',
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
+            child: Text(t('关闭', 'Close')),
           ),
         ],
       ),
@@ -96,14 +97,17 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       if (mounted) setState(() => error = null);
     } catch (e) {
       if (mounted) {
-        setState(
-          () => error =
-              '操作未完成：${e is PlatformException
-                  ? humanReason(e.message ?? e.code, fallback: '请稍后再试')
-                  : e is StateError
-                  ? humanReason(e.message, fallback: '请稍后再试')
-                  : '请稍后再试'}',
-        );
+        final later = t('请稍后再试', 'Please try again later');
+        final reason = e is PlatformException
+            ? humanReason(
+                e.message ?? e.code,
+                language: widget.language,
+                fallback: later,
+              )
+            : e is StateError
+            ? humanReason(e.message, language: widget.language, fallback: later)
+            : later;
+        setState(() => error = t('操作未完成：$reason', 'That didn’t work: $reason'));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -119,7 +123,11 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     final input = await Navigator.of(context).push<Map<String, dynamic>>(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (context) => _ScheduleForm(existing: existing, zone: zone),
+        builder: (context) => _ScheduleForm(
+          existing: existing,
+          zone: zone,
+          language: widget.language,
+        ),
       ),
     );
     if (input == null) return;
@@ -141,16 +149,21 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('删除“${item['title']}”？'),
-        content: const Text('这条规则和它的运行记录、结果都会从这台手机删除，无法恢复。'),
+        title: Text(t('删除“${item['title']}”？', 'Delete “${item['title']}”?')),
+        content: Text(
+          t(
+            '这条规则和它的运行记录、结果都会从这台手机删除，无法恢复。',
+            'This rule, its runs and their results are deleted from this phone. This can’t be undone.',
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(t('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
+            child: Text(t('删除', 'Delete')),
           ),
         ],
       ),
@@ -161,15 +174,18 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
   }
 
   String _runStatus(Object? status) => switch (status) {
-    'completed' => '已执行完毕，请核对结果',
-    'claimed' => '等待执行',
-    'running' => '执行中',
-    'waiting_approval' => '等待你确认',
-    'deferred' => '回到前台后继续',
-    'outcome_unknown' => '结果没有回执，我没有重试',
-    'cancelled' => '已取消',
-    'failed' => '未完成',
-    _ => '已绑定任务',
+    'completed' => t('已执行完毕，请核对结果', 'Done — please check the result'),
+    'claimed' => t('等待执行', 'Queued'),
+    'running' => t('执行中', 'Running'),
+    'waiting_approval' => t('等待你确认', 'Waiting for you'),
+    'deferred' => t('回到前台后继续', 'Continues when you open the app'),
+    'outcome_unknown' => t(
+      '结果没有回执，我没有重试',
+      'No result came back; I didn’t retry',
+    ),
+    'cancelled' => t('已取消', 'Cancelled'),
+    'failed' => t('未完成', 'Didn’t finish'),
+    _ => t('已绑定任务', 'Task linked'),
   };
 
   NovaTone _runTone(Object? status) => switch (status) {
@@ -192,9 +208,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
           ? null
           : NovaSection(
               key: const ValueKey('schedule.examples'),
-              header: widget.language == 'zh'
-                  ? '在对话里说一句就行'
-                  : 'Just say it in chat',
+              header: t('在对话里说一句就行', 'Just say it in chat'),
               surface: Nova.sheetCell,
               children: [
                 for (final (icon, text) in scheduleExamples(widget.language))
@@ -218,7 +232,10 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: Text(
-              '说好什么时候、做什么，到点由这台手机去做。做完会通知你，结果请核对。',
+              t(
+                '说好什么时候、做什么，到点由这台手机去做。做完会通知你，结果请核对。',
+                'Say when and what, and this phone does it on time. You’ll be notified when it’s done — please check the result.',
+              ),
               style: TextStyle(
                 color: Nova.secondary,
                 fontSize: 13,
@@ -234,7 +251,10 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                 children: [
                   Row(
                     children: [
-                      const NovaStatusChip('等待确认', tone: NovaTone.warning),
+                      NovaStatusChip(
+                        t('等待确认', 'Needs your OK'),
+                        tone: NovaTone.warning,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -253,11 +273,11 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                     children: [
                       TextButton(
                         onPressed: () => widget.runner.approve(false),
-                        child: const Text('拒绝'),
+                        child: Text(t('拒绝', 'Deny')),
                       ),
                       FilledButton(
                         onPressed: () => widget.runner.approve(true),
-                        child: const Text('允许这一步'),
+                        child: Text(t('允许这一步', 'Allow this step')),
                       ),
                     ],
                   ),
@@ -265,10 +285,13 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               ),
             ),
           if (items.isEmpty && examples == null)
-            const EmptyNote('还没有定时的事。', icon: LucideIcons.clock)
+            EmptyNote(
+              t('还没有定时的事。', 'Nothing scheduled yet.'),
+              icon: LucideIcons.clock,
+            )
           else if (items.isNotEmpty)
             NovaSection(
-              header: '规则',
+              header: t('规则', 'Rules'),
               surface: Nova.sheetCell,
               children: [
                 for (final item in items)
@@ -280,28 +303,44 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                         [
                           scheduleRuleText(
                             Map<String, dynamic>.from(item['rule']),
-                            'zh-CN',
+                            widget.language,
                           ),
-                          _permissionLabels[item['permission']] ?? '只看不改',
+                          _permission(
+                            _permissionLabels,
+                            item['permission'] ?? 'read_only',
+                            widget.language,
+                          ),
                           if ((item['missed_count'] ?? 0) > 0)
-                            '错过 ${item['missed_count']} 次',
+                            t(
+                              '错过 ${item['missed_count']} 次',
+                              'Missed ${item['missed_count']}×',
+                            ),
                         ].join(' · '),
                         if (item['permission_migrated'] == true)
-                          '升级后已按更谨慎的权限处理，可点铅笔修改',
+                          t(
+                            '升级后已按更谨慎的权限处理，可点铅笔修改',
+                            'Updated to a more careful permission; tap the pencil to change it',
+                          ),
                       ].join('\n'),
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          tooltip: '编辑 ${item['title']}',
+                          tooltip: t(
+                            '编辑 ${item['title']}',
+                            'Edit ${item['title']}',
+                          ),
                           onPressed: busy
                               ? null
                               : () => _run(() => _edit(item)),
                           icon: const Icon(LucideIcons.pencil, size: 18),
                         ),
                         IconButton(
-                          tooltip: '删除 ${item['title']}',
+                          tooltip: t(
+                            '删除 ${item['title']}',
+                            'Delete ${item['title']}',
+                          ),
                           onPressed: busy
                               ? null
                               : () => _run(() => _delete(item)),
@@ -327,7 +366,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
             ),
           if (runs.isNotEmpty)
             NovaSection(
-              header: '运行记录',
+              header: t('运行记录', 'Runs'),
               surface: Nova.sheetCell,
               children: [
                 for (final run in runs)
@@ -335,7 +374,10 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                     surface: Nova.sheetCell,
                     title: run['definition']['title'],
                     subtitle: Text(
-                      relativeTime('${run['slot']['scheduled_at']}', 'zh'),
+                      relativeTime(
+                        '${run['slot']['scheduled_at']}',
+                        widget.language,
+                      ),
                     ),
                     onTap: () => _run(() => _result(run)),
                     trailing: Row(
@@ -355,7 +397,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                                       run['control_revision'],
                                     ),
                                   ),
-                            child: const Text('取消'),
+                            child: Text(t('取消', 'Cancel')),
                           ),
                       ],
                     ),
@@ -368,7 +410,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               key: const ValueKey('schedule.manual'),
               onPressed: busy ? null : () => _run(_edit),
               child: Text(
-                '手动添加',
+                t('手动添加', 'Add manually'),
                 style: TextStyle(color: Nova.secondary, fontSize: 14),
               ),
             ),
@@ -384,28 +426,53 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         ],
       );
       // The Tasks tab supplies the page chrome; keep the list.
-      return widget.embedded ? list : NovaPage(title: '手机定时任务', body: list);
+      return widget.embedded
+          ? list
+          : NovaPage(title: t('手机定时任务', 'Phone schedules'), body: list);
     },
   );
 }
 
+/// Permission copy per level as (Chinese, English).
 const _permissionLabels = {
-  'read_only': '只看不改',
-  'confirm': '改动前先问我',
-  'auto': '直接执行',
+  'read_only': ('只看不改', 'Read only'),
+  'confirm': ('改动前先问我', 'Ask before changes'),
+  'auto': ('直接执行', 'Just do it'),
 };
 const _permissionHints = {
-  'read_only': '只读取所选内容，不改动任何东西',
-  'confirm': '修改、写文件、运行命令前先问你',
-  'auto': '所选范围内直接执行，不再询问',
+  'read_only': ('只读取所选内容，不改动任何东西', 'Reads what you picked, changes nothing'),
+  'confirm': (
+    '修改、写文件、运行命令前先问你',
+    'Asks before changing, writing files or running commands',
+  ),
+  'auto': ('所选范围内直接执行，不再询问', 'Acts within what you picked without asking'),
 };
 const _permissionNotes = {
-  'read_only': '只能读取所选范围内的内容，不会修改事项、文件，也不会运行命令。访问网页前仍会先问你；应用在后台时会暂停并通知你回到前台继续。',
-  'confirm': '修改事项、写文件、运行命令和访问网页前都会先问你。应用在后台时会暂停这次任务，并通知你回到前台继续。',
-  'auto':
-      '所选范围内的修改事项、写文件、运行命令和访问网页都会直接执行，前台后台都不再询问（后台唤醒时不能修改本机事项）。请只在信任这项任务时选择。',
+  'read_only': (
+    '只能读取所选范围内的内容，不会修改事项、文件，也不会运行命令。访问网页前仍会先问你；应用在后台时会暂停并通知你回到前台继续。',
+    'It can only read within what you picked: no changes to items or files, and no commands. It still asks before opening web pages; in the background it pauses and notifies you to come back.',
+  ),
+  'confirm': (
+    '修改事项、写文件、运行命令和访问网页前都会先问你。应用在后台时会暂停这次任务，并通知你回到前台继续。',
+    'It asks before changing items, writing files, running commands or opening web pages. In the background it pauses the run and notifies you to come back.',
+  ),
+  'auto': (
+    '所选范围内的修改事项、写文件、运行命令和访问网页都会直接执行，前台后台都不再询问（后台唤醒时不能修改本机事项）。请只在信任这项任务时选择。',
+    'Within what you picked, it changes items, writes files, runs commands and opens web pages without asking, in the foreground or background (a background wake can’t change items on this phone). Choose this only for a task you trust.',
+  ),
 };
+
+String _permission(
+  Map<String, (String, String)> copy,
+  String key,
+  String language,
+) {
+  final (zh, en) = copy[key] ?? copy['read_only']!;
+  return language == 'zh' ? zh : en;
+}
+
 const _weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const _weekdaysEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 String _two(int value) => value.toString().padLeft(2, '0');
 String _day(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
@@ -413,14 +480,20 @@ String _day(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
 /// A schedule set up by hand, as a page of groups: what to do, when, what
 /// it may use and how far it may go. Returns the repository input.
 class _ScheduleForm extends StatefulWidget {
-  const _ScheduleForm({required this.existing, required this.zone});
+  const _ScheduleForm({
+    required this.existing,
+    required this.zone,
+    required this.language,
+  });
   final Map<String, dynamic>? existing;
   final String zone;
+  final String language;
   @override
   State<_ScheduleForm> createState() => _ScheduleFormState();
 }
 
 class _ScheduleFormState extends State<_ScheduleForm> {
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   late final Map<String, dynamic>? existing = widget.existing;
   late final Map? rule = existing?['rule'] as Map?;
   late final Map? scopes = existing?['context'] as Map?;
@@ -487,12 +560,12 @@ class _ScheduleFormState extends State<_ScheduleForm> {
                 children: [
                   CupertinoButton(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('取消'),
+                    child: Text(t('取消', 'Cancel')),
                   ),
                   CupertinoButton(
                     key: const ValueKey('schedule.wheel.done'),
                     onPressed: () => Navigator.pop(context, picked),
-                    child: const Text('完成'),
+                    child: Text(t('完成', 'Done')),
                   ),
                 ],
               ),
@@ -586,10 +659,12 @@ class _ScheduleFormState extends State<_ScheduleForm> {
       leadingWidth: 76,
       leading: TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(t('取消', 'Cancel')),
       ),
       title: Text(
-        existing == null ? '新的定时任务' : '编辑定时任务',
+        existing == null
+            ? t('新的定时任务', 'New schedule')
+            : t('编辑定时任务', 'Edit schedule'),
         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
       ),
       actions: [
@@ -597,7 +672,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
           key: const ValueKey('schedule.save'),
           onPressed: _ready ? () => Navigator.pop(context, _input()) : null,
           child: Text(
-            existing == null ? '创建' : '保存',
+            existing == null ? t('创建', 'Create') : t('保存', 'Save'),
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
@@ -608,16 +683,31 @@ class _ScheduleFormState extends State<_ScheduleForm> {
       padding: const EdgeInsets.only(top: 8, bottom: 40),
       children: [
         NovaSection(
-          header: '做什么',
+          header: t('做什么', 'What'),
           surface: Nova.sheetCell,
           children: [
-            _field(title, '名称', hint: '比如：早间简报'),
-            _field(goal, '具体要做什么', hint: '比如：看看今天的日程和天气，用三句话告诉我', lines: 3),
+            _field(
+              title,
+              t('名称', 'Name'),
+              hint: t('比如：早间简报', 'e.g. Morning brief'),
+            ),
+            _field(
+              goal,
+              t('具体要做什么', 'What exactly to do'),
+              hint: t(
+                '比如：看看今天的日程和天气，用三句话告诉我',
+                'e.g. Check today’s plans and weather and tell me in three sentences',
+              ),
+              lines: 3,
+            ),
           ],
         ),
         NovaSection(
-          header: '什么时候',
-          footer: '在前台时到点就做；在后台由系统择机唤醒，晚了 2 小时以上记为错过。',
+          header: t('什么时候', 'When'),
+          footer: t(
+            '在前台时到点就做；在后台由系统择机唤醒，晚了 2 小时以上记为错过。',
+            'With the app open it runs on time; in the background the system wakes it when it can, and more than 2 hours late counts as missed.',
+          ),
           surface: Nova.sheetCell,
           children: [
             Container(
@@ -626,10 +716,10 @@ class _ScheduleFormState extends State<_ScheduleForm> {
               child: CupertinoSlidingSegmentedControl<String>(
                 key: const ValueKey('schedule.kind'),
                 groupValue: kind,
-                children: const {
-                  'once': Text('一次'),
-                  'daily': Text('每天'),
-                  'weekly': Text('每周'),
+                children: {
+                  'once': Text(t('一次', 'Once')),
+                  'daily': Text(t('每天', 'Daily')),
+                  'weekly': Text(t('每周', 'Weekly')),
                 },
                 onValueChanged: (value) => setState(() => kind = value ?? kind),
               ),
@@ -638,7 +728,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
               NovaTile(
                 key: const ValueKey('schedule.date'),
                 surface: Nova.sheetCell,
-                title: '日期',
+                title: t('日期', 'Date'),
                 trailing: _value(date),
                 onTap: _pickDate,
               ),
@@ -652,7 +742,11 @@ class _ScheduleFormState extends State<_ScheduleForm> {
                   children: [
                     for (var n = 1; n <= 7; n++)
                       FilterChip(
-                        label: Text(_weekdays[n - 1]),
+                        label: Text(
+                          (widget.language == 'zh'
+                              ? _weekdays
+                              : _weekdaysEn)[n - 1],
+                        ),
                         showCheckmark: false,
                         selected: weekdays.contains(n),
                         onSelected: (v) => setState(() {
@@ -665,57 +759,66 @@ class _ScheduleFormState extends State<_ScheduleForm> {
             NovaTile(
               key: const ValueKey('schedule.time'),
               surface: Nova.sheetCell,
-              title: '时间',
+              title: t('时间', 'Time'),
               trailing: _value(time),
               onTap: _pickTime,
             ),
             NovaTile(
               key: const ValueKey('schedule.zone'),
               surface: Nova.sheetCell,
-              title: '时区',
+              title: t('时区', 'Time zone'),
               trailing: _value(zone.text),
               onTap: () => setState(() => _zoneOpen = !_zoneOpen),
             ),
-            if (_zoneOpen) _field(zone, '时区，例如 Asia/Shanghai'),
+            if (_zoneOpen)
+              _field(
+                zone,
+                t('时区，例如 Asia/Shanghai', 'Time zone, e.g. America/New_York'),
+              ),
           ],
         ),
         NovaSection(
-          header: '允许它用',
+          header: t('允许它用', 'It may use'),
           surface: Nova.sheetCell,
           children: [
             NovaSwitchRow(
               surface: Nova.sheetCell,
-              title: '本机事项',
-              subtitle: '读你的待办、想法和目标',
+              title: t('本机事项', 'Items on this phone'),
+              subtitle: t('读你的待办、想法和目标', 'Reads your to-dos, ideas and goals'),
               value: life,
               onChanged: (v) => setState(() => life = v),
             ),
             NovaSwitchRow(
               surface: Nova.sheetCell,
-              title: '网页',
-              subtitle: '打开网页查资料',
+              title: t('网页', 'Web'),
+              subtitle: t('打开网页查资料', 'Opens web pages to look things up'),
               value: web,
               onChanged: (v) => setState(() => web = v),
             ),
             NovaSwitchRow(
               surface: Nova.sheetCell,
-              title: '工作区文件与命令',
-              subtitle: '只看不改时仅能读文件；其余可改文件、装软件包、运行命令',
+              title: t('工作区文件与命令', 'Workspace files and commands'),
+              subtitle: t(
+                '只看不改时仅能读文件；其余可改文件、装软件包、运行命令',
+                'Read only can just read files; otherwise it can change files, install packages and run commands',
+              ),
               value: workspace,
               onChanged: (v) => setState(() => workspace = v),
             ),
           ],
         ),
         NovaSection(
-          header: '它能做到哪一步',
+          header: t('它能做到哪一步', 'How far it may go'),
           surface: Nova.sheetCell,
           children: [
-            for (final MapEntry(:key, :value) in _permissionLabels.entries)
+            for (final key in _permissionLabels.keys)
               NovaTile(
                 key: ValueKey('schedule.permission.$key'),
                 surface: Nova.sheetCell,
-                title: value,
-                subtitle: Text(_permissionHints[key]!),
+                title: _permission(_permissionLabels, key, widget.language),
+                subtitle: Text(
+                  _permission(_permissionHints, key, widget.language),
+                ),
                 trailing: permission == key
                     ? Icon(LucideIcons.check, size: 20, color: Nova.accent)
                     : null,
@@ -726,7 +829,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
         Padding(
           padding: const EdgeInsets.fromLTRB(32, 0, 32, 0),
           child: Text(
-            _permissionNotes[permission]!,
+            _permission(_permissionNotes, permission, widget.language),
             style: TextStyle(
               color: permission == 'auto' ? Nova.red : Nova.secondary,
               fontSize: 13,
