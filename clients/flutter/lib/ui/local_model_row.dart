@@ -18,16 +18,31 @@ String localModelSize(int bytes) => bytes >= 1000000000
 /// when it can run none, so one row says why.
 List<String> localChatModelRows(LocalModelManager manager) {
   final fitting = [
-    for (final id in iosLocalLlmIds)
-      if (manager.catalog.find(id)?.iosFit(manager.ramBytes) !=
-          LocalModelFit.unsupported)
+    for (final id in manager.target.llmIds)
+      if (manager.catalog.find(id) case final model?
+          when manager.fit(model) != LocalModelFit.unsupported)
         id,
   ];
-  return fitting.isEmpty ? const [iosLocalLlmId] : fitting;
+  return fitting.isEmpty ? [manager.target.defaultLlmId] : fitting;
 }
 
-/// The default model keeps the plain `chat` keys.
-String _chatKey(String id) => id == iosLocalLlmId ? 'chat' : 'chat.$id';
+/// Each phone's default model keeps the plain `chat` keys.
+String _chatKey(String id) =>
+    id == iosLocalLlmId || id == androidLocalLlmId ? 'chat' : 'chat.$id';
+
+/// What a chat model's row says beside its size: Android's slow picture
+/// readers say so before they are downloaded.
+String localChatModelSummary(
+  LocalModelManager manager,
+  LocalModel model, {
+  String language = 'zh',
+}) {
+  final size = localModelSize(manager.downloadBytes(model));
+  return manager.target == LocalModelTarget.android &&
+          androidSlowPictureLlmIds.contains(model.id)
+      ? '$size · ${language == 'zh' ? '看图较慢' : 'Slow with pictures'}'
+      : size;
+}
 
 /// The disk-full message the manager last reported per model; it carries the
 /// space still needed, which the status alone does not.
@@ -65,7 +80,7 @@ class LocalModelRow extends StatefulWidget {
     canDelete: canDelete,
   );
 
-  /// One of the on-device chat models ([iosLocalLlmIds]).
+  /// One of the on-device chat models ([LocalModelTarget.llmIds]).
   factory LocalModelRow.chat(
     LocalModelManager manager, {
     Key? key,
@@ -120,14 +135,14 @@ class _LocalModelRowState extends State<LocalModelRow> {
     for (final id in widget.ids) _manager.model(id),
   ];
   int get _total =>
-      _models.fold(0, (sum, model) => sum + model.iosDownloadBytes);
+      _models.fold(0, (sum, model) => sum + _manager.downloadBytes(model));
   int get _received => widget.ids.fold(
     0,
     (sum, id) =>
         sum +
         (_status[id]?.receivedBytes ?? 0).clamp(
           0,
-          _manager.model(id).iosDownloadBytes,
+          _manager.downloadBytes(_manager.model(id)),
         ),
   );
 
@@ -567,15 +582,19 @@ class _LocalModelRowState extends State<LocalModelRow> {
             '没网也能语音输入和朗读 · $size',
             'Voice input and read-aloud without a network · $size',
           )
-        : size;
+        : localChatModelSummary(
+            _manager,
+            _models.single,
+            language: widget.language,
+          );
     final key = widget.voicePack ? 'voicePack' : _chatKey(widget.ids.single);
 
     final unsupported = _models.where(
-      (model) => model.iosFit(_manager.ramBytes) == LocalModelFit.unsupported,
+      (model) => _manager.fit(model) == LocalModelFit.unsupported,
     );
     if (unsupported.isNotEmpty) {
       final gb = unsupported
-          .map((model) => model.ios.minRamGB)
+          .map((model) => model.minRamGBFor(_manager.target))
           .reduce((a, b) => a > b ? a : b);
       return _frame(
         key: ValueKey('localModels.$key.unsupported'),

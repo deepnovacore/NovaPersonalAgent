@@ -13,10 +13,17 @@ class ChatActivity extends StatefulWidget {
     required this.language,
     this.summary,
     this.details,
+    this.note,
+    this.noteDelay = Duration.zero,
   });
   final String label, language;
   final String? summary;
   final Widget? details;
+
+  /// A line under the label, always visible, once [note] has been set for
+  /// [noteDelay]; an activity that ends sooner never shows it.
+  final String? note;
+  final Duration noteDelay;
   final DateTime startedAt;
   @override
   State<ChatActivity> createState() => _ChatActivityState();
@@ -30,12 +37,37 @@ class _ChatActivityState extends State<ChatActivity>
   );
   Timer? timer;
   bool expanded = false;
+
+  /// Runs while the current [ChatActivity.note] waits out its delay.
+  Timer? noteTimer;
+  bool noteShown = false;
   @override
   void initState() {
     super.initState();
+    _scheduleNote();
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  void _scheduleNote() {
+    noteTimer?.cancel();
+    noteTimer = null;
+    noteShown = false;
+    if (widget.note == null) return;
+    if (widget.noteDelay <= Duration.zero) {
+      noteShown = true;
+      return;
+    }
+    noteTimer = Timer(widget.noteDelay, () {
+      if (mounted) setState(() => noteShown = true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(ChatActivity oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.note != oldWidget.note) _scheduleNote();
   }
 
   @override
@@ -51,6 +83,7 @@ class _ChatActivityState extends State<ChatActivity>
   @override
   void dispose() {
     timer?.cancel();
+    noteTimer?.cancel();
     shimmer.dispose();
     super.dispose();
   }
@@ -65,6 +98,8 @@ class _ChatActivityState extends State<ChatActivity>
         ? '${seconds}s'
         : '${seconds ~/ 60}m ${seconds % 60}s';
     final summary = widget.summary?.trim();
+    final note = widget.note;
+    final showNote = note != null && noteShown;
     final label = Text(
       widget.label,
       style: TextStyle(
@@ -173,6 +208,18 @@ class _ChatActivityState extends State<ChatActivity>
                   ),
                 ),
               ),
+              if (showNote)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    note,
+                    style: TextStyle(
+                      color: Nova.tertiary,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
               // A zero-length AnimatedSize asserts when its size changes, so
               // reduced motion drops the animation instead of shortening it.
               if (animate)

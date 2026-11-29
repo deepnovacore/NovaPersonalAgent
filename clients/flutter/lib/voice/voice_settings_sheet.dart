@@ -254,9 +254,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   bool get _llmFits {
     final manager = widget.localModels;
     final model = manager?.catalog.find(_callLlm);
+    // Voice calls think on the phone only on iOS; Android's chat models are not voice models.
     return model != null &&
+        manager!.target == LocalModelTarget.ios &&
         model.runsOnIos &&
-        model.iosFit(manager!.ramBytes) != LocalModelFit.unsupported;
+        model.iosFit(manager.ramBytes) != LocalModelFit.unsupported;
   }
 
   /// The cloud voice model this edit had before 「这台手机」 was picked, so

@@ -14,8 +14,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_local_ai/nova_local_ai.dart' show NovaLocalAi;
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/local_models/local_model_manager.dart';
 import 'package:nova_mobile/local_models/local_runtime.dart';
@@ -155,6 +157,54 @@ void main() {
         }
       }
       _matchesSnapshot('memory_gate', outcomes);
+    });
+  });
+
+  group('on-device chat', () {
+    onIos();
+    late Directory root;
+    setUp(() => root = Directory.systemTemp.createTempSync('ios_guard_llm'));
+    tearDown(() => root.deleteSync(recursive: true));
+
+    test('what the iOS runtime and plugin send to the engine', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final llm = FakeLlm();
+      final manager = installedManager(
+        root,
+        installed: [for (final model in _catalog.models) model.id],
+      );
+      final runtime = fakeRuntime(manager, llm: llm);
+      addTearDown(runtime.dispose);
+      final loads = <String, Object?>{};
+      for (final model in _catalog.models.where((m) => m.stage == 'llm')) {
+        try {
+          await runtime.ensureLlm(model.id);
+          final (directory, contextTokens) = llm.loads.last;
+          loads[model.id] = {
+            'directory': directory == manager.modelDirectory(model.id)
+                ? 'ok'
+                : 'wrong directory',
+            'contextTokens': contextTokens,
+          };
+        } on LocalModelException catch (error) {
+          loads[model.id] = error.code;
+        }
+      }
+
+      const channel = MethodChannel('nova/local_ai/v1');
+      final calls = <Object?>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add({'method': call.method, 'arguments': call.arguments});
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await NovaLocalAi.instance.llmLoad(
+        directory: '/models/x',
+        contextTokens: 4096,
+      );
+      _matchesSnapshot('llm', {'loads': loads, 'channel': calls});
     });
   });
 

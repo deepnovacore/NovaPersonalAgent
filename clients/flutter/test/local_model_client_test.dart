@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_local_ai/nova_local_ai.dart' show LocalLlmReadingImage;
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_activity.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
@@ -705,6 +706,34 @@ void main() {
     expect(runtime.loadedLlmDirectory, isNull);
   });
 
+  test('the engine reading pictures is passed on, then the answer', () async {
+    await runtime.ensureLlm(iosLocalLlmId);
+    final result = expectLater(
+      LocalModelClient(ModelClient(), runtime: runtime).stream(_local, [
+        {'role': 'user', 'content': 'q'},
+      ]),
+      emitsInOrder([
+        localServedByDelta,
+        {
+          localReadingImageDelta: [1, 2],
+        },
+        {
+          localReadingImageDelta: [2, 2],
+        },
+        {'content': 'ok'},
+        emitsDone,
+      ]),
+    );
+    await started();
+    llm.current!
+      ..add(const LocalLlmReadingImage(index: 1, count: 2))
+      ..add(const LocalLlmReadingImage(index: 2, count: 2));
+    llm
+      ..text('ok')
+      ..done();
+    await result;
+  });
+
   test('output beyond maxOutputBytes stops the generation', () async {
     await runtime.ensureLlm(iosLocalLlmId);
     final client = LocalModelClient(
@@ -769,6 +798,37 @@ void main() {
         ..done();
       await again;
       expect(llm.loads, hasLength(1));
+    },
+  );
+
+  test(
+    'the host shows which picture the model reads, until text comes',
+    () async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final conversation = await store.create();
+      final host = AgentCoreHost(
+        store: store,
+        settings: _LocalSettings(),
+        clientFactory: () => LocalModelClient(ModelClient(), runtime: runtime),
+      );
+      addTearDown(host.dispose);
+      await runtime.ensureLlm(_local.model);
+      final sent = host.send(conversation, '看看');
+      await started();
+      llm.current!.add(const LocalLlmReadingImage(index: 2, count: 3));
+      for (var i = 0; i < 20 && host.localReadingImage == null; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(host.localReadingImage, (index: 2, count: 3, model: _local.model));
+      llm.text('好');
+      for (var i = 0; i < 20 && host.localReadingImage != null; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(host.localReadingImage, isNull);
+      llm.done();
+      await sent;
+      expect(host.localReadingImage, isNull);
     },
   );
 

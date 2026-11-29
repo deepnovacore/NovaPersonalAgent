@@ -13,9 +13,11 @@
       "capabilities": {"vision": true, "tools": true, "taskExecution": "unsupported", "mobileUse": "unsupported"},
       "requirements": {
         "macos": {"minRamGB": 8, "recommendedRamGB": 8},
-        "ios": {"minRamGB": 6, "recommendedRamGB": 6}
+        "ios": {"minRamGB": 6, "recommendedRamGB": 6},
+        "android": {"minRamGB": 4, "recommendedRamGB": 6}
       },
       "runtime": {"contextTokens": 16384},
+      "android": {"imageMaxTokens": 256},
       "files": [
         {
           "role": "model", "name": "model.gguf", "bytes": 532517120,
@@ -46,7 +48,8 @@
       "capabilities": {"vision": true, "tools": true, "taskExecution": "unsupported", "mobileUse": "experimental"},
       "requirements": {
         "macos": {"minRamGB": 8, "recommendedRamGB": 8},
-        "ios": {"minRamGB": 6, "recommendedRamGB": 8}
+        "ios": {"minRamGB": 6, "recommendedRamGB": 8},
+        "android": {"minRamGB": 6, "recommendedRamGB": 8}
       },
       "runtime": {"contextTokens": 16384},
       "files": [
