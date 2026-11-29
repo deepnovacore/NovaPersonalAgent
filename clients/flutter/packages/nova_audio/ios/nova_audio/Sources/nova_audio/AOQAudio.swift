@@ -21,29 +21,29 @@ import AoqClientSdk
     private var pendingCommands = AOQPendingCommands()
 
     func start(_ payload: [String: Any], runtime: Bool = false) throws {
-        guard engine == nil, let credentials = payload["credentials"] as? [String: Any] else { throw WireError("AOQ 会话配置无效") }
+        guard engine == nil, let credentials = payload["credentials"] as? [String: Any] else { throw WireError(wireText("AOQ 会话配置无效", "AOQ session settings are invalid")) }
         if runtime {
-            guard payload["mode"] as? String == "runtime", payload["session"] == nil else { throw WireError("AOQ Runtime 凭证无效") }
+            guard payload["mode"] as? String == "runtime", payload["session"] == nil else { throw WireError(wireText("AOQ Runtime 凭证无效", "AOQ Runtime credentials are invalid")) }
         } else {
-            guard let settings = payload["session"] as? [String: Any], settings["tools"] == nil else { throw WireError("AOQ 会话配置无效") }
+            guard let settings = payload["session"] as? [String: Any], settings["tools"] == nil else { throw WireError(wireText("AOQ 会话配置无效", "AOQ session settings are invalid")) }
             session = settings
         }
         let config = AoqConnectConfig()
         func field(_ key: String, in source: [String: Any], max: Int = 8192) throws -> String {
-            guard let value = source[key] as? String, !value.isEmpty, value.utf8.count <= max else { throw WireError("AOQ 连接凭证无效") }
+            guard let value = source[key] as? String, !value.isEmpty, value.utf8.count <= max else { throw WireError(wireText("AOQ 连接凭证无效", "AOQ connection credentials are invalid")) }
             return value
         }
         config.token = try field("aoqTokenForClient", in: credentials)
         config.sid = try field("sid", in: credentials)
         config.certFingerprint = try field("clientRelayCertFingerprint", in: credentials)
         config.workspaceIdHash = try field("workspaceIdHash", in: credentials["extraInfo"] as? [String: Any] ?? [:])
-        guard let endpoints = credentials["clientRelayEndpoints"] as? [[String: Any]], (1...8).contains(endpoints.count) else { throw WireError("AOQ 接入点无效") }
+        guard let endpoints = credentials["clientRelayEndpoints"] as? [[String: Any]], (1...8).contains(endpoints.count) else { throw WireError(wireText("AOQ 接入点无效", "AOQ endpoints are invalid")) }
         config.relayEndpoints = try endpoints.map { value in
             let endpoint = AoqRelayEndpoint()
             endpoint.endpoint = try field("endpoint", in: value, max: 512)
             endpoint.port = try Wire.integer(value["port"], min: 1)
             endpoint.routeIndex = try Wire.integer(value["routeIndex"])
-            guard endpoint.port <= 65535 else { throw WireError("AOQ 接入点无效") }
+            guard endpoint.port <= 65535 else { throw WireError(wireText("AOQ 接入点无效", "AOQ endpoints are invalid")) }
             return endpoint
         }
         let audioTrack = AoqTrackParam(); audioTrack.trackType = .audio
@@ -65,11 +65,11 @@ import AoqClientSdk
             watchdog = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(15))
                 guard !Task.isCancelled, let self, self.live, !self.configured else { return }
-                self.fail("AOQ 连接超时，请结束后重新连接")
+                self.fail(wireText("AOQ 连接超时，请结束后重新连接", "AOQ connection timed out; end the call and reconnect"))
             }
         } catch { stop(); throw error }
     }
-    private func check(_ code: Int32) throws { if code != 0 { throw WireError("AOQ 音频操作失败（\(code)）") } }
+    private func check(_ code: Int32) throws { if code != 0 { throw WireError(wireText("AOQ 音频操作失败（\(code)）", "AOQ audio operation failed (\(code))")) } }
     private static func safeErrorCode(_ value: [String: Any]) -> String? {
         let raw = (value["error"] as? [String: Any])?["code"] ?? value["code"]
         let code = raw as? String ?? (raw as? NSNumber)?.stringValue
@@ -86,7 +86,7 @@ import AoqClientSdk
         if let engine { try check(engine.enableSpeakerphone(enabled)) }
     }
     func command(_ event: [String: Any]) throws {
-        guard live, runtime else { throw WireError("AOQ Runtime 尚未运行") }
+        guard live, runtime else { throw WireError(wireText("AOQ Runtime 尚未运行", "AOQ Runtime isn’t running yet")) }
         if connected { try send(event); return }
         try pendingCommands.append(event)
     }
@@ -130,11 +130,11 @@ import AoqClientSdk
             case "response.created": assistant = ""
             case "response.audio_transcript.delta", "response.output_audio_transcript.delta":
                 if let delta = value["delta"] as? String { assistant = String((assistant + delta).prefix(8192)); onCaption?("assistant", assistant) }
-            case "response.function_call_arguments.done": if !runtime { fail("AOQ 聊天模式不支持工具，请切回主机中转") }
-            case "error": fail("AOQ 服务返回错误，请结束后重新连接")
+            case "response.function_call_arguments.done": if !runtime { fail(wireText("AOQ 聊天模式不支持工具，请切回主机中转", "AOQ chat mode doesn’t support tools; switch back to host relay")) }
+            case "error": fail(wireText("AOQ 服务返回错误，请结束后重新连接", "AOQ service returned an error; end the call and reconnect"))
             default: break
             }
-        } catch { fail("AOQ 返回了不兼容的数据") }
+        } catch { fail(wireText("AOQ 返回了不兼容的数据", "AOQ returned incompatible data")) }
     }
     nonisolated func onConnectionStatusChange(_ status: AoqConnectionStatus) {
         Task { @MainActor [weak self] in
@@ -143,16 +143,16 @@ import AoqClientSdk
                 self.connected = true
                 if self.runtime {
                     do { for event in self.pendingCommands.drain() { try self.send(event) } }
-                    catch { self.fail("AOQ Runtime 命令发送失败") }
+                    catch { self.fail(wireText("AOQ Runtime 命令发送失败", "Couldn’t send the AOQ Runtime command")) }
                     return
                 }
                 do { try self.send(["type": "session.update", "session": self.session]); self.session.removeAll() }
-                catch { self.fail("AOQ 会话配置失败") }
-            } else if status == .failed || status == .disconnected { self.fail("AOQ 连接已断开") }
+                catch { self.fail(wireText("AOQ 会话配置失败", "AOQ session setup failed")) }
+            } else if status == .failed || status == .disconnected { self.fail(wireText("AOQ 连接已断开", "AOQ connection dropped")) }
         }
     }
     nonisolated func onDataMsg(_ msg: AoqDataMsg) {
-        guard msg.data.count <= 65536 else { Task { @MainActor [weak self] in self?.fail("AOQ 消息过大") }; return }
+        guard msg.data.count <= 65536 else { Task { @MainActor [weak self] in self?.fail(wireText("AOQ 消息过大", "AOQ message is too large")) }; return }
         let data = msg.data
         Task { @MainActor [weak self] in self?.receive(data) }
     }
@@ -162,9 +162,9 @@ import AoqClientSdk
     }
     nonisolated func onError(_ code: Int, message: String) {
         NSLog("[NovaAOQ] sdk_error=%ld", code)
-        Task { @MainActor [weak self] in self?.fail("AOQ 音频错误（\(code)）") }
+        Task { @MainActor [weak self] in self?.fail(wireText("AOQ 音频错误（\(code)）", "AOQ audio error (\(code))")) }
     }
-    nonisolated func onAudioDeviceInterrupted(_ interrupt: Bool) { if interrupt { Task { @MainActor [weak self] in self?.fail("音频被系统中断，请重新连接") } } }
+    nonisolated func onAudioDeviceInterrupted(_ interrupt: Bool) { if interrupt { Task { @MainActor [weak self] in self?.fail(wireText("音频被系统中断，请重新连接", "Audio was interrupted by the system; please reconnect")) } } }
     nonisolated func onAudioDeviceRouteChanged(_ routeType: Int) {
         Task { @MainActor [weak self] in
             guard let self, self.live else { return }
@@ -175,7 +175,7 @@ import AoqClientSdk
     }
     nonisolated func onAudioDeviceStateChanged(_ state: AoqAudioDeviceState) {
         if state.state == .recordFail || state.state == .playFail {
-            Task { @MainActor [weak self] in self?.fail("AOQ 音频设备启动失败") }
+            Task { @MainActor [weak self] in self?.fail(wireText("AOQ 音频设备启动失败", "AOQ audio device failed to start")) }
         }
     }
     nonisolated func onWarning(_ code: Int, message: String) {}
@@ -191,7 +191,7 @@ import AoqClientSdk
     var onReady: (() -> Void)?
     var onFailure: ((String) -> Void)?
     var onEvent: (([String: Any]) -> Void)?
-    func start(_ payload: [String: Any], runtime: Bool = false) throws { throw WireError("此构建未包含 AOQ SDK") }
+    func start(_ payload: [String: Any], runtime: Bool = false) throws { throw WireError(wireText("此构建未包含 AOQ SDK", "This build doesn’t include the AOQ SDK")) }
     func command(_ event: [String: Any]) throws {}
     func interruptPlayback() throws {}
     func mute(_ muted: Bool) throws {}

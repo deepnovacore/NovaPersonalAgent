@@ -67,6 +67,7 @@ class ProfileWriter {
   ProfileWriter({
     required this.complete,
     this.onProgress,
+    this.language = 'zh',
     this.loadValidatedBatch,
     this.saveValidatedBatch,
     this.loadReusableObservations,
@@ -135,6 +136,9 @@ class ProfileWriter {
 
   final ProfileCompletion complete;
   final void Function(String)? onProgress;
+
+  /// The app's language (`zh` or `en`), for progress text only.
+  final String language;
   int incompleteBatches = 0;
   int deferredBatches = 0;
   bool get evidencePartial =>
@@ -449,7 +453,9 @@ class ProfileWriter {
               previous = response;
             }
             onProgress?.call(
-              '已整理 $validatedObservationRecordCount / ${records.length} 条消息；本轮新处理 $observedRecordCount 条，复用 $reusedObservationRecordCount 条。',
+              language == 'zh'
+                  ? '已整理 $validatedObservationRecordCount / ${records.length} 条消息；本轮新处理 $observedRecordCount 条，复用 $reusedObservationRecordCount 条。'
+                  : 'Processed $validatedObservationRecordCount / ${records.length} messages; $observedRecordCount new this round, $reusedObservationRecordCount reused.',
             );
           } catch (error) {
             if (error is ProfileResponseFormatFailure ||
@@ -885,7 +891,9 @@ class ProfileWriter {
     String about,
     Map<String, Map<String, dynamic>> originals,
   ) async {
-    onProgress?.call('正在整理个人资料…');
+    onProgress?.call(
+      language == 'zh' ? '正在整理个人资料…' : 'Organizing your profile…',
+    );
     onEvent?.call({'stage': 'profile_compacting'});
     final sources = <String, ({String section, Map<String, dynamic> item})>{
       for (final section in items.keys)

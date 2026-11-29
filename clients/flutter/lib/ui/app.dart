@@ -1746,6 +1746,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     sources: _personaSources,
     onRefresh: _personaSnapshotFile == null ? null : _refreshPersona,
     refreshing: _personaRefreshing,
+    language: language,
   );
 
   Future<void> _refreshPersona() async {
@@ -1766,7 +1767,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     } catch (_) {
       if (mounted && current()) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('无法重新提取。请检查体验码、额度或网络，已保存的资料仍可查看。')),
+          SnackBar(
+            content: Text(
+              _t(
+                '无法重新提取。请检查体验码、额度或网络，已保存的资料仍可查看。',
+                'Couldn’t re-extract. Check the experience code, quota or network; saved data is still available.',
+              ),
+            ),
+          ),
         );
       }
     } finally {
@@ -3423,6 +3431,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           anchor:
                                               widget.space!.experienceSeededAt,
                                           sources: _personaSources,
+                                          language: language,
                                         )
                                       : connector == null
                                       ? null
