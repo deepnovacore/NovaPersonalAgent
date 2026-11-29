@@ -85,11 +85,7 @@ class _ChatActivityState extends State<ChatActivity>
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: Nova.cell,
-            borderRadius: BorderRadius.circular(20),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,

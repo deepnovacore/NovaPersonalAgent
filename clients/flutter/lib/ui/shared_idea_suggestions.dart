@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
 import 'components.dart';
+import 'reply_bubble.dart';
 import 'theme.dart';
 
 class SharedIdeasScope extends InheritedNotifier<SharedIdeas> {
@@ -139,20 +140,6 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
     );
   }
 
-  Widget _bubble(Widget child) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-    decoration: BoxDecoration(
-      color: Nova.cell,
-      borderRadius: const BorderRadius.only(
-        topLeft: Radius.circular(20),
-        topRight: Radius.circular(20),
-        bottomRight: Radius.circular(20),
-        bottomLeft: Radius.circular(6),
-      ),
-    ),
-    child: child,
-  );
-
   Widget _action(Key key, String label, Color color, VoidCallback onTap) =>
       TextButton(
         key: key,
@@ -174,15 +161,18 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _arriving(0, _bubble(SelectableText(opening.intro, style: style))),
+        _arriving(
+          0,
+          ReplyBubble(child: SelectableText(opening.intro, style: style)),
+        ),
         const SizedBox(height: 6),
         _arriving(
           .57,
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _bubble(
-                Column(
+              ReplyBubble(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (opening.lead.isNotEmpty) ...[

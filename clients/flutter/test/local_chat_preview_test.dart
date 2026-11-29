@@ -109,7 +109,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'counter.html'));
+    await tester.tap(
+      find.byKey(const ValueKey('reply.file:/workspace/counter.html')),
+    );
     await tester.pumpAndSettle();
     expect(workspace.opened, ['nova-file:///workspace/counter.html']);
     await tester.pumpWidget(const SizedBox());
@@ -237,7 +239,7 @@ void main() {
       );
       expect(find.text('other.html'), findsOneWidget);
       expect(find.text('read-only.html'), findsNothing);
-      expect(find.text('Saved · Tap to open'), findsNWidgets(3));
+      expect(find.text('Web page · Tap to preview'), findsNWidgets(3));
       await tester.tap(find.text('index.html').last);
       await tester.pumpAndSettle();
       expect(workspace.opened, ['nova-file:///workspace/index.html']);
@@ -301,7 +303,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Saved · Tap to open'), findsNWidgets(2));
+      expect(find.text('Web page · Tap to preview'), findsNWidgets(2));
       await tester.tap(find.text('index.html'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Old game'));
@@ -385,9 +387,9 @@ void main() {
       'shell_execute',
     ]);
     expect(group.running, isTrue);
-    expect(find.text('Saved · Tap to open'), findsOneWidget);
+    expect(find.text('Web page · Tap to preview'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Saved · Tap to open')).dy,
+      tester.getTopLeft(find.text('Web page · Tap to preview')).dy,
       greaterThan(tester.getBottomLeft(find.byType(ToolStepGroup)).dy),
     );
     await tester.pumpWidget(const SizedBox());
