@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'pet_avatar.dart';
+import 'glass.dart';
 import 'theme.dart';
 
 /// One row of [NovaDrawer]. A null [onTap] shows the row disabled, with
@@ -85,59 +86,88 @@ class NovaDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
+    final glass = novaGlassAvailable;
+    final body = SafeArea(
+      right: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+            child: _header(context),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              children: [
+                _group(context, items),
+                if (recent.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
+                    child: Text(
+                      _t('最近聊过', 'Recently'),
+                      style: TextStyle(
+                        color: Nova.secondary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  for (final task in recent)
+                    _Row(
+                      key: ValueKey('drawer.recent.${task.id}'),
+                      label: task.title,
+                      onTap: onRecent == null
+                          ? null
+                          : () => _closeThen(context, () => onRecent!(task.id)),
+                    ),
+                ],
+                if (trailingItems.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  _group(context, trailingItems),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
     return Drawer(
       key: const ValueKey('nova.drawer'),
       width: novaDrawerWidth(media.size.width),
-      backgroundColor: Nova.sheet,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        right: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
-              child: _header(context),
+      // iOS 26: a floating glass panel inset from the screen's edges, as
+      // the system's own sidebars are. Elsewhere the opaque sheet.
+      backgroundColor: glass ? Colors.transparent : Nova.sheet,
+      elevation: glass ? 0 : null,
+      shadowColor: glass ? Colors.transparent : null,
+      shape: glass
+          ? const RoundedRectangleBorder()
+          : const RoundedRectangleBorder(
+              borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
             ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                children: [
-                  _group(context, items),
-                  if (recent.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
-                      child: Text(
-                        _t('最近聊过', 'Recently'),
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    for (final task in recent)
-                      _Row(
-                        key: ValueKey('drawer.recent.${task.id}'),
-                        label: task.title,
-                        onTap: onRecent == null
-                            ? null
-                            : () =>
-                                  _closeThen(context, () => onRecent!(task.id)),
-                      ),
-                  ],
-                  if (trailingItems.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    _group(context, trailingItems),
-                  ],
-                ],
+      child: glass
+          ? Padding(
+              padding: EdgeInsets.fromLTRB(
+                8,
+                media.padding.top > 0 ? media.padding.top - 6 : 8,
+                0,
+                media.padding.bottom > 0 ? media.padding.bottom - 6 : 8,
               ),
-            ),
-          ],
-        ),
-      ),
+              child: NovaGlass(
+                fallback: const BoxDecoration(),
+                radius: 32,
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: true,
+                  removeBottom: true,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 6),
+                    child: body,
+                  ),
+                ),
+              ),
+            )
+          : body,
     );
   }
 

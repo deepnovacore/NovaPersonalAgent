@@ -141,3 +141,86 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
     ),
   );
 }
+
+/// A message bubble's material. On iOS 26 it takes the look of glass
+/// without being glass: the same fill under a specular rim (bright along
+/// the top edge, faint along the bottom) and a soft lift. Flutter paints it,
+/// so a long conversation scrolls as before; elsewhere it is the flat bubble.
+Decoration novaBubble({
+  required Color color,
+  required BorderRadius borderRadius,
+}) => novaGlassAvailable
+    ? _GlassLook(color: color, borderRadius: borderRadius, dark: Nova.dark)
+    : BoxDecoration(color: color, borderRadius: borderRadius);
+
+class _GlassLook extends Decoration {
+  const _GlassLook({
+    required this.color,
+    required this.borderRadius,
+    required this.dark,
+  });
+  final Color color;
+  final BorderRadius borderRadius;
+  final bool dark;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _GlassLook &&
+      other.color == color &&
+      other.borderRadius == borderRadius &&
+      other.dark == dark;
+
+  @override
+  int get hashCode => Object.hash(color, borderRadius, dark);
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _GlassLookPainter(this);
+}
+
+class _GlassLookPainter extends BoxPainter {
+  _GlassLookPainter(this.look);
+  final _GlassLook look;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size;
+    if (size == null || size.isEmpty) return;
+    final rect = offset & size;
+    final shape = look.borderRadius.toRRect(rect);
+    canvas.drawRRect(
+      shape.shift(const Offset(0, 2)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: look.dark ? .28 : .06)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+    );
+    canvas.drawRRect(shape, Paint()..color = look.color);
+    // The rim: a hairline that keeps the edge on a page of the same tone,
+    // then the highlight just inside it.
+    canvas.drawRRect(
+      shape.deflate(.3),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .6
+        ..color = (look.dark ? Colors.white : Colors.black).withValues(
+          alpha: look.dark ? .10 : .06,
+        ),
+    );
+    canvas.drawRRect(
+      shape.deflate(1.2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: look.dark ? .26 : .95),
+            Colors.white.withValues(alpha: 0),
+            Colors.white.withValues(alpha: look.dark ? .08 : .45),
+          ],
+          stops: const [0, .5, 1],
+        ).createShader(rect),
+    );
+  }
+}

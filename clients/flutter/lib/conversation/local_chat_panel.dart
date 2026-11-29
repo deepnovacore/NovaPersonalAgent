@@ -2296,7 +2296,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             ? const EdgeInsets.symmetric(horizontal: 17, vertical: 13)
             : EdgeInsets.zero,
         decoration: user
-            ? BoxDecoration(
+            ? novaBubble(
                 color: Nova.wash,
                 borderRadius: const BorderRadius.only(
                   topLeft: Radius.circular(NovaRadius.bubble),

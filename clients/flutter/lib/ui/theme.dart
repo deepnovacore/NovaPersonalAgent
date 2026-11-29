@@ -2,6 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'glass.dart';
+
 /// Nova brand palette, shared with the desktop `--nova-*` tokens.
 ///
 /// Quiet slate surfaces carry the hierarchy; Nova blue is the one action
@@ -463,6 +465,12 @@ ThemeData _build(bool dark) {
           fontWeight: FontWeight.w600,
         ),
       ),
+    ),
+    // A lighter scrim on glass, so the floating drawer still shows the page.
+    drawerTheme: DrawerThemeData(
+      scrimColor: novaGlassAvailable
+          ? Colors.black.withValues(alpha: Nova.dark ? .32 : .16)
+          : null,
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
       backgroundColor: Nova.accent,

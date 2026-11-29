@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../ui/components.dart';
+import '../ui/glass.dart';
 import '../ui/theme.dart';
 import 'voice_message.dart';
 
@@ -135,7 +136,7 @@ class SpaceChatMessage extends StatelessWidget {
                     if (text.isNotEmpty)
                       DecoratedBox(
                         // Same brand bubble as the standalone chat.
-                        decoration: BoxDecoration(
+                        decoration: novaBubble(
                           color: Nova.wash,
                           borderRadius: const BorderRadius.only(
                             topLeft: Radius.circular(NovaRadius.bubble),

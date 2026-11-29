@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/ui/glass.dart';
 import 'package:nova_mobile/ui/home_header.dart';
+import 'package:nova_mobile/ui/nova_drawer.dart';
+import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
 enum _Section { one, two }
@@ -97,6 +99,81 @@ void main() {
       ),
     );
     expect(find.byType(NovaGlassSurface), findsNothing);
+    expect(created, isEmpty);
+  });
+
+  testWidgets('the drawer floats on glass and its rows still answer', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final avatar = PetAvatarStore();
+    addTearDown(avatar.dispose);
+    final scaffold = GlobalKey<ScaffoldState>();
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          key: scaffold,
+          drawer: NovaDrawer(
+            avatar: avatar,
+            title: 'NovaCore',
+            items: [
+              NovaDrawerItem(
+                id: 'new_task',
+                icon: LucideIcons.squarePen,
+                label: '新任务',
+                onTap: () => opened++,
+              ),
+            ],
+            onSettings: () {},
+          ),
+          body: const SizedBox.expand(),
+        ),
+      ),
+    );
+    scaffold.currentState!.openDrawer();
+    await tester.pumpAndSettle();
+    expect(find.byType(NovaGlassSurface), findsOneWidget);
+    expect(created.single['radius'], 32.0);
+    // Inset from the screen's edge, like the system's floating sidebars.
+    expect(tester.getTopLeft(find.byType(NovaGlassSurface)).dx, greaterThan(0));
+    await tester.tap(find.text('新任务'));
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+  });
+
+  test('bubbles get the glass look only on iOS 26', () {
+    const radius = BorderRadius.all(Radius.circular(18));
+    debugNovaGlass = false;
+    expect(
+      novaBubble(color: Nova.wash, borderRadius: radius),
+      isA<BoxDecoration>(),
+    );
+    debugNovaGlass = true;
+    expect(
+      novaBubble(color: Nova.wash, borderRadius: radius),
+      isNot(isA<BoxDecoration>()),
+    );
+  });
+
+  testWidgets('a glass-look bubble paints', (tester) async {
+    debugNovaGlass = true;
+    await tester.pumpWidget(
+      page(
+        DecoratedBox(
+          decoration: novaBubble(
+            color: Nova.wash,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const SizedBox(width: 200, height: 48),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
     expect(created, isEmpty);
   });
 }

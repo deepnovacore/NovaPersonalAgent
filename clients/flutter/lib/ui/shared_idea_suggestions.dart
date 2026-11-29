@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
 import 'components.dart';
+import 'glass.dart';
 import 'theme.dart';
 
 class SharedIdeasScope extends InheritedNotifier<SharedIdeas> {
@@ -141,7 +142,7 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
 
   Widget _bubble(Widget child) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-    decoration: BoxDecoration(
+    decoration: novaBubble(
       color: Nova.cell,
       borderRadius: const BorderRadius.only(
         topLeft: Radius.circular(20),
