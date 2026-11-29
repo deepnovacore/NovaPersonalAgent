@@ -429,6 +429,19 @@ class ConversationStore extends ChangeNotifier {
 
   /// Drops every message and per-conversation derived state (voice delivery
   /// records, in-flight turn checkpoint). The conversation itself is kept.
+  /// A title written for a task after its first turn. A title already set
+  /// (by the user, a to-do or a delegation) is never replaced.
+  Future<bool> setAutoTitle(String id, String title) => _write((data) {
+    final row = (data['conversations'] as List)
+        .where((row) => row['id'] == id)
+        .firstOrNull;
+    if (row == null || row['title'] is String || title.trim().isEmpty) {
+      return false;
+    }
+    row['title'] = title.trim();
+    return true;
+  });
+
   /// Keeps unsent composer text across restarts. Unknown rows are ignored.
   Future<void> saveDraft(String id, String text) => _write((data) {
     final row = (data['conversations'] as List)

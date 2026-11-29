@@ -14,7 +14,7 @@ import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/local_models/local_model_client.dart';
 import 'package:nova_mobile/local_models/local_runtime.dart';
 import 'package:nova_mobile/persona/persona.dart'
-    show activeAssistantName, personaNameMax;
+    show Persona, activeAssistantName, personaLocalContext, personaNameMax;
 
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'agent_host_capabilities_test.dart' show fullWorkspaceTools;
@@ -156,6 +156,45 @@ void main() {
     expect(cloud.cancels, 1);
     expect(llm.loads, isEmpty);
   });
+
+  test(
+    'the persona is appended to the on-device system prompt, and bans stage directions',
+    () async {
+      final persona = personaLocalContext(
+        const Persona(name: '阿简', style: '说话简短'),
+        language: 'zh',
+      )!;
+      final client = LocalModelClient(
+        ModelClient(),
+        runtime: runtime,
+        uiLanguage: () => 'zh',
+        persona: () => persona,
+      );
+      final result = client.stream(_local, [
+        {
+          'role': 'system',
+          'content': '<user_role_setting>host copy</user_role_setting>',
+        },
+        {'role': 'user', 'content': '你好'},
+      ]).toList();
+      await started();
+      llm.done();
+      await result;
+      final system = llm.generations.single.messages.first['content'] as String;
+      expect(
+        system,
+        startsWith(localSystemPrompt(language: 'zh', today: DateTime.now())),
+      );
+      expect(system, contains('阿简'));
+      expect(system, contains('说话简短'));
+      expect(system, isNot(contains('host copy')));
+      expect(system, contains('不要写括号里的动作、神态或旁白'));
+      expect(
+        localSystemPrompt(language: 'en', today: DateTime.now()),
+        contains('parenthetical actions'),
+      );
+    },
+  );
 
   test(
     'a local turn is plain chat: tools ignored, history flattened',

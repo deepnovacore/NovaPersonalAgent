@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/preferences.dart';
 import 'settings_sheet.dart';
+import 'nova_notice.dart';
 
 /// How big the agent browser's picture-in-picture is: its width folded and
 /// open, and the most of the available height its picture may take.
@@ -217,23 +218,22 @@ Future<void> _save(
   Future<void> Function(Preferences) write,
   VoidCallback apply,
 ) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
   try {
     await write(
       preferences ?? Preferences(await SharedPreferences.getInstance()),
     );
     apply();
   } catch (_) {
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          _t(
-            language,
-            '无法保存外观设置，请重试。',
-            'Could not save appearance. Please retry.',
-          ),
+    if (context.mounted) {
+      NovaFloatingNotice.show(
+        context,
+        title: _t(
+          language,
+          '无法保存外观设置，请重试。',
+          'Could not save appearance. Please retry.',
         ),
-      ),
-    );
+        tone: NovaNoticeTone.error,
+      );
+    }
   }
 }

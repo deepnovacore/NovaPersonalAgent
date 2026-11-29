@@ -6,6 +6,7 @@ import 'appear_once.dart';
 import 'local_dialog.dart';
 import 'nova_progress_line.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 export '../personal/local_diary.dart' show DiaryEntry;
 
@@ -41,8 +42,8 @@ String diaryEmptyText(
   return switch (state) {
     'no_model' =>
       zh
-          ? '还没有配置对话模型，配置好之后 $assistantName 就会开始写日记。'
-          : 'Set up a chat model and $assistantName will start its diary.',
+          ? '配好对话模型后，$assistantName 就开始写日记'
+          : 'Set up a chat model and $assistantName starts the diary',
     'timeout' || 'model_unavailable' =>
       zh
           ? '写日记时没连上模型，稍后会再试。'
@@ -92,6 +93,19 @@ class DiaryPage extends StatelessWidget {
   final String language;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
+  /// A short line stays on one line, shrinking for a long name; a long
+  /// explanation wraps.
+  Widget _empty(String text) {
+    final style = TextStyle(color: Nova.secondary, fontSize: 15, height: 1.6);
+    if (text.length > 50) {
+      return Text(text, textAlign: TextAlign.center, style: style);
+    }
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(text, maxLines: 1, softWrap: false, style: style),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.page,
@@ -118,17 +132,6 @@ class DiaryPage extends StatelessWidget {
               28 + MediaQuery.paddingOf(context).bottom,
             ),
             children: [
-              Text(
-                t(
-                  '由 $assistantName 整理，可能不完整；只给你看，不会作为新的事实输入模型。',
-                  'Written by $assistantName and may be incomplete. For your eyes only; it never becomes model memory.',
-                ),
-                style: TextStyle(
-                  color: Nova.tertiary,
-                  fontSize: 12,
-                  height: 1.5,
-                ),
-              ),
               if (rows.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 80),
@@ -140,15 +143,7 @@ class DiaryPage extends StatelessWidget {
                         color: Nova.tertiary,
                       ),
                       const SizedBox(height: 12),
-                      Text(
-                        emptyText(),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 15,
-                          height: 1.6,
-                        ),
-                      ),
+                      _empty(emptyText()),
                     ],
                   ),
                 ),
@@ -244,10 +239,10 @@ class DiaryPage extends StatelessWidget {
       await onDelete!(entry.id);
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(t('删除失败，请重试', 'Could not delete. Please retry.')),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: t('删除失败，请重试', 'Could not delete. Please retry.'),
+          tone: NovaNoticeTone.error,
         );
       }
     }

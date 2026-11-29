@@ -23,6 +23,7 @@ import '../context/profile_entries.dart';
 import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import 'profile/profile_view.dart' show ProfileItem;
+import 'nova_notice.dart';
 
 /// Readable source messages behind a local profile [item], oldest first.
 /// Only references the repository still vouches for are opened.
@@ -819,23 +820,21 @@ class LocalProfileResults extends StatelessWidget
                         mutate: adoptTodo!,
                       );
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(t('已加入待办', 'Added to to-dos')),
-                          ),
+                        NovaFloatingNotice.show(
+                          context,
+                          title: t('已加入待办', 'Added to to-dos'),
+                          tone: NovaNoticeTone.success,
                         );
                       }
                     } catch (_) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              t(
-                                '未能加入待办，请确认原文仍可访问后重试。',
-                                'Could not add to to-dos. Check that the source messages are still available and retry.',
-                              ),
-                            ),
+                        NovaFloatingNotice.show(
+                          context,
+                          title: t(
+                            '未能加入待办，请确认原文仍可访问后重试。',
+                            'Could not add to to-dos. Check that the source messages are still available and retry.',
                           ),
+                          tone: NovaNoticeTone.error,
                         );
                       }
                     }

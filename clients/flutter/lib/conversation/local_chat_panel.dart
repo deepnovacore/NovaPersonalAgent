@@ -64,6 +64,7 @@ import '../services/preferences.dart';
 import '../voice/auto_read.dart';
 import '../voice/speech_player.dart';
 import '../voice/tts_failure_copy.dart';
+import '../ui/nova_notice.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -331,6 +332,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       kept: Map.of(_savedDrafts),
     );
     input.addListener(_draftChanged);
+    input.addListener(_draftEmptied);
+    _inputFocus.addListener(_settleComposer);
     widget.bottomReserve?.addListener(_reserveChanged);
     if (widget.dictationAudio != null &&
         widget.requestMicrophone != null &&
@@ -381,6 +384,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _modelSub?.cancel();
     _modelSub = widget.host.settings.changes.listen((_) => _readModel());
     _accountSub ??= ChatGptAccounts.changes.stream.listen((_) => _readModel());
+  }
+
+  /// Voice comes back once the text is gone (cleared or sent).
+  void _draftEmptied() {
+    if (input.text.isEmpty) _settleComposer();
   }
 
   void _draftChanged() {
@@ -514,15 +522,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       _checkDictation();
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            t(
-              '语音设置暂时读不到，过一会儿再试试。',
-              'I can’t read the speech settings right now. Try again in a moment.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: t(
+          '语音设置暂时读不到，过一会儿再试试。',
+          'I can’t read the speech settings right now. Try again in a moment.',
         ),
+        tone: NovaNoticeTone.error,
       );
     }
   }
@@ -739,17 +745,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     );
     if (AutoRead.failureNoticed || !mounted) return;
     AutoRead.failureNoticed = true;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        key: const ValueKey('autoRead.failed'),
-        content: Text(
+    NovaFloatingNotice.show(
+      context,
+      title:
           ttsFailureText(result.code, t) ??
-              t(
-                '这条回复没能朗读出来，请在语音设置里检查朗读声音。',
-                'Couldn’t read that reply aloud. Check the read-aloud voice in voice settings.',
-              ),
-        ),
-      ),
+          t(
+            '这条回复没能朗读出来，请在语音设置里检查朗读声音。',
+            'Couldn’t read that reply aloud. Check the read-aloud voice in voice settings.',
+          ),
+      tone: NovaNoticeTone.error,
     );
   }
 
@@ -846,6 +850,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
     _mode.dispose();
+    _inputFocus.removeListener(_settleComposer);
+    input.removeListener(_draftEmptied);
     _inputFocus.dispose();
     input.dispose();
     scroll.dispose();
@@ -1058,15 +1064,17 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final model = config?.model;
     if (support == VisionSupport.unknown && model != null) {
       if (_unknownVisionShown.add(model)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                '还不确定「$model」能不能看图。如果回复和图片对不上，换一个支持看图的模型。',
-                'I’m not sure “$model” can read images. If the reply misses the picture, switch to a model with vision.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '还不确定「$model」能不能看图',
+            'I’m not sure “$model” can read images',
           ),
+          detail: t(
+            '如果回复和图片对不上，换一个支持看图的模型',
+            'If the reply misses the picture, switch to a model with vision',
+          ),
+          tone: NovaNoticeTone.warning,
         );
       }
       return true;
@@ -1166,15 +1174,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       _showAttachments();
     }
     if (failed && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            t(
-              '有图片没能读取。可以发 JPG、PNG、WebP、GIF，每张不超过 10 MiB。',
-              'Some images couldn’t be read. Send JPG, PNG, WebP or GIF, up to 10 MiB each.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: t('有图片没能读取', 'Some images couldn’t be read'),
+        detail: t(
+          '可以发 JPG、PNG、WebP、GIF，每张不超过 10 MiB',
+          'Send JPG, PNG, WebP or GIF, up to 10 MiB each',
         ),
+        tone: NovaNoticeTone.error,
       );
     }
   }
@@ -1243,15 +1250,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                '这个文件我打不开。可以发 PDF、XLSX、CSV、TXT、MD、JSON，每个不超过 25 MiB。',
-                'I can’t open that file. Send PDF, XLSX, CSV, TXT, MD or JSON, up to 25 MiB each.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t('这个文件我打不开', 'I can’t open that file'),
+          detail: t(
+            '可以发 PDF、XLSX、CSV、TXT、MD、JSON，每个不超过 25 MiB',
+            'Send PDF, XLSX, CSV, TXT, MD or JSON, up to 25 MiB each',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
@@ -1319,9 +1325,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   /// the developer test cases.
   Future<void> sendPreset(String text) async {
     if (!mounted) return;
-    void tell(String zh, String en) => ScaffoldMessenger.of(
+    void tell(String zh, String en) => NovaFloatingNotice.show(
       context,
-    ).showSnackBar(SnackBar(content: Text(t(zh, en))));
+      title: t(zh, en),
+      tone: NovaNoticeTone.info,
+    );
     if (widget.host.busy) {
       tell(
         '另一项任务正在处理，等它结束再试。',
@@ -1362,15 +1370,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           }
         } catch (_) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  t(
-                    '我还在说上一句，等我说完再发。草稿给你留着。',
-                    'I’m still finishing my last sentence. Send it once I’m done; your draft is kept.',
-                  ),
-                ),
+            NovaFloatingNotice.show(
+              context,
+              title: t(
+                '我还在说上一句，等我说完再发',
+                'I’m still finishing my last sentence',
               ),
+              detail: t('草稿给你留着', 'Send it once I’m done; your draft is kept'),
+              tone: NovaNoticeTone.warning,
             );
           }
         }
@@ -1378,15 +1385,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       return;
     }
     if (host.busy) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            t(
-              '另一项任务正在处理，草稿已保留，请稍后发送。',
-              'Another task is running. Your draft is kept; send it when that task finishes.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: t(
+          '另一项任务正在处理，草稿已保留，请稍后发送。',
+          'Another task is running. Your draft is kept; send it when that task finishes.',
         ),
+        tone: NovaNoticeTone.warning,
       );
       return;
     }
@@ -1446,15 +1451,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       if (!mounted) return;
       if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                '这条没发出去，草稿还在，等一下再试试。',
-                'That didn’t send. Your draft is still here; try again in a moment.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '这条没发出去，草稿还在，等一下再试试。',
+            'That didn’t send. Your draft is still here; try again in a moment.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
       return;
@@ -2156,15 +2159,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 '通话中暂不支持附件',
                 'Attachments are unavailable during a call',
               ),
-              onPressed: () => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                SnackBar(
-                  content: Text(
-                    t(
-                      '通话中暂不支持附件，挂断后可上传。',
-                      'Attachments are unavailable during a call. Hang up to attach files.',
-                    ),
-                  ),
+              onPressed: () => NovaFloatingNotice.show(
+                context,
+                title: t(
+                  '通话中暂不支持附件，挂断后可上传。',
+                  'Attachments are unavailable during a call. Hang up to attach files.',
                 ),
+                tone: NovaNoticeTone.warning,
               ),
               icon: Icon(LucideIcons.plus, size: 22, color: Nova.secondary),
             )

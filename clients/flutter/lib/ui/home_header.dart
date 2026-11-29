@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../persona/persona.dart';
 import 'pet_avatar.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// Height of [NovaHomeHeader] below the status bar.
 const novaHomeHeaderHeight = 120.0;
@@ -200,37 +201,67 @@ String _presenceLabel(String name, String language, bool onDevice) {
 
 /// One line saying the conversation runs on this phone.
 void showOnDeviceNote(BuildContext context, String language) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  messenger?.hideCurrentSnackBar();
-  messenger?.showSnackBar(
-    SnackBar(
-      duration: const Duration(seconds: 2),
-      behavior: SnackBarBehavior.floating,
-      content: Text(
-        language == 'zh' ? '正在用这台手机上的模型' : 'Using this phone’s own model',
-      ),
-    ),
+  NovaFloatingNotice.show(
+    context,
+    title: language == 'zh' ? '正在用这台手机上的模型' : 'Using this phone’s own model',
+    duration: const Duration(seconds: 2),
   );
 }
 
-/// The 6 pt mint dot that marks a conversation or call running on this
-/// phone's own models. A tap explains it.
+/// Marks a conversation or call running on this phone's own models: a mint
+/// dot and the word 端侧, so it is noticed. A tap switches the model when the
+/// shell has said how ([openModels]); otherwise it explains.
 class OnDeviceDot extends StatelessWidget {
   const OnDeviceDot({super.key, required this.language});
   final String language;
 
+  /// Opens the chat model settings; set once by the app shell.
+  static VoidCallback? openModels;
+
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    key: const ValueKey('home.onDevice'),
-    behavior: HitTestBehavior.opaque,
-    onTap: () => showOnDeviceNote(context, language),
-    // A larger target than the dot itself.
-    child: Padding(
-      padding: const EdgeInsets.all(4),
-      child: Container(
-        width: 6,
-        height: 6,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: Nova.mint),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: language == 'zh' ? '正在用端侧模型，点按切换' : 'On-device model. Tap to switch',
+    child: GestureDetector(
+      key: const ValueKey('home.onDevice'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        final open = openModels;
+        open == null ? showOnDeviceNote(context, language) : open();
+      },
+      // A larger target than the pill itself.
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
+          decoration: BoxDecoration(
+            color: Nova.inset,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Nova.mint,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                language == 'zh' ? '端侧' : 'On-device',
+                style: TextStyle(
+                  color: Nova.secondary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     ),
   );

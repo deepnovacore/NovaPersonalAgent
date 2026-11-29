@@ -122,6 +122,7 @@ import '../agent_core/ios_model_client.dart';
 import '../agent_core/model_activity.dart';
 import '../context/evidence_source.dart';
 import '../context/local_evidence_sources.dart';
+import '../local_models/tool_intent.dart';
 import '../local_models/local_model_catalog.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
@@ -140,6 +141,8 @@ import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
 import 'quick_entry_page.dart';
 import 'dev_test_cases.dart';
+import '../experience/get_started.dart';
+import '../conversation/task_titles.dart';
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
@@ -148,6 +151,7 @@ import 'package:path_provider/path_provider.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
+import 'nova_notice.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -430,6 +434,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   AgentCoreHost? agentCore;
   TaskOutcomeNotifier? _taskNotifier;
+  TaskTitler? _taskTitler;
+  AgentCoreHost? _hintHost;
   LocalMemoryStore? _localMemory;
 
   /// The photo library as tagged on this phone (iOS, personal standalone
@@ -610,16 +616,66 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final id = await ScheduleWake.takeOpened();
     final host = agentCore;
     if (id == null || !mounted || host == null) return;
-    if (id == ConversationStore.mainId) {
-      setState(() => _tab = HomeTab.chat);
+    _openTask(id);
+  }
+
+  /// Conversations already told the on-device model has no tools.
+  final _toolHinted = <String>{};
+
+  /// The on-device model has no tools: when a message plainly needs them,
+  /// say so once per conversation, with the way to a cloud model.
+  void _hintToolsOnDevice() {
+    final host = agentCore;
+    final id = host?.activeConversationId;
+    if (host == null || !host.busy || id == null || !_chatOnDevice.value) {
       return;
     }
-    if (!host.store.conversations.any((c) => c['id'] == id)) return;
+    if (_toolHinted.contains(id)) return;
+    final row = host.store.conversations
+        .where((c) => c['id'] == id)
+        .firstOrNull;
+    final last = (row?['messages'] as List? ?? [])
+        .whereType<Map>()
+        .where((m) => m['role'] == 'user')
+        .lastOrNull;
+    final text = last?['content'];
+    if (text is! String || !needsTools(text)) return;
+    _toolHinted.add(id);
+    NovaFloatingNotice.show(
+      context,
+      title: _t('端侧模型用不了工具', 'The on-device model has no tools'),
+      detail: _t(
+        '待办、日程、搜索这类事要换成云端模型',
+        'To-dos, calendar and search need a cloud model',
+      ),
+      tone: NovaNoticeTone.warning,
+      actionLabel: _t('换云端', 'Switch'),
+      onAction: () => unawaited(_openSetting('chat_model')),
+    );
+  }
+
+  /// Opens a task from anywhere: a notice, a notification or a link. Pages
+  /// pushed over the home screen (settings, the drawer's pages) are closed
+  /// first, or the switch would happen out of sight underneath them.
+  bool _openTask(String id) {
+    final host = agentCore;
+    if (!mounted || host == null) return false;
+    final main = id == ConversationStore.mainId;
+    if (!main && !host.store.conversations.any((c) => c['id'] == id)) {
+      return false;
+    }
+    Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
+    _scaffold.currentState?.closeDrawer();
     setState(() {
-      taskChatId = id;
-      _taskOpen = true;
-      _tab = HomeTab.tasks;
+      if (main) {
+        _tab = HomeTab.chat;
+      } else {
+        taskChatId = id;
+        _taskOpen = true;
+        _tab = HomeTab.tasks;
+      }
     });
+    return true;
   }
 
   /// Moves what was shared to Nova from outside the app into the main chat.
@@ -649,15 +705,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _moreShared = true;
           if (_sharedWaitShown) return;
           _sharedWaitShown = true;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                _t(
-                  '有分享给 Nova 的内容，发完当前输入后再回来就会放进来',
-                  'Something was shared to Nova; it comes in once what you are typing is sent',
-                ),
-              ),
+          NovaFloatingNotice.show(
+            context,
+            title: _t('有分享给 Nova 的内容', 'Something was shared to Nova'),
+            detail: _t(
+              '发完当前输入后再回来就会放进来',
+              'It comes in once what you are typing is sent',
             ),
+            tone: NovaNoticeTone.info,
           );
           return;
         }
@@ -677,6 +732,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void initState() {
     super.initState();
+    OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     unawaited(_mcp.reload());
@@ -842,22 +898,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   void _offlineVoiceAdopted(LocalVoiceAdoption adoption) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        key: const ValueKey('offlineVoice.adopted'),
-        duration: const Duration(seconds: 8),
-        content: Text(
-          adoption.adopted?.localFastLlm == true
-              ? _t('通话已改为全程离线', 'Calls now run fully offline')
-              : _t('已改用离线语音', 'Now using offline voice'),
-        ),
-        action: SnackBarAction(
-          key: const ValueKey('offlineVoice.undo'),
-          label: _t('撤销', 'Undo'),
-          onPressed: () => unawaited(_undoOfflineVoice(adoption)),
-        ),
-      ),
+    NovaFloatingNotice.show(
+      context,
+      title: adoption.adopted?.localFastLlm == true
+          ? _t('通话已改为全程离线', 'Calls now run fully offline')
+          : _t('已改用离线语音', 'Now using offline voice'),
+      tone: NovaNoticeTone.success,
+      actionLabel: _t('撤销', 'Undo'),
+      onAction: () => unawaited(_undoOfflineVoice(adoption)),
+      actionButtonKey: const ValueKey('offlineVoice.undo'),
+      duration: const Duration(seconds: 8),
     );
   }
 
@@ -866,17 +916,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await OfflineVoiceAutoEnable.markDeclined();
     final restored = await voiceSettings.undoLocalVoice(adoption);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          restored
-              ? _t('已改回原来的语音设置', 'Voice settings restored')
-              : _t(
-                  '语音设置之后又改过，没有撤销',
-                  'Voice settings changed since, so nothing was undone',
-                ),
-        ),
-      ),
+    NovaFloatingNotice.show(
+      context,
+      title: restored
+          ? _t('已改回原来的语音设置', 'Voice settings restored')
+          : _t(
+              '语音设置之后又改过，没有撤销',
+              'Voice settings changed since, so nothing was undone',
+            ),
+      tone: restored ? NovaNoticeTone.success : NovaNoticeTone.warning,
     );
   }
 
@@ -1000,10 +1048,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             profileAccessChanged: _profileAccessChanged,
             additionalContext: (model) async {
               if (_experience) return _personaContext;
+              // The main chat uses the chat scope; every other conversation
+              // is a task.
+              final active = agentCore?.activeConversationId;
               return personaContext(
                     PersonaStore.shared.persona,
                     language: language,
                     userName: UserNameStore.shared.name,
+                    scope: active == null || active == ConversationStore.mainId
+                        ? PersonaScope.chat
+                        : PersonaScope.tasks,
                   ) ??
                   '';
             },
@@ -1018,6 +1072,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               () => ModelActivity.track(
                 iosTasks == null ? ModelClient() : IosModelClient(),
               ),
+              // The on-device model replaces the host's system messages, so
+              // the persona is handed to it here (it only ever chats).
+              persona: () => _experience
+                  ? null
+                  : personaLocalContext(
+                      PersonaStore.shared.persona,
+                      language: language,
+                      userName: UserNameStore.shared.name,
+                    ),
             ),
             registry: _experience
                 ? ToolRegistry(
@@ -1094,7 +1157,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             await const NativeLocalAgent().call('query', input)
                                 as Map,
                           ),
-                    writeNative: android
+                    // Android and iOS both write the system Calendar directly
+                    // (iOS through EventKit), after the user confirmed.
+                    writeNative: android || iosTasks != null
                         ? (input) => saveNativeCalendar(
                             const NativeLocalAgent(),
                             input,
@@ -1148,6 +1213,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           unawaited(_takeShared());
           unawaited(_takeOpenedTask());
         });
+        // Get started asked to go on to the model settings.
+        if (GetStartedHandoff.take() != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_openSetting('model_services'));
+          });
+        }
+        _hintHost?.removeListener(_hintToolsOnDevice);
+        _hintHost = host..addListener(_hintToolsOnDevice);
+        _taskTitler?.dispose();
+        _taskTitler = TaskTitler(
+          host,
+          model: settingsDiaryModel(host.settings),
+          language: () => language,
+        );
         _taskNotifier = TaskOutcomeNotifier(
           host,
           onForeground: _showTaskNotice,
@@ -1506,29 +1585,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }
       if (ended && isVoiceIdleEnd(call.error)) {
         // The compact bar is gone with the call; say why it ended.
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 10),
-            content: Text(
-              _t(
-                '通话因长时间静音已自动结束，可随时重新开始。',
-                'The call ended after a long silence. Start it again any time.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '通话因长时间静音已自动结束，可随时重新开始。',
+            'The call ended after a long silence. Start it again any time.',
           ),
+          tone: NovaNoticeTone.info,
+          duration: const Duration(seconds: 10),
         );
       }
       final cleanupError = call?.cleanupError;
       if (cleanupError != null && cleanupError != _reportedCleanupError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '通话没完全关掉，麦克风可能还开着。可以从通知栏结束它。',
-                'The call didn’t fully close; the microphone may still be on. End it from the notification.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '通话没完全关掉，麦克风可能还开着',
+            'The call didn’t fully close; the microphone may still be on',
           ),
+          detail: _t('可以从通知栏结束它', 'End it from the notification'),
+          tone: NovaNoticeTone.error,
         );
       }
       _reportedCleanupError = cleanupError;
@@ -1633,12 +1709,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (send != null) unawaited(_sendWhenShown(id, send));
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t('新话题没开成，再试一次？', 'Couldn’t start a new chat. Try again?'),
-            ),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('新话题没开成，再试一次？', 'Couldn’t start a new chat. Try again?'),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
@@ -1662,15 +1736,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     if (agentCore == null || chatId == null) {
       // Nothing to hold the text yet; say so instead of dropping the tap.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _t(
-              'Nova 还在准备，稍等再点一次。',
-              'Nova is still getting ready. Tap again in a moment.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: _t(
+          'Nova 还在准备，稍等再点一次。',
+          'Nova is still getting ready. Tap again in a moment.',
         ),
+        tone: NovaNoticeTone.warning,
       );
       return;
     }
@@ -1718,10 +1790,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_t('没打开这件事，再试一次？', 'Couldn’t open that. Try again?')),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('没打开这件事，再试一次？', 'Couldn’t open that. Try again?'),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
@@ -1779,15 +1851,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       await sources.replaceSnapshot(result, storage, current);
     } catch (_) {
       if (mounted && current()) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法重新提取。请检查体验码、额度或网络，已保存的资料仍可查看。',
-                'Couldn’t re-extract. Check the experience code, quota or network; saved data is still available.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('无法重新提取', 'Couldn’t re-extract'),
+          detail: _t(
+            '请检查体验码、额度或网络，已保存的资料仍可查看',
+            'Check the experience code, quota or network; saved data is still available',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
@@ -1984,15 +2055,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       diary.setEnabled(selected);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法保存日记设置，请重试。',
-                'Could not save the diary setting. Please retry.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法保存日记设置，请重试。',
+            'Could not save the diary setting. Please retry.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -2127,28 +2196,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         (_tab == HomeTab.tasks && _taskOpen && taskChatId == notice.id)) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        content: Text(notice.title),
-        action: SnackBarAction(
-          label: _t('查看', 'View'),
-          onPressed: () {
-            if (!mounted ||
-                !(agentCore?.store.conversations.any(
-                      (c) => c['id'] == notice.id,
-                    ) ??
-                    false)) {
-              return;
-            }
-            setState(() {
-              taskChatId = notice.id;
-              _taskOpen = true;
-              _tab = HomeTab.tasks;
-            });
-          },
-        ),
-      ),
+    NovaFloatingNotice.show(
+      context,
+      title: notice.title,
+      detail: notice.body,
+      tone: notice.failed ? NovaNoticeTone.error : NovaNoticeTone.success,
+      actionLabel: _t('查看', 'View'),
+      onAction: () => _openTask(notice.id),
     );
   }
 
@@ -2404,10 +2458,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   ProfileView _withRemark(ProfileView view) {
     final remark = _remark, persona = _ownPersona?.persona;
     if (remark == null || persona == null) return view;
-    final input = (
-      name: persona.name,
-      style: persona.style,
-      profile: profileRemarkText(view.remarkSource),
+    final input = profileRemarkInputFor(
+      persona,
+      profileRemarkText(view.remarkSource),
     );
     if (input.profile.isNotEmpty) {
       scheduleMicrotask(() => remark.refresh(input));
@@ -2641,6 +2694,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _artifactSearch.dispose();
     _chatHeaderCollapsed.dispose();
     _chatOnDevice.dispose();
+    OnDeviceDot.openModels = null;
     unawaited(_credentialChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
@@ -2697,6 +2751,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     localSchedules?.dispose();
     _petAvatarStore?.dispose();
     _taskNotifier?.dispose();
+    _taskTitler?.dispose();
+    _hintHost?.removeListener(_hintToolsOnDevice);
     if (widget.agentCore == null) agentCore?.dispose();
     unawaited(_localMemory?.close());
     emptyStore.dispose();
@@ -2800,21 +2856,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void _overlayPermissionHint() {
     final companion = _companion;
     if (!mounted || companion == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        showCloseIcon: true,
-        content: Text(
-          _t(
-            '允许 NovaCore 显示在其他应用上层后，切到别的 App 时也能看到任务进度。',
-            'Allow NovaCore to display over other apps to see task progress while you use other apps.',
-          ),
-        ),
-        action: SnackBarAction(
-          label: _t('去允许', 'Allow'),
-          onPressed: () => unawaited(
-            companion.requestOverlayPermission().catchError((Object _) {}),
-          ),
-        ),
+    NovaFloatingNotice.show(
+      context,
+      title: _t(
+        '允许 NovaCore 显示在其他应用上层后，切到别的 App 时也能看到任务进度。',
+        'Allow NovaCore to display over other apps to see task progress while you use other apps.',
+      ),
+      tone: NovaNoticeTone.warning,
+      actionLabel: _t('去允许', 'Allow'),
+      onAction: () => unawaited(
+        companion.requestOverlayPermission().catchError((Object _) {}),
       ),
     );
   }
@@ -3117,8 +3168,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('没清掉，再试一次？', 'Didn’t clear. Try again?'))),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('没清掉，再试一次？', 'Didn’t clear. Try again?'),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -3130,6 +3183,47 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     centerTitle: true,
     leadingWidth: 56,
     automaticallyImplyLeading: false,
+    // The task's name: written after its first turn, the first message
+    // until then.
+    title: ListenableBuilder(
+      listenable: Listenable.merge([?agentCore?.store, _chatOnDevice]),
+      builder: (context, _) {
+        final row = agentCore?.store.conversations
+            .where((c) => c['id'] == taskChatId)
+            .firstOrNull;
+        if (row == null) return const SizedBox.shrink();
+        final hasMessage = (row['messages'] as List? ?? []).isNotEmpty;
+        return AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          child: !hasMessage && row['title'] is! String
+              ? const SizedBox.shrink()
+              : Text(
+                  taskTitle(row, language),
+                  key: ValueKey(row['title'] ?? 'first'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+        );
+      },
+    ),
+    actions: [
+      ValueListenableBuilder<bool>(
+        valueListenable: _chatOnDevice,
+        builder: (context, onDevice, _) => onDevice
+            ? Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: OnDeviceDot(language: language),
+              )
+            : const SizedBox(width: 56),
+      ),
+    ],
     leading: IconButton(
       tooltip: _t('所有任务', 'All tasks'),
       icon: const Icon(LucideIcons.chevronLeft, size: 23),

@@ -9,6 +9,7 @@ import '../local_models/local_model_manager.dart';
 import '../local_models/local_model_selections.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// A download size in the reader's units: "1.74 GB", "313 MB".
 String localModelSize(int bytes) => bytes >= 1000000000
@@ -423,12 +424,13 @@ class _LocalModelRowState extends State<LocalModelRow> {
   /// False, with the reason shown, while the engines may be in use.
   bool _mayDelete() {
     if (widget.canDelete?.call() != false) return true;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          t('先结束当前的对话或通话，再删除。', 'Finish the chat or call first, then delete.'),
-        ),
+    NovaFloatingNotice.show(
+      context,
+      title: t(
+        '先结束当前的对话或通话，再删除。',
+        'Finish the chat or call first, then delete.',
       ),
+      tone: NovaNoticeTone.warning,
     );
     return false;
   }

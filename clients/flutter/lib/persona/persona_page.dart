@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/local_diary.dart' show DiaryModel;
 import '../ui/components.dart';
 import '../ui/pet_avatar.dart';
+import '../ui/nova_notice.dart';
 import '../ui/theme.dart';
 import 'persona.dart';
 import 'persona_draft.dart';
@@ -151,32 +152,36 @@ class _PersonaPageState extends State<PersonaPage> {
     String text, {
     Future<void> Function()? undo,
     VoidCallback? closed,
+    NovaNoticeTone? tone,
   }) {
-    final messenger = ScaffoldMessenger.of(context);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
     final undoLabel = t('撤销', 'Undo');
     final failed = t('没能撤销，它刚刚又被改过。', 'Couldn’t undo; it changed again since.');
-    messenger.hideCurrentSnackBar();
-    final bar = messenger.showSnackBar(
-      SnackBar(
-        persist: false,
-        duration: Duration(seconds: undo == null ? 4 : 6),
-        content: Text(text),
-        action: undo == null
-            ? null
-            : SnackBarAction(
-                label: undoLabel,
-                onPressed: () => unawaited(
-                  undo().catchError((Object _) {
-                    // The page may be long gone by the time undo is refused.
-                    if (messenger.mounted) {
-                      messenger.showSnackBar(SnackBar(content: Text(failed)));
-                    }
-                  }),
-                ),
-              ),
-      ),
+    NovaFloatingNotice.showIn(
+      overlay,
+      title: text,
+      tone:
+          tone ??
+          (undo == null ? NovaNoticeTone.error : NovaNoticeTone.success),
+      duration: Duration(seconds: undo == null ? 4 : 6),
+      actionLabel: undo == null ? null : undoLabel,
+      onAction: undo == null
+          ? null
+          : () => unawaited(
+              undo().catchError((Object _) {
+                // The page may be long gone by the time undo is refused.
+                if (overlay.mounted) {
+                  NovaFloatingNotice.showIn(
+                    overlay,
+                    title: failed,
+                    tone: NovaNoticeTone.error,
+                  );
+                }
+              }),
+            ),
+      onClosed: closed,
     );
-    if (closed != null) unawaited(bar.closed.then((_) => closed()));
   }
 
   /// One change at a time: a second tap while the first is being written is
@@ -550,6 +555,7 @@ class _PersonaPageState extends State<PersonaPage> {
                 ),
               ],
             ),
+            _strength(persona),
             _ideaField(),
             ..._ideaResult(),
             _importRow(),
@@ -563,6 +569,91 @@ class _PersonaPageState extends State<PersonaPage> {
         ],
       ),
     ),
+  );
+
+  Future<void> _setStrength(PersonaStrength? value) async {
+    final store = widget.persona;
+    if (value == null || store == null || _applying) return;
+    setState(() => _applying = true);
+    try {
+      await store.updateStrength(strength: value);
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
+  }
+
+  /// The one reply a level would give, so the setting shows what it does.
+  String _strengthLine(Persona persona) {
+    switch (persona.strength) {
+      case PersonaStrength.off:
+        return t(
+          '明天上午 10 点提醒你交报销。',
+          'I’ll remind you to file your expenses at 10 am tomorrow.',
+        );
+      case PersonaStrength.light:
+        return t(
+          '明天上午 10 点提醒你交报销，记下了。',
+          'I’ll remind you to file your expenses at 10 am tomorrow. Noted.',
+        );
+      case PersonaStrength.standard:
+        final id =
+            persona.preset ??
+            (persona.name.trim() == defaultAssistantName ? 'nova' : null);
+        final line = switch (id) {
+          'nova' => t(
+            '好的，明天上午 10 点提醒你交报销，到时候我叫你。',
+            'Got it. I’ll remind you at 10 am tomorrow to file your expenses.',
+          ),
+          'sprig' => t(
+            '记下了，明天上午 10 点提醒你交报销，先把票据理一理就好。',
+            'Noted. I’ll remind you at 10 am tomorrow; just sort the receipts first.',
+          ),
+          'mallow' => t(
+            '好哒，明天上午 10 点提醒你交报销，别担心，我记着呢。',
+            'Okie, I’ll remind you at 10 am tomorrow to file your expenses. No worries, I’ve got it.',
+          ),
+          'pip' => t(
+            '收到！明天上午 10 点提醒你交报销，票据别忘了带。',
+            'Got it! Reminder set for 10 am tomorrow to file your expenses. Bring the receipts.',
+          ),
+          _ => null,
+        };
+        return line ??
+            t(
+              '明天上午 10 点提醒你交报销，记下了。会按你设的性格来说。',
+              'I’ll remind you to file your expenses at 10 am tomorrow, in the personality you set.',
+            );
+    }
+  }
+
+  Widget _strength(Persona persona) => NovaSection(
+    header: t('人设强度', 'Persona strength'),
+    surface: Nova.sheetCell,
+    children: [
+      Container(
+        color: Nova.sheetCell,
+        padding: const EdgeInsets.all(10),
+        child: CupertinoSlidingSegmentedControl<PersonaStrength>(
+          key: const ValueKey('persona.strength'),
+          groupValue: persona.strength,
+          children: {
+            PersonaStrength.off: Text(t('关', 'Off')),
+            PersonaStrength.light: Text(t('轻', 'Light')),
+            PersonaStrength.standard: Text(t('标准', 'Standard')),
+          },
+          onValueChanged: _setStrength,
+        ),
+      ),
+      Container(
+        key: const ValueKey('persona.strength.example'),
+        color: Nova.sheetCell,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+        child: Text(
+          _strengthLine(persona),
+          style: TextStyle(color: Nova.text, fontSize: 15, height: 1.4),
+        ),
+      ),
+    ],
   );
 
   Widget _portrait() {

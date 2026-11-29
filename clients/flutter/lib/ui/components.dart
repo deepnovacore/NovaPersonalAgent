@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'local_dialog.dart';
 import 'strings.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// iOS inset-grouped section in Nova colours.
 class NovaSection extends StatelessWidget {
@@ -741,6 +742,7 @@ class NovaNotice extends StatelessWidget {
   const NovaNotice(this.text, {super.key, this.tone = NovaTone.danger});
   final String text;
   final NovaTone tone;
+
   @override
   Widget build(BuildContext context) {
     final color = tone == NovaTone.warning ? Nova.amber : Nova.red;
@@ -1135,14 +1137,12 @@ class MessageHold extends StatelessWidget {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: copy));
         if (!context.mounted) return;
-        ScaffoldMessenger.maybeOf(context)
-          ?..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(_t('已复制', 'Copied')),
-              duration: const Duration(milliseconds: 1200),
-            ),
-          );
+        NovaFloatingNotice.show(
+          context,
+          title: _t('已复制', 'Copied'),
+          tone: NovaNoticeTone.success,
+          duration: const Duration(milliseconds: 1500),
+        );
       case 'regenerate':
         onRegenerate?.call();
     }

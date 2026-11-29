@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
+import 'nova_notice.dart';
 
 /// Width of the small picture and of the expanded one.
 const pipCollapsedWidth = 96.0;
@@ -295,8 +296,10 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
   Future<void> _command(Future<void> Function() command) async {
     await command();
     if (!mounted || !tracker.actionFailed) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(t('操作没有成功，请重试。', 'That didn’t work. Try again.'))),
+    NovaFloatingNotice.show(
+      context,
+      title: t('操作没有成功，请重试。', 'That didn’t work. Try again.'),
+      tone: NovaNoticeTone.error,
     );
   }
 

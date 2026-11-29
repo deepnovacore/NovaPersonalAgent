@@ -188,15 +188,21 @@ class MyOverview extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               profile ??
-                  Text(
-                    t(
-                      '我还在认识你。多聊几次，我会把记住的你写在这里。',
-                      'I’m still getting to know you. Chat a little more and I’ll write down what I learn here.',
-                    ),
-                    style: TextStyle(
-                      color: Nova.secondary,
-                      fontSize: 14,
-                      height: 1.5,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      t(
+                        '还在认识你，多聊几次就有了',
+                        'Still getting to know you. Chat a bit more.',
+                      ),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        color: Nova.secondary,
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
                     ),
                   ),
             ],

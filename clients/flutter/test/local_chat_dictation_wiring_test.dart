@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'support/fake_audio.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 
 class _ComposerFixture {
   final audio = FakeAudio();
@@ -125,7 +126,7 @@ void main() {
     await tester.pumpAndSettle();
     final hint = find.text('按住说话，松开转文字');
     expect(hint, findsOneWidget);
-    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byKey(NovaFloatingNotice.key), findsNothing);
     expect(
       tester.getBottomLeft(hint).dy,
       lessThan(tester.getTopLeft(find.byType(DictationPad)).dy),
@@ -230,9 +231,7 @@ void main() {
     expect(state.input.text, '讲完的话');
     refuse = false;
     // The failure notice floats over the composer until dismissed.
-    tester
-        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
-        .removeCurrentSnackBar();
+    NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('发送'));
     await tester.pump();

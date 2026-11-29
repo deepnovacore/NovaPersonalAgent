@@ -74,7 +74,9 @@ void main() {
     test(
       'saving and reading back keeps the local provider credential-free',
       () async {
-        final settings = VoiceSettings();
+        final settings = VoiceSettings(
+          localInstalled: (id) async => id == iosDefaultAsrId,
+        );
         await settings.saveAsr(
           provider: SpeechProvider.local,
           asr: _localAsr.asr,

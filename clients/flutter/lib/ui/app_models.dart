@@ -22,9 +22,11 @@ extension _ModelRoutes on _WorkbenchShellState {
       // Said, never swallowed: a tap that does nothing reads as broken.
       final why = _chatModelBlock;
       if (why != null && mounted) {
-        ScaffoldMessenger.maybeOf(
+        NovaFloatingNotice.show(
           pageContext ?? context,
-        )?.showSnackBar(SnackBar(content: Text(why)));
+          title: why,
+          tone: NovaNoticeTone.info,
+        );
       }
       return;
     }
@@ -44,15 +46,13 @@ extension _ModelRoutes on _WorkbenchShellState {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '模型设置暂时读不到，再试一次？',
-                'I can’t read the model settings right now. Try again?',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '模型设置暂时读不到，再试一次？',
+            'I can’t read the model settings right now. Try again?',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -233,15 +233,13 @@ extension _ModelRoutes on _WorkbenchShellState {
                               }
                             } catch (_) {
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      _t(
-                                        '无法读取服务设置，请重试。',
-                                        'Could not read service settings. Try again.',
-                                      ),
-                                    ),
+                                NovaFloatingNotice.show(
+                                  context,
+                                  title: _t(
+                                    '无法读取服务设置，请重试。',
+                                    'Could not read service settings. Try again.',
                                   ),
+                                  tone: NovaNoticeTone.error,
                                 );
                               }
                             }
@@ -332,15 +330,13 @@ extension _ModelRoutes on _WorkbenchShellState {
           .whenComplete(stopWatching);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法读取服务设置，请重试。',
-                'Could not read service settings. Try again.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法读取服务设置，请重试。',
+            'Could not read service settings. Try again.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }

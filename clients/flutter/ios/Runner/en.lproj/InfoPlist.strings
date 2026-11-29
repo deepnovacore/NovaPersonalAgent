@@ -1,5 +1,6 @@
 /* Shown by iOS when NovaCore first asks for each permission. */
 "NSCalendarsFullAccessUsageDescription" = "When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.";
+"NSCalendarsWriteOnlyAccessUsageDescription" = "When you ask Nova to add something to your calendar, it asks you first, then creates the event.";
 "NSCalendarsUsageDescription" = "When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.";
 "NSRemindersFullAccessUsageDescription" = "When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.";
 "NSRemindersUsageDescription" = "When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.";

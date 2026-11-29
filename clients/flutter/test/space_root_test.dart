@@ -54,7 +54,10 @@ class PairingCatalog extends SpaceCatalog {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
-    SharedPreferences.setMockInitialValues({'language': 'zh'});
+    SharedPreferences.setMockInitialValues({
+      'language': 'zh',
+      'nova.get_started_done': true,
+    });
     SpaceNativeScope.resetForTesting();
     FlutterSecureStorage.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -119,7 +122,10 @@ void main() {
   testWidgets('Space chooser and creation use the selected language only', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({'language': 'en'});
+    SharedPreferences.setMockInitialValues({
+      'language': 'en',
+      'nova.get_started_done': true,
+    });
     final catalog = SpaceCatalog(persistence: MemorySpacePersistence());
     await tester.pumpWidget(
       MaterialApp(
@@ -135,11 +141,12 @@ void main() {
     await tester.tap(find.text('New Space'));
     await tester.pumpAndSettle();
     expect(find.text('Create a Space'), findsOneWidget);
-    expect(find.text('Name'), findsOneWidget);
-    expect(
-      find.text('新建 Space 不会带入旧 Space 的数据。要更换运行方式，请新建 Space。'),
-      findsNothing,
-    );
+    expect(find.text('Where should Nova run?'), findsOneWidget);
+    expect(find.text('On this phone'), findsOneWidget);
+    expect(find.text('Connect a computer'), findsOneWidget);
+    // No Spaces yet: nothing to warn about carrying over.
+    expect(find.textContaining('A new Space starts'), findsNothing);
+    expect(find.text('新建 Space 不会带入旧 Space 的数据。'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   for (final failure in [
@@ -416,12 +423,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('新建 Space'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'One');
+      await tester.tap(find.widgetWithText(FilledButton, '创建'));
+      await tester.pumpAndSettle();
+      expect(find.text('起个名字'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('space.name')), 'One');
       final submit = tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '创建独立 Space'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '创建').last)
           .onPressed!;
       submit();
-      submit();
+      await tester.pump();
       await tester.pump();
       expect(catalog.adds, 1);
       catalog.release.complete();
@@ -475,11 +485,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('新建 Space'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextField, '名称'), findsOneWidget);
-      await tester.tap(find.text('连接 Host'));
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('space.mode.client')));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextField, '名称'), findsNothing);
-      await tester.tap(find.text('扫描 Host 邀请码'));
+      await tester.tap(find.widgetWithText(FilledButton, '扫描邀请码'));
       await tester.pump();
       final detect = tester
           .widget<MobileScanner>(find.byType(MobileScanner))
@@ -489,7 +498,13 @@ void main() {
       detect(capture);
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.text('连接电脑'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('连接电脑'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text(fingerprint), findsOneWidget);
       expect(find.text('我的电脑'), findsOneWidget);
       expect(find.text('Space 名称'), findsOneWidget);

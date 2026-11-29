@@ -13,6 +13,7 @@ import 'package:nova_mobile/persona/persona_file.dart';
 import 'package:nova_mobile/persona/persona_page.dart';
 import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 
 const _reply =
     '{"style":"像个靠谱的老同学：说话简短务实，偶尔损你两句，但时间和结果照常说清楚。","summary":"简短、务实、有点毒舌","sample":"又熬到这个点？明早九点有会。"}';
@@ -48,6 +49,10 @@ void main() {
     VoidCallback? onModelServices,
     void Function(BuildContext)? onSamples,
   }) async {
+    // Room for the strength group above the cards.
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         home: PersonaPage(
@@ -84,6 +89,26 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('persona strength switches and the example line follows', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await stores();
+    await pump(tester, store: persona);
+    expect(find.text('人设强度'), findsOneWidget);
+    expect(find.text('明天上午 10 点提醒你交报销，记下了。'), findsOneWidget);
+    await tester.tap(find.text('关'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.strength, PersonaStrength.off);
+    expect(find.text('明天上午 10 点提醒你交报销。'), findsOneWidget);
+    await tester.tap(find.text('标准'));
+    await tester.pumpAndSettle();
+    expect(persona.persona.strength, PersonaStrength.standard);
+    expect(find.text('好的，明天上午 10 点提醒你交报销，到时候我叫你。'), findsOneWidget);
+  });
 
   testWidgets('a line becomes a personality only after a preview, and undo '
       'takes it back', (tester) async {
@@ -298,9 +323,7 @@ void main() {
     expect(avatar.hasCustom, isFalse);
     expect(persona.persona.name, defaultAssistantName);
     // The bar went up in real time; take it down so its timer goes too.
-    tester
-        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
-        .removeCurrentSnackBar();
+    NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
   });
 
@@ -423,12 +446,12 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     final undo = tester
-        .widget<SnackBarAction>(find.byType(SnackBarAction))
-        .onPressed;
+        .widget<GestureDetector>(find.byKey(NovaFloatingNotice.actionKey))
+        .onTap;
     // The persona moves on, so this undo will be refused as stale.
     await persona.apply(name: '小满', style: '');
     await tester.pumpWidget(const SizedBox());
-    undo();
+    undo!();
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
@@ -514,9 +537,7 @@ void main() {
     await choose('芽芽', () => persona.persona.preset == 'sprig');
     expect(persona.persona.name, '芽芽');
     expect(avatar.hasCustom, isTrue);
-    tester
-        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
-        .removeCurrentSnackBar();
+    NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
 
     await choose('诺诺', () => persona.persona.preset == 'nova');
@@ -538,9 +559,7 @@ void main() {
     await tester.pump();
     expect(persona.persona.preset, 'sprig');
     expect(avatar.hasCustom, isTrue);
-    tester
-        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
-        .removeCurrentSnackBar();
+    NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
   });
 

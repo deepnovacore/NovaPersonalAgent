@@ -140,6 +140,67 @@ class BottomAppBarTabs extends StatelessWidget {
   /// The composer above shares it (see [novaFloating]).
   static Color get _surface => Nova.dark ? Nova.cell : Nova.page;
 
+  /// Nova's key: an accent disc raised a little above the other glyphs, a ring
+  /// of the bar's own surface round it, and the solid bubble on it with the
+  /// star knocked out. Selected or not it is the same disc; only the opacity
+  /// drops. It overflows the 27 pt glyph slot upward, so the bar stays as tall.
+  Widget _chatBadge(bool selected) {
+    final accent = Nova.accent;
+    final top = Color.lerp(accent, Colors.white, .18)!;
+    return SizedBox(
+      key: const ValueKey('home-chat-badge'),
+      width: 46,
+      height: 27,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            top: -8,
+            left: 0,
+            child: Opacity(
+              opacity: selected ? 1 : .85,
+              child: Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _surface,
+                  boxShadow: [
+                    BoxShadow(
+                      color: accent.withValues(alpha: .3),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [top, accent],
+                    ),
+                  ),
+                  child: const HomeTabIcon(
+                    HomeTab.chat,
+                    color: Colors.white,
+                    fill: 1,
+                    size: 24,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _destination(BuildContext context, HomeTab item) {
     final selected = item == tab;
     return Semantics(
@@ -158,8 +219,10 @@ class BottomAppBarTabs extends StatelessWidget {
             return Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                HomeTabIcon(item, color: color, fill: value),
-                const SizedBox(height: 3),
+                item == HomeTab.chat
+                    ? _chatBadge(selected)
+                    : HomeTabIcon(item, color: color, fill: value),
+                const SizedBox(height: 9),
                 Text(
                   item.label(language),
                   maxLines: 1,

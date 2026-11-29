@@ -143,12 +143,18 @@ void main() {
     });
   });
 
-  test('iOS registers no calendar.save even with Android descriptions', () {
+  test('iOS registers calendar.save only with a direct writer', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     final ios = iosChatRegistry().definitions;
     expect(ios.map((t) => t.name), isNot(contains('calendar.save')));
     final list = ios.firstWhere((t) => t.name == 'calendar.list');
     expect((list.wire['function'] as Map)['description'], contains('iPhone'));
+    final withWriter = _androidRegistry().definitions;
+    final save = withWriter.firstWhere((t) => t.name == 'calendar.save');
+    expect(save.alwaysConfirm, isTrue);
+    final description = (save.wire['function'] as Map)['description'] as String;
+    expect(description, contains('never device_run_task'));
+    expect(description, isNot(contains('Android')));
   });
 
   test(
@@ -223,7 +229,7 @@ void main() {
     () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       final journal = ToolJournal(MemoryPersistence());
-    await journal.open();
+      await journal.open();
       final runner = ToolRunner(
         registry: _androidRegistry(
           write: (input) => saveNativeCalendar(

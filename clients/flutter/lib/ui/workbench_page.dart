@@ -16,6 +16,7 @@ import 'reason_copy.dart';
 import 'task_details.dart';
 import 'theme.dart';
 import 'todo_editor.dart';
+import 'nova_notice.dart';
 
 const activePhases = ['running', 'waiting', 'verifying'];
 
@@ -118,16 +119,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return await action();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                error is StateError && error.message == 'saved_limit_100'
-                    ? 'Saved articles are full (100). Remove one first.'
-                    : 'Could not save news. Please try again.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            error is StateError && error.message == 'saved_limit_100'
+                ? 'Saved articles are full (100). Remove one first.'
+                : 'Could not save news. Please try again.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
       return null;
@@ -158,9 +157,11 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return await action();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        NovaFloatingNotice.show(
           context,
-        ).showSnackBar(SnackBar(content: Text(error.toString())));
+          title: error.toString(),
+          tone: NovaNoticeTone.error,
+        );
       }
       return null;
     }
@@ -191,20 +192,17 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       () => store.mutate({'op': 'create', 'kind': kind, 'title': title}),
     );
     if (!mounted || result is! Map || kind != 'todo') return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        content: Text(t('Todo created')),
-        action: SnackBarAction(
-          label: t('Undo'),
-          onPressed: () => _run(
-            () => store.mutate({
-              'op': 'undo_create',
-              'id': result['id'],
-              'expected_version': 1,
-            }),
-          ),
-        ),
+    NovaFloatingNotice.show(
+      context,
+      title: t('Todo created'),
+      tone: NovaNoticeTone.success,
+      actionLabel: t('Undo'),
+      onAction: () => _run(
+        () => store.mutate({
+          'op': 'undo_create',
+          'id': result['id'],
+          'expected_version': 1,
+        }),
       ),
     );
   }
@@ -212,18 +210,15 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   Future<void> _status(Map<String, dynamic> row, String status) async {
     final result = await _run(() => store.updateItem(row, {'status': status}));
     if (!mounted || result is! Map) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        content: Text('${row['title']} · ${t(status)}'),
-        action: SnackBarAction(
-          label: t('Undo'),
-          onPressed: () => _run(
-            () => store.updateItem(
-              {...row, 'version': result['version']},
-              {'status': row['status']},
-            ),
-          ),
+    NovaFloatingNotice.show(
+      context,
+      title: '${row['title']} · ${t(status)}',
+      tone: NovaNoticeTone.info,
+      actionLabel: t('Undo'),
+      onAction: () => _run(
+        () => store.updateItem(
+          {...row, 'version': result['version']},
+          {'status': row['status']},
         ),
       ),
     );
@@ -272,23 +267,19 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       }),
     );
     if (!mounted || result is! Map || result['created'] != true) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        content: Text(
+    NovaFloatingNotice.show(
+      context,
+      title:
           '${row['title']} · ${t(target == 'todo' ? 'Now a todo' : 'Now a goal')}',
-        ),
-        action: SnackBarAction(
-          label: t('Undo'),
-          onPressed: () => _run(
-            () => store.mutate({
-              'op': 'undo_create',
-              'kind': target,
-              'id': result['id'],
-              'expected_version': 1,
-            }),
-          ),
-        ),
+      tone: NovaNoticeTone.success,
+      actionLabel: t('Undo'),
+      onAction: () => _run(
+        () => store.mutate({
+          'op': 'undo_create',
+          'kind': target,
+          'id': result['id'],
+          'expected_version': 1,
+        }),
       ),
     );
   }

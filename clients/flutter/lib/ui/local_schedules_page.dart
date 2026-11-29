@@ -19,24 +19,34 @@ import 'reason_copy.dart';
 /// Things to say in chat to set a schedule up, offered as a tap each.
 List<(IconData, String)> scheduleExamples(String language) => language == 'zh'
     ? const [
-        (LucideIcons.sun, '每天早上 8 点，跟我说今天的日程和天气'),
-        (LucideIcons.notebookPen, '每周五 17:00，帮我整理这周做了什么'),
+        (LucideIcons.sun, '每天早上 8 点，跟我说今天的日程、天气和要带的东西'),
+        (LucideIcons.languages, '每天 7:30 当我的英语老师：教 3 个地道表达，再考我一句'),
+        (LucideIcons.brain, '每晚 10 点，用芒格的逆向思考帮我复盘今天的一个决定'),
+        (LucideIcons.notebookPen, '每周五 17:00，帮我把这周做的事整理成周报'),
         (LucideIcons.bell, '明天上午 10 点提醒我交报销'),
-        (LucideIcons.newspaper, '每天晚上 9 点，挑几条值得读的 AI 新闻'),
+        (LucideIcons.newspaper, '每天晚上 9 点，挑三条值得读的 AI 新闻并说说为什么'),
       ]
     : const [
         (
           LucideIcons.sun,
-          'Every morning at 8, tell me today’s plans and weather',
+          'Every morning at 8, tell me today’s plans, the weather and what to bring',
+        ),
+        (
+          LucideIcons.languages,
+          'Every day at 7:30, be my English teacher: teach me 3 natural phrases, then quiz me',
+        ),
+        (
+          LucideIcons.brain,
+          'Every night at 10, use Munger’s inversion to review one decision I made today',
         ),
         (
           LucideIcons.notebookPen,
-          'Every Friday at 17:00, sum up what I did this week',
+          'Every Friday at 17:00, turn what I did this week into a weekly report',
         ),
         (LucideIcons.bell, 'Tomorrow at 10 am, remind me to file my expenses'),
         (
           LucideIcons.newspaper,
-          'Every evening at 9, pick a few AI stories worth reading',
+          'Every evening at 9, pick three AI stories worth reading and say why',
         ),
       ];
 
@@ -208,7 +218,6 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
           ? null
           : NovaSection(
               key: const ValueKey('schedule.examples'),
-              header: t('在对话里说一句就行', 'Just say it in chat'),
               surface: Nova.sheetCell,
               children: [
                 for (final (icon, text) in scheduleExamples(widget.language))
@@ -229,20 +238,6 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       final list = ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 32),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Text(
-              t(
-                '说好什么时候、做什么，到点由这台手机去做。做完会通知你，结果请核对。',
-                'Say when and what, and this phone does it on time. You’ll be notified when it’s done — please check the result.',
-              ),
-              style: TextStyle(
-                color: Nova.secondary,
-                fontSize: 13,
-                height: 1.5,
-              ),
-            ),
-          ),
           if (items.isEmpty) ?examples,
           if (approval != null)
             NovaCard(

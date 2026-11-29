@@ -9,6 +9,7 @@ import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/draft_examples.dart';
 import 'package:nova_mobile/ui/workbench_page.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
+import 'package:nova_mobile/ui/nova_notice.dart';
 
 Future<({LocalLife life, PersonalStore store})> _local() async {
   final life = LocalLife(MemoryLifePersistence());
@@ -206,9 +207,7 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(life.life[rows], isEmpty, reason: target);
-      ScaffoldMessenger.of(
-        tester.element(find.byType(WorkbenchPage)),
-      ).clearSnackBars();
+      NovaFloatingNotice.dismiss();
       await tester.pumpAndSettle();
     }
 

@@ -19,6 +19,7 @@ import 'package:nova_mobile/ui/local_model_row.dart';
 import 'package:nova_mobile/ui/model_settings_editor.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/voice_settings_sheet.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 
 final _catalog = LocalModelCatalog.parse(
   File('assets/local_models/catalog.json').readAsStringSync(),
@@ -612,9 +613,7 @@ void main() {
       expect(find.textContaining('释放'), findsNothing);
       expect(manager.calls, isEmpty);
       busy = false;
-      ScaffoldMessenger.of(
-        tester.element(_key('localModels.chat.installed')),
-      ).hideCurrentSnackBar();
+      NovaFloatingNotice.dismiss();
       await tester.pumpAndSettle();
       await tester.tap(_key('localModels.chat.installed'));
       await tester.pumpAndSettle();
