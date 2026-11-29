@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../persona/persona.dart' show activeAssistantName, assistantNameIn;
 import '../persona/user_name.dart' show activeUserName, tabUserName;
+import 'glass_capsule.dart';
 import 'home_tab_icons.dart';
 import 'theme.dart';
 
@@ -75,6 +76,16 @@ class BottomAppBarTabs extends StatelessWidget {
     final padding = MediaQuery.paddingOf(context);
     final contrast = MediaQuery.highContrastOf(context);
     const shape = BorderRadius.all(Radius.circular(_capsule / 2));
+    final keys = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final item in HomeTab.values)
+            Expanded(child: _destination(context, item)),
+        ],
+      ),
+    );
     // iOS tab bar labels keep a fixed size; Dynamic Type applies to content.
     return MediaQuery.withNoTextScaling(
       child: SizedBox(
@@ -90,51 +101,68 @@ class BottomAppBarTabs extends StatelessWidget {
             child: ConstrainedBox(
               // Landscape keeps the five keys within one thumb's reach.
               constraints: const BoxConstraints(maxWidth: 480),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: shape,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: Nova.dark ? .42 : .11,
+              child: novaGlassAvailable
+                  ? _glass(shape, contrast, keys)
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: shape,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: Nova.dark ? .42 : .11,
+                            ),
+                            blurRadius: 24,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
                       ),
-                      blurRadius: 24,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                // Opaque instead of blurred: iOS keeps stale samples of the
-                // previous tab behind a BackdropFilter.
-                child: DecoratedBox(
-                  key: const ValueKey('home-capsule'),
-                  decoration: BoxDecoration(
-                    borderRadius: shape,
-                    color: _surface,
-                    border: Border.all(
-                      color: Nova.separator.withValues(
-                        alpha: contrast ? 1 : .7,
+                      // Opaque instead of blurred: iOS keeps stale samples of the
+                      // previous tab behind a BackdropFilter.
+                      child: DecoratedBox(
+                        key: const ValueKey('home-capsule'),
+                        decoration: BoxDecoration(
+                          borderRadius: shape,
+                          color: _surface,
+                          border: Border.all(
+                            color: Nova.separator.withValues(
+                              alpha: contrast ? 1 : .7,
+                            ),
+                            width: contrast ? 1 : .6,
+                          ),
+                        ),
+                        child: keys,
                       ),
-                      width: contrast ? 1 : .6,
                     ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final item in HomeTab.values)
-                          Expanded(child: _destination(context, item)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
             ),
           ),
         ),
       ),
     );
   }
+
+  /// iOS 26: native Liquid Glass under the same Flutter keys. The glass
+  /// casts its own shadow; Increase Contrast adds the hairline the opaque
+  /// capsule has.
+  Widget _glass(BorderRadius shape, bool contrast, Widget keys) => DecoratedBox(
+    key: const ValueKey('home-capsule'),
+    position: DecorationPosition.foreground,
+    decoration: BoxDecoration(
+      borderRadius: shape,
+      border: contrast ? Border.all(color: Nova.separator) : null,
+    ),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        NovaGlassCapsule(
+          count: HomeTab.values.length,
+          selected: tab.index,
+          dark: Nova.dark,
+          accent: Nova.accent,
+        ),
+        keys,
+      ],
+    ),
+  );
 
   /// Lifted a step above the page in the dark, where a shadow says little.
   /// The composer above shares it (see [novaFloating]).

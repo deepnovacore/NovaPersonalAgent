@@ -153,6 +153,9 @@ import Network
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaBrowser") {
       browserHost = BrowserWebHost(registrar: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaGlass") {
+      NovaGlass.register(registrar)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaLocalAgent") {
       let messenger = registrar.messenger()
       let updateScope: () -> Void = { [weak self] in

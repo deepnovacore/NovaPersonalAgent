@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/glass_capsule.dart';
 import 'package:nova_mobile/ui/home_tab_bar.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
@@ -212,5 +213,69 @@ void main() {
     await tester.pump();
     expect(find.byType(BottomAppBarTabs), findsOneWidget);
     expect(builds, before);
+  });
+
+  test('reads the major version from the iOS version string', () {
+    expect(osMajorVersion('Version 26.1 (Build 23B74)'), 26);
+    expect(osMajorVersion('Version 17.5.1 (Build 21F90)'), 17);
+    expect(osMajorVersion(''), 0);
+  });
+
+  testWidgets('on iOS 26 the keys sit on native glass and still answer', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    addTearDown(() => debugNovaGlass = null);
+    final created = <Map<Object?, Object?>>[];
+    final updates = <Object?>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method == 'create') {
+        final args = call.arguments as Map<Object?, Object?>;
+        created.add(
+          const StandardMessageCodec().decodeMessage(
+                ByteData.sublistView(args['params']! as Uint8List),
+              )
+              as Map<Object?, Object?>,
+        );
+        messenger.setMockMethodCallHandler(
+          MethodChannel('nova/glass/capsule/${args['id']}'),
+          (call) async => updates.add(call.arguments),
+        );
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        null,
+      ),
+    );
+    var tab = HomeTab.chat;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            extendBody: true,
+            bottomNavigationBar: BottomAppBarTabs(
+              tab: tab,
+              onTap: (next) => setState(() => tab = next),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(NovaGlassCapsule), findsOneWidget);
+    expect(created.single['selected'], HomeTab.chat.index);
+    expect(created.single['count'], HomeTab.values.length);
+
+    await tester.tap(find.text(HomeTab.goals.label('zh')));
+    await tester.pumpAndSettle();
+    expect(tab, HomeTab.goals);
+    expect((updates.last! as Map)['selected'], HomeTab.goals.index);
   });
 }
