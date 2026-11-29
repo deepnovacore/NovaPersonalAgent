@@ -147,6 +147,7 @@ class LocalModelManager {
     DateTime Function()? clock,
     MirrorLatencyProber? mirrorProber,
     bool Function(LocalModel model)? runsHere,
+    this.target = LocalModelTarget.ios,
   }) : root = Directory(root).absolute.path,
        runsHere = runsHere ?? _runsOnIos,
        language = language ?? (() => 'en'),
@@ -167,6 +168,17 @@ class LocalModelManager {
   /// both use it.
   final bool Function(LocalModel model) runsHere;
   static bool _runsOnIos(LocalModel model) => model.runsOnIos;
+
+  /// Whose files and memory gate apply ([LocalModel.filesFor], [LocalModel.fitFor]).
+  final LocalModelTarget target;
+  List<LocalModelFile> _files(LocalModel model) => model.filesFor(target);
+  int _downloadBytes(LocalModel model) => model.downloadBytesFor(target);
+
+  /// What [model] downloads on this phone.
+  int downloadBytes(LocalModel model) => _downloadBytes(model);
+
+  /// Whether this phone's memory runs [model].
+  LocalModelFit fit(LocalModel model) => model.fitFor(target, ramBytes);
 
   final _events = StreamController<LocalModelEvent>.broadcast();
   final _active = <String, _Transfer>{};
@@ -195,7 +207,7 @@ class LocalModelManager {
       final files = marker is Map ? marker['files'] : null;
       return marker['id'] == id &&
           files is Map &&
-          model.iosFiles.every((file) => files[file.name] == file.sha256);
+          _files(model).every((file) => files[file.name] == file.sha256);
     } catch (_) {
       return false;
     }
@@ -225,7 +237,7 @@ class LocalModelManager {
     if (!installed(id)) return null;
     final directory = modelDirectory(id);
     return {
-      for (final file in model.iosFiles)
+      for (final file in _files(model))
         file.role ?? file.name: file.role == 'archive'
             ? directory
             : '$directory/${file.name}',
@@ -237,7 +249,7 @@ class LocalModelManager {
 
   Future<LocalModelStatus> status(String id) async {
     final model = this.model(id);
-    final total = model.iosDownloadBytes;
+    final total = _downloadBytes(model);
     if (installed(id)) {
       return LocalModelStatus(id, LocalModelState.installed, total, total);
     }
@@ -251,7 +263,7 @@ class LocalModelManager {
       );
     }
     var received = 0;
-    for (final file in model.iosFiles) {
+    for (final file in _files(model)) {
       received += await _kept(id, file);
     }
     final error = _errors[id];
@@ -422,7 +434,7 @@ class LocalModelManager {
   Future<({int installedBytes, int? freeBytes})> usage() async {
     var installedBytes = 0;
     for (final model in catalog.models) {
-      if (installed(model.id)) installedBytes += model.iosDownloadBytes;
+      if (installed(model.id)) installedBytes += _downloadBytes(model);
     }
     int? freeBytes;
     try {
@@ -455,7 +467,7 @@ class LocalModelManager {
       if (onArrived != null) existing.onArrived = onArrived;
       return existing.future;
     }
-    if (model.iosFit(ramBytes) == LocalModelFit.unsupported) {
+    if (model.fitFor(target, ramBytes) == LocalModelFit.unsupported) {
       throw const LocalModelException('unsupported_device', '这台设备的内存不足以运行该模型');
     }
     final transfer = _Transfer(allowExpensive)..onArrived = onArrived;
@@ -544,7 +556,7 @@ class LocalModelManager {
 
   Future<void> _ensureSpace(LocalModel model) async {
     var needed = _diskMarginBytes;
-    for (final file in model.iosFiles) {
+    for (final file in _files(model)) {
       final remaining = file.bytes - await _kept(model.id, file);
       // An archive needs room for itself and its unpacked contents at the same time.
       needed += file.role == 'archive' ? remaining + file.bytes * 2 : remaining;
@@ -571,7 +583,7 @@ class LocalModelManager {
       LocalModelProgressEvent(
         model.id,
         transfer.receivedBytes,
-        model.iosDownloadBytes,
+        _downloadBytes(model),
         phase: phase,
       ),
     );
@@ -582,7 +594,7 @@ class LocalModelManager {
   }
 
   Future<Map<String, String>> _run(LocalModel model, _Transfer transfer) async {
-    final files = model.iosFiles;
+    final files = _files(model);
     final partial = partialDirectory(model.id);
     await _ensureRoot();
     await Directory(partial).create(recursive: true);
@@ -608,7 +620,7 @@ class LocalModelManager {
         LocalModelProgressEvent(
           model.id,
           transfer.receivedBytes,
-          model.iosDownloadBytes,
+          _downloadBytes(model),
           phase: transfer.phase,
         ),
       );
@@ -656,7 +668,7 @@ class LocalModelManager {
   /// their part files back, so only unpacked output is lost and nothing is downloaded again.
   Future<void> _discardStaging(LocalModel model, Directory staging) async {
     if (!await staging.exists()) return;
-    for (final file in model.iosFiles) {
+    for (final file in _files(model)) {
       if (file.role == 'archive') continue;
       final moved = File('${staging.path}/${file.name}');
       final part = File(_partPath(model.id, file));

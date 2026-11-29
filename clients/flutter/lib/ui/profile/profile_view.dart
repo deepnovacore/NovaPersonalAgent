@@ -171,11 +171,16 @@ class ProfileView {
         );
 
   /// One work item as the card shows it: "title：text" (": " in English).
-  static String workLine(ProfileItem item, {bool english = false}) {
+  /// Without [english], the item's own script decides: a full-width colon
+  /// only when it has Chinese in it.
+  static String workLine(ProfileItem item, {bool? english}) {
     final title = item.title.trim(), text = item.text.trim();
     if (title.isEmpty) return text;
-    return text.isEmpty ? title : '$title${english ? ': ' : '：'}$text';
+    final latin = english ?? !_cjk.hasMatch('$title$text');
+    return text.isEmpty ? title : '$title${latin ? ': ' : '：'}$text';
   }
+
+  static final _cjk = RegExp(r'[\u3400-\u9fff]');
 
   /// Every interest, newest first; the page shows the first [shownInterests].
   final List<ProfileItem> interests;

@@ -229,4 +229,30 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('the English persona sources sheet shows no Chinese chrome', (
+    tester,
+  ) async {
+    sources.snapshot.value = richSnapshot(sources.version);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ExperiencePersonaTimeline(
+              personaId: 'sample',
+              sources: sources,
+              language: 'en',
+            ),
+          ),
+        ),
+      ),
+    );
+    final briefs = tester.widget<TimelineBriefs>(find.byType(TimelineBriefs));
+    briefs.onOpenSources!(briefs.entries.single);
+    await tester.pumpAndSettle();
+    expect(find.text('Synthetic sources'), findsOneWidget);
+    expect(find.textContaining('合成来源'), findsNothing);
+    expect(find.textContaining('聊天 ·'), findsNothing);
+    expect(find.textContaining('示例角色'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

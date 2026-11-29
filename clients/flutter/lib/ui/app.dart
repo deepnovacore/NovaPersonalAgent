@@ -89,6 +89,7 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_audio/channel_audio.dart';
@@ -223,34 +224,48 @@ class NovaApp extends StatelessWidget {
   /// bridge on Android and nothing elsewhere.
   final PhoneChannel? phoneChannel;
   static final _sharedIdeas = SharedIdeas();
+
+  /// The palette chosen in Settings, laid over [child] (the navigator).
+  Widget _appearance(Widget? child) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: NovaAppearance.theme,
+    builder: (context, mode, _) {
+      final forced = NovaAppearance.brightnessFor(mode);
+      final app = NovaBrightness(
+        brightness: forced,
+        child: SharedIdeasScope(
+          notifier: _sharedIdeas,
+          // A Builder so the background re-reads the palette when it flips.
+          child: Builder(
+            builder: (_) =>
+                DecoratedBox(decoration: novaBackground, child: child),
+          ),
+        ),
+      );
+      // Always wrapped, so switching modes never remounts the navigator.
+      return Theme(
+        data: forced == null ? Theme.of(context) : novaTheme(forced),
+        child: app,
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
+    supportedLocales: const [Locale('en'), Locale('zh')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: novaTheme(),
     darkTheme: novaTheme(Brightness.dark),
-    // The app follows the system; a palette chosen in Settings is laid over
-    // every route here, so MaterialApp itself never has to be rebuilt.
-    builder: (context, child) => ValueListenableBuilder<ThemeMode>(
-      valueListenable: NovaAppearance.theme,
-      builder: (context, mode, _) {
-        final forced = NovaAppearance.brightnessFor(mode);
-        final app = NovaBrightness(
-          brightness: forced,
-          child: SharedIdeasScope(
-            notifier: _sharedIdeas,
-            // A Builder so the background re-reads the palette when it flips.
-            child: Builder(
-              builder: (_) =>
-                  DecoratedBox(decoration: novaBackground, child: child),
-            ),
-          ),
-        );
-        // Always wrapped, so switching modes never remounts the navigator.
-        return Theme(
-          data: forced == null ? Theme.of(context) : novaTheme(forced),
-          child: app,
-        );
-      },
+    // The app follows the system; a palette and the app language chosen in
+    // Settings are laid over every route here, so MaterialApp itself never has
+    // to be rebuilt.
+    builder: (context, child) => ValueListenableBuilder<Locale?>(
+      valueListenable: NovaAppearance.locale,
+      builder: (context, locale, _) => Localizations.override(
+        context: context,
+        locale: locale,
+        child: _appearance(child),
+      ),
     ),
     home:
         (audio != null ||
@@ -362,6 +377,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     audio: audio,
     owner: audioOwner,
     readConfiguration: voiceSettings.readForSpeech,
+    createTts: (config) => createVoiceTts(config, language: language),
   );
   PhoneVoiceSession? phoneVoice;
   CallController? callController;
@@ -727,7 +743,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         },
         createProvider: () async {
           final config = await voiceSettings.read();
-          return config == null ? null : createVoiceProvider(config);
+          return config == null
+              ? null
+              : createVoiceProvider(config, language: language);
         },
         loadMonitor: () async {
           final saved =
@@ -872,6 +890,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         language = saved.language(language);
         showProcess = saved.showProcess;
       });
+      NovaAppearance.setLanguage(language);
       announceAssistantName(_assistantName);
     }
     await saved.retireRuntimeConnection();
@@ -1740,6 +1759,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     sources: _personaSources,
     onRefresh: _personaSnapshotFile == null ? null : _refreshPersona,
     refreshing: _personaRefreshing,
+    language: language,
   );
 
   Future<void> _refreshPersona() async {
@@ -1760,7 +1780,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     } catch (_) {
       if (mounted && current()) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('无法重新提取。请检查体验码、额度或网络，已保存的资料仍可查看。')),
+          SnackBar(
+            content: Text(
+              _t(
+                '无法重新提取。请检查体验码、额度或网络，已保存的资料仍可查看。',
+                'Couldn’t re-extract. Check the experience code, quota or network; saved data is still available.',
+              ),
+            ),
+          ),
         );
       }
     } finally {
@@ -2244,7 +2271,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (personal.length > 8000) personal = '';
       } catch (_) {}
       await call.start(
-        provider: createVoiceProvider(config),
+        provider: createVoiceProvider(config, language: language),
         recordingCompatible: config.recordingCompatible,
         conversation: id,
         personalContext: personal,
@@ -2252,7 +2279,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       );
       // Only once the call is admitted and the microphone allowed: a refused
       // call must not leave the model loading.
-      if (call.active || call.connecting) prewarmVoiceModel(config);
+      if (call.active || call.connecting) {
+        prewarmVoiceModel(config, language: language);
+      }
     } catch (_) {
       if (mounted) {
         setState(
@@ -3415,6 +3444,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           anchor:
                                               widget.space!.experienceSeededAt,
                                           sources: _personaSources,
+                                          language: language,
                                         )
                                       : connector == null
                                       ? null

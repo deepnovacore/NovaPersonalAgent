@@ -19,7 +19,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nova uses the microphone only after you start a call or dictation.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Photos you pick become your Star Beast avatar, or are sent with a chat message to the model you chose. If you connect Photos, Nova also tags your recent photos on this phone (scenes, dates, people and pet counts); the photos are never uploaded. To name places, coordinates are sent to Apple; you can turn that off.</string>
+	<string>Photos you pick become your Nova avatar, or are sent with a chat message to the model you chose. If you connect Photos, Nova also tags your recent photos on this phone (scenes, dates, people and pet counts); the photos are never uploaded. To name places, coordinates are sent to Apple; you can turn that off.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -85,7 +85,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Weather uses your approximate location while Nova is open. It goes to Apple Weather, rounded to about a kilometre.</string>
+	<string>Weather uses your approximate location while Nova is open. It goes to Apple Weather, rounded to about a kilometer.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo to send in chat, or scan a Nova host pairing code.</string>
 </dict>

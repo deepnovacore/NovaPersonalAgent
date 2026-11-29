@@ -1,6 +1,11 @@
 import Foundation
 import CoreFoundation
 
+/// User-facing text in the phone's language: Chinese on a Chinese system, English otherwise.
+func wireText(_ zh: String, _ en: String) -> String {
+    (Locale.preferredLanguages.first ?? "").hasPrefix("zh") ? zh : en
+}
+
 struct WireError: LocalizedError {
     let message: String
     var errorDescription: String? { message }

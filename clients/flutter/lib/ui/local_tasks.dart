@@ -12,16 +12,19 @@ import '../agent/task_todo_completion.dart';
 import '../personal/local_life.dart';
 
 /// User-facing task phase; an unknown phase never leaks its internal key.
-String _phaseText(Object? phase) =>
-    const {
-      'running': '执行中',
-      'waiting_approval': '等待批准',
-      'verifying': '等你确认',
-      'completed': '已完成',
-      'cancelled': '已停止',
-      'interrupted': '已暂停',
-    }[phase] ??
-    '处理中';
+String _phaseText(Object? phase, String language) {
+  final (zh, en) =
+      const {
+        'running': ('执行中', 'Running'),
+        'waiting_approval': ('等待批准', 'Waiting for approval'),
+        'verifying': ('等你确认', 'Waiting for you'),
+        'completed': ('已完成', 'Done'),
+        'cancelled': ('已停止', 'Stopped'),
+        'interrupted': ('已暂停', 'Paused'),
+      }[phase] ??
+      ('处理中', 'In progress');
+  return language == 'zh' ? zh : en;
+}
 
 TextStyle get _titleStyle => TextStyle(
   color: Nova.text,
@@ -55,6 +58,10 @@ class LocalTasksPage extends StatefulWidget {
 
 class _LocalTasksPageState extends State<LocalTasksPage>
     with WidgetsBindingObserver {
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  String _reason(Object? value) =>
+      humanReason(value, language: widget.language);
+  String _copy(Object? value) => reasonCopy(value, language: widget.language);
   List<dynamic> tasks = [];
   Map<String, dynamic> capabilities = {};
   String? error;
@@ -103,7 +110,10 @@ class _LocalTasksPageState extends State<LocalTasksPage>
           await completeTaskTodo(widget.life!, task as Map);
           completedTodos.add(task['id']);
         } catch (_) {
-          todoErrors[task['id']] = '任务已完成，但关联待办已修改或正在解决同步冲突。请在待办页核对，未覆盖新版本。';
+          todoErrors[task['id']] = t(
+            '任务已完成，但关联待办已修改或正在解决同步冲突。请在待办页核对，未覆盖新版本。',
+            'The task is done, but its linked to-do changed or is resolving a sync conflict. Check it on the to-do page; the newer version was kept.',
+          );
         }
       }
       if (mounted) {
@@ -135,7 +145,12 @@ class _LocalTasksPageState extends State<LocalTasksPage>
     try {
       final result = await widget.agent.call(method, args);
       if (method == 'approve' && result?['accepted'] != true) {
-        throw StateError('这项审批已失效，请查看最新任务状态。');
+        throw StateError(
+          t(
+            '这项审批已失效，请查看最新任务状态。',
+            'This approval has expired; check the latest task status.',
+          ),
+        );
       }
       if (mounted) setState(() => error = null);
       await _refresh();
@@ -155,9 +170,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
     } catch (_) {
       if (mounted) {
         setState(
-          () => error = widget.language == 'zh'
-              ? '无法读取模型设置'
-              : 'Could not read the model settings',
+          () => error = t('无法读取模型设置', 'Could not read the model settings'),
         );
       }
     }
@@ -169,6 +182,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
         context,
         agent: widget.agent,
         life: widget.life,
+        language: widget.language,
       );
       if (value != null) await _command('run', value);
     } catch (e) {
@@ -180,11 +194,11 @@ class _LocalTasksPageState extends State<LocalTasksPage>
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.page,
     appBar: AppBar(
-      title: Text(widget.language == 'zh' ? '执行记录' : 'Activity'),
+      title: Text(t('执行记录', 'Activity')),
       centerTitle: true,
       actions: [
         IconButton(
-          tooltip: widget.language == 'zh' ? '模型设置' : 'Model settings',
+          tooltip: t('模型设置', 'Model settings'),
           onPressed: _settings,
           icon: const Icon(LucideIcons.settings2),
         ),
@@ -199,20 +213,29 @@ class _LocalTasksPageState extends State<LocalTasksPage>
             children: [
               NovaTile(
                 leading: NovaIconTile(LucideIcons.hand, color: Nova.amber),
-                title: '需要开启 Nova 无障碍服务',
+                title: t(
+                  '需要开启 Nova 无障碍服务',
+                  'Turn on Nova’s accessibility service',
+                ),
                 trailing: TextButton(
                   onPressed: () => _command('accessibilitySettings', {}),
-                  child: const Text('去设置'),
+                  child: Text(t('去设置', 'Open Settings')),
                 ),
               ),
             ],
           ),
         if (capabilities['model_configured'] != true)
-          const NovaNotice('请先在模型设置中配置服务。', tone: NovaTone.warning),
+          NovaNotice(
+            t('请先在模型设置中配置服务。', 'Set up a service in model settings first.'),
+            tone: NovaTone.warning,
+          ),
         if (error != null) NovaNotice(error!),
         if (tasks.isEmpty)
-          const EmptyNote(
-            '交给我在手机上办的事会出现在这里，做完等你过目。',
+          EmptyNote(
+            t(
+              '交给我在手机上办的事会出现在这里，做完等你过目。',
+              'Things you hand me to do on this phone show up here, waiting for your review when done.',
+            ),
             icon: LucideIcons.badgeCheck,
           ),
         for (final task in tasks)
@@ -228,27 +251,33 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                     ),
                     const SizedBox(width: 8),
                     NovaStatusChip(
-                      _phaseText(task['phase']),
+                      _phaseText(task['phase'], widget.language),
                       tone: _phaseTone(task['phase']),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                Text('完成标准：${task['acceptance']}', style: _metaStyle),
+                Text(
+                  t(
+                    '完成标准：${task['acceptance']}',
+                    'Done when: ${task['acceptance']}',
+                  ),
+                  style: _metaStyle,
+                ),
                 if (task['phase'] == 'interrupted' &&
                     hasReasonCopy(task['reason'] ?? task['cause']) &&
-                    reasonCopy(task['reason'] ?? task['cause']) !=
-                        humanReason(task['summary'])) ...[
+                    _copy(task['reason'] ?? task['cause']) !=
+                        _reason(task['summary'])) ...[
                   const SizedBox(height: 4),
                   Text(
-                    reasonCopy(task['reason'] ?? task['cause']),
+                    _copy(task['reason'] ?? task['cause']),
                     style: _metaStyle,
                   ),
                 ],
                 if (task['summary'] != null) ...[
                   const SizedBox(height: 4),
                   Text(
-                    '${task['phase'] == 'verifying' ? '等你确认：' : ''}${humanReason(task['summary'])}',
+                    '${task['phase'] == 'verifying' ? t('等你确认：', 'Please confirm: ') : ''}${_reason(task['summary'])}',
                     style: _metaStyle,
                   ),
                 ],
@@ -256,13 +285,22 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                     (task['evidence'] as String).trim().isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
-                    '依据：${humanReason(task['evidence'])}',
+                    t(
+                      '依据：${_reason(task['evidence'])}',
+                      'Evidence: ${_reason(task['evidence'])}',
+                    ),
                     style: _metaStyle,
                   ),
                 ],
                 if (task['todo_ref'] != null) ...[
                   const SizedBox(height: 4),
-                  Text('核验完成后更新关联待办；待办有新修改时会提示你核对。', style: _metaStyle),
+                  Text(
+                    t(
+                      '核验完成后更新关联待办；待办有新修改时会提示你核对。',
+                      'The linked to-do is updated once this is verified; if it changed meanwhile, you’ll be asked to check.',
+                    ),
+                    style: _metaStyle,
+                  ),
                 ],
                 if (todoErrors[task['id']] != null) ...[
                   const SizedBox(height: 4),
@@ -273,7 +311,12 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                 ],
                 if (task['proposal'] != null) ...[
                   const SizedBox(height: 8),
-                  Text('拟执行：${task['proposal']['summary']}'),
+                  Text(
+                    t(
+                      '拟执行：${task['proposal']['summary']}',
+                      'Next step: ${task['proposal']['summary']}',
+                    ),
+                  ),
                   SelectableText(
                     '${task['proposal']['action']}',
                     style: _metaStyle,
@@ -287,7 +330,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                             'proposal_id': task['proposal']['id'],
                             'allow': false,
                           }),
-                          child: const Text('拒绝'),
+                          child: Text(t('拒绝', 'Deny')),
                         ),
                         FilledButton(
                           onPressed: () => _command('approve', {
@@ -295,20 +338,23 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                             'proposal_id': task['proposal']['id'],
                             'allow': true,
                           }),
-                          child: const Text('批准此操作'),
+                          child: Text(t('批准此操作', 'Approve this step')),
                         ),
                       ],
                     )
                   else
                     Text(
-                      '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
+                      t(
+                        '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
+                        'Approve it from Nova’s prompt in the target app; coming back to this page cancels that approval.',
+                      ),
                       style: _metaStyle,
                     ),
                 ],
                 if (task['phase'] == 'verifying')
                   TextButton(
                     onPressed: () => _command('verify', {'id': task['id']}),
-                    child: const Text('对，已完成'),
+                    child: Text(t('对，已完成', 'Yes, it’s done')),
                   ),
                 if ([
                   'running',
@@ -317,7 +363,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                 ].contains(task['phase']))
                   TextButton(
                     onPressed: () => _command('stop', {'id': task['id']}),
-                    child: const Text('停止任务'),
+                    child: Text(t('停止任务', 'Stop task')),
                   ),
               ],
             ),
@@ -332,7 +378,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                   capabilities['platform'] == 'ios')
           ? _newTask
           : null,
-      label: const Text('委托任务'),
+      label: Text(t('委托任务', 'New task')),
       icon: const Icon(LucideIcons.plus),
     ),
   );

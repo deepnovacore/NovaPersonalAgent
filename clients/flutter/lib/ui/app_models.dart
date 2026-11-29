@@ -96,9 +96,11 @@ extension _ModelRoutes on _WorkbenchShellState {
     try {
       var support = await settings.readSupportDraft();
       // Null off iOS and Android: the on-device group is not shown at all
-      // there. Android runs offline voice only, so it gets no chat row.
+      // there. Chat rows appear where this phone runs its default chat model.
       final localModels = await LocalRuntime.instance.manager();
-      final chatModel = localModels?.catalog.find(iosLocalLlmId);
+      final chatModel = localModels?.catalog.find(
+        localModels.target.defaultLlmId,
+      );
       final localChat =
           localModels != null &&
           chatModel != null &&

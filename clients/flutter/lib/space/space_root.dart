@@ -25,6 +25,7 @@ import '../conversation/dictation_composer.dart';
 import '../conversation/phone_dictation.dart';
 import '../voice/audio_owner.dart';
 import '../voice/speech_player.dart';
+import '../voice/voice_provider_factory.dart' show createVoiceTts;
 import 'voice_message.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
@@ -1324,6 +1325,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           audio: audio,
           owner: _audioOwner,
           readConfiguration: _voiceSettings.readForSpeech,
+          createTts: (config) => createVoiceTts(config, language: language),
         ),
       )..addListener(_changed);
     }

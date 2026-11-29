@@ -243,6 +243,9 @@ class AgentCoreHost extends ChangeNotifier {
   /// The on-device model is being read into memory before this turn's reply
   /// can start (first use, or after iOS took it back in the background).
   bool localModelWaking = false;
+
+  /// The on-device `model` is reading picture `index` (1-based) of `count` before it answers.
+  ({int index, int count, String model})? localReadingImage;
   String? _executingTool;
 
   @visibleForTesting
@@ -781,6 +784,14 @@ class AgentCoreHost extends ChangeNotifier {
           // route says with its next delta.
           localModelWaking =
               requestConfig.isLocal && delta[localWakingDelta] == true;
+          localReadingImage = requestConfig.isLocal
+              ? switch (delta[localReadingImageDelta]) {
+                  [final int index, final int count]
+                      when index >= 1 && index <= count =>
+                    (index: index, count: count, model: requestConfig.model),
+                  _ => null,
+                }
+              : null;
           if (delta['_nova_replace'] == true) {
             draft = '';
             calls.clear();
@@ -1159,6 +1170,7 @@ class AgentCoreHost extends ChangeNotifier {
       activeToolArguments = '';
       receivedToolCharacters = 0;
       localModelWaking = false;
+      localReadingImage = null;
       draft = '';
       reasoning = '';
       _changed();

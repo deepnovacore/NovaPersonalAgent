@@ -582,11 +582,16 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
           _pendingHost = null;
           unawaited(_respond(hostItemId: itemId));
         }
+        // Back in front while the notice was being said: answer now that it is done.
+        if (_deferred != null && inBackground?.call() == false) {
+          _answerDeferred();
+        }
       }
     }
   }
 
-  /// Tells the caller their turn waits for the app to come back, as the reply to [response].
+  /// Tells the caller their turn waits for the app to come back: as the reply [response], or
+  /// after it as a reply of its own when [started] (the words already said end there).
   Future<void> _sayDeferred(
     String response,
     bool started,
@@ -597,9 +602,16 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
         _instructions.contains('Use Simplified Chinese for user-facing speech')
         ? '缩小的时候我没法思考，回到通话页面我就接着回答。'
         : 'I can\'t think while the call is minimized. Open it again and I\'ll answer.';
-    if (!started) {
-      _emit(VoiceEventKind.responseStart, responseId: response);
+    if (started) {
+      // The words already said stay a reply that was cut off; the notice is a reply of its own.
+      _emit(
+        VoiceEventKind.cancelled,
+        responseId: response,
+        code: 'local_fence',
+      );
+      response = _responseId = 'response-$_epoch-${++_serial}';
     }
+    _emit(VoiceEventKind.responseStart, responseId: response);
     _emit(VoiceEventKind.text, responseId: response, text: line);
     try {
       await for (final audio in tts.synthesize(line, cancel)) {

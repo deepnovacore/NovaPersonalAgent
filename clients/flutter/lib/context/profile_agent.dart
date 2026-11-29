@@ -428,9 +428,14 @@ class ProfileAgent extends ChangeNotifier {
   Map<String, dynamic> get _budgetMetadata =>
       budget == null ? {} : {'budget_id': budgetId};
 
+  String _t(String zh, String en) => language == 'zh' ? zh : en;
+
   void _report(String value) {
+    final spent = budget == null
+        ? ''
+        : (budget!.reservedMicroyuan / 1000000).toStringAsFixed(3);
     status =
-        '$value${budget == null ? '' : '\n已记账（保守估算）¥${(budget!.reservedMicroyuan / 1000000).toStringAsFixed(3)}；实际费用以账单为准'}';
+        '$value${budget == null ? '' : _t('\n已记账（保守估算）¥$spent；实际费用以账单为准', '\nCharged (conservative estimate) ¥$spent; your bill has the actual cost')}';
     if (!_disposed) {
       onProgress?.call();
       notifyListeners();
@@ -486,7 +491,7 @@ class ProfileAgent extends ChangeNotifier {
         _stopClients();
       }
     });
-    _report('正在读取本机资料…');
+    _report(_t('正在读取本机资料…', 'Reading data on this phone…'));
     var succeeded = false;
     // The round under way may finish after the app leaves the foreground.
     // When the system takes the time back, it pauses like a deadline: saved
@@ -516,11 +521,16 @@ class ProfileAgent extends ChangeNotifier {
       final failure = _pauseFailure(error);
       final code = profileRunErrorCode(failure);
       final reason = code == 'profile_deadline'
-          ? '本轮整理已到时，已暂停'
+          ? _t('本轮整理已到时，已暂停', 'This round ran out of time and paused')
           : code == 'profile_cancelled'
-          ? '已暂停生成'
-          : '整理未完成：$code';
-      _report('$reason，消息仍保存在手机。已保存的观察可在资料和授权未变化时继续使用。');
+          ? _t('已暂停生成', 'Paused')
+          : _t('整理未完成：$code', 'Didn’t finish: $code');
+      _report(
+        _t(
+          '$reason，消息仍保存在手机。已保存的观察可在资料和授权未变化时继续使用。',
+          '$reason. Messages stay on this phone, and saved observations can be reused while the data and permissions stay the same.',
+        ),
+      );
       // Preserve coverage written by the writer, including an interrupted run.
       // Failure before writer creation still replaces the previous run's receipt.
       try {
@@ -1032,7 +1042,7 @@ class ProfileAgent extends ChangeNotifier {
         expectedFingerprints: startFingerprints,
       );
       await validate();
-      _report('已保存核对完成的内容，正在继续整理…');
+      _report(_t('已保存核对完成的内容，正在继续整理…', 'Saved what was checked; continuing…'));
     }
 
     pipeline = useTimelinePipeline
@@ -1089,6 +1099,7 @@ class ProfileAgent extends ChangeNotifier {
       onProfilePublish: (entries, coverage) =>
           publishProgress(entries, coverage, partial: writer.isPartial),
       complete: complete,
+      language: language,
       onProgress: _report,
       onEvent: (event) => _emit(
         ProfileStageEvent(
@@ -1193,7 +1204,10 @@ class ProfileAgent extends ChangeNotifier {
         }),
       );
       _report(
-        '正在分批归纳${hub.sourceNames(originals, language).join('、')}文本…${evidence.expiringCount == 0 ? '' : '已跳过 ${evidence.expiringCount} 条将在处理期间到期的消息。'}',
+        _t(
+          '正在分批归纳${hub.sourceNames(originals, language).join('、')}文本…${evidence.expiringCount == 0 ? '' : '已跳过 ${evidence.expiringCount} 条将在处理期间到期的消息。'}',
+          'Summarizing ${hub.sourceNames(originals, language).join(', ')} text in batches…${evidence.expiringCount == 0 ? '' : ' Skipped ${evidence.expiringCount} messages that expire during processing.'}',
+        ),
       );
       final bySource = <String, int>{};
       for (final record in originals) {
@@ -1264,10 +1278,15 @@ class ProfileAgent extends ChangeNotifier {
         throw StateError('profile_timeline_partial');
       }
       _report(
-        '${writer.isPartial ? '已生成部分结果，未整理的消息可继续补充；' : ''}整理完成：缓存中 ${cachedCounts['available'] ?? 0} 条可用文本，${writer.observedRecordCount + writer.reusedObservationRecordCount} 条合格文本完成分批观察（本轮 ${writer.observedRecordCount} 条、复用 ${writer.reusedObservationRecordCount} 条）；结果引用 ${writer.selectedOriginalCount} 条原文。'
-        '${skippedSources.isEmpty ? '' : '未送入模型：$skippedSources。'}'
-        '${excludedEvidence.values.every((n) => n == 0) ? '' : '观察前排除：${evidence.expiringCount} 条即将到期、${evidence.copiedCount} 条重复转贴他人正文、${evidence.emptyOrRedactedCount} 条空白或脱敏后无内容。'}'
-        '${writer.incompleteBatches == 0 ? '' : '${writer.incompleteBatches} 批观察未全部通过核对，仅使用已通过部分，结果不完整。'}',
+        language != 'zh'
+            ? '${writer.isPartial ? 'Partial results are ready; remaining messages can be added later. ' : ''}Done: ${cachedCounts['available'] ?? 0} usable texts cached, ${writer.observedRecordCount + writer.reusedObservationRecordCount} observed in batches (${writer.observedRecordCount} new, ${writer.reusedObservationRecordCount} reused); results cite ${writer.selectedOriginalCount} originals.'
+                  '${skippedSources.isEmpty ? '' : ' Not sent to the model: $skippedSources.'}'
+                  '${excludedEvidence.values.every((n) => n == 0) ? '' : ' Excluded before observing: ${evidence.expiringCount} expiring, ${evidence.copiedCount} reposts of others’ text, ${evidence.emptyOrRedactedCount} empty or redacted.'}'
+                  '${writer.incompleteBatches == 0 ? '' : ' ${writer.incompleteBatches} batches didn’t fully pass checks; only the checked parts are used, so results are incomplete.'}'
+            : '${writer.isPartial ? '已生成部分结果，未整理的消息可继续补充；' : ''}整理完成：缓存中 ${cachedCounts['available'] ?? 0} 条可用文本，${writer.observedRecordCount + writer.reusedObservationRecordCount} 条合格文本完成分批观察（本轮 ${writer.observedRecordCount} 条、复用 ${writer.reusedObservationRecordCount} 条）；结果引用 ${writer.selectedOriginalCount} 条原文。'
+                  '${skippedSources.isEmpty ? '' : '未送入模型：$skippedSources。'}'
+                  '${excludedEvidence.values.every((n) => n == 0) ? '' : '观察前排除：${evidence.expiringCount} 条即将到期、${evidence.copiedCount} 条重复转贴他人正文、${evidence.emptyOrRedactedCount} 条空白或脱敏后无内容。'}'
+                  '${writer.incompleteBatches == 0 ? '' : '${writer.incompleteBatches} 批观察未全部通过核对，仅使用已通过部分，结果不完整。'}',
       );
     } catch (error, stack) {
       var failure = error;

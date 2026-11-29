@@ -71,7 +71,7 @@ final class DocumentPreview: NSObject, QLPreviewControllerDataSource, QLPreviewC
           let page = try await ArtifactPage(html: html)
           switch call.method {
           case "open":
-            page.title = String((input["title"] as? String ?? "作品").prefix(200))
+            page.title = String((input["title"] as? String ?? NSLocalizedString("Creation", comment: "Default title of a creation preview")).prefix(200))
             let navigation = UINavigationController(rootViewController: page)
             navigation.modalPresentationStyle = .fullScreen
             parent.present(navigation, animated: true)
@@ -158,7 +158,7 @@ final class DocumentPreview: NSObject, QLPreviewControllerDataSource, QLPreviewC
     web.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(web)
     NSLayoutConstraint.activate([web.leadingAnchor.constraint(equalTo: view.leadingAnchor), web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), web.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)])
-    navigationItem.leftBarButtonItem = UIBarButtonItem(title: "关闭", style: .plain, target: self, action: #selector(close))
+    navigationItem.leftBarButtonItem = UIBarButtonItem(title: NSLocalizedString("Close", comment: "Closes the creation preview"), style: .plain, target: self, action: #selector(close))
     navigationItem.rightBarButtonItems = [UIBarButtonItem(barButtonSystemItem: .action, target: self, action: #selector(share)),
       UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reload))]
     web.loadHTMLString(Self.contained(html), baseURL: nil)
@@ -176,8 +176,9 @@ final class DocumentPreview: NSObject, QLPreviewControllerDataSource, QLPreviewC
       sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
       present(sheet, animated: true)
     } catch {
-      let alert = UIAlertController(title: "无法导出作品", message: "请重试。", preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: "好", style: .default)); present(alert, animated: true)
+      let alert = UIAlertController(title: NSLocalizedString("Couldn’t export the creation", comment: "Export failure title"),
+        message: NSLocalizedString("Please try again.", comment: "Export failure message"), preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: "Dismisses an alert"), style: .default)); present(alert, animated: true)
     }
   }
   func inspect(script: String, completion: @escaping ([String: Any]) -> Void) {

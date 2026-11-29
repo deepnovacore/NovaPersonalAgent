@@ -35,7 +35,8 @@ class DevicesPage extends StatelessWidget {
                 onTap: () => Navigator.push<void>(
                   context,
                   CupertinoPageRoute(
-                    builder: (_) => LocalTasksPage(life: host.repo),
+                    builder: (_) =>
+                        LocalTasksPage(life: host.repo, language: language),
                   ),
                 ),
               ),

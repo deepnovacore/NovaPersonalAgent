@@ -20,6 +20,33 @@ List<String> callLlmOrder(String? chat) => [
   ...iosLocalLlmIds.where((id) => id != chat),
 ];
 const iosDefaultAsrId = 'sensevoice-small-int8';
+
+/// The on-device LLMs offered on Android, both on llama.cpp and both reading pictures: the default,
+/// and MiniCPM-V, which reads pictures slowly.
+const androidLocalLlmId = 'qwen3.5-0.8b';
+const androidMiniCpmLlmId = 'minicpm-v4.7-1b';
+const androidLocalLlmIds = [androidLocalLlmId, androidMiniCpmLlmId];
+
+/// The chat models on any phone ([LocalModelTarget.llmIds] are this phone's).
+const localLlmIds = [...iosLocalLlmIds, ...androidLocalLlmIds];
+
+/// Android models whose vision encoder is slow enough that the UI says so up front.
+const androidSlowPictureLlmIds = {androidMiniCpmLlmId};
+
+/// Which phone's engines a [LocalModelManager] downloads for.
+enum LocalModelTarget {
+  ios,
+  android;
+
+  /// The chat models this phone offers, the default first.
+  List<String> get llmIds => switch (this) {
+    ios => iosLocalLlmIds,
+    android => androidLocalLlmIds,
+  };
+
+  String get defaultLlmId => llmIds.first;
+}
+
 const iosDefaultTtsId = 'kokoro-zh-en-v1.1-int8';
 
 const localModelStages = ['llm', 'asr', 'tts'];
@@ -99,6 +126,8 @@ class LocalModel {
     required this.runtime,
     required this.files,
     this.kind,
+    this.android,
+    this.androidImageMaxTokens,
   });
 
   final String id;
@@ -118,6 +147,14 @@ class LocalModel {
   final Map<String, Object?> runtime;
   final List<LocalModelFile> files;
 
+  /// Android's memory gate for an llama.cpp LLM (`requirements.android`); null where Android does
+  /// not run it.
+  final LocalModelRequirement? android;
+
+  /// The most tokens Android encodes one picture into (`android.imageMaxTokens`); null: the
+  /// projector's own limit.
+  final int? androidImageMaxTokens;
+
   int get downloadBytes => files.fold(0, (sum, file) => sum + file.bytes);
 
   /// iOS runs its LLMs on MLX, so a GGUF vision projector is never downloaded.
@@ -136,14 +173,61 @@ class LocalModel {
     _ => false,
   };
 
-  /// Whether Android can run this entry: only the sherpa-onnx speech models iOS runs (SenseVoice
-  /// ASR, Kokoro TTS). Android has no on-device LLM yet, so no `llm` entry (MLX or GGUF) is one.
-  /// Android phones use the same [ios] memory requirement and [iosFiles].
+  /// Whether Android can run this entry: the llama.cpp LLMs [androidLocalLlmIds] that carry an
+  /// Android memory gate, and the sherpa-onnx speech models iOS runs (SenseVoice ASR, Kokoro TTS).
+  /// Speech entries use the same [ios] memory requirement and [iosFiles] as on iOS.
   bool get runsOnAndroid => switch (stage) {
+    'llm' =>
+      engine == 'llama.cpp' &&
+          android != null &&
+          androidLocalLlmIds.contains(id),
     'asr' => kind == 'sense-voice',
     'tts' => kind == 'kokoro',
     _ => false,
   };
+
+  /// What Android downloads: an LLM's [files] (the GGUF weights and vision projector the desktop
+  /// runs), a speech entry's [iosFiles].
+  List<LocalModelFile> get androidFiles => stage == 'llm' ? files : iosFiles;
+
+  int get androidDownloadBytes =>
+      androidFiles.fold(0, (sum, file) => sum + file.bytes);
+
+  /// Device fit on Android: an LLM against [android], a speech entry exactly as [iosFit].
+  LocalModelFit androidFit(int ramBytes) {
+    final requirement = android;
+    if (stage != 'llm' || requirement == null) return iosFit(ramBytes);
+    // Android reports total memory less the kernel's reservation, a little under the marketed
+    // size in binary gigabytes (an "8 GB" phone reports about 7.3 GiB).
+    final ramGB = (ramBytes / (1 << 30)).ceil();
+    if (ramGB < requirement.minRamGB) return LocalModelFit.unsupported;
+    return ramGB < requirement.recommendedRamGB
+        ? LocalModelFit.supported
+        : LocalModelFit.recommended;
+  }
+
+  /// The files [target]'s engines download and load.
+  List<LocalModelFile> filesFor(LocalModelTarget target) => switch (target) {
+    LocalModelTarget.ios => iosFiles,
+    LocalModelTarget.android => androidFiles,
+  };
+
+  int downloadBytesFor(LocalModelTarget target) => switch (target) {
+    LocalModelTarget.ios => iosDownloadBytes,
+    LocalModelTarget.android => androidDownloadBytes,
+  };
+
+  LocalModelFit fitFor(LocalModelTarget target, int ramBytes) =>
+      switch (target) {
+        LocalModelTarget.ios => iosFit(ramBytes),
+        LocalModelTarget.android => androidFit(ramBytes),
+      };
+
+  /// The memory [target] needs to run this entry at all.
+  int minRamGBFor(LocalModelTarget target) =>
+      target == LocalModelTarget.android && stage == 'llm' && android != null
+      ? android!.minRamGB
+      : ios.minRamGB;
 
   /// Device fit from physical memory alone, as the desktop `assessModel` does for iOS.
   LocalModelFit iosFit(int ramBytes) {
@@ -237,6 +321,21 @@ class LocalModelCatalog {
     final languages = model['languages'], runtime = model['runtime'];
     final kind = model['kind'];
     if (kind != null && kind is! String) _fail('$id kind');
+    final android = requirements is Map && requirements['android'] != null
+        ? (LocalModelRequirement._parse(requirements['android']) ??
+              _fail('$id requirements'))
+        : null;
+    final androidEntry = model['android'];
+    if (androidEntry != null && androidEntry is! Map) _fail('$id android');
+    final imageMaxTokens = androidEntry is Map
+        ? androidEntry['imageMaxTokens']
+        : null;
+    if (imageMaxTokens != null &&
+        (imageMaxTokens is! int ||
+            imageMaxTokens < 64 ||
+            imageMaxTokens > 4096)) {
+      _fail('$id android imageMaxTokens');
+    }
     return LocalModel(
       id: id,
       stage: stage as String,
@@ -258,6 +357,8 @@ class LocalModelCatalog {
         runtime is Map ? runtime.cast<String, Object?>() : const {},
       ),
       files: List.unmodifiable(parsed),
+      android: android,
+      androidImageMaxTokens: imageMaxTokens as int?,
     );
   }
 

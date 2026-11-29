@@ -159,7 +159,7 @@ void main() {
       ],
     });
     expect(
-      find.text('Running · Orchard：Keeps building Orchard.'),
+      find.text('Running · Orchard: Keeps building Orchard.'),
       findsOneWidget,
     );
   });
