@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/local_models/local_model_manager.dart';
 import 'package:nova_mobile/local_models/offline_voice_auto_enable.dart';
@@ -1079,6 +1081,64 @@ void main() {
         expect(saved.fastLlmProtocol, FastLlmProtocol.local);
         expect(saved.fastLlm.model, iosLocalLlmId);
         expect(saved.fastLlm.endpoint, isEmpty);
+      });
+
+      testWidgets('a smaller model alone is what thinks: no second download', (
+        tester,
+      ) async {
+        await openSheet(
+          tester,
+          packInstalled()..put(iosSmallLlmId, LocalModelState.installed),
+          dictationOnly: false,
+          initial: offline,
+        );
+        expect(_key('localModels.chat.download'), findsNothing);
+        await tester.tap(_key('call.think.phone'));
+        await tester.pumpAndSettle();
+        expect(find.text('Qwen3.5 0.8B'), findsOneWidget);
+        await tester.tap(_key('voice.save'));
+        await tester.pumpAndSettle();
+        expect((await VoiceSettings().readDraft())!.localFastLlm, isTrue);
+      });
+
+      testWidgets('with nothing installed, the download offered is the chat '
+          'model', (tester) async {
+        await const FlutterSecureStorage().write(
+          key: ModelSettings.storageKey,
+          value: jsonEncode({'protocol': 'local', 'model': iosSmallLlmId}),
+        );
+        await openSheet(
+          tester,
+          packInstalled(),
+          dictationOnly: false,
+          initial: offline,
+        );
+        expect(
+          _key('localModels.chat.$iosSmallLlmId.download'),
+          findsOneWidget,
+        );
+        expect(_key('localModels.chat.download'), findsNothing);
+      });
+
+      testWidgets('the phone row names the model the chat runs on', (
+        tester,
+      ) async {
+        await const FlutterSecureStorage().write(
+          key: ModelSettings.storageKey,
+          value: jsonEncode({'protocol': 'local', 'model': iosMiniCpmLlmId}),
+        );
+        await openSheet(
+          tester,
+          packInstalled()
+            ..put(iosLocalLlmId, LocalModelState.installed)
+            ..put(iosMiniCpmLlmId, LocalModelState.installed),
+          dictationOnly: false,
+          initial: offline.copyWith(
+            fastLlmProtocol: FastLlmProtocol.local,
+            fastLlm: VoiceConfiguration.localFastLlmService,
+          ),
+        );
+        expect(find.text('MiniCPM-V 4.7 1B'), findsOneWidget);
       });
 
       testWidgets('cloud and phone switch back and forth within one edit', (

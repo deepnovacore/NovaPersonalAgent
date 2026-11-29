@@ -63,7 +63,7 @@ void main() {
     speech = FakeSpeech();
     runtime = fakeRuntime(manager, llm: llm, speech: speech);
     model = ModelSettings(native: _Native());
-    voice = VoiceSettings();
+    voice = VoiceSettings(localInstalled: (id) => runtime.installed(id));
     selections = SettingsLocalModelSelections(
       model: model,
       voice: voice,
@@ -202,5 +202,40 @@ void main() {
     final config = (await voice.readForDictation())!;
     expect(config.asrProvider, SpeechProvider.gemini);
     expect(config.asr.key, 'gemini-secret');
+  });
+
+  Future<void> callsOnPhone() => voice.save(
+    const VoiceConfiguration().copyWith(
+      pipeline: VoicePipeline.cascaded,
+      asrProvider: SpeechProvider.local,
+      asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      ttsProvider: SpeechProvider.local,
+      tts: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: false),
+      fastLlmProtocol: FastLlmProtocol.local,
+      fastLlm: VoiceConfiguration.localFastLlmService,
+    ),
+  );
+
+  test('deleting the only chat model on the phone takes offline calls with '
+      'it', () async {
+    await callsOnPhone();
+    expect((await selections.usage([iosLocalLlmId])).uses, {
+      LocalModelUse.calls,
+    });
+    await delete([iosLocalLlmId]);
+    expect((await voice.readDraft())!.localFastLlm, isFalse);
+  });
+
+  test('with another chat model on the phone, calls move to it and nothing '
+      'is said to change', () async {
+    runtime.dispose();
+    manager = installedManager(root, installed: [iosSmallLlmId]);
+    runtime = fakeRuntime(manager, llm: llm, speech: speech);
+    await callsOnPhone();
+    expect((await selections.usage([iosLocalLlmId])).uses, isEmpty);
+    await delete([iosLocalLlmId]);
+    final config = (await voice.read())!;
+    expect(config.localFastLlm, isTrue);
+    expect(config.fastLlm.model, iosSmallLlmId);
   });
 }

@@ -462,7 +462,8 @@ class VoiceConfiguration {
   /// Whether calls are answered by the on-device model.
   bool get localFastLlm => fastLlmProtocol == FastLlmProtocol.local;
 
-  /// The voice model answering on the phone: stock on-device settings.
+  /// The record saved for answering on the phone. Its model id only marks the
+  /// choice: [VoiceSettings.read] names the model that answers.
   static const localFastLlmService = VoiceServiceConfiguration(
     model: iosLocalLlmId,
   );
@@ -658,13 +659,51 @@ class VoiceSettings {
   Future<VoiceConfiguration?> read() async {
     try {
       final draft = await readDraft();
-      final config = draft == null ? null : await _resolve(draft);
+      var config = draft == null ? null : await _resolve(draft);
       config?.validate();
+      if (config != null && config.localFastLlm) {
+        // With none installed the saved id stands, and the reply says so.
+        final model = await callLlm();
+        if (model != null) {
+          config = config.copyWith(
+            fastLlm: VoiceServiceConfiguration(model: model),
+          );
+        }
+      }
       return config;
     } catch (_) {
       throw const AgentFailure('voice_settings_unavailable');
     }
   }
+
+  /// The on-device model conversations run on now; null for a cloud one,
+  /// including a ChatGPT account in front of a stored on-device record.
+  Future<String?> chatLocalLlm() async {
+    try {
+      final record = await modelSettings.readConversationDraft();
+      final id = record?['model'];
+      return record?['protocol'] == ModelProtocol.local.name &&
+              iosLocalLlmIds.contains(id) &&
+              await modelSettings.chatGpt.active() == null
+          ? id as String
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The on-device model a call answers with, as things are now (see
+  /// [callLlmOrder]); null when none outside [without] is installed.
+  Future<String?> callLlm({Set<String> without = const {}}) async {
+    for (final id in callLlmOrder(await chatLocalLlm())) {
+      if (!without.contains(id) && await _localInstalled(id)) return id;
+    }
+    return null;
+  }
+
+  /// Whether deleting [ids] leaves offline calls no on-device model.
+  Future<bool> deletingEndsLocalCalls(Set<String> ids) async =>
+      ids.any(iosLocalLlmIds.contains) && await callLlm(without: ids) == null;
 
   /// Dictation needs only ASR, independent of conversation/LLM/TTS settings.
   Future<VoiceConfiguration?> readForDictation() async {
@@ -942,8 +981,8 @@ class VoiceSettings {
     });
   }
 
-  /// Puts every on-device stage (the call's voice model included) that runs
-  /// one of [ids] back to the stock cloud default, the same as a slot never saved: it works again only once a
+  /// Puts every on-device stage that runs one of [ids] (the call's voice model
+  /// once no on-device model is left for it) back to the stock cloud default, the same as a slot never saved: it works again only once a
   /// key for that service is saved. Other stages are left as they are.
   Future<void> forgetLocalModels(Set<String> ids) =>
       _exclusive(() => _forgetLocalModels(ids));
@@ -961,7 +1000,7 @@ class VoiceSettings {
         ids.contains(old.tts.model)) {
       next = next.copyWith(ttsProvider: stock.ttsProvider, tts: stock.tts);
     }
-    if (old.localFastLlm && ids.contains(old.fastLlm.model)) {
+    if (old.localFastLlm && await deletingEndsLocalCalls(ids)) {
       next = next.copyWith(
         fastLlmProtocol: stock.fastLlmProtocol,
         fastLlm: stock.fastLlm,
@@ -1007,7 +1046,7 @@ class VoiceSettings {
       // a cloud voice model the user set up works.
       final thinkLocally =
           old?.localFastLlm != true &&
-          await _localInstalled(iosLocalLlmId) &&
+          await callLlm() != null &&
           !(old != null && await cloudFastLlmWorks(old));
       if (thinkLocally) {
         next = next.copyWith(
