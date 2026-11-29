@@ -552,14 +552,30 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   /// records it as seen.
   bool _localHintShown = false;
 
+  /// The on-device model of this conversation, kept loaded while the chat is on screen so the
+  /// first message does not wait for the weights (see [LocalRuntime.keepWarm]).
+  String? _localModelId, _warmModelId;
+  void Function()? _releaseWarm;
+
+  void _syncWarm() {
+    final id = widget.active ? _localModelId : null;
+    if (id == _warmModelId) return;
+    _releaseWarm?.call();
+    _releaseWarm = null;
+    _warmModelId = id;
+    if (id != null) _releaseWarm = LocalRuntime.instance.keepWarm(id);
+  }
+
   Future<void> _readModel() async {
     final host = widget.host;
     final seq = ++_readSeq;
     bool? selected, onLocal;
+    String? localModel;
     try {
       final value = await host.settings.read();
       selected = value != null;
       onLocal = value?.isLocal;
+      if (value != null && value.isLocal) localModel = value.model;
     } catch (_) {
       if (host.experienceModel != null) {
         try {
@@ -574,6 +590,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         hasCustomModel = selected;
         _onLocalModel = onLocal;
       });
+      _localModelId = localModel;
+      _syncWarm();
     }
   }
 
@@ -792,6 +810,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       atBottom = true;
       _changed();
     }
+    if (widget.active != oldWidget.active) _syncWarm();
     if (oldWidget.host != widget.host ||
         oldWidget.modelRevision != widget.modelRevision) {
       // Another host's model is unknown until read: no hint meanwhile.
@@ -802,6 +821,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   @override
   void dispose() {
+    _releaseWarm?.call();
     _saveDrafts();
     widget.bottomReserve?.removeListener(_reserveChanged);
     widget.host.removeListener(_changed);
@@ -1294,12 +1314,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (pickingAttachment) return;
     final origin = widget.conversationId;
     if (dictation?.busy == true) return;
-    if (_localHintShown) unawaited(host.store.markLocalHintSeen());
+    // Only a message actually sent puts the one-time hint away.
+    final hintShown = _localHintShown;
     if (widget.onVoiceText != null) {
       final text = input.text.trim();
       if (text.isNotEmpty) {
         try {
           await widget.onVoiceText!(text);
+          if (hintShown) unawaited(host.store.markLocalHintSeen());
           if (mounted) {
             final kept = drafts.text(origin);
             if (kept.trim() == text) drafts.sent(origin, kept);
@@ -1337,6 +1359,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    if (hintShown) unawaited(host.store.markLocalHintSeen());
     // A receipt belongs to the message that set the name.
     if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
     final given = widget.onUserName == null || draft.isEmpty
