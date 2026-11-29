@@ -139,6 +139,22 @@ void main() {
         _localTts.copyWith(tts: _localTts.tts.copyWith(voice: '5')),
       );
       expect(tts, isA<LocalTts>().having((t) => t.voice, 'voice', '5'));
+      // No voice chosen: Mandarin by default, an English speaker for English.
+      expect(
+        createVoiceTts(_localTts),
+        isA<LocalTts>().having((t) => t.voice, 'voice', ''),
+      );
+      expect(
+        createVoiceTts(_localTts, language: 'en'),
+        isA<LocalTts>().having((t) => t.voice, 'voice', '0'),
+      );
+      expect(
+        createVoiceTts(
+          _localTts.copyWith(tts: _localTts.tts.copyWith(voice: '5')),
+          language: 'en',
+        ),
+        isA<LocalTts>().having((t) => t.voice, 'voice', '5'),
+      );
       expect(voiceTtsAvailable(_localTts), isTrue);
     });
   });
@@ -466,6 +482,9 @@ void main() {
       '我在你的 i Phone 上用 M L X 运行',
     );
     expect(kokoroSpeakable('Open GitHub now.'), 'Open Git Hub now.');
+    expect(kokoroSpeakable('明天 20℃，晴'), '明天 20度，晴');
+    expect(kokoroSpeakable('It is 20℃ today'), 'It is 20 degrees today');
+    expect(kokoroSpeakable('Around 20 ℃.'), 'Around 20 degrees.');
     expect(
       kokoroSpeakable('Ask ChatGPT or OpenAI'),
       'Ask Chat G P T or Open A I',

@@ -82,7 +82,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         } else {
           await Navigator.of(context).push<void>(
             MaterialPageRoute(
-              builder: (_) => LocalSchedulesPage(runner: runner),
+              builder: (_) =>
+                  LocalSchedulesPage(runner: runner, language: language),
             ),
           );
         }
@@ -151,7 +152,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
             builder: (_) => Scaffold(
               backgroundColor: Nova.sheet,
               appBar: AppBar(title: Text(_t('本机事项', 'Local data'))),
-              body: SingleChildScrollView(child: LifeControls(host: lifeHost)),
+              body: SingleChildScrollView(
+                child: LifeControls(host: lifeHost, language: language),
+              ),
             ),
           ),
         );
@@ -300,6 +303,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
       await saved.saveLanguage(selected);
       if (mounted) {
         _update(() => language = selected);
+        NovaAppearance.setLanguage(selected);
         announceAssistantName(_assistantName);
       }
     } catch (_) {

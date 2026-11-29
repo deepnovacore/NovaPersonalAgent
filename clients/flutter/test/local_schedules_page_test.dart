@@ -10,7 +10,9 @@ import 'package:nova_mobile/agent_core/scheduled_agent_runner.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
+import 'package:nova_mobile/ui/local_workspace.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
+import 'local_tasks_test.dart' show chineseOnScreen;
 
 class _Settings extends ModelSettings {
   _Settings({this.local = false});
@@ -43,6 +45,7 @@ void main() {
     Map<String, dynamic>? seed,
     ModelSettings? settings,
     ValueChanged<String>? onAsk,
+    String language = 'zh',
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
@@ -75,7 +78,11 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        home: LocalSchedulesPage(runner: runner, onAsk: onAsk),
+        home: LocalSchedulesPage(
+          runner: runner,
+          onAsk: onAsk,
+          language: language,
+        ),
       ),
     );
     await tester.pump();
@@ -88,6 +95,40 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     }
   }
+
+  testWidgets('the English page and form show no Chinese', (tester) async {
+    await open(tester, onAsk: (_) {}, language: 'en');
+    await settle(tester);
+    expect(find.text('Just say it in chat'), findsOneWidget);
+    expect(chineseOnScreen(tester), isEmpty);
+    await tester.tap(find.byKey(const ValueKey('schedule.manual')));
+    await settle(tester);
+    expect(find.text('New schedule'), findsOneWidget);
+    expect(chineseOnScreen(tester), isEmpty);
+    await tester.tap(find.text('Weekly'));
+    await settle(tester);
+    expect(find.text('Mon'), findsOneWidget);
+    expect(chineseOnScreen(tester), isEmpty);
+  });
+
+  testWidgets('English local-data controls show no Chinese', (tester) async {
+    final life = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      backgroundReader: true,
+    );
+    addTearDown(life.dispose);
+    await life.open();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LifeControls(host: life, language: 'en'),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Tasks and activity'), findsOneWidget);
+    expect(chineseOnScreen(tester), isEmpty);
+  });
 
   testWidgets('examples start a chat draft; nothing is saved', (tester) async {
     final asked = <String>[];

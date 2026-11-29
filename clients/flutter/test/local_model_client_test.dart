@@ -1081,6 +1081,10 @@ void main() {
         expect(system['content'], prompt);
       }
       expect(
+        localVoiceSystemPrompt(language: 'en', today: day),
+        contains('Always reply in English'),
+      );
+      expect(
         localVoiceSystemPrompt(language: 'zh', today: day),
         allOf(contains('Markdown'), contains('一两句')),
       );

@@ -12,10 +12,15 @@ import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
 import 'dart:async';
 import 'dart:typed_data';
-import 'package:nova_local_ai/nova_local_ai.dart' show SileroVad;
+import 'package:nova_local_ai/nova_local_ai.dart'
+    show SileroVad, kokoroEnglishSpeakerId;
 import '../local_models/local_speech.dart';
 
-VoiceProvider createVoiceProvider(VoiceConfiguration config) {
+/// [language] is the app's (`zh` or `en`); it picks the offline voice's default speaker.
+VoiceProvider createVoiceProvider(
+  VoiceConfiguration config, {
+  String language = 'zh',
+}) {
   config.validate();
   if (config.pipeline == VoicePipeline.integrated) {
     final c = config.integrated;
@@ -61,7 +66,7 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
         ),
       ),
     },
-    tts: createVoiceTts(config),
+    tts: createVoiceTts(config, language: language),
     // On-device synthesis runs near real time: buffer enough to play through.
     paceSpeech: config.ttsProvider == SpeechProvider.local,
     // A voice model, not loudness, decides when someone speaks.
@@ -95,7 +100,11 @@ class _SileroActivity implements VoiceActivity {
 
 /// Starts loading the on-device voice model as a call connects, so the first
 /// reply does not also wait for the weights. Failures surface on that reply.
-void prewarmVoiceModel(VoiceConfiguration config, {LocalRuntime? runtime}) {
+void prewarmVoiceModel(
+  VoiceConfiguration config, {
+  LocalRuntime? runtime,
+  String language = 'zh',
+}) {
   if (config.pipeline != VoicePipeline.cascaded) return;
   if (config.localFastLlm) {
     unawaited(
@@ -109,17 +118,22 @@ void prewarmVoiceModel(VoiceConfiguration config, {LocalRuntime? runtime}) {
     unawaited(
       LocalTts(
             model: config.tts.model,
-            voice: config.tts.voice,
+            voice: localTtsVoice(config.tts.voice, language),
             runtime: runtime,
           )
-          .synthesize('好。', CascadeCancellation())
+          .synthesize(language == 'zh' ? '好。' : 'OK.', CascadeCancellation())
           .drain<void>()
           .catchError((Object _) {}),
     );
   }
 }
 
-CascadeTts createVoiceTts(VoiceConfiguration config) {
+/// The offline voice's speaker: the one chosen in settings, else an English
+/// speaker when the app speaks English. Empty keeps the engine's (Mandarin) default.
+String localTtsVoice(String voice, String language) =>
+    voice.isEmpty && language != 'zh' ? '$kokoroEnglishSpeakerId' : voice;
+
+CascadeTts createVoiceTts(VoiceConfiguration config, {String language = 'zh'}) {
   config.validateTts();
   final t = config.tts;
   return switch (config.ttsProvider) {
@@ -155,7 +169,10 @@ CascadeTts createVoiceTts(VoiceConfiguration config) {
       resourceId: t.resourceId,
       voice: t.voice,
     ),
-    SpeechProvider.local => LocalTts(model: t.model, voice: t.voice),
+    SpeechProvider.local => LocalTts(
+      model: t.model,
+      voice: localTtsVoice(t.voice, language),
+    ),
     SpeechProvider.elevenLabs => ElevenLabsTts(
       endpoint: t.endpoint,
       model: t.model,
