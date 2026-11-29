@@ -1,8 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import '../persona/persona.dart' show named;
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/services.dart';
 import 'package:nova_local_ai/nova_local_ai.dart'
@@ -320,6 +320,9 @@ class LocalModelClient extends ModelClient {
   /// room to spare, and anything longer only keeps the listener waiting.
   static const spokenMaxTokens = 160;
 
+  /// The prompt of a [spoken] reply: the spoken instructions and the last few exchanges.
+  static const spokenPromptTokens = 1024;
+
   /// `zh` or `en`: the language of [localSystemPrompt] when the host fixed none for the turn.
   final String Function() uiLanguage;
   final DateTime Function() clock;
@@ -375,6 +378,8 @@ class LocalModelClient extends ModelClient {
       ModelActivity.streaming.value--;
     }
 
+    final timing = Stopwatch()..start();
+    var texts = 0;
     Future<void> start() async {
       if (_localCancelled) throw const AgentFailure('cancelled');
       completedUsage = null;
@@ -387,6 +392,9 @@ class LocalModelClient extends ModelClient {
         },
       );
       if (out.isClosed) return;
+      if (!kReleaseMode) {
+        debugPrint('[LocalLlm] ready +${timing.elapsedMilliseconds}ms');
+      }
       final maxTokens = math.min(
         maxOutputTokens ?? (spoken ? spokenMaxTokens : 1024),
         contextTokens ~/ 2,
@@ -397,24 +405,31 @@ class LocalModelClient extends ModelClient {
       final language = spoken
           ? _callLanguage(messages) ?? _hostLanguage(messages)
           : _hostLanguage(messages);
-      final turns = localChatTurns([
-        {
-          'role': 'system',
-          'content': spoken
-              ? localVoiceSystemPrompt(
-                  language: language ?? uiLanguage(),
-                  today: clock(),
-                )
-              : localSystemPrompt(
-                  language: language ?? uiLanguage(),
-                  today: clock(),
-                  fixed: language != null,
-                ),
-        },
-        if (!spoken) ?_hostOpening(messages),
-        for (final message in messages)
-          if (message['role'] != 'system') message,
-      ], contextTokens - maxTokens - _templateTokens);
+      final turns = localChatTurns(
+        [
+          {
+            'role': 'system',
+            'content': spoken
+                ? localVoiceSystemPrompt(
+                    language: language ?? uiLanguage(),
+                    today: clock(),
+                  )
+                : localSystemPrompt(
+                    language: language ?? uiLanguage(),
+                    today: clock(),
+                    fixed: language != null,
+                  ),
+          },
+          if (!spoken) ?_hostOpening(messages),
+          for (final message in messages)
+            if (message['role'] != 'system') message,
+        ],
+        math.min(
+          contextTokens - maxTokens - _templateTokens,
+          // A call waits for the first word: a phone reads a long history for seconds first.
+          spoken ? spokenPromptTokens : contextTokens,
+        ),
+      );
       out.add(Map.of(localServedByDelta));
       generation = runtime
           .generate(
@@ -430,6 +445,12 @@ class LocalModelClient extends ModelClient {
                 LocalLlmReasoning(:final text) => {'reasoning': text},
                 LocalLlmDone() => null,
               };
+              if (!kReleaseMode && (delta == null || texts++ == 0)) {
+                debugPrint(
+                  '[LocalLlm] ${delta == null ? 'done' : 'first text'} +${timing.elapsedMilliseconds}ms'
+                  '${event is LocalLlmDone ? ' prompt=${event.promptTokens} output=${event.outputTokens}' : ''}',
+                );
+              }
               if (delta == null) return end();
               outputBytes += utf8.encode(delta.values.single).length;
               if (outputBytes > maxOutputBytes) {

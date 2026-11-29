@@ -1,4 +1,5 @@
 import '../persona/persona.dart';
+import '../voice/voice_self_test.dart';
 import '../persona/user_name.dart';
 import '../persona/user_name_editor.dart';
 import '../persona/persona_page.dart';
@@ -700,6 +701,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     UserNameStore.shared.addListener(_userNameChanged);
     _userNameChanged();
     unawaited(lifeHost.open().catchError((Object _) {}));
+    unawaited(maybeRunVoiceSelfTest(voiceSettings.read));
     final nativeAudio = ChannelAudio();
     audio = widget.audio ?? nativeAudio;
     requestMicrophone =

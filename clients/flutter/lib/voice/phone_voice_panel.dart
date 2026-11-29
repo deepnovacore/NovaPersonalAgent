@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nova_audio/channel_audio.dart';
 import '../agent/phone_run.dart';
 import '../persona/persona.dart'
     show CallClips, activeAssistantName, assistantNameIn;
@@ -11,6 +13,7 @@ import '../ui/home_header.dart' show OnDeviceDot;
 import '../ui/theme.dart';
 import '../ui/pet_avatar.dart';
 import '../ui/virtual_screen_pip.dart';
+import 'audio_owner.dart' show OwnedAudioPort;
 import 'phone_voice_session.dart';
 import 'tts_failure_copy.dart';
 import 'voice_companion.dart';
@@ -131,7 +134,8 @@ String lastSentence(String text) {
   return parts.isEmpty ? text.trim() : parts.last;
 }
 
-class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
+class _PhoneVoicePanelState extends State<PhoneVoicePanel>
+    with WidgetsBindingObserver {
   bool _ending = false;
   String? _actionError;
 
@@ -159,10 +163,40 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     session.addListener(_syncClock);
     widget.petAvatar.addListener(_readClips);
     _syncClock();
     unawaited(_readClips());
+  }
+
+  /// The iOS microphone mode of the live call (standard, voiceIsolation,
+  /// wideSpectrum); null hides the chip.
+  String? _micMode;
+  bool _micRead = false;
+
+  ChannelAudio? get _channel {
+    final port = session.audio;
+    final audio = port is OwnedAudioPort ? port.native : port;
+    return !kIsWeb && Platform.isIOS && audio is ChannelAudio ? audio : null;
+  }
+
+  Future<void> _readMicMode() async {
+    final channel = _channel;
+    if (channel == null) return;
+    String? mode;
+    try {
+      mode = await channel.microphoneMode();
+    } catch (_) {}
+    if (mounted && mode != _micMode) setState(() => _micMode = mode);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The picker is a system sheet; the choice shows when the app is back.
+    if (state == AppLifecycleState.resumed && session.active) {
+      unawaited(_readMicMode());
+    }
   }
 
   @override
@@ -182,6 +216,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.petAvatar.removeListener(_readClips);
     session.removeListener(_syncClock);
     _ticker?.cancel();
@@ -192,6 +227,12 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   /// call ends; the compact bar has no timer, so it never ticks there.
   void _syncClock() {
     final live = session.active && session.status != 'connecting';
+    if (live && !_micRead) {
+      _micRead = true;
+      unawaited(_readMicMode());
+    } else if (!session.active) {
+      _micRead = false;
+    }
     if (live) {
       session.liveSince ??= DateTime.now();
     } else if (!session.active) {
@@ -552,6 +593,8 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                       ],
                     ),
                   ),
+                  if (session.active && _micMode != null && !widget.compact)
+                    _micChip(_micMode!),
                 ],
               );
             }
@@ -757,6 +800,31 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     ),
   };
 
+  /// The call's microphone mode; a tap opens the system picker.
+  Widget _micChip(String mode) {
+    final label = switch (mode) {
+      'voiceIsolation' => t('人声突显', 'Voice Isolation'),
+      'wideSpectrum' => t('宽谱', 'Wide Spectrum'),
+      _ => t('标准', 'Standard'),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TextButton.icon(
+        key: const ValueKey('voice-mic-mode'),
+        onPressed: () => unawaited(_channel?.showMicrophoneModes()),
+        style: TextButton.styleFrom(
+          foregroundColor: _palette.soft(.8),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          shape: const StadiumBorder(),
+          side: BorderSide(color: _palette.soft(.2)),
+        ),
+        icon: const Icon(LucideIcons.mic, size: 14),
+        label: Text(label, style: const TextStyle(fontSize: 13)),
+      ),
+    );
+  }
+
   Widget _notice(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Text(
@@ -821,24 +889,6 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Only while Nova talks; it never takes a key's place.
-          SizedBox(
-            height: 40,
-            child: AnimatedOpacity(
-              opacity: session.active && session.isPlaying ? 1 : 0,
-              duration: const Duration(milliseconds: 180),
-              child: TextButton(
-                onPressed: session.active && session.isPlaying
-                    ? () => unawaited(_action(session.interruptPlayback))
-                    : null,
-                style: TextButton.styleFrom(
-                  foregroundColor: _palette.soft(.85),
-                ),
-                child: Text(t('打断播放', 'Interrupt playback')),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

@@ -84,6 +84,9 @@ class _VoiceResponse {
   final int epoch;
   final PlaybackIdentity identity;
   final bool host;
+
+  /// A write of the streaming text is in flight / more text came meanwhile.
+  bool saving = false, unsaved = false;
   String text = '';
   int sequence = 0, playedMs = 0, queuedBytes = 0;
   bool interrupted = false, ended = false, hasAudio = false, rendering = false;
@@ -168,7 +171,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     ++_visualGeneration;
-    _interruptNow();
+    _interruptNow('memory');
     for (final response in _responses.values) {
       response.interrupted = response.ended = true;
     }
@@ -246,6 +249,11 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<VoiceEvent>? _providerEvents;
   VoiceProvider? _provider;
   int _epoch = 0, _capture = 0, _playbackEpoch = 0;
+
+  /// Prefix of every stored voice message id. Epochs and turn serials start again at 1 with each
+  /// launch; without it a new call's `1:user:speech-1-1` overwrote an old call's message in
+  /// place, keeping its old time and position, so the new turn never showed at the end.
+  final _callKey = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
   bool active = false, connecting = false, muted = false, speaker = false;
 
   /// When this call connected, kept here rather than on a screen so the call
@@ -526,7 +534,9 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
       await (_startingAudio = audio.startRelay(
         generation: capture,
         capture: true,
-        threshold: 0.045,
+        // A provider that endpoints in the app (the cascaded call, by a voice model) decides
+        // interruptions itself; the native loudness detector would cut replies off on any noise.
+        threshold: provider.capabilities.serverEndpointing ? 0.045 : 1,
         recordingCompatible: this.recordingCompatible,
       ));
       _startingAudio = null;
@@ -568,7 +578,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
       ++_visualGeneration;
       _beginCaption();
       _userSpeaking = true;
-      _interruptNow();
+      _interruptNow('speechStart');
       _changed();
     }
     if (event.kind == VoiceEventKind.cancelled) {
@@ -657,7 +667,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
           if (text.trim().isNotEmpty) {
             await store.upsertVoiceMessage(
               conversationId!,
-              itemId: '$_epoch:user:$item',
+              itemId: '$_callKey:$_epoch:user:$item',
               role: 'user',
               text: text,
               turnId: _speechTurns[item] ?? _turn,
@@ -706,7 +716,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
           }
           await store.upsertVoiceMessage(
             conversationId!,
-            itemId: '$_epoch:user:$item',
+            itemId: '$_callKey:$_epoch:user:$item',
             role: 'user',
             text: text,
             turnId: turn,
@@ -734,6 +744,9 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
         _hostResponsePending = false;
         _responses[responseId] = response;
         if (_userSpeaking || _currentResponse != null) {
+          debugPrint(
+            '[NovaVoice] new response dropped speaking=$_userSpeaking current=$_currentResponse',
+          );
           response.interrupted = true;
           unawaited(_cancelProvider(responseId));
         } else {
@@ -749,6 +762,8 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
         if (response.text.length > 64000) {
           throw StateError('response_too_large');
         }
+        // The chat shows the reply as it is spoken, not once it has been.
+        unawaited(_persistStreaming(response));
         if (canPresent && _currentResponse == response.id) {
           reply = _captionText = response.text;
           _captionIsUser = false;
@@ -839,6 +854,26 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     if (event.kind != VoiceEventKind.audio) _changed();
   }
 
+  /// Writes are coalesced: token-level deltas from a realtime model become a
+  /// few writes, never one per token, and never out of order.
+  Future<void> _persistStreaming(_VoiceResponse response) async {
+    if (response.saving) {
+      response.unsaved = true;
+      return;
+    }
+    response.saving = true;
+    try {
+      do {
+        response.unsaved = false;
+        await _persist(response);
+      } while (response.unsaved && !response.ended);
+    } catch (_) {
+      // The final write at the end of the reply reports failures.
+    } finally {
+      response.saving = false;
+    }
+  }
+
   Future<void> _persist(_VoiceResponse response) async {
     if (response.text.isEmpty ||
         conversationId == null ||
@@ -847,7 +882,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     await store.upsertVoiceMessage(
       response.conversation,
-      itemId: '${response.epoch}:assistant:${response.id}',
+      itemId: '$_callKey:${response.epoch}:assistant:${response.id}',
       role: 'assistant',
       text: response.text,
       turnId: response.turn,
@@ -913,7 +948,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (event['type'] == 'speech.onset') {
-      _interruptNow();
+      _interruptNow('native speech.onset');
       return;
     }
     final response = _responses.values
@@ -946,6 +981,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     ].contains(event['type'])) {
       response.rendering = false;
       if (event['type'] != 'playback.done') {
+        debugPrint('[NovaVoice] ${event['type']} cancels ${response.id}');
         response.interrupted = true;
         _releasePlaybackCredit();
         unawaited(_cancelProvider(response.id));
@@ -964,7 +1000,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     if (credit != null && !credit.isCompleted) credit.complete();
   }
 
-  void _interruptNow() {
+  void _interruptNow([String why = '']) {
     final response = _responses[_currentResponse];
     if (response == null || response.interrupted) return;
     response.interrupted = true;
@@ -976,13 +1012,14 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
           .clear(response.identity.utteranceId, response.identity.epoch)
           .catchError((Object _) {}),
     );
+    debugPrint('[NovaVoice] interrupt $why');
     unawaited(_cancelProvider(response.id));
     unawaited(_persist(response));
     _changed();
   }
 
   Future<void> interruptPlayback() async {
-    _interruptNow();
+    _interruptNow('interruptPlayback');
   }
 
   Future<void> _cancelProvider(String id) async {
@@ -1016,7 +1053,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     if (_submittingText ||
         _userSpeaking ||
         _responses.values.any((r) => !r.ended)) {
-      _interruptNow();
+      _interruptNow('submitText');
       throw StateError('voice_response_busy');
     }
     final epoch = _epoch, conversation = conversationId!;
@@ -1046,7 +1083,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
       }
       await store.upsertVoiceMessage(
         conversation,
-        itemId: '$epoch:user:$turn',
+        itemId: '$_callKey:$epoch:user:$turn',
         role: 'user',
         text: value,
         turnId: turn,
@@ -1477,7 +1514,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _stop() async {
     active = connecting = false;
     _resetInputLevel();
-    _interruptNow();
+    _interruptNow('stop');
     ++_epoch;
     ++_capture;
     _muting = _switchingSpeaker = null;

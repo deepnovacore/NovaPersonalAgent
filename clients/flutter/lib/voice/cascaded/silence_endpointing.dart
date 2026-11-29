@@ -8,9 +8,23 @@ class EndpointEvent {
   final Uint8List? pcm;
 }
 
+/// Splits a call's 16 kHz microphone stream into utterances: `start` (with the audio just before
+/// it), `audio` and `end` events.
+abstract interface class Endpointing {
+  List<EndpointEvent> feed(Uint8List pcm);
+
+  /// Whether an utterance is in progress or may be starting.
+  bool get speaking;
+
+  /// Set while the assistant is audible: an utterance must then be long enough to interrupt.
+  bool strict = false;
+  void reset();
+  void dispose();
+}
+
 /// Fixed 32 ms windows make decisions independent of microphone chunk sizes.
 /// Energy endpointing is deliberately not advertised as semantic VAD.
-class SilenceEndpointing {
+class SilenceEndpointing implements Endpointing {
   SilenceEndpointing({
     this.preRollMs = 192,
     this.minSpeechMs = 128,
@@ -32,11 +46,21 @@ class SilenceEndpointing {
     }
   }
   final int preRollMs, minSpeechMs, silenceEndMs, speechPadMs, maxUtteranceMs;
+
+  /// Speech needed to interrupt while the assistant is talking: a cough, a breath or an echo
+  /// of its own voice is shorter than this, a real interruption is not.
+  static const bargeInMs = 416;
+
+  /// Set while the assistant is audible; speech must then last [bargeInMs] to start.
+  @override
+  bool strict = false;
   Uint8List _partial = Uint8List(0), _pre = Uint8List(0);
   final List<int> _candidate = [], _tail = [];
   int _elapsed = 0;
   bool _active = false;
+  @override
   bool get speaking => _active || _candidate.isNotEmpty;
+  @override
   List<EndpointEvent> feed(Uint8List pcm) {
     if (pcm.length.isOdd || pcm.length > 64000) {
       throw const CascadeFailure('invalid_input_audio');
@@ -63,7 +87,9 @@ class SilenceEndpointing {
         }
         _candidate.addAll(window);
         _elapsed += 32;
-        if (_elapsed < minSpeechMs) continue;
+        if (_elapsed < (strict ? max(minSpeechMs, bargeInMs) : minSpeechMs)) {
+          continue;
+        }
         _active = true;
         events.add(
           EndpointEvent('start', Uint8List.fromList([..._pre, ..._candidate])),
@@ -107,6 +133,10 @@ class SilenceEndpointing {
     _pre = Uint8List.fromList(all.sublist(max(0, all.length - preRollMs * 32)));
   }
 
+  @override
+  void dispose() {}
+
+  @override
   void reset() {
     _partial = Uint8List(0);
     _pre = Uint8List(0);

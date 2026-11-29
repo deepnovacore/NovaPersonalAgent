@@ -779,6 +779,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     } else if (oldWidget.onVoiceText != null && widget.onVoiceText == null) {
       // The call that owned the composer has ended.
       _settleComposer();
+      // Back from a call: open on what was just said, not where the list was left.
+      atBottom = true;
+      _changed();
+    } else if (widget.active && !oldWidget.active) {
+      // Back on the chat: show the latest message.
+      atBottom = true;
+      _changed();
     }
     if (oldWidget.host != widget.host ||
         oldWidget.modelRevision != widget.modelRevision) {

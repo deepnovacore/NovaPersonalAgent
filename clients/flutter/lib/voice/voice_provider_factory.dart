@@ -11,6 +11,8 @@ import '../agent_core/model_client.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
 import 'dart:async';
+import 'dart:typed_data';
+import 'package:nova_local_ai/nova_local_ai.dart' show SileroVad;
 import '../local_models/local_speech.dart';
 
 VoiceProvider createVoiceProvider(VoiceConfiguration config) {
@@ -60,18 +62,50 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
       ),
     },
     tts: createVoiceTts(config),
+    // On-device synthesis runs near real time: buffer enough to play through.
+    paceSpeech: config.ttsProvider == SpeechProvider.local,
+    // A voice model, not loudness, decides when someone speaks.
+    endpointing: VadEndpointing(_SileroActivity.open()),
   );
+}
+
+class _SileroActivity implements VoiceActivity {
+  _SileroActivity(this._vad);
+  static Future<VoiceActivity> open() async =>
+      _SileroActivity(await SileroVad.open());
+  final SileroVad _vad;
+  @override
+  bool accept(Float32List window) => _vad.accept(window);
+  @override
+  void reset() => _vad.reset();
+  @override
+  void dispose() => _vad.free();
 }
 
 /// Starts loading the on-device voice model as a call connects, so the first
 /// reply does not also wait for the weights. Failures surface on that reply.
 void prewarmVoiceModel(VoiceConfiguration config, {LocalRuntime? runtime}) {
-  if (config.pipeline != VoicePipeline.cascaded || !config.localFastLlm) return;
-  unawaited(
-    (runtime ?? LocalRuntime.instance)
-        .ensureLlm(config.fastLlm.model)
-        .then((_) {}, onError: (Object _) {}),
-  );
+  if (config.pipeline != VoicePipeline.cascaded) return;
+  if (config.localFastLlm) {
+    unawaited(
+      (runtime ?? LocalRuntime.instance)
+          .ensureLlm(config.fastLlm.model)
+          .then((_) {}, onError: (Object _) {}),
+    );
+  }
+  if (config.ttsProvider == SpeechProvider.local) {
+    // The voice loads on its first sentence; saying one now keeps that off the first reply.
+    unawaited(
+      LocalTts(
+            model: config.tts.model,
+            voice: config.tts.voice,
+            runtime: runtime,
+          )
+          .synthesize('好。', CascadeCancellation())
+          .drain<void>()
+          .catchError((Object _) {}),
+    );
+  }
 }
 
 CascadeTts createVoiceTts(VoiceConfiguration config) {
