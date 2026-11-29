@@ -57,6 +57,24 @@ ToolRunner fullWorkspaceTools() => ToolRunner(
   journal: ToolJournal(MemoryPersistence()),
 );
 
+/// Workspace, shell and Android app control: the tools whose guidance the
+/// prompt carries only when they are offered.
+ToolRunner workspaceShellAndAppTools() {
+  final workspace = AgentWorkspace(Directory('/unused-test-workspace'));
+  return ToolRunner(
+    registry: ToolRegistry(
+      snapshot: () => {},
+      mutate: (_, {required operationId}) async => {},
+      hasConflict: () => false,
+      fetch: (_) async => {},
+      workspace: workspace,
+      shell: WorkspaceShell(workspace),
+      requestDeviceTask: (_, _) async => {},
+    ),
+    journal: ToolJournal(MemoryPersistence()),
+  );
+}
+
 class AuthorFailureModel extends ModelClient {
   @override
   Stream<Map<String, dynamic>> stream(
@@ -86,6 +104,7 @@ class SelectableSettings extends ModelSettings {
 }
 
 void main() {
+  _promptPrefixTests();
   test(
     'shared experience is a foreground default, with private history fenced',
     () async {
@@ -359,9 +378,10 @@ void main() {
         store: store,
         settings: FixtureSettings(),
         clientFactory: () => model,
+        tools: workspaceShellAndAppTools(),
       );
       addTearDown(host.dispose);
-      await host.send(id, '生成中文 PDF');
+      await host.send(id, '生成中文 PDF', approve: (_) async => true);
       expect(model.instructions, contains('Helvetica fonts automatically use'));
       expect(model.instructions, contains('do not download or install fonts'));
       expect(
@@ -387,9 +407,10 @@ void main() {
         store: store,
         settings: FixtureSettings(),
         clientFactory: () => model,
+        tools: workspaceShellAndAppTools(),
       );
       addTearDown(host.dispose);
-      await host.send(id, '帮我解读一下这篇 paper');
+      await host.send(id, '帮我解读一下这篇 paper', approve: (_) async => true);
       for (final instruction in [
         'extract text page by page in bounded chunks',
         'paper explanation without page citations is incomplete',
@@ -457,9 +478,10 @@ void main() {
         store: store,
         settings: FixtureSettings(),
         clientFactory: () => model,
+        tools: workspaceShellAndAppTools(),
       );
       addTearDown(host.dispose);
-      await host.send(id, 'Build a game');
+      await host.send(id, 'Build a game', approve: (_) async => true);
       for (final tool in [
         'file_read',
         'file_write',
@@ -523,4 +545,85 @@ void main() {
       expect(model.instructions, isNot(contains('not Python')));
     },
   );
+}
+
+class _TwoRoundModel extends ModelClient {
+  final requests = <List<Map<String, dynamic>>>[];
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration config,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) async* {
+    requests.add(jsonDecode(jsonEncode(messages)).cast<Map<String, dynamic>>());
+    if (requests.length == 1) {
+      yield {
+        'tool_calls': [
+          {
+            'index': 0,
+            'id': 'weather-1',
+            'function': {'name': 'weather_now', 'arguments': '{}'},
+          },
+        ],
+      };
+    } else {
+      yield {'content': 'Sunny'};
+    }
+  }
+}
+
+void _promptPrefixTests() {
+  test('a turn keeps one system prompt and notes the time on the sent copy '
+      'of the user message only', () async {
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final id = await store.create();
+    final model = _TwoRoundModel();
+    final host = AgentCoreHost(
+      store: store,
+      settings: FixtureSettings(),
+      clientFactory: () => model,
+      tools: ToolRunner(
+        registry: ToolRegistry(
+          snapshot: () => {},
+          mutate: (_, {required operationId}) async => {},
+          hasConflict: () => false,
+          fetch: (_) async => {},
+          readWeather: () async => {'available': true, 'summary': 'sun'},
+          runChatTask: (input, id) async => {},
+          cancelChatTask: ({owner}) async {},
+        ),
+        journal: ToolJournal(MemoryPersistence()),
+      ),
+    );
+    addTearDown(host.dispose);
+    await host.send(id, 'Weather?', approve: (_) async => true);
+
+    expect(model.requests, hasLength(2));
+    final [first, second] = model.requests;
+    expect(first.first, second.first);
+    final prompt = first.first['content'] as String;
+    expect(prompt, isNot(contains('Current device local date')));
+    expect(prompt, isNot(contains('opening Android apps')));
+    expect(prompt, contains('device_run_task makes supported system'));
+    final time = RegExp(
+      r'\n\n\[Current device local date and time: '
+      r'\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d\.\]$',
+    );
+    for (final request in model.requests) {
+      final user = request.lastWhere((m) => m['role'] == 'user');
+      expect(user['content'], startsWith('Weather?'));
+      expect(user['content'], matches(time));
+      expect(
+        request.where(
+          (m) => '${m['content']}'.contains('Current device local date'),
+        ),
+        hasLength(1),
+      );
+    }
+    final stored = (store.conversation(id)['messages'] as List).firstWhere(
+      (m) => m['role'] == 'user',
+    );
+    expect(stored['content'], 'Weather?');
+  });
 }

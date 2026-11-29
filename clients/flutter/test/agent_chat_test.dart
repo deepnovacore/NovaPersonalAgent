@@ -14,6 +14,7 @@ import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
+import 'support/turn_time.dart';
 
 class DelayedPersistence extends MemoryPersistence {
   Completer<void>? gate;
@@ -47,7 +48,7 @@ class FakeModel extends ModelClient {
     List<Map<String, dynamic>> tools = const [],
   }) async* {
     expect(configuration.key, 'secret');
-    expect(messages.last['content'], 'hello');
+    expect(withoutTurnTime(messages.last['content']), 'hello');
     yield {'content': 'Hello'};
     yield {'content': ' there'};
   }

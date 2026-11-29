@@ -26,6 +26,7 @@ import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
 import 'device_lane_test.dart' show args;
+import 'support/turn_time.dart';
 
 class _Model extends ModelClient {
   final requests = <List<Map<String, dynamic>>>[];
@@ -190,7 +191,7 @@ void main() {
       );
       await hold(tester, find.text('last answer'), 'Regenerate');
       final request = model.requests.single;
-      expect(request.last['content'], text);
+      expect(withoutTurnTime(request.last['content']), text);
       expect(jsonEncode(request), isNot(contains('last answer')));
       expect(jsonEncode(request), contains('old answer'));
       expect(
@@ -295,7 +296,7 @@ void main() {
     persistence.gate!.complete();
     await rerun;
     expect(model.requests, hasLength(1));
-    expect(model.requests.single.last['content'], 'again');
+    expect(withoutTurnTime(model.requests.single.last['content']), 'again');
     expect(host.busy, isFalse);
   });
 
