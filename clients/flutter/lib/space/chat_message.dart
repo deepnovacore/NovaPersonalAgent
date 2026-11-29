@@ -134,17 +134,11 @@ class SpaceChatMessage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     if (text.isNotEmpty)
-                      DecoratedBox(
+                      NovaBubble(
                         // Same brand bubble as the standalone chat.
-                        decoration: novaBubble(
-                          color: Nova.wash,
-                          borderRadius: const BorderRadius.only(
-                            topLeft: Radius.circular(NovaRadius.bubble),
-                            topRight: Radius.circular(NovaRadius.bubble),
-                            bottomLeft: Radius.circular(NovaRadius.bubble),
-                            bottomRight: Radius.circular(6),
-                          ),
-                        ),
+                        color: Nova.wash,
+                        tint: novaUserGlass,
+                        borderRadius: novaUserBubbleRadius,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 17,

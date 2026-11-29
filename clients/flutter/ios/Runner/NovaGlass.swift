@@ -55,6 +55,8 @@ final class NovaGlassSurface: UIView {
   private let glass = UIVisualEffectView(effect: nil)
   private let droplet = UIView()
   private var radius: CGFloat = -1
+  /// Top-left, top-right, bottom-left, bottom-right; overrides `radius`.
+  private var corners: [CGFloat]?
   private var tint: UIColor?
   private var count = 0
   private var selected = 0
@@ -76,6 +78,9 @@ final class NovaGlassSurface: UIView {
 
   func apply(_ args: [String: Any], animated: Bool) {
     if let value = args["radius"] as? Double { radius = CGFloat(value) }
+    if args.keys.contains("corners") {
+      corners = (args["corners"] as? [Double]).flatMap { $0.count == 4 ? $0.map { CGFloat($0) } : nil }
+    }
     if args.keys.contains("tint") { tint = (args["tint"] as? Int).map { UIColor(argb: $0) } }
     if let value = args["count"] as? Int { count = max(value, 0) }
     if let value = args["selected"] as? Int { selected = value }
@@ -103,7 +108,13 @@ final class NovaGlassSurface: UIView {
       effect.isInteractive = false
       effect.tintColor = tint
       glass.effect = effect
-      glass.cornerConfiguration = radius < 0 ? .capsule() : .corners(radius: .fixed(radius))
+      if let c = corners {
+        glass.cornerConfiguration = .corners(
+          topLeftRadius: .fixed(c[0]), topRightRadius: .fixed(c[1]),
+          bottomLeftRadius: .fixed(c[2]), bottomRightRadius: .fixed(c[3]))
+      } else {
+        glass.cornerConfiguration = radius < 0 ? .capsule() : .corners(radius: .fixed(radius))
+      }
     } else {
       // Flutter only asks for this view on iOS 26; keep a sane material anyway.
       glass.effect = UIBlurEffect(style: .systemThinMaterial)
@@ -115,7 +126,7 @@ final class NovaGlassSurface: UIView {
   override func layoutSubviews() {
     super.layoutSubviews()
     glass.frame = bounds
-    if glass.clipsToBounds { glass.layer.cornerRadius = radius < 0 ? bounds.height / 2 : radius }
+    if glass.clipsToBounds { glass.layer.cornerRadius = corners?.max() ?? (radius < 0 ? bounds.height / 2 : radius) }
     layoutDroplet()
   }
 

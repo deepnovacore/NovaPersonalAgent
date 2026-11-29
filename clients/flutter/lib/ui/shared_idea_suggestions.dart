@@ -140,18 +140,18 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
     );
   }
 
-  Widget _bubble(Widget child) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-    decoration: novaBubble(
-      color: Nova.cell,
-      borderRadius: const BorderRadius.only(
-        topLeft: Radius.circular(20),
-        topRight: Radius.circular(20),
-        bottomRight: Radius.circular(20),
-        bottomLeft: Radius.circular(6),
-      ),
+  Widget _bubble(Widget child) => NovaBubble(
+    color: Nova.cell,
+    borderRadius: const BorderRadius.only(
+      topLeft: Radius.circular(20),
+      topRight: Radius.circular(20),
+      bottomRight: Radius.circular(20),
+      bottomLeft: Radius.circular(6),
     ),
-    child: child,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+      child: child,
+    ),
   );
 
   Widget _action(Key key, String label, Color color, VoidCallback onTap) =>

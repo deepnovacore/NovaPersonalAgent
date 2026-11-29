@@ -2288,95 +2288,89 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
         : null;
+    final Widget body = Container(
+      constraints: user ? const BoxConstraints(maxWidth: 300) : null,
+      padding: user
+          ? const EdgeInsets.symmetric(horizontal: 17, vertical: 13)
+          : EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (reasoning.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: text.isEmpty
+                    ? 0
+                    : process
+                    ? 8
+                    : 10,
+              ),
+              child: ThinkingBlock(
+                key: ValueKey('thinking:${message['time']}'),
+                text: reasoning,
+                language: widget.language,
+              ),
+            ),
+          if (text.isNotEmpty)
+            user
+                ? Text(text, style: const TextStyle(fontSize: 16, height: 1.5))
+                : opening != null
+                ? NovaOpeningMessage(
+                    opening: opening,
+                    language: widget.language,
+                    onSend: canSendSharedIdea && _openingOnly
+                        ? (text) => unawaited(sendSharedIdea(text))
+                        : null,
+                    onNext: () => unawaited(
+                      widget.host.store
+                          .setOpeningIndex(opening.next.index)
+                          // A failed write keeps the topic.
+                          .catchError((Object _) => false),
+                    ),
+                  )
+                : DefaultTextStyle.merge(
+                    style: const TextStyle(fontSize: 16, height: 1.6),
+                    child: AssistantText(text, onArtifactLink: _openArtifact),
+                  ),
+          if (quote.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
+              child: SharedQuote(text: quote, language: widget.language),
+            ),
+          if (user &&
+              (message['voice_transcript_final'] == false ||
+                  message['voice_input_origin_verified'] == false))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                t('转写未确认', 'Transcript unconfirmed'),
+                style: TextStyle(color: Nova.secondary, fontSize: 12),
+              ),
+            ),
+          if (message['interrupted'] == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                message['error'] is String
+                    ? _error(message['error'] as String)
+                    : t('这条回复没说完', 'This reply was cut short'),
+                style: TextStyle(color: Nova.secondary, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
     return Align(
       alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: user ? const BoxConstraints(maxWidth: 300) : null,
-        padding: user
-            ? const EdgeInsets.symmetric(horizontal: 17, vertical: 13)
-            : EdgeInsets.zero,
-        decoration: user
-            ? novaBubble(
-                color: Nova.wash,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(NovaRadius.bubble),
-                  topRight: Radius.circular(NovaRadius.bubble),
-                  bottomLeft: Radius.circular(NovaRadius.bubble),
-                  bottomRight: Radius.circular(6),
-                ),
-              )
-            : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (reasoning.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(
-                  bottom: text.isEmpty
-                      ? 0
-                      : process
-                      ? 8
-                      : 10,
-                ),
-                child: ThinkingBlock(
-                  key: ValueKey('thinking:${message['time']}'),
-                  text: reasoning,
-                  language: widget.language,
-                ),
-              ),
-            if (text.isNotEmpty)
-              user
-                  ? Text(
-                      text,
-                      style: const TextStyle(fontSize: 16, height: 1.5),
-                    )
-                  : opening != null
-                  ? NovaOpeningMessage(
-                      opening: opening,
-                      language: widget.language,
-                      onSend: canSendSharedIdea && _openingOnly
-                          ? (text) => unawaited(sendSharedIdea(text))
-                          : null,
-                      onNext: () => unawaited(
-                        widget.host.store
-                            .setOpeningIndex(opening.next.index)
-                            // A failed write keeps the topic.
-                            .catchError((Object _) => false),
-                      ),
-                    )
-                  : DefaultTextStyle.merge(
-                      style: const TextStyle(fontSize: 16, height: 1.6),
-                      child: AssistantText(text, onArtifactLink: _openArtifact),
-                    ),
-            if (quote.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
-                child: SharedQuote(text: quote, language: widget.language),
-              ),
-            if (user &&
-                (message['voice_transcript_final'] == false ||
-                    message['voice_input_origin_verified'] == false))
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  t('转写未确认', 'Transcript unconfirmed'),
-                  style: TextStyle(color: Nova.secondary, fontSize: 12),
-                ),
-              ),
-            if (message['interrupted'] == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  message['error'] is String
-                      ? _error(message['error'] as String)
-                      : t('这条回复没说完', 'This reply was cut short'),
-                  style: TextStyle(color: Nova.secondary, fontSize: 12),
-                ),
-              ),
-          ],
-        ),
-      ),
+      child: user
+          ? NovaBubble(
+              color: Nova.wash,
+              tint: novaUserGlass,
+              borderRadius: novaUserBubbleRadius,
+              child: body,
+            )
+          : body,
     );
   }
 

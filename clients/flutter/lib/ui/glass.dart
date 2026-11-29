@@ -38,6 +38,7 @@ class NovaGlass extends StatelessWidget {
     required this.child,
     required this.fallback,
     this.radius,
+    this.corners,
     this.tint,
     this.keys = 0,
     this.selected = 0,
@@ -45,6 +46,10 @@ class NovaGlass extends StatelessWidget {
   final Widget child;
   final Decoration fallback;
   final double? radius;
+
+  /// Different radii per corner, as a message bubble's tail; overrides
+  /// [radius].
+  final BorderRadius? corners;
   final Color? tint;
   final int keys, selected;
 
@@ -53,7 +58,9 @@ class NovaGlass extends StatelessWidget {
     if (!novaGlassAvailable) {
       return DecoratedBox(decoration: fallback, child: child);
     }
-    final OutlinedBorder shape = radius == null
+    final OutlinedBorder shape = corners != null
+        ? RoundedSuperellipseBorder(borderRadius: corners!)
+        : radius == null
         ? const StadiumBorder()
         : RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(radius!),
@@ -70,6 +77,7 @@ class NovaGlass extends StatelessWidget {
           Positioned.fill(
             child: NovaGlassSurface(
               radius: radius,
+              corners: corners,
               tint: tint,
               keys: keys,
               selected: selected,
@@ -90,6 +98,7 @@ class NovaGlassSurface extends StatefulWidget {
   const NovaGlassSurface({
     super.key,
     required this.radius,
+    this.corners,
     required this.tint,
     required this.keys,
     required this.selected,
@@ -97,6 +106,7 @@ class NovaGlassSurface extends StatefulWidget {
     required this.accent,
   });
   final double? radius;
+  final BorderRadius? corners;
   final Color? tint;
   final int keys, selected;
   final bool dark;
@@ -111,6 +121,10 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
 
   Map<String, Object?> get _params => {
     'radius': widget.radius ?? -1.0,
+    'corners': switch (widget.corners) {
+      final c? => [c.topLeft.x, c.topRight.x, c.bottomLeft.x, c.bottomRight.x],
+      null => null,
+    },
     'tint': widget.tint?.toARGB32(),
     'count': widget.keys,
     'selected': widget.selected,
@@ -122,6 +136,7 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
   void didUpdateWidget(NovaGlassSurface old) {
     super.didUpdateWidget(old);
     if (old.radius != widget.radius ||
+        old.corners != widget.corners ||
         old.tint != widget.tint ||
         old.keys != widget.keys ||
         old.selected != widget.selected ||
@@ -142,85 +157,38 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
   );
 }
 
-/// A message bubble's material. On iOS 26 it takes the look of glass
-/// without being glass: the same fill under a specular rim (bright along
-/// the top edge, faint along the bottom) and a soft lift. Flutter paints it,
-/// so a long conversation scrolls as before; elsewhere it is the flat bubble.
-Decoration novaBubble({
-  required Color color,
-  required BorderRadius borderRadius,
-}) => novaGlassAvailable
-    ? _GlassLook(color: color, borderRadius: borderRadius, dark: Nova.dark)
-    : BoxDecoration(color: color, borderRadius: borderRadius);
+/// The user's bubble: rounded, with its tail at the bottom right.
+const novaUserBubbleRadius = BorderRadius.only(
+  topLeft: Radius.circular(NovaRadius.bubble),
+  topRight: Radius.circular(NovaRadius.bubble),
+  bottomLeft: Radius.circular(NovaRadius.bubble),
+  bottomRight: Radius.circular(6),
+);
 
-class _GlassLook extends Decoration {
-  const _GlassLook({
+/// The tint of the user's glass bubble: a breath of the accent.
+Color get novaUserGlass => Nova.accent.withValues(alpha: Nova.dark ? .22 : .14);
+
+/// A message bubble. On iOS 26 it is real Liquid Glass with the bubble's
+/// tail corner, [tint] colouring it (the user's own words); elsewhere the
+/// flat [color] bubble.
+class NovaBubble extends StatelessWidget {
+  const NovaBubble({
+    super.key,
     required this.color,
     required this.borderRadius,
-    required this.dark,
+    required this.child,
+    this.tint,
   });
   final Color color;
   final BorderRadius borderRadius;
-  final bool dark;
+  final Color? tint;
+  final Widget child;
 
   @override
-  bool operator ==(Object other) =>
-      other is _GlassLook &&
-      other.color == color &&
-      other.borderRadius == borderRadius &&
-      other.dark == dark;
-
-  @override
-  int get hashCode => Object.hash(color, borderRadius, dark);
-
-  @override
-  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
-      _GlassLookPainter(this);
-}
-
-class _GlassLookPainter extends BoxPainter {
-  _GlassLookPainter(this.look);
-  final _GlassLook look;
-
-  @override
-  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
-    final size = configuration.size;
-    if (size == null || size.isEmpty) return;
-    final rect = offset & size;
-    final shape = look.borderRadius.toRRect(rect);
-    canvas.drawRRect(
-      shape.shift(const Offset(0, 2)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: look.dark ? .28 : .06)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
-    );
-    canvas.drawRRect(shape, Paint()..color = look.color);
-    // The rim: a hairline that keeps the edge on a page of the same tone,
-    // then the highlight just inside it.
-    canvas.drawRRect(
-      shape.deflate(.3),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = .6
-        ..color = (look.dark ? Colors.white : Colors.black).withValues(
-          alpha: look.dark ? .10 : .06,
-        ),
-    );
-    canvas.drawRRect(
-      shape.deflate(1.2),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(alpha: look.dark ? .26 : .95),
-            Colors.white.withValues(alpha: 0),
-            Colors.white.withValues(alpha: look.dark ? .08 : .45),
-          ],
-          stops: const [0, .5, 1],
-        ).createShader(rect),
-    );
-  }
+  Widget build(BuildContext context) => NovaGlass(
+    fallback: BoxDecoration(color: color, borderRadius: borderRadius),
+    corners: borderRadius,
+    tint: tint,
+    child: child,
+  );
 }

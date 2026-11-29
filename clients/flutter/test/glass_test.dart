@@ -146,34 +146,48 @@ void main() {
     expect(opened, 1);
   });
 
-  test('bubbles get the glass look only on iOS 26', () {
-    const radius = BorderRadius.all(Radius.circular(18));
-    debugNovaGlass = false;
-    expect(
-      novaBubble(color: Nova.wash, borderRadius: radius),
-      isA<BoxDecoration>(),
-    );
-    debugNovaGlass = true;
-    expect(
-      novaBubble(color: Nova.wash, borderRadius: radius),
-      isNot(isA<BoxDecoration>()),
-    );
-  });
-
-  testWidgets('a glass-look bubble paints', (tester) async {
+  testWidgets('bubbles are real glass with their tail corner on iOS 26', (
+    tester,
+  ) async {
     debugNovaGlass = true;
     await tester.pumpWidget(
       page(
-        DecoratedBox(
-          decoration: novaBubble(
-            color: Nova.wash,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: const SizedBox(width: 200, height: 48),
+        NovaBubble(
+          color: Nova.wash,
+          tint: novaUserGlass,
+          borderRadius: novaUserBubbleRadius,
+          child: const Text('hello'),
         ),
       ),
     );
-    expect(tester.takeException(), isNull);
-    expect(created, isEmpty);
+    expect(find.byType(NovaGlassSurface), findsOneWidget);
+    expect(created.single['corners'], [
+      NovaRadius.bubble,
+      NovaRadius.bubble,
+      NovaRadius.bubble,
+      6.0,
+    ]);
+    expect(created.single['tint'], novaUserGlass.toARGB32());
+    expect(find.text('hello'), findsOneWidget);
+  });
+
+  testWidgets('elsewhere a bubble is the flat fill', (tester) async {
+    debugNovaGlass = false;
+    await tester.pumpWidget(
+      page(
+        NovaBubble(
+          color: Nova.wash,
+          borderRadius: novaUserBubbleRadius,
+          child: const Text('hello'),
+        ),
+      ),
+    );
+    expect(find.byType(NovaGlassSurface), findsNothing);
+    final box = tester.widget<DecoratedBox>(
+      find
+          .ancestor(of: find.text('hello'), matching: find.byType(DecoratedBox))
+          .first,
+    );
+    expect((box.decoration as BoxDecoration).color, Nova.wash);
   });
 }
