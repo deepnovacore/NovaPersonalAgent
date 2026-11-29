@@ -1,3 +1,5 @@
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -14,6 +16,10 @@ const novaHomeHeaderCompactHeight = 96.0;
 /// Whether a window of [size] gets the compact header.
 bool novaHomeHeaderCompact(Size size) => size.height < 560;
 
+/// Height of the floating [NovaHomeHeader] once the chat has scrolled: the
+/// keys and a small pill with the pet and its name.
+const novaHomeHeaderCollapsedHeight = 56.0;
+
 /// Height of [NovaPageBar] below the status bar.
 const novaPageBarHeight = 52.0;
 
@@ -21,8 +27,11 @@ const novaPageBarHeight = 52.0;
 /// the middle, and a call to Nova on the right. Where this Space runs is
 /// said in the drawer, not here.
 ///
-/// Opaque rather than blurred: iOS keeps stale samples of the previous page
-/// behind a BackdropFilter.
+/// With [collapsed] it floats over the chat: no background of its own (the
+/// chat fades its messages out underneath; iOS keeps stale samples behind a
+/// BackdropFilter, so nothing is blurred), and once the chat has scrolled
+/// the pet folds into a small pill beside the keys. Without it, it is an
+/// opaque bar.
 class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   const NovaHomeHeader({
     super.key,
@@ -38,8 +47,17 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     this.callUnavailableReason,
     this.language = 'zh',
     this.compact = false,
+    this.collapsed,
+    this.onDevice,
   });
   final PetAvatarStore avatar;
+
+  /// True while the chat runs on this phone's own model: a small mint dot
+  /// beside the name says so, quietly.
+  final ValueListenable<bool>? onDevice;
+
+  /// Floats over the chat; true while its messages have scrolled up.
+  final ValueListenable<bool>? collapsed;
   final VoidCallback onMenu;
 
   /// A smaller pet for short windows (see [novaHomeHeaderCompact]).
@@ -67,72 +85,232 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 
   String _t(String zh, String en) => language == 'zh' ? zh : en;
 
+  /// The persona's name as this language calls it (Nova reads 诺诺 in Chinese).
+  String _shown(PersonaStore? persona, String name) =>
+      assistantNameIn(persona?.persona.name ?? name, language);
+
   @override
   Size get preferredSize => Size.fromHeight(
     compact ? novaHomeHeaderCompactHeight : novaHomeHeaderHeight,
   );
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Nova.page,
-    child: SafeArea(
-      bottom: false,
-      child: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.3,
-        child: SizedBox(
-          height: preferredSize.height,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-            child: Stack(
-              children: [
+  Widget build(BuildContext context) {
+    final collapsed = this.collapsed;
+    if (collapsed == null) {
+      return Material(color: Nova.page, child: _bar(context, folded: false));
+    }
+    // No Material here: an ink layer would take the taps meant for the
+    // messages scrolling underneath.
+    return ValueListenableBuilder<bool>(
+      valueListenable: collapsed,
+      builder: (context, folded, _) => _bar(context, folded: folded),
+    );
+  }
+
+  Widget _bar(BuildContext context, {required bool folded}) => SafeArea(
+    bottom: false,
+    child: MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: SizedBox(
+        height: preferredSize.height,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          child: Stack(
+            children: [
+              Align(
+                alignment: Alignment.topLeft,
+                child: HeaderKey(
+                  key: const ValueKey('home.menu'),
+                  icon: LucideIcons.menu,
+                  tooltip: _t('菜单', 'Menu'),
+                  onPressed: onMenu,
+                ),
+              ),
+              if (callVisible || calling)
                 Align(
-                  alignment: Alignment.topLeft,
+                  alignment: Alignment.topRight,
                   child: HeaderKey(
-                    key: const ValueKey('home.menu'),
-                    icon: LucideIcons.menu,
-                    tooltip: _t('菜单', 'Menu'),
-                    onPressed: onMenu,
+                    key: const ValueKey('home.call'),
+                    icon: calling ? LucideIcons.audioLines : LucideIcons.phone,
+                    tooltip: calling
+                        ? _t('回到通话', 'Back to the call')
+                        : callAvailable
+                        ? _t(
+                            named('给 Nova 打电话', _shown(persona, name)),
+                            'Call ${_shown(persona, name)}',
+                          )
+                        : callUnavailableReason ??
+                              _t('暂时不能通话', 'Calls are unavailable'),
+                    color: Nova.voice,
+                    // The handset faces the other way; audio lines stay.
+                    mirror: !calling,
+                    filled: calling,
+                    onPressed: calling || callAvailable ? onCall : null,
                   ),
                 ),
-                if (callVisible || calling)
-                  Align(
-                    alignment: Alignment.topRight,
-                    child: HeaderKey(
-                      key: const ValueKey('home.call'),
-                      icon: calling
-                          ? LucideIcons.audioLines
-                          : LucideIcons.phone,
-                      tooltip: calling
-                          ? _t('回到通话', 'Back to the call')
-                          : callAvailable
-                          ? _t(
-                              '给 ${persona?.persona.name ?? name} 打电话',
-                              'Call ${persona?.persona.name ?? name}',
-                            )
-                          : callUnavailableReason ??
-                                _t('暂时不能通话', 'Calls are unavailable'),
-                      color: Nova.voice,
-                      // The handset faces the other way; audio lines stay.
-                      mirror: !calling,
-                      filled: calling,
-                      onPressed: calling || callAvailable ? onCall : null,
+              Align(
+                alignment: Alignment.topCenter,
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([persona ?? avatar, onDevice]),
+                  builder: (context, _) => AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.topCenter,
+                      children: [...previous, ?current],
                     ),
-                  ),
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: ListenableBuilder(
-                    listenable: persona ?? avatar,
-                    builder: (context, _) => _Presence(
-                      avatar: avatar,
-                      name: persona?.persona.name ?? name,
-                      onTap: onAvatar,
-                      calling: calling,
-                      language: language,
-                      size: compact ? 54 : 78,
-                    ),
+                    child: folded
+                        ? _Pill(
+                            key: const ValueKey('home.pill'),
+                            avatar: avatar,
+                            name: _shown(persona, name),
+                            onTap: onAvatar,
+                            calling: calling,
+                            language: language,
+                            onDevice: onDevice?.value == true,
+                          )
+                        : _Presence(
+                            avatar: avatar,
+                            name: _shown(persona, name),
+                            onTap: onAvatar,
+                            calling: calling,
+                            language: language,
+                            size: compact ? 54 : 78,
+                            onDevice: onDevice?.value == true,
+                          ),
                   ),
                 ),
-              ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+String _presenceLabel(String name, String language, bool onDevice) {
+  final zh = language == 'zh';
+  final base = zh ? '$name 的样子' : 'How $name shows up';
+  if (!onDevice) return base;
+  return zh ? '$base，正在用这台手机上的模型' : '$base, using this phone’s own model';
+}
+
+/// One line saying the conversation runs on this phone.
+void showOnDeviceNote(BuildContext context, String language) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(
+    SnackBar(
+      duration: const Duration(seconds: 2),
+      behavior: SnackBarBehavior.floating,
+      content: Text(
+        language == 'zh' ? '正在用这台手机上的模型' : 'Using this phone’s own model',
+      ),
+    ),
+  );
+}
+
+/// The 6 pt mint dot that marks a conversation or call running on this
+/// phone's own models. A tap explains it.
+class OnDeviceDot extends StatelessWidget {
+  const OnDeviceDot({super.key, required this.language});
+  final String language;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    key: const ValueKey('home.onDevice'),
+    behavior: HitTestBehavior.opaque,
+    onTap: () => showOnDeviceNote(context, language),
+    // A larger target than the dot itself.
+    child: Padding(
+      padding: const EdgeInsets.all(4),
+      child: Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: Nova.mint),
+      ),
+    ),
+  );
+}
+
+/// The folded presence: the pet and its name in a pill the height of the
+/// keys either side.
+class _Pill extends StatelessWidget {
+  const _Pill({
+    super.key,
+    required this.avatar,
+    required this.name,
+    required this.calling,
+    required this.language,
+    this.onTap,
+    this.onDevice = false,
+  });
+  final PetAvatarStore avatar;
+  final String name;
+  final VoidCallback? onTap;
+  final bool calling;
+  final String language;
+  final bool onDevice;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: _presenceLabel(name, language, onDevice),
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
+      ),
+      child: Material(
+        color: Nova.cell,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: calling ? Nova.voice : Nova.separator,
+            width: calling ? 1.5 : .6,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onDevice
+              ? () => showOnDeviceNote(context, language)
+              : null,
+          child: ExcludeSemantics(
+            child: SizedBox(
+              height: 44,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 14, 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PetAvatar(
+                      key: const ValueKey('home-pet'),
+                      store: avatar,
+                      size: 36,
+                      borderRadius: BorderRadius.circular(36),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (onDevice) ...[
+                      const SizedBox(width: 6),
+                      OnDeviceDot(language: language),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -150,6 +328,7 @@ class _Presence extends StatefulWidget {
     required this.language,
     required this.size,
     this.onTap,
+    this.onDevice = false,
   });
   final PetAvatarStore avatar;
   final String name;
@@ -157,6 +336,7 @@ class _Presence extends StatefulWidget {
   final bool calling;
   final String language;
   final double size;
+  final bool onDevice;
 
   @override
   State<_Presence> createState() => _PresenceState();
@@ -180,11 +360,14 @@ class _PresenceState extends State<_Presence> {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: language == 'zh' ? '$name 的样子' : 'How $name shows up',
+    label: _presenceLabel(name, language, widget.onDevice),
     child: GestureDetector(
       key: const ValueKey('home.avatar'),
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
+      onLongPress: widget.onDevice
+          ? () => showOnDeviceNote(context, language)
+          : null,
       child: ExcludeSemantics(
         child: ConstrainedBox(
           // Clear of the two 44 pt keys either side.
@@ -227,16 +410,27 @@ class _PresenceState extends State<_Presence> {
                         horizontal: 12,
                         vertical: 3,
                       ),
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Nova.text,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        textAlign: TextAlign.center,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Nova.text,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                          if (widget.onDevice) ...[
+                            const SizedBox(width: 5),
+                            OnDeviceDot(language: language),
+                          ],
+                        ],
                       ),
                     ),
                   ),
@@ -251,17 +445,22 @@ class _PresenceState extends State<_Presence> {
 }
 
 /// The slim bar of every other root page: only the drawer key, since the
-/// bottom bar already names the page. [trailing] holds a page's own actions.
+/// bottom bar already names the page. [trailing] holds a page's own actions
+/// and [center] its sections, so a page needs no second header row.
 class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
   const NovaPageBar({
     super.key,
     this.onMenu,
     this.leading,
+    this.center,
     this.trailing = const [],
     this.language = 'zh',
     this.wash = false,
   });
   final VoidCallback? onMenu;
+
+  /// Centred on the bar, e.g. a page's [NovaSegments].
+  final Widget? center;
 
   /// Paints the timeline's wash behind the bar so it continues into the page.
   final bool wash;
@@ -288,20 +487,22 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
         height: novaPageBarHeight,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
-          child: Row(
-            children: [
-              leading ??
-                  (onMenu == null
-                      ? const SizedBox.shrink()
-                      : HeaderKey(
-                          key: const ValueKey('home.menu'),
-                          icon: LucideIcons.menu,
-                          tooltip: language == 'zh' ? '菜单' : 'Menu',
-                          onPressed: onMenu,
-                        )),
-              const Spacer(),
-              ...trailing,
-            ],
+          child: NavigationToolbar(
+            middleSpacing: 8,
+            leading:
+                leading ??
+                (onMenu == null
+                    ? null
+                    : HeaderKey(
+                        key: const ValueKey('home.menu'),
+                        icon: LucideIcons.menu,
+                        tooltip: language == 'zh' ? '菜单' : 'Menu',
+                        onPressed: onMenu,
+                      )),
+            middle: center,
+            trailing: trailing.isEmpty
+                ? null
+                : Row(mainAxisSize: MainAxisSize.min, children: trailing),
           ),
         ),
       ),
@@ -371,4 +572,61 @@ class HeaderKey extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A page's sections as one segmented control, the same on every page that
+/// has them (Tasks, Goals). Each segment gets the key `[keyPrefix].[name]`.
+class NovaSegments<T extends Enum> extends StatelessWidget {
+  const NovaSegments({
+    super.key,
+    required this.values,
+    required this.selected,
+    required this.label,
+    required this.onSelect,
+    this.keyPrefix,
+  });
+  final List<T> values;
+  final T selected;
+  final String Function(T value) label;
+  final ValueChanged<T> onSelect;
+  final String? keyPrefix;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 240),
+    child: CupertinoSlidingSegmentedControl<T>(
+      groupValue: selected,
+      backgroundColor: Nova.cell,
+      // Dark sheetCell equals cell, which would hide the selection.
+      thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
+      padding: const EdgeInsets.all(3),
+      children: {
+        for (final value in values)
+          value: Padding(
+            key: keyPrefix == null
+                ? null
+                : ValueKey('$keyPrefix.${value.name}'),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: Text(
+              label(value),
+              maxLines: 1,
+              overflow: TextOverflow.fade,
+              softWrap: false,
+              style: TextStyle(
+                color: Nova.text,
+                fontSize: 13,
+                fontWeight: value == selected
+                    ? FontWeight.w600
+                    : FontWeight.normal,
+              ),
+            ),
+          ),
+      },
+      onValueChanged: (value) {
+        if (value == null || value == selected) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        onSelect(value);
+      },
+    ),
+  );
 }

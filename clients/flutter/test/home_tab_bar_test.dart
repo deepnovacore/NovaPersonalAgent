@@ -66,12 +66,14 @@ void main() {
       // Above the capsule is still the page.
       await tester.tapAt(Offset(40, capsule.top - 8));
       expect(page, 1);
-      await tester.tap(find.text('Nova'));
+      final nova = HomeTab.chat.label(language);
+      expect(nova, language == 'zh' ? '诺诺' : 'Nova');
+      await tester.tap(find.text(nova));
       await tester.pumpAndSettle();
       expect(
-        tester.getSemantics(find.bySemanticsLabel('Nova')),
+        tester.getSemantics(find.bySemanticsLabel(nova)),
         matchesSemantics(
-          label: 'Nova',
+          label: nova,
           isButton: true,
           isSelected: true,
           hasSelectedState: true,

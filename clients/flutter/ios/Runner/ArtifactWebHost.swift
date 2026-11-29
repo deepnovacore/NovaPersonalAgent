@@ -1,6 +1,22 @@
 import Flutter
+import QuickLook
 import UIKit
 import WebKit
+
+/// One document shown read-only; its temporary copy goes when the preview closes.
+final class DocumentPreview: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+  /// Held while on screen (the preview keeps only weak references); a second
+  /// tap before the first preview appears must not orphan the first.
+  static var showing: [ObjectIdentifier: DocumentPreview] = [:]
+  private let file: URL, folder: URL
+  init(file: URL, folder: URL) { self.file = file; self.folder = folder }
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { file as NSURL }
+  func previewControllerDidDismiss(_ controller: QLPreviewController) {
+    try? FileManager.default.removeItem(at: folder)
+    Self.showing[ObjectIdentifier(self)] = nil
+  }
+}
 
 /// Generated pages have no native bridge, credentials or access to Nova data.
 @MainActor final class ArtifactWebHost {
@@ -27,11 +43,21 @@ import WebKit
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent(name)
             try bytes.data.write(to: file, options: .atomic)
-            let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-            share.popoverPresentationController?.sourceView = parent.view
-            share.popoverPresentationController?.sourceRect = CGRect(x: parent.view.bounds.midX, y: parent.view.bounds.midY, width: 1, height: 1)
-            share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
-            parent.present(share, animated: true)
+            if QLPreviewController.canPreview(file as NSURL) {
+              // Opened to read, with the system's own share button on top.
+              let preview = QLPreviewController()
+              let source = DocumentPreview(file: file, folder: folder)
+              preview.dataSource = source
+              preview.delegate = source
+              DocumentPreview.showing[ObjectIdentifier(source)] = source
+              parent.present(preview, animated: true)
+            } else {
+              let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+              share.popoverPresentationController?.sourceView = parent.view
+              share.popoverPresentationController?.sourceRect = CGRect(x: parent.view.bounds.midX, y: parent.view.bounds.midY, width: 1, height: 1)
+              share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
+              parent.present(share, animated: true)
+            }
             reply(nil)
           } catch { try? FileManager.default.removeItem(at: folder); reply(FlutterError(code: "document_share_failed", message: nil, details: nil)) }
           return

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../persona/persona.dart' show named;
 
 import 'package:flutter/material.dart';
 
@@ -447,12 +448,16 @@ class LocalProfileResults extends StatelessWidget
             onOpenConnectors != null
                 ? connectHint ??
                       t(
-                        '连上日历和相册，Nova 会把你最近在忙的事整理到这里。',
-                        'Connect your calendar and photos, and Nova will gather what you’ve been up to here.',
+                        named('连上日历和相册，Nova 会把你最近在忙的事整理到这里。'),
+                        named(
+                          'Connect your calendar and photos, and Nova will gather what you’ve been up to here.',
+                        ),
                       )
                 : t(
-                    '和 Nova 聊聊、记下日程，整理好的近况会出现在这里。',
-                    'Chat with Nova or add events, and your recent updates will show up here.',
+                    named('和 Nova 聊聊、记下日程，整理好的近况会出现在这里。'),
+                    named(
+                      'Chat with Nova or add events, and your recent updates will show up here.',
+                    ),
                   ),
             title: t('这里还空空如也', 'Nothing here yet'),
             glyph: DayArcIcon(color: Nova.tertiary, size: 34),

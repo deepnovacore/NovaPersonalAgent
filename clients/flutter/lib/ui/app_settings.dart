@@ -23,13 +23,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         SettingsSection(_t('体验与额度', 'Trial access'), [
           ('experience_code', _t('体验码', 'Experience code'), LucideIcons.ticket),
         ], disabled: locked),
+      // The conversation model is the first row of 模型服务; one place only.
       SettingsSection(_t('模型与密钥', 'Models and keys'), [
-        if (_canUseExperience)
-          (
-            'chat_model',
-            _t('对话模型', 'Conversation model'),
-            LucideIcons.botMessageSquare,
-          ),
         ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
         ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
         ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
@@ -303,7 +298,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
       final saved =
           preferences ?? Preferences(await SharedPreferences.getInstance());
       await saved.saveLanguage(selected);
-      if (mounted) _update(() => language = selected);
+      if (mounted) {
+        _update(() => language = selected);
+        announceAssistantName(_assistantName);
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

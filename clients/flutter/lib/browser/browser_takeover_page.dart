@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../persona/persona.dart' show named;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../ui/browser_confirm_strip.dart';
 import '../ui/theme.dart';
@@ -138,8 +139,8 @@ class _BrowserTakeoverPageState extends State<BrowserTakeoverPage> {
           children: [
             Text(
               t(
-                '你在这里输入的内容不会交给 Nova',
-                'What you type here is not shared with Nova',
+                named('你在这里输入的内容不会交给 Nova'),
+                named('What you type here is not shared with Nova'),
               ),
               textAlign: TextAlign.center,
               maxLines: 1,

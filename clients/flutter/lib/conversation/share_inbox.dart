@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/image_attachments.dart';
+import '../persona/persona.dart' show activeAssistantName;
 
 /// One thing handed to Nova from outside the app: the share sheet or the
 /// "Send to Nova" shortcut.
@@ -51,6 +53,18 @@ final class SharedItem {
   }
 }
 
+String? _toldName;
+
+/// Makes [name] what copy calls the assistant, here and in the share sheet
+/// and notifications, which run where Dart cannot. The shell in front calls
+/// it whenever it knows the name; the native side hears only changes.
+void announceAssistantName(String name) {
+  activeAssistantName = name;
+  if (name == _toldName) return;
+  _toldName = name;
+  unawaited(const ShareInbox().setAssistantName(name));
+}
+
 /// The app's view of the native inbox. Items stay there until removed, so
 /// nothing is lost if the app closes before a conversation has them.
 final class ShareInbox {
@@ -65,6 +79,18 @@ final class ShareInbox {
       return const [];
     } on PlatformException {
       return const [];
+    }
+  }
+
+  /// Tells the share sheet and the app's notifications what the user calls
+  /// the assistant, since they run where Dart cannot.
+  Future<void> setAssistantName(String name) async {
+    try {
+      await channel.invokeMethod<void>('setAssistantName', name);
+    } on MissingPluginException {
+      // Platforms without a share inbox.
+    } on PlatformException {
+      // Copy outside the app keeps the last name it was told.
     }
   }
 

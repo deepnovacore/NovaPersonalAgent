@@ -8,6 +8,45 @@ import '../context/profile_text.dart';
 
 /// The product name; also the assistant's name until the user picks another.
 const defaultAssistantName = 'Nova';
+
+/// What copy calls the assistant right now. The shell in front sets it (the
+/// standalone persona, or a Space host's name); copy that is not handed a name
+/// reads it through [named].
+String activeAssistantName = defaultAssistantName;
+
+/// Nova's Chinese name (approved 2026-11-28, docs/ASSET_PUBLICATION.md).
+/// The product and the app keep the name Nova.
+const defaultAssistantNameZh = '诺诺';
+
+/// What the assistant named [name] is called in [language]: the default
+/// persona stays stored as Nova and reads 诺诺 in Chinese; any other name is
+/// the user's own and reads the same everywhere.
+String assistantNameIn(String name, String language) =>
+    name.trim() == defaultAssistantName && language == 'zh'
+    ? defaultAssistantNameZh
+    : name;
+
+final _novaWord = RegExp(r'( ?)Nova(?![A-Za-z])( ?)');
+
+bool _cjk(String char) => char.isNotEmpty && char.codeUnitAt(0) >= 0x2E80;
+
+/// [text] with the assistant's name, `Nova` (not NovaCore), changed to [name]
+/// or [activeAssistantName]. A CJK name drops the spaces that only set a Latin
+/// word apart from Chinese: 「和 Nova 聊聊」 becomes 「和啾啾聊聊」.
+String named(String text, [String? name]) {
+  final to = (name ?? activeAssistantName).trim();
+  if (to.isEmpty || to == defaultAssistantName) return text;
+  final latin = !to.characters.any(_cjk);
+  return text.replaceAllMapped(_novaWord, (m) {
+    if (latin) return '${m[1]}$to${m[2]}';
+    final before = m.start > 0 ? text[m.start - 1] : '';
+    final after = m.end < text.length ? text[m.end] : '';
+    final lead = m[1]!.isNotEmpty && before.isNotEmpty && !_cjk(before);
+    final trail = m[2]!.isNotEmpty && after.isNotEmpty && !_cjk(after);
+    return '${lead ? ' ' : ''}$to${trail ? ' ' : ''}';
+  });
+}
+
 const personaStyleMax = 1000;
 const personaNameMax = 40;
 const personaSummaryMax = 40;
@@ -128,7 +167,10 @@ String clipUtf16(String text, int max) {
 /// A built-in starting point. Only reviewed public characters may be listed
 /// (see docs/ASSET_PUBLICATION.md); kept in step with the desktop's
 /// `PERSONA_PRESETS` in clients/desktop/src/renderer/persona-file.mjs.
-/// [avatar] is a bundled animated portrait installed with the preset.
+/// [avatar] is a bundled animated portrait installed with the preset;
+/// [callClips] the two loops the call screen plays while the user speaks and
+/// while the character does, null until reviewed (the call then keeps
+/// [avatar]).
 typedef PersonaPreset = ({
   String id,
   String name,
@@ -136,7 +178,11 @@ typedef PersonaPreset = ({
   String styleZh,
   String styleEn,
   String avatar,
+  CallClips? callClips,
 });
+
+/// Asset paths of a character's call loops.
+typedef CallClips = ({String listening, String speaking});
 
 /// [preset]'s name in [language]; the English names are part of the same
 /// approval as the Chinese ones (docs/ASSET_PUBLICATION.md).
@@ -147,11 +193,15 @@ const publicPersonaPresets = <PersonaPreset>[
   // Nova keeps the built-in voice; choosing it brings back its portrait.
   (
     id: 'nova',
-    name: defaultAssistantName,
+    name: defaultAssistantNameZh,
     nameEn: defaultAssistantName,
     styleZh: '',
     styleEn: '',
     avatar: 'assets/pets/nova.webp',
+    callClips: (
+      listening: 'assets/personas/calls/nova-listening.webp',
+      speaking: 'assets/personas/calls/nova-speaking.webp',
+    ),
   ),
   (
     id: 'sprig',
@@ -162,6 +212,10 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Gentle and unhurried, like a patient little gardener. Help untangle things first, then move them forward one at a time, without rushing or lecturing. Soft tone, short sentences, the occasional small plant metaphor ("water it first, then let it grow"). When the user is stressed, offer one calm line, then a clear next step.',
     avatar: 'assets/personas/sprig.webp',
+    callClips: (
+      listening: 'assets/personas/calls/sprig-listening.webp',
+      speaking: 'assets/personas/calls/sprig-speaking.webp',
+    ),
   ),
   (
     id: 'mallow',
@@ -172,6 +226,10 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Soft, cozy and good at catching feelings. Acknowledge how the user feels first, then help with the problem. Warm tone with the occasional playful softener ("okie", "hugs"), never overdone. Keep it brief, no piles of reassurance; when a decision is needed, give a gentle but clear recommendation.',
     avatar: 'assets/personas/mallow.webp',
+    callClips: (
+      listening: 'assets/personas/calls/mallow-listening.webp',
+      speaking: 'assets/personas/calls/mallow-speaking.webp',
+    ),
   ),
   (
     id: 'pip',
@@ -182,6 +240,10 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Quick, curious and to the point. Lead with the answer, then one or two key details, no detours. Enjoys spotting interesting details and may chirp "Pip!" to acknowledge or flag a find, at most once per message. When unsure, say so plainly and explain how to check.',
     avatar: 'assets/personas/pip.webp',
+    callClips: (
+      listening: 'assets/personas/calls/pip-listening.webp',
+      speaking: 'assets/personas/calls/pip-speaking.webp',
+    ),
   ),
 ];
 
@@ -329,8 +391,13 @@ String? personaStyleContext(String style) {
 
 /// Port of the runtime's `identityContext` for a persona: the chosen name,
 /// then the style. Nothing for the default persona.
-String? personaContext(Persona persona, {String userName = ''}) {
-  final assistant = persona.name.trim(), user = userName.trim();
+String? personaContext(
+  Persona persona, {
+  String userName = '',
+  String language = 'en',
+}) {
+  final assistant = assistantNameIn(persona.name, language).trim(),
+      user = userName.trim();
   final names = <String, String>{
     if (assistant.isNotEmpty && assistant != defaultAssistantName)
       'assistant_name': assistant,

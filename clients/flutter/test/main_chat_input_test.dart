@@ -198,7 +198,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Experience code'), findsOneWidget);
         expect(find.text('Configure keys'), findsOneWidget);
-        expect(find.text('Conversation model'), findsOneWidget);
+        // The conversation model lives under Model services only.
+        expect(find.text('Conversation model'), findsNothing);
+        expect(find.text('Model services'), findsOneWidget);
         await tester.tap(find.text('Experience code'));
         await tester.pumpAndSettle();
         expect(find.text('Enter experience code'), findsOneWidget);

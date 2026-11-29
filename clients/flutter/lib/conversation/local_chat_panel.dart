@@ -1,4 +1,9 @@
 import '../ui/connector_approval.dart';
+import 'message_files.dart';
+import '../persona/persona.dart' show named;
+import '../persona/user_name.dart'
+    show UserNameStore, askedForUserName, userNameFrom;
+import '../persona/user_name_editor.dart';
 import '../voice/audio_owner.dart';
 import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
@@ -13,6 +18,7 @@ import '../agent_core/model_client.dart' show ModelConfiguration;
 import '../agent_core/vision_support.dart';
 import 'message_images.dart';
 import '../ui/components.dart';
+import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
 import '../ui/theme.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
@@ -157,6 +163,8 @@ class LocalChatPanel extends StatefulWidget {
     this.requestMicrophone,
     this.voiceSettings,
     this.onVoiceText,
+    this.onUserName,
+    this.headerCollapsed,
     this.onTaskText,
     this.onOpenTask,
     this.externalTaskBusy = false,
@@ -171,10 +179,15 @@ class LocalChatPanel extends StatefulWidget {
     this.speech,
     this.onConnectWeather,
     this.notionPageTitle,
+    this.scheduleRule,
   });
 
   /// Notion's own title for a page a write will go to, for the confirm card.
   final Future<String?> Function(String page)? notionPageTitle;
+
+  /// The saved schedule an id names, for the confirm card of a delete or a
+  /// resume; null when there is none.
+  final Map<String, dynamic>? Function(String id)? scheduleRule;
 
   /// The phone call being placed for this conversation, shown as a card.
   final CallController? calls;
@@ -212,6 +225,18 @@ class LocalChatPanel extends StatefulWidget {
   final Future<bool> Function()? requestMicrophone;
   final VoiceSettings? voiceSettings;
   final Future<void> Function(String)? onVoiceText;
+
+  /// A name the user just gave in a message (我叫小雨), found by
+  /// [userNameFrom] before the turn starts, so the reply already uses it,
+  /// with the on-device model too, which has no tools.
+  final Future<void> Function(String name)? onUserName;
+
+  /// Set when the shell's header floats over this chat (the Scaffold extends
+  /// the body behind it and says how tall it is in MediaQuery's top padding).
+  /// The messages then start below the header, fade out under it as they
+  /// scroll up, and this says whether they have, so the header can fold its
+  /// pet into a small pill.
+  final ValueNotifier<bool>? headerCollapsed;
   final Future<void> Function(String, ToolApproval)? onTaskText;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
@@ -331,6 +356,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     unawaited(AutoRead.load());
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
+      widget.headerCollapsed?.value =
+          scroll.hasClients && scroll.position.pixels > 8;
     });
     _watchModel();
     _readModel();
@@ -816,7 +843,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.language,
       pageTitle: pageTitle,
       priorUnknown: offer.priorUnknown,
+      schedule: args['id'] is String && offer.tool.startsWith('schedule.')
+          ? widget.scheduleRule?.call(args['id'] as String)
+          : null,
     );
+    // A delete or resume the phone cannot show the rule for is not asked
+    // about: the user could not tell what they would be allowing.
+    if (described == null && offer.tool.startsWith('schedule.')) {
+      if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
+      return false;
+    }
     try {
       return await showLocalDialog<bool>(
             context: context,
@@ -1288,6 +1324,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    // A receipt belongs to the message that set the name.
+    if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
+    final given = widget.onUserName == null || draft.isEmpty
+        ? null
+        : userNameFrom(draft, askedName: _askedName(origin));
+    if (given != null) {
+      try {
+        await widget.onUserName!(given);
+      } catch (_) {
+        // Not saved; the model can still ask or save it itself.
+      }
+      if (!mounted) return;
+    }
     final images = files.where((file) => file['kind'] == 'image').toList();
     final documents = files.where((file) => file['kind'] != 'image').toList();
     // The model may have changed since the photos were picked.
@@ -1349,6 +1398,58 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (!stored && mounted && host.error != null) {
       if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
     }
+  }
+
+  /// 「以后叫你小雨 · 改」 under the message that set the name: the change is
+  /// done, and one tap changes or undoes it.
+  Widget _nameReceipt(String name) => Center(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('chat.nameReceipt'),
+          onTap: () => unawaited(
+            editUserName(
+              context,
+              store: UserNameStore.shared,
+              language: widget.language,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: Text.rich(
+              TextSpan(
+                text: t('以后叫你$name · ', 'I’ll call you $name · '),
+                children: [
+                  TextSpan(
+                    text: t('改', 'Change'),
+                    style: TextStyle(
+                      color: Nova.accentInk,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              style: TextStyle(color: Nova.secondary, fontSize: 12.5),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// Whether the message just before this one is a reply asking what to
+  /// call the user, so a bare 我是小雨 answers it. A question the user has
+  /// already answered or talked past does not count.
+  bool _askedName(String conversationId) {
+    final messages =
+        widget.host.store.conversation(conversationId)['messages'] as List;
+    final last = messages.isEmpty ? null : messages.last;
+    if (last is! Map || last['role'] != 'assistant') return false;
+    return askedForUserName('${last['content'] ?? ''}');
   }
 
   bool _experienceCodeError(String code) => const {
@@ -1473,8 +1574,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'I lost the connection to the model service before finishing. Say “continue” and I’ll pick it up.',
     ),
     'model_output_limit' => t(
-      '这次生成达到模型输出上限，请让 Nova 分步完成。',
-      'This generation reached the model output limit. Ask Nova to build it in steps.',
+      named('这次生成达到模型输出上限，请让 Nova 分步完成。'),
+      named(
+        'This generation reached the model output limit. Ask Nova to build it in steps.',
+      ),
     ),
     'tool_denied' => t(
       '你拒绝了一步操作，这次就停在这里。要换种方式可以告诉我。',
@@ -2085,6 +2188,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final photos = user
         ? [for (final image in storedImages(message)) image['path'] as String]
         : const <String>[];
+    // What the user sees of their own message: the model's markers for
+    // attached files and shared text become cards.
+    final parts = user
+        ? splitUserMessage(text)
+        : (text: text, files: const <String>[], quote: '');
     if (text.isEmpty &&
         reasoning.isEmpty &&
         photos.isEmpty &&
@@ -2108,21 +2216,43 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               : '')
         : actions?.copy ?? (process || message['time'] is! String ? '' : text);
     final regenerate = actions?.regenerate == true && _canRegenerate;
-    final bubble = _messageBody(message, text, reasoning, user, process);
-    final body = photos.isEmpty
+    final shown = parts.text;
+    final bubble = _messageBody(
+      message,
+      shown,
+      reasoning,
+      user,
+      process,
+      quote: parts.quote,
+    );
+    final body = photos.isEmpty && parts.files.isEmpty
         ? bubble
         : Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 300),
-                child: MessageImages(
-                  paths: photos,
-                  load: _loadImage,
-                  language: widget.language,
+              if (photos.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: MessageImages(
+                    paths: photos,
+                    load: _loadImage,
+                    language: widget.language,
+                  ),
                 ),
-              ),
-              if (text.isNotEmpty || message['interrupted'] == true) ...[
+              if (photos.isNotEmpty && parts.files.isNotEmpty)
+                const SizedBox(height: 6),
+              if (parts.files.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: MessageFiles(
+                    paths: parts.files,
+                    onOpen: (path) => unawaited(_openArtifact(path)),
+                    language: widget.language,
+                  ),
+                ),
+              if (shown.isNotEmpty ||
+                  parts.quote.isNotEmpty ||
+                  message['interrupted'] == true) ...[
                 const SizedBox(height: 6),
                 bubble,
               ],
@@ -2151,8 +2281,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     String text,
     String reasoning,
     bool user,
-    bool process,
-  ) {
+    bool process, {
+    String quote = '',
+  }) {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
         : null;
@@ -2217,6 +2348,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       style: const TextStyle(fontSize: 16, height: 1.6),
                       child: AssistantText(text, onArtifactLink: _openArtifact),
                     ),
+            if (quote.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
+                child: SharedQuote(text: quote, language: widget.language),
+              ),
             if (user &&
                 (message['voice_transcript_final'] == false ||
                     message['voice_input_origin_verified'] == false))
@@ -2243,15 +2379,70 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     );
   }
 
-  static Widget _floatOver(Widget? floating, Widget child) => floating == null
-      ? child
-      : Stack(
-          fit: StackFit.expand,
-          children: [
-            child,
-            Positioned.fill(child: floating),
-          ],
-        );
+  bool get _floatingHeader => widget.headerCollapsed != null;
+
+  Widget _floatOver(Widget? floating, Widget child) {
+    final over = floating == null
+        ? child
+        : Stack(
+            fit: StackFit.expand,
+            children: [
+              child,
+              Positioned.fill(child: floating),
+            ],
+          );
+    if (!_floatingHeader) return over;
+    // Messages fade out just under the folded header instead of being
+    // covered by a block of colour (no blur: iOS keeps stale samples
+    // behind a BackdropFilter). At rest the list starts below the full
+    // header, so nothing is faded.
+    final start =
+        MediaQuery.viewPaddingOf(context).top + novaHomeHeaderCollapsedHeight;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ShaderMask(
+          key: const ValueKey('chat.fade'),
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) {
+            final height = rect.height <= 0 ? 1.0 : rect.height;
+            final from = (start / height).clamp(0.0, 1.0);
+            final to = ((start + 40) / height).clamp(from, 1.0);
+            return LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: const [
+                Color(0x00000000),
+                Color(0x00000000),
+                Color(0xFF000000),
+              ],
+              stops: [0, from, to],
+            ).createShader(rect);
+          },
+          child: over,
+        ),
+        // What would sit above the list (a phone task strip) floats just
+        // under the folded header instead.
+        if (widget.header != null || widget.phoneRun != null)
+          Positioned(
+            top: start,
+            left: 0,
+            right: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ?widget.header,
+                if (widget.phoneRun != null)
+                  PhoneHandoverStrip(
+                    tracker: widget.phoneRun!,
+                    language: widget.language,
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -2260,6 +2451,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.host.store,
       ?widget.phoneRun,
       ?widget.calls,
+      if (widget.onUserName != null) UserNameStore.shared.receipt,
     ]),
     builder: (context, _) {
       final host = widget.host;
@@ -2550,8 +2742,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           final compact = constraints.maxHeight < 260;
           return Column(
             children: [
-              ?widget.header,
-              if (widget.phoneRun != null)
+              if (!_floatingHeader) ?widget.header,
+              if (widget.phoneRun != null && !_floatingHeader)
                 PhoneHandoverStrip(
                   tracker: widget.phoneRun!,
                   language: widget.language,
@@ -2580,7 +2772,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 ScrollViewKeyboardDismissBehavior.onDrag,
                             padding: EdgeInsets.fromLTRB(
                               24,
-                              20,
+                              20 +
+                                  (_floatingHeader
+                                      ? MediaQuery.paddingOf(context).top
+                                      : 0),
                               24,
                               10 + (widget.bottomReserve?.value ?? 0),
                             ),
@@ -2593,6 +2788,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   'role': 'user',
                                   'content': host.pendingUserText,
                                 }),
+                              if (widget.onUserName != null &&
+                                  (UserNameStore.shared.receiptConversation ==
+                                          null ||
+                                      UserNameStore
+                                              .shared
+                                              .receiptConversation ==
+                                          widget.conversationId))
+                                if (UserNameStore.shared.receipt.value
+                                    case final name?)
+                                  _nameReceipt(name),
                               if (widget.showProcess &&
                                   host.draft.isNotEmpty &&
                                   host.activeConversationId ==

@@ -193,6 +193,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (!mounted || result is! Map || kind != 'todo') return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         content: Text(t('Todo created')),
         action: SnackBarAction(
           label: t('Undo'),
@@ -213,6 +214,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (!mounted || result is! Map) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         content: Text('${row['title']} · ${t(status)}'),
         action: SnackBarAction(
           label: t('Undo'),
@@ -272,6 +274,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (!mounted || result is! Map || result['created'] != true) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
         content: Text(
           '${row['title']} · ${t(target == 'todo' ? 'Now a todo' : 'Now a goal')}',
         ),
@@ -993,6 +996,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           language: widget.language,
           onSelect: (word) => setState(() => _topic = word),
           onAdd: store.available ? _editInterests : null,
+          onRemove: store.available
+              ? (word) => _runNews(
+                  () => _configureNews(
+                    news,
+                    interests.where((i) => i != word).toList(),
+                  ),
+                )
+              : null,
         ),
       if (!store.available)
         _notice(t('Offline · cached data. Reconnect to make changes.')),
@@ -1114,8 +1125,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               children: [
                 NewsInterests(
                   news: news,
+                  heading: true,
                   language: widget.language,
                   available: store.available,
+                  suggestions: newsSuggestedTopics(
+                    _rows(news['items']),
+                    newsInterestWords(news),
+                    language: widget.language,
+                  ),
                   configure: (interests) => _configureNews(news, interests),
                 ),
               ],

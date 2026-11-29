@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../persona/persona.dart' show named;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -130,8 +131,10 @@ Future<bool> openAppearanceSetting(
         NovaAppearance.pip.value.name,
         footer: _t(
           language,
-          'Nova 操作网页时浮在对话上的画面大小。',
-          'Size of the picture Nova shows over the chat while it uses a website.',
+          named('Nova 操作网页时浮在对话上的画面大小。'),
+          named(
+            'Size of the picture Nova shows over the chat while it uses a website.',
+          ),
         ),
       );
       if (choice == null) return true;

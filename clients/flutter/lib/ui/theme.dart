@@ -57,6 +57,9 @@ abstract final class Nova {
   /// Amber as readable text (warnings, due dates).
   static Color get amber => _p(0xff884d07, 0xfff2a93b);
   static Color get ok => _p(0xff1e7a3a, 0xff4cc27a);
+
+  /// Marks what runs on this phone's own models (the chat header's dot).
+  static Color get mint => _p(0xff3dbe8b, 0xff4cc27a);
   static Color get red => _p(0xffb42318, 0xffff7b72);
 }
 

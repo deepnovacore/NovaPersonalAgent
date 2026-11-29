@@ -294,6 +294,23 @@ class ModelSettings {
 
   Future<Map<String, dynamic>?> readConversationDraft() => _readRecord();
 
+  /// The API record of the cloud model [useLocal] last left, as stored (no
+  /// key). Null when there is none, or it was a ChatGPT account.
+  Future<Map<String, dynamic>?> readLastCloudRecord() async {
+    try {
+      final raw = await storage.read(key: _lastCloudKey);
+      if (raw == null) return null;
+      final saved = jsonDecode(raw) as Map;
+      // A ChatGPT account was the route left; the API record under it is
+      // dormant and not what the user was chatting with.
+      if (saved['active'] != null) return null;
+      final api = saved['api'];
+      return api is String ? jsonDecode(api) as Map<String, dynamic> : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// What selects the conversation model in this Space: the stored API record
   /// verbatim and which ChatGPT account was active (never its tokens, which
   /// may rotate before Undo), with the keys they were read from. Null when

@@ -14,7 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'theme.dart';
 
 /// Approved public character media, kept byte-identical to the reviewed copy:
-/// the soft-vinyl Nova's first frame, for native views and image bytes.
+/// the animated Nova's first frame, for native views and image bytes.
 const petAvatarAsset = 'assets/pets/nova.png';
 
 /// The same Nova's idle loop, shown wherever the default avatar is drawn.

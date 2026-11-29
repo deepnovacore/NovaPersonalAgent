@@ -268,7 +268,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('作品尚未就绪'), findsNothing);
     expect(find.byType(ArtifactsPage), findsOneWidget);
+    // A kind filters; an empty one offers to make one.
     await tester.tap(find.text('表格'));
+    await tester.pumpAndSettle();
+    expect(drafts, isEmpty);
+    await tester.tap(find.text('让 Nova 做一个'));
     expect(drafts, ['帮我做一个表格：']);
     await tester.tap(find.text('定时'));
     await tester.pumpAndSettle();
@@ -323,9 +327,9 @@ void main() {
     expect(find.byType(AppBar), findsNothing);
     expect(find.text('手机定时任务'), findsNothing);
     expect(find.text('定时任务尚未就绪'), findsNothing);
-    // The list and the create action survive the embedded layout.
-    expect(find.textContaining('任务由这台手机负责执行'), findsOneWidget);
-    expect(find.byTooltip('新建定时任务'), findsOneWidget);
+    // The list and the manual entry survive the embedded layout.
+    expect(find.textContaining('到点由这台手机去做'), findsOneWidget);
+    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -339,7 +343,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsOneWidget);
     expect(find.text('手机定时任务'), findsOneWidget);
-    expect(find.byTooltip('新建定时任务'), findsOneWidget);
+    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

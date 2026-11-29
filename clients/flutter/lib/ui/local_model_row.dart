@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../local_models/local_model_catalog.dart';
@@ -46,6 +47,10 @@ class LocalModelRow extends StatefulWidget {
     required this.language,
     this.selections,
     this.canDelete,
+    this.note,
+    this.inUse = false,
+    this.onUse,
+    this.onWant,
   });
 
   /// SenseVoice and Kokoro, downloaded and removed together.
@@ -73,6 +78,10 @@ class LocalModelRow extends StatefulWidget {
     String language = 'zh',
     LocalModelSelections? selections,
     bool Function()? canDelete,
+    String? note,
+    bool inUse = false,
+    VoidCallback? onUse,
+    VoidCallback? onWant,
   }) => LocalModelRow._(
     key: key ?? ValueKey('localModels.${_chatKey(id)}'),
     manager: manager,
@@ -81,6 +90,10 @@ class LocalModelRow extends StatefulWidget {
     language: language,
     selections: selections,
     canDelete: canDelete,
+    note: note,
+    inUse: inUse,
+    onUse: onUse,
+    onWant: onWant,
   );
 
   final LocalModelManager manager;
@@ -96,6 +109,21 @@ class LocalModelRow extends StatefulWidget {
   /// False while a chat turn or a call may be using the engines: deleting
   /// would unload them mid-answer.
   final bool Function()? canDelete;
+
+  /// Said after the size: 「推荐 · 回答更好」.
+  final String? note;
+
+  /// The conversation runs on this model: 「使用中 ✓」, and it cannot be
+  /// deleted until another one is chosen.
+  final bool inUse;
+
+  /// Chooses this model. With it an installed row is picked by a tap and
+  /// deleted by a swipe, and a row not yet downloaded downloads on a tap.
+  final VoidCallback? onUse;
+
+  /// A tap started this model's download: the page picks it once installed,
+  /// unless another one is chosen meanwhile.
+  final VoidCallback? onWant;
 
   @override
   State<LocalModelRow> createState() => _LocalModelRowState();
@@ -567,7 +595,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
             '没网也能语音输入和朗读 · $size',
             'Voice input and read-aloud without a network · $size',
           )
-        : size;
+        : [size, ?widget.note].join(' · ');
     final key = widget.voicePack ? 'voicePack' : _chatKey(widget.ids.single);
 
     final unsupported = _models.where(
@@ -766,6 +794,10 @@ class _LocalModelRowState extends State<LocalModelRow> {
       );
     }
 
+    if (states.every((state) => state == LocalModelState.installed) &&
+        widget.onUse != null) {
+      return _pickable(key: key, icon: icon, title: title, summary: summary);
+    }
     if (states.every((state) => state == LocalModelState.installed)) {
       return Semantics(
         hint: widget.selections == null ? null : t('轻点可删除', 'Tap to delete'),
@@ -838,9 +870,96 @@ class _LocalModelRowState extends State<LocalModelRow> {
       ),
       trailing: _pill(
         update ? t('更新', 'Update') : t('下载', 'Download'),
-        _download,
+        _downloadAndUse,
         key: ValueKey('localModels.$key.download'),
       ),
+      onTap: widget.onUse == null ? null : _downloadAndUse,
+    );
+  }
+
+  void _downloadAndUse() {
+    widget.onWant?.call();
+    unawaited(_download());
+  }
+
+  /// An installed model on the chat models page: a tap picks it, a swipe
+  /// (or the screen reader's delete action) offers deletion, except for the
+  /// one in use, which another model has to replace first.
+  Widget _pickable({
+    required String key,
+    required IconData icon,
+    required String title,
+    required String summary,
+  }) {
+    final deletable = widget.selections != null && !widget.inUse;
+    final tile = NovaTile(
+      key: ValueKey('localModels.$key.installed'),
+      surface: Nova.sheetCell,
+      leading: NovaIconTile(icon),
+      title: title,
+      subtitle: _deleteFailed
+          ? Text(
+              t('没能删除，请重试', 'Could not delete. Try again.'),
+              style: TextStyle(color: Nova.red),
+            )
+          : Text(summary),
+      trailing: widget.inUse
+          ? Row(
+              key: ValueKey('localModels.$key.inUse'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  t('使用中', 'In use'),
+                  style: TextStyle(
+                    color: Nova.ok,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(LucideIcons.check, size: 16, color: Nova.ok),
+              ],
+            )
+          : null,
+      onTap: widget.inUse ? null : widget.onUse,
+    );
+    final row = Semantics(
+      selected: widget.inUse,
+      inMutuallyExclusiveGroup: true,
+      customSemanticsActions: deletable
+          ? {
+              CustomSemanticsAction(label: t('删除', 'Delete')): () =>
+                  unawaited(_confirmDelete()),
+            }
+          : null,
+      child: tile,
+    );
+    if (!deletable) return row;
+    return Dismissible(
+      key: ValueKey('localModels.$key.swipe'),
+      direction: DismissDirection.endToStart,
+      // The sheet decides; the row itself never slides away.
+      confirmDismiss: (_) async {
+        unawaited(_confirmDelete());
+        return false;
+      },
+      background: ColoredBox(
+        color: Nova.red,
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(end: 20),
+            child: Text(
+              t('删除', 'Delete'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
+      child: row,
     );
   }
 

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nova_mobile/ui/goals_page.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
 import 'package:nova_mobile/ui/app.dart' show BottomAppBarTabs;
 
@@ -84,7 +83,10 @@ Future<void> openLibrary(WidgetTester tester, String page) async {
   await tester.pump(const Duration(milliseconds: 500));
   if (section != null) {
     await tester.tap(
-      find.descendant(of: find.byType(GoalsPage), matching: find.text(section)),
+      find.descendant(
+        of: find.byKey(const ValueKey('goals.segments')),
+        matching: find.text(section),
+      ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));

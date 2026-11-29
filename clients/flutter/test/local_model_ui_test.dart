@@ -13,6 +13,8 @@ import 'package:nova_mobile/local_models/local_model_manager.dart';
 import 'package:nova_mobile/local_models/offline_voice_auto_enable.dart';
 import 'package:nova_mobile/local_models/local_model_selections.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
+import 'package:nova_mobile/agent_core/model_client.dart';
+import 'package:nova_mobile/ui/local_chat_models_page.dart';
 import 'package:nova_mobile/ui/local_model_row.dart';
 import 'package:nova_mobile/ui/model_settings_editor.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
@@ -236,6 +238,7 @@ Future<void> _openEditor(
 }
 
 void main() {
+  group('chat models page', _localChatModelsPageTests);
   final llmSize = localModelSize(
     _catalog.find(iosLocalLlmId)!.iosDownloadBytes,
   );
@@ -1032,8 +1035,8 @@ void main() {
         expect(_key('ASR.local'), findsOneWidget);
         expect(_key('TTS.local'), findsOneWidget);
         expect(_key('asr.provider'), findsNothing);
-        // Back to step by step: the cloud recognition chosen before returns.
-        await tester.tap(_key('pipeline.tab.cascaded'));
+        // Switching on-device off: the cloud recognition chosen before returns.
+        await tester.tap(_key('pipeline.tab.offline'));
         await tester.pumpAndSettle();
         expect(_key('asr.provider'), findsOneWidget);
         expect(_key('ASR.local'), findsNothing);
@@ -1073,7 +1076,7 @@ void main() {
         expect(checked('call.think.phone'), isTrue);
         expect(_key('fastLlm.provider'), findsNothing);
         expect(_key('call.think.phoneNote'), findsOneWidget);
-        expect(find.textContaining('airplane mode'), findsOneWidget);
+        expect(find.textContaining('without a network'), findsOneWidget);
 
         await tester.tap(_key('voice.save'));
         await tester.pumpAndSettle();
@@ -1167,7 +1170,7 @@ void main() {
         // Leaving 「本机离线」 never carries the phone into step by step.
         await tester.tap(_key('call.think.phone'));
         await tester.pumpAndSettle();
-        await tester.tap(_key('pipeline.tab.cascaded'));
+        await tester.tap(_key('pipeline.tab.offline'));
         await tester.pumpAndSettle();
         expect(_key('fastLlm.provider'), findsOneWidget);
         expect(_key('call.think.phone'), findsNothing);
@@ -1283,6 +1286,9 @@ void main() {
         dictationOnly: false,
         initial: initial,
       );
+      // On-device is a switch under 分步.
+      await tester.tap(_key('pipeline.tab.cascaded'));
+      await tester.pumpAndSettle();
       await tester.tap(_key('pipeline.tab.offline'));
       await tester.pumpAndSettle();
       await tester.tap(_key('pipeline.tab.integrated'));
@@ -1472,4 +1478,123 @@ class _CountingVoiceSettings extends VoiceSettings {
     asrSaves++;
     return super.saveAsr(provider: provider, asr: asr);
   }
+}
+
+/// Records [useLocal] instead of writing settings.
+class _PickSettings extends ModelSettings {
+  String? local;
+  final picks = <String>[];
+
+  @override
+  Future<ModelConfiguration?> read() async => local == null
+      ? null
+      : ModelConfiguration(
+          endpoint: localModelEndpoint,
+          model: local!,
+          key: '',
+          protocol: ModelProtocol.local,
+        );
+
+  @override
+  Future<void> useLocal(String modelId) async {
+    picks.add(modelId);
+    local = modelId;
+  }
+}
+
+void _localChatModelsPageTests() {
+  Future<(_FakeManager, _PickSettings)> pumpPage(
+    WidgetTester tester, {
+    int ramGB = 8,
+    String? Function()? blocked,
+  }) async {
+    final manager = _FakeManager(ramGB: ramGB);
+    final settings = _PickSettings();
+    manager.states[iosLocalLlmId] = _installed(iosLocalLlmId);
+    manager.states[iosSmallLlmId] = _installed(iosSmallLlmId);
+    settings.local = iosLocalLlmId;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LocalChatModelsPage(
+          manager: manager,
+          settings: settings,
+          selections: _FakeSelections(manager.calls),
+          blocked: blocked,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return (manager, settings);
+  }
+
+  testWidgets('the chat models page: a tap switches, the one in use is '
+      'marked and cannot be swiped away', (tester) async {
+    final (manager, settings) = await pumpPage(tester);
+    expect(find.text('Qwen3.5 2B'), findsOneWidget);
+    expect(find.text('Qwen3.5 0.8B'), findsOneWidget);
+    expect(find.text('MiniCPM-V 4.7 1B'), findsOneWidget);
+    expect(find.textContaining('推荐 · 回答更好'), findsOneWidget);
+    expect(find.textContaining('看图更强'), findsOneWidget);
+    expect(_key('localModels.chat.inUse'), findsOneWidget);
+    expect(_key('localModels.chat.swipe'), findsNothing);
+    await tester.tap(find.text('Qwen3.5 0.8B'));
+    await tester.pumpAndSettle();
+    expect(settings.picks, [iosSmallLlmId]);
+    expect(_key('localModels.chat.$iosSmallLlmId.inUse'), findsOneWidget);
+    // The 2B is no longer in use, so it can be swiped to delete.
+    await tester.drag(_key('localModels.chat.swipe'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('删除，释放'), findsOneWidget);
+    expect(manager.calls.where((c) => c.startsWith('remove')), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a model not downloaded yet is used once it is installed', (
+    tester,
+  ) async {
+    final (manager, settings) = await pumpPage(tester);
+    await tester.tap(find.text('MiniCPM-V 4.7 1B'));
+    await tester.pumpAndSettle();
+    expect(manager.calls, contains('download $iosMiniCpmLlmId'));
+    expect(settings.picks, isEmpty);
+    manager.finish(iosMiniCpmLlmId);
+    await tester.pumpAndSettle();
+    expect(settings.picks, [iosMiniCpmLlmId]);
+  });
+
+  testWidgets('a model chosen while another downloads is kept', (tester) async {
+    final (manager, settings) = await pumpPage(tester);
+    await tester.tap(find.text('MiniCPM-V 4.7 1B'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Qwen3.5 0.8B'));
+    await tester.pumpAndSettle();
+    manager.finish(iosMiniCpmLlmId);
+    await tester.pumpAndSettle();
+    expect(settings.picks, [iosSmallLlmId]);
+  });
+
+  testWidgets('mid-reply the page says why it cannot switch', (tester) async {
+    final (_, settings) = await pumpPage(tester, blocked: () => '正在回复，结束后再改');
+    await tester.tap(find.text('Qwen3.5 0.8B'));
+    await tester.pump();
+    expect(find.text('正在回复，结束后再改'), findsOneWidget);
+    expect(settings.picks, isEmpty);
+  });
+
+  testWidgets('a 6 GB phone hears the larger models are tight', (tester) async {
+    await pumpPage(tester, ramGB: 6);
+    expect(find.textContaining('内存偏紧'), findsNWidgets(2));
+    expect(find.textContaining('这台手机 6 GB 内存'), findsOneWidget);
+  });
+
+  test('the services row says which model is in use', () {
+    final manager = _FakeManager();
+    expect(localChatModelsSummary(manager, null, 'zh'), '3 个可选');
+    manager.states[iosSmallLlmId] = _installed(iosSmallLlmId);
+    expect(localChatModelsSummary(manager, null, 'zh'), '已下载 1 个 · 没在用');
+    expect(
+      localChatModelsSummary(manager, iosSmallLlmId, 'zh'),
+      '使用中 · Qwen3.5 0.8B',
+    );
+  });
 }

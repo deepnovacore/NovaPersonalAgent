@@ -8,7 +8,6 @@
     "integrated.voice.rebuild.qwen.qwen-audio-3.0-realtime-plus",
     "pipeline.tab.cascaded",
     "pipeline.tab.integrated",
-    "pipeline.tab.offline",
     "pipeline.tabs",
     "voice.cancel",
     "voice.save"
@@ -41,7 +40,6 @@
     "integrated.voice.rebuild.qwen.qwen-audio-3.0-realtime-plus",
     "pipeline.tab.cascaded",
     "pipeline.tab.integrated",
-    "pipeline.tab.offline",
     "pipeline.tabs",
     "voice.cancel",
     "voice.save"

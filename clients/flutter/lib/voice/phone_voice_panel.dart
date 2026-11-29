@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
+import '../persona/persona.dart'
+    show CallClips, activeAssistantName, assistantNameIn;
+import '../ui/home_header.dart' show OnDeviceDot;
 import '../ui/theme.dart';
 import '../ui/pet_avatar.dart';
 import '../ui/virtual_screen_pip.dart';
@@ -26,7 +29,16 @@ class PhoneVoicePanel extends StatefulWidget {
     this.onExpand,
     this.onEnd,
     this.phoneRun,
+    this.callClips,
+    this.onDevice = false,
   });
+
+  /// Resolves the character's call loops; asked again when the portrait
+  /// changes. Null plays the portrait alone.
+  final Future<CallClips?> Function()? callClips;
+
+  /// Recognition and speech both run on the phone: a mint dot by the name.
+  final bool onDevice;
 
   /// While a phone task runs on the virtual screen, its live picture is shown
   /// next to the character.
@@ -132,11 +144,25 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   String _captionLine = '';
   PhoneVoiceSession get session => widget.session;
 
+  CallClips? _clips;
+  int _clipsRead = 0;
+
+  Future<void> _readClips() async {
+    final read = ++_clipsRead;
+    CallClips? clips;
+    try {
+      clips = await widget.callClips?.call();
+    } catch (_) {}
+    if (mounted && read == _clipsRead) setState(() => _clips = clips);
+  }
+
   @override
   void initState() {
     super.initState();
     session.addListener(_syncClock);
+    widget.petAvatar.addListener(_readClips);
     _syncClock();
+    unawaited(_readClips());
   }
 
   @override
@@ -146,11 +172,17 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
       oldWidget.session.removeListener(_syncClock);
       session.addListener(_syncClock);
     }
+    if (oldWidget.petAvatar != widget.petAvatar) {
+      oldWidget.petAvatar.removeListener(_readClips);
+      widget.petAvatar.addListener(_readClips);
+      unawaited(_readClips());
+    }
     _syncClock();
   }
 
   @override
   void dispose() {
+    widget.petAvatar.removeListener(_readClips);
     session.removeListener(_syncClock);
     _ticker?.cancel();
     super.dispose();
@@ -449,7 +481,9 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                         ? 112
                         : screen != null && !wide
                         ? 88
-                        : (constraints.maxHeight * .40).clamp(190.0, 260.0),
+                        // Tall enough that the 208pt portrait and its aura
+                        // paint at full size on a 6.1-inch phone.
+                        : (constraints.maxHeight * .52).clamp(190.0, 300.0),
                     width: double.infinity,
                     child: ValueListenableBuilder<double>(
                       valueListenable: session.audioLevel,
@@ -464,17 +498,29 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                         inputLevel: session.muted ? 0 : level,
                         isUserSpeaking: session.isUserSpeaking,
                         isPlaying: session.isPlaying,
+                        clips: _clips,
                       ),
                     ),
                   ),
                   SizedBox(height: tight ? 4 : 14),
-                  Text(
-                    'Nova',
-                    style: TextStyle(
-                      color: _palette.ink,
-                      fontSize: tight ? 20 : 26,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Balances the dot, so the name stays centred.
+                      if (widget.onDevice) const SizedBox(width: 14),
+                      Text(
+                        assistantNameIn(activeAssistantName, widget.language),
+                        style: TextStyle(
+                          color: _palette.ink,
+                          fontSize: tight ? 20 : 26,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (widget.onDevice) ...[
+                        const SizedBox(width: 4),
+                        OnDeviceDot(language: widget.language),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 4),
                   DefaultTextStyle.merge(
@@ -878,11 +924,16 @@ class VoicePetVisual extends StatefulWidget {
     required this.inputLevel,
     required this.isUserSpeaking,
     required this.isPlaying,
+    this.clips,
   });
   final PetAvatarStore petAvatar;
   final String status;
   final double inputLevel;
   final bool isUserSpeaking, isPlaying;
+
+  /// Played while the user speaks and while the character does; the
+  /// portrait loops in between.
+  final CallClips? clips;
   @override
   State<VoicePetVisual> createState() => _VoicePetVisualState();
 }
@@ -1000,17 +1051,51 @@ class _VoicePetVisualState extends State<VoicePetVisual>
               animation: Listenable.merge([_pulse, _rings, _waves]),
               builder: _aura,
               // The portrait loops by itself; reduced motion holds it still.
-              child: PetAvatar(
-                store: widget.petAvatar,
-                size: 148,
-                borderRadius: BorderRadius.circular(74),
-              ),
+              child: _portrait(context),
             ),
           ),
         ),
       ),
     ),
   );
+
+  static const _size = 208.0;
+
+  /// The portrait, or the clip for who is speaking, crossfaded. Reduced
+  /// motion keeps the still portrait.
+  Widget _portrait(BuildContext context) {
+    final avatar = PetAvatar(
+      store: widget.petAvatar,
+      size: _size,
+      borderRadius: BorderRadius.circular(_size / 2),
+    );
+    final clips = widget.clips;
+    if (clips == null || _reduced) return avatar;
+    final clip = _talking && widget.status != 'muted'
+        ? clips.speaking
+        : _hearing
+        ? clips.listening
+        : null;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 200),
+      child: clip == null
+          ? KeyedSubtree(key: const ValueKey('voice-clip-idle'), child: avatar)
+          : ClipOval(
+              key: ValueKey('voice-clip:$clip'),
+              child: Image.asset(
+                clip,
+                width: _size,
+                height: _size,
+                fit: BoxFit.cover,
+                cacheWidth: (_size * MediaQuery.devicePixelRatioOf(context))
+                    .ceil(),
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, _, _) => avatar,
+              ),
+            ),
+    );
+  }
 
   /// The microphone level arrives ten times a second; easing toward it on
   /// every painted frame keeps the waves from stepping.

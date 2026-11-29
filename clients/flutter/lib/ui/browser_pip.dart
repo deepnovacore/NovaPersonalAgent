@@ -4,6 +4,7 @@
 // glow only, auto-expand when the user is needed, reduced motion. No Mika code
 // or assets are copied.
 import 'dart:math' as math;
+import '../persona/persona.dart' show named;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../browser/browser_port.dart';
@@ -29,7 +30,7 @@ String _stateLabel(BrowserViewState state, String language) {
   return switch (state.phase) {
     BrowserPhase.needsConfirm => zh ? '需要你确认$host' : 'Needs your OK$host',
     BrowserPhase.needsUser => zh ? '需要你处理$host' : 'Needs you$host',
-    _ => zh ? 'Nova 正在浏览$host' : 'Nova is browsing$host',
+    _ => zh ? named('Nova 正在浏览$host') : named('Nova is browsing$host'),
   };
 }
 

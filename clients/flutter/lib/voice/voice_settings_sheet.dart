@@ -262,6 +262,20 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// The cloud voice model this edit had before 「这台手机」 was picked, so
   /// picking 「云端模型」 again brings it back.
   (FastLlmProtocol, VoiceServiceConfiguration)? _cloudForebrain;
+
+  /// A cloud model the user already has a key for, offered when the call
+  /// has none of its own ([VoiceSettings.suggestedFastLlm]).
+  (FastLlmProtocol, VoiceServiceConfiguration)? _suggestedForebrain;
+
+  /// Whether the thinking fields still hold [_suggestedForebrain] as filled.
+  bool get _forebrainSuggested =>
+      _suggestedForebrain != null &&
+      !_draft.localFastLlm &&
+      _llm.endpoint.text == _suggestedForebrain!.$2.endpoint &&
+      _llm.model.text == _suggestedForebrain!.$2.model;
+
+  /// Rebuilds the provider menu when the fields are filled for the user.
+  int _forebrainFilled = 0;
   StreamSubscription<LocalModelEvent>? _localEvents;
 
   bool _installed(String id) {
@@ -538,6 +552,9 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     _forebrainPreset = ModelPreset.forEndpoint(_draft.fastLlm.endpoint);
     _speech?.addListener(_speechChanged);
     _opened = _edited;
+    if (_draft.localFastLlm || _draft.fastLlm.endpoint.trim().isEmpty) {
+      unawaited(_suggestForebrain());
+    }
     unawaited(
       widget.settings.chatLocalLlm().then((id) {
         if (mounted && id != null) setState(() => _chatLlm = id);
@@ -760,7 +777,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   };
 
   Widget _modeTab(CallMode value, String label) {
-    final selected = callModeOf(_draft) == value;
+    final mode = callModeOf(_draft);
+    // On-device is step by step with both ends on the phone: its switch is
+    // under the 分步 tab, not a tab of its own.
+    final selected = value == CallMode.realtime
+        ? mode == CallMode.realtime
+        : mode != CallMode.realtime;
     return Expanded(
       child: Semantics(
         button: true,
@@ -769,7 +791,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         child: GestureDetector(
           key: ValueKey(_modeKeys[value]!),
           behavior: HitTestBehavior.opaque,
-          onTap: _saving ? null : () => _selectMode(value),
+          onTap: _saving || selected ? null : () => _selectMode(value),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
             constraints: const BoxConstraints(minHeight: 40),
@@ -801,8 +823,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     );
   }
 
-  /// Realtime, step by step, and on-device once this phone can run it. Only
-  /// the chosen way's fields show below.
+  /// Realtime or step by step. Only the chosen way's fields show below.
   Widget _modeTabs() => Container(
     key: const ValueKey('pipeline.tabs'),
     padding: const EdgeInsets.all(3),
@@ -816,13 +837,87 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         _modeTab(CallMode.realtime, t('实时', 'Realtime')),
         const SizedBox(width: 4),
         _modeTab(CallMode.stepwise, t('分步', 'Step by step')),
-        if (_offersOffline) ...[
-          const SizedBox(width: 4),
-          _modeTab(CallMode.offline, t('本机离线', 'On-device')),
-        ],
       ],
     ),
   );
+
+  /// Step by step with every step this phone can run kept on it: a switch at
+  /// the top of 分步, lit while it is on.
+  Widget _offlineCard() {
+    final on = callModeOf(_draft) == CallMode.offline;
+    return Semantics(
+      container: true,
+      toggled: on,
+      child: Material(
+        color: on ? Nova.wash : Nova.sheetCell,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(NovaRadius.panel),
+          side: BorderSide(
+            color: on ? Nova.accent : Nova.separator,
+            width: on ? 1.2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('pipeline.tab.offline'),
+          onTap: _saving
+              ? null
+              : () => _selectMode(on ? CallMode.stepwise : CallMode.offline),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.smartphone,
+                  size: 20,
+                  color: on ? Nova.accentInk : Nova.secondary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t('本机语音', 'On-device voice'),
+                        style: TextStyle(
+                          color: on ? Nova.accentInk : Nova.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        on
+                            ? _modeCaption(CallMode.offline)
+                            : t(
+                                '打开后识别和朗读都在手机上',
+                                'Recognition and reading aloud run on this phone',
+                              ),
+                        style: TextStyle(
+                          color: on ? Nova.accentInk : Nova.secondary,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                ExcludeSemantics(
+                  child: Switch.adaptive(
+                    value: on,
+                    onChanged: _saving
+                        ? null
+                        : (value) => _selectMode(
+                            value ? CallMode.offline : CallMode.stepwise,
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   String _modeCaption(CallMode mode) => switch (mode) {
     CallMode.realtime => t(
@@ -830,23 +925,20 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       'One model listens and speaks: the quickest replies.',
     ),
     CallMode.stepwise => t(
-      '先把你的话转成文字，交给语音对话模型，再念出来。三步可以用不同的服务。',
+      '先把你的话转成文字，交给对话模型，再念出来。三步可以用不同的服务。',
       'Your words become text for the voice model, and its reply is read aloud. Each step can use a different service.',
     ),
     CallMode.offline =>
       _draft.localFastLlm
-          ? t(
-              '听、想、说都在这台手机上，飞行模式也能打。',
-              'Listening, thinking and speaking all stay on this phone. Works in airplane mode.',
-            )
+          ? t('断网也能打', 'Works without a network')
           : _llmFits && !_llmInstalled
           ? t(
-              '听和说在这台手机上。下载本机模型后，想也能在手机上，飞行模式也能打。',
-              'Listening and speaking stay on this phone. Download the on-device model to think here too, even in airplane mode.',
+              '声音不上传。下载本机模型后断网也能打',
+              'Your voice stays here. Download the on-device model to call offline',
             )
           : t(
-              '听和说在这台手机上，回答由云端模型来想，需要联网。',
-              'Listening and speaking stay on this phone; a cloud model thinks, so it needs a network.',
+              '识别和朗读在手机上，声音不上传',
+              'Recognition and reading aloud stay here; your voice is not uploaded',
             ),
   };
 
@@ -1104,7 +1196,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         fallback: fallback,
         onConfigured: (id) => fields.credentialId = id,
       ),
-      _advanced(title, advanced),
+      _advanced(
+        title,
+        advanced,
+        summary: _addressSummary(fields, model: model && !custom),
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1117,36 +1213,66 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     );
   }
 
-  /// What most people never change: official addresses, model ids, and the
-  /// note on whose services these are.
-  Widget _advanced(String slot, List<Widget> fields) => Theme(
-    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-    child: ExpansionTile(
-      key: ValueKey('$slot.advanced'),
-      tilePadding: EdgeInsets.zero,
-      childrenPadding: const EdgeInsets.only(bottom: 4),
-      title: Text(
-        t('高级', 'Advanced'),
-        style: Theme.of(context).textTheme.bodyMedium,
+  String get _listenTitle =>
+      t('语音识别 · 语音转文字', 'Speech recognition · speech to text');
+  String get _thinkTitle => t('对话模型', 'Conversation model');
+  String get _speakTitle =>
+      t('语音合成 · 文字转语音', 'Speech synthesis · text to speech');
+
+  /// Said once, under everything, instead of inside each service.
+  Widget _servicesNote() => Padding(
+    padding: const EdgeInsets.only(top: 24),
+    child: Text(
+      t(
+        '请使用你有权访问的服务、模型和凭据，费用以服务商账户为准。',
+        'Use services, models and keys you may access; charges follow your provider account.',
       ),
-      subtitle: fields.isEmpty
-          ? null
-          : Text(
-              t('模型、服务地址', 'Model and address'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-      children: [
-        for (final field in fields) ...[field, const SizedBox(height: 12)],
-        Text(
-          t(
-            '请使用你有权访问的服务、模型和凭据，费用以服务商账户为准。',
-            'Use services, models and keys you may access; charges follow your provider account.',
-          ),
-          style: NovaText.caption,
-        ),
-      ],
+      style: NovaText.caption,
     ),
   );
+
+  /// What most people never change, folded inside the service it belongs
+  /// to: its model and address, with what is in use now as the subtitle.
+  Widget _advanced(String slot, List<Widget> fields, {String? summary}) =>
+      fields.isEmpty
+      ? const SizedBox.shrink()
+      : Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            key: ValueKey('$slot.advanced'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 4),
+            title: Text(
+              t('模型与地址', 'Model and address'),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            subtitle: Text(
+              summary ?? t('默认', 'Default'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            children: [
+              for (final field in fields) ...[
+                field,
+                const SizedBox(height: 12),
+              ],
+            ],
+          ),
+        );
+
+  /// 「gemini-2.5-flash · 默认地址」: the model and where it is reached.
+  String _addressSummary(_ServiceFields fields, {bool model = true}) {
+    final address = fields.endpoint.text.trim();
+    final host = Uri.tryParse(address)?.host ?? '';
+    return [
+      if (model && fields.model.text.trim().isNotEmpty)
+        fields.model.text.trim(),
+      address.isEmpty
+          ? t('默认地址', 'default address')
+          : (host.isEmpty ? address : host),
+    ].join(' · ');
+  }
 
   Widget _speechSelector({required bool asr, bool includeLocal = true}) {
     final selected = asr ? _draft.asrProvider : _draft.ttsProvider;
@@ -1348,7 +1474,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           integrated: _draft.integrated.copyWith(credentialId: id),
         ),
       ),
-      _advanced('integrated', [
+      _advanced('integrated', summary: model, [
         // Reset the form-field state when the provider changes so the
         // dropdown displays the new provider's defaults.
         KeyedSubtree(
@@ -1373,50 +1499,53 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   /// Thinking: the voice model that answers in a call.
   List<Widget> _forebrainFields({bool header = true}) => [
-    if (header) _section(t('想', 'Think')),
-    DropdownButtonFormField<String>(
-      borderRadius: BorderRadius.circular(NovaRadius.panel),
-      dropdownColor: Nova.inset,
-      key: const ValueKey('fastLlm.provider'),
-      initialValue: _forebrainPreset?.id ?? 'custom',
-      isExpanded: true,
-      decoration: InputDecoration(labelText: t('语音对话模型', 'Voice model')),
-      items: [
-        for (final preset in modelPresets)
-          DropdownMenuItem(
-            value: preset.id,
-            child: Text(
-              preset.label(widget.language),
-              overflow: TextOverflow.ellipsis,
+    if (header) _section(_thinkTitle),
+    KeyedSubtree(
+      key: ValueKey(_forebrainFilled),
+      child: DropdownButtonFormField<String>(
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+        dropdownColor: Nova.inset,
+        key: const ValueKey('fastLlm.provider'),
+        initialValue: _forebrainPreset?.id ?? 'custom',
+        isExpanded: true,
+        decoration: InputDecoration(labelText: t('模型服务', 'Model provider')),
+        items: [
+          for (final preset in modelPresets)
+            DropdownMenuItem(
+              value: preset.id,
+              child: Text(
+                preset.label(widget.language),
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
+          DropdownMenuItem(
+            value: 'custom',
+            child: Text(t('OpenAI 兼容', 'OpenAI-compatible')),
           ),
-        DropdownMenuItem(
-          value: 'custom',
-          child: Text(t('OpenAI 兼容', 'OpenAI-compatible')),
-        ),
-      ],
-      onChanged: _saving
-          ? null
-          : (id) {
-              if (id == null) return;
-              setState(() {
-                _forebrainPreset = ModelPreset.byId(id);
-                _llm.credentialId = null;
-                final preset = _forebrainPreset;
-                if (preset == null) return;
-                _llm.replace(
-                  VoiceServiceConfiguration(
-                    endpoint: preset.endpoint,
-                    model: preset.recommendedModels.firstOrNull ?? '',
-                  ),
-                );
-                _draft = _draft.copyWith(
-                  fastLlmProtocol: preset.protocol == ModelProtocol.responses
-                      ? FastLlmProtocol.responses
-                      : FastLlmProtocol.chatCompletions,
-                );
-              });
-            },
+        ],
+        onChanged: _saving
+            ? null
+            : (id) {
+                if (id == null) return;
+                setState(() {
+                  _forebrainPreset = ModelPreset.byId(id);
+                  _llm.credentialId = null;
+                  final preset = _forebrainPreset;
+                  if (preset == null) return;
+                  _llm.replace(
+                    VoiceServiceConfiguration(
+                      endpoint: preset.endpoint,
+                      model: preset.recommendedModels.firstOrNull ?? '',
+                    ),
+                  );
+                  _draft = _draft.copyWith(
+                    fastLlmProtocol: preset.protocol == ModelProtocol.responses
+                        ? FastLlmProtocol.responses
+                        : FastLlmProtocol.chatCompletions,
+                  );
+                });
+              },
+      ),
     ),
     const SizedBox(height: 12),
     if (_forebrainPreset == null) ...[
@@ -1464,6 +1593,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                 '填写完整的 Ark /responses 地址。长任务仍交给手机后脑。',
                 'Use the full Ark /responses URL. Longer tasks stay with the phone brain.',
               )
+            : _forebrainSuggested
+            ? t(
+                '先用你已配好密钥的模型，随时可以换。',
+                'Using a model you already have a key for; change it any time.',
+              )
             : t(
                 '通话里的回答由它来想，长任务仍交给手机后脑。',
                 'It answers in calls; longer tasks stay with the phone brain.',
@@ -1476,12 +1610,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// Step by step: hear, think, speak. Speaking is the reading voice, set on
   /// its own page so it is the same everywhere.
   List<Widget> _stepwiseFields() => [
-    _section(t('听', 'Listen')),
+    _section(_listenTitle),
     ..._asrFields(),
     // A call left thinking on the phone (its reading voice moved to the cloud
     // on its own page, say) shows that choice until it is changed.
     ...(_draft.localFastLlm ? _offlineThinkFields() : _forebrainFields()),
-    _section(t('说', 'Speak')),
+    _section(_speakTitle),
     _readingVoiceTile(),
     if (_draft.asrProvider == SpeechProvider.selfHosted)
       Padding(
@@ -1498,9 +1632,9 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   /// On-device: both halves on the phone, or the download that gets them.
   List<Widget> _offlineFields() => [
-    _section(t('听', 'Listen')),
+    _section(_listenTitle),
     _localNote(asr: true),
-    _section(t('说', 'Speak')),
+    _section(_speakTitle),
     _localNote(asr: false),
     if (_speech != null && !_localMissing(asr: false)) ...[
       const SizedBox(height: 8),
@@ -1522,7 +1656,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
         : const SizedBox(width: 18);
     return [
-      _section(t('想', 'Think')),
+      _section(_thinkTitle),
       NovaSection(
         surface: Nova.sheetCell,
         children: [
@@ -1597,10 +1731,35 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     if (_error == _missingLlmMessage) _error = null;
   }
 
+  /// Fills an empty cloud thinking model with one the user already has a
+  /// key for; never over anything typed or picked meanwhile, and not as an
+  /// unsaved edit.
+  Future<void> _suggestForebrain() async {
+    final asked = jsonEncode(_edited.toJson());
+    final suggested = await widget.settings.suggestedFastLlm();
+    if (suggested == null || !mounted) return;
+    _suggestedForebrain = suggested;
+    if (_draft.localFastLlm || _llm.endpoint.text.trim().isNotEmpty) return;
+    // Anything typed or picked while it was looking wins over the guess.
+    if (jsonEncode(_edited.toJson()) != asked) return;
+    final untouched =
+        jsonEncode(_edited.toJson()) == jsonEncode(_opened.toJson());
+    setState(() {
+      final (protocol, service) = suggested;
+      _llm.replace(service);
+      _forebrainPreset = ModelPreset.forEndpoint(service.endpoint);
+      _forebrainFilled++;
+      _draft = _draft.copyWith(fastLlmProtocol: protocol);
+      if (_error == _missingLlmMessage) _error = null;
+    });
+    if (untouched) _opened = _edited;
+  }
+
   void _thinkInCloud() {
     if (!_draft.localFastLlm) return;
     final (protocol, service) =
         _cloudForebrain ??
+        _suggestedForebrain ??
         (
           const VoiceConfiguration().fastLlmProtocol,
           const VoiceConfiguration().fastLlm,
@@ -1905,9 +2064,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                   ),
                   const SizedBox(height: 12),
                   ..._asrFields(),
-                ] else if (widget.speechOnly)
-                  ..._readingFields()
-                else ...[
+                  _servicesNote(),
+                ] else if (widget.speechOnly) ...[
+                  ..._readingFields(),
+                  _servicesNote(),
+                ] else ...[
                   if (!kIsWeb &&
                       defaultTargetPlatform == TargetPlatform.android)
                     SwitchListTile.adaptive(
@@ -1935,16 +2096,24 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
                     child: Text(
-                      _modeCaption(mode),
+                      _modeCaption(
+                        mode == CallMode.offline ? CallMode.stepwise : mode,
+                      ),
                       key: const ValueKey('call.modeCaption'),
                       style: NovaText.caption,
                     ),
                   ),
+                  if (mode != CallMode.realtime &&
+                      (_offersOffline || mode == CallMode.offline)) ...[
+                    const SizedBox(height: 14),
+                    _offlineCard(),
+                  ],
                   ...switch (mode) {
                     CallMode.realtime => _integratedFields(),
                     CallMode.stepwise => _stepwiseFields(),
                     CallMode.offline => _offlineFields(),
                   },
+                  _servicesNote(),
                 ],
                 if (_error != null)
                   Padding(

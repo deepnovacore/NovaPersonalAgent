@@ -3,6 +3,7 @@ import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
 import '../persona/persona.dart';
 import '../persona/persona_page.dart';
+import '../conversation/share_inbox.dart' show announceAssistantName;
 import '../experience/persona.dart';
 import '../generic/shared_ideas.dart';
 import '../generic/nova_opening.dart';
@@ -69,6 +70,8 @@ import '../ui/timeline_page.dart';
 import '../ui/timeline_briefs.dart';
 import '../ui/conversation_home.dart';
 import 'connection_status.dart';
+import '../persona/user_name.dart'
+    show aboutUserTitle, activeUserName, userNameValid;
 
 /// The App language preference, falling back to the platform language.
 Future<String> spaceSavedLanguage() async {
@@ -197,6 +200,7 @@ class _SpaceRootState extends State<SpaceRoot> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
+          persist: false,
           content: Text(t('「$name」有新通知', 'New notification in “$name”')),
           action: SnackBarAction(
             label: t('打开', 'Open'),
@@ -1182,7 +1186,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   Widget _drawer(SpaceClientController c) => NovaDrawer(
     avatar: petAvatar,
     language: language,
-    title: 'Nova',
+    title: _assistantName(c),
     subtitle: '${widget.space.name} · ${_hostLine(c.state)}',
     headerActions: [
       NovaDrawerItem(
@@ -1230,7 +1234,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       NovaDrawerItem(
         id: 'about_you',
         icon: LucideIcons.userRound,
-        label: t('关于你', 'About you'),
+        label: aboutUserTitle(language),
         onTap: () => unawaited(_openProfile(c)),
       ),
       NovaDrawerItem(
@@ -2092,8 +2096,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   Widget _goals() => GoalsPage(
     section: goalsSection,
-    onSection: (section) => setState(() => goalsSection = section),
-    language: language,
     body: (section) => _workbench(section.page),
   );
 
@@ -2629,9 +2631,15 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     final identity =
         (c.state.snapshot['host_settings'] as Map?)?['identity'] as Map?;
     final name = identity?['assistant_name'];
-    return name is String && name.trim().isNotEmpty
+    final shown = name is String && name.trim().isNotEmpty
         ? name.trim()
         : defaultAssistantName;
+    // The shell in front sets the name the rest of the copy reads.
+    announceAssistantName(shown);
+    // And what the Host calls the user (the tab, 「关于小雨」).
+    final user = identity?['user_name'];
+    activeUserName = user is String && userNameValid(user) ? user.trim() : '';
+    return shown;
   }
 
   /// 「Nova 的样子」: the Host owns the persona, so only the portrait here.
@@ -3038,6 +3046,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 language: language,
                 wash: tab == HomeTab.timeline && !disconnected,
                 onMenu: openTask ? null : _openDrawer,
+                center: tab == HomeTab.goals
+                    ? GoalsPage.segments(
+                        section: goalsSection,
+                        onSection: (section) =>
+                            setState(() => goalsSection = section),
+                        language: language,
+                      )
+                    : null,
                 leading: openTask
                     ? IconButton(
                         tooltip: t('返回任务', 'Back to tasks'),

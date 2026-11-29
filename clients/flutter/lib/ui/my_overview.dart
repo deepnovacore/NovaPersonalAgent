@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
 import 'diary_page.dart';
 import 'theme.dart';
+import '../persona/user_name.dart' show aboutUserTitle;
 
 /// The 「我的」 tab: Nova itself, what it knows about you, what it wrote in its
 /// diary about your days together, then feeds and personal settings.
@@ -22,7 +23,11 @@ class MyOverview extends StatelessWidget {
     this.language = 'zh',
     this.assistantName = 'Nova',
     this.personaSummary,
+    this.onEditName,
   });
+
+  /// Changes what Nova calls the user, from the pencil beside 「关于小雨」.
+  final VoidCallback? onEditName;
   final void Function(int) onOpen;
 
   /// What Nova knows, in a few lines (usually a `ProfileSummary`).
@@ -156,10 +161,24 @@ class MyOverview extends StatelessWidget {
                   Expanded(
                     child: Text(
                       // Same name as the drawer entry that opens it.
-                      t('关于你', 'About you'),
+                      aboutUserTitle(language),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: NovaText.heading,
                     ),
                   ),
+                  if (onEditName != null)
+                    IconButton(
+                      key: const ValueKey('my-overview-name'),
+                      tooltip: t('改称呼', 'Change your name'),
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        LucideIcons.pencil,
+                        size: 16,
+                        color: Nova.secondary,
+                      ),
+                      onPressed: onEditName,
+                    ),
                   Icon(
                     LucideIcons.chevronRight,
                     size: 18,

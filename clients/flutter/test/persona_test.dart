@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/call/call_task.dart';
 import 'package:nova_mobile/persona/persona.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
+import 'package:nova_mobile/ui/home_tab_bar.dart';
+import 'package:nova_mobile/ui/strings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Written by the runtime test from its own `identityContext`; both sides
@@ -27,6 +29,17 @@ void main() {
         reason: jsonEncode(row),
       );
     }
+  });
+
+  test('Nova is 诺诺 in Chinese and stays stored as Nova', () {
+    expect(assistantNameIn('Nova', 'zh'), '诺诺');
+    expect(assistantNameIn('Nova', 'en'), 'Nova');
+    expect(assistantNameIn('芽芽', 'en'), '芽芽');
+    expect(presetName(publicPersonaPresets.first, 'zh'), '诺诺');
+    expect(presetName(publicPersonaPresets.first, 'en'), 'Nova');
+    // The model calls itself 诺诺 in Chinese; English needs no name at all.
+    expect(personaContext(Persona.initial, language: 'zh'), contains('诺诺'));
+    expect(personaContext(Persona.initial, language: 'en'), isNull);
   });
 
   test('a damaged stored persona reads as the default one', () {
@@ -172,4 +185,24 @@ void main() {
       expect(store.persona.name, '小满');
     },
   );
+
+  group('copy follows the assistant name', () {
+    tearDown(() => activeAssistantName = defaultAssistantName);
+
+    test('a CJK name drops the spaces around it, a Latin one keeps them', () {
+      expect(named('和 Nova 聊聊', '啾啾'), '和啾啾聊聊');
+      expect(named('Nova 做好的网页', '啾啾'), '啾啾做好的网页');
+      expect(named('Talk it over with Nova', '啾啾'), 'Talk it over with 啾啾');
+      expect(named('和 Nova 聊聊', 'Pip'), '和 Pip 聊聊');
+      expect(named('NovaCore 显示在上层', '啾啾'), 'NovaCore 显示在上层');
+      expect(named('和 Nova 聊聊'), '和 Nova 聊聊');
+    });
+
+    test('shared strings and the chat tab use the active name', () {
+      activeAssistantName = '啾啾';
+      expect(tr('zh', 'Talk it over with Nova'), '和啾啾聊聊');
+      expect(tr('en', 'Talk it over with Nova'), 'Talk it over with 啾啾');
+      expect(HomeTab.chat.label('zh'), '啾啾');
+    });
+  });
 }

@@ -228,6 +228,54 @@ void main() {
       await run;
     },
   );
+  testWidgets('a name given in a message is saved before the turn', (
+    tester,
+  ) async {
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final id = await store.create();
+    await store.append(id, {'role': 'assistant', 'content': '嗨，我是诺诺。怎么称呼你？'});
+    final settings = ModelSettings(native: FakeNative());
+    await settings.save(endpoint: 'https://example.com', model: 'm', key: 's');
+    final host = AgentCoreHost(
+      store: store,
+      settings: settings,
+      clientFactory: FakeModel.new,
+    );
+    addTearDown(host.dispose);
+    final names = <String>[];
+    var sentBefore = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LocalChatPanel(
+            host: host,
+            conversationId: id,
+            onUserName: (name) async {
+              sentBefore = (store.conversation(id)['messages'] as List).any(
+                (m) => m['role'] == 'user',
+              );
+              names.add(name);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '我是小雨');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pumpAndSettle();
+    expect(names, ['小雨']);
+    expect(sentBefore, isFalse);
+    // An ordinary message names no one.
+    await tester.enterText(find.byType(TextField), '我是来问天气的');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pumpAndSettle();
+    expect(names, ['小雨']);
+  });
+
   for (final fail in [false, true]) {
     testWidgets(
       'sent message renders before persistence and restores failed draft ($fail)',

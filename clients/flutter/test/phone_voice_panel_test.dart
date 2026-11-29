@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/persona/persona.dart' show CallClips;
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/phone_voice_panel.dart';
 import 'package:nova_mobile/voice/phone_voice_session.dart';
@@ -106,6 +107,8 @@ Widget panelHost(
   VoidCallback? onEnd,
   ThemeData? theme,
   PetAvatarStore? petAvatar,
+  CallClips? clips,
+  bool onDevice = false,
 }) => MaterialApp(
   theme: theme ?? novaTheme(),
   home: RepaintBoundary(
@@ -127,6 +130,8 @@ Widget panelHost(
           onMinimize: onMinimize,
           onExpand: onExpand,
           onEnd: onEnd,
+          callClips: clips == null ? null : () async => clips,
+          onDevice: onDevice,
         ),
       ),
     ),
@@ -548,6 +553,52 @@ void main() {
     expect(find.byKey(const ValueKey('voice-clock')), findsNothing);
     expect(session.liveSince, isNull);
     expect(find.byTooltip('语音设置'), findsOneWidget);
+  });
+
+  testWidgets('the pet is bigger and plays who is speaking', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final session = PanelSession();
+    addTearDown(session.dispose);
+    const clips = (
+      listening: 'assets/personas/mallow.webp',
+      speaking: 'assets/personas/pip.webp',
+    );
+    await tester.pumpWidget(panelHost(session, clips: clips, onDevice: true));
+    await tester.pump(const Duration(milliseconds: 300));
+    // As painted, after the stage fits portrait and aura in.
+    expect(
+      tester.getRect(find.byType(PetAvatar).first).width,
+      greaterThanOrEqualTo(200),
+    );
+    expect(find.byKey(const ValueKey('voice-clip-idle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home.onDevice')), findsOneWidget);
+    expect(find.text('诺诺'), findsOneWidget);
+    session
+      ..userSpeaking = true
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.byKey(ValueKey('voice-clip:${clips.listening}')),
+      findsOneWidget,
+    );
+    session
+      ..userSpeaking = false
+      ..playing = true
+      ..phase = 'speaking'
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.byKey(ValueKey('voice-clip:${clips.speaking}')),
+      findsOneWidget,
+    );
+    // Reduced motion keeps the still portrait.
+    await tester.pumpWidget(panelHost(session, clips: clips, reduced: true));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ValueKey('voice-clip:${clips.speaking}')), findsNothing);
+    expect(find.byKey(const ValueKey('home.onDevice')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('waves follow your voice and the glow follows Nova', (

@@ -52,7 +52,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.tap(find.byKey(const ValueKey('home.call')));
       expect((menu, call), (1, 1));
-      expect(find.text('Nova'), findsOneWidget);
+      expect(find.text('诺诺'), findsOneWidget);
       expect(find.textContaining('独立运行'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -75,7 +75,7 @@ void main() {
 
     await pump(tester, avatar);
     expect(ring(), Colors.transparent);
-    expect(find.byTooltip('给 Nova 打电话'), findsOneWidget);
+    expect(find.byTooltip('给诺诺打电话'), findsOneWidget);
     var back = 0;
     await pump(
       tester,
@@ -121,5 +121,34 @@ void main() {
     expect(flipX(), -1);
     await pump(tester, avatar, calling: true);
     expect(flipX(), 1);
+  });
+
+  testWidgets('a mint dot says the chat runs on this phone, and explains '
+      'itself', (tester) async {
+    final avatar = PetAvatarStore();
+    addTearDown(avatar.dispose);
+    final onDevice = ValueNotifier(false);
+    addTearDown(onDevice.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          appBar: NovaHomeHeader(
+            avatar: avatar,
+            onMenu: () {},
+            onCall: () {},
+            onDevice: onDevice,
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const ValueKey('home.onDevice')), findsNothing);
+    onDevice.value = true;
+    await tester.pump();
+    expect(find.byKey(const ValueKey('home.onDevice')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('正在用这台手机上的模型')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('home.onDevice')));
+    await tester.pump();
+    expect(find.text('正在用这台手机上的模型'), findsOneWidget);
   });
 }

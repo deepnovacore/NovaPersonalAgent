@@ -626,6 +626,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     var undone = false;
     messenger.showSnackBar(
       SnackBar(
+        persist: false,
         content: Text(done),
         duration: const Duration(seconds: 5),
         action: restore == null
@@ -1022,7 +1023,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         title:
             widget.title ??
             (view.canFollow
-                ? t('信息整理', 'Information processing')
+                ? t('记忆生成', 'Memory writing')
                 : t('对话模型', 'Conversation model')),
         actions: [
           if (showSave)

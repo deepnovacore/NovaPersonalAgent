@@ -313,23 +313,45 @@ On 2026-11-23 the project owner asked for the default Star Beast call animation 
 
 The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains the characters approved on 2026-11-27 (below). Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
 
-## Soft-vinyl Nova and persona templates (2026-11-27)
+## Redrawn Nova and persona templates (2026-11-27, Nova replaced 2026-11-28)
 
-On 2026-11-27 the project owner reviewed the generated candidates and approved them for public `v1.0.0dev` source: the three new persona templates 芽芽 (`sprig`), 棉棉 (`mallow`) and 啾啾 (`pip`), and a soft-vinyl Nova that replaces the default avatar everywhere in the mobile app, including the call screen and the iOS and Android native call views. The names and the style texts in `clients/flutter/lib/persona/persona.dart` are part of this approval, including the English names Sprig, Mallow and Pip shown in the English interface (approved the same day). All four are original characters; the owner's reference pictures only set the soft-vinyl and pixel-art styles.
+On 2026-11-27 the project owner reviewed the generated candidates and approved them for public `v1.0.0dev` source: the three new persona templates 芽芽 (`sprig`), 棉棉 (`mallow`) and 啾啾 (`pip`), and a new animated Nova that replaces the default avatar everywhere in the mobile app, including the call screen and the iOS and Android native call views. The soft-vinyl Nova first approved that day was rejected on 2026-11-28 and replaced by version v5-1: a faithful high-resolution redraw of the approved original Nova (the 128 px `nova.png`, SHA-256 `77fce72a…`) with softer eye highlights, reframed so the whole character stays inside the circular avatar. The owner approved v5-1 on 2026-11-28; the soft-vinyl Nova is no longer in source. The names and the style texts in `clients/flutter/lib/persona/persona.dart` are part of this approval, including the English names Sprig, Mallow and Pip shown in the English interface (approved the same day). 芽芽, 棉棉 and 啾啾 are original characters; the owner's reference pictures only set their soft-vinyl and pixel-art styles.
 
-Reference portraits were made with Codex's built-in image generation (1024 px); each idle loop was made with MiniMax H3 (`fl2va`, the chosen portrait as both first and last frame, 480p, 4 s, seed 20261127), then centre-cropped, cut to 14 fps at 320×320 and saved as a looping WebP (quality 70, no audio). The Nova still is the loop's first frame at 512×512. Prompts and intermediate files stay outside the repository.
+Reference portraits were made with Codex's built-in image generation (1024 px); each idle loop was made with MiniMax H3 (`fl2va`, the chosen portrait as both first and last frame, 480p, 4 s, seed 20261127), then centre-cropped, cut to 14 fps at 320×320 and saved as a looping WebP (quality 70, no audio). The Nova still is the loop's first frame at 512×512; Nova's loop uses H3 task seed 20261127 like the others. Prompts and intermediate files stay outside the repository.
 
 | File | Character | SHA-256 |
 | --- | --- | --- |
-| `clients/flutter/assets/pets/nova.webp` | Nova idle loop | `1b7f07c12839f957ff11f7e4cc9335a39fae266b9d9195874cd1852be1e8d15b` |
-| `clients/flutter/assets/pets/nova.png` | Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
-| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
-| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
-| `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
+| `clients/flutter/assets/pets/nova.webp` | Nova idle loop | `f50a186a89f5278a0b986bdb6ec77d7b707de3d947c1402e9c34505efecadf4f` |
+| `clients/flutter/assets/pets/nova.png` | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/assets/personas/sprig.webp`~~ | 芽芽 full-body idle loop, replaced on 2026-11-28 (see below) | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
 | `clients/flutter/assets/personas/mallow.webp` | 棉棉 idle loop | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
 | `clients/flutter/assets/personas/pip.webp` | 啾啾 idle loop | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
 
 The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
+
+On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. The stored default persona stays `Nova`, so the name follows the interface language.
+
+## Persona call clips and the big-head 芽芽 (2026-11-28)
+
+On 2026-11-28 the owner approved, for public `v1.0.0dev` source, a head close-up 芽芽 (candidate 1 of three, replacing the full-body 芽芽 idle loop of 2026-11-27, which is no longer in source) and two call-screen loops for Nova and each persona template: one played while the user speaks (listening) and one while the character speaks. The call screen plays a template's loops only while that template's own portrait is the one shown; a portrait the user picked never gets them. The owner asked to keep the files small.
+
+The 芽芽 reference portrait was made with Codex's built-in image generation and cropped to the head. Every loop was made with MiniMax H3 (`fl2va`, the character's approved portrait as both first and last frame, 480p, 4 s, seed 20261127), then centre-cropped, cut to 14 fps at 320×320 and saved as a looping WebP (quality 64, no audio). Prompts and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7` |
+| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the chest; the owner asked for no hand gesture) | `731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3` |
+| `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop (head close-up) | `ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8` |
+| `clients/flutter/assets/personas/calls/sprig-listening.webp` | 芽芽 listening | `3449bdeaa7d81a4aab1ad8a334b6aed683e12d867b46791b01e143005e30c3d7` |
+| `clients/flutter/assets/personas/calls/sprig-speaking.webp` | 芽芽 speaking | `9ddf88999e46a38a9a32a5b4b18b5a327761b5ccfe261c69b54d08cb73fb347e` |
+| `clients/flutter/assets/personas/calls/mallow-listening.webp` | 棉棉 listening | `9d7998864355e7ec3fac5f6140c51789583d00995e88ee1cab080dbdf31c7fec` |
+| `clients/flutter/assets/personas/calls/mallow-speaking.webp` | 棉棉 speaking | `a25f8e9b97383c0645d7dbd74116c425cd90f5d59183fce6ed6ea05f7d59e529` |
+| `clients/flutter/assets/personas/calls/pip-listening.webp` | 啾啾 listening | `b4317b556d179e4ada60d7b7dcfd88a2d447bc38e92d823ba87a4ac6266886ae` |
+| `clients/flutter/assets/personas/calls/pip-speaking.webp` | 啾啾 speaking | `db6a39b49895cb17ab3bde6bc7a5abe006009ccb42987a1a20ef9bb59a88a744` |
+
+Re-encoded, retimed or new derivatives need separate review.
 
 ## Third-party service marks
 

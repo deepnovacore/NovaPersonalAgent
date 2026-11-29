@@ -1,3 +1,5 @@
+import '../persona/persona.dart' show activeAssistantName, assistantNameIn;
+import '../persona/user_name.dart' show activeUserName;
 import 'shared_ideas.dart';
 
 /// What Nova says first in an empty main chat: a greeting, then one topic at a
@@ -16,8 +18,15 @@ class NovaOpening {
     List<SharedIdea> ideas, {
     required String language,
     required DateTime now,
+    String? userName,
+    String? assistantName,
   }) => NovaOpening(
-    intro: _greeting(now, language == 'zh'),
+    intro: (userName ?? activeUserName).trim().isEmpty
+        ? _askName(
+            assistantNameIn(assistantName ?? activeAssistantName, language),
+            language == 'zh',
+          )
+        : _greeting(now, language == 'zh'),
     lead: _lead(now, language == 'zh'),
     topics: ideas.take(3).toList(),
     at: now,
@@ -101,6 +110,12 @@ class NovaOpening {
     final hours = now.difference(DateTime(2000)).inHours;
     return leads[hours % leads.length];
   }
+
+  /// Before the user has said what to call them, Nova introduces itself and
+  /// asks; the answer is picked up by the chat (see `userNameFrom`).
+  static String _askName(String assistant, bool zh) => zh
+      ? '嗨，我是$assistant。怎么称呼你？'
+      : 'Hi, I’m $assistant. What should I call you?';
 
   static String _greeting(DateTime now, bool zh) => switch (now.hour) {
     >= 5 && < 11 => zh ? '早上好呀。' : 'Good morning.',

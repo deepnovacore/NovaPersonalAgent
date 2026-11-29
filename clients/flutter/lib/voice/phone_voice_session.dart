@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../memory/local_memory_store.dart';
 import '../memory/local_memory_tools.dart';
 import '../persona/persona.dart';
+import '../persona/user_name.dart';
 import '../space/space_storage.dart';
 import 'package:flutter/foundation.dart'
     show ValueListenable, kIsWeb, defaultTargetPlatform, TargetPlatform;
@@ -142,7 +143,11 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     // Connected to a Space, the Host's persona speaks; this copy is local.
     final persona = spaceMode == SpaceMode.client
         ? null
-        : personaContext(PersonaStore.shared.persona);
+        : personaContext(
+            PersonaStore.shared.persona,
+            language: _language,
+            userName: UserNameStore.shared.name,
+          );
     return _memoryFreeInstructions +
         (persona == null ? '' : '\n$persona') +
         (summary.isEmpty

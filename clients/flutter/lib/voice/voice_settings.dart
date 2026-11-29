@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/model_client.dart';
+import '../agent_core/model_presets.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/provider_credentials.dart';
 import '../local_models/local_model_catalog.dart';
@@ -1104,6 +1105,78 @@ class VoiceSettings {
     } catch (_) {
       return false;
     }
+  }
+
+  /// The cloud model a call thinks with when none was chosen for it, so a
+  /// key the user already saved is used without asking again: the chat's own
+  /// cloud model, else the cloud model the chat used before switching to the
+  /// phone, else the first saved key of a known provider with its
+  /// recommended model. Null when no saved key fits.
+  Future<(FastLlmProtocol, VoiceServiceConfiguration)?>
+  suggestedFastLlm() async {
+    FastLlmProtocol? protocolOf(Object? name) => switch (name) {
+      'responses' => FastLlmProtocol.responses,
+      'chatCompletions' || null => FastLlmProtocol.chatCompletions,
+      _ => null,
+    };
+    Future<(FastLlmProtocol, VoiceServiceConfiguration)?> fromRecord(
+      Map<String, dynamic>? record,
+    ) async {
+      if (record == null) return null;
+      final protocol = protocolOf(record['protocol']);
+      final endpoint = '${record['endpoint'] ?? ''}'.trim();
+      final model = '${record['model'] ?? ''}'.trim();
+      if (protocol == null || endpoint.isEmpty || model.isEmpty) return null;
+      final credentialId = record['credentialId'] as String?;
+      final credential = await credentials.resolve(
+        endpoint,
+        credentialId: credentialId,
+      );
+      if (credential == null || credential.key.isEmpty) return null;
+      return (
+        protocol,
+        VoiceServiceConfiguration(
+          endpoint: endpoint,
+          model: model,
+          credentialId: credentialId,
+        ),
+      );
+    }
+
+    try {
+      // With a ChatGPT account in use the stored API record is dormant, so
+      // it is not the chat model to follow.
+      final account = await modelSettings.chatGpt.active() != null;
+      final chat =
+          (account
+              ? null
+              : await fromRecord(
+                  await modelSettings.readConversationDraft(),
+                )) ??
+          (account
+              ? null
+              : await fromRecord(await modelSettings.readLastCloudRecord()));
+      if (chat != null) return chat;
+      for (final credential in await credentials.list()) {
+        final preset = ModelPreset.forEndpoint(credential.endpoint);
+        final model = preset?.recommendedModels.firstOrNull;
+        final protocol = protocolOf(preset?.protocol.name);
+        if (credential.key.isEmpty || model == null || protocol == null) {
+          continue;
+        }
+        return (
+          protocol,
+          VoiceServiceConfiguration(
+            endpoint: credential.endpoint,
+            model: model,
+            credentialId: credential.id,
+          ),
+        );
+      }
+    } catch (_) {
+      // Keys that cannot be read suggest nothing; the fields stay empty.
+    }
+    return null;
   }
 
   /// Whether the call's cloud voice model works as saved: its key resolves
