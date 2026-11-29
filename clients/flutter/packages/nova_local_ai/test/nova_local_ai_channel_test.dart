@@ -176,6 +176,7 @@ void main() {
       });
       sink.success({'type': 'llm', 'id': 'older', 'text': 'stale'});
       sink.success({'type': 'download', 'key': 'x', 'receivedBytes': 1});
+      sink.success({'type': 'llm', 'id': id, 'image': 1, 'images': 2});
       sink.success({'type': 'llm', 'id': id, 'reasoning': 'r'});
       sink.success({'type': 'llm', 'id': id, 'text': 'Hel'});
       sink.success({'type': 'llm', 'id': id, 'text': 'lo'});
@@ -195,9 +196,11 @@ void main() {
             LocalLlmReasoning(:final text) => 'r:$text',
             LocalLlmDone(:final promptTokens, :final outputTokens) =>
               'd:$promptTokens/$outputTokens',
+            LocalLlmReadingImage(:final index, :final count) =>
+              'i:$index/$count',
           },
         ),
-        ['r:r', 't:Hel', 't:lo', 'd:7/2'],
+        ['i:1/2', 'r:r', 't:Hel', 't:lo', 'd:7/2'],
       );
       expect(calls.where((c) => c.method == 'llm.cancel'), isEmpty);
     });

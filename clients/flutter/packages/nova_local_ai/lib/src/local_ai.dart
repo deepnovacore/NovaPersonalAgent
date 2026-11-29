@@ -101,12 +101,16 @@ class NovaLocalAi {
   // On-device LLM: chat only, no tools, one MLX model loaded at a time. Every model reads pictures.
   //
   // Wire contract (method channel `nova/local_ai/v1`, event channel `nova/local_ai/events`):
-  //   llm.load     {directory: String, contextTokens: int}  completes once the model is ready.
+  //   llm.load     {directory: String, contextTokens: int, imageMaxTokens?: int, visionGpu?: bool}
+  //                completes once the model is ready. The last two are Android-only (llama.cpp:
+  //                `directory` holds model.gguf and mmproj.gguf) and never sent to iOS.
   //   llm.generate {id: String, messages: [{role, content, images?}], maxTokens: int, thinking: bool}
   //                returns immediately; roles are system/user/assistant; `images` is a list of encoded
   //                pictures (bytes) on a user turn. Output is pushed as events:
   //                  {type:'llm', id, text: String}        answer delta
   //                  {type:'llm', id, reasoning: String}   thinking delta (only with thinking:true)
+  //                  {type:'llm', id, image:int, images:int}  Android only: started reading picture
+  //                                                        `image` (1-based) of `images`
   //                  {type:'llm', id, done:true, promptTokens:int, outputTokens:int}   last event
   //                  {type:'llm', id, error: code}         last event
   //   llm.cancel   {id: String?}  stops that generation (null: whatever is running); its last event
@@ -122,8 +126,8 @@ class NovaLocalAi {
   // pushes `llm_unloaded` with reason `background`). Two concurrent llm.load calls for the same
   // directory with different contextTokens: the earlier fails with `cancelled`, only the newest
   // succeeds; with that model already loaded a new contextTokens takes effect at once.
-  // Android has no on-device LLM yet: every llm.* call fails with `unsupported`, and the app
-  // never offers on-device chat there (`LocalRuntime.llmSupported`).
+  // Android runs llama.cpp with the same calls, events and error codes; an Android build whose
+  // engine cannot start fails llm.load with `engine_unavailable`.
   // The native engine is one per process, shared by every Flutter engine: a generation's `llm`
   // events go only to the engine whose event channel was being listened to when it called
   // llm.generate (so [llmGenerate] subscribes first), while `llm_unloaded` and download progress
@@ -137,9 +141,13 @@ class NovaLocalAi {
   Future<void> llmLoad({
     required String directory,
     required int contextTokens,
+    int? imageMaxTokens,
+    bool visionGpu = false,
   }) => _channel.invokeMethod<void>('llm.load', {
     'directory': directory,
     'contextTokens': contextTokens,
+    'imageMaxTokens': ?imageMaxTokens,
+    if (visionGpu) 'visionGpu': true,
   });
 
   /// Single-subscription stream of one generation. It ends after [LocalLlmDone] and fails with a
@@ -191,6 +199,13 @@ class NovaLocalAi {
                 } else if (event['reasoning'] is String) {
                   controller.add(
                     LocalLlmReasoning(event['reasoning'] as String),
+                  );
+                } else if (event['image'] is num && event['images'] is num) {
+                  controller.add(
+                    LocalLlmReadingImage(
+                      index: (event['image'] as num).toInt(),
+                      count: (event['images'] as num).toInt(),
+                    ),
                   );
                 }
               },
@@ -254,6 +269,12 @@ class LocalLlmText extends LocalLlmEvent {
 class LocalLlmReasoning extends LocalLlmEvent {
   const LocalLlmReasoning(this.text);
   final String text;
+}
+
+/// The engine started reading picture [index] (1-based) of [count] before answering (Android).
+class LocalLlmReadingImage extends LocalLlmEvent {
+  const LocalLlmReadingImage({required this.index, required this.count});
+  final int index, count;
 }
 
 class LocalLlmDone extends LocalLlmEvent {

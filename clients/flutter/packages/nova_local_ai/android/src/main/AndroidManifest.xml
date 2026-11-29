@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application>
+        <!-- The phone's OpenCL driver, for the on-device model's vision encoder; phones without it use the CPU. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <!-- Keeps model downloads going while the app is in the background. -->
         <service android:name="com.nova.nova_local_ai.ModelDownloadService"
             android:exported="false"
