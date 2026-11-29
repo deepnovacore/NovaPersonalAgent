@@ -63,7 +63,7 @@ void main() {
     speech = FakeSpeech();
     runtime = fakeRuntime(manager, llm: llm, speech: speech);
     model = ModelSettings(native: _Native());
-    voice = VoiceSettings();
+    voice = VoiceSettings(localInstalled: (id) => runtime.installed(id));
     selections = SettingsLocalModelSelections(
       model: model,
       voice: voice,
@@ -202,5 +202,131 @@ void main() {
     final config = (await voice.readForDictation())!;
     expect(config.asrProvider, SpeechProvider.gemini);
     expect(config.asr.key, 'gemini-secret');
+  });
+
+  Future<void> callsOnPhone() => voice.save(
+    const VoiceConfiguration().copyWith(
+      pipeline: VoicePipeline.cascaded,
+      asrProvider: SpeechProvider.local,
+      asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      ttsProvider: SpeechProvider.local,
+      tts: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: false),
+      fastLlmProtocol: FastLlmProtocol.local,
+      fastLlm: VoiceConfiguration.localFastLlmService,
+    ),
+  );
+
+  test('deleting the only chat model on the phone takes offline calls with '
+      'it', () async {
+    await callsOnPhone();
+    expect((await selections.usage([iosLocalLlmId])).uses, {
+      LocalModelUse.calls,
+    });
+    await delete([iosLocalLlmId]);
+    expect((await voice.readDraft())!.localFastLlm, isFalse);
+  });
+
+  test('with another chat model on the phone, calls move to it and nothing '
+      'is said to change', () async {
+    runtime.dispose();
+    manager = installedManager(root, installed: [iosSmallLlmId]);
+    runtime = fakeRuntime(manager, llm: llm, speech: speech);
+    await callsOnPhone();
+    expect((await selections.usage([iosLocalLlmId])).uses, isEmpty);
+    await delete([iosLocalLlmId]);
+    final config = (await voice.read())!;
+    expect(config.localFastLlm, isTrue);
+    expect(config.fastLlm.model, iosSmallLlmId);
+  });
+
+  group('model files are shared by every Space', () {
+    const a = SpaceRecord(id: 'a', name: 'A', mode: SpaceMode.standalone);
+    const b = SpaceRecord(id: 'b', name: 'B', mode: SpaceMode.standalone);
+    const voiceIds = [iosDefaultAsrId, iosDefaultTtsId];
+    late SpaceCatalog catalog;
+
+    /// The settings the app builds once [space] is open.
+    Future<void> open(SpaceRecord space) async {
+      await catalog.select(space.id);
+      model = ModelSettings(native: _Native());
+      voice = VoiceSettings();
+      selections = SettingsLocalModelSelections(
+        model: model,
+        voice: voice,
+        runtime: runtime,
+      );
+    }
+
+    setUp(() async {
+      catalog = SpaceCatalog();
+      await catalog.open();
+      await catalog.add(a);
+      await catalog.add(b);
+      await open(a);
+    });
+    tearDown(() => SpaceStorage.active = null);
+
+    test('deleting in one Space leaves none still selecting it', () async {
+      await model.useLocal(iosLocalLlmId);
+      await voice.saveAsr(
+        provider: SpeechProvider.local,
+        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      );
+
+      await open(b);
+      expect((await selections.usage([iosLocalLlmId])).uses, {
+        LocalModelUse.conversation,
+      });
+      expect((await selections.usage(voiceIds)).uses, {
+        LocalModelUse.dictation,
+      });
+      await delete([iosLocalLlmId]);
+      await delete(voiceIds);
+      expect(SpaceStorage.active?.id, b.id);
+
+      await open(a);
+      // The next send in A no longer routes to the deleted files.
+      expect(await model.read(), isNull);
+      expect(
+        (await voice.readDraft())!.asrProvider,
+        const VoiceConfiguration().asrProvider,
+      );
+    });
+
+    test('another Space keeps a choice that does not use the files', () async {
+      await model.save(
+        endpoint: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        key: 'saved-secret',
+      );
+      await open(b);
+      expect((await selections.usage([iosLocalLlmId])).uses, isEmpty);
+      await delete([iosLocalLlmId]);
+      await open(a);
+      expect((await model.read())?.model, 'deepseek-chat');
+    });
+
+    for (final signedOut in [false, true]) {
+      test('a dormant record in another Space goes, its '
+          '${signedOut ? 'signed-out ' : ''}account stays', () async {
+        await model.useLocal(iosLocalLlmId);
+        final accounts = _accounts();
+        final account = (accounts['accounts'] as List).single as Map;
+        // Another Space's account is never refreshed or needed to delete.
+        account['expires_at'] = 0;
+        if (signedOut) account.remove('access_token');
+        await model.storage.write(
+          key: model.chatGpt.resolvedStorageKey,
+          value: jsonEncode(accounts),
+        );
+
+        await open(b);
+        await delete([iosLocalLlmId]);
+
+        await open(a);
+        expect((await model.chatGpt.active())?['client_id'], 'test-client');
+        expect(await model.readConversationDraft(), isNull);
+      });
+    }
   });
 }

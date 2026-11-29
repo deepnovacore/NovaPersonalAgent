@@ -238,13 +238,22 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   late var _asrInstalled = _installed(iosDefaultAsrId);
   late var _ttsInstalled = _installed(iosDefaultTtsId);
-  late var _llmInstalled = _installed(iosLocalLlmId);
+  late var _llmInstalled = iosLocalLlmIds.any(_installed);
+
+  /// The on-device model conversations run on, once read.
+  String? _chatLlm;
+
+  /// The on-device model a call would answer with, or the one to download.
+  String get _callLlm {
+    final order = callLlmOrder(_chatLlm);
+    return order.firstWhere(_installed, orElse: () => order.first);
+  }
 
   /// Whether this phone can run the on-device voice model; where it cannot,
   /// 「这台手机」 is not offered for thinking at all.
   bool get _llmFits {
     final manager = widget.localModels;
-    final model = manager?.catalog.find(iosLocalLlmId);
+    final model = manager?.catalog.find(_callLlm);
     return model != null &&
         model.runsOnIos &&
         model.iosFit(manager!.ramBytes) != LocalModelFit.unsupported;
@@ -546,13 +555,20 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     if (_draft.localFastLlm || _draft.fastLlm.endpoint.trim().isEmpty) {
       unawaited(_suggestForebrain());
     }
+    unawaited(
+      widget.settings.chatLocalLlm().then((id) {
+        if (mounted && id != null) setState(() => _chatLlm = id);
+      }),
+    );
     // A pack finishing its download here becomes selectable right away.
     _localEvents = widget.localModels?.events.listen((event) {
       if (event is! LocalModelStateEvent || !mounted) return;
-      final llm = _installed(iosLocalLlmId);
-      if (llm != _llmInstalled) {
+      final llm = iosLocalLlmIds.any(_installed);
+      final arrived = llm && !_llmInstalled;
+      // Another model landing can also change which one is named.
+      if (llm != _llmInstalled || iosLocalLlmIds.contains(event.id)) {
         setState(() => _llmInstalled = llm);
-        if (llm) unawaited(_adoptLocalForebrain());
+        if (arrived) unawaited(_adoptLocalForebrain());
       }
       final asr = _installed(iosDefaultAsrId),
           tts = _installed(iosDefaultTtsId);
@@ -1658,7 +1674,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                   manager == null
                       ? t('本机模型暂时用不了', 'The on-device model is unavailable')
                       : _llmInstalled
-                      ? manager.model(iosLocalLlmId).name
+                      ? manager.model(_callLlm).name
                       : t('本机模型已删除，下载后才能用', 'Deleted. Download it to use it'),
                 ),
                 trailing: check(local),
@@ -1666,7 +1682,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
               ),
             )
           else if (manager != null)
-            LocalModelRow.chat(manager, language: widget.language),
+            LocalModelRow.chat(
+              manager,
+              id: _callLlm,
+              language: widget.language,
+            ),
           Semantics(
             container: true,
             selected: !local,

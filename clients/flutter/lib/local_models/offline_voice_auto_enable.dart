@@ -68,10 +68,10 @@ class OfflineVoiceAutoEnable {
   }
 
   void _onEvent(LocalModelEvent event) {
-    // The on-device model arriving later also lets calls think offline.
+    // An on-device LLM arriving later also lets calls think offline.
     if (event is! LocalModelStateEvent ||
         event.state != LocalModelState.installed ||
-        !(pack.contains(event.id) || event.id == iosLocalLlmId) ||
+        !(pack.contains(event.id) || iosLocalLlmIds.contains(event.id)) ||
         !pack.every(_installed)) {
       return;
     }

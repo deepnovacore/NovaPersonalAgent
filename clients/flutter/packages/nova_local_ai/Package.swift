@@ -6,7 +6,7 @@ import Foundation
 import PackageDescription
 let sources = "ios/nova_local_ai/Sources"
 let mlx = ProcessInfo.processInfo.environment["NOVA_MLX_TESTS"] != nil
-let model = ["MiniCPMV/MiniCPMVModel.swift", "MiniCPMV/MiniCPMVProcessor.swift", "MiniCPMV/MiniCPMVLoader.swift"]
+let model = ["MiniCPMV/MiniCPMVModel.swift", "MiniCPMV/MiniCPMVProcessor.swift", "MiniCPMV/MiniCPMVLoader.swift", "LocalTokenizer.swift", "QwenLoader.swift"]
 let products: [(String, String)] = [("MLX", "mlx-swift"), ("MLXFast", "mlx-swift"), ("MLXNN", "mlx-swift"),
     ("MLXLMCommon", "mlx-swift-lm"), ("MLXVLM", "mlx-swift-lm"), ("Tokenizers", "swift-transformers")]
 let package = Package(name: "NovaLocalAiCore", platforms: [.macOS(.v14)], dependencies: mlx ? [

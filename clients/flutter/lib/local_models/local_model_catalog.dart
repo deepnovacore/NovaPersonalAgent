@@ -11,6 +11,14 @@ const iosLocalLlmId = 'qwen3.5-2b-mlx';
 const iosSmallLlmId = 'qwen3.5-0.8b-mlx';
 const iosMiniCpmLlmId = 'minicpm-v4.7-1b-mlx';
 const iosLocalLlmIds = [iosLocalLlmId, iosSmallLlmId, iosMiniCpmLlmId];
+
+/// The order offline calls try the on-device LLMs in: [chat], the one conversations run on,
+/// then [iosLocalLlmIds]. The first installed one answers; with none, the first is what to
+/// download.
+List<String> callLlmOrder(String? chat) => [
+  ?chat,
+  ...iosLocalLlmIds.where((id) => id != chat),
+];
 const iosDefaultAsrId = 'sensevoice-small-int8';
 const iosDefaultTtsId = 'kokoro-zh-en-v1.1-int8';
 
