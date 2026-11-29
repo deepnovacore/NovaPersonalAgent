@@ -20,6 +20,8 @@ class VadEndpointing implements Endpointing {
   VadEndpointing(
     Future<VoiceActivity> detector, {
     this.preRollMs = 480,
+    this.silenceEndMs = 480,
+    this.speechPadMs = 96,
     this.maxUtteranceMs = 30000,
     SilenceEndpointing? fallback,
   }) : _fallback = fallback ?? SilenceEndpointing() {
@@ -31,13 +33,21 @@ class VadEndpointing implements Endpointing {
 
   /// Audio kept from before the model said "voice": it decides some 200 ms into a word.
   final int preRollMs;
+
+  /// Quiet after the model stops hearing a voice that ends the turn. The model is opened with a
+  /// short minimum silence (see `SileroVad.open`) so it reports voice as it is, and the pause
+  /// that ends a turn is timed here: quiet is never counted as voice.
+  final int silenceEndMs;
+
+  /// Quiet kept at the end of a turn, so the recogniser hears its last word out.
+  final int speechPadMs;
   final int maxUtteranceMs;
   final SilenceEndpointing _fallback;
   VoiceActivity? _ready, _detector;
   bool _disposed = false;
 
   Uint8List _partial = Uint8List(0);
-  final _pre = <Uint8List>[], _candidate = <Uint8List>[];
+  final _pre = <Uint8List>[], _candidate = <Uint8List>[], _tail = <Uint8List>[];
   int _elapsed = 0;
   bool _active = false;
 
@@ -82,21 +92,35 @@ class VadEndpointing implements Endpointing {
         if (_candidate.length * 32 < max(32, needMs)) continue;
         _active = true;
         _elapsed = 0;
-        events.add(EndpointEvent('start', _join([..._pre, ..._candidate])));
+        events.add(
+          EndpointEvent(
+            'start',
+            _join([..._pre, ..._candidate]),
+            _candidate.length * 1024,
+          ),
+        );
         _pre.clear();
         _candidate.clear();
         continue;
       }
       _elapsed += 32;
       if (voice) {
-        events.add(EndpointEvent('audio', window));
+        // A pause inside the turn belongs to it, but is not voice.
+        events.add(EndpointEvent('audio', _join([..._tail, window]), 1024));
+        _tail.clear();
+      } else {
+        _tail.add(window);
       }
-      // The model reports silence only after its minimum silence: the turn ends here.
-      if (!voice || _elapsed >= maxUtteranceMs) {
+      if (_tail.length * 32 >= silenceEndMs || _elapsed >= maxUtteranceMs) {
+        final pad = min(_tail.length, speechPadMs ~/ 32);
+        if (pad > 0) {
+          events.add(EndpointEvent('audio', _join(_tail.sublist(0, pad))));
+        }
+        _keep(_tail.sublist(pad));
+        _tail.clear();
         events.add(const EndpointEvent('end'));
         _active = false;
         _elapsed = 0;
-        if (!voice) _keep([window]);
       }
     }
     _partial = Uint8List.fromList(all.sublist(offset));
@@ -132,6 +156,7 @@ class VadEndpointing implements Endpointing {
     _partial = Uint8List(0);
     _pre.clear();
     _candidate.clear();
+    _tail.clear();
     _elapsed = 0;
     _active = false;
     _detector?.reset();

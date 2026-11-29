@@ -339,6 +339,42 @@ class LocalRuntime with WidgetsBindingObserver {
     return (model: model, directory: manager.modelDirectory(id));
   }
 
+  /// Whether the app is out of the foreground, where the chat model never runs.
+  bool get inBackground => _background;
+
+  final _foregrounded = StreamController<void>.broadcast();
+  bool _leftForeground = false;
+
+  /// Fires each time the app comes back to the foreground after leaving it, once the chat model
+  /// may run again (a call answers what it was asked meanwhile).
+  Stream<void> get foregrounded {
+    _observe();
+    return _foregrounded.stream;
+  }
+
+  String? _warm;
+  int _warmSerial = 0;
+
+  /// Keeps the chat model [id] loaded ahead of the first turn while a conversation on it is on
+  /// screen: loaded now if the engine holds nothing, and again each time the app returns to the
+  /// foreground (which unloads it). Never replaces another model, such as one a call is using.
+  /// The returned release only stops this; the weights go with the usual lifecycle.
+  void Function() keepWarm(String id) {
+    final serial = ++_warmSerial;
+    _warm = id;
+    _observe();
+    _warmUp();
+    return () {
+      if (serial == _warmSerial) _warm = null;
+    };
+  }
+
+  void _warmUp() {
+    final id = _warm;
+    if (id == null || _disposed || _background || _loadedLlm != null) return;
+    unawaited(ensureLlm(id).then((_) {}, onError: (Object _) {}));
+  }
+
   bool get _background => switch (WidgetsBinding.instance.lifecycleState) {
     AppLifecycleState.paused ||
     AppLifecycleState.hidden ||
@@ -557,7 +593,13 @@ class LocalRuntime with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _leftForeground = true;
       unawaited(_backgroundSpeechHolds > 0 ? _unloadLlm() : unloadAll());
+    } else if (state == AppLifecycleState.resumed && _leftForeground) {
+      _leftForeground = false;
+      // A call held through Picture in Picture loads its own model for what it was asked.
+      if (_backgroundSpeechHolds == 0) _warmUp();
+      _foregrounded.add(null);
     }
   }
 
@@ -589,6 +631,7 @@ class LocalRuntime with WidgetsBindingObserver {
     if (_disposed) return;
     _disposed = true;
     if (_observing) WidgetsBinding.instance.removeObserver(this);
+    unawaited(_foregrounded.close());
     unawaited(_unloadedEvents?.cancel());
   }
 }

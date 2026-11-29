@@ -12,6 +12,8 @@ import 'package:nova_mobile/generic/nova_opening.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/local_models/local_model_client.dart';
 import 'package:nova_mobile/local_models/local_runtime.dart';
+import 'package:nova_mobile/persona/persona.dart'
+    show activeAssistantName, personaNameMax;
 
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'agent_host_capabilities_test.dart' show fullWorkspaceTools;
@@ -1001,7 +1003,22 @@ void main() {
       for (final language in ['zh', 'en']) {
         final prompt = localVoiceSystemPrompt(language: language, today: day);
         expect(prompt, contains('2026-11-27'));
-        expect(prompt.length, lessThan(800));
+      }
+      // The whole prompt survives the call's budget, even with the longest name.
+      final saved = activeAssistantName;
+      addTearDown(() => activeAssistantName = saved);
+      activeAssistantName = 'N' * personaNameMax;
+      for (final language in ['zh', 'en']) {
+        final prompt = localVoiceSystemPrompt(language: language, today: day);
+        expect(
+          prompt.length,
+          lessThanOrEqualTo(LocalModelClient.spokenPromptTokens ~/ 2),
+        );
+        final [system, _] = localChatTurns([
+          {'role': 'system', 'content': prompt},
+          {'role': 'user', 'content': 'x' * 4000},
+        ], LocalModelClient.spokenPromptTokens);
+        expect(system['content'], prompt);
       }
       expect(
         localVoiceSystemPrompt(language: 'zh', today: day),
