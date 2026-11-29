@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,31 +87,51 @@ void main() {
     SpaceStorage.active = null;
   });
 
-  testWidgets('the hint sits under the first on-device reply until dismissed', (
+  testWidgets('the hint floats over the composer once, until dismissed', (
     tester,
   ) async {
     final (store, id) = await _conversation();
     await _pump(tester, store, id, _Settings());
-    expect(_key('chat.localHint:$id'), findsOneWidget);
-    expect(find.textContaining('只能聊天'), findsOneWidget);
-    // Below its reply.
+    expect(_key('chat.localHint'), findsOneWidget);
+    expect(find.textContaining('不出设备'), findsOneWidget);
+    // Over the composer, not in the conversation.
     expect(
-      tester.getTopLeft(_key('chat.localHint:$id')).dy,
+      tester.getBottomLeft(_key('chat.localHint')).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(TextField)).dy),
+    );
+    expect(
+      tester.getTopLeft(_key('chat.localHint')).dy,
       greaterThan(tester.getTopLeft(find.text('好呀，想到哪说到哪。')).dy),
     );
     await tester.tap(_key('chat.localHint.dismiss'));
     await tester.pumpAndSettle();
-    expect(_key('chat.localHint:$id'), findsNothing);
-    expect(store.conversation(id)['local_hint_shown'], isTrue);
+    expect(_key('chat.localHint'), findsNothing);
+    expect(store.localHintSeen, isTrue);
 
-    // A later on-device reply in the same conversation brings no second hint.
-    await store.append(id, {
-      'role': 'assistant',
-      'content': '还在呢。',
-      'served_by': 'local',
-    });
-    await tester.pumpAndSettle();
-    expect(_key('chat.localHint:$id'), findsNothing);
+    // Another conversation brings no second hint.
+    final other = await store.create();
+    await _pump(tester, store, other, _Settings());
+    expect(_key('chat.localHint'), findsNothing);
+  });
+
+  testWidgets('a conversation that saw the earlier hint counts as seen', (
+    tester,
+  ) async {
+    final persistence = MemoryPersistence()
+      ..value = jsonEncode({
+        'schema_version': 1,
+        'conversations': [
+          {
+            'id': 'old',
+            'backend': 'local',
+            'messages': [],
+            'local_hint_shown': true,
+          },
+        ],
+      });
+    final store = ConversationStore(persistence);
+    await store.open();
+    expect(store.localHintSeen, isTrue);
   });
 
   testWidgets('once a cloud model is chosen another way the hint goes', (
@@ -118,21 +140,33 @@ void main() {
     final (store, id) = await _conversation();
     await _pump(tester, store, id, _Settings(local: false));
     expect(find.text('好呀，想到哪说到哪。'), findsOneWidget);
-    expect(_key('chat.localHint:$id'), findsNothing);
+    expect(_key('chat.localHint'), findsNothing);
     // Nor with no model selected at all.
     await _pump(tester, store, id, _Settings(none: true));
-    expect(_key('chat.localHint:$id'), findsNothing);
+    expect(_key('chat.localHint'), findsNothing);
   });
 
-  testWidgets('cloud replies get no hint', (tester) async {
+  testWidgets('the hint is there before the first reply', (tester) async {
     final store = ConversationStore(MemoryPersistence());
     await store.open();
     final id = await store.create();
-    await store.append(id, {'role': 'user', 'content': 'hi'});
-    await store.append(id, {'role': 'assistant', 'content': 'cloud reply'});
     await _pump(tester, store, id, _Settings());
-    expect(find.text('cloud reply'), findsOneWidget);
-    expect(_key('chat.localHint:$id'), findsNothing);
+    expect(_key('chat.localHint'), findsOneWidget);
+  });
+
+  testWidgets('sending a message moves past the hint', (tester) async {
+    final (store, id) = await _conversation();
+    await _pump(tester, store, id, _Settings());
+    expect(_key('chat.localHint'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '还在吗');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(store.localHintSeen, isTrue);
+    // It fades out over the next frames.
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_key('chat.localHint'), findsNothing);
   });
 
   testWidgets('switching to cloud goes back to the last cloud model', (
@@ -146,8 +180,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.switchedBack, 1);
     expect(chooser, 0);
-    expect(_key('chat.localHint:$id'), findsNothing);
-    expect(store.conversation(id)['local_hint_shown'], isTrue);
+    expect(_key('chat.localHint'), findsNothing);
+    expect(store.localHintSeen, isTrue);
   });
 
   testWidgets('with no cloud model to go back to, the model page opens', (

@@ -888,7 +888,7 @@ void main() {
     expect(find.text('Nothing here yet'), findsOneWidget);
     expect(
       find.text(
-        'Connect your calendar and photos, and Nova will gather what you’ve been up to here.',
+        'Connect your calendar, and Nova will gather what you’ve been up to here.',
       ),
       findsOneWidget,
     );

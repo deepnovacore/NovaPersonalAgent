@@ -420,7 +420,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('这里还空空如也'), findsOneWidget);
-    expect(find.text('连上日历和相册，Nova 会把你最近在忙的事整理到这里。'), findsOneWidget);
+    expect(find.text('连上日历，Nova 会把你最近在忙的事整理到这里。'), findsOneWidget);
     await tester.tap(find.text('去连接'));
     expect(opened, 1);
     await tester.pumpWidget(const SizedBox());

@@ -91,7 +91,7 @@ class DictationMode extends ChangeNotifier {
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
-/// Leading composer key: microphone while typing, keyboard on the pad, and
+/// Trailing composer key: microphone while typing, keyboard on the pad, and
 /// cancel while a recording nobody is holding runs or is being recognized.
 class DictationToggle extends StatelessWidget {
   const DictationToggle({

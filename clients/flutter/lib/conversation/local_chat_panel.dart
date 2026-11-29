@@ -548,6 +548,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   /// when unreadable. The local-model hint shows only while it is.
   bool? _onLocalModel;
 
+  /// Whether the one-time local-model hint is on screen; sending past it
+  /// records it as seen.
+  bool _localHintShown = false;
+
   Future<void> _readModel() async {
     final host = widget.host;
     final seq = ++_readSeq;
@@ -1290,6 +1294,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (pickingAttachment) return;
     final origin = widget.conversationId;
     if (dictation?.busy == true) return;
+    if (_localHintShown) unawaited(host.store.markLocalHintSeen());
     if (widget.onVoiceText != null) {
       final text = input.text.trim();
       if (text.isNotEmpty) {
@@ -2075,27 +2080,81 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     };
   }
 
-  /// Once per conversation, under the first reply the on-device model wrote:
-  /// what it cannot do, and the way back to a cloud model.
+  /// The composer's leading key: files and images, while a workspace is
+  /// there to put them in. It sits left, where the thumb starts.
+  Widget? _attachKey() {
+    final host = widget.host;
+    if ((_experienceDefault && !host.experiencePersona) ||
+        host.tools?.registry.workspace == null) {
+      return null;
+    }
+    return DictationCollapse(
+      collapsed: _mode.holding,
+      child: widget.onVoiceText != null
+          // Text typed during a call goes to the call,
+          // which carries no files: say so on tap.
+          ? IconButton(
+              key: const ValueKey('attach-in-call'),
+              tooltip: t(
+                '通话中暂不支持附件',
+                'Attachments are unavailable during a call',
+              ),
+              onPressed: () => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    t(
+                      '通话中暂不支持附件，挂断后可上传。',
+                      'Attachments are unavailable during a call. Hang up to attach files.',
+                    ),
+                  ),
+                ),
+              ),
+              icon: Icon(LucideIcons.plus, size: 22, color: Nova.secondary),
+            )
+          : IconButton(
+              key: const ValueKey('attach-menu'),
+              tooltip: t('添加图片或文件', 'Add images or files'),
+              onPressed:
+                  pickingAttachment ||
+                      host.busy ||
+                      (_draftFiles.length >= _maxFiles &&
+                          (!_imagesOffered ||
+                              _draftImages.length >= _maxImages))
+                  ? null
+                  : _openAttachMenu,
+              color: Nova.secondary,
+              icon: const Icon(LucideIcons.plus, size: 22),
+            ),
+    );
+  }
+
+  /// Once, while the on-device model answers: it runs on this phone, keeps
+  /// the chat here, and a cloud model does the rest. It floats over the
+  /// composer and leaves on either key or the first message sent.
   Widget _localHint() {
-    final id = widget.conversationId;
     final store = widget.host.store;
     return Padding(
-      key: ValueKey('chat.localHint:$id'),
-      padding: const EdgeInsets.only(bottom: 14),
+      key: const ValueKey('chat.localHint'),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Nova.inset,
-          borderRadius: BorderRadius.circular(14),
-        ),
+        decoration: novaFloating(context, radius: 20),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(LucideIcons.cpu, size: 16, color: Nova.tertiary),
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Nova.wash,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  LucideIcons.smartphone,
+                  size: 15,
+                  color: Nova.accentInk,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -2103,21 +2162,30 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      t(
-                        '现在用的是手机上的本地模型，只能聊天。查资料、记日程这些事，要换成云端模型。',
-                        'This is the on-device model, which can only chat. To look things up or add to your calendar, switch to a cloud model.',
-                      ),
+                      t('对话就在这台手机上运行', 'This chat runs on this phone'),
                       style: TextStyle(
                         color: Nova.text,
-                        fontSize: 14,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      t(
+                        '聊天内容不出设备。查资料、记日程这类事，换成云端模型就能做。',
+                        'What you say stays on the device. To look things up or add to your calendar, switch to a cloud model.',
+                      ),
+                      style: TextStyle(
+                        color: Nova.secondary,
+                        fontSize: 13.5,
                         height: 1.45,
                       ),
                     ),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         LinkAction(
-                          t('换成云端模型', 'Switch to a cloud model'),
+                          t('换成云端', 'Use cloud'),
                           key: const ValueKey('chat.localHint.cloud'),
                           onPressed: () => unawaited(_switchToCloud()),
                         ),
@@ -2125,8 +2193,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                           t('知道了', 'Got it'),
                           key: const ValueKey('chat.localHint.dismiss'),
                           muted: true,
-                          onPressed: () =>
-                              unawaited(store.markLocalHintShown(id)),
+                          onPressed: () => unawaited(store.markLocalHintSeen()),
                         ),
                       ],
                     ),
@@ -2148,7 +2215,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final host = widget.host, id = widget.conversationId;
     bool same() =>
         mounted && identical(widget.host, host) && widget.conversationId == id;
-    await host.store.markLocalHintShown(id);
+    await host.store.markLocalHintSeen();
     if (!same()) return;
     final switched = await host.settings.useLastCloud();
     if (!switched && same()) widget.onChooseModel?.call();
@@ -2454,9 +2521,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
       final weatherReplies = _weatherReplies(messages);
-      final hintReply = _onLocalModel == true
-          ? ConversationStore.localHintReply(conversation)
-          : null;
+      final localHint = _localHintShown =
+          _onLocalModel == true && !host.store.localHintSeen;
       if (messages.isEmpty && canSendSharedIdea) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openChat());
       }
@@ -2740,12 +2806,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   (message['content'] as String? ?? '').isEmpty)) {
             runInternalWidgets++;
           }
-          // Widgets run newest first: the hint goes in before its reply.
-          if (hintReply != null &&
-              message['role'] == 'assistant' &&
-              message['time'] == hintReply['time']) {
-            messageWidgets.add(_localHint());
-          }
           // Newest first: the attribution goes in before (under) its reply.
           if (weatherReplies[index] case final legal?) {
             messageWidgets.add(_weatherAttribution(legal));
@@ -2777,6 +2837,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       return LayoutBuilder(
         builder: (context, constraints) {
           final compact = constraints.maxHeight < 260;
+          final attach = _attachKey();
           return Column(
             children: [
               if (!_floatingHeader) ?widget.header,
@@ -3074,6 +3135,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       ],
                     ),
                   ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.bottomCenter,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: localHint ? _localHint() : const SizedBox.shrink(),
+                  ),
+                ),
                 if (voiceInput)
                   DictationStatus(
                     dictation: dictation!,
@@ -3087,11 +3157,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 SafeArea(
                   top: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
                     child: Container(
                       decoration: novaFloating(context, radius: 28),
                       padding: EdgeInsets.fromLTRB(
-                        voiceInput ? 6 : 18,
+                        attach != null ? 6 : 18,
                         6,
                         6,
                         6,
@@ -3099,15 +3169,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if (voiceInput)
-                            DictationToggle(
-                              dictation: dictation!,
-                              mode: _mode,
-                              language: widget.language,
-                              focus: _inputFocus,
-                              enabled: !widget.voiceBusy,
-                              onChoose: _choose,
-                            ),
+                          ?attach,
                           Expanded(
                             child: voiceInput && _mode.pad
                                 ? DictationPad(
@@ -3163,64 +3225,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                     ),
                                   ),
                           ),
+                          if (voiceInput)
+                            DictationToggle(
+                              dictation: dictation!,
+                              mode: _mode,
+                              language: widget.language,
+                              focus: _inputFocus,
+                              enabled: !widget.voiceBusy,
+                              onChoose: _choose,
+                            ),
                           DictationCollapse(
                             collapsed: _mode.holding,
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if ((!_experienceDefault ||
-                                        host.experiencePersona) &&
-                                    host.tools?.registry.workspace != null)
-                                  widget.onVoiceText != null
-                                      // Text typed during a call goes to the call,
-                                      // which carries no files: say so on tap.
-                                      ? IconButton(
-                                          key: const ValueKey('attach-in-call'),
-                                          tooltip: t(
-                                            '通话中暂不支持附件',
-                                            'Attachments are unavailable during a call',
-                                          ),
-                                          onPressed: () =>
-                                              ScaffoldMessenger.maybeOf(
-                                                context,
-                                              )?.showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    t(
-                                                      '通话中暂不支持附件，挂断后可上传。',
-                                                      'Attachments are unavailable during a call. Hang up to attach files.',
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                          icon: Icon(
-                                            LucideIcons.plus,
-                                            size: 22,
-                                            color: Nova.secondary,
-                                          ),
-                                        )
-                                      : IconButton(
-                                          key: const ValueKey('attach-menu'),
-                                          tooltip: t(
-                                            '添加图片或文件',
-                                            'Add images or files',
-                                          ),
-                                          onPressed:
-                                              pickingAttachment ||
-                                                  host.busy ||
-                                                  (_draftFiles.length >=
-                                                          _maxFiles &&
-                                                      (!_imagesOffered ||
-                                                          _draftImages.length >=
-                                                              _maxImages))
-                                              ? null
-                                              : _openAttachMenu,
-                                          color: Nova.secondary,
-                                          icon: const Icon(
-                                            LucideIcons.plus,
-                                            size: 22,
-                                          ),
-                                        ),
                                 ValueListenableBuilder<TextEditingValue>(
                                   valueListenable: input,
                                   builder: (context, value, _) {

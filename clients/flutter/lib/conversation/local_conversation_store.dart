@@ -441,26 +441,20 @@ class ConversationStore extends ChangeNotifier {
     }
   });
 
-  /// Records that the one-time "the on-device model only chats" hint was shown
-  /// in this conversation, so it never shows there again, not even after
-  /// [clearConversation]. Unknown rows are ignored.
-  Future<void> markLocalHintShown(String id) => _write((data) {
-    (data['conversations'] as List)
-            .where((row) => row['id'] == id)
-            .firstOrNull?['local_hint_shown'] =
-        true;
-  });
+  /// Whether the one-time "Nova runs on this phone" hint was seen: dismissed,
+  /// acted on or written past. Once for every conversation, and it survives
+  /// [clearConversation]. A conversation that recorded the earlier
+  /// per-conversation hint counts as seen.
+  bool get localHintSeen =>
+      _data['local_hint_seen'] == true ||
+      (_data['conversations'] as List).any(
+        (row) => row is Map && row['local_hint_shown'] == true,
+      );
 
-  /// The on-device reply the one-time hint sits under: the first assistant
-  /// message the on-device model served (`served_by: "local"`), while the
-  /// conversation has not recorded the hint as shown.
-  static Map? localHintReply(Map conversation) {
-    if (conversation['local_hint_shown'] == true) return null;
-    return (conversation['messages'] as List? ?? const [])
-        .whereType<Map>()
-        .where((m) => m['role'] == 'assistant' && m['served_by'] == 'local')
-        .firstOrNull;
-  }
+  /// Records [localHintSeen].
+  Future<void> markLocalHintSeen() => _write((data) {
+    data['local_hint_seen'] = true;
+  });
 
   Future<void> clearConversation(String id) => _write((data) {
     final item = (data['conversations'] as List).firstWhere(
@@ -695,12 +689,6 @@ class ConversationStore extends ChangeNotifier {
       );
       sent.remove('experience_pending');
       sent['experience_text'] = true;
-    }
-    // Writing on after an on-device reply moves past the one-time hint.
-    if (!external &&
-        message['role'] == 'user' &&
-        localHintReply(item) != null) {
-      item['local_hint_shown'] = true;
     }
     final saved = {
       ...Map<String, dynamic>.from(jsonDecode(jsonEncode(message)) as Map),
