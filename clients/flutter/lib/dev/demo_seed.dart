@@ -34,6 +34,8 @@ final class DemoSeed {
   /// The weekday the pack was written for, when today is another one.
   final String? weekdayMismatch;
 
+  static const _replyDelay = Duration(seconds: 40);
+
   static const _weekdays = [
     'monday',
     'tuesday',
@@ -51,16 +53,12 @@ final class DemoSeed {
       final days = row[key];
       final clock = row['clock'] ?? '09:00';
       final match = RegExp(r'^(\d{2}):(\d{2})$').firstMatch('$clock');
-      if (days is! int || match == null) {
+      final hour = match == null ? -1 : int.parse(match[1]!);
+      final minute = match == null ? -1 : int.parse(match[2]!);
+      if (days is! int || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
         throw FormatException('bad_time', jsonEncode(row));
       }
-      return DateTime(
-        local.year,
-        local.month,
-        local.day + days,
-        int.parse(match[1]!),
-        int.parse(match[2]!),
-      );
+      return DateTime(local.year, local.month, local.day + days, hour, minute);
     }
 
     String iso(DateTime t) => t.toUtc().toIso8601String();
@@ -81,6 +79,10 @@ final class DemoSeed {
     final conversations = <Map<String, dynamic>>[];
     for (final chat in (seed['conversations'] as List? ?? const [])) {
       final id = (chat as Map)['id'] as String? ?? ConversationStore.mainId;
+      if (conversations.any((c) => c['id'] == id)) {
+        throw FormatException('duplicate_conversation', id);
+      }
+      final seen = <DateTime>{};
       final messages = <Map<String, dynamic>>[];
       final rows = (chat['turns'] as List).cast<Map>().toList()
         ..sort((a, b) => at(a).compareTo(at(b)));
@@ -90,7 +92,11 @@ final class DemoSeed {
         if (user is! String || reply is! String || user.trim().isEmpty) {
           throw FormatException('bad_turn', jsonEncode(turn));
         }
-        if (sent.isAfter(local)) {
+        if (!seen.add(sent)) {
+          // Chat id and time identify a message for the diary's evidence.
+          throw FormatException('duplicate_turn_time', jsonEncode(turn));
+        }
+        if (sent.add(_replyDelay).isAfter(local)) {
           skipped++;
           continue;
         }
@@ -100,7 +106,7 @@ final class DemoSeed {
           ..add({
             'role': 'assistant',
             'content': reply,
-            'time': iso(sent.add(const Duration(seconds: 40))),
+            'time': iso(sent.add(_replyDelay)),
           });
         turns++;
       }
@@ -116,7 +122,14 @@ final class DemoSeed {
 
     // Explicit memories only; observed ones are left for the device to notice.
     final entries = <Map<String, dynamic>>[];
-    for (final row in (seed['memories'] as List? ?? const []).cast<Map>()) {
+    final memoryRows = (seed['memories'] as List? ?? const []).cast<Map>();
+    if (memoryRows.length > LocalMemoryStore.explicitLimit) {
+      throw const FormatException('too_many_memories');
+    }
+    for (final row in memoryRows) {
+      if (entries.any((e) => e['id'] == row['id'])) {
+        throw FormatException('duplicate_memory', '${row['id']}');
+      }
       final quote = row['quote'];
       if (quote is! String || !userTexts.any((u) => u.contains(quote))) {
         throw FormatException('quote_not_said', '${row['id']}');
@@ -139,6 +152,9 @@ final class DemoSeed {
     final lifeRows = (seed['life'] as List? ?? const []).cast<Map>().toList()
       ..sort((a, b) => at(a).compareTo(at(b)));
     for (final (index, row) in lifeRows.indexed) {
+      if (row['due_days'] != null && row['due_days'] is! int) {
+        throw FormatException('bad_due_days', jsonEncode(row));
+      }
       final input = <String, dynamic>{
         'op': 'create',
         'kind': row['kind'],
@@ -146,7 +162,7 @@ final class DemoSeed {
         if (row['note'] != null) 'note': row['note'],
         if (row['success_criteria'] != null)
           'success_criteria': row['success_criteria'],
-        if (row['due_days'] is int) 'due': date(row['due_days'] as int),
+        if (row['due_days'] case final int days) 'due': date(days),
       };
       final operation = 'demo.$pack.life.$index';
       final reduced = reduceLife(state, input, operation);

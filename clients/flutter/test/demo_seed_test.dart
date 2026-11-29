@@ -142,4 +142,41 @@ void main() {
       life.dispose();
     }
   }, skip: packs == null);
+
+  test('rejects seeds the stores would refuse or misread', () {
+    final now = DateTime(2026, 11, 26, 12);
+    void rejects(String code, void Function(Map<String, dynamic>) edit) {
+      final seed = jsonDecode(jsonEncode(_seed())) as Map<String, dynamic>;
+      edit(seed);
+      expect(
+        () => DemoSeed.compile(seed, now),
+        throwsA(isA<FormatException>().having((e) => e.message, 'code', code)),
+      );
+    }
+
+    Map turns(Map<String, dynamic> s) =>
+        (s['conversations'] as List).first as Map;
+    rejects(
+      'bad_time',
+      (s) => (turns(s)['turns'] as List).first['clock'] = '25:00',
+    );
+    rejects('duplicate_turn_time', (s) {
+      final rows = turns(s)['turns'] as List;
+      rows.add({...rows.first as Map, 'user': '另一句'});
+    });
+    rejects('duplicate_conversation', (s) {
+      (s['conversations'] as List).add({'turns': <dynamic>[]});
+    });
+    rejects('duplicate_memory', (s) {
+      final rows = s['memories'] as List;
+      rows.add(Map.of(rows.first as Map));
+    });
+    rejects('bad_due_days', (s) => (s['life'] as List).last['due_days'] = '2');
+  });
+
+  test('a turn whose reply would still be in the future is left out', () {
+    final seed = _seed();
+    final out = DemoSeed.compile(seed, DateTime(2026, 11, 26, 23, 59, 5));
+    expect(out.skipped, 1);
+  });
 }

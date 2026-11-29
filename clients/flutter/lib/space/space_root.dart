@@ -228,9 +228,19 @@ class _SpaceRootState extends State<SpaceRoot> {
     Future<void> Function() prepare,
   ) async {
     if (!await _confirmLeave()) return false;
-    await prepare();
-    _closePages();
-    await catalog.add(space);
+    try {
+      await prepare();
+      _closePages();
+      await catalog.add(space);
+    } catch (_) {
+      // Nothing points at the new directory yet; leave no orphan behind.
+      try {
+        await (await SpaceStorage.directory(
+          space: space,
+        )).delete(recursive: true);
+      } catch (_) {}
+      rethrow;
+    }
     return true;
   }
 
