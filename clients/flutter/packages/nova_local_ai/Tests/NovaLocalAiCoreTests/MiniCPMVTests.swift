@@ -57,27 +57,6 @@ import CoreImage
 import MLX
 import MLXLMCommon
 import MLXVLM
-import Tokenizers
-
-private struct Bridge: MLXLMCommon.Tokenizer, @unchecked Sendable {
-    let upstream: any Tokenizers.Tokenizer
-    func encode(text: String, addSpecialTokens: Bool) -> [Int] { upstream.encode(text: text, addSpecialTokens: addSpecialTokens) }
-    func decode(tokenIds: [Int], skipSpecialTokens: Bool) -> String { upstream.decode(tokens: tokenIds, skipSpecialTokens: skipSpecialTokens) }
-    func convertTokenToId(_ token: String) -> Int? { upstream.convertTokenToId(token) }
-    func convertIdToToken(_ id: Int) -> String? { upstream.convertIdToToken(id) }
-    var bosToken: String? { upstream.bosToken }
-    var eosToken: String? { upstream.eosToken }
-    var unknownToken: String? { upstream.unknownToken }
-    func applyChatTemplate(messages: [[String: any Sendable]], tools: [[String: any Sendable]]?, additionalContext: [String: any Sendable]?) throws -> [Int] {
-        try upstream.applyChatTemplate(messages: messages, tools: tools, additionalContext: additionalContext)
-    }
-}
-
-private struct Loader: TokenizerLoader {
-    func load(from directory: URL) async throws -> any MLXLMCommon.Tokenizer {
-        Bridge(upstream: try await AutoTokenizer.from(modelFolder: directory))
-    }
-}
 
 /// Compares the port with `tool/minicpm_reference.py` on the real weights. Set NOVA_MINICPM_DIR (the model
 /// directory) and NOVA_MINICPM_REFERENCE (the script's output directory), both through `TEST_RUNNER_`.
@@ -92,7 +71,7 @@ final class MiniCPMVParityTests: XCTestCase {
         MLX.Memory.clearCache()
         MLX.Memory.peakMemory = 0
         let before = MLX.Memory.activeMemory
-        let context = try await MiniCPMV.load(from: URL(fileURLWithPath: directory), using: Loader())
+        let context = try await MiniCPMV.load(from: URL(fileURLWithPath: directory), using: TokenizerDirectory())
         let loaded = MLX.Memory.activeMemory - before
         print("memory: weights \(loaded / 1_000_000) MB, peak while loading \(MLX.Memory.peakMemory / 1_000_000) MB")
         XCTAssertLessThan(loaded, 2_000_000_000)
@@ -125,7 +104,7 @@ final class MiniCPMVParityTests: XCTestCase {
         let expected = try JSONDecoder().decode(Expected.self, from: Data(contentsOf: URL(fileURLWithPath: reference + "/reference.json")))
         let arrays = try MLX.loadArrays(url: URL(fileURLWithPath: reference + "/reference.safetensors"))
 
-        let context = try await MiniCPMV.load(from: URL(fileURLWithPath: directory), using: Loader())
+        let context = try await MiniCPMV.load(from: URL(fileURLWithPath: directory), using: TokenizerDirectory())
         let model = try XCTUnwrap(context.model as? MiniCPMVModel)
         let picture = try XCTUnwrap(CIImage(contentsOf: URL(fileURLWithPath: expected.picture)))
         let input = try await context.processor.prepare(input: UserInput(
