@@ -325,13 +325,33 @@ Reference portraits were made with Codex's built-in image generation (1024 px); 
 | `clients/flutter/assets/pets/nova.png` | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
 | `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
 | `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
-| `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
+| ~~`clients/flutter/assets/personas/sprig.webp`~~ | 芽芽 full-body idle loop, replaced on 2026-11-28 (see below) | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
 | `clients/flutter/assets/personas/mallow.webp` | 棉棉 idle loop | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
 | `clients/flutter/assets/personas/pip.webp` | 啾啾 idle loop | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
 
 The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
 
 On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. The stored default persona stays `Nova`, so the name follows the interface language.
+
+## Persona call clips and the big-head 芽芽 (2026-11-28)
+
+On 2026-11-28 the owner approved, for public `v1.0.0dev` source, a head close-up 芽芽 (candidate 1 of three, replacing the full-body 芽芽 idle loop of 2026-11-27, which is no longer in source) and two call-screen loops for Nova and each persona template: one played while the user speaks (listening) and one while the character speaks. The call screen plays a template's loops only while that template's own portrait is the one shown; a portrait the user picked never gets them. The owner asked to keep the files small.
+
+The 芽芽 reference portrait was made with Codex's built-in image generation and cropped to the head. Every loop was made with MiniMax H3 (`fl2va`, the character's approved portrait as both first and last frame, 480p, 4 s, seed 20261127), then centre-cropped, cut to 14 fps at 320×320 and saved as a looping WebP (quality 64, no audio). Prompts and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7` |
+| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the chest; the owner asked for no hand gesture) | `731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3` |
+| `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop (head close-up) | `ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8` |
+| `clients/flutter/assets/personas/calls/sprig-listening.webp` | 芽芽 listening | `3449bdeaa7d81a4aab1ad8a334b6aed683e12d867b46791b01e143005e30c3d7` |
+| `clients/flutter/assets/personas/calls/sprig-speaking.webp` | 芽芽 speaking | `9ddf88999e46a38a9a32a5b4b18b5a327761b5ccfe261c69b54d08cb73fb347e` |
+| `clients/flutter/assets/personas/calls/mallow-listening.webp` | 棉棉 listening | `9d7998864355e7ec3fac5f6140c51789583d00995e88ee1cab080dbdf31c7fec` |
+| `clients/flutter/assets/personas/calls/mallow-speaking.webp` | 棉棉 speaking | `a25f8e9b97383c0645d7dbd74116c425cd90f5d59183fce6ed6ea05f7d59e529` |
+| `clients/flutter/assets/personas/calls/pip-listening.webp` | 啾啾 listening | `b4317b556d179e4ada60d7b7dcfd88a2d447bc38e92d823ba87a4ac6266886ae` |
+| `clients/flutter/assets/personas/calls/pip-speaking.webp` | 啾啾 speaking | `db6a39b49895cb17ab3bde6bc7a5abe006009ccb42987a1a20ef9bb59a88a744` |
+
+Re-encoded, retimed or new derivatives need separate review.
 
 ## Third-party service marks
 

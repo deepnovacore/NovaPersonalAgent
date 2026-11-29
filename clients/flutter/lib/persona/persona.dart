@@ -198,7 +198,10 @@ const publicPersonaPresets = <PersonaPreset>[
     styleZh: '',
     styleEn: '',
     avatar: 'assets/pets/nova.webp',
-    callClips: null,
+    callClips: (
+      listening: 'assets/personas/calls/nova-listening.webp',
+      speaking: 'assets/personas/calls/nova-speaking.webp',
+    ),
   ),
   (
     id: 'sprig',
@@ -209,7 +212,10 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Gentle and unhurried, like a patient little gardener. Help untangle things first, then move them forward one at a time, without rushing or lecturing. Soft tone, short sentences, the occasional small plant metaphor ("water it first, then let it grow"). When the user is stressed, offer one calm line, then a clear next step.',
     avatar: 'assets/personas/sprig.webp',
-    callClips: null,
+    callClips: (
+      listening: 'assets/personas/calls/sprig-listening.webp',
+      speaking: 'assets/personas/calls/sprig-speaking.webp',
+    ),
   ),
   (
     id: 'mallow',
@@ -220,7 +226,10 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Soft, cozy and good at catching feelings. Acknowledge how the user feels first, then help with the problem. Warm tone with the occasional playful softener ("okie", "hugs"), never overdone. Keep it brief, no piles of reassurance; when a decision is needed, give a gentle but clear recommendation.',
     avatar: 'assets/personas/mallow.webp',
-    callClips: null,
+    callClips: (
+      listening: 'assets/personas/calls/mallow-listening.webp',
+      speaking: 'assets/personas/calls/mallow-speaking.webp',
+    ),
   ),
   (
     id: 'pip',
@@ -231,7 +240,10 @@ const publicPersonaPresets = <PersonaPreset>[
     styleEn:
         'Quick, curious and to the point. Lead with the answer, then one or two key details, no detours. Enjoys spotting interesting details and may chirp "Pip!" to acknowledge or flag a find, at most once per message. When unsure, say so plainly and explain how to check.',
     avatar: 'assets/personas/pip.webp',
-    callClips: null,
+    callClips: (
+      listening: 'assets/personas/calls/pip-listening.webp',
+      speaking: 'assets/personas/calls/pip-speaking.webp',
+    ),
   ),
 ];
 
