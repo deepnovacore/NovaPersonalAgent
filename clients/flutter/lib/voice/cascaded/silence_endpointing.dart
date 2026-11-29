@@ -3,9 +3,13 @@ import 'dart:typed_data';
 import 'ports.dart';
 
 class EndpointEvent {
-  const EndpointEvent(this.kind, [this.pcm]);
+  const EndpointEvent(this.kind, [this.pcm, this.voiced = 0]);
   final String kind;
   final Uint8List? pcm;
+
+  /// Bytes of [pcm] judged to be voice: not the pre-roll before a turn, nor the quiet inside
+  /// or after it. What an interruption is measured by.
+  final int voiced;
 }
 
 /// Splits a call's 16 kHz microphone stream into utterances: `start` (with the audio just before
@@ -48,9 +52,10 @@ class SilenceEndpointing implements Endpointing {
   }
   final int preRollMs, minSpeechMs, silenceEndMs, speechPadMs, maxUtteranceMs;
 
-  /// Speech needed to interrupt while the assistant is talking: a cough, a breath or an echo
-  /// of its own voice is shorter than this, a real interruption is not.
-  static const bargeInMs = 416;
+  /// Speech needed to start a turn while the assistant is talking: a click or a breath is
+  /// shorter, a quick 「停」 is not. Whether it then interrupts is decided above (by its length
+  /// or its words), counting this part too.
+  static const bargeInMs = 256;
 
   /// Set while the assistant is audible; speech must then last [bargeInMs] to start.
   @override
@@ -93,7 +98,11 @@ class SilenceEndpointing implements Endpointing {
         }
         _active = true;
         events.add(
-          EndpointEvent('start', Uint8List.fromList([..._pre, ..._candidate])),
+          EndpointEvent(
+            'start',
+            Uint8List.fromList([..._pre, ..._candidate]),
+            _candidate.length,
+          ),
         );
         _pre = Uint8List(0);
         _candidate.clear();
@@ -101,7 +110,11 @@ class SilenceEndpointing implements Endpointing {
         _elapsed += 32;
         if (rms >= .020) {
           events.add(
-            EndpointEvent('audio', Uint8List.fromList([..._tail, ...window])),
+            EndpointEvent(
+              'audio',
+              Uint8List.fromList([..._tail, ...window]),
+              window.length,
+            ),
           );
           _tail.clear();
         } else {

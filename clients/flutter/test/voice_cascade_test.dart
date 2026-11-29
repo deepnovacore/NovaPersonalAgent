@@ -430,6 +430,129 @@ void main() {
     expect(llm.messages.last.last['content'], '停一下');
     await p.close();
   });
+  group('interruptions count voice, not quiet', () {
+    Future<(CascadedVoiceProvider, List<VoiceEvent>, FakeLlm, FakeAsr)>
+    thinking(Endpointing endpointing) async {
+      final asr = FakeAsr(), llm = FakeLlm();
+      final p = CascadedVoiceProvider(
+        asr: asr,
+        llm: llm,
+        tts: FakeTts(),
+        endpointing: endpointing,
+      );
+      final events = <VoiceEvent>[];
+      p.events.listen(events.add);
+      await p.connect(epoch: 1, instructions: '');
+      llm.gate = Completer<void>();
+      await p.submitText('讲个故事');
+      await until(() => llm.messages.isNotEmpty);
+      return (p, events, llm, asr);
+    }
+
+    int count(List<VoiceEvent> events, VoiceEventKind kind) =>
+        events.where((e) => e.kind == kind).length;
+
+    test(
+      'a 200 ms sound and the pause after it never cut a reply off',
+      () async {
+        final (p, events, _, asr) = await thinking(
+          VadEndpointing(Future.value(_VoiceWhereLoud())),
+        );
+        await Future<void>.delayed(Duration.zero);
+        await p.sendAudio(sound(6));
+        await p.sendAudio(sound(20, 0));
+        await until(() => asr.inputs.isNotEmpty);
+        expect(count(events, VoiceEventKind.cancelled), 0);
+        await p.close();
+      },
+    );
+
+    test('640 ms of voice interrupts before the turn ends', () async {
+      final (p, events, _, _) = await thinking(
+        VadEndpointing(Future.value(_VoiceWhereLoud())),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await p.sendAudio(sound(19));
+      expect(count(events, VoiceEventKind.cancelled), 0);
+      await p.sendAudio(sound(1));
+      expect(count(events, VoiceEventKind.cancelled), 1);
+      await p.close();
+    });
+
+    test('a quick 「停」 over audible speech is heard and interrupts', () async {
+      final asr = _SeqAsr(['停']), llm = FakeLlm(), tts = _LongTts();
+      final p = CascadedVoiceProvider(
+        asr: asr,
+        llm: llm,
+        tts: tts,
+        endpointing: SilenceEndpointing(),
+      );
+      await p.connect(epoch: 1, instructions: '');
+      await submitAndComplete(p, '讲个故事');
+      // 320 ms of words while the reply is still playing.
+      await p.sendAudio(sound(10));
+      await p.sendAudio(sound(25, 0));
+      await until(() => llm.messages.length == 2);
+      expect(llm.messages.last.last['content'], '停');
+      await p.close();
+    });
+
+    test('an aside heard late is dropped once another turn began', () async {
+      final (p, events, llm, asr) = await thinking(
+        SilenceEndpointing(minSpeechMs: 64, silenceEndMs: 64),
+      );
+      final gate = asr.gate = Completer<void>();
+      await p.sendAudio(sound(3));
+      await p.sendAudio(sound(3, 0));
+      await until(() => asr.inputs.length == 1);
+      await p.sendAudio(sound(3));
+      await p.sendAudio(sound(3, 0));
+      await until(() => asr.inputs.length == 2);
+      gate.complete();
+      await until(() => llm.messages.length == 2);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // Only the newer aside is answered.
+      expect(llm.messages, hasLength(2));
+      expect(count(events, VoiceEventKind.speechStart), 1);
+      await p.close();
+    });
+  });
+
+  test('behind Picture in Picture an on-device turn waits for the foreground '
+      'instead of ending the call', () async {
+    var background = true;
+    final foreground = StreamController<void>.broadcast();
+    addTearDown(foreground.close);
+    final llm = _BackgroundLlm(), tts = FakeTts();
+    final p = CascadedVoiceProvider(
+      asr: FakeAsr(),
+      llm: llm,
+      tts: tts,
+      foregrounded: () => foreground.stream,
+      inBackground: () => background,
+    );
+    final events = <VoiceEvent>[];
+    p.events.listen(events.add);
+    await p.connect(
+      epoch: 1,
+      instructions: 'Use Simplified Chinese for user-facing speech.',
+    );
+    await submitAndComplete(p, '你好');
+    expect(events.where((e) => e.kind == VoiceEventKind.error), isEmpty);
+    expect(tts.segments.single, contains('回到通话页面'));
+    background = false;
+    llm.inBackground = false;
+    final answered = p.events.firstWhere(
+      (e) => e.kind == VoiceEventKind.responseEnd,
+    );
+    foreground.add(null);
+    await answered;
+    expect(llm.calls, 2);
+    expect(llm.last.last['content'], '你好');
+    expect(tts.segments.last, 'Hello.');
+    await p.close();
+  });
+
   test('filler turns are not seeded into a call', () async {
     final llm = FakeLlm();
     final p = CascadedVoiceProvider(asr: FakeAsr(), llm: llm, tts: FakeTts());
@@ -1081,5 +1204,40 @@ class _SeqAsr implements CascadeAsr {
     CascadeCancellation cancel,
   ) async* {
     yield CascadeTranscript(texts[calls++], isFinal: true);
+  }
+}
+
+/// Voice wherever the window is loud, as a voice model would say.
+class _VoiceWhereLoud implements VoiceActivity {
+  @override
+  bool accept(Float32List window) => window.any((s) => s.abs() > 0.05);
+  @override
+  void reset() {}
+  @override
+  void dispose() {}
+}
+
+/// One second of speech per sentence, so the reply stays audible for a while.
+class _LongTts implements CascadeTts {
+  @override
+  Stream<CascadeAudio> synthesize(String text, CascadeCancellation cancel) =>
+      Stream.value(CascadeAudio(Uint8List(48000), sampleRate: 24000));
+}
+
+/// The on-device model as seen from the call: refused while the app is in the background.
+class _BackgroundLlm implements CascadeLlm {
+  bool inBackground = true;
+  int calls = 0;
+  List<Map<String, dynamic>> last = const [];
+  @override
+  Stream<CascadeLlmDelta> generate(
+    List<Map<String, dynamic>> input,
+    List<Map<String, dynamic>> tools,
+    CascadeCancellation cancel,
+  ) async* {
+    calls++;
+    last = input;
+    if (inBackground) throw const CascadeFailure('local_model_background');
+    yield const CascadeLlmDelta(text: 'Hello.');
   }
 }

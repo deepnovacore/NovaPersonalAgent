@@ -21,6 +21,8 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     required this.tts,
     Endpointing? endpointing,
     this.paceSpeech = false,
+    this.foregrounded,
+    this.inBackground,
     SpeechPacer Function(void Function(CascadeAudio) emit, double? prior)?
     pacer,
   }) : endpointing = endpointing ?? SilenceEndpointing(),
@@ -35,6 +37,19 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
   final bool paceSpeech;
   final SpeechPacer Function(void Function(CascadeAudio) emit, double? prior)
   _pacer;
+
+  /// For an on-device model, which runs only in the foreground: while [inBackground] says so
+  /// (Picture in Picture), a turn it cannot answer is told to wait and answered when
+  /// [foregrounded] fires, instead of failing the call.
+  final Stream<void> Function()? foregrounded;
+  final bool Function()? inBackground;
+  StreamSubscription<void>? _foregroundEvents;
+  ({String text, String? itemId})? _deferred;
+
+  /// Counts input turns: a short aside still being transcribed is dropped once another turn
+  /// begins, so its late result can never cut off or replace a newer one.
+  int _turn = 0;
+  CascadeCancellation? _asideCancel;
 
   /// Synthesis speed measured on the last reply, so the next one starts well paced.
   double? _speechRho;
@@ -144,6 +159,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     }
     _trimHistory();
     _connected = true;
+    _foregroundEvents = foregrounded?.call().listen((_) => _answerDeferred());
     _emit(VoiceEventKind.ready);
   }
 
@@ -153,6 +169,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     endpointing.strict = _audible;
     for (final event in endpointing.feed(pcm16)) {
       if (event.kind == 'start') {
+        _newTurn();
         _speechId = 'speech-$_epoch-${++_serial}';
         _utterance.clear();
         _voicedBytes = 0;
@@ -171,7 +188,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
           throw const CascadeFailure('utterance_overflow');
         }
         _utterance.add(event.pcm!);
-        if (event.kind == 'audio') _voicedBytes += event.pcm!.length;
+        _voicedBytes += event.voiced;
         if (_tentative && _voicedBytes >= bargeInBytes) {
           debugPrint('[Cascade] barge-in after ${_voicedBytes ~/ 32}ms');
           _tentative = false;
@@ -210,6 +227,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     endpointing.reset();
     _utterance.clear();
     _speechId = null;
+    _newTurn();
     _interrupt();
     final id = 'text-$_epoch-${++_serial}';
     _emit(
@@ -223,7 +241,8 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     unawaited(_respond(text: text, itemId: id));
   }
 
-  /// Voice that interrupts a reply: 640 ms of it, past the pre-roll.
+  /// Voice that interrupts a reply: 640 ms of it from its first word, pauses and pre-roll not
+  /// counted.
   static const bargeInBytes = 640 * 32;
   bool _tentative = false;
   int _voicedBytes = 0;
@@ -236,10 +255,12 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
   /// A short sound heard while Nova answers: transcribed without stopping her, and only a
   /// real turn (not "嗯", "哦" or nothing) interrupts and is answered.
   Future<void> _hearAside(Uint8List pcm, String itemId) async {
-    final epoch = _epoch;
+    final epoch = _epoch, turn = _turn;
+    final cancel = _asideCancel = CascadeCancellation();
     var transcript = '';
     try {
-      await for (final result in asr.transcribe(pcm, CascadeCancellation())) {
+      await for (final result in asr.transcribe(pcm, cancel)) {
+        if (cancel.isCancelled) return;
         transcript = result.replace ? result.text : transcript + result.text;
         if (transcript.length > 4000) return;
       }
@@ -247,9 +268,12 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
       debugPrint('[Cascade] aside asr failed $error');
       return;
     }
-    if (_closed || epoch != _epoch) return;
+    if (_closed || epoch != _epoch || turn != _turn || cancel.isCancelled) {
+      return;
+    }
+    _asideCancel = null;
     final text = transcript.trim();
-    debugPrint('[Cascade] aside transcript "$text"');
+    debugPrint('[Cascade] aside transcript ${text.length}ch');
     if (_isFiller(text) || _speechId != null) return;
     _interrupt();
     _emit(VoiceEventKind.speechStart, itemId: itemId);
@@ -296,7 +320,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
             throw const CascadeFailure('transcript_overflow');
           }
           if (result.isFinal) {
-            debugPrint('[Cascade] transcript "$transcript"');
+            debugPrint('[Cascade] transcript ${transcript.length}ch');
           }
           finalReceived = result.isFinal;
           if (_isFiller(transcript)) {
@@ -389,7 +413,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
         _emit(VoiceEventKind.text, responseId: response, text: value);
         if (value.trim().isEmpty) return;
         debugPrint(
-          '[Cascade] tts start +${since.elapsedMilliseconds}ms "$value"',
+          '[Cascade] tts start +${since.elapsedMilliseconds}ms ${value.length}ch',
         );
         pacer?.begin();
         try {
@@ -482,7 +506,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
       if (!owns()) return;
       final rest = think.finish();
       debugPrint(
-        '[Cascade] raw "${raw.replaceAll('\n', r'\n')}" visible=${(fullText + rest).length}',
+        '[Cascade] raw ${raw.length}ch visible=${(fullText + rest).length}',
       );
       fullText += rest;
       segment += rest;
@@ -515,6 +539,18 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
       _emit(VoiceEventKind.responseEnd, responseId: response, isFinal: true);
     } catch (error) {
       debugPrint('[Cascade] failed owns=${owns()} $error');
+      final code = error is CascadeFailure ? error.code : null;
+      if (owns() &&
+          !host &&
+          text != null &&
+          (code == 'local_model_background' || code == 'cancelled') &&
+          inBackground?.call() == true) {
+        // The model was unloaded behind Picture in Picture: keep the call, say so, and
+        // answer once the app is back in front.
+        _deferred = (text: text, itemId: itemId);
+        await _sayDeferred(response, started, cancel, owns);
+        return;
+      }
       if (owns()) {
         _emit(
           VoiceEventKind.error,
@@ -548,6 +584,65 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
         }
       }
     }
+  }
+
+  /// Tells the caller their turn waits for the app to come back, as the reply to [response].
+  Future<void> _sayDeferred(
+    String response,
+    bool started,
+    CascadeCancellation cancel,
+    bool Function() owns,
+  ) async {
+    final line =
+        _instructions.contains('Use Simplified Chinese for user-facing speech')
+        ? '缩小的时候我没法思考，回到通话页面我就接着回答。'
+        : 'I can\'t think while the call is minimized. Open it again and I\'ll answer.';
+    if (!started) {
+      _emit(VoiceEventKind.responseStart, responseId: response);
+    }
+    _emit(VoiceEventKind.text, responseId: response, text: line);
+    try {
+      await for (final audio in tts.synthesize(line, cancel)) {
+        if (!owns()) return;
+        final now = _clock.elapsedMilliseconds;
+        _audibleUntilMs =
+            (now > _audibleUntilMs ? now : _audibleUntilMs) +
+            audio.pcm.length * 1000 ~/ (2 * audio.sampleRate);
+        _emit(
+          VoiceEventKind.audio,
+          responseId: response,
+          pcm: audio.pcm,
+          sampleRate: audio.sampleRate,
+        );
+      }
+    } catch (error) {
+      debugPrint('[Cascade] deferred notice tts failed $error');
+    }
+    if (owns()) {
+      _emit(VoiceEventKind.responseEnd, responseId: response, isFinal: true);
+    }
+  }
+
+  /// The turn [_sayDeferred] put off, answered now that the app is in front again.
+  void _answerDeferred() {
+    final deferred = _deferred;
+    if (deferred == null ||
+        _closed ||
+        !_connected ||
+        _responseId != null ||
+        endpointing.speaking) {
+      return;
+    }
+    _deferred = null;
+    unawaited(_respond(text: deferred.text, itemId: deferred.itemId));
+  }
+
+  void _newTurn() {
+    _turn++;
+    _asideCancel?.cancel();
+    _asideCancel = null;
+    // Saying something new replaces what was waiting for the foreground.
+    _deferred = null;
   }
 
   int _segmentEnd(String value) {
@@ -660,6 +755,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
   Future<void> resetMemoryContext(String instructions) async {
     _ready();
     _pendingHost = null;
+    _newTurn();
     _interrupt();
     _instructions = instructions;
     // Assistant history can paraphrase a memory: clear it as well as receipts.
@@ -674,7 +770,9 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
   @override
   Future<void> close() async {
     if (_closed) return;
+    _newTurn();
     _interrupt();
+    unawaited(_foregroundEvents?.cancel());
     _closed = true;
     _connected = false;
     _pendingHost = null;

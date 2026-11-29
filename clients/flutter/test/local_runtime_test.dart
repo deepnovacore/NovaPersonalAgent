@@ -311,6 +311,61 @@ void main() {
     },
   );
 
+  group('keepWarm', () {
+    test('loads the chat model ahead of the first turn, once', () async {
+      final release = runtime.keepWarm(iosLocalLlmId);
+      await pumpEventQueue();
+      expect(llm.loads, hasLength(1));
+      expect(runtime.loadedLlmDirectory, isNotNull);
+      runtime.keepWarm(iosLocalLlmId)();
+      await pumpEventQueue();
+      expect(llm.loads, hasLength(1));
+      release();
+    });
+
+    test('loads it again when the app comes back', () async {
+      final back = <void>[];
+      runtime.foregrounded.listen(back.add);
+      final release = runtime.keepWarm(iosLocalLlmId);
+      await pumpEventQueue();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await pumpEventQueue();
+      expect(runtime.loadedLlmDirectory, isNull);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpEventQueue();
+      expect(llm.loads, hasLength(2));
+      expect(back, hasLength(1));
+      // Released: back in front, nothing is loaded for it.
+      release();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await pumpEventQueue();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpEventQueue();
+      expect(llm.loads, hasLength(2));
+    });
+
+    test('a call held behind Picture in Picture loads its own model', () async {
+      final warm = runtime.keepWarm(iosLocalLlmId);
+      await pumpEventQueue();
+      final hold = runtime.holdSpeechInBackground();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await pumpEventQueue();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpEventQueue();
+      expect(llm.loads, hasLength(1));
+      hold();
+      warm();
+    });
+
+    test('nothing loads in the background', () async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      final release = runtime.keepWarm(iosLocalLlmId);
+      await pumpEventQueue();
+      expect(llm.loads, isEmpty);
+      release();
+    });
+  });
+
   test('no model is loaded while the app is in the background', () async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await expectLater(

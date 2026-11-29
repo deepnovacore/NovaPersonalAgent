@@ -66,13 +66,24 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
     paceSpeech: config.ttsProvider == SpeechProvider.local,
     // A voice model, not loudness, decides when someone speaks.
     endpointing: VadEndpointing(_SileroActivity.open()),
+    // The on-device model runs only in front: behind Picture in Picture a turn waits for it.
+    foregrounded: config.localFastLlm
+        ? () => LocalRuntime.instance.foregrounded
+        : null,
+    inBackground: config.localFastLlm
+        ? () => LocalRuntime.instance.inBackground
+        : null,
   );
 }
 
 class _SileroActivity implements VoiceActivity {
   _SileroActivity(this._vad);
   static Future<VoiceActivity> open() async =>
-      _SileroActivity(await SileroVad.open());
+      // A short minimum silence keeps the model's answer close to the voice itself; the pause
+      // that ends a turn is timed by VadEndpointing, so quiet never counts as voice.
+      _SileroActivity(
+        await SileroVad.open(minSilence: const Duration(milliseconds: 160)),
+      );
   final SileroVad _vad;
   @override
   bool accept(Float32List window) => _vad.accept(window);

@@ -25,7 +25,15 @@ class SileroVad {
     Duration minSpeech = const Duration(milliseconds: 160),
     Duration minSilence = const Duration(milliseconds: 640),
   }) async {
-    final model = await (_model ??= _extract());
+    final pending = _model ??= _extract();
+    final String model;
+    try {
+      model = await pending;
+    } catch (_) {
+      // A failed copy (a passing I/O error) is tried again on the next call.
+      if (identical(_model, pending)) _model = null;
+      rethrow;
+    }
     sherpa.initBindings();
     return SileroVad._(
       sherpa.VoiceActivityDetector(
@@ -56,7 +64,10 @@ class SileroVad {
     );
     if (!file.existsSync() || file.lengthSync() != data.lengthInBytes) {
       final temp = File('${file.path}.part');
-      await temp.writeAsBytes(data.buffer.asUint8List(), flush: true);
+      await temp.writeAsBytes(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        flush: true,
+      );
       await temp.rename(file.path);
     }
     return file.path;
