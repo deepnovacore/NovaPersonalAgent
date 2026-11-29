@@ -71,7 +71,8 @@ class SettingsLocalModelSelections implements LocalModelSelections {
           ids.contains(draft.tts.model)) {
         uses.add(LocalModelUse.readAloud);
       }
-      if (draft.localFastLlm && ids.contains(draft.fastLlm.model)) {
+      if (draft.localFastLlm &&
+          await voice.deletingEndsLocalCalls(ids.toSet())) {
         uses.add(LocalModelUse.calls);
       }
     }

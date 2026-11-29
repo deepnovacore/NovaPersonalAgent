@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
@@ -23,6 +24,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
 import 'support/local_model_fixture.dart';
+
+class _Native implements LocalAgent {
+  @override
+  Future<dynamic> call(
+    String method, [
+    Map<String, dynamic> args = const {},
+  ]) async {}
+}
 
 class _NoTransport implements LocalModelTransport {
   @override
@@ -264,7 +273,7 @@ void main() {
         'working forebrain to it', () async {
       var llm = false;
       final voice = VoiceSettings(
-        localInstalled: (id) async => id != iosLocalLlmId || llm,
+        localInstalled: (id) async => !iosLocalLlmIds.contains(id) || llm,
       );
       await voice.adoptLocalVoice();
       expect(
@@ -292,7 +301,10 @@ void main() {
     test(
       'deleting the on-device model puts the forebrain back to stock',
       () async {
-        final voice = VoiceSettings(localInstalled: (_) async => true);
+        final voice = VoiceSettings(
+          localInstalled: (id) async =>
+              id != iosSmallLlmId && id != iosMiniCpmLlmId,
+        );
         await voice.adoptLocalVoice();
         await voice.forgetLocalModels({iosLocalLlmId});
         final draft = (await voice.readDraft())!;
@@ -306,7 +318,104 @@ void main() {
     );
   });
 
+  group('calls follow the chat model', () {
+    /// A call already thinking on the phone, with [installed] on it.
+    Future<VoiceSettings> localCalls(Set<String> installed) async {
+      final voice = VoiceSettings(
+        localInstalled: (id) async => installed.contains(id),
+      );
+      await voice.save(
+        const VoiceConfiguration(
+          pipeline: VoicePipeline.cascaded,
+          asrProvider: SpeechProvider.local,
+          asr: VoiceServiceConfiguration(model: iosDefaultAsrId),
+          ttsProvider: SpeechProvider.local,
+          tts: VoiceServiceConfiguration(model: iosDefaultTtsId),
+          fastLlmProtocol: FastLlmProtocol.local,
+          fastLlm: VoiceConfiguration.localFastLlmService,
+        ),
+      );
+      return voice;
+    }
+
+    Future<void> chatOn(String id) =>
+        ModelSettings(native: _Native()).useLocal(id);
+
+    Future<String> callModel(VoiceSettings voice) async =>
+        (await voice.read())!.fastLlmConfiguration.model;
+
+    test('the chat model answers calls, as it is now', () async {
+      final voice = await localCalls(iosLocalLlmIds.toSet());
+      await chatOn(iosSmallLlmId);
+      expect(await callModel(voice), iosSmallLlmId);
+      await chatOn(iosMiniCpmLlmId);
+      expect(await callModel(voice), iosMiniCpmLlmId);
+    });
+
+    test('with chat in the cloud, the first installed one answers', () async {
+      final voice = await localCalls({iosMiniCpmLlmId, iosSmallLlmId});
+      expect(await callModel(voice), iosSmallLlmId);
+    });
+
+    test('a chat model that is not installed is passed over', () async {
+      final voice = await localCalls({iosMiniCpmLlmId});
+      await chatOn(iosSmallLlmId);
+      expect(await callModel(voice), iosMiniCpmLlmId);
+    });
+
+    test('a local record behind a ChatGPT account does not count', () async {
+      final voice = await localCalls(iosLocalLlmIds.toSet());
+      await chatOn(iosSmallLlmId);
+      await const FlutterSecureStorage().write(
+        key: ModelSettings().chatGpt.resolvedStorageKey,
+        value: jsonEncode({
+          'active': 'test-client',
+          'accounts': [
+            {'client_id': 'test-client'},
+          ],
+        }),
+      );
+      expect(await callModel(voice), iosLocalLlmId);
+    });
+
+    test('a phone with only a smaller model moves calls to it', () async {
+      final voice = VoiceSettings(
+        localInstalled: (id) async => id != iosLocalLlmId,
+      );
+      await voice.adoptLocalVoice();
+      expect((await voice.readDraft())!.localFastLlm, isTrue);
+      expect(await callModel(voice), iosSmallLlmId);
+    });
+
+    test('deleting one model keeps calls on the phone while another is '
+        'there', () async {
+      final voice = await localCalls({iosLocalLlmId, iosSmallLlmId});
+      await voice.forgetLocalModels({iosLocalLlmId});
+      expect((await voice.readDraft())!.localFastLlm, isTrue);
+    });
+  });
+
   group('OfflineVoiceAutoEnable', () {
+    test(
+      'a smaller chat model arriving after the pack is put to use',
+      () async {
+        final manager = _Manager()..present.addAll(OfflineVoiceAutoEnable.pack);
+        final adopted = <LocalVoiceAdoption>[];
+        final watcher = OfflineVoiceAutoEnable(
+          manager: manager,
+          settings: VoiceSettings(
+            localInstalled: (id) async => manager.present.contains(id),
+          ),
+          onAdopted: adopted.add,
+        );
+        addTearDown(watcher.dispose);
+        manager.finish(iosMiniCpmLlmId);
+        await pumpEventQueue();
+        await watcher.settled;
+        expect(adopted.single.adopted?.localFastLlm, isTrue);
+      },
+    );
+
     test('adopts once, when the second half of the pack lands', () async {
       final manager = _Manager();
       final adopted = <LocalVoiceAdoption>[];
