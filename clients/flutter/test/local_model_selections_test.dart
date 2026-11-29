@@ -238,4 +238,95 @@ void main() {
     expect(config.localFastLlm, isTrue);
     expect(config.fastLlm.model, iosSmallLlmId);
   });
+
+  group('model files are shared by every Space', () {
+    const a = SpaceRecord(id: 'a', name: 'A', mode: SpaceMode.standalone);
+    const b = SpaceRecord(id: 'b', name: 'B', mode: SpaceMode.standalone);
+    const voiceIds = [iosDefaultAsrId, iosDefaultTtsId];
+    late SpaceCatalog catalog;
+
+    /// The settings the app builds once [space] is open.
+    Future<void> open(SpaceRecord space) async {
+      await catalog.select(space.id);
+      model = ModelSettings(native: _Native());
+      voice = VoiceSettings();
+      selections = SettingsLocalModelSelections(
+        model: model,
+        voice: voice,
+        runtime: runtime,
+      );
+    }
+
+    setUp(() async {
+      catalog = SpaceCatalog();
+      await catalog.open();
+      await catalog.add(a);
+      await catalog.add(b);
+      await open(a);
+    });
+    tearDown(() => SpaceStorage.active = null);
+
+    test('deleting in one Space leaves none still selecting it', () async {
+      await model.useLocal(iosLocalLlmId);
+      await voice.saveAsr(
+        provider: SpeechProvider.local,
+        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      );
+
+      await open(b);
+      expect((await selections.usage([iosLocalLlmId])).uses, {
+        LocalModelUse.conversation,
+      });
+      expect((await selections.usage(voiceIds)).uses, {
+        LocalModelUse.dictation,
+      });
+      await delete([iosLocalLlmId]);
+      await delete(voiceIds);
+      expect(SpaceStorage.active?.id, b.id);
+
+      await open(a);
+      // The next send in A no longer routes to the deleted files.
+      expect(await model.read(), isNull);
+      expect(
+        (await voice.readDraft())!.asrProvider,
+        const VoiceConfiguration().asrProvider,
+      );
+    });
+
+    test('another Space keeps a choice that does not use the files', () async {
+      await model.save(
+        endpoint: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        key: 'saved-secret',
+      );
+      await open(b);
+      expect((await selections.usage([iosLocalLlmId])).uses, isEmpty);
+      await delete([iosLocalLlmId]);
+      await open(a);
+      expect((await model.read())?.model, 'deepseek-chat');
+    });
+
+    for (final signedOut in [false, true]) {
+      test('a dormant record in another Space goes, its '
+          '${signedOut ? 'signed-out ' : ''}account stays', () async {
+        await model.useLocal(iosLocalLlmId);
+        final accounts = _accounts();
+        final account = (accounts['accounts'] as List).single as Map;
+        // Another Space's account is never refreshed or needed to delete.
+        account['expires_at'] = 0;
+        if (signedOut) account.remove('access_token');
+        await model.storage.write(
+          key: model.chatGpt.resolvedStorageKey,
+          value: jsonEncode(accounts),
+        );
+
+        await open(b);
+        await delete([iosLocalLlmId]);
+
+        await open(a);
+        expect((await model.chatGpt.active())?['client_id'], 'test-client');
+        expect(await model.readConversationDraft(), isNull);
+      });
+    }
+  });
 }

@@ -201,8 +201,8 @@ bool sameClientHost(SpaceRecord a, SpaceRecord b) {
 
 class SpaceCatalog extends ChangeNotifier {
   SpaceCatalog({SpacePersistence? persistence})
-    : persistence =
-          persistence ?? const SpaceSecurePersistence('nova.spaces.catalog.v1');
+    : persistence = persistence ?? _stored;
+  static const _stored = SpaceSecurePersistence('nova.spaces.catalog.v1');
   final SpacePersistence persistence;
   final List<SpaceRecord> spaces = [];
   String? selectedId;
@@ -285,20 +285,24 @@ class SpaceCatalog extends ChangeNotifier {
     return _opening ??= _load().whenComplete(() => _opening = null);
   }
 
+  static List<SpaceRecord> _records(Object? list) => [
+    for (final v in list as List? ?? [])
+      SpaceRecord.fromJson(Map<String, dynamic>.from(v as Map)),
+  ];
+
+  /// Every saved Space, read without opening a catalog, so
+  /// [SpaceStorage.active] is left alone.
+  static Future<List<SpaceRecord>> saved() async {
+    final raw = await _stored.read();
+    return raw == null ? [] : _records((jsonDecode(raw) as Map)['spaces']);
+  }
+
   Future<void> _load() async {
     final raw = await persistence.read();
     if (raw != null) {
       final value = jsonDecode(raw) as Map;
-      spaces.addAll(
-        (value['spaces'] as List).map(
-          (v) => SpaceRecord.fromJson(Map<String, dynamic>.from(v as Map)),
-        ),
-      );
-      retired.addAll(
-        (value['retired'] as List? ?? []).map(
-          (v) => SpaceRecord.fromJson(Map<String, dynamic>.from(v as Map)),
-        ),
-      );
+      spaces.addAll(_records(value['spaces']));
+      retired.addAll(_records(value['retired']));
       selectedId = value['selected'] as String?;
       final saved = value['recent'];
       if (saved is List) {

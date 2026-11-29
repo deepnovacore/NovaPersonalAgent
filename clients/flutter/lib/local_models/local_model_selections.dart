@@ -1,5 +1,6 @@
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
+import '../space/space_storage.dart';
 import '../voice/voice_settings.dart';
 import 'local_runtime.dart';
 
@@ -23,8 +24,9 @@ class LocalModelUsage {
   final bool cloudVoiceReady;
 }
 
-/// The saved choices that point at on-device models, so deleting a model can
-/// say what it changes and undo those choices before any file goes.
+/// The saved choices that point at on-device models, in every Space, so
+/// deleting a model can say what it changes and undo those choices before any
+/// file goes: the model files are shared by the whole phone.
 abstract interface class LocalModelSelections {
   Future<LocalModelUsage> usage(List<String> ids);
 
@@ -41,14 +43,32 @@ class SettingsLocalModelSelections implements LocalModelSelections {
     this._runtime,
   });
 
+  /// The open Space's settings.
   final ModelSettings model;
   final VoiceSettings voice;
   final LocalRuntime? _runtime;
   LocalRuntime get runtime => _runtime ?? LocalRuntime.instance;
 
+  /// The open Space's settings, then every saved Space's. The latter are
+  /// headless: the native task settings belong to the open Space only.
+  Future<List<(ModelSettings, VoiceSettings)>> _everySpace() async => [
+    (model, voice),
+    for (final space in await SpaceCatalog.saved())
+      SpaceStorage.runScoped(
+        space,
+        () => (
+          ModelSettings(storage: model.storage, headless: true),
+          VoiceSettings(storage: voice.storage),
+        ),
+      ),
+  ];
+
   /// The stored conversation record names one of [ids]. It is the route in
   /// use unless a ChatGPT account is active, which takes precedence.
-  Future<bool> _conversationRecord(List<String> ids) async {
+  static Future<bool> _conversationRecord(
+    ModelSettings model,
+    List<String> ids,
+  ) async {
     final draft = await model.readConversationDraft();
     return draft?['protocol'] == ModelProtocol.local.name &&
         ids.contains(draft?['model']);
@@ -57,12 +77,13 @@ class SettingsLocalModelSelections implements LocalModelSelections {
   @override
   Future<LocalModelUsage> usage(List<String> ids) async {
     final uses = <LocalModelUse>{};
-    if (await _conversationRecord(ids) &&
-        await model.chatGpt.active() == null) {
-      uses.add(LocalModelUse.conversation);
-    }
-    final draft = await voice.readDraft();
-    if (draft != null) {
+    for (final (model, voice) in await _everySpace()) {
+      if (await _conversationRecord(model, ids) &&
+          await model.chatGpt.active() == null) {
+        uses.add(LocalModelUse.conversation);
+      }
+      final draft = await voice.readDraft();
+      if (draft == null) continue;
       if (draft.asrProvider == SpeechProvider.local &&
           ids.contains(draft.asr.model)) {
         uses.add(LocalModelUse.dictation);
@@ -94,43 +115,21 @@ class SettingsLocalModelSelections implements LocalModelSelections {
 
   @override
   Future<void> release(List<String> ids) async {
-    if (await _conversationRecord(ids)) {
-      final account = (await model.chatGpt.active())?['client_id'] as String?;
-      if (account == null) {
-        // The same path as 「改回体验模型」: no own model is selected after it.
-        await model.clearConversationSelection();
-      } else {
-        // The record is dormant behind the active account; it must not come
-        // back when the account is left. Drop only the record, keeping the
-        // account in use throughout.
-        await _dropDormantRecord(account);
+    for (final (model, voice) in await _everySpace()) {
+      if (await _conversationRecord(model, ids)) {
+        if (await model.chatGpt.active() == null) {
+          // The same path as 「改回体验模型」: no own model is selected after it.
+          await model.clearConversationSelection();
+        } else {
+          // The record is dormant behind the active account; it must not come
+          // back when the account is left.
+          await model.dropDormantRecord();
+        }
       }
+      await voice.forgetLocalModels(ids.toSet());
     }
-    await voice.forgetLocalModels(ids.toSet());
     // After the choices are gone, so a request that starts now cannot load
     // the model again; requests already under way end as cancelled.
     await runtime.unloadAll();
-  }
-
-  Future<void> _dropDormantRecord(String account) async {
-    final snapshot = await model.snapshotConversationSelection();
-    if (snapshot case (
-      modelKey: final String modelKey,
-      accountsKey: final String accountsKey,
-      spaceId: final String? spaceId,
-      api: _,
-      active: _,
-    )) {
-      await model.restoreConversationSelection((
-        modelKey: modelKey,
-        accountsKey: accountsKey,
-        spaceId: spaceId,
-        api: null,
-        active: account,
-      ));
-      return;
-    }
-    await model.clearConversationSelection();
-    await model.chatGpt.select(account);
   }
 }
