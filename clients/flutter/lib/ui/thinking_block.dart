@@ -54,7 +54,7 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
         : (zh ? '查看思考过程' : 'Show thinking');
     final body = expanded
         ? Padding(
-            padding: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.only(left: 24, top: 8),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 320),
               child: SingleChildScrollView(
@@ -73,11 +73,7 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        decoration: BoxDecoration(
-          color: Nova.cell,
-          borderRadius: BorderRadius.circular(20),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,

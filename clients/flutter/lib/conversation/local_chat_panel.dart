@@ -37,6 +37,7 @@ import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
+import '../ui/reply_bubble.dart';
 import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton;
@@ -1628,11 +1629,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.language,
   );
 
-  /// A tool result as a timeline step, plus the card that opens the page or
-  /// artifact it saved (shown after the run, never inside it).
-  ({ToolStep step, Widget? card, String? taskId}) _toolResult(
+  /// A tool result as a timeline step, plus the page or artifact it saved.
+  ({ToolStep step, ReplyFile? file, String? taskId}) _toolResult(
     Map message, {
-    Set<String>? seenPreviews,
     ToolTarget? target,
   }) {
     String status = '';
@@ -1681,37 +1680,17 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       targetKey: target?.key,
       data: stepData,
     );
-    if (status != 'completed' ||
-        preview == null ||
-        widget.host.tools?.registry.workspace == null ||
-        (seenPreviews != null && !seenPreviews.add(previewKey!))) {
-      return (step: step, card: null, taskId: taskId);
-    }
-    final openTarget = preview;
-    return (
-      step: step,
-      taskId: taskId,
-      card: Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Material(
-          color: Nova.cell,
-          borderRadius: BorderRadius.circular(18),
-          child: ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            leading: Icon(LucideIcons.fileText, color: Nova.accent),
-            title: Text(
-              title ?? t('打开页面', 'Open page'),
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(t('已保存 · 点此打开', 'Saved · Tap to open')),
-            trailing: const Icon(LucideIcons.squareArrowOutUpRight, size: 20),
-            onTap: () => _openArtifact(openTarget),
-          ),
-        ),
-      ),
-    );
+    final file =
+        status != 'completed' ||
+            preview == null ||
+            widget.host.tools?.registry.workspace == null
+        ? null
+        : (
+            key: previewKey!,
+            target: preview,
+            name: title ?? t('打开页面', 'Open page'),
+          );
+    return (step: step, file: file, taskId: taskId);
   }
 
   /// A stored `phone_call` result as a card; null for a refused or broken one,
@@ -2222,7 +2201,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       shown,
       reasoning,
       user,
-      process,
       quote: parts.quote,
     );
     final body = photos.isEmpty && parts.files.isEmpty
@@ -2280,101 +2258,108 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     Map message,
     String text,
     String reasoning,
-    bool user,
-    bool process, {
+    bool user, {
     String quote = '',
   }) {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
         : null;
-    return Align(
-      alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: user ? const BoxConstraints(maxWidth: 300) : null,
-        padding: user
-            ? const EdgeInsets.symmetric(horizontal: 17, vertical: 13)
-            : EdgeInsets.zero,
-        decoration: user
-            ? BoxDecoration(
-                color: Nova.wash,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(NovaRadius.bubble),
-                  topRight: Radius.circular(NovaRadius.bubble),
-                  bottomLeft: Radius.circular(NovaRadius.bubble),
-                  bottomRight: Radius.circular(6),
-                ),
-              )
-            : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (reasoning.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(
-                  bottom: text.isEmpty
-                      ? 0
-                      : process
-                      ? 8
-                      : 10,
-                ),
-                child: ThinkingBlock(
-                  key: ValueKey('thinking:${message['time']}'),
-                  text: reasoning,
-                  language: widget.language,
-                ),
-              ),
-            if (text.isNotEmpty)
-              user
-                  ? Text(
-                      text,
-                      style: const TextStyle(fontSize: 16, height: 1.5),
-                    )
-                  : opening != null
-                  ? NovaOpeningMessage(
-                      opening: opening,
-                      language: widget.language,
-                      onSend: canSendSharedIdea && _openingOnly
-                          ? (text) => unawaited(sendSharedIdea(text))
-                          : null,
-                      onNext: () => unawaited(
-                        widget.host.store
-                            .setOpeningIndex(opening.next.index)
-                            // A failed write keeps the topic.
-                            .catchError((Object _) => false),
-                      ),
-                    )
-                  : DefaultTextStyle.merge(
-                      style: const TextStyle(fontSize: 16, height: 1.6),
-                      child: AssistantText(text, onArtifactLink: _openArtifact),
-                    ),
-            if (quote.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
-                child: SharedQuote(text: quote, language: widget.language),
-              ),
-            if (user &&
-                (message['voice_transcript_final'] == false ||
-                    message['voice_input_origin_verified'] == false))
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  t('转写未确认', 'Transcript unconfirmed'),
-                  style: TextStyle(color: Nova.secondary, fontSize: 12),
-                ),
-              ),
-            if (message['interrupted'] == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  message['error'] is String
-                      ? _error(message['error'] as String)
-                      : t('这条回复没说完', 'This reply was cut short'),
-                  style: TextStyle(color: Nova.secondary, fontSize: 12),
-                ),
-              ),
-          ],
+    final words = text.isEmpty
+        ? null
+        : user
+        ? Text(text, style: const TextStyle(fontSize: 16, height: 1.5))
+        : opening != null
+        ? NovaOpeningMessage(
+            opening: opening,
+            language: widget.language,
+            onSend: canSendSharedIdea && _openingOnly
+                ? (text) => unawaited(sendSharedIdea(text))
+                : null,
+            onNext: () => unawaited(
+              widget.host.store
+                  .setOpeningIndex(opening.next.index)
+                  // A failed write keeps the topic.
+                  .catchError((Object _) => false),
+            ),
+          )
+        : DefaultTextStyle.merge(
+            style: const TextStyle(fontSize: 16, height: 1.6),
+            child: AssistantText(
+              text,
+              onArtifactLink: _openArtifact,
+              showFileLinks: false,
+            ),
+          );
+    final extras = <Widget>[
+      if (quote.isNotEmpty)
+        Padding(
+          padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
+          child: SharedQuote(text: quote, language: widget.language),
         ),
+      if (user &&
+          (message['voice_transcript_final'] == false ||
+              message['voice_input_origin_verified'] == false))
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            t('转写未确认', 'Transcript unconfirmed'),
+            style: TextStyle(color: Nova.secondary, fontSize: 12),
+          ),
+        ),
+    ];
+    if (user) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 300),
+          padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 13),
+          decoration: BoxDecoration(
+            color: Nova.wash,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(NovaRadius.bubble),
+              topRight: Radius.circular(NovaRadius.bubble),
+              bottomLeft: Radius.circular(NovaRadius.bubble),
+              bottomRight: Radius.circular(6),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [?words, ...extras],
+          ),
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (reasoning.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(bottom: text.isEmpty ? 0 : 8),
+              child: ThinkingBlock(
+                key: ValueKey('thinking:${message['time']}'),
+                text: reasoning,
+                language: widget.language,
+              ),
+            ),
+          // The opening draws its own bubbles.
+          if (words != null)
+            opening != null ? words : ReplyBubble(child: words),
+          ...extras,
+          if (message['interrupted'] == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                message['error'] is String
+                    ? _error(message['error'] as String)
+                    : t('这条回复没说完', 'This reply was cut short'),
+                style: TextStyle(color: Nova.secondary, fontSize: 12),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -2470,7 +2455,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
       _actions = _turnActions(messages, runningHere);
       final messageWidgets = <Widget>[];
-      final seenPreviews = <String>{};
+      // What the turn being walked made, newest first, by path or artifact.
+      final turnFiles = <String, ReplyFile>{};
       final toolSteps = <ToolStep>[];
       final targets = widget.showProcess
           ? toolTargetsByCallId(messages)
@@ -2585,11 +2571,38 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         }
       }
 
-      // Walk backwards so each user turn keeps its last successful preview.
+      // The files of a turn close it, under its last reply.
+      var turnEnd = messageWidgets.length;
+      var newTurn = false;
+      void flushFiles() {
+        if (turnFiles.isEmpty) return;
+        final files = turnFiles.values.toList().reversed.toList();
+        messageWidgets.insert(
+          turnEnd,
+          Padding(
+            padding: const EdgeInsets.only(bottom: 24),
+            child: ReplyFiles(
+              key: ValueKey('files:${files.first.key}'),
+              files: files,
+              onOpen: (target) => unawaited(_openArtifact(target)),
+              language: widget.language,
+            ),
+          ),
+        );
+        turnFiles.clear();
+      }
+
+      // Walk backwards so each file keeps its newest version in the turn.
       for (var index = messages.length - 1; index >= 0; index--) {
         var message = messages[index] as Map;
+        if (newTurn) {
+          turnEnd = messageWidgets.length;
+          newTurn = false;
+        }
         if (message['role'] == 'user') {
-          seenPreviews.clear();
+          flushTools();
+          flushFiles();
+          newTurn = true;
           finalReplyShown = false;
         }
         final child = message['delegate_context'];
@@ -2701,16 +2714,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           final callId = message['tool_call_id'];
           final result = _toolResult(
             message,
-            seenPreviews: seenPreviews,
             target: callId is String ? targets[callId] : null,
           );
           toolSteps.add(result.step);
           toolStepCallIds.add(callId is String ? callId : null);
           toolStepTaskIds.add(result.taskId);
           firstToolIndex = index;
-          if (result.card != null) {
-            runInternalWidgets++;
-            messageWidgets.add(result.card!);
+          if (result.file case final file?) {
+            turnFiles.putIfAbsent(file.key, () => file);
           }
         } else {
           flushTools();
@@ -2732,10 +2743,29 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           if (weatherReplies[index] case final legal?) {
             messageWidgets.add(_weatherAttribution(legal));
           }
+          // Links to files in the reply get a card too.
+          if (message['role'] == 'assistant' &&
+              widget.host.tools?.registry.workspace != null) {
+            final content = message['content'] as String? ?? '';
+            for (final uri in AssistantText(
+              content,
+            ).fileLinks.toList().reversed) {
+              final path = Uri.decodeComponent(uri.path);
+              turnFiles.putIfAbsent(
+                path,
+                () => (
+                  key: path,
+                  target: uri.toString(),
+                  name: uri.pathSegments.last,
+                ),
+              );
+            }
+          }
           messageWidgets.add(_message(message));
         }
       }
       flushTools();
+      flushFiles();
       final liveReasoning = host.reasoning.trim();
       return LayoutBuilder(
         builder: (context, constraints) {

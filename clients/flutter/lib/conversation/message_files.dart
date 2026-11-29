@@ -48,16 +48,21 @@ String _extension(String path) {
 /// The file's name as the user gave it: imports keep the shared name.
 String messageFileName(String path) => path.split('/').last;
 
-(IconData, Color, String, String) _look(String path) =>
-    switch (_extension(path)) {
-      'pdf' => (LucideIcons.fileText, Nova.red, 'PDF', 'PDF'),
-      'xlsx' => (LucideIcons.table, Nova.ok, '表格', 'Spreadsheet'),
-      'csv' => (LucideIcons.table, Nova.ok, 'CSV', 'CSV'),
-      'md' => (LucideIcons.fileText, Nova.voice, 'Markdown', 'Markdown'),
-      'json' => (LucideIcons.braces, Nova.amber, 'JSON', 'JSON'),
-      'txt' => (LucideIcons.fileText, Nova.secondary, '文本', 'Text'),
-      _ => (LucideIcons.file, Nova.secondary, '文件', 'File'),
-    };
+(IconData, Color, String, String) _look(String path) => switch (_extension(
+  path,
+)) {
+  'pdf' => (LucideIcons.fileText, Nova.red, 'PDF', 'PDF'),
+  'xlsx' => (LucideIcons.table, Nova.ok, '表格', 'Spreadsheet'),
+  'csv' => (LucideIcons.table, Nova.ok, 'CSV', 'CSV'),
+  'md' => (LucideIcons.fileText, Nova.voice, 'Markdown', 'Markdown'),
+  'json' => (LucideIcons.braces, Nova.amber, 'JSON', 'JSON'),
+  'txt' => (LucideIcons.fileText, Nova.secondary, '文本', 'Text'),
+  'docx' => (LucideIcons.fileText, Nova.accent, 'Word', 'Word'),
+  'pptx' => (LucideIcons.presentation, Nova.amber, '演示文稿', 'Slides'),
+  // A stored artifact has a title and no extension.
+  'html' || 'htm' || '' => (LucideIcons.globe, Nova.accent, '网页', 'Web page'),
+  _ => (LucideIcons.file, Nova.secondary, '文件', 'File'),
+};
 
 /// Files sent with a message, one tappable card each, above its bubble.
 class MessageFiles extends StatelessWidget {
@@ -141,6 +146,133 @@ class MessageFiles extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A file or page the assistant made: [key] tells two apart, [target] opens it.
+typedef ReplyFile = ({String key, String target, String name});
+
+/// What a turn made, under its reply; past three, the rest fold away.
+class ReplyFiles extends StatefulWidget {
+  const ReplyFiles({
+    super.key,
+    required this.files,
+    required this.onOpen,
+    required this.language,
+  });
+  final List<ReplyFile> files;
+  final ValueChanged<String> onOpen;
+  final String language;
+
+  @override
+  State<ReplyFiles> createState() => _ReplyFilesState();
+}
+
+class _ReplyFilesState extends State<ReplyFiles> {
+  bool all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = widget.language == 'zh';
+    final files = widget.files;
+    final shown = all || files.length <= 3 ? files : files.sublist(0, 2);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (index, file) in shown.indexed) ...[
+          if (index > 0) const SizedBox(height: 6),
+          _card(file, zh),
+        ],
+        if (shown.length < files.length)
+          TextButton(
+            onPressed: () => setState(() => all = true),
+            child: Text(
+              zh
+                  ? '还有 ${files.length - shown.length} 个文件'
+                  : '${files.length - shown.length} more files',
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _card(ReplyFile file, bool zh) {
+    // A page is known by its path; its shown name may be a title.
+    final (icon, color, kindZh, kindEn) = _look(
+      file.key.startsWith('/') ? file.key : '',
+    );
+    final page = kindEn == 'Web page';
+    final action = zh
+        ? (page ? '点开预览' : '点开查看')
+        : (page ? 'Tap to preview' : 'Tap to open');
+    final shape = RoundedRectangleBorder(
+      side: BorderSide(color: Nova.separator),
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 280),
+      child: Semantics(
+        button: true,
+        label: zh ? '打开 ${file.name}' : 'Open ${file.name}',
+        excludeSemantics: true,
+        onTap: () => widget.onOpen(file.target),
+        child: Material(
+          color: Nova.page,
+          shape: shape,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: ValueKey('reply.file:${file.key}'),
+            onTap: () => widget.onOpen(file.target),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Icon(icon, size: 19, color: color),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          file.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Nova.text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${zh ? kindZh : kindEn} · $action',
+                          style: TextStyle(color: Nova.secondary, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    LucideIcons.chevronRight,
+                    size: 16,
+                    color: Nova.tertiary,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

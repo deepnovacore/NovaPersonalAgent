@@ -2,16 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'theme.dart';
 
 /// The Swift client strips heading markers and renders each line separately.
 class AssistantText extends StatelessWidget {
-  const AssistantText(this.text, {super.key, this.onArtifactLink});
+  const AssistantText(
+    this.text, {
+    super.key,
+    this.onArtifactLink,
+    this.showFileLinks = true,
+  });
   final String text;
+
+  /// Off in the chat, which shows [fileLinks] as cards under the bubble.
+  final bool showFileLinks;
 
   /// Opens a workspace URL/path or a legacy artifact ID inside Nova.
   final Future<void> Function(String pathOrId)? onArtifactLink;
 
-  Iterable<Uri> get _previewLinks sync* {
+  /// Workspace files the reply names; the chat gives each a card.
+  Iterable<Uri> get fileLinks sync* {
     final seen = <String>{};
     for (final match in RegExp(
       r'''nova-file:///workspace/[^\s`<>"*\[\]，。；：！？、（）]+''',
@@ -73,6 +83,19 @@ class AssistantText extends StatelessWidget {
       for (final line in text.split('\n'))
         MarkdownBody(
           data: line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
+          // Code stands out from the grey reply bubble around it.
+          styleSheet: MarkdownStyleSheet(
+            code: TextStyle(
+              backgroundColor: Nova.page,
+              color: Nova.text,
+              fontFamily: 'Menlo',
+              fontSize: 14,
+            ),
+            codeblockDecoration: BoxDecoration(
+              color: Nova.page,
+              borderRadius: BorderRadius.circular(NovaRadius.control),
+            ),
+          ),
           // Holding the message copies it whole (see MessageHold); word
           // selection would take that gesture.
           selectable: false,
@@ -116,8 +139,8 @@ class AssistantText extends StatelessWidget {
             ),
           ),
         ),
-      if (onArtifactLink != null)
-        for (final uri in _previewLinks)
+      if (showFileLinks && onArtifactLink != null)
+        for (final uri in fileLinks)
           TextButton.icon(
             onPressed: () => onArtifactLink!(uri.toString()),
             icon: Icon(
