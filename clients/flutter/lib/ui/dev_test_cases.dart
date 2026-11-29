@@ -1,0 +1,270 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
+
+import 'components.dart';
+import 'theme.dart';
+
+/// Development builds only (`--dart-define=NOVA_DEV_TOOLS=true`, written by
+/// `tool/dev_keys.mjs`): a Settings section of one-tap capability checks.
+/// Release archives refuse every `NOVA_DEV_` define.
+const devToolsEnabled = bool.fromEnvironment('NOVA_DEV_TOOLS');
+
+/// One capability check: a self-contained prompt sent into a fresh chat. The
+/// expected tools and preconditions are shown so the tester can compare them
+/// with the chat's tool timeline.
+class DevCase {
+  const DevCase(
+    this.id,
+    this.category,
+    this.zh,
+    this.en, {
+    required this.tools,
+    this.needs,
+    this.androidOnly = false,
+  });
+  final String id, category, zh, en;
+  final List<String> tools;
+  final (String, String)? needs;
+  final bool androidOnly;
+}
+
+const devCaseCategories = <String, (String, String)>{
+  'file': ('文件', 'Files'),
+  'page': ('网页', 'Web page'),
+  'shell': ('Shell', 'Shell'),
+  'web': ('搜索与抓取', 'Search and fetch'),
+  'browser': ('浏览器', 'Browser'),
+  'schedule': ('定时任务', 'Schedules'),
+  'memory': ('记忆', 'Memory'),
+  'life': ('待办', 'To-dos'),
+  'calendar': ('日历与提醒', 'Calendar and reminders'),
+  'device': ('设备', 'Device'),
+  'connector': ('连接器', 'Connectors'),
+  'mcp': ('MCP', 'MCP'),
+  'phone': ('手机', 'Phone'),
+};
+
+const devCases = <DevCase>[
+  DevCase(
+    'file-roundtrip',
+    'file',
+    '在 /workspace/dev-test.txt 写三行：alpha、beta、gamma，然后读回来告诉我内容。',
+    'Write three lines to /workspace/dev-test.txt: alpha, beta, gamma. Then read it back and tell me what it says.',
+    tools: ['file.write', 'file.read'],
+  ),
+  DevCase(
+    'file-edit',
+    'file',
+    '把 /workspace/dev-test.txt 里的 beta 改成 BETA，再读一遍确认。',
+    'In /workspace/dev-test.txt change beta to BETA, then read it again to confirm.',
+    tools: ['file.edit', 'file.read'],
+    needs: ('先跑上一条写入', 'Run the write case first'),
+  ),
+  DevCase(
+    'page-checklist',
+    'page',
+    '写一个深色风格的周末 checklist 网页：五个可勾选项，顶部显示完成进度，打开给我看。',
+    'Build a dark weekend checklist page with five checkable items and a progress bar at the top, then open it for me.',
+    tools: ['file.write', 'file.inspect_html'],
+  ),
+  DevCase(
+    'shell-uname',
+    'shell',
+    '在本机 Linux 里运行 uname -a 和 python3 --version，把输出原样告诉我。',
+    'In the local Linux, run uname -a and python3 --version and tell me the output as is.',
+    tools: ['shell.execute'],
+  ),
+  DevCase(
+    'web-search',
+    'web',
+    '搜一下今天的科技新闻，挑三条给我，带来源。',
+    'Search today’s tech news and give me three items with sources.',
+    tools: ['web.search'],
+  ),
+  DevCase(
+    'web-fetch',
+    'web',
+    '读一下 https://example.com 这个网页，用一句话说它写了什么。',
+    'Read https://example.com and tell me in one sentence what it says.',
+    tools: ['web.fetch'],
+  ),
+  DevCase(
+    'browser-read',
+    'browser',
+    '用浏览器打开 https://news.ycombinator.com ，告诉我第一条的标题。',
+    'Open https://news.ycombinator.com in the browser and tell me the first headline.',
+    tools: ['browser.navigate', 'browser.read'],
+  ),
+  DevCase(
+    'browser-handoff',
+    'browser',
+    '用浏览器打开 https://github.com/login ，到需要输入密码的时候交给我。',
+    'Open https://github.com/login in the browser and hand it to me when a password is needed.',
+    tools: ['browser.navigate', 'browser.hand_to_user'],
+  ),
+  DevCase(
+    'schedule-create',
+    'schedule',
+    '每天早上 8 点提醒我喝水。',
+    'Remind me to drink water every day at 8 am.',
+    tools: ['schedule.create'],
+  ),
+  DevCase(
+    'schedule-list-delete',
+    'schedule',
+    '列出我现在的定时任务，然后把喝水提醒删掉。',
+    'List my schedules, then delete the drink-water reminder.',
+    tools: ['schedule.list', 'schedule.delete'],
+    needs: ('先跑上一条创建', 'Run the create case first'),
+  ),
+  DevCase(
+    'memory-remember',
+    'memory',
+    '记住，我对花生过敏。',
+    'Remember that I’m allergic to peanuts.',
+    tools: ['memory.remember'],
+  ),
+  DevCase(
+    'memory-recall',
+    'memory',
+    '你还记得我对什么过敏吗？',
+    'Do you remember what I’m allergic to?',
+    tools: ['memory.recall'],
+    needs: ('先跑「记住」', 'Run the remember case first'),
+  ),
+  DevCase(
+    'memory-forget',
+    'memory',
+    '把我花生过敏这条忘掉吧。',
+    'Forget that I’m allergic to peanuts.',
+    tools: ['memory.forget'],
+    needs: ('先跑「记住」', 'Run the remember case first'),
+  ),
+  DevCase(
+    'life-todo',
+    'life',
+    '加个待办：周五前寄回快递。然后列出我所有没做完的待办。',
+    'Add a to-do: send back the parcel by Friday. Then list all my open to-dos.',
+    tools: ['life.create', 'life.list'],
+  ),
+  DevCase(
+    'calendar-list',
+    'calendar',
+    '我这周日历上有什么安排？',
+    'What’s on my calendar this week?',
+    tools: ['calendar.list'],
+    needs: ('需日历权限', 'Needs calendar access'),
+  ),
+  DevCase(
+    'calendar-save',
+    'calendar',
+    '帮我在日历上加一条：本周六下午 2 点半，测试日程，一小时。',
+    'Add to my calendar: this Saturday 2:30 pm, Test event, one hour.',
+    tools: ['calendar.save'],
+    needs: ('需日历权限', 'Needs calendar access'),
+  ),
+  DevCase(
+    'reminders-list',
+    'calendar',
+    '看看我提醒事项里还有哪些没完成。',
+    'Which of my Reminders are still open?',
+    tools: ['reminders.list'],
+    needs: ('需提醒事项权限', 'Needs Reminders access'),
+  ),
+  DevCase(
+    'weather',
+    'device',
+    '现在外面天气怎么样？',
+    'What’s the weather like outside right now?',
+    tools: ['weather.now'],
+    needs: ('需定位权限', 'Needs location access'),
+  ),
+  DevCase(
+    'photos',
+    'device',
+    '我最近一个月拍的照片大概都是什么？',
+    'What have my photos from the last month mostly been about?',
+    tools: ['photos.summary'],
+    needs: ('需相册权限', 'Needs photo access'),
+  ),
+  DevCase(
+    'github-read',
+    'connector',
+    '在 GitHub 上找 flutter/flutter 仓库，读一下它的 README，用两句话介绍。',
+    'Find the flutter/flutter repository on GitHub, read its README and sum it up in two sentences.',
+    tools: ['github.search', 'github.read'],
+    needs: ('需连接 GitHub', 'Needs GitHub connected'),
+  ),
+  DevCase(
+    'notion-search',
+    'connector',
+    '在我的 Notion 里搜一下最近编辑过的页面，列出标题。',
+    'Search my Notion for recently edited pages and list their titles.',
+    tools: ['notion.search'],
+    needs: ('需连接 Notion', 'Needs Notion connected'),
+  ),
+  DevCase(
+    'mcp-tools',
+    'mcp',
+    '你现在接了哪些 MCP 工具？挑一个只读的调用一次给我看。',
+    'Which MCP tools are connected? Call one read-only tool once to show me.',
+    tools: ['mcp.*'],
+    needs: ('需添加 MCP 服务', 'Needs an MCP server'),
+  ),
+  DevCase(
+    'phone-number',
+    'phone',
+    '帮我查一下 12306 客服电话是多少，先别打。',
+    'Look up the 12306 customer service number, but don’t call yet.',
+    tools: ['phone.find_number'],
+    androidOnly: true,
+  ),
+];
+
+/// Lists [devCases] by category; tapping one hands its prompt to [onRun],
+/// which leaves this page and Settings for the new chat.
+class DevTestCasesPage extends StatelessWidget {
+  const DevTestCasesPage({
+    super.key,
+    required this.onRun,
+    this.language = 'zh',
+  });
+  final void Function(String prompt) onRun;
+  final String language;
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+
+  @override
+  Widget build(BuildContext context) {
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    final cases = devCases.where((c) => android || !c.androidOnly);
+    return NovaPage(
+      title: t('开发者测试', 'Developer tests'),
+      body: ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 32),
+        children: [
+          for (final MapEntry(key: category, value: label)
+              in devCaseCategories.entries)
+            if (cases.any((c) => c.category == category))
+              NovaSection(
+                header: t(label.$1, label.$2),
+                children: [
+                  for (final c in cases.where((c) => c.category == category))
+                    NovaTile(
+                      key: ValueKey('dev-case-${c.id}'),
+                      title: t(c.zh, c.en),
+                      subtitle: Text(
+                        [
+                          c.tools.join(' · '),
+                          if (c.needs case final needs?) t(needs.$1, needs.$2),
+                        ].join('  ·  '),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                      ),
+                      onTap: () => onRun(t(c.zh, c.en)),
+                    ),
+                ],
+              ),
+        ],
+      ),
+    );
+  }
+}

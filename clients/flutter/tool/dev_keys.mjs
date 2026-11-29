@@ -39,7 +39,7 @@ export function parseEnv(text) {
 }
 
 export function devDefines(fileValues, environment) {
-  const defines = { NOVA_DEV_KEYS: 'true' };
+  const defines = { NOVA_DEV_KEYS: 'true', NOVA_DEV_TOOLS: 'true' };
   for (const name of names) {
     const value = (environment[name] || fileValues[name] || '').trim();
     if (value) defines[`NOVA_DEV_${name}`] = value;
@@ -64,6 +64,6 @@ if (isMain) {
   const defines = devDefines(fileValues, process.env);
   writeFileSync(out, JSON.stringify(defines, null, 2) + '\n', { mode: 0o600 });
   chmodSync(out, 0o600);
-  const found = Object.keys(defines).filter((k) => k !== 'NOVA_DEV_KEYS');
+  const found = Object.keys(defines).filter((k) => k !== 'NOVA_DEV_KEYS' && k !== 'NOVA_DEV_TOOLS');
   console.log(`Wrote ${found.length} key(s) to ${out}: ${found.map((k) => k.slice(9)).join(', ') || 'none'}`);
 }

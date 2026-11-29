@@ -14,6 +14,7 @@ test('environment wins, unknown and empty names are dropped', () => {
   );
   assert.deepEqual(defines, {
     NOVA_DEV_KEYS: 'true',
+    NOVA_DEV_TOOLS: 'true',
     NOVA_DEV_DEEPSEEK_API_KEY: 'env',
     NOVA_DEV_ARK_API_KEY: 'ark',
   });

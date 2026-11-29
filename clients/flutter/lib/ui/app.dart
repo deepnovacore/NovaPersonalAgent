@@ -138,6 +138,7 @@ import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
 import 'quick_entry_page.dart';
+import 'dev_test_cases.dart';
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
@@ -1565,8 +1566,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   String? _artifactDraft;
 
   /// Opens an empty task, optionally with [draft] waiting in its composer for
-  /// the user to finish and send.
-  Future<void> _newChat({String? draft}) async {
+  /// the user to finish and send. [send] instead goes out at once, always in
+  /// a chat of its own (the developer test cases).
+  Future<void> _newChat({String? draft, String? send}) async {
     final host = agentCore;
     if (host == null || _creatingChat) return;
     setState(() => _creatingChat = true);
@@ -1587,11 +1589,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         true),
           )
           .toList();
-      final id =
-          empty.where((c) => c['id'] == taskChatId).firstOrNull?['id']
-              as String? ??
-          (empty.lastOrNull?['id'] as String?) ??
-          await host.store.create();
+      final id = send != null
+          ? await host.store.create()
+          : empty.where((c) => c['id'] == taskChatId).firstOrNull?['id']
+                    as String? ??
+                (empty.lastOrNull?['id'] as String?) ??
+                await host.store.create();
       if (mounted) {
         setState(() {
           taskChatId = id;
@@ -1606,6 +1609,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _artifactDraft = draft;
         }
       }
+      // The turn may run for minutes and reports its own failures; the
+      // chat is open either way, so it is not awaited here.
+      if (send != null) unawaited(_sendWhenShown(id, send));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1618,6 +1624,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }
     } finally {
       if (mounted) setState(() => _creatingChat = false);
+    }
+  }
+
+  Future<void> _sendWhenShown(String id, String text) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && chatId == id) {
+      await localConversation.currentState?.sendPreset(text);
     }
   }
 

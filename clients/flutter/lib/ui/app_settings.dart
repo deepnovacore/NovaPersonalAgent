@@ -59,6 +59,19 @@ extension _SettingsRoutes on _WorkbenchShellState {
       SettingsSection(_t('数据', 'Data'), [
         ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
       ]),
+      // Experience Spaces leave out most of the tools these cases check.
+      if (devToolsEnabled && agentCore != null && !_experience)
+        SettingsSection(
+          _t('开发者', 'Developer'),
+          [
+            (
+              'dev_tests',
+              _t('开发者测试', 'Developer tests'),
+              LucideIcons.flaskConical,
+            ),
+          ],
+          disabled: {if (busy) 'dev_tests'},
+        ),
     ];
   }
 
@@ -108,6 +121,18 @@ extension _SettingsRoutes on _WorkbenchShellState {
         );
         unawaited(_mcp.reload());
         if (mounted) _update(() => _modelRevision++);
+      case 'dev_tests':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => DevTestCasesPage(
+              language: language,
+              onRun: (prompt) {
+                Navigator.of(context).popUntil((route) => route.isFirst);
+                unawaited(_newChat(send: prompt));
+              },
+            ),
+          ),
+        );
       case 'quick_entry':
         await Navigator.of(context).push<void>(
           CupertinoPageRoute(

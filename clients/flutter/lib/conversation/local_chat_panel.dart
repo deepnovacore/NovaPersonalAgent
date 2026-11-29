@@ -1305,6 +1305,30 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     await widget.host.send(ConversationStore.mainId, text, approve: _approve);
   }
 
+  /// Sends [text] into this chat as the user, with the usual approvals; for
+  /// the developer test cases.
+  Future<void> sendPreset(String text) async {
+    if (!mounted) return;
+    void tell(String zh, String en) => ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(t(zh, en))));
+    if (widget.host.busy) {
+      tell(
+        '另一项任务正在处理，等它结束再试。',
+        'Another task is running. Try again when it finishes.',
+      );
+      return;
+    }
+    atBottom = true;
+    try {
+      await widget.host.send(widget.conversationId, text, approve: _approve);
+    } catch (_) {
+      if (mounted) {
+        tell('这条没发出去，等一下再试试。', 'That didn’t send. Try again in a moment.');
+      }
+    }
+  }
+
   Future<void> _send() async {
     final host = widget.host;
     if (host.busy && host.activeConversationId == widget.conversationId) {
