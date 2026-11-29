@@ -14,6 +14,7 @@ import 'draft_examples.dart';
 import 'strings.dart';
 import 'reason_copy.dart';
 import 'task_details.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'todo_editor.dart';
 
@@ -1442,15 +1443,24 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         MediaQuery.viewPaddingOf(context).bottom,
                   ),
                 ),
-                child: FloatingActionButton(
-                  // The Goals tab stays mounted beside other tabs' buttons.
-                  heroTag: null,
-                  tooltip: t('New $_kind'),
-                  onPressed: store.available ? _create : null,
-                  backgroundColor: store.available
+                child: NovaGlass(
+                  fallback: const BoxDecoration(),
+                  tint: store.available
                       ? Nova.accent
                       : Nova.accent.withValues(alpha: .25),
-                  child: const Icon(LucideIcons.plus, size: 26),
+                  child: FloatingActionButton(
+                    // The Goals tab stays mounted beside other tabs' buttons.
+                    heroTag: null,
+                    tooltip: t('New $_kind'),
+                    onPressed: store.available ? _create : null,
+                    // On glass the tint is the glass's own colour.
+                    backgroundColor: novaGlassAvailable
+                        ? Colors.transparent
+                        : store.available
+                        ? Nova.accent
+                        : Nova.accent.withValues(alpha: .25),
+                    child: const Icon(LucideIcons.plus, size: 26),
+                  ),
                 ),
               )
             : null,

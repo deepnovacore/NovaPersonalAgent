@@ -37,6 +37,7 @@ import '../ui/diary_page.dart';
 import '../ui/goals_page.dart';
 import '../ui/home_tab_bar.dart';
 import '../ui/components.dart';
+import '../ui/glass.dart';
 import '../ui/theme.dart';
 import '../ui/my_overview.dart';
 import '../ui/profile/profile_detail_sheet.dart' show ProfileSourceRow;
@@ -2330,8 +2331,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-            child: DecoratedBox(
-              decoration: novaFloating(context, radius: 28),
+            child: NovaGlass(
+              fallback: novaFloating(context, radius: 28),
+              radius: 28,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   dictation != null ? 6 : 18,

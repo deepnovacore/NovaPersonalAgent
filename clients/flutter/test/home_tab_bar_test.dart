@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nova_mobile/ui/glass_capsule.dart';
+import 'package:nova_mobile/ui/glass.dart';
 import 'package:nova_mobile/ui/home_tab_bar.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
@@ -242,7 +242,7 @@ void main() {
               as Map<Object?, Object?>,
         );
         messenger.setMockMethodCallHandler(
-          MethodChannel('nova/glass/capsule/${args['id']}'),
+          MethodChannel('nova/glass/${args['id']}'),
           (call) async => updates.add(call.arguments),
         );
       }
@@ -269,7 +269,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(NovaGlassCapsule), findsOneWidget);
+    expect(find.byType(NovaGlassSurface), findsOneWidget);
     expect(created.single['selected'], HomeTab.chat.index);
     expect(created.single['count'], HomeTab.values.length);
 

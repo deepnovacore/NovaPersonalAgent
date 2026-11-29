@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../persona/persona.dart' show activeAssistantName, assistantNameIn;
 import '../persona/user_name.dart' show activeUserName, tabUserName;
-import 'glass_capsule.dart';
+import 'glass.dart';
 import 'home_tab_icons.dart';
 import 'theme.dart';
 
@@ -140,28 +140,14 @@ class BottomAppBarTabs extends StatelessWidget {
     );
   }
 
-  /// iOS 26: native Liquid Glass under the same Flutter keys. The glass
-  /// casts its own shadow; Increase Contrast adds the hairline the opaque
-  /// capsule has.
-  Widget _glass(BorderRadius shape, bool contrast, Widget keys) => DecoratedBox(
+  /// iOS 26: native Liquid Glass under the same Flutter keys, with the
+  /// selection droplet. The glass casts its own shadow.
+  Widget _glass(BorderRadius shape, bool contrast, Widget keys) => NovaGlass(
     key: const ValueKey('home-capsule'),
-    position: DecorationPosition.foreground,
-    decoration: BoxDecoration(
-      borderRadius: shape,
-      border: contrast ? Border.all(color: Nova.separator) : null,
-    ),
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        NovaGlassCapsule(
-          count: HomeTab.values.length,
-          selected: tab.index,
-          dark: Nova.dark,
-          accent: Nova.accent,
-        ),
-        keys,
-      ],
-    ),
+    fallback: const BoxDecoration(),
+    keys: HomeTab.values.length,
+    selected: tab.index,
+    child: SizedBox.expand(child: keys),
   );
 
   /// Lifted a step above the page in the dark, where a shadow says little.

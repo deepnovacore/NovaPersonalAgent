@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../persona/persona.dart';
 import 'pet_avatar.dart';
+import 'glass.dart';
 import 'theme.dart';
 
 /// Height of [NovaHomeHeader] below the status bar.
@@ -534,41 +535,54 @@ class HeaderKey extends StatelessWidget {
   Widget build(BuildContext context) {
     final tint = color ?? Nova.text;
     final enabled = onPressed != null;
+    final glass = novaGlassAvailable;
+    final key44 = InkWell(
+      onTap: onPressed,
+      child: SizedBox.square(
+        dimension: 44,
+        child: ExcludeSemantics(
+          child: Transform.flip(
+            flipX: mirror,
+            child: Icon(
+              icon,
+              size: 21,
+              color: filled
+                  ? Nova.onAccent
+                  : enabled
+                  ? tint
+                  : Nova.tertiary,
+            ),
+          ),
+        ),
+      ),
+    );
     return Tooltip(
       message: tooltip,
       child: Semantics(
         button: true,
         enabled: enabled,
         label: tooltip,
-        child: Material(
-          color: filled ? tint : Nova.cell,
-          shape: CircleBorder(
-            side: filled
-                ? BorderSide.none
-                : BorderSide(color: Nova.separator, width: .6),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            child: SizedBox.square(
-              dimension: 44,
-              child: ExcludeSemantics(
-                child: Transform.flip(
-                  flipX: mirror,
-                  child: Icon(
-                    icon,
-                    size: 21,
-                    color: filled
-                        ? Nova.onAccent
-                        : enabled
-                        ? tint
-                        : Nova.tertiary,
-                  ),
+        child: glass
+            ? NovaGlass(
+                fallback: const BoxDecoration(),
+                tint: filled ? tint : null,
+                child: Material(
+                  type: MaterialType.transparency,
+                  shape: const CircleBorder(),
+                  clipBehavior: Clip.antiAlias,
+                  child: key44,
                 ),
+              )
+            : Material(
+                color: filled ? tint : Nova.cell,
+                shape: CircleBorder(
+                  side: filled
+                      ? BorderSide.none
+                      : BorderSide(color: Nova.separator, width: .6),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: key44,
               ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -594,39 +608,47 @@ class NovaSegments<T extends Enum> extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 240),
-    child: CupertinoSlidingSegmentedControl<T>(
-      groupValue: selected,
-      backgroundColor: Nova.cell,
-      // Dark sheetCell equals cell, which would hide the selection.
-      thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
-      padding: const EdgeInsets.all(3),
-      children: {
-        for (final value in values)
-          value: Padding(
-            key: keyPrefix == null
-                ? null
-                : ValueKey('$keyPrefix.${value.name}'),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            child: Text(
-              label(value),
-              maxLines: 1,
-              overflow: TextOverflow.fade,
-              softWrap: false,
-              style: TextStyle(
-                color: Nova.text,
-                fontSize: 13,
-                fontWeight: value == selected
-                    ? FontWeight.w600
-                    : FontWeight.normal,
+    child: _track(
+      CupertinoSlidingSegmentedControl<T>(
+        groupValue: selected,
+        // On glass the track is the glass itself.
+        backgroundColor: novaGlassAvailable ? Colors.transparent : Nova.cell,
+        // Dark sheetCell equals cell, which would hide the selection.
+        thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
+        padding: const EdgeInsets.all(3),
+        children: {
+          for (final value in values)
+            value: Padding(
+              key: keyPrefix == null
+                  ? null
+                  : ValueKey('$keyPrefix.${value.name}'),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Text(
+                label(value),
+                maxLines: 1,
+                overflow: TextOverflow.fade,
+                softWrap: false,
+                style: TextStyle(
+                  color: Nova.text,
+                  fontSize: 13,
+                  fontWeight: value == selected
+                      ? FontWeight.w600
+                      : FontWeight.normal,
+                ),
               ),
             ),
-          ),
-      },
-      onValueChanged: (value) {
-        if (value == null || value == selected) return;
-        FocusManager.instance.primaryFocus?.unfocus();
-        onSelect(value);
-      },
+        },
+        onValueChanged: (value) {
+          if (value == null || value == selected) return;
+          FocusManager.instance.primaryFocus?.unfocus();
+          onSelect(value);
+        },
+      ),
     ),
   );
+
+  /// iOS 26: the track is Liquid Glass; elsewhere the control draws its own.
+  static Widget _track(Widget control) => novaGlassAvailable
+      ? NovaGlass(fallback: const BoxDecoration(), radius: 9, child: control)
+      : control;
 }
