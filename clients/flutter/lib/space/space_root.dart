@@ -1,4 +1,6 @@
 import 'push_invitation_dialog.dart';
+import '../dev/demo_seed.dart';
+import '../ui/dev_test_cases.dart' show devToolsEnabled;
 import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
 import '../persona/persona.dart';
@@ -219,6 +221,22 @@ class _SpaceRootState extends State<SpaceRoot> {
     await catalog.select(id, ignoreMissing: true);
   }
 
+  /// A seeded demo Space (developer builds): its files are written before
+  /// the catalog selects it, so no store opens on an empty snapshot first.
+  Future<bool> _openSeeded(
+    SpaceRecord space,
+    Future<void> Function() prepare,
+  ) async {
+    if (!await _confirmLeave()) return false;
+    await prepare();
+    _closePages();
+    await catalog.add(space);
+    return true;
+  }
+
+  Widget _demoSeeds(Widget child) =>
+      devToolsEnabled ? DemoSeedScope(open: _openSeeded, child: child) : child;
+
   /// Pages pushed from the Space being left (its settings, 「Nova 的样子」)
   /// go with it rather than outliving its stores.
   void _closePages() {
@@ -333,26 +351,28 @@ class _SpaceRootState extends State<SpaceRoot> {
                 leave: _leave,
                 child: SpaceSamplesScope(
                   open: _samples,
-                  child: KeyedSubtree(
-                    key: ValueKey(selected.id),
-                    child: selected.mode == SpaceMode.standalone
-                        ? widget.standalonePageBuilder(
-                            selected,
-                            () => unawaited(_requestSelect(null)),
-                          )
-                        : widget.clientBuilder?.call(selected) ??
-                              SpaceClientScreen(
-                                space: selected,
-                                onSwitchSpace: () =>
-                                    unawaited(_requestSelect(null)),
-                                drafts: _drafts.putIfAbsent(
-                                  selected.id,
-                                  () => {},
+                  child: _demoSeeds(
+                    KeyedSubtree(
+                      key: ValueKey(selected.id),
+                      child: selected.mode == SpaceMode.standalone
+                          ? widget.standalonePageBuilder(
+                              selected,
+                              () => unawaited(_requestSelect(null)),
+                            )
+                          : widget.clientBuilder?.call(selected) ??
+                                SpaceClientScreen(
+                                  space: selected,
+                                  onSwitchSpace: () =>
+                                      unawaited(_requestSelect(null)),
+                                  drafts: _drafts.putIfAbsent(
+                                    selected.id,
+                                    () => {},
+                                  ),
+                                  audio: widget.audio,
+                                  requestMicrophone: widget.requestMicrophone,
+                                  audioOwner: widget.audioOwner,
                                 ),
-                                audio: widget.audio,
-                                requestMicrophone: widget.requestMicrophone,
-                                audioOwner: widget.audioOwner,
-                              ),
+                    ),
                   ),
                 ),
               );
