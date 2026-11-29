@@ -278,10 +278,19 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: session,
-    builder: (context, _) => widget.compact ? _compact() : _full(),
-  );
+  Widget build(BuildContext context) {
+    // The floating call window wears the same palette as this screen.
+    final dark = CallPalette.of(context).dark;
+    if (session.presentationDark != dark) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) session.presentationDark = dark;
+      });
+    }
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) => widget.compact ? _compact() : _full(),
+    );
+  }
 
   Widget _compact() => Material(
     key: const ValueKey('voice-compact-bar'),
@@ -449,11 +458,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                 }),
               ),
             ],
-            Expanded(
-              child: _nativePip
-                  ? Center(child: _pipSource(110, 58))
-                  : const SizedBox(height: 44),
-            ),
+            const Expanded(child: SizedBox(height: 44)),
             // Voice settings cannot change a running call, so they only show
             // between calls.
             if (!session.active && !session.connecting)
@@ -485,21 +490,30 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                         // paint at full size on a 6.1-inch phone.
                         : (constraints.maxHeight * .52).clamp(190.0, 300.0),
                     width: double.infinity,
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: session.audioLevel,
-                      builder: (context, level, _) => VoicePetVisual(
-                        petAvatar: widget.petAvatar,
-                        status:
-                            widget.startupError != null || session.error != null
-                            ? 'error'
-                            : session.muted
-                            ? 'muted'
-                            : session.status,
-                        inputLevel: session.muted ? 0 : level,
-                        isUserSpeaking: session.isUserSpeaking,
-                        isPlaying: session.isPlaying,
-                        clips: _clips,
-                      ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        // iOS needs a visible source view to float the call
+                        // from; a small one hides under the portrait.
+                        if (_nativePip) _pipSource(24, 24),
+                        ValueListenableBuilder<double>(
+                          valueListenable: session.audioLevel,
+                          builder: (context, level, _) => VoicePetVisual(
+                            petAvatar: widget.petAvatar,
+                            status:
+                                widget.startupError != null ||
+                                    session.error != null
+                                ? 'error'
+                                : session.muted
+                                ? 'muted'
+                                : session.status,
+                            inputLevel: session.muted ? 0 : level,
+                            isUserSpeaking: session.isUserSpeaking,
+                            isPlaying: session.isPlaying,
+                            clips: _clips,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   SizedBox(height: tight ? 4 : 14),

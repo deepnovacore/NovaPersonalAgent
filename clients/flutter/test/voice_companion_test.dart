@@ -127,6 +127,7 @@ void main() {
         'muted': true,
         'status': 'listening',
         'language': 'zh',
+        'dark': false,
       });
       await sub.cancel();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

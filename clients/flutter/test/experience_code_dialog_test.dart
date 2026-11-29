@@ -115,7 +115,7 @@ void main() {
       addTearDown(restarted.dispose);
       await open(other, restarted);
       expect(
-        find.text('All Spaces on this device can use the experience service.'),
+        find.text('Active on this device.'),
         findsOneWidget,
       );
       expect(find.byType(TextField), findsNothing);
@@ -141,6 +141,9 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsOneWidget);
+      // Title, field and buttons only: no explainer, no character counter.
+      expect(find.textContaining('Redeem once'), findsNothing);
+      expect(find.text('0/128'), findsNothing);
       expect(redemptions, 3);
       await tester.pumpWidget(const SizedBox.shrink());
     },

@@ -267,13 +267,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// has none of its own ([VoiceSettings.suggestedFastLlm]).
   (FastLlmProtocol, VoiceServiceConfiguration)? _suggestedForebrain;
 
-  /// Whether the thinking fields still hold [_suggestedForebrain] as filled.
-  bool get _forebrainSuggested =>
-      _suggestedForebrain != null &&
-      !_draft.localFastLlm &&
-      _llm.endpoint.text == _suggestedForebrain!.$2.endpoint &&
-      _llm.model.text == _suggestedForebrain!.$2.model;
-
   /// Rebuilds the provider menu when the fields are filled for the user.
   int _forebrainFilled = 0;
   StreamSubscription<LocalModelEvent>? _localEvents;
@@ -355,22 +348,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             style: NovaText.caption.copyWith(color: Nova.red),
           ),
         )
-      : Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Text(
-            asr
-                ? t(
-                    '在这台手机上识别，录音不会离开手机。',
-                    'Recognized on this phone; audio never leaves it.',
-                  )
-                : t(
-                    '在这台手机上朗读，文字不会离开手机。',
-                    'Read aloud on this phone; text never leaves it.',
-                  ),
-            key: ValueKey(asr ? 'ASR.local' : 'TTS.local'),
-            style: NovaText.caption,
-          ),
-        );
+      : const SizedBox.shrink();
   SpeechPhase get _previewPhase =>
       _speech?.tag == _previewTag ? _speech!.phase : SpeechPhase.idle;
 
@@ -1219,18 +1197,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   String get _speakTitle =>
       t('语音合成 · 文字转语音', 'Speech synthesis · text to speech');
 
-  /// Said once, under everything, instead of inside each service.
-  Widget _servicesNote() => Padding(
-    padding: const EdgeInsets.only(top: 24),
-    child: Text(
-      t(
-        '请使用你有权访问的服务、模型和凭据，费用以服务商账户为准。',
-        'Use services, models and keys you may access; charges follow your provider account.',
-      ),
-      style: NovaText.caption,
-    ),
-  );
-
   /// What most people never change, folded inside the service it belongs
   /// to: its model and address, with what is in use now as the subtitle.
   Widget _advanced(String slot, List<Widget> fields, {String? summary}) =>
@@ -1584,27 +1550,18 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       const SizedBox(height: 12),
     ],
     _fields('fastLlm', _llm, custom: _forebrainPreset == null),
-    Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Text(
-        _forebrainPreset == null &&
-                _draft.fastLlmProtocol == FastLlmProtocol.arkResponses
-            ? t(
-                '填写完整的 Ark /responses 地址。长任务仍交给手机后脑。',
-                'Use the full Ark /responses URL. Longer tasks stay with the phone brain.',
-              )
-            : _forebrainSuggested
-            ? t(
-                '先用你已配好密钥的模型，随时可以换。',
-                'Using a model you already have a key for; change it any time.',
-              )
-            : t(
-                '通话里的回答由它来想，长任务仍交给手机后脑。',
-                'It answers in calls; longer tasks stay with the phone brain.',
-              ),
-        style: NovaText.caption,
+    if (_forebrainPreset == null &&
+        _draft.fastLlmProtocol == FastLlmProtocol.arkResponses)
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(
+          t(
+            '填写完整的 Ark /responses 地址。长任务仍交给手机后脑。',
+            'Use the full Ark /responses URL. Longer tasks stay with the phone brain.',
+          ),
+          style: NovaText.caption,
+        ),
       ),
-    ),
   ];
 
   /// Step by step: hear, think, speak. Speaking is the reading voice, set on
@@ -1632,15 +1589,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   /// On-device: both halves on the phone, or the download that gets them.
   List<Widget> _offlineFields() => [
-    _section(_listenTitle),
     _localNote(asr: true),
-    _section(_speakTitle),
     _localNote(asr: false),
-    if (_speech != null && !_localMissing(asr: false)) ...[
-      const SizedBox(height: 8),
-      Align(alignment: Alignment.centerLeft, child: _previewButton()),
-      if (_previewError != null) _previewNotice(),
-    ],
     ..._voicePackOffer(),
     ..._offlineThinkFields(),
   ];
@@ -2064,10 +2014,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                   ),
                   const SizedBox(height: 12),
                   ..._asrFields(),
-                  _servicesNote(),
                 ] else if (widget.speechOnly) ...[
                   ..._readingFields(),
-                  _servicesNote(),
                 ] else ...[
                   if (!kIsWeb &&
                       defaultTargetPlatform == TargetPlatform.android)
@@ -2113,7 +2061,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                     CallMode.stepwise => _stepwiseFields(),
                     CallMode.offline => _offlineFields(),
                   },
-                  _servicesNote(),
                 ],
                 if (_error != null)
                   Padding(

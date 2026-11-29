@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import '../local_models/local_runtime.dart';
 import '../memory/local_memory_store.dart';
 import '../memory/local_memory_tools.dart';
 import '../persona/persona.dart';
@@ -214,7 +215,21 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<String>? _companionEvents;
   Future<void>? _startingCompanion;
   bool _companionAttempted = false, _backgroundReady = false;
-  (bool, String)? _publishedPresentation;
+
+  /// Keeps on-device speech running while the call goes on behind Picture in Picture.
+  void Function()? _releaseBackgroundSpeech;
+  (bool, String, bool)? _publishedPresentation;
+
+  /// Whether the call screen is in its night palette; the floating call
+  /// window follows it, not the system appearance.
+  bool get presentationDark => _presentationDark;
+  bool _presentationDark = false;
+  set presentationDark(bool value) {
+    if (value == _presentationDark) return;
+    _presentationDark = value;
+    _changed();
+  }
+
   bool floatingSupported = false, floatingActive = false;
   Future<bool> Function()? onRestorePresentation;
   Future<bool> minimizeToFloating() async {
@@ -369,12 +384,17 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   void _changed() {
     if (active &&
         _backgroundReady &&
-        _publishedPresentation != (muted, status)) {
-      _publishedPresentation = (muted, status);
+        _publishedPresentation != (muted, status, _presentationDark)) {
+      _publishedPresentation = (muted, status, _presentationDark);
       final epoch = _epoch;
       unawaited(
         companion!
-            .update(muted: muted, status: status, language: _language)
+            .update(
+              muted: muted,
+              status: status,
+              language: _language,
+              dark: _presentationDark,
+            )
             .catchError((Object _) {
               if (epoch == _epoch && active) {
                 return _fail('call_controls_failed');
@@ -534,6 +554,11 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       _backgroundReady = companion != null;
+      if (_backgroundReady) {
+        _releaseBackgroundSpeech?.call();
+        _releaseBackgroundSpeech = LocalRuntime.instance
+            .holdSpeechInBackground();
+      }
       connecting = false;
       active = true;
       muted = false;
@@ -1522,6 +1547,8 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     _startingCompanion = null;
     _backgroundReady = false;
+    _releaseBackgroundSpeech?.call();
+    _releaseBackgroundSpeech = null;
     _publishedPresentation = null;
     floatingActive = floatingSupported = false;
     if (_companionAttempted) {

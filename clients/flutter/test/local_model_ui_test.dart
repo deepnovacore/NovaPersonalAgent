@@ -991,7 +991,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('On-device').last);
       await tester.pumpAndSettle();
-      expect(_key('ASR.local'), findsOneWidget);
+      expect(_key('ASR.local'), findsNothing);
       expect(_key('ASR.endpoint'), findsNothing);
       expect(_key('ASR.model'), findsNothing);
       expect(_key('ASR.credentials'), findsNothing);
@@ -1011,7 +1011,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('On-device').last);
       await tester.pumpAndSettle();
-      expect(_key('ASR.local'), findsOneWidget);
+      expect(_key('ASR.local'), findsNothing);
     });
 
     _FakeManager packInstalled() => _FakeManager()
@@ -1032,8 +1032,8 @@ void main() {
         expect(_key('pipeline.tab.offline'), findsOneWidget);
         await tester.tap(_key('pipeline.tab.offline'));
         await tester.pumpAndSettle();
-        expect(_key('ASR.local'), findsOneWidget);
-        expect(_key('TTS.local'), findsOneWidget);
+        expect(_key('ASR.local'), findsNothing);
+        expect(_key('TTS.local'), findsNothing);
         expect(_key('asr.provider'), findsNothing);
         // Switching on-device off: the cloud recognition chosen before returns.
         await tester.tap(_key('pipeline.tab.offline'));
@@ -1376,7 +1376,7 @@ void main() {
         tester.getTopLeft(_key('TTS.autoRead')).dy,
         lessThan(tester.getTopLeft(_key('tts.source.local')).dy),
       );
-      expect(_key('TTS.local'), findsOneWidget);
+      expect(_key('TTS.local'), findsNothing);
       expect(_key('tts.provider'), findsNothing);
       expect(find.textContaining('use this voice too'), findsOneWidget);
       // A cloud voice without a key says the phone's own voice reads meanwhile.
@@ -1387,7 +1387,7 @@ void main() {
       expect(_key('TTS.endpoint'), findsNothing);
       await tester.tap(_key('tts.source.local'));
       await tester.pumpAndSettle();
-      expect(_key('TTS.local'), findsOneWidget);
+      expect(_key('TTS.local'), findsNothing);
     });
 
     testWidgets('a phone that cannot run the pack is not offered it', (
@@ -1458,7 +1458,7 @@ void main() {
           ..put(iosDefaultTtsId, LocalModelState.installed);
         await tester.pumpAndSettle();
         expect(_key('ASR.localMissing'), findsNothing);
-        expect(_key('ASR.local'), findsOneWidget);
+        expect(_key('ASR.local'), findsNothing);
         expect(find.textContaining('not on this phone yet'), findsNothing);
         await tester.tap(_key('voice.save'));
         await tester.pumpAndSettle();

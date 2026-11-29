@@ -203,7 +203,13 @@ void main() {
         expect(find.text('Model services'), findsOneWidget);
         await tester.tap(find.text('Experience code'));
         await tester.pumpAndSettle();
-        expect(find.text('Enter experience code'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is TextField && w.decoration?.hintText == 'Experience code',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Enable'), findsNothing);
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();

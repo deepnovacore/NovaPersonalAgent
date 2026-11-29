@@ -359,10 +359,35 @@ class LocalRuntime with WidgetsBindingObserver {
   int get speechEpoch => _speechEpoch;
 
   /// [ensureCurrent] for a request that read [speechEpoch].
-  void ensureSpeechCurrent(int epoch) => _ensure(epoch, _speechEpoch);
+  void ensureSpeechCurrent(int epoch) =>
+      _ensure(epoch, _speechEpoch, speech: true);
 
-  void _ensure(int read, int current) {
-    if (_background) {
+  /// Calls that keep running behind Picture in Picture. Speech runs on the CPU, which iOS
+  /// allows with background audio, so while one is held recognition and reading aloud go on
+  /// in the background; the chat model still runs only in the foreground (no GPU there).
+  int _backgroundSpeechHolds = 0;
+
+  /// Keeps on-device speech usable in the background until the returned release runs.
+  void Function() holdSpeechInBackground() {
+    _backgroundSpeechHolds++;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _backgroundSpeechHolds--;
+      // Left behind in the background: free what the call kept loaded.
+      if (_backgroundSpeechHolds == 0 && _background) {
+        _speechEpoch++;
+        if (_speechUsed) {
+          _speechUsed = false;
+          unawaited(speech.unload().catchError((_) {}));
+        }
+      }
+    };
+  }
+
+  void _ensure(int read, int current, {bool speech = false}) {
+    if (_background && !(speech && _backgroundSpeechHolds > 0)) {
       throw const LocalModelException('local_model_background', '本地模型只在前台运行');
     }
     if (read != current) {
@@ -532,8 +557,21 @@ class LocalRuntime with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      unawaited(unloadAll());
+      unawaited(_backgroundSpeechHolds > 0 ? _unloadLlm() : unloadAll());
     }
+  }
+
+  /// [unloadAll] for the chat model only: a call held in the background keeps its speech.
+  Future<void> _unloadLlm() {
+    _epoch++;
+    final teardown = _llmQueue.then((_) async {
+      if (_loadedLlm == null) return;
+      _loadedLlm = null;
+      await _engine(llm.cancel).catchError((_) {});
+      await _engine(llm.unload).catchError((_) {});
+    });
+    _llmQueue = teardown;
+    return teardown;
   }
 
   /// Never tears down the LLM: that would end the reply being written with `cancelled`, the

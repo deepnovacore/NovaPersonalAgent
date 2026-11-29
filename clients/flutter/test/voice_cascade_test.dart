@@ -12,6 +12,7 @@ import 'package:nova_mobile/voice/cascaded/speech_adapters.dart';
 class FakeAsr implements CascadeAsr {
   final inputs = <Uint8List>[];
   bool finalResult = true;
+  List<CascadeTranscript>? results;
   Completer<void>? gate;
   @override
   Stream<CascadeTranscript> transcribe(
@@ -20,6 +21,11 @@ class FakeAsr implements CascadeAsr {
   ) async* {
     inputs.add(pcm);
     if (gate != null) await gate!.future;
+    final scripted = results;
+    if (scripted != null) {
+      yield* Stream.fromIterable(scripted);
+      return;
+    }
     yield CascadeTranscript('heard', isFinal: finalResult);
   }
 }
@@ -130,6 +136,123 @@ void main() {
       expect(() => a.feed(Uint8List(3)), throwsA(isA<CascadeFailure>()));
     },
   );
+  test('fillers and punctuation alone count as nothing heard', () {
+    for (final text in [
+      '嗯',
+      '嗯。',
+      '嗯嗯，',
+      ' 啊 ',
+      '呃…',
+      'Um.',
+      'hmm',
+      '嗯，um',
+      '',
+      '。',
+    ]) {
+      expect(isFillerTranscript(text), true, reason: text);
+    }
+    for (final text in ['嗯，好的', '对', 'OK', '哦我知道了', 'um, yes', 'M', '嗯嗯好']) {
+      expect(isFillerTranscript(text), false, reason: text);
+    }
+  });
+
+  test(
+    'a filler the recogniser hears gets no transcript and no reply',
+    () async {
+      final asr = FakeAsr()
+        ..results = const [
+          CascadeTranscript('嗯', isFinal: false),
+          CascadeTranscript('嗯。', isFinal: true, replace: true),
+        ];
+      final llm = FakeLlm();
+      final p = CascadedVoiceProvider(
+        asr: asr,
+        llm: llm,
+        tts: FakeTts(),
+        endpointing: SilenceEndpointing(minSpeechMs: 64, silenceEndMs: 64),
+      );
+      final events = <VoiceEvent>[];
+      p.events.listen(events.add);
+      await p.connect(epoch: 1, instructions: 'brief');
+      await p.sendAudio(sound(3));
+      await p.sendAudio(sound(3, 0));
+      await until(() => asr.inputs.isNotEmpty);
+      await pumpEventQueue();
+      expect(events.where((e) => e.kind == VoiceEventKind.transcript), isEmpty);
+      expect(
+        events.where((e) => e.kind == VoiceEventKind.responseStart),
+        isEmpty,
+      );
+      expect(llm.messages, isEmpty);
+      expect(
+        events.where((e) => e.code == 'turn_invalid').single.itemId,
+        isNotNull,
+      );
+      await p.close();
+    },
+  );
+
+  test('words withdrawn into a filler are taken back', () async {
+    final asr = FakeAsr()
+      ..results = const [
+        CascadeTranscript('好的', isFinal: false),
+        CascadeTranscript('嗯', isFinal: true, replace: true),
+      ];
+    final p = CascadedVoiceProvider(
+      asr: asr,
+      llm: FakeLlm(),
+      tts: FakeTts(),
+      endpointing: SilenceEndpointing(minSpeechMs: 64, silenceEndMs: 64),
+    );
+    final events = <VoiceEvent>[];
+    p.events.listen(events.add);
+    await p.connect(epoch: 1, instructions: 'brief');
+    await p.sendAudio(sound(3));
+    await p.sendAudio(sound(3, 0));
+    await until(() => events.any((e) => e.code == 'turn_invalid'));
+    final shown = events.where((e) => e.kind == VoiceEventKind.transcript);
+    expect(shown.map((e) => e.text), ['好的', '']);
+    expect(shown.last.replace && shown.last.isFinal, true);
+    await p.close();
+  });
+
+  test('a sentence that starts with a filler is shown whole', () async {
+    final asr = FakeAsr()
+      ..results = const [
+        CascadeTranscript('嗯', isFinal: false),
+        CascadeTranscript('，好的', isFinal: true, replace: false),
+      ];
+    final p = CascadedVoiceProvider(
+      asr: asr,
+      llm: FakeLlm(),
+      tts: FakeTts(),
+      endpointing: SilenceEndpointing(minSpeechMs: 64, silenceEndMs: 64),
+    );
+    final events = <VoiceEvent>[];
+    p.events.listen(events.add);
+    await p.connect(epoch: 1, instructions: 'brief');
+    await p.sendAudio(sound(3));
+    await p.sendAudio(sound(3, 0));
+    await until(() => events.any((e) => e.kind == VoiceEventKind.responseEnd));
+    final shown = events
+        .where((e) => e.kind == VoiceEventKind.transcript)
+        .single;
+    expect(shown.text, '嗯，好的');
+    expect(shown.replace, true);
+    expect(shown.isFinal, true);
+    await p.close();
+  });
+
+  test('a burst shorter than 192 ms does not start speech', () {
+    final endpoint = SilenceEndpointing();
+    // 160 ms of sound, then silence.
+    expect(
+      endpoint.feed(Uint8List.fromList([...sound(5), ...sound(30, 0)])),
+      isEmpty,
+    );
+    expect(endpoint.feed(sound(6)).map((e) => e.kind).first, 'start');
+  });
+
   test('endpoint to ASR final to fast LLM to segmented PCM audio', () async {
     final asr = FakeAsr(), llm = FakeLlm(), tts = FakeTts();
     final p = CascadedVoiceProvider(
