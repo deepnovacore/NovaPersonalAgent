@@ -265,8 +265,8 @@ class DevTestCasesPage extends StatelessWidget {
                   ),
                   subtitle: Text(
                     t(
-                      '新建独立 Space，写入对话、记忆和待办后切过去',
-                      'Creates a standalone Space with chats, memories and to-dos, then opens it',
+                      '新建独立 Space，写入对话、记忆、待办及可选的时间线/日记后切过去',
+                      'Creates a standalone Space with chats, memories, to-dos, and optional timeline/diary, then opens it',
                     ),
                     style: TextStyle(color: Nova.tertiary, fontSize: 12),
                   ),
@@ -317,46 +317,60 @@ Future<String?> Function() pickDemoSeed = () async {
   return handle.readAsString();
 };
 
+bool _importingDemoSeed = false;
+
 /// Reads a seed file, compiles it for today and opens it as a new Space.
 Future<void> importDemoSeed(
   BuildContext context,
   DemoSeedScope seeds,
   String Function(String zh, String en) t,
 ) async {
-  final messenger = ScaffoldMessenger.of(context);
-  void tell(String text) =>
-      messenger.showSnackBar(SnackBar(content: Text(text)));
-  final DemoSeed seed;
+  if (_importingDemoSeed) return;
+  _importingDemoSeed = true;
   try {
-    final raw = await pickDemoSeed();
-    if (raw == null) return;
-    seed = DemoSeed.compile(
-      jsonDecode(raw) as Map<String, dynamic>,
-      DateTime.now(),
+    final messenger = ScaffoldMessenger.of(context);
+    void tell(String text) =>
+        messenger.showSnackBar(SnackBar(content: Text(text)));
+    final DemoSeed seed;
+    try {
+      final raw = await pickDemoSeed();
+      if (raw == null) return;
+      seed = DemoSeed.compile(
+        jsonDecode(raw) as Map<String, dynamic>,
+        DateTime.now(),
+      );
+    } catch (e) {
+      tell(t('这个 seed 读不了：$e', 'That seed can’t be read: $e'));
+      return;
+    }
+    try {
+      if (!await openDemoSeed(seeds, seed)) return;
+    } catch (e) {
+      tell(t('灌入失败：$e', 'Seeding failed: $e'));
+      return;
+    }
+    tell(
+      [
+        [
+          t(
+            '已打开「${seed.name}」：${seed.turns} 轮对话',
+            'Opened “${seed.name}”: ${seed.turns} turns',
+          ),
+          if (seed.timelineCount > 0)
+            t('${seed.timelineCount} 张时间线', '${seed.timelineCount} timeline'),
+          if (seed.diaryCount > 0)
+            t('${seed.diaryCount} 篇日记', '${seed.diaryCount} diary'),
+        ].join(t('、', ', ')),
+        if (seed.skipped > 0)
+          t(
+            '${seed.skipped} 轮还没到时间，没写入',
+            '${seed.skipped} later today were left out',
+          ),
+        if (seed.weekdayMismatch case final day?)
+          t('语料按 $day 写，今天不是', 'written for a $day, today isn’t'),
+      ].join(t('；', '; ')),
     );
-  } catch (e) {
-    tell(t('这个 seed 读不了：$e', 'That seed can’t be read: $e'));
-    return;
+  } finally {
+    _importingDemoSeed = false;
   }
-  try {
-    if (!await openDemoSeed(seeds, seed)) return;
-  } catch (e) {
-    tell(t('灌入失败：$e', 'Seeding failed: $e'));
-    return;
-  }
-  tell(
-    [
-      t(
-        '已打开「${seed.name}」：${seed.turns} 轮对话',
-        'Opened “${seed.name}”: ${seed.turns} turns',
-      ),
-      if (seed.skipped > 0)
-        t(
-          '${seed.skipped} 轮还没到时间，没写入',
-          '${seed.skipped} later today were left out',
-        ),
-      if (seed.weekdayMismatch case final day?)
-        t('语料按 $day 写，今天不是', 'written for a $day, today isn’t'),
-    ].join(t('；', '; ')),
-  );
 }
