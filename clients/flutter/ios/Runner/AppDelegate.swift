@@ -33,6 +33,13 @@ import Network
     application.isIdleTimerDisabled = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 600) { application.isIdleTimerDisabled = false }
     #endif
+    // A device self-test (lib/voice/voice_self_test.dart) runs unattended: keep the screen on
+    // so auto-lock does not suspend it while the model loads.
+    if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+       FileManager.default.fileExists(atPath: documents.appendingPathComponent("selftest/run").path) {
+      application.isIdleTimerDisabled = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 600) { application.isIdleTimerDisabled = false }
+    }
     NovaScheduleBridge.register()
     UNUserNotificationCenter.current().delegate = self
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)

@@ -136,6 +136,20 @@ import UIKit
     }
     private func handleOnMain(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         if call.method == "capabilities" { result(["relay": true, "aoq": AOQAudio.available, "aec": "apple_voice_processing"]); return }
+        // The system microphone mode (Standard / Voice Isolation / Wide Spectrum) applies to the
+        // voice-processing input a call uses. Apps can show its picker but never set it.
+        if call.method == "microphoneMode" {
+            func name(_ mode: AVCaptureDevice.MicrophoneMode) -> String {
+                switch mode {
+                case .voiceIsolation: return "voiceIsolation"
+                case .wideSpectrum: return "wideSpectrum"
+                default: return "standard"
+                }
+            }
+            result(["active": name(AVCaptureDevice.activeMicrophoneMode), "preferred": name(AVCaptureDevice.preferredMicrophoneMode)])
+            return
+        }
+        if call.method == "showMicrophoneModes" { AVCaptureDevice.showSystemUserInterface(.microphoneModes); result(true); return }
         if call.method == "requestMicrophone" {
             AVAudioApplication.requestRecordPermission { granted in DispatchQueue.main.async { result(granted) } }; return
         }

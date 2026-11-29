@@ -46,13 +46,15 @@ struct PlaybackLedger {
 }
 
 struct SpeechDetector {
-    // ponytail: RMS detector after native AEC; tune threshold on hardware, replace with VAD if noise triggers it.
+    // RMS detector after native AEC, for providers without their own endpointing in the app.
+    // A threshold of 1 turns it off: the cascaded call judges speech with a voice model instead.
     var threshold: Float = 0.045
     private var attack = 0.0
     private var silence = 0.0
     private var active = false
     init(threshold: Float = 0.045) { self.threshold = threshold }
     mutating func observe(level: Float, durationMS: Double) -> Bool {
+        if threshold >= 1 { return false }
         if level >= threshold {
             silence = 0
             if active { return false }

@@ -8,6 +8,7 @@ import 'package:nova_mobile/voice/voice_provider.dart';
 import 'package:nova_mobile/voice/cascaded/cascaded_voice_provider.dart';
 import 'package:nova_mobile/voice/cascaded/model_llm.dart';
 import 'package:nova_mobile/voice/cascaded/speech_adapters.dart';
+import 'package:nova_mobile/voice/cascaded/speech_pacer.dart';
 
 class FakeAsr implements CascadeAsr {
   final inputs = <Uint8List>[];
@@ -280,6 +281,197 @@ void main() {
       true,
     );
     expect(events.every((e) => e.epoch == 7), true);
+    await p.close();
+  });
+  test(
+    'the model reads on while speech plays; captions follow speech',
+    () async {
+      final llm = FakeLlm(), tts = FakeTts(), gate = Completer<void>();
+      var read = 0;
+      llm.deltas = [
+        const CascadeLlmDelta(text: '第一句。'),
+        const CascadeLlmDelta(text: '第二句。'),
+        const CascadeLlmDelta(text: '第三句'),
+      ];
+      tts.gate = gate;
+      final p = CascadedVoiceProvider(
+        asr: FakeAsr(),
+        llm: _Counting(llm, () => read++),
+        tts: tts,
+      );
+      final events = <VoiceEvent>[];
+      p.events.listen(events.add);
+      await p.connect(epoch: 1, instructions: '');
+      final done = submitAndComplete(p, 'go');
+      await until(() => read == 3);
+      expect(tts.segments, [
+        '第一句。',
+      ], reason: 'speech is still on the first segment');
+      expect(
+        events.where((e) => e.kind == VoiceEventKind.text).map((e) => e.text),
+        ['第一句。'],
+      );
+      gate.complete();
+      await done;
+      expect(tts.segments, ['第一句。', '第二句。', '第三句']);
+      expect(
+        events
+            .where((e) => e.kind == VoiceEventKind.text)
+            .map((e) => e.text)
+            .join(),
+        '第一句。第二句。第三句',
+      );
+      expect(
+        events.lastIndexWhere((e) => e.kind == VoiceEventKind.audio),
+        lessThan(
+          events.indexWhere((e) => e.kind == VoiceEventKind.responseEnd),
+        ),
+      );
+      await p.close();
+    },
+  );
+  test(
+    'paced speech is held, then all of it plays before the reply ends',
+    () async {
+      final tts = FakeTts();
+      final priors = <double?>[];
+      SpeechPacer? last;
+      final p = CascadedVoiceProvider(
+        asr: FakeAsr(),
+        llm: FakeLlm(),
+        tts: tts,
+        paceSpeech: true,
+        // Slower than real time: nothing plays until the reply is complete.
+        pacer: (emit, prior) {
+          priors.add(prior);
+          return last = SpeechPacer(
+            emit,
+            prior: 5,
+            maxHold: const Duration(hours: 1),
+          );
+        },
+      );
+      final events = <VoiceEvent>[];
+      p.events.listen(events.add);
+      await p.connect(epoch: 1, instructions: '');
+      await submitAndComplete(p, 'one');
+      final audio = events
+          .where((e) => e.kind == VoiceEventKind.audio)
+          .toList();
+      expect(audio, hasLength(2));
+      final measured = last!.rho;
+      expect(measured, isNotNull);
+      await submitAndComplete(p, 'two');
+      expect(priors, [
+        null,
+        measured,
+      ], reason: 'the measured pace carries to the next reply');
+      await p.close();
+    },
+  );
+  test('a breath heard as 嗯 is never shown or answered', () async {
+    final asr = _TextAsr('嗯。'), llm = FakeLlm(), tts = FakeTts();
+    final p = CascadedVoiceProvider(
+      asr: asr,
+      llm: llm,
+      tts: tts,
+      endpointing: SilenceEndpointing(minSpeechMs: 64, silenceEndMs: 64),
+    );
+    final events = <VoiceEvent>[];
+    p.events.listen(events.add);
+    await p.connect(epoch: 1, instructions: '');
+    await p.sendAudio(sound(3));
+    await p.sendAudio(sound(3, 0));
+    await until(() => events.any((e) => e.code == 'turn_invalid'));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    // Never shown: a filler is held back, then the turn is released.
+    expect(
+      events.where(
+        (e) => e.kind == VoiceEventKind.transcript && (e.text ?? '').isNotEmpty,
+      ),
+      isEmpty,
+    );
+    expect(llm.messages, isEmpty);
+    expect(
+      events.where((e) => e.kind == VoiceEventKind.responseStart),
+      isEmpty,
+    );
+    await p.close();
+  });
+  test('a short 嗯 during a reply does not cut it off; words do', () async {
+    final asr = _SeqAsr(['嗯', '停一下']), llm = FakeLlm(), tts = FakeTts();
+    final p = CascadedVoiceProvider(
+      asr: asr,
+      llm: llm,
+      tts: tts,
+      endpointing: SilenceEndpointing(minSpeechMs: 64, silenceEndMs: 64),
+    );
+    final events = <VoiceEvent>[];
+    p.events.listen(events.add);
+    await p.connect(epoch: 1, instructions: '');
+    llm.gate = Completer<void>();
+    await p.submitText('讲个故事');
+    await until(() => llm.messages.isNotEmpty);
+    int count(VoiceEventKind kind) =>
+        events.where((e) => e.kind == kind).length;
+
+    await p.sendAudio(sound(3));
+    await p.sendAudio(sound(3, 0));
+    await until(() => asr.calls == 1);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(count(VoiceEventKind.cancelled), 0);
+    expect(count(VoiceEventKind.speechStart), 0);
+
+    await p.sendAudio(sound(3));
+    await p.sendAudio(sound(3, 0));
+    await until(() => llm.messages.length == 2);
+    expect(count(VoiceEventKind.cancelled), 1);
+    expect(count(VoiceEventKind.speechStart), 1);
+    expect(llm.messages.last.last['content'], '停一下');
+    await p.close();
+  });
+  test('filler turns are not seeded into a call', () async {
+    final llm = FakeLlm();
+    final p = CascadedVoiceProvider(asr: FakeAsr(), llm: llm, tts: FakeTts());
+    await p.connect(
+      epoch: 1,
+      instructions: '',
+      history: const [
+        VoiceHistoryItem('user', '嗯'),
+        VoiceHistoryItem('assistant', '快睡吧，晚安'),
+        VoiceHistoryItem('user', '明天几点开会'),
+        VoiceHistoryItem('assistant', '十点'),
+      ],
+    );
+    await submitAndComplete(p, 'hi');
+    final contents = llm.messages.single.map((m) => m['content']).toList();
+    expect(contents, isNot(contains('快睡吧，晚安')));
+    expect(contents, containsAll(['明天几点开会', '十点']));
+    await p.close();
+  });
+  test('reasoning tags are neither shown, spoken nor remembered', () async {
+    final llm = FakeLlm(), tts = FakeTts();
+    llm.deltas = const [
+      CascadeLlmDelta(text: '<think>用户想'),
+      CascadeLlmDelta(text: '听故事</think>从前'),
+      CascadeLlmDelta(text: '有座山。</thi'),
+      CascadeLlmDelta(text: 'nk>'),
+    ];
+    final p = CascadedVoiceProvider(asr: FakeAsr(), llm: llm, tts: tts);
+    final events = <VoiceEvent>[];
+    p.events.listen(events.add);
+    await p.connect(epoch: 1, instructions: '');
+    await submitAndComplete(p, '讲个故事');
+    expect(tts.segments.join(), '从前有座山。');
+    expect(
+      events
+          .where((e) => e.kind == VoiceEventKind.text)
+          .map((e) => e.text)
+          .join(),
+      '从前有座山。',
+    );
+    await submitAndComplete(p, '再来');
+    expect(llm.messages.last.map((m) => m['content']), contains('从前有座山。'));
     await p.close();
   });
   test(
@@ -846,5 +1038,48 @@ void main() {
         expect(events.where((e) => e.kind == VoiceEventKind.error), isEmpty);
       },
     );
+  }
+}
+
+/// Counts deltas as the provider takes them from [inner].
+class _Counting implements CascadeLlm {
+  _Counting(this.inner, this.onDelta);
+  final CascadeLlm inner;
+  final void Function() onDelta;
+  @override
+  Stream<CascadeLlmDelta> generate(
+    List<Map<String, dynamic>> input,
+    List<Map<String, dynamic>> tools,
+    CascadeCancellation cancel,
+  ) async* {
+    await for (final delta in inner.generate(input, tools, cancel)) {
+      onDelta();
+      yield delta;
+    }
+  }
+}
+
+class _TextAsr implements CascadeAsr {
+  _TextAsr(this.text);
+  final String text;
+  @override
+  Stream<CascadeTranscript> transcribe(
+    Uint8List pcm,
+    CascadeCancellation cancel,
+  ) async* {
+    yield CascadeTranscript(text, isFinal: true);
+  }
+}
+
+class _SeqAsr implements CascadeAsr {
+  _SeqAsr(this.texts);
+  final List<String> texts;
+  int calls = 0;
+  @override
+  Stream<CascadeTranscript> transcribe(
+    Uint8List pcm,
+    CascadeCancellation cancel,
+  ) async* {
+    yield CascadeTranscript(texts[calls++], isFinal: true);
   }
 }

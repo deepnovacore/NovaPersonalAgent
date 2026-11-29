@@ -1,5 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 
 import '../voice/cascaded/ports.dart';
 import '../voice/voice_settings.dart';
@@ -114,7 +116,12 @@ class LocalAsr implements CascadeAsr {
 /// Split at their case changes and spelled out, their parts are in it: `iPhone` → `i Phone`,
 /// `GitHub` → `Git Hub`, `MLX` → `M L X`, `ChatGPT` → `Chat G P T`. Checked by ear and by
 /// recognising the synthesised audio again.
+///
+/// Emoji, `~`, markdown marks and other symbols have no reading and only make the engine log
+/// errors, so they are dropped; ℃ is read as 度.
 String kokoroSpeakable(String text) => text
+    .replaceAll('℃', '度')
+    .replaceAll(_unspeakable, '')
     .replaceAllMapped(
       RegExp(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])'),
       (_) => ' ',
@@ -123,6 +130,11 @@ String kokoroSpeakable(String text) => text
       RegExp(r'(?<![A-Za-z])[A-Z]{2,4}(?![A-Za-z])'),
       (match) => match[0]!.split('').join(' '),
     );
+
+final _unspeakable = RegExp(
+  r'[\p{So}\p{Sk}\p{Cs}\p{Co}\u200d\ufe0e\ufe0f~*#`_|^<>\[\]{}]',
+  unicode: true,
+);
 
 class LocalTts implements CascadeTts {
   LocalTts({required this.model, this.voice = '', this._runtime});
@@ -146,9 +158,12 @@ class LocalTts implements CascadeTts {
     final (:directory, :kind) = await _installed(runtime, model, 'tts', epoch);
     cancel.check();
     _ensureCurrent(runtime, epoch);
+    final speakable = kind == 'kokoro' ? kokoroSpeakable(text) : text;
+    // Nothing left to say ("🌙", "~"): no audio rather than an engine error.
+    if (speakable.trim().isEmpty) return;
     final chunks = StreamIterator(
       runtime.speech.synthesize(
-        kind == 'kokoro' ? kokoroSpeakable(text) : text,
+        speakable,
         directory: directory,
         kind: kind,
         speakerId: int.tryParse(voice),
@@ -156,6 +171,8 @@ class LocalTts implements CascadeTts {
     );
     // Cancelling the iterator cancels synthesis and ends a pending moveNext.
     final remove = cancel.onCancel(() => unawaited(chunks.cancel()));
+    final watch = Stopwatch()..start();
+    var audioMs = 0.0;
     try {
       while (await chunks.moveNext()) {
         cancel.check();
@@ -164,6 +181,7 @@ class LocalTts implements CascadeTts {
         if (pcm16.length.isOdd || sampleRate < 8000 || sampleRate > 48000) {
           throw const CascadeFailure('invalid_tts_audio_format');
         }
+        audioMs += pcm16.length / 2 / sampleRate * 1000;
         // The player and the cascade take at most 24000 bytes per chunk.
         for (var i = 0; i < pcm16.length; i += 24000) {
           cancel.check();
@@ -179,6 +197,20 @@ class LocalTts implements CascadeTts {
         }
       }
       cancel.check();
+      if (!kReleaseMode && audioMs > 0) {
+        // Real-time factor on the device; above 1 the pacer has to buffer. Also kept beside the
+        // models (local-models/tts-rtf.log), where a device's container can be read back.
+        final line =
+            '${DateTime.now().toIso8601String()} chars=${text.length} '
+            'synth=${watch.elapsedMilliseconds}ms audio=${audioMs.round()}ms '
+            'rtf=${(watch.elapsedMilliseconds / audioMs).toStringAsFixed(2)}';
+        debugPrint('[LocalTts] $line');
+        try {
+          File(
+            '${File(directory).parent.path}/tts-rtf.log',
+          ).writeAsStringSync('$line\n', mode: FileMode.append);
+        } catch (_) {}
+      }
     } on CascadeFailure {
       rethrow;
     } catch (error) {
