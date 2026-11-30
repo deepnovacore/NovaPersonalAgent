@@ -232,14 +232,20 @@ class OnDeviceDot extends StatelessWidget {
       // A larger target than the pill itself.
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        // A fixed-height pill with the label's leading split evenly, so the
+        // CJK fallback font's taller metrics can't push 本地 below the dot
+        // or past the pill's edge.
         child: Container(
-          padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
+          height: 18,
+          padding: const EdgeInsets.fromLTRB(6, 0, 7, 0),
+          alignment: Alignment.center,
           decoration: BoxDecoration(
             color: Nova.inset,
             borderRadius: BorderRadius.circular(99),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
                 width: 6,
@@ -252,11 +258,24 @@ class OnDeviceDot extends StatelessWidget {
               const SizedBox(width: 4),
               Text(
                 language == 'zh' ? '本地' : 'On-device',
+                // The pill is a fixed height, so the label stays at its
+                // design size rather than growing out of it.
+                textScaler: TextScaler.noScaling,
+                textHeightBehavior: const TextHeightBehavior(
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+                strutStyle: const StrutStyle(
+                  fontSize: 11,
+                  height: 1.2,
+                  forceStrutHeight: true,
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
                 style: TextStyle(
                   color: Nova.secondary,
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
                   height: 1.2,
+                  leadingDistribution: TextLeadingDistribution.even,
                 ),
               ),
             ],
@@ -486,15 +505,11 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
     this.center,
     this.trailing = const [],
     this.language = 'zh',
-    this.wash = false,
   });
   final VoidCallback? onMenu;
 
   /// Centred on the bar, e.g. a page's [NovaSegments].
   final Widget? center;
-
-  /// Paints the timeline's wash behind the bar so it continues into the page.
-  final bool wash;
 
   /// Replaces the drawer key, e.g. with a way back.
   final Widget? leading;
@@ -506,12 +521,12 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bar = _bar(context);
-    return wash ? NovaTimelineWash(child: bar) : bar;
+    return _bar(context);
   }
 
+  // Clear, so the ground runs unbroken from the bar into the page.
   Widget _bar(BuildContext context) => Material(
-    color: wash ? Colors.transparent : Nova.page,
+    color: Colors.transparent,
     child: SafeArea(
       bottom: false,
       child: SizedBox(

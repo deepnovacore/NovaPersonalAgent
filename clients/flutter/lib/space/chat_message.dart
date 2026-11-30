@@ -136,15 +136,7 @@ class SpaceChatMessage extends StatelessWidget {
                     if (text.isNotEmpty)
                       DecoratedBox(
                         // Same brand bubble as the standalone chat.
-                        decoration: BoxDecoration(
-                          color: Nova.wash,
-                          borderRadius: const BorderRadius.only(
-                            topLeft: Radius.circular(NovaRadius.bubble),
-                            topRight: Radius.circular(NovaRadius.bubble),
-                            bottomLeft: Radius.circular(NovaRadius.bubble),
-                            bottomRight: Radius.circular(6),
-                          ),
-                        ),
+                        decoration: novaUserBubble(context),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 17,

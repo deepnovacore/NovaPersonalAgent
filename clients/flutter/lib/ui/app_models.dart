@@ -58,10 +58,14 @@ extension _ModelRoutes on _WorkbenchShellState {
     }
   }
 
-  /// What the 「通话」 and 「朗读」 rows say they use, read from the saved
-  /// voice settings. A row not on the phone's own voice says when that voice
-  /// is ready, and 「自动朗读开」 joins the reading row when it is on.
-  Future<(String, String)> _voiceNotes(LocalModelManager? localModels) async {
+  /// What the 「通话」, 「朗读」 and 「语音识别」 rows say they use, read from
+  /// the saved voice settings. A row not on the phone's own voice says when
+  /// that voice is ready, and 「自动朗读开」 joins the reading row when it is
+  /// on. Recognition with nothing saved falls back to the offline pack, so
+  /// it says that rather than 「未设置」 once the pack is here.
+  Future<(String, String, String)> _voiceNotes(
+    LocalModelManager? localModels,
+  ) async {
     VoiceConfiguration? voice;
     try {
       voice = await voiceSettings.readDraft();
@@ -73,6 +77,9 @@ extension _ModelRoutes on _WorkbenchShellState {
           OfflineVoiceAutoEnable.pack.every(localModels.installed);
     } catch (_) {}
     var (call, read) = voiceSummary(voice, language);
+    var dictation = voice == null
+        ? (packReady ? _t('本地离线', 'On-device') : _t('未设置', 'Not set up'))
+        : speechProviderLabel(voice.asrProvider, asr: true, language: language);
     final available = _t('本地离线可用', 'on-device available');
     if (packReady && voice != null) {
       // A call already using part of the phone's voice needs no hint.
@@ -84,11 +91,14 @@ extension _ModelRoutes on _WorkbenchShellState {
       if (voice.ttsProvider != SpeechProvider.local) {
         read = '$read · $available';
       }
+      if (voice.asrProvider != SpeechProvider.local) {
+        dictation = '$dictation · $available';
+      }
     }
     if (AutoRead.enabled.value) {
       read = _t('$read · 自动朗读开', '$read · reads replies');
     }
-    return (call, read);
+    return (call, read, dictation);
   }
 
   /// The on-device chat model list, opened straight from the chat when no
@@ -215,30 +225,36 @@ extension _ModelRoutes on _WorkbenchShellState {
                               _t('对话模型', 'Conversation model'),
                               LucideIcons.messageCircle,
                             ),
-                            (
-                              'support_model',
-                              _t('记忆生成', 'Memory writing'),
-                              LucideIcons.sparkles,
-                            ),
+                            // Memory and the diary follow the chat model; the
+                            // row stays only while an older separate model is
+                            // still saved, so it can be set back.
+                            if (support != null)
+                              (
+                                'support_model',
+                                _t('记忆生成', 'Memory writing'),
+                                LucideIcons.sparkles,
+                              ),
                             ('call', _t('通话', 'Calls'), LucideIcons.phone),
                             (
                               'read',
                               _t('朗读', 'Read aloud'),
                               LucideIcons.volume2,
                             ),
+                            (
+                              'dictation',
+                              _t('语音识别', 'Speech to text'),
+                              LucideIcons.mic,
+                            ),
                           ],
                           subtitles: {
-                            'support_model': support == null
-                                ? _t(
-                                    '跟随对话模型 · 也用来写日记',
-                                    'Follows the chat model · also writes the diary',
-                                  )
-                                : _t(
-                                    '独立配置 · ${support!['model']}',
-                                    'Separate model · ${support!['model']}',
-                                  ),
+                            if (support != null)
+                              'support_model': _t(
+                                '独立配置 · ${support!['model']}',
+                                'Separate model · ${support!['model']}',
+                              ),
                             'call': voiceNotes.$1,
                             'read': voiceNotes.$2,
+                            'dictation': voiceNotes.$3,
                             'chat_model': ?_chatModelBlock,
                           },
                           onSelected: (choice) async {
@@ -259,6 +275,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   await _voiceSettings();
                                 case 'read':
                                   await _readAloudSettings();
+                                case 'dictation':
+                                  await _dictationSettings();
                               }
                               final next = await settings.readSupportDraft();
                               final notes = await _voiceNotes(localModels);

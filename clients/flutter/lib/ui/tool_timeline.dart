@@ -348,8 +348,16 @@ class _ToolTimelineState extends State<ToolTimeline> {
       onShowEarlier: () => setState(() => showAll = true),
     );
     if (widget.running) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+      // Lifted while it runs; the rail shows each step as it lands.
+      return Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: novaSurface(
+          context,
+          level: NovaLevel.lifted,
+          tint: Nova.accent,
+          radius: BorderRadius.circular(20),
+        ),
         child: rail,
       );
     }
@@ -364,9 +372,12 @@ class _ToolTimelineState extends State<ToolTimeline> {
       incomplete: incomplete,
     );
     void toggle() => setState(() => open = !open);
-    return Column(
+    // Done, it settles into a capsule on the ground. A run that left steps
+    // unfinished or waiting on the reader stays lifted, tinted red.
+    final stuck = Nova.red;
+    final capsule = Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           button: true,
@@ -388,9 +399,17 @@ class _ToolTimelineState extends State<ToolTimeline> {
                     Icon(
                       incomplete ? LucideIcons.info : LucideIcons.circleCheck,
                       size: 15,
+                      color: incomplete ? stuck : Nova.ok,
                     ),
                     const SizedBox(width: 8),
-                    Flexible(child: Text(summary, style: bodySmall)),
+                    Flexible(
+                      child: Text(
+                        summary,
+                        style: bodySmall?.copyWith(
+                          color: incomplete ? Nova.text : Nova.secondary,
+                        ),
+                      ),
+                    ),
                     const SizedBox(width: 4),
                     Icon(
                       open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
@@ -414,6 +433,30 @@ class _ToolTimelineState extends State<ToolTimeline> {
             child: body,
           ),
       ],
+    );
+    // The whole line still toggles, as it did before it was a capsule.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: toggle,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 260),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.fromLTRB(6, 0, 8, 0),
+          decoration: novaSurface(
+            context,
+            level: incomplete ? NovaLevel.lifted : NovaLevel.settled,
+            tint: incomplete ? stuck : null,
+            radius: BorderRadius.circular(open || incomplete ? 20 : 18),
+          ),
+          child: capsule,
+        ),
+      ),
     );
   }
 }

@@ -3171,7 +3171,6 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
               )
             : NovaPageBar(
                 language: language,
-                wash: tab == HomeTab.timeline && !disconnected,
                 onMenu: openTask ? null : _openDrawer,
                 center: tab == HomeTab.goals
                     ? GoalsPage.segments(
