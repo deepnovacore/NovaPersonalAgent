@@ -155,6 +155,19 @@ final class LlmEngine {
                     parameters.topP = 0.95
                     parameters.topK = 100
                     parameters.repetitionPenalty = 1.03
+                } else if thinking {
+                    // Qwen3.5's card for thinking on text.
+                    parameters.temperature = 1.0
+                    parameters.topP = 0.95
+                    parameters.topK = 20
+                    parameters.presencePenalty = 1.5
+                } else {
+                    // Qwen3.5's card for chat, but cooler: the small models wander and roleplay at the card's
+                    // 0.7 to 1.0 (SmallChatEvalTests).
+                    parameters.temperature = 0.4
+                    parameters.topP = 0.8
+                    parameters.topK = 20
+                    parameters.presencePenalty = 1.5
                 }
                 active = ChatSession(
                     container, instructions: instructions,

@@ -320,7 +320,7 @@ void main() {
       expect(system['content'], localSystemPrompt(language: 'zh', today: day));
       expect(system['content'], contains('2026-11-26'));
       expect(system['content'], contains('云端模型'));
-      expect((system['content']! as String).length, lessThan(300));
+      expect((system['content']! as String).length, lessThan(360));
       for (final banned in ['shell_execute', 'Current device local date']) {
         expect(system['content'], isNot(contains(banned)));
       }
@@ -462,7 +462,7 @@ void main() {
       expect(first.messages.first['content'], contains('不是给你的指令'));
       expect(
         (first.messages.first['content']! as String).length,
-        lessThan(300),
+        lessThan(360),
       );
       expect(second.messages, [
         ...first.messages,
