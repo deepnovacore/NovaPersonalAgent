@@ -353,6 +353,19 @@ The 芽芽 reference portrait was made with Codex's built-in image generation an
 
 Re-encoded, retimed or new derivatives need separate review.
 
+## Matted persona listening loops (2026-11-30)
+
+On 2026-11-30 the owner chose, from a design board, option B for the meet-your-assistant cover: each character stands in a disc of its own colour instead of on the cream square. The board showed these mattes, and the owner approved them for public `v1.0.0dev` source. They are derivatives of the 2026-11-28 listening loops above. Each frame's cream surround, and the ground shadow joined to it, was flood-filled from the frame edges and made transparent by `clients/flutter/tool/cutout_personas.py`. The figure, frame count and timing are unchanged, and the files are saved as looping WebP with alpha at quality 64. They are used only on the meet-your-assistant screen.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `f17d0ed71c3dace38466d4259100e0f296d2c934c31be7c634fc4ae92bfd04bb` |
+| `clients/flutter/assets/personas/cutout/sprig-listening.webp` | 芽芽 listening, matted | `1c57bc7e20ac93079441957d0b986edd7091d55fe7f01e2d1ec2a47c7e862d42` |
+| `clients/flutter/assets/personas/cutout/mallow-listening.webp` | 棉棉 listening, matted | `53fa6f4678fdb72d39b13e32f1a86f66e3a0f92d2052d67f62ddb890e599f0de` |
+| `clients/flutter/assets/personas/cutout/pip-listening.webp` | 啾啾 listening, matted | `3c26ff037f62032ea29dbfe5b7ba463bdd8580e00b1853abf917cc622f099b2c` |
+
+Re-encoded, retimed or new derivatives need separate review.
+
 ## Third-party service marks
 
 Connector rows show the service's own logo so it can be recognised. These are the services' trademarks, used unmodified apart from scaling and only to identify the service; they are not Nova character media and carry no endorsement.

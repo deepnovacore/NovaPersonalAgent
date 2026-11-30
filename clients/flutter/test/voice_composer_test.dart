@@ -142,12 +142,12 @@ void main() {
       ),
     );
     await tester.pumpWidget(panel(first));
-    expect(find.text('先选择一个模型，就可以开始对话。'), findsOneWidget);
+    expect(find.text('还没有可用的模型哦！'), findsOneWidget);
     await tester.pumpWidget(panel(second));
     expect(host.error, 'model_settings_required');
-    expect(find.text('先选择一个模型，就可以开始对话。'), findsNothing);
+    expect(find.text('还没有可用的模型哦！'), findsNothing);
     await tester.pumpWidget(panel(second, task: false));
-    expect(find.text('先选择一个模型，就可以开始对话。'), findsOneWidget);
+    expect(find.text('还没有可用的模型哦！'), findsOneWidget);
     host.error = null;
     expect(host.errorConversationId, isNull);
     expect(host.errorInTranscript, false);
@@ -317,8 +317,8 @@ void main() {
     expect(host.error, 'model_settings_required');
     expect(store.conversation(chat)['messages'], isEmpty);
     expect(key.currentState!.input.text, 'Continue task');
-    expect(find.text('先选择一个模型，就可以开始对话。'), findsOneWidget);
-    await tester.tap(find.text('选择模型'));
+    expect(find.text('还没有可用的模型哦！'), findsOneWidget);
+    await tester.tap(find.text('配置密钥'));
     expect(settingsOpened, 1);
     await tester.pumpWidget(const SizedBox());
     host.dispose();

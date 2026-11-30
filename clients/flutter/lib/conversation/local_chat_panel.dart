@@ -159,6 +159,7 @@ class LocalChatPanel extends StatefulWidget {
     this.active = true,
     this.onModelSettings,
     this.onChooseModel,
+    this.onLocalModels,
     this.onExperienceCode,
     this.modelRevision = 0,
     this.audioOwner,
@@ -247,6 +248,9 @@ class LocalChatPanel extends StatefulWidget {
   final String conversationId;
   final String language;
   final VoidCallback? onModelSettings, onChooseModel;
+
+  /// Opens the on-device chat models, offered when no model is set up.
+  final VoidCallback? onLocalModels;
   final int modelRevision;
   final bool voiceBusy, active, showProcess;
   @override
@@ -1546,10 +1550,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         'local_model_unsupported',
       }.contains(code);
 
+  /// Nothing to chat with yet: no experience code and no model of one's own.
+  bool _noModelError(String code) =>
+      code == 'experience_enrollment_required' ||
+      code == 'model_settings_required';
+
   String _error(String code) => switch (code) {
     'experience_enrollment_required' => t(
-      '兑换体验码或配置自己的模型，即可开始对话。',
-      'Redeem an experience code or set up your own model to start chatting.',
+      '还没有可用的模型哦！',
+      'No model to chat with yet!',
     ),
     'experience_enrollment_inactive' || 'experience_invalid_token' => t(
       '体验资格已失效，可以重新兑换或配置自己的模型。',
@@ -1593,10 +1602,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       '自配模型缺少有效密钥，请检查模型设置。',
       'Your model needs a valid key. Check the model settings.',
     ),
-    'model_settings_required' => t(
-      '先选择一个模型，就可以开始对话。',
-      'Choose a model to start chatting.',
-    ),
+    'model_settings_required' => t('还没有可用的模型哦！', 'No model to chat with yet!'),
     'background_expired' => t(
       '系统已结束后台执行，已保存进度。回到这里可继续。',
       'iOS ended background execution. Progress was saved; continue here.',
@@ -3163,10 +3169,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                           TextButton(
                             onPressed: widget.onChooseModel,
                             child: Text(
-                              host.experienceModel != null
+                              _noModelError(host.error!)
+                                  ? t('配置密钥', 'Add an API key')
+                                  : host.experienceModel != null
                                   ? t('配置自己的模型', 'Set up your own model')
                                   : t('选择模型', 'Choose model'),
                             ),
+                          ),
+                        if (widget.onLocalModels != null &&
+                            _noModelError(host.error!))
+                          TextButton(
+                            key: const ValueKey('chat.error.localModels'),
+                            onPressed: widget.onLocalModels,
+                            child: Text(t('用本地模型', 'Use a local model')),
                           ),
                       ],
                     ),

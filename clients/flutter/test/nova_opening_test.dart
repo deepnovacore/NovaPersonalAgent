@@ -8,7 +8,8 @@ import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/generic/nova_opening.dart';
 import 'package:nova_mobile/generic/shared_ideas.dart';
-import 'package:nova_mobile/persona/user_name.dart' show askedForUserName;
+import 'package:nova_mobile/persona/user_name.dart'
+    show activeUserName, askedForUserName;
 import 'package:nova_mobile/ui/shared_idea_suggestions.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
@@ -74,6 +75,10 @@ List<dynamic> _messages(AgentCoreHost host) =>
     host.store.conversation(ConversationStore.mainId)['messages'] as List;
 
 void main() {
+  // Topics follow the first meeting; most tests start after it.
+  setUp(() => activeUserName = 'Sam');
+  tearDown(() => activeUserName = '');
+
   testWidgets('Nova opens an empty chat once and a tapped idea is sent', (
     tester,
   ) async {
@@ -119,6 +124,52 @@ void main() {
     expect(data, isNot(contains(first.text)));
     expect(prompt.where((row) => row['role'] == 'assistant'), isEmpty);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a reply to the first meeting is not told about a topic', (
+    tester,
+  ) async {
+    activeUserName = '';
+    final f = await _pump(tester);
+    expect(NovaOpening.from(_messages(f.host).first)!.offersTopic, isFalse);
+    await f.host.send(ConversationStore.mainId, 'Sam');
+    await tester.pumpAndSettle();
+    final system = f.model.prompts.single
+        .where((row) => row['role'] == 'system')
+        .map((row) => row['content'] as String)
+        .singleWhere((text) => text.contains('Before the user wrote'));
+    expect(system, contains('asking what to call the user'));
+    expect(system, isNot(contains('First idea')));
+    expect(system, isNot(contains('Second idea')));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the first meeting asks a name with nothing to tap', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NovaOpeningMessage(
+            opening: NovaOpening.compose(
+              const [(id: 'a', text: 'A topic'), (id: 'b', text: 'B topic')],
+              language: 'zh',
+              now: DateTime(2026, 11, 30, 9),
+              userName: '',
+              assistantName: '芽芽',
+            ),
+            language: 'zh',
+            onSend: (_) {},
+            onNext: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('怎么称呼你'), findsOneWidget);
+    expect(find.text('A topic'), findsNothing);
+    expect(find.byKey(const ValueKey('nova-opening-send')), findsNothing);
+    expect(find.byKey(const ValueKey('nova-opening-next')), findsNothing);
   });
 
   testWidgets('nothing can be tapped before it is seen', (tester) async {
@@ -201,10 +252,19 @@ void main() {
       userName: user,
       assistantName: nova,
     );
-    expect(open('zh').intro, '嗨，我是诺诺。怎么称呼你？');
-    expect(open('en').intro, 'Hi, I’m Nova. What should I call you?');
-    expect(open('zh', nova: '芽芽').intro, '嗨，我是芽芽。怎么称呼你？');
-    expect(open('zh', user: '小雨').intro, '晚上好呀。');
+    expect(open('zh').intro, '嗨，我是诺诺，以后就在这儿陪你。怎么称呼你？');
+    expect(
+      open('en').intro,
+      'Hi, I’m Nova. I’ll be here from now on. What should I call you?',
+    );
+    expect(open('zh', nova: '芽芽').intro, '嗨，我是芽芽，以后就在这儿陪你。怎么称呼你？');
+    expect(open('zh', user: '小雨').intro, '小雨，晚上好～');
+    // Asking a name is answered, not swapped: no topic rides along.
+    expect(open('zh').kind, OpeningKind.intro);
+    expect(open('zh').offersTopic, isFalse);
+    expect(open('zh').text, isNot(contains('First idea')));
+    expect(NovaOpening.from(open('zh').toJson())!.kind, OpeningKind.intro);
+    expect(open('zh', user: '小雨').kind, OpeningKind.topic);
     // The chat then reads 我是小雨 as the answer.
     expect(askedForUserName(open('zh').text), isTrue);
     expect(askedForUserName(open('en').text), isTrue);
@@ -220,7 +280,7 @@ void main() {
       now: DateTime(2026, 11, 25, 20),
       userName: '小雨',
     );
-    expect(opening.text, startsWith('晚上好'));
+    expect(opening.text, startsWith('小雨，晚上好'));
     expect(await store.writeOpening(opening), isFalse);
     await store.ensureMain();
     final both = await Future.wait([

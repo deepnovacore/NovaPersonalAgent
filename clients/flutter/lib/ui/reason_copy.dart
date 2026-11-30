@@ -361,39 +361,39 @@ const _reasons = <String, (String, String)>{
     'Calendar or to-dos cannot be changed right now. Try again later',
   ),
   'local_model_missing': (
-    '端侧模型还没下载，请先选择并下载一个模型',
+    '本地模型还没下载，请先选择并下载一个模型',
     'The on-device model is not downloaded. Choose and download one first',
   ),
   'local_model_unavailable': (
-    '端侧模型暂时不可用',
+    '本地模型暂时不可用',
     'The on-device model is unavailable right now',
   ),
   'local_model_background': (
-    '端侧模型只在 Nova 打开时运行，回到 Nova 后再试',
+    '本地模型只在 Nova 打开时运行，回到 Nova 后再试',
     'The on-device model runs only while Nova is open. Come back and try again',
   ),
   'local_model_unsupported': (
-    '这台设备运行不了这个端侧模型，请换一个模型',
+    '这台设备运行不了这个本地模型，请换一个模型',
     'This device cannot run that on-device model. Choose another one',
   ),
   'local_model_not_loaded': (
-    '端侧模型还没加载好，请再试一次',
+    '本地模型还没加载好，请再试一次',
     'The on-device model has not loaded yet. Try again',
   ),
   'local_model_busy': (
-    '端侧模型正在处理别的请求，请稍后再试',
+    '本地模型正在处理别的请求，请稍后再试',
     'The on-device model is busy. Try again in a moment',
   ),
   'local_model_load_failed': (
-    '端侧模型加载失败，可能是内存不够',
+    '本地模型加载失败，可能是内存不够',
     'The on-device model failed to load, possibly for lack of memory',
   ),
   'local_model_context_overflow': (
-    '对话太长，端侧模型装不下，请开个新对话',
+    '对话太长，本地模型装不下，请开个新对话',
     'The chat is too long for the on-device model. Start a new chat',
   ),
   'local_model_failed': (
-    '端侧模型这次出错了，请再试一次',
+    '本地模型这次出错了，请再试一次',
     'The on-device model failed this time. Try again',
   ),
 };

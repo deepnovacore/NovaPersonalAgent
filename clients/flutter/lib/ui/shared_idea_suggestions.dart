@@ -158,60 +158,58 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
     final opening = widget.opening, zh = widget.language == 'zh';
     final send = widget.onSend, next = widget.onNext;
     final style = TextStyle(color: Nova.text, fontSize: 16, height: 1.5);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _arriving(
-          0,
-          ReplyBubble(child: SelectableText(opening.intro, style: style)),
-        ),
-        const SizedBox(height: 6),
-        _arriving(
-          .57,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ReplyBubble(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (opening.lead.isNotEmpty) ...[
-                      Text(
-                        opening.lead,
-                        style: style.copyWith(color: Nova.secondary),
-                      ),
-                      const SizedBox(height: 4),
-                    ],
-                    SelectableText(
-                      opening.topic.text,
-                      key: ValueKey('nova-opening:${opening.topic.id}'),
-                      style: style.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ],
+    // The first meeting only asks for a name: answered in the composer,
+    // never swapped for something else.
+    if (!opening.offersTopic) {
+      return _arriving(
+        0,
+        ReplyBubble(child: SelectableText(opening.intro, style: style)),
+      );
+    }
+    // Greeting, hand-over and topic read as one thing said.
+    return _arriving(
+      0,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ReplyBubble(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(opening.intro, style: style),
+                if (opening.lead.isNotEmpty) Text(opening.lead, style: style),
+                const SizedBox(height: 4),
+                SelectableText(
+                  opening.topic.text,
+                  key: ValueKey('nova-opening:${opening.topic.id}'),
+                  style: style.copyWith(fontWeight: FontWeight.w600),
                 ),
-              ),
-              if (send != null)
-                Wrap(
-                  children: [
-                    _action(
-                      const ValueKey('nova-opening-send'),
-                      zh ? '聊聊这个' : 'Let’s talk about it',
-                      Nova.accent,
-                      () => send(opening.topic.text),
-                    ),
-                    if (next != null && opening.topics.length > 1)
-                      _action(
-                        const ValueKey('nova-opening-next'),
-                        zh ? '换一个' : 'Something else',
-                        Nova.secondary,
-                        next,
-                      ),
-                  ],
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+          if (send != null)
+            _arriving(
+              .57,
+              Wrap(
+                children: [
+                  _action(
+                    const ValueKey('nova-opening-send'),
+                    zh ? '聊聊这个' : 'Let’s talk about it',
+                    Nova.accent,
+                    () => send(opening.topic.text),
+                  ),
+                  if (next != null && opening.topics.length > 1)
+                    _action(
+                      const ValueKey('nova-opening-next'),
+                      zh ? '换一个' : 'Something else',
+                      Nova.secondary,
+                      next,
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

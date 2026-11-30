@@ -48,6 +48,14 @@ void main() {
       state.snapshot['conversations'] = [
         {'id': 'chat:main', 'kind': 'chat', 'mode': 'chat'},
       ];
+      // Topics follow the first meeting, which only asks for a name.
+      state.snapshot['host_settings'] = {
+        ...?state.snapshot['host_settings'] as Map?,
+        'identity': {
+          ...?((state.snapshot['host_settings'] as Map?)?['identity'] as Map?),
+          'user_name': '小雨',
+        },
+      };
       state.messages
         ..clear()
         ..add({

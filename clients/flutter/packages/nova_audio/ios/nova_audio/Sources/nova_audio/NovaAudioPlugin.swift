@@ -83,6 +83,18 @@ import UIKit
     }
     private func handleCompanion(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         let args = call.arguments as? [String: Any] ?? [:]
+        if call.method == "setAvatar" {
+            // The selected persona's portrait for the picture-in-picture view;
+            // decoded here (ImageIO reads PNG and the first WebP frame).
+            var image: UIImage?
+            if let bytes = args["pngBytes"] as? FlutterStandardTypedData {
+                image = UIImage(data: bytes.data)
+            } else if let path = args["filePath"] as? String {
+                image = UIImage(contentsOfFile: path)
+            }
+            pip.setAvatar(image)
+            result(nil); return
+        }
         guard let id = args["callId"] as? String, !id.isEmpty, id.count <= 128 else {
             result(FlutterError(code: "invalid_call", message: "Missing call identity", details: nil)); return
         }

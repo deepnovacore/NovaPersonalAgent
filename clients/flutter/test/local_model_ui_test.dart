@@ -1120,7 +1120,7 @@ void main() {
       },
     );
 
-    group('thinking on 「本机离线」', () {
+    group('thinking on 「本地离线」', () {
       const offline = VoiceConfiguration(
         pipeline: VoicePipeline.cascaded,
         asrProvider: SpeechProvider.local,
@@ -1243,7 +1243,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(_key('fastLlm.provider'), findsOneWidget);
         expect(find.text('https://llm.example/v1'), findsOneWidget);
-        // Leaving 「本机离线」 never carries the phone into step by step.
+        // Leaving 「本地离线」 never carries the phone into step by step.
         await tester.tap(_key('call.think.phone'));
         await tester.pumpAndSettle();
         await tester.tap(_key('pipeline.tab.offline'));
