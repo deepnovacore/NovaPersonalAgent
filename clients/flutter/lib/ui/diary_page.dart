@@ -219,19 +219,19 @@ class DiaryPage extends StatelessWidget {
   }
 }
 
-/// The colour a day's mood lends its date and its shadow: (ink, glow).
-/// A low day keeps a neutral shadow; no mood is fully neutral.
-(Color, Color?) diaryMoodColors(DiaryMood? mood) => switch (mood) {
-  DiaryMood.bright => (Nova.amber, Nova.star),
-  DiaryMood.warm => (Nova.voice, Nova.voice),
-  DiaryMood.calm => (Nova.accent, Nova.accent),
-  DiaryMood.low => (Nova.tertiary, null),
-  null => (Nova.text, null),
+/// The colour a day's mood lends its date, the one place it shows. No
+/// mood is plain text.
+Color diaryMoodInk(DiaryMood? mood) => switch (mood) {
+  DiaryMood.bright => Nova.amber,
+  DiaryMood.warm => Nova.voice,
+  DiaryMood.calm => Nova.accent,
+  DiaryMood.low => Nova.tertiary,
+  null => Nova.text,
 };
 
-/// One day. Being written it is lifted; finished and open it rests, its
-/// shadow tinted by the day's mood; folded it settles to one line that
-/// keeps only the date's colour. A tap on a folded day opens it.
+/// One day. Being written it is lifted; finished and open it rests; folded
+/// it settles to one line. The day's mood colours only its date. A tap on a
+/// folded day opens it.
 class _DiaryDay extends StatefulWidget {
   const _DiaryDay({
     super.key,
@@ -275,7 +275,7 @@ class _DiaryDayState extends State<_DiaryDay> {
   Widget build(BuildContext context) {
     final entry = widget.entry;
     final open = widget.writing || (opened ?? widget.openByDefault);
-    final (ink, glow) = diaryMoodColors(entry.mood);
+    final ink = diaryMoodInk(entry.mood);
     final date = _date();
     final animate = !MediaQuery.disableAnimationsOf(context);
     final paragraphs = DiaryPage._paragraphs(entry);
@@ -429,7 +429,7 @@ class _DiaryDayState extends State<_DiaryDay> {
             : open
             ? NovaLevel.resting
             : NovaLevel.settled,
-        tint: widget.writing ? Nova.accent : glow,
+        tint: widget.writing ? Nova.accent : null,
       ),
       child: Material(type: MaterialType.transparency, child: body),
     );
