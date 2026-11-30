@@ -217,17 +217,17 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     final (title, body) = switch (outcome) {
       'completed' => (
         spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
-        spaceText('打开 Nova 查看结果', 'Open Nova to see the result'),
+        spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
       ),
       'failed' => (
         spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
-        spaceText('打开 Nova 查看原因', 'Open Nova to see why'),
+        spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
       ),
       _ => (
         spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
         spaceText(
-          '部分操作可能已经执行，请打开 Nova 核对',
-          'Some actions may have run. Open Nova to check.',
+          '部分操作可能已经执行，请打开 NearSide 核对',
+          'Some actions may have run. Open NearSide to check.',
         ),
       ),
     };

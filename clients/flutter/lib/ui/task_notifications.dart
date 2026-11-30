@@ -64,7 +64,7 @@ TaskNotice? taskOutcomeNotice({
       zh ? '任务完成：$name' : 'Task done: $name',
       body.isNotEmpty
           ? body
-          : (zh ? '打开 Nova 查看结果' : 'Open Nova to see the result'),
+          : (zh ? '打开 NearSide 查看结果' : 'Open NearSide to see the result'),
     );
   }
   if (error == 'background_expired') {
@@ -72,8 +72,8 @@ TaskNotice? taskOutcomeNotice({
       conversationId,
       zh ? '任务已暂停：$name' : 'Task paused: $name',
       zh
-          ? '系统结束了后台执行，回到 Nova 查看进展'
-          : 'The system ended background work. Open Nova to see progress.',
+          ? '系统结束了后台执行，回到 NearSide 查看进展'
+          : 'The system ended background work. Open NearSide to see progress.',
     );
   }
   return TaskNotice(
@@ -121,11 +121,15 @@ class TaskOutcomeNotifier {
   ) {
     final action = toolLabel(tool, language: language);
     return language == 'zh'
-        ? TaskNotice(conversationId, '任务需要你确认', '「$action」等你批准，两分钟内回到 Nova 处理')
+        ? TaskNotice(
+            conversationId,
+            '任务需要你确认',
+            '「$action」等你批准，两分钟内回到 NearSide 处理',
+          )
         : TaskNotice(
             conversationId,
             'A task needs your approval',
-            '“$action” is waiting. Open Nova within two minutes.',
+            '“$action” is waiting. Open NearSide within two minutes.',
           );
   }
 

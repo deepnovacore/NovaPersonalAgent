@@ -59,34 +59,34 @@ void main() {
       '1',
       '点「分享」，或截屏后点缩略图',
       '2',
-      '第一次：点「更多」，加上 Nova',
+      '第一次：点「更多」，加上 NearSide',
       '3',
-      '选 Nova，想说的写一句',
+      '选 NearSide，想说的写一句',
       '4',
       '点开通知，Nova 已经在办',
       '敲两下手机背面',
       '1',
-      '「快捷指令」新建：截屏 → 发给 Nova',
+      '「快捷指令」新建：截屏 → 发给 NearSide',
       '2',
       '设置 › 辅助功能 › 触控 › 轻点背面 › 轻点两下，选它',
-      '分享到 Nova',
+      '分享到 NearSide',
     ];
     const en = [
       'From any app',
       '1',
       'Tap Share, or tap a screenshot’s thumbnail',
       '2',
-      'First time: tap More and add Nova',
+      'First time: tap More and add NearSide',
       '3',
-      'Choose Nova and add a line if you like',
+      'Choose NearSide and add a line if you like',
       '4',
       'Open the notification; Nova is on it',
       'Double-tap the back',
       '1',
-      'In Shortcuts: Take Screenshot → Send to Nova',
+      'In Shortcuts: Take Screenshot → Send to NearSide',
       '2',
       'Settings › Accessibility › Touch › Back Tap › Double Tap, pick it',
-      'Share to Nova',
+      'Share to NearSide',
     ];
     for (final (language, expected) in [('zh', zh), ('en', en)]) {
       testWidgets('copy is unchanged ($language)', (tester) async {
@@ -98,7 +98,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(_texts(tester), expected);
         expect(
-          find.text(language == 'zh' ? '分享到 Nova' : 'Share to Nova'),
+          find.text(language == 'zh' ? '分享到 NearSide' : 'Share to NearSide'),
           findsOneWidget,
         );
       }, variant: ios);
@@ -135,7 +135,7 @@ void main() {
     final phone = sections.singleWhere((s) => s.title == 'Phone and devices');
     expect(
       [for (final row in phone.rows) (row.$1, row.$2)],
-      [('quick_entry', 'Share to Nova'), ('devices', 'Devices')],
+      [('quick_entry', 'Share to NearSide'), ('devices', 'Devices')],
     );
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));

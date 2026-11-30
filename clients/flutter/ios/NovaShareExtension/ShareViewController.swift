@@ -36,7 +36,7 @@ final class ShareViewController: UIViewController, UITextViewDelegate {
 
     let bar = UINavigationBar()
     bar.translatesAutoresizingMaskIntoConstraints = false
-    let item = UINavigationItem(title: n("交给 Nova", "Send to Nova"))
+    let item = UINavigationItem(title: n("交给 NearSide", "Send to NearSide"))
     item.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismissSheet() })
     sendItem = UIBarButtonItem(title: t("发送", "Send"), style: .done, target: self, action: #selector(submit))
     sendItem.isEnabled = false
@@ -74,7 +74,7 @@ final class ShareViewController: UIViewController, UITextViewDelegate {
     note.backgroundColor = .clear
     note.delegate = self
     note.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
-    placeholder.text = n("想让 Nova 做什么？（可不填）", "What should Nova do? (optional)")
+    placeholder.text = n("想让 NearSide 做什么？（可不填）", "What should NearSide do? (optional)")
     placeholder.font = note.font
     placeholder.textColor = .placeholderText
     placeholder.numberOfLines = 0
@@ -242,7 +242,7 @@ final class ShareViewController: UIViewController, UITextViewDelegate {
         } else {
           // Without a notification nothing would say it arrived: say it here and let the user close.
           done = true
-          status.text = n("已交给 Nova。打开应用就能看到。", "Sent to Nova. Open the app to see it.")
+          status.text = n("已交给 NearSide。打开应用就能看到。", "Sent to NearSide. Open the app to see it.")
           sendItem.title = t("好", "Done")
           sendItem.isEnabled = true
         }
@@ -259,15 +259,15 @@ final class ShareViewController: UIViewController, UITextViewDelegate {
   private func reason(_ error: Error, skipped: Bool) -> String {
     switch (error as? CocoaError)?.code {
     case .fileNoSuchFile?:
-      return t("Nova 还没准备好接收分享。先打开 Nova 一次再试。", "Nova isn’t ready to receive shares. Open Nova once, then try again.")
+      return t("NearSide 还没准备好接收分享。先打开 NearSide 一次再试。", "NearSide isn’t ready to receive shares. Open NearSide once, then try again.")
     case .fileReadCorruptFile?:
       return skipped
-        ? t("Nova 暂时收不了这种文件。可以分享图片、PDF、表格、CSV、文本、Markdown 或 JSON。", "Nova can’t take this kind of file yet. Share a picture, PDF, spreadsheet, CSV, text, Markdown or JSON.")
-        : t("没有能交给 Nova 的内容（单个文件不能超过 25 MB）。", "Nothing here can go to Nova (each file must be under 25 MB).")
+        ? t("NearSide 暂时收不了这种文件。可以分享图片、PDF、表格、CSV、文本、Markdown 或 JSON。", "NearSide can’t take this kind of file yet. Share a picture, PDF, spreadsheet, CSV, text, Markdown or JSON.")
+        : t("没有能交给 NearSide 的内容（单个文件不能超过 25 MB）。", "Nothing here can go to NearSide (each file must be under 25 MB).")
     case .fileWriteOutOfSpace?:
-      return t("Nova 还有太多没看的分享。打开 Nova 处理完之前的内容后再试。", "Nova has too many unread shares. Open Nova to clear them, then try again.")
+      return t("NearSide 还有太多没看的分享。打开 NearSide 处理完之前的内容后再试。", "NearSide has too many unread shares. Open NearSide to clear them, then try again.")
     default:
-      return t("没能交给 Nova，请再试一次。", "Couldn’t send to Nova. Please try again.")
+      return t("没能交给 NearSide，请再试一次。", "Couldn’t send to NearSide. Please try again.")
     }
   }
 
@@ -322,16 +322,16 @@ final class ShareViewController: UIViewController, UITextViewDelegate {
     let files = NovaInbox.kept(shared.files).map(\.name)
     if files.count == 1 {
       let picture = files[0].range(of: "^image-\\d+\\.jpg$", options: .regularExpression) != nil
-      return picture ? n("Nova 收到了一张图片", "Nova got a picture") : n("Nova 收到了", "Nova got") + " " + files[0]
+      return picture ? n("NearSide 收到了一张图片", "NearSide got a picture") : n("NearSide 收到了", "NearSide got") + " " + files[0]
     }
     if files.count > 1 {
       let pictures = files.allSatisfy { $0.hasPrefix("image-") }
       return pictures
-        ? n("Nova 收到了 \(files.count) 张图片", "Nova got \(files.count) pictures")
-        : n("Nova 收到了 \(files.count) 个文件", "Nova got \(files.count) files")
+        ? n("NearSide 收到了 \(files.count) 张图片", "NearSide got \(files.count) pictures")
+        : n("NearSide 收到了 \(files.count) 个文件", "NearSide got \(files.count) files")
     }
-    if shared.url != nil { return n("Nova 收到了一个链接", "Nova got a link") }
-    return n("Nova 收到了一段文字", "Nova got some text")
+    if shared.url != nil { return n("NearSide 收到了一个链接", "NearSide got a link") }
+    return n("NearSide 收到了一段文字", "NearSide got some text")
   }
 
   /// Shown only if the app was already allowed to notify; never asks here. Returns whether it was shown.

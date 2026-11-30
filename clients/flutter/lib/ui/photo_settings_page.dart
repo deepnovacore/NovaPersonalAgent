@@ -129,8 +129,8 @@ class PhotoSettingsPage extends StatelessWidget {
         'Paused while the phone cools down.',
       ),
       PhotoPause.background => t(
-        '回到 Nova 时接着看。',
-        'Goes on when you’re back in Nova.',
+        '回到 NearSide 时接着看。',
+        'Goes on when you’re back in NearSide.',
       ),
       null => null,
     };

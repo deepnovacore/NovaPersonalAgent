@@ -523,7 +523,7 @@ void main() {
       await tester.tap(_row('开始自检'));
       await tester.pumpAndSettle();
       expect(
-        find.text('无障碍断开了或刚切换了空间，自检没做完：确认 Nova 的无障碍已打开，再查一次。'),
+        find.text('无障碍断开了或刚切换了空间，自检没做完：确认 NearSide 的无障碍已打开，再查一次。'),
         findsOneWidget,
       );
     });

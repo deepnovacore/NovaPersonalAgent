@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../space/space_identity.dart';
+import '../space/space_storage.dart';
+
 /// Preference key holding what the assistant calls the user, standalone.
 const userNamePreferenceKey = 'nova.user_name';
 const userNameMax = 20;
@@ -223,14 +226,16 @@ bool askedForUserName(String reply) => RegExp(
   caseSensitive: false,
 ).hasMatch(reply);
 
-/// What the assistant calls the user on this phone. Connected to a Space,
-/// the Host's `identity.user_name` is the one that counts and this copy is not
+/// What the assistant calls the user in the standalone Space on screen;
+/// each Space keeps its own. Connected to a Space, the Host's
+/// `identity.user_name` is the one that counts and this copy is not
 /// consulted.
 class UserNameStore extends ChangeNotifier {
   UserNameStore({Future<SharedPreferences> Function()? preferences})
     : _preferences = preferences ?? SharedPreferences.getInstance;
 
-  static UserNameStore get shared => _shared ??= UserNameStore()..load();
+  static UserNameStore get shared =>
+      _shared ??= UserNameStore()..load(space: SpaceStorage.active);
   static UserNameStore? _shared;
   @visibleForTesting
   static set debugShared(UserNameStore? value) => _shared = value;
@@ -238,6 +243,9 @@ class UserNameStore extends ChangeNotifier {
   final Future<SharedPreferences> Function() _preferences;
   String _name = '';
   bool _loaded = false;
+  SpaceRecord? _space;
+
+  String get _key => spaceIdentityKey(userNamePreferenceKey, _space);
   Future<void> _tail = Future.value();
 
   /// Empty until the user has said what to call them.
@@ -253,8 +261,10 @@ class UserNameStore extends ChangeNotifier {
   /// Saves a name the chat found or the model was told, and shows the
   /// receipt in [conversationId] when it changed anything.
   Future<void> setFromChat(String name, {String? conversationId}) async {
+    final space = _space;
     final previous = await set(name);
-    if (previous != name.trim()) {
+    // A Space switched to meanwhile shows no receipt for another's name.
+    if (previous != name.trim() && space?.id == _space?.id) {
       receiptConversation = conversationId;
       receipt.value = name.trim();
     }
@@ -268,10 +278,20 @@ class UserNameStore extends ChangeNotifier {
 
   bool get loaded => _loaded;
 
-  Future<void> load() {
+  /// Reads the name of [space] (the one already loaded when omitted).
+  Future<void> load({SpaceRecord? space}) {
+    if (space != null && space.id != _space?.id) {
+      _space = space;
+      _name = '';
+      _loaded = false;
+      receipt.value = null;
+    }
+    final scope = _space;
     final run = _tail.then((_) async {
+      if (scope?.id != _space?.id) return;
       try {
-        final saved = (await _preferences()).getString(userNamePreferenceKey);
+        await migrateIdentityToSpace(scope);
+        final saved = (await _preferences()).getString(_key);
         _name = saved != null && userNameValid(saved) ? saved.trim() : '';
       } catch (_) {
         _name = '';
@@ -290,16 +310,23 @@ class UserNameStore extends ChangeNotifier {
     if (value.isNotEmpty && !userNameValid(value)) {
       return Future.error(ArgumentError.value(name, 'name'));
     }
+    // The Space on screen when asked owns the name, even if another one is
+    // loaded before the write runs.
+    final space = _space;
+    final key = _key;
+    bool current() => space?.id == _space?.id;
     final run = _tail.then((_) async {
-      final previous = _name;
+      final previous = current() ? _name : value;
       final preferences = await _preferences();
       if (value.isEmpty) {
-        await preferences.remove(userNamePreferenceKey);
+        await preferences.remove(key);
       } else {
-        await preferences.setString(userNamePreferenceKey, value);
+        await preferences.setString(key, value);
       }
-      _name = value;
-      notifyListeners();
+      if (current()) {
+        _name = value;
+        notifyListeners();
+      }
       return previous;
     });
     _tail = run.then((_) {}, onError: (Object _) {});

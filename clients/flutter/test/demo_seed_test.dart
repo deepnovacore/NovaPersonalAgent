@@ -215,6 +215,11 @@ void main() {
   test('compiles to files the real stores open', () async {
     final seed = DemoSeed.compile(_seed(), now);
     expect(seed.name, 'Demo ZH');
+    expect(seed.userName, isNull);
+    expect(
+      DemoSeed.compile({..._seed(), 'user_name': ' 小雨 '}, now).userName,
+      '小雨',
+    );
     expect(seed.turns, 3);
     expect(seed.skipped, 1, reason: 'tonight has not happened yet');
     expect(seed.weekdayMismatch, isNull);
@@ -465,6 +470,7 @@ void main() {
 
     Map turns(Map<String, dynamic> s) =>
         (s['conversations'] as List).first as Map;
+    rejects('bad_user_name', (s) => s['user_name'] = '<b>x</b>');
     rejects(
       'bad_time',
       (s) => (turns(s)['turns'] as List).first['clock'] = '25:00',

@@ -511,7 +511,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
-				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_DISPLAY_NAME = NearSideDev;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -639,7 +639,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
-				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_DISPLAY_NAME = NearSideDev;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -702,7 +702,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
-				NOVA_DISPLAY_NAME = "Nova Dev";
+				NOVA_DISPLAY_NAME = NearSideDev;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";

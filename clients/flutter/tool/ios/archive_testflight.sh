@@ -32,7 +32,7 @@ case "${1:-}" in
 esac
 
 release_id=com.nova.novaMobile
-release_name=NovaCore
+release_name=NearSide
 mkdir -p "$NOVA_BUILD_ROOT"
 archive="$NOVA_BUILD_ROOT/Runner.xcarchive"
 rm -rf "$archive" "$NOVA_BUILD_ROOT/export" "$NOVA_BUILD_ROOT/source"

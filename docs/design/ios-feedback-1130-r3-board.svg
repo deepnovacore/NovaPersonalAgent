@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="980" viewBox="0 0 1500 980" font-family="-apple-system, 'PingFang SC', sans-serif">
+  <defs>
+    <g id="phone"><rect x="0" y="0" width="10" height="16" rx="2.5" fill="none" stroke-width="1.8"/><line x1="4" y1="13" x2="6" y2="13" stroke-width="1.8" stroke-linecap="round"/></g>
+    <g id="laptop"><rect x="2" y="1" width="14" height="10" rx="1.5" fill="none" stroke-width="1.8"/><line x1="0" y1="14.5" x2="18" y2="14.5" stroke-width="1.8" stroke-linecap="round"/></g>
+    <g id="arrows"><path d="M1 4 h10 M8 1 l3 3 -3 3 M11 11 h-10 M4 8 l-3 3 3 3" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+  </defs>
+  <rect width="1500" height="980" fill="#eef1f5"/>
+  <text x="40" y="52" font-size="26" font-weight="700" fill="#1b2027">11-30 第二轮反馈 · 界面 board（第 1/2/3 条）</text>
+  <text x="40" y="82" font-size="15" fill="#4f5863">左：现在 · 右：改后。手机宽 375pt。</text>
+
+  <!-- Panel 1 -->
+  <text x="40" y="130" font-size="19" font-weight="600" fill="#1b2027">① 没有可用模型：红字单独一行，三个按钮一行</text>
+  <g transform="translate(40,150)">
+    <rect width="375" height="200" rx="18" fill="#fff"/>
+    <text x="16" y="28" font-size="12" fill="#656e79">现在</text>
+    <text x="40" y="88" font-size="13" fill="#b42318">还没有可用的模型哦！</text>
+    <text x="196" y="88" font-size="14" fill="#2f62de">兑换体验码</text>
+    <text x="74" y="128" font-size="14" fill="#2f62de">配置密钥</text>
+    <text x="194" y="128" font-size="14" fill="#2f62de">用本地模型</text>
+    <rect x="16" y="150" width="343" height="36" rx="18" fill="#f3f5f8"/>
+    <text x="32" y="173" font-size="13" fill="#8691a0">和诺诺说点什么…</text>
+  </g>
+  <g transform="translate(450,150)">
+    <rect width="375" height="200" rx="18" fill="#fff"/>
+    <text x="16" y="28" font-size="12" fill="#656e79">改后</text>
+    <text x="187.5" y="84" font-size="13" fill="#b42318" text-anchor="middle">还没有可用的模型哦！</text>
+    <text x="80" y="120" font-size="14" fill="#2f62de" text-anchor="middle">兑换体验码</text>
+    <text x="187.5" y="120" font-size="14" fill="#2f62de" text-anchor="middle">配置密钥</text>
+    <text x="295" y="120" font-size="14" fill="#2f62de" text-anchor="middle">用本地模型</text>
+    <rect x="16" y="150" width="343" height="36" rx="18" fill="#f3f5f8"/>
+    <text x="32" y="173" font-size="13" fill="#8691a0">和诺诺说点什么…</text>
+  </g>
+  <text x="860" y="185" font-size="14" fill="#4f5863">· 红字一行居中，下面一行紧凑文字按钮</text>
+  <text x="860" y="210" font-size="14" fill="#4f5863">· 顺序：体验码（免费）→ 自己的密钥 → 本地</text>
+  <text x="860" y="235" font-size="14" fill="#4f5863">· 极窄屏整行换行，不再跟红字挤一行</text>
+
+  <!-- Panel 2 -->
+  <text x="40" y="410" font-size="19" font-weight="600" fill="#1b2027">② 体验码弹窗：提示可免费试用部分云端模型</text>
+  <g transform="translate(40,430)">
+    <rect width="330" height="210" rx="24" fill="#fff"/>
+    <text x="16" y="28" font-size="12" fill="#656e79">现在</text>
+    <text x="24" y="64" font-size="20" font-weight="600" fill="#1b2027">体验码</text>
+    <line x1="24" y1="118" x2="306" y2="118" stroke="#dde2ea"/>
+    <text x="24" y="110" font-size="15" fill="#8691a0">体验码</text>
+    <text x="230" y="180" font-size="14" fill="#2f62de">取消</text><text x="274" y="180" font-size="14" fill="#2f62de">兑换</text>
+  </g>
+  <g transform="translate(450,430)">
+    <rect width="330" height="210" rx="24" fill="#fff"/>
+    <text x="16" y="28" font-size="12" fill="#656e79">改后</text>
+    <text x="24" y="64" font-size="20" font-weight="600" fill="#1b2027">体验码</text>
+    <text x="24" y="92" font-size="13" fill="#4f5863">填入体验码，可免费试用部分云端模型。</text>
+    <line x1="24" y1="138" x2="306" y2="138" stroke="#dde2ea"/>
+    <text x="24" y="130" font-size="15" fill="#8691a0">体验码</text>
+    <text x="230" y="186" font-size="14" fill="#2f62de">取消</text><text x="274" y="186" font-size="14" fill="#2f62de">兑换</text>
+  </g>
+  <text x="820" y="470" font-size="14" fill="#4f5863">· 标题下一行次要色小字（13pt）</text>
+  <text x="820" y="495" font-size="14" fill="#4f5863">· 已开通 / 检查失败时不显示</text>
+  <text x="820" y="520" font-size="14" fill="#4f5863">· EN: Enter a code to try some cloud models for free.</text>
+
+  <!-- Panel 3 -->
+  <text x="40" y="700" font-size="19" font-weight="600" fill="#1b2027">③ 侧边栏：模式用图标表示，文字只留空间名</text>
+  <g transform="translate(40,720)">
+    <rect width="330" height="96" rx="14" fill="#fff"/>
+    <text x="16" y="22" font-size="12" fill="#656e79">现在</text>
+    <circle cx="44" cy="58" r="22" fill="#e4edfe"/>
+    <text x="78" y="52" font-size="17" font-weight="600" fill="#1b2027">诺诺</text>
+    <text x="78" y="74" font-size="13" fill="#4f5863">我的空间 · 独立…</text>
+    <path d="M282 52 h18 M296 48 l4 4 -4 4 M300 64 h-18 M286 60 l-4 4 4 4" stroke="#4f5863" stroke-width="1.6" fill="none"/>
+  </g>
+  <!-- standalone light -->
+  <g transform="translate(450,720)">
+    <rect width="330" height="96" rx="14" fill="#fff"/>
+    <text x="16" y="22" font-size="12" fill="#656e79">独立运行</text>
+    <circle cx="44" cy="58" r="22" fill="#e4edfe"/>
+    <text x="78" y="52" font-size="17" font-weight="600" fill="#1b2027">诺诺</text>
+    <use href="#phone" x="78" y="62" stroke="#4f5863"/>
+    <text x="96" y="75" font-size="13" fill="#4f5863">我的空间</text>
+    <path d="M282 52 h18 M296 48 l4 4 -4 4 M300 64 h-18 M286 60 l-4 4 4 4" stroke="#4f5863" stroke-width="1.6" fill="none"/>
+  </g>
+  <!-- client online light -->
+  <g transform="translate(800,720)">
+    <rect width="330" height="96" rx="14" fill="#fff"/>
+    <text x="16" y="22" font-size="12" fill="#656e79">连电脑 · 在线</text>
+    <circle cx="44" cy="58" r="22" fill="#e4edfe"/>
+    <text x="78" y="52" font-size="17" font-weight="600" fill="#1b2027">诺诺</text>
+    <use href="#phone" x="78" y="62" stroke="#2f62de"/>
+    <use href="#arrows" x="92" y="64" stroke="#2f62de" transform="scale(1)"/>
+    <use href="#laptop" x="108" y="62" stroke="#2f62de"/>
+    <text x="134" y="75" font-size="13" fill="#4f5863">工作室</text>
+  </g>
+  <!-- client offline dark -->
+  <g transform="translate(1150,720)">
+    <rect width="310" height="96" rx="14" fill="#171b21"/>
+    <text x="16" y="22" font-size="12" fill="#8691a0">连电脑 · 离线（暗色）</text>
+    <circle cx="44" cy="58" r="22" fill="#1e2a40"/>
+    <text x="78" y="52" font-size="17" font-weight="600" fill="#e6e9ee">诺诺</text>
+    <use href="#phone" x="78" y="62" stroke="#8691a0"/>
+    <use href="#arrows" x="92" y="64" stroke="#8691a0"/>
+    <use href="#laptop" x="108" y="62" stroke="#8691a0"/>
+    <text x="134" y="75" font-size="13" fill="#a7b0bc">工作室</text>
+  </g>
+  <text x="450" y="850" font-size="14" fill="#4f5863">· 独立：手机图标（次要色）；连电脑：手机 ⇄ 电脑，在线为强调蓝，离线/等待确认为灰</text>
+  <text x="450" y="875" font-size="14" fill="#4f5863">· 状态文字（独立运行 / 电脑在线 / 电脑离线 / 等待电脑确认）进读屏和长按提示，不占这一行</text>
+  <text x="450" y="900" font-size="14" fill="#4f5863">· 空间名能完整显示，不再被「· 独立运行」挤掉</text>
+</svg>

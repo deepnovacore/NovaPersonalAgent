@@ -11,6 +11,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../space/space_identity.dart';
+import '../space/space_storage.dart';
 import 'theme.dart';
 
 /// Approved public character media, kept byte-identical to the reviewed copy:
@@ -155,21 +157,38 @@ String _extensionOf(String path) {
 /// [shared_preferences] and as a resized PNG in the application-support
 /// directory. Nothing leaves this device.
 class PetAvatarStore extends ChangeNotifier {
+  /// [space] keeps its own portrait (in its directory, under its own
+  /// preference key); without one the store uses the legacy shared slot.
   factory PetAvatarStore({
+    SpaceRecord? space,
     Future<Directory> Function()? supportDirectory,
     Future<Uint8List?> Function()? pickImage,
     Future<bool> Function(String value)? writePreference,
   }) => PetAvatarStore._(
-    supportDirectory ?? getApplicationSupportDirectory,
+    space,
+    supportDirectory ??
+        (space == null
+            ? getApplicationSupportDirectory
+            : () => SpaceStorage.directory(space: space)),
     pickImage,
     writePreference,
   );
 
   PetAvatarStore._(
+    this._space,
     this._supportDirectory,
     this._pickImage,
     this._writePreference,
-  );
+  ) {
+    if (_space != null) _open.add(this);
+  }
+
+  final SpaceRecord? _space;
+  String get _key => spaceIdentityKey(petAvatarPreferenceKey, _space);
+
+  /// Every open store, so a portrait written by one shows in the others
+  /// for the same Space at once.
+  static final _open = <PetAvatarStore>{};
 
   final Future<Directory> Function() _supportDirectory;
   final Future<Uint8List?> Function()? _pickImage;
@@ -225,8 +244,9 @@ class PetAvatarStore extends ChangeNotifier {
     final revision = _revision;
     String? path;
     try {
+      await migrateIdentityToSpace(_space);
       final preferences = await SharedPreferences.getInstance();
-      final raw = preferences.getString(petAvatarPreferenceKey);
+      final raw = preferences.getString(_key);
       if (raw != null && raw.isNotEmpty) {
         path = await _pathFromPreferences(preferences, raw);
       }
@@ -267,23 +287,23 @@ class PetAvatarStore extends ChangeNotifier {
     try {
       decoded = jsonDecode(raw);
     } catch (_) {
-      await preferences.remove(petAvatarPreferenceKey);
+      await preferences.remove(_key);
       return null;
     }
     if (decoded is! Map) {
-      await preferences.remove(petAvatarPreferenceKey);
+      await preferences.remove(_key);
       return null;
     }
     final mode = decoded['mode'];
     if (mode == 'default') return null;
     final path = decoded['path'];
     if (mode != 'custom' || path is! String || path.trim().isEmpty) {
-      await preferences.remove(petAvatarPreferenceKey);
+      await preferences.remove(_key);
       return null;
     }
     final file = File(path);
     if (!await file.exists() || await file.length() == 0) {
-      await preferences.remove(petAvatarPreferenceKey);
+      await preferences.remove(_key);
       return null;
     }
     return path;
@@ -304,9 +324,24 @@ class PetAvatarStore extends ChangeNotifier {
     }
     try {
       final preferences = await SharedPreferences.getInstance();
-      return await preferences.setString(petAvatarPreferenceKey, value);
+      final saved = await preferences.setString(_key, value);
+      if (saved) _share();
+      return saved;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Shows what this store just saved in the other open stores of its Space.
+  void _share() {
+    final space = _space;
+    if (space == null) return;
+    for (final other in _open.toList()) {
+      if (identical(other, this) || other._space?.id != space.id) continue;
+      other._revision++;
+      other._customPath = _customPath;
+      other._loaded = true;
+      other._notify();
     }
   }
 
@@ -556,6 +591,7 @@ class PetAvatarStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _open.remove(this);
     for (final path in _kept) {
       if (path != _customPath) unawaited(_deleteAvatarFile(path));
     }

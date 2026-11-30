@@ -67,6 +67,43 @@ void main() {
     host.dispose();
   });
 
+  testWidgets('with no model the three ways out share one line', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    await store.ensureMain();
+    final host = AgentCoreHost(store: store, settings: FixtureSettings())
+      ..error = 'experience_enrollment_required';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LocalChatPanel(
+            host: host,
+            conversationId: ConversationStore.mainId,
+            onChooseModel: () {},
+            onLocalModels: () {},
+            onExperienceCode: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final text = tester.getRect(find.byKey(const ValueKey('chat.error.text')));
+    final rows = [
+      for (final label in ['兑换体验码', '配置密钥', '用本地模型'])
+        tester.getCenter(find.text(label)).dy,
+    ];
+    expect(rows.toSet(), hasLength(1));
+    expect(rows.first, greaterThan(text.bottom));
+    await tester.pumpWidget(const SizedBox.shrink());
+    host.dispose();
+  });
+
   for (final persona in [false, true]) {
     testWidgets(
       'experience setup and custom models are available in either Space: $persona',

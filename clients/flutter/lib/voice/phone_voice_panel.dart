@@ -764,8 +764,8 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
       'Device audio was interrupted. Please restart the call.',
     ),
     'microphone_denied' => t(
-      '麦克风没有权限。去系统设置里允许 NovaCore 使用麦克风，再重新开始通话。',
-      'Microphone permission was denied. Allow NovaCore to use the microphone in system settings.',
+      '麦克风没有权限。去系统设置里允许 NearSide 使用麦克风，再重新开始通话。',
+      'Microphone permission was denied. Allow NearSide to use the microphone in system settings.',
     ),
     'connection_http_401' => t(
       '语音服务不认这把钥匙，去语音设置检查一下密钥。\n详情：HTTP 401',

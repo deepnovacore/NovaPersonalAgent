@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/schedule_repository.dart';
@@ -17,9 +18,11 @@ import '../context/timeline_time.dart';
 import '../conversation/local_conversation_store.dart';
 import '../memory/local_memory_store.dart';
 import '../persona/profile_remark.dart';
+import '../persona/user_name.dart';
 import '../personal/life_reducer.dart';
 import '../personal/local_diary.dart' show diaryDay;
 import '../personal/local_life.dart';
+import '../space/space_identity.dart';
 import '../space/space_storage.dart';
 
 final class DemoArtifact {
@@ -73,6 +76,7 @@ final class DemoSeed {
     required this.life,
     required this.turns,
     required this.skipped,
+    this.userName,
     this.diary,
     this.profileEntries,
     this.evidenceFingerprints,
@@ -90,6 +94,9 @@ final class DemoSeed {
   static const seededRemarkFile = 'demo-remark.txt';
 
   final String name;
+
+  /// What the assistant calls the user in the seeded Space.
+  final String? userName;
 
   /// File contents, keyed by nothing else: each is written as is.
   final String conversations, memory, life;
@@ -854,9 +861,19 @@ final class DemoSeed {
       }
     }
 
+    String? userName;
+    if (seed.containsKey('user_name')) {
+      final value = seed['user_name'];
+      if (value is! String || !userNameValid(value)) {
+        throw const FormatException('bad_user_name');
+      }
+      userName = value.trim();
+    }
+
     final today = _weekdays[local.weekday - 1];
     final assumed = seed['assumes_today'];
     return DemoSeed(
+      userName: userName,
       name:
           seed['space_name'] as String? ??
           (seed['language'] == 'en' ? 'Demo EN' : 'Demo ZH'),
@@ -1032,6 +1049,13 @@ final class DemoSeed {
     ]) {
       await FileLifePersistence(File('${directory.path}/$file')).write(value);
     }
+    if (userName case final name?) {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        spaceIdentityKey(userNamePreferenceKey, space),
+        name,
+      );
+    }
 
     if (artifacts.isNotEmpty) {
       final workspaceRoot = Directory('${directory.path}/nova-workspace');
@@ -1098,6 +1122,10 @@ final class DemoSeed {
 
   /// Removes keychain keys written by [writeInto] when a seeded import fails.
   static Future<void> cleanup(SpaceRecord space) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.remove(spaceIdentityKey(userNamePreferenceKey, space));
+    } catch (_) {}
     await SpaceStorage.runScoped(space, () async {
       try {
         final raw = await SecureContextPersistence(

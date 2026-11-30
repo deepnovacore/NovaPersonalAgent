@@ -215,7 +215,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                 leading: NovaIconTile(LucideIcons.hand, color: Nova.amber),
                 title: t(
                   '需要开启 Nova 无障碍服务',
-                  'Turn on Nova’s accessibility service',
+                  'Turn on NearSide’s accessibility service',
                 ),
                 trailing: TextButton(
                   onPressed: () => _command('accessibilitySettings', {}),

@@ -332,7 +332,13 @@ void main() {
     expect(find.byTooltip('刷新'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('home.menu')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('电脑在线'), findsOneWidget);
+    // Where it runs is the icon before the Space name, read aloud.
+    expect(find.textContaining('电脑在线'), findsNothing);
+    expect(find.bySemanticsLabel('电脑在线'), findsOneWidget);
+    expect(
+      tester.widget<Icon>(find.byKey(const ValueKey('drawer.mode'))).icon,
+      LucideIcons.monitorSmartphone,
+    );
     expect(find.byKey(const ValueKey('drawer.refresh')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

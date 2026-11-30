@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../persona/persona.dart';
 import '../space/native_scope.dart';
+import '../space/space_storage.dart';
 import '../ui/pet_avatar.dart';
 import '../ui/theme.dart';
 
@@ -53,17 +54,19 @@ String _line(String id, String language) {
   };
 }
 
-/// Writes [preset] and [name] as the assistant after a Space was added.
-/// The assistant is shared by every Space on this phone, so an unchanged
-/// choice writes nothing, and a portrait the person set themselves is never
-/// replaced: only a portrait that came from a preset follows the new choice.
+/// Writes [preset] and [name] as the assistant after [space] was added, and
+/// gives [space] (which keeps its own portrait) that preset's picture. The
+/// assistant's name and style are shared by every Space on this phone, so
+/// [persona] false, or an unchanged choice, leaves them as they are.
 /// Never throws: the Space exists either way, and the assistant can still be
 /// changed in 「定制你的伙伴」.
 Future<void> applyPresetToNewSpace(
   PersonaPreset preset,
   String name,
-  String language,
-) async {
+  String language, {
+  SpaceRecord? space,
+  bool persona = true,
+}) async {
   try {
     await SpaceNativeScope.settled();
   } catch (_) {}
@@ -76,25 +79,21 @@ Future<void> applyPresetToNewSpace(
     final stored = preset.id == 'nova' && name == presetName(preset, language)
         ? defaultAssistantName
         : name;
-    if (current.preset == preset.id && current.name == stored) return;
-    // A portrait from a preset is a copy of that preset's picture; anything
-    // else with a custom file is the person's own.
-    final fromPreset = publicPersonaPresets.any(
-      (p) => p.id != 'nova' && p.id == current.preset,
-    );
-    await store.apply(
-      name: stored,
-      style: language == 'zh' ? preset.styleZh : preset.styleEn,
-      preset: preset.id,
-    );
-    if (current.preset == preset.id) return;
-    final avatar = PetAvatarStore();
+    if (persona && (current.preset != preset.id || current.name != stored)) {
+      await store.apply(
+        name: stored,
+        style: language == 'zh' ? preset.styleZh : preset.styleEn,
+        preset: preset.id,
+      );
+    }
+    final avatar = PetAvatarStore(space: space);
     try {
       await avatar.load();
-      if (avatar.hasCustom && !fromPreset) return;
-      if (preset.id == 'nova') {
-        if (avatar.hasCustom) await avatar.resetToDefault();
-      } else {
+      // A new Space has no portrait of its own, unless the person's own one
+      // was just moved into it from before Spaces kept their own; that one
+      // stays.
+      if (avatar.hasCustom) return;
+      if (preset.id != 'nova') {
         final data = await rootBundle.load(preset.avatar);
         await avatar.installImage(
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),

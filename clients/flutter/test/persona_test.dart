@@ -318,6 +318,7 @@ void main() {
       expect(named('Talk it over with Nova', '啾啾'), 'Talk it over with 啾啾');
       expect(named('和 Nova 聊聊', 'Pip'), '和 Pip 聊聊');
       expect(named('NovaCore 显示在上层', '啾啾'), 'NovaCore 显示在上层');
+      expect(named('打开 NearSide 查看结果', '啾啾'), '打开 NearSide 查看结果');
       expect(named('和 Nova 聊聊'), '和 Nova 聊聊');
     });
 

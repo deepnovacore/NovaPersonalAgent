@@ -306,10 +306,10 @@ class PhoneCopy {
       ),
     ),
     PhoneSetupStep.accessibility => (
-      title: t('打开 Nova 的无障碍', 'Turn on Nova’s accessibility'),
+      title: t('打开 NearSide 的无障碍', 'Turn on NearSide’s accessibility'),
       body: t(
-        '在系统的「无障碍」设置里找到 Nova 并打开。Nova 用它读取虚拟屏上的内容并点按。如果系统提示「应用遮挡了权限请求」，先关掉其他 App 的悬浮窗或气泡，再试一次。',
-        'Find Nova in your system’s “Accessibility” settings and turn it on. Nova uses it to read and tap the virtual screen. If the system says “An app is obscuring a permission request”, close other apps’ floating windows or bubbles and try again.',
+        '在系统的「无障碍」设置里找到 NearSide 并打开。Nova 用它读取虚拟屏上的内容并点按。如果系统提示「应用遮挡了权限请求」，先关掉其他 App 的悬浮窗或气泡，再试一次。',
+        'Find NearSide in your system’s “Accessibility” settings and turn it on. Nova uses it to read and tap the virtual screen. If the system says “An app is obscuring a permission request”, close other apps’ floating windows or bubbles and try again.',
       ),
       action: t('去无障碍设置', 'Open Accessibility settings'),
       brief: t('让 Nova 读取并点按虚拟屏', 'Lets Nova read and tap the virtual screen'),
@@ -376,8 +376,8 @@ class PhoneCopy {
     'A task is running. Run the self-check after it finishes.',
   );
   String get selfCheckInterrupted => t(
-    '无障碍断开了或刚切换了空间，自检没做完：确认 Nova 的无障碍已打开，再查一次。',
-    'Accessibility disconnected or the Space changed, so the self-check stopped. Make sure Nova’s accessibility is on, then check again.',
+    '无障碍断开了或刚切换了空间，自检没做完：确认 NearSide 的无障碍已打开，再查一次。',
+    'Accessibility disconnected or the Space changed, so the self-check stopped. Make sure NearSide’s accessibility is on, then check again.',
   );
   String get selfCheckFailedToRun =>
       t('自检没能完成，请重试。', 'The self-check didn’t finish. Try again.');
@@ -430,12 +430,12 @@ class PhoneCopy {
         'The helper isn’t running: finish setup (pair again if needed), then check again.',
       ),
       'accessibility_required' => t(
-        '无障碍没开：在上面打开 Nova 的无障碍，再查一次。',
-        'Accessibility is off: turn on Nova’s accessibility above, then check again.',
+        '无障碍没开：在上面打开 NearSide 的无障碍，再查一次。',
+        'Accessibility is off: turn on NearSide’s accessibility above, then check again.',
       ),
       'accessibility_flags_failed' || 'accessibility_unavailable' => t(
-        '无障碍刚才断开或没能切换：把 Nova 的无障碍关掉再打开，然后再查一次。',
-        'Accessibility disconnected or couldn’t switch: turn Nova’s accessibility off and on, then $_again.',
+        '无障碍刚才断开或没能切换：把 NearSide 的无障碍关掉再打开，然后再查一次。',
+        'Accessibility disconnected or couldn’t switch: turn NearSide’s accessibility off and on, then $_again.',
       ),
       'create_failed' || 'display_unavailable' => t(
         '虚拟屏建不起来或中途没了：点「重新配对」重新连接助手，再查一次。$_stillFails',
@@ -462,8 +462,8 @@ class PhoneCopy {
         'The page didn’t open on the virtual screen: $_again. $_stillFails',
       ),
       'empty_tree' => t(
-        '读不到页面上的控件。把 Nova 的无障碍关掉再打开，再查一次。',
-        'Couldn’t read anything on the page. Turn Nova’s accessibility off and on, then check again.',
+        '读不到页面上的控件。把 NearSide 的无障碍关掉再打开，再查一次。',
+        'Couldn’t read anything on the page. Turn NearSide’s accessibility off and on, then check again.',
       ),
       'no_frame' || 'black_frame' => t(
         '虚拟屏的画面是一片黑或没有画面：再查一次；还不行就重新配对。$_stillFails',
@@ -478,8 +478,8 @@ class PhoneCopy {
         'The system didn’t confirm the tap. Nova never repeats an unconfirmed tap: $_again.',
       ),
       'tap_refused' => t(
-        '点按被系统拒绝：把 Nova 的无障碍关掉再打开，再查一次。有的手机还要在开发者选项里允许「USB 调试（安全设置）」。$_stillFails',
-        'The system refused the tap: turn Nova’s accessibility off and on, then $_again. Some phones also need “USB debugging (Security settings)” allowed in Developer options. $_stillFails',
+        '点按被系统拒绝：把 NearSide 的无障碍关掉再打开，再查一次。有的手机还要在开发者选项里允许「USB 调试（安全设置）」。$_stillFails',
+        'The system refused the tap: turn NearSide’s accessibility off and on, then $_again. Some phones also need “USB debugging (Security settings)” allowed in Developer options. $_stillFails',
       ),
       'injection_only' => t(
         '点按走了备用方式，可以用。',
@@ -490,8 +490,8 @@ class PhoneCopy {
         'No text field was found to type into, so this wasn’t checked.',
       ),
       'text_not_set' => t(
-        '打字没生效：把 Nova 的无障碍关掉再打开，再查一次。$_stillFails',
-        'Typing didn’t work: turn Nova’s accessibility off and on, then $_again. $_stillFails',
+        '打字没生效：把 NearSide 的无障碍关掉再打开，再查一次。$_stillFails',
+        'Typing didn’t work: turn NearSide’s accessibility off and on, then $_again. $_stillFails',
       ),
       'injection_refused' || 'no_effect' => t(
         '返回键没生效：有的手机要在开发者选项里允许「USB 调试（安全设置）」；打开后再查一次。$_stillFails',

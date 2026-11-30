@@ -8,10 +8,10 @@ final class NotificationService: UNNotificationServiceExtension {
     guard let copy = request.content.mutableCopy() as? UNMutableNotificationContent else { contentHandler(request.content); handler = nil; return }
     content = copy
     // Always force safe original content; even malformed/undecryptable pushes get the generic alert.
-    copy.title = "Nova"; copy.body = "Open Nova to view new updates."
+    copy.title = "NearSide"; copy.body = "Open NearSide to view new updates."
     if let handle = copy.userInfo["handle"] as? String, let encrypted = copy.userInfo["ciphertext"] as? String,
       let decoded = try? NovaPushCrypto.decrypt(handle: handle, compact: encrypted) {
-      copy.title = decoded["title"] ?? "Nova"; copy.body = decoded["body"] ?? copy.body
+      copy.title = decoded["title"] ?? "NearSide"; copy.body = decoded["body"] ?? copy.body
     }
     finish()
   }
