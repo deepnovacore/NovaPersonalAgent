@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show AssetManifest, rootBundle;
 import 'package:flutter/material.dart'
     show MaterialPageRoute, ScaffoldMessenger, SnackBar;
 
@@ -275,6 +276,7 @@ class DevTestCasesPage extends StatelessWidget {
                   ),
                   onTap: () => unawaited(importDemoSeed(context, seeds, t)),
                 ),
+                _BundledSeeds(seeds: seeds, t: t),
               ],
             ),
           NovaSection(
@@ -321,6 +323,79 @@ class DevTestCasesPage extends StatelessWidget {
   }
 }
 
+/// The demo seeds a development build carries (tool/dev_seeds.mjs copies
+/// them into assets/dev_seeds); empty in any other build. Replaced in tests.
+@visibleForTesting
+Future<List<String>> Function() bundledDemoSeeds = () async {
+  final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+  return manifest
+      .listAssets()
+      .where((a) => a.startsWith('assets/dev_seeds/') && a.endsWith('.json'))
+      .toList()
+    ..sort();
+};
+
+/// Reads one bundled seed; replaced in tests.
+@visibleForTesting
+Future<String> Function(String asset) loadBundledDemoSeed =
+    rootBundle.loadString;
+
+/// One tile per bundled seed: the pack's chats, memories and works
+/// (docx, pdf, xlsx, html) without picking a file.
+class _BundledSeeds extends StatefulWidget {
+  const _BundledSeeds({required this.seeds, required this.t});
+  final DemoSeedScope seeds;
+  final String Function(String zh, String en) t;
+
+  @override
+  State<_BundledSeeds> createState() => _BundledSeedsState();
+}
+
+class _BundledSeedsState extends State<_BundledSeeds> {
+  late final Future<List<String>> _assets = bundledDemoSeeds().catchError(
+    (Object _) => const <String>[],
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<String>>(
+    future: _assets,
+    builder: (context, snapshot) {
+      final t = widget.t;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final asset in snapshot.data ?? const <String>[])
+            NovaTile(
+              key: ValueKey('dev-seed-bundled-$asset'),
+              title: t(
+                '灌入内置演示：${_pack(asset)}',
+                'Seed bundled demo: ${_pack(asset)}',
+              ),
+              subtitle: Text(
+                t(
+                  '随开发包打进来的 seed，含作品文件',
+                  'Shipped with this dev build, works included',
+                ),
+                style: TextStyle(color: Nova.tertiary, fontSize: 12),
+              ),
+              onTap: () => unawaited(
+                importDemoSeed(
+                  context,
+                  widget.seeds,
+                  t,
+                  read: () => loadBundledDemoSeed(asset),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  static String _pack(String asset) =>
+      asset.substring(asset.lastIndexOf('/') + 1, asset.length - 5);
+}
+
 /// Which file the demo import reads; replaced in tests.
 @visibleForTesting
 Future<String?> Function() pickDemoSeed = () async {
@@ -343,8 +418,9 @@ bool _importingDemoSeed = false;
 Future<void> importDemoSeed(
   BuildContext context,
   DemoSeedScope seeds,
-  String Function(String zh, String en) t,
-) async {
+  String Function(String zh, String en) t, {
+  Future<String?> Function()? read,
+}) async {
   if (_importingDemoSeed) return;
   _importingDemoSeed = true;
   try {
@@ -353,7 +429,7 @@ Future<void> importDemoSeed(
         messenger.showSnackBar(SnackBar(content: Text(text)));
     final DemoSeed seed;
     try {
-      final raw = await pickDemoSeed();
+      final raw = await (read ?? pickDemoSeed)();
       if (raw == null) return;
       seed = DemoSeed.compile(
         jsonDecode(raw) as Map<String, dynamic>,

@@ -40,8 +40,14 @@ rm -rf "$archive" "$NOVA_BUILD_ROOT/export" "$NOVA_BUILD_ROOT/source"
 # directory are never shared with another build of this checkout.
 rsync -a --exclude=build --exclude=.dart_tool --exclude=Pods \
   --exclude=ios/Flutter/Generated.xcconfig --exclude=ios/Flutter/ephemeral \
+  --exclude='assets/dev_seeds/*.json' \
   "$(cd "$(dirname "$0")/../.." && pwd)/" "$NOVA_BUILD_ROOT/source/"
 cd "$NOVA_BUILD_ROOT/source"
+# Private demo seeds (tool/dev_seeds.mjs) belong to development builds only.
+if compgen -G 'assets/dev_seeds/*.json' >/dev/null; then
+  echo "Refusing to archive: demo seeds are present in assets/dev_seeds." >&2
+  exit 65
+fi
 
 auth=(
   -allowProvisioningUpdates

@@ -6,11 +6,13 @@
 // written with owner-only permissions and must stay outside the repository,
 // in the build directory namespaced for this worktree and chat. Release
 // archives (tool/ios/archive_testflight.sh) refuse any NOVA_DEV_ define.
+// It also copies the private demo seeds in (tool/dev_seeds.mjs).
 //
 // usage: node tool/dev_keys.mjs <output.json>
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultPacksDir, syncSeeds } from './dev_seeds.mjs';
 
 const names = [
   'DASHSCOPE_API_KEY',
@@ -66,4 +68,7 @@ if (isMain) {
   chmodSync(out, 0o600);
   const found = Object.keys(defines).filter((k) => k !== 'NOVA_DEV_KEYS' && k !== 'NOVA_DEV_TOOLS');
   console.log(`Wrote ${found.length} key(s) to ${out}: ${found.map((k) => k.slice(9)).join(', ') || 'none'}`);
+  const packs = defaultPacksDir();
+  const seeds = syncSeeds(packs);
+  console.log(`Copied ${seeds.length} demo seed(s) from ${packs}: ${seeds.join(', ') || 'none'}`);
 }

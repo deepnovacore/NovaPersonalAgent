@@ -283,6 +283,10 @@ final class DemoSeed {
       }
       final ext = parts.last.substring(dot + 1).toLowerCase();
       final isHtml = ext == 'html' || ext == 'htm';
+      // Counted as a work only when the artifact browser will show it.
+      if (!AgentWorkspace.listsExtension(ext)) {
+        throw FormatException('artifact_not_listed', relativePath);
+      }
       if (!isHtml && parts.first != 'outputs') {
         throw FormatException('artifact_must_be_in_outputs', relativePath);
       }
@@ -310,6 +314,11 @@ final class DemoSeed {
         throw FormatException('bad_artifact', relativePath);
       }
       final modified = at(rawArtifact);
+      // Like a turn, a work dated later today is not there yet.
+      if (modified.isAfter(local)) {
+        skipped++;
+        continue;
+      }
       final sourceChat = rawArtifact['source_chat'];
       if (sourceChat != null) {
         if (sourceChat is! String || sourceChat == ConversationStore.mainId) {
@@ -324,32 +333,41 @@ final class DemoSeed {
         final callId = 'demo_artifact_$index';
         final virtualPath = '/workspace/$relativePath';
         final msgs = chat['messages'] as List;
-        msgs
-          ..add({
-            'role': 'assistant',
-            'content': '',
-            'tool_calls': [
-              {
-                'id': callId,
-                'type': 'function',
-                'function': {
-                  'name': 'file_write',
-                  'arguments': jsonEncode({'path': virtualPath}),
+        // Placed among the turns by time, not after all of them.
+        final writtenAt = iso(modified);
+        final position = msgs.indexWhere(
+          (m) => ((m as Map)['time'] as String).compareTo(writtenAt) > 0,
+        );
+        msgs.insertAll(
+          position < 0 ? msgs.length : position,
+          <Map<String, dynamic>>[
+            {
+              'role': 'assistant',
+              'content': '',
+              'tool_calls': [
+                {
+                  'id': callId,
+                  'type': 'function',
+                  'function': {
+                    'name': 'file_write',
+                    'arguments': jsonEncode({'path': virtualPath}),
+                  },
                 },
-              },
-            ],
-            'time': iso(modified),
-          })
-          ..add({
-            'role': 'tool',
-            'tool_call_id': callId,
-            'tool_name': 'file_write',
-            'content': jsonEncode({
-              'status': 'completed',
-              'data': {'path': virtualPath, 'bytes': bytes.length},
-            }),
-            'time': iso(modified.add(const Duration(seconds: 2))),
-          });
+              ],
+              'time': writtenAt,
+            },
+            {
+              'role': 'tool',
+              'tool_call_id': callId,
+              'tool_name': 'file_write',
+              'content': jsonEncode({
+                'status': 'completed',
+                'data': {'path': virtualPath, 'bytes': bytes.length},
+              }),
+              'time': iso(modified.add(const Duration(seconds: 2))),
+            },
+          ],
+        );
       }
       artifacts.add(
         DemoArtifact(
@@ -542,6 +560,9 @@ final class DemoSeed {
     // Optional prebuilt diary entries bound to real seeded user messages.
     String? diaryJson;
     var diaryCount = 0;
+    if (seed['diary'] != null && seed['diary'] is! List) {
+      throw const FormatException('bad_diary');
+    }
     if (seed['diary'] case final List rawDiary) {
       final diaryDays = <String>{};
       final diaryEntries = <Map<String, dynamic>>[];
@@ -746,7 +767,9 @@ final class DemoSeed {
             });
           }
 
-          final citedRecords = [for (final id in evidenceIds) originalsById[id]!];
+          final citedRecords = [
+            for (final id in evidenceIds) originalsById[id]!,
+          ];
           final temporalKind = card['temporal_kind'] as String? ?? 'ongoing';
           final groundedTemporal =
               groundTimelineTemporal(
@@ -930,8 +953,8 @@ final class DemoSeed {
     } finally {
       repo.dispose();
     }
-    final data = jsonDecode(await persistence.read() ?? '{}')
-        as Map<String, dynamic>;
+    final data =
+        jsonDecode(await persistence.read() ?? '{}') as Map<String, dynamic>;
     final items = (data['items'] as List).cast<Map<String, dynamic>>();
     final runs = <Map<String, dynamic>>[];
     final runTasks = <String, String>{};
@@ -939,6 +962,9 @@ final class DemoSeed {
       final generatedId = createdIds[s]!;
       final item = items.firstWhere((row) => row['id'] == generatedId);
       item['id'] = s.id;
+      // Shown, never run: no model is bound to 'demo-seed', so a wake would
+      // only create a task that fails.
+      item['enabled'] = false;
       if (s.lastRun case final lr?) {
         final runAt = lr.at.toLocal();
         final day = diaryDay(runAt);
@@ -1061,12 +1087,9 @@ final class DemoSeed {
             publication.dispose();
           }
         }
-        if (latestMessageEpochMs != null) {
+        if (hasObservedMemories && latestMessageEpochMs != null) {
           await SecureContextPersistence('nova.memory.observer.v1').write(
-            jsonEncode({
-              'schema_version': 1,
-              'through': latestMessageEpochMs,
-            }),
+            jsonEncode({'schema_version': 1, 'through': latestMessageEpochMs}),
           );
         }
       });

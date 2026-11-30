@@ -92,11 +92,8 @@ Future<void> _verifyCompiledSeed(DemoSeed seed, DateTime now) async {
   if (seed.diary case final diaryJson?) {
     final diary = LocalDiary(
       persistence: _Memory(diaryJson),
-      material: () => diaryMaterial(
-        conversations: chats,
-        life: life.life,
-        memory: memory,
-      ),
+      material: () =>
+          diaryMaterial(conversations: chats, life: life.life, memory: memory),
       model: (_, _) => throw StateError('unexpected_model_call'),
       now: () => now,
     );
@@ -187,7 +184,11 @@ Future<void> _verifyCompiledSeed(DemoSeed seed, DateTime now) async {
     expect(repo.items.length, seed.scheduleCount);
     for (final item in repo.items) {
       expect(item['owner_device_id'], 'demo-device');
-      final nextAt = DateTime.parse(item['next_slot']['scheduled_at'] as String);
+      // Display only: no model is bound, so a wake must never claim it.
+      expect(item['enabled'], isFalse);
+      final nextAt = DateTime.parse(
+        item['next_slot']['scheduled_at'] as String,
+      );
       expect(nextAt.isAfter(now.toUtc()), isTrue);
     }
     for (final s in seed.schedules) {
@@ -253,138 +254,152 @@ void main() {
     life.dispose();
   });
 
-  test('compiles direct observed memory, diary, profile, timeline, artifacts, schedules and remark', () async {
-    final base = _seed();
-    (base['conversations'] as List).add({
-      'id': 'chat:task-notes',
-      'turns': [
-        {
-          'days_ago': -2,
-          'clock': '20:00',
-          'user': '整理个清单',
-          'assistant': '写好了。',
-        },
-      ],
-    });
-    final full = base
-      ..['memories'] = [
-        ...(_seed()['memories'] as List),
-        {
-          'id': 'obs_litter',
-          'kind': 'fact',
-          'origin': 'observed',
-          'text': '买了打折猫砂扛上楼',
-          'quote': '猫砂打折顺手扛了一袋上楼',
-          'days_ago': -2,
-          'clock': '19:31',
-        },
-      ]
-      ..['diary'] = [
-        {'days_ago': -3, 'text': '记下不吃香菜的习惯，顺手理了下寄网卡的待办。'},
-        {'days_ago': -2, 'text': '晚上拎了袋打折猫砂上楼。'},
-        {'days_ago': -1, 'text': '睡前发现盘报了个警告，准备明天再细看。'},
-      ]
-      ..['profile'] = {
-        'about': {
-          'text': '记饮食禁忌也折腾本地盘的务实派。',
-          'quotes': ['不吃香菜', '盘报警了 明天看'],
-        },
-        'work': [
+  test(
+    'compiles direct observed memory, diary, profile, timeline, artifacts, schedules and remark',
+    () async {
+      final base = _seed();
+      (base['conversations'] as List).add({
+        'id': 'chat:task-notes',
+        'turns': [
           {
-            'title': '本地盘维护',
-            'text': '碰到报警先看备份状态。',
-            'quotes': ['盘报警了 明天看'],
+            'days_ago': -2,
+            'clock': '20:00',
+            'user': '整理个清单',
+            'assistant': '写好了。',
           },
         ],
-        'interests': [
+      });
+      final full = base
+        ..['memories'] = [
+          ...(_seed()['memories'] as List),
           {
-            'label': '饮食忌口',
-            'detail': '完全不吃香菜。',
-            'quotes': ['不吃香菜'],
+            'id': 'obs_litter',
+            'kind': 'fact',
+            'origin': 'observed',
+            'text': '买了打折猫砂扛上楼',
+            'quote': '猫砂打折顺手扛了一袋上楼',
+            'days_ago': -2,
+            'clock': '19:31',
           },
-        ],
-        'keywords': [
-          {'text': '不吃香菜', 'quotes': ['不吃香菜']},
-          {'text': '本地盘', 'quotes': ['盘报警了 明天看']},
-        ],
-      }
-      ..['timeline'] = [
-        {
-          'key': 'disk_alert',
-          'kind': 'attention',
-          'category': '主机',
-          'title': '盘报警待排查',
-          'status_label': '待处理',
-          'facts': [
+        ]
+        ..['diary'] = [
+          {'days_ago': -3, 'text': '记下不吃香菜的习惯，顺手理了下寄网卡的待办。'},
+          {'days_ago': -2, 'text': '晚上拎了袋打折猫砂上楼。'},
+          {'days_ago': -1, 'text': '睡前发现盘报了个警告，准备明天再细看。'},
+        ]
+        ..['profile'] = {
+          'about': {
+            'text': '记饮食禁忌也折腾本地盘的务实派。',
+            'quotes': ['不吃香菜', '盘报警了 明天看'],
+          },
+          'work': [
             {
-              'text': '昨晚盘报了个警告，准备明天再看',
-              'quote': '盘报警了 明天看',
-              'label': '告警',
-              'tone': 'warning',
+              'title': '本地盘维护',
+              'text': '碰到报警先看备份状态。',
+              'quotes': ['盘报警了 明天看'],
             },
           ],
-          'why_now': '需要确认备份是否正常。',
-          'temporal_kind': 'ongoing',
-        },
-      ]
-      ..['artifacts'] = [
-        {
-          'path': 'disk-panel.html',
-          'content': '<!doctype html><html><body><h1>Panel</h1></body></html>',
-          'days_ago': -2,
-          'clock': '20:05',
-          'source_chat': 'chat:task-notes',
-        },
-        {
-          'path': 'outputs/checklist.pdf',
-          'content_base64': base64Encode(utf8.encode('%PDF-1.4\n%demo\n')),
-          'days_ago': -1,
-          'clock': '10:00',
-        },
-      ]
-      ..['schedules'] = [
-        {
-          'id': 'sched-morning',
-          'title': '早间待办',
-          'goal': '整理今日待办',
-          'acceptance': '简短 3 条内',
-          'permission': 'read_only',
-          'context': {'life': true, 'web': false, 'workspace': false},
-          'rule': {'kind': 'daily', 'time': '08:15'},
-          'last_run': {
-            'days_ago': -1,
-            'clock': '08:15',
-            'summary': '今天有 1 条待办。',
+          'interests': [
+            {
+              'label': '饮食忌口',
+              'detail': '完全不吃香菜。',
+              'quotes': ['不吃香菜'],
+            },
+          ],
+          'keywords': [
+            {
+              'text': '不吃香菜',
+              'quotes': ['不吃香菜'],
+            },
+            {
+              'text': '本地盘',
+              'quotes': ['盘报警了 明天看'],
+            },
+          ],
+        }
+        ..['timeline'] = [
+          {
+            'key': 'disk_alert',
+            'kind': 'attention',
+            'category': '主机',
+            'title': '盘报警待排查',
+            'status_label': '待处理',
+            'facts': [
+              {
+                'text': '昨晚盘报了个警告，准备明天再看',
+                'quote': '盘报警了 明天看',
+                'label': '告警',
+                'tone': 'warning',
+              },
+            ],
+            'why_now': '需要确认备份是否正常。',
+            'temporal_kind': 'ongoing',
           },
-        },
-        {
-          'id': 'sched-weekly',
-          'title': '周日冷备巡检',
-          'goal': '检查备份脚本',
-          'acceptance': '只读汇总',
-          'permission': 'read_only',
-          'context': {'life': false, 'web': false, 'workspace': true},
-          'rule': {'kind': 'weekly', 'weekdays': [7], 'time': '20:00'},
-        },
-      ]
-      ..['remark'] = '嘴上说明天再看，备份的事还是记在心上。';
+        ]
+        ..['artifacts'] = [
+          {
+            'path': 'disk-panel.html',
+            'content':
+                '<!doctype html><html><body><h1>Panel</h1></body></html>',
+            'days_ago': -2,
+            'clock': '20:05',
+            'source_chat': 'chat:task-notes',
+          },
+          {
+            'path': 'outputs/checklist.pdf',
+            'content_base64': base64Encode(utf8.encode('%PDF-1.4\n%demo\n')),
+            'days_ago': -1,
+            'clock': '10:00',
+          },
+        ]
+        ..['schedules'] = [
+          {
+            'id': 'sched-morning',
+            'title': '早间待办',
+            'goal': '整理今日待办',
+            'acceptance': '简短 3 条内',
+            'permission': 'read_only',
+            'context': {'life': true, 'web': false, 'workspace': false},
+            'rule': {'kind': 'daily', 'time': '08:15'},
+            'last_run': {
+              'days_ago': -1,
+              'clock': '08:15',
+              'summary': '今天有 1 条待办。',
+            },
+          },
+          {
+            'id': 'sched-weekly',
+            'title': '周日冷备巡检',
+            'goal': '检查备份脚本',
+            'acceptance': '只读汇总',
+            'permission': 'read_only',
+            'context': {'life': false, 'web': false, 'workspace': true},
+            'rule': {
+              'kind': 'weekly',
+              'weekdays': [7],
+              'time': '20:00',
+            },
+          },
+        ]
+        ..['remark'] = '嘴上说明天再看，备份的事还是记在心上。';
 
-    final seed = DemoSeed.compile(full, now);
-    expect(seed.diaryCount, 3);
-    expect(seed.timelineCount, 1);
-    expect(seed.artifactCount, 2);
-    expect(seed.scheduleCount, 2);
-    expect(seed.hasObservedMemories, isTrue);
-    expect(seed.remark, '嘴上说明天再看，备份的事还是记在心上。');
+      final seed = DemoSeed.compile(full, now);
+      expect(seed.diaryCount, 3);
+      expect(seed.timelineCount, 1);
+      expect(seed.artifactCount, 2);
+      expect(seed.scheduleCount, 2);
+      expect(seed.hasObservedMemories, isTrue);
+      expect(seed.remark, '嘴上说明天再看，备份的事还是记在心上。');
 
-    final memory = LocalMemoryStore(_Memory(seed.memory));
-    await memory.open();
-    final obs = memory.active.firstWhere((e) => e.id == 'obs_litter');
-    expect(obs.origin, LocalMemoryEntry.observedOrigin);
-    expect(obs.source, startsWith('local:chat:chat:main:'));
+      final memory = LocalMemoryStore(_Memory(seed.memory));
+      await memory.open();
+      final obs = memory.active.firstWhere((e) => e.id == 'obs_litter');
+      expect(obs.origin, LocalMemoryEntry.observedOrigin);
+      expect(obs.source, startsWith('local:chat:chat:main:'));
 
-    await _verifyCompiledSeed(seed, now);
-  });
+      await _verifyCompiledSeed(seed, now);
+    },
+  );
 
   test('a quote the user never said is refused', () {
     final seed = _seed();
@@ -401,6 +416,7 @@ void main() {
   final packs = Platform.environment['NOVA_DEMO_PACKS'];
   test('private demo packs compile', () async {
     final testNow = DateTime(2026, 11, 26, 21);
+    var compiled = 0;
     for (final pack in [
       'ios-launch-zh',
       'ios-launch-en',
@@ -409,6 +425,7 @@ void main() {
     ]) {
       final file = File('$packs/$pack/seed.json');
       if (!await file.exists()) continue;
+      compiled++;
       final raw = await file.readAsString();
       final seed = DemoSeed.compile(
         jsonDecode(raw) as Map<String, dynamic>,
@@ -431,6 +448,8 @@ void main() {
       );
       life.dispose();
     }
+    // A wrong NOVA_DEMO_PACKS must not pass by checking nothing.
+    expect(compiled, greaterThan(0), reason: 'no pack found under $packs');
   }, skip: packs == null);
 
   test('rejects seeds the stores would refuse or misread', () {
@@ -489,7 +508,12 @@ void main() {
     });
     rejects('artifact_must_be_in_outputs', (s) {
       s['artifacts'] = [
-        {'path': 'notes.pdf', 'content': 'fake', 'days_ago': -1, 'clock': '10:00'},
+        {
+          'path': 'notes.pdf',
+          'content': 'fake',
+          'days_ago': -1,
+          'clock': '10:00',
+        },
       ];
     });
     rejects('bad_artifact', (s) {
