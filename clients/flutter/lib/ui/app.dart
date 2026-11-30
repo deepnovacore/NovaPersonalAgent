@@ -3394,7 +3394,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               enabled: !fullCall,
               child: Scaffold(
                 key: _scaffold,
-                backgroundColor: Nova.page,
+                // Clear, so the home tabs stand on the app's ground.
+                backgroundColor: Colors.transparent,
                 extendBody: true,
                 extendBodyBehindAppBar: floatingHeader,
                 appBar: appBar,
