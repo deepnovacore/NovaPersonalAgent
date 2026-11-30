@@ -38,7 +38,7 @@ class MyOverview extends StatelessWidget {
   final String? diaryHint;
   final VoidCallback? onDiary;
 
-  /// Nova's portrait on the card that opens 「Nova 的样子」.
+  /// Nova's portrait on the card that opens 「定制你的伙伴」.
   final Widget? avatar;
   final VoidCallback? onExperienceCode, onNova, onSettings;
   final String language;

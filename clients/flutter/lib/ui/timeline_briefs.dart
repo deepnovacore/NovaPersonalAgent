@@ -5,6 +5,7 @@ import 'home_tab_icons.dart';
 import 'theme.dart';
 import 'timeline_page.dart';
 import 'timeline_palette.dart';
+import '../context/evidence_source.dart';
 import '../context/timeline_time.dart';
 
 String timelineSourceTime(String value, String language) {
@@ -24,6 +25,29 @@ List<Map> _maps(Object? value) =>
 
 int _evidenceCount(Map entry) =>
     entry['evidence_ids'] is List ? (entry['evidence_ids'] as List).length : 0;
+
+/// True when every piece of evidence behind the card is a local calendar or
+/// reminder record: its observed time is just the event time.
+bool _calendarSourced(Map entry) {
+  final ids = entry['evidence_ids'] is List
+      ? (entry['evidence_ids'] as List).whereType<String>().toList()
+      : const <String>[];
+  return ids.isNotEmpty &&
+      ids.every(
+        (id) =>
+            isLocalEvidence(id) &&
+            id.substring(localEvidencePrefix.length).startsWith('calendar:'),
+      );
+}
+
+/// `why_now` strings that only restate where a calendar card came from.
+const _sourceOnlyWhyNow = {'来自你的日历。', 'From your calendar.'};
+
+/// `2026-12-08 09:30–10:30 · place` / `2026-12-07 全天`, as the calendar
+/// source writes its fact.
+final _calendarFact = RegExp(
+  r'^(\d{4}-\d{2}-\d{2})\s+(全天|all day|\d{2}:\d{2}(?:–\d{2}:\d{2})?)(?:\s*·\s*([\s\S]*))?$',
+);
 
 final _isoDay = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
@@ -130,6 +154,7 @@ class TimelineBriefs extends StatefulWidget
         day != null &&
         DateUtils.isSameDay(day, now);
   }).length;
+
   /// The page order, before paging. Day groups: today, then the days ahead
   /// (nearest first), then the days behind (newest first), then undated.
   /// Within a day: open todos (overdue first), then the generated cards,
@@ -572,10 +597,29 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
         : _text(entry['text']);
     final category = _text(brief['category']);
     final status = _text(brief['status_label']);
-    final facts = [
-      for (final (index, fact) in _maps(brief['facts']).indexed)
-        if (_text(fact['text']).isNotEmpty) (index, fact),
-    ];
+    final calendar = _calendarSourced(entry);
+    // A calendar fact's day and time move into the date line; only a place
+    // or note stays as a fact.
+    String? calendarDay, calendarTime;
+    final facts = <(int, Map)>[];
+    for (final (index, original) in _maps(brief['facts']).indexed) {
+      var fact = original;
+      var text = _text(original['text']);
+      if (text.isEmpty) continue;
+      if (calendar && calendarTime == null) {
+        final match = _calendarFact.firstMatch(text);
+        if (match != null) {
+          calendarDay = match.group(1);
+          calendarTime = const {'all day', '全天'}.contains(match.group(2))
+              ? t('全天', 'All day')
+              : match.group(2);
+          text = (match.group(3) ?? '').trim();
+          if (text.isEmpty) continue;
+          fact = {...fact, 'text': text};
+        }
+      }
+      facts.add((index, fact));
+    }
     final steps = [
       for (final step in _maps(brief['next_steps']))
         if (_text(step['title']).isNotEmpty) step,
@@ -588,7 +632,28 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
         ? people
         : people.take(3).toList();
     final timeLabels = _timeLabels(entry['time']);
-    final whyNow = _text(brief['why_now']);
+    if (calendarTime != null) {
+      final prefixes = ['安排于 ', 'Scheduled for '];
+      final at = timeLabels.indexWhere((l) => prefixes.any(l.startsWith));
+      // A reminder's due date keeps its 截止 and gains the time.
+      final due = timeLabels.indexWhere(
+        (l) => l.startsWith('截止 ') || l.startsWith('Due '),
+      );
+      if (at >= 0) {
+        timeLabels[at] =
+            '${prefixes.fold(timeLabels[at], (l, p) => l.startsWith(p) ? l.substring(p.length) : l)} · $calendarTime';
+      } else if (due >= 0) {
+        timeLabels[due] = '${timeLabels[due]} · $calendarTime';
+      } else {
+        final day = DateTime.tryParse(calendarDay ?? '');
+        timeLabels.insert(
+          0,
+          '${day == null ? calendarDay : t('${day.month}月${day.day}日', calendarDay!)} · $calendarTime',
+        );
+      }
+    }
+    var whyNow = _text(brief['why_now']);
+    if (calendar || _sourceOnlyWhyNow.contains(whyNow)) whyNow = '';
     final uncertainty = _text(brief['uncertainty']);
     final closing = _text(brief['closing']);
     final actions = _maps(
@@ -618,11 +683,23 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
         brief['sources_available'] != false &&
         (onOpenSources == null || _sourceAvailable(entry));
     final answerable = asks && actionable && offered.isNotEmpty;
-    final clock = entry['observed_at'] is String
+    var clock = entry['observed_at'] is String
         ? _clockLabel(entry['observed_at'] as String)
         : '';
+    // A calendar time already in the date line, or a calendar midnight that
+    // only marks a day, is not shown again.
+    if (calendarTime != null || (calendar && clock == '00:00')) clock = '';
     final evidence = _evidenceCount(entry);
-    final observed = sourceTime(entry['observed_at']);
+    final observedDate = DateTime.tryParse(
+      entry['observed_at'] is String ? entry['observed_at'] as String : '',
+    )?.toLocal();
+    final observed = calendar || observedDate == null
+        ? ''
+        : t(
+            '${observedDate.month}月${observedDate.day}日',
+            '${observedDate.month.toString().padLeft(2, '0')}-${observedDate.day.toString().padLeft(2, '0')}',
+          );
+    final caption = widget.sourceCaption?.call(entry);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
@@ -949,61 +1026,62 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
             ),
           ],
           const SizedBox(height: 12),
-          if (onOpenSources == null)
-            Text(
-              t('原文请在电脑上查看', 'View source messages on your computer'),
-              style: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 11,
-                height: 1.5,
-              ),
-            ),
-          if (widget.sourceCaption?.call(entry) case final caption?)
-            Text(
-              caption,
-              key: ValueKey('timeline-source-$key'),
-              style: TextStyle(
+          Builder(
+            builder: (context) {
+              final small = TextStyle(
                 color: scheme.onSurfaceVariant,
                 fontSize: 12,
                 height: 1.6,
-              ),
-            ),
-          if (observed.isNotEmpty)
-            Text(
-              t('更新依据 · $observed', 'Based on messages · $observed'),
-              style: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 11,
-                height: 1.6,
-              ),
-            ),
-          const SizedBox(height: 10),
-          if (onOpenSources != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: scheme.onPrimaryContainer,
-                  backgroundColor: scheme.primaryContainer,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+              );
+              final parts = <Widget>[
+                if (caption != null)
+                  Text(
+                    caption,
+                    key: ValueKey('timeline-source-$key'),
+                    style: small,
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(NovaRadius.control),
+                if (observed.isNotEmpty) Text(observed, style: small),
+                if (onOpenSources == null)
+                  Text(
+                    t('原文请在电脑上查看', 'View source messages on your computer'),
+                    style: small.copyWith(fontSize: 11),
+                  )
+                else
+                  InkWell(
+                    key: ValueKey('timeline-open-sources-$key'),
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: () => onOpenSources!(entry),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        evidence > 1
+                            ? t(
+                                '查看 $evidence 条原文 ›',
+                                'View $evidence sources ›',
+                              )
+                            : t('查看原文 ›', 'View source ›'),
+                        style: TextStyle(
+                          color: Nova.accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          height: 1.6,
+                        ),
+                      ),
+                    ),
                   ),
-                  textStyle: const TextStyle(
-                    fontFamily: 'CupertinoSystemText',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onPressed: () => onOpenSources!(entry),
-                child: Text(
-                  t('查看 $evidence 条原文 ›', 'View $evidence source messages ›'),
-                ),
-              ),
-            ),
+              ];
+              return Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final (i, part) in parts.indexed) ...[
+                    if (i > 0) Text('·', style: small),
+                    part,
+                  ],
+                ],
+              );
+            },
+          ),
           if (closing.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(

@@ -21,6 +21,7 @@ import 'package:nova_mobile/space/client_state.dart';
 import 'package:nova_mobile/ui/app.dart' show BottomAppBarTabs;
 import 'experience_test.dart' show fixture;
 import 'package:nova_mobile/experience/persona.dart';
+import 'package:nova_mobile/persona/persona.dart' show PersonaStore;
 
 class SlowCatalog extends SpaceCatalog {
   SlowCatalog() : super(persistence: MemorySpacePersistence());
@@ -76,7 +77,7 @@ void main() {
     final catalog = SpaceCatalog(persistence: disk);
     const space = SpaceRecord(
       id: 'delete-me',
-      name: '测试 Space',
+      name: '测试空间',
       mode: SpaceMode.standalone,
     );
     await catalog.open();
@@ -93,9 +94,9 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> openConfirmation() async {
-      await tester.tap(find.byTooltip('管理 Space'));
+      await tester.tap(find.byTooltip('管理空间'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('删除 Space'));
+      await tester.tap(find.text('删除空间'));
       await tester.pumpAndSettle();
     }
 
@@ -108,7 +109,7 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(find.text(space.name), findsNothing);
-    expect(find.text('新建 Space'), findsOneWidget);
+    expect(find.text('新建空间'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     catalog.dispose();
 
@@ -137,16 +138,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('New Space'), findsOneWidget);
-    expect(find.text('新建 Space'), findsNothing);
+    expect(find.text('新建空间'), findsNothing);
     await tester.tap(find.text('New Space'));
     await tester.pumpAndSettle();
-    expect(find.text('Create a Space'), findsOneWidget);
-    expect(find.text('Where should Nova run?'), findsOneWidget);
-    expect(find.text('On this phone'), findsOneWidget);
+    // A new Space on this phone starts by meeting its assistant.
+    expect(find.text('Nova'), findsWidgets);
+    expect(find.text('Start'), findsOneWidget);
     expect(find.text('Connect a computer'), findsOneWidget);
     // No Spaces yet: nothing to warn about carrying over.
     expect(find.textContaining('A new Space starts'), findsNothing);
-    expect(find.text('新建 Space 不会带入旧 Space 的数据。'), findsNothing);
+    expect(find.text('新建空间不会带入旧空间的数据。'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   for (final failure in [
@@ -223,7 +224,7 @@ void main() {
           expect(experienceStarts, 0);
           expect(ExperiencePersona.choices, isEmpty);
           // Samples are reached from 「Nova 的样子」, never from here.
-          expect(find.textContaining('体验 Space'), findsNothing);
+          expect(find.textContaining('体验空间'), findsNothing);
           expect(find.text('My Space'), findsOneWidget);
           expect(catalog.spaces, hasLength(2));
           await tester.pumpWidget(const SizedBox.shrink());
@@ -395,19 +396,99 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('新建 Space'));
+      await tester.tap(find.text('新建空间'));
       await tester.pumpAndSettle();
       final page = tester.widget<Scaffold>(
         find
-            .ancestor(
-              of: find.text('创建 Space'),
-              matching: find.byType(Scaffold),
-            )
+            .ancestor(of: find.text('开始'), matching: find.byType(Scaffold))
             .first,
       );
       expect(page.backgroundColor?.a, 1);
     },
   );
+  testWidgets('a new Space takes the assistant met on its page', (
+    tester,
+  ) async {
+    // Made in the real zone, so its write queue runs inside runAsync below.
+    final persona = (await tester.runAsync(() async => PersonaStore()))!;
+    PersonaStore.debugShared = persona;
+    addTearDown(() => PersonaStore.debugShared = null);
+    final catalog = SpaceCatalog(persistence: MemorySpacePersistence());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, _) => const Text('Local'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建空间'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('getstarted.preset.pip')));
+    await tester.pumpAndSettle();
+    expect(find.text('啾！有事直接说'), findsOneWidget);
+    // The assistant is shared, and the page says so once it is changed.
+    expect(find.text('换了助手，所有空间都会跟着换'), findsOneWidget);
+    await tester.runAsync(() async {
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '开始'))
+          .onPressed!();
+      for (var i = 0; i < 500 && persona.persona.preset != 'pip'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    // The Space that opens next may still be loading; only the writes matter.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(catalog.spaces.single.name, '我的空间');
+    expect(persona.persona.preset, 'pip');
+    expect(persona.persona.name, '啾啾');
+  });
+  testWidgets('connecting a computer reads the code from the clipboard', (
+    tester,
+  ) async {
+    String? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => call.method == 'Clipboard.getData'
+          ? clipboard == null
+                ? null
+                : {'text': clipboard}
+          : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: SpaceCatalog(persistence: MemorySpacePersistence()),
+          standalonePageBuilder: (_, _) => const Text('Local'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建空间'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('getstarted.connect')));
+    await tester.pumpAndSettle();
+    expect(find.text('电脑离线时不能聊天；数据只存在那台电脑上'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('space.paste')));
+    await tester.pumpAndSettle();
+    expect(find.text('剪贴板里没有邀请码，先在电脑上复制一下。'), findsOneWidget);
+    clipboard = 'not a code';
+    await tester.tap(find.byKey(const ValueKey('space.paste')));
+    await tester.pumpAndSettle();
+    expect(find.text('无法读取邀请码，请重新扫描或粘贴完整内容。'), findsOneWidget);
+    // Back to this phone, where the assistant page returns.
+    await tester.tap(find.byKey(const ValueKey('space.mode.standalone')));
+    await tester.pumpAndSettle();
+    expect(find.text('开始'), findsOneWidget);
+  });
   testWidgets(
     'Space creation ignores a second tap while persistence is pending',
     (tester) async {
@@ -421,15 +502,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('新建 Space'));
+      await tester.tap(find.text('新建空间'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '创建'));
-      await tester.pumpAndSettle();
-      expect(find.text('起个名字'), findsOneWidget);
-      await tester.enterText(find.byKey(const ValueKey('space.name')), 'One');
+      // No name sheet: the assistant page makes the Space directly.
       final submit = tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '创建').last)
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '开始'))
           .onPressed!;
+      submit();
       submit();
       await tester.pump();
       await tester.pump();
@@ -483,10 +562,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('新建 Space'));
+      await tester.tap(find.text('新建空间'));
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('space.mode.client')));
+      await tester.tap(find.byKey(const ValueKey('getstarted.connect')));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, '扫描邀请码'));
       await tester.pump();
@@ -507,7 +586,7 @@ void main() {
       );
       expect(find.text(fingerprint), findsOneWidget);
       expect(find.text('我的电脑'), findsOneWidget);
-      expect(find.text('Space 名称'), findsOneWidget);
+      expect(find.text('空间名称'), findsOneWidget);
       expect(catalog.pairingCalls, 0);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
@@ -588,7 +667,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(starts, 0);
-      expect(find.text('新建 Space'), findsOneWidget);
+      expect(find.text('新建空间'), findsOneWidget);
     },
   );
   testWidgets(

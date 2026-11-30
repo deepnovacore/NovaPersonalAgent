@@ -27,7 +27,7 @@ class ProviderSetupCopy {
   String get keyHint => t('粘贴服务商给的 Key', 'Paste the key from the provider');
   String get keyOptional => t('本地服务可不填', 'Optional for local services');
   String get keysStayHere => t(
-    'Key 只存在这台手机，所有 Space 共用。',
+    'Key 只存在这台手机，所有空间共用。',
     'Keys stay on this phone, shared by every Space.',
   );
   String get show => t('显示', 'Show');
@@ -262,7 +262,7 @@ class ProviderSetupCopy {
   );
   String deleteTitle(String name) => t('删除「$name」？', 'Delete “$name”?');
   String get deleteBody => t(
-    '这家的 API Key 会从这台手机删掉；所有 Space 中使用同一把 Key 的对话、语音等功能都会失效。',
+    '这家的 API Key 会从这台手机删掉；所有空间中使用同一把 Key 的对话、语音等功能都会失效。',
     'This provider’s API key is removed from this phone; conversations, voice and other features using this key in any Space stop working too.',
   );
   String get deleteConfirm => t('删除', 'Delete');

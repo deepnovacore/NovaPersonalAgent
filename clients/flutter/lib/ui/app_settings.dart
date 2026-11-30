@@ -202,7 +202,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
     }
   }
 
-  /// 「Nova 的样子」, from the card in 我的 and the pet in the chat header.
+  /// 「定制你的伙伴」, from the card in 我的 and the pet in the chat header.
   Future<void> _openNova() async {
     if (!mounted) return;
     final settings = agentCore?.settings;
@@ -234,7 +234,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
       NovaFloatingNotice.show(
         context,
         title: _t(
-          '已兑换，这台设备上的 Space 都可以使用。',
+          '已兑换，这台设备上的空间都可以使用。',
           'Code redeemed for all Spaces on this device.',
         ),
         tone: NovaNoticeTone.success,

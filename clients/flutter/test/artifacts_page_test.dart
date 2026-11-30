@@ -129,6 +129,16 @@ void main() {
     );
   });
 
+  testWidgets('a kind Nova cannot make offers nothing', (tester) async {
+    final drafts = <String>[];
+    await tester.pumpWidget(_app(_Workspace([]), onCreate: drafts.add));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('artifact-type-image')));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有图片'), findsOneWidget);
+    expect(find.text('让 Nova 做一个'), findsNothing);
+  });
+
   testWidgets('a kind with nothing yet offers to make one', (tester) async {
     final drafts = <String>[];
     await tester.pumpWidget(_app(_Workspace([]), onCreate: drafts.add));

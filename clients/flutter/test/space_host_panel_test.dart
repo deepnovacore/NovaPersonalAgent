@@ -79,7 +79,7 @@ void main() {
         },
       }),
     );
-    expect(find.text('Host 设置'), findsNothing);
+    expect(find.text('电脑设置'), findsNothing);
     expect(find.text('OPENAI_API_KEY'), findsNothing);
   });
 
@@ -341,7 +341,7 @@ void main() {
         },
       });
       await pump(tester, state);
-      expect(find.text('Host 上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。'), findsOneWidget);
+      expect(find.text('电脑上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。'), findsOneWidget);
       expect(find.text('未配置'), findsOneWidget);
     },
   );

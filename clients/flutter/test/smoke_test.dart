@@ -23,8 +23,8 @@ void main() {
       addTearDown(tester.view.reset);
       app.main();
       await tester.pumpAndSettle();
-      expect(find.text('Pick an assistant'), findsOneWidget);
-      expect(find.text('Go with Nova'), findsOneWidget);
+      expect(find.text('Let’s meet'), findsOneWidget);
+      expect(find.text('Start'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsNothing);
     },
   );

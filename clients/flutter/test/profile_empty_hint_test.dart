@@ -65,7 +65,7 @@ void main() {
 
   test('a connected space with nothing showable explains Space isolation', () {
     for (final (language, copy) in [
-      ('zh', '还没有可显示的近况。资料按 Space 隔离，其他 Space 的记录不会出现在这里。'),
+      ('zh', '还没有可显示的近况。资料按空间隔离，其他空间的记录不会出现在这里。'),
       (
         'en',
         'No updates available yet. Data is per-Space; records from other Spaces are not shown here.',

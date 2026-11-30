@@ -11,20 +11,20 @@ String spaceCallReason(String? code, String Function(String zh, String en) t) =>
         '没有麦克风权限，请在系统设置中允许',
         'Microphone access is off. Allow it in system settings',
       ),
-      'host_offline' => t('Host 离线', 'Host is offline'),
+      'host_offline' => t('电脑离线', 'Host is offline'),
       'audio_busy' => t('麦克风正被听写占用', 'The microphone is busy with dictation'),
       'start_timeout' ||
-      'join_timeout' => t('Host 没有及时接通', 'The Host did not answer in time'),
+      'join_timeout' => t('电脑没有及时接通', 'The Host did not answer in time'),
       'relay_media_unavailable' => t(
         '中继不支持语音通话',
         'The relay does not support voice calls',
       ),
       'voice_disabled' || 'owner_required' || 'owner_unassigned' => t(
-        '这台设备不能在此 Space 通话',
+        '这台设备不能在此空间通话',
         'This device cannot call in this Space',
       ),
       'voice_active' || 'taken_over' => t(
-        'Host 上已有其他语音通话',
+        '电脑上已有其他语音通话',
         'Another voice session is active on the Host',
       ),
       'conversation_read_only' || 'voice_mode_unavailable' => t(
@@ -32,7 +32,7 @@ String spaceCallReason(String? code, String Function(String zh, String en) t) =>
         'This conversation does not support voice',
       ),
       'epoch_rotated' => t(
-        'Space 密钥已更新，请重新开始通话',
+        '空间密钥已更新，请重新开始通话',
         'Space keys changed. Start the call again',
       ),
       'suspended' || 'audio_interrupted' => t(
@@ -64,7 +64,7 @@ class SpaceCallPanel extends StatelessWidget {
     final phase = call.phase;
     final ended = phase == SpaceCallPhase.ended;
     final status = switch (phase) {
-      SpaceCallPhase.starting => t('正在呼叫 Host…', 'Calling the Host…'),
+      SpaceCallPhase.starting => t('正在呼叫电脑…', 'Calling the Host…'),
       SpaceCallPhase.connecting => t('正在接通…', 'Connecting…'),
       SpaceCallPhase.active =>
         call.muted ? t('通话中 · 已静音', 'In call · muted') : t('通话中', 'In call'),

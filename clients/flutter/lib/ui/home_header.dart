@@ -71,7 +71,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   /// The standalone persona; its name replaces [name].
   final PersonaStore? persona;
 
-  /// Opens 「Nova 的样子」, the same page as the card in 我的.
+  /// Opens 「定制你的伙伴」, the same page as the card in 我的.
   final VoidCallback? onAvatar;
 
   /// A voice call is running: the pet wears the voice ring and the call key
@@ -194,7 +194,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 
 String _presenceLabel(String name, String language, bool onDevice) {
   final zh = language == 'zh';
-  final base = zh ? '$name 的样子' : 'How $name shows up';
+  final base = zh ? '定制你的伙伴' : 'Make $name yours';
   if (!onDevice) return base;
   return zh ? '$base，正在用这台手机上的模型' : '$base, using this phone’s own model';
 }

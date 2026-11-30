@@ -16,7 +16,7 @@ import 'persona.dart';
 import 'persona_draft.dart';
 import 'persona_file.dart';
 
-/// Opens 「Nova 的样子」: the one place the assistant's portrait, name and
+/// Opens 「定制你的伙伴」: the one place the assistant's portrait, name and
 /// personality are changed. Without [persona] (a connected or sample Space)
 /// only the portrait is this device's to change.
 Future<void> openPersonaPage(
@@ -56,6 +56,11 @@ Future<Uint8List?> Function() pickPersonaFile = () async {
 };
 
 class PersonaPage extends StatefulWidget {
+  /// Importing a persona file is hidden for now; its code and tests stay so
+  /// it can come back by flipping this.
+  @visibleForTesting
+  static bool showImport = false;
+
   const PersonaPage({
     super.key,
     required this.avatar,
@@ -517,15 +522,11 @@ class _PersonaPageState extends State<PersonaPage> {
     _ => t('未能保存形象，请重试。', 'Could not save the portrait. Please retry.'),
   };
 
-  /// 「Nova 的样子」 but 「阿简的样子」: a space only after a Latin name.
-  String _of(String name, String zh) =>
-      RegExp(r'[A-Za-z0-9]$').hasMatch(name) ? '$name $zh' : '$name$zh';
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.avatar, ?widget.persona]),
     builder: (context, _) => NovaPage(
-      title: t(_of(_name, '的样子'), 'How $_name shows up'),
+      title: t('定制你的伙伴', 'Make it yours'),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           0,
@@ -558,8 +559,10 @@ class _PersonaPageState extends State<PersonaPage> {
             _strength(persona),
             _ideaField(),
             ..._ideaResult(),
-            _importRow(),
-            ..._importResult(),
+            if (PersonaPage.showImport) ...[
+              _importRow(),
+              ..._importResult(),
+            ],
           ] else
             NovaSection(
               surface: Nova.sheetCell,
@@ -627,7 +630,7 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Widget _strength(Persona persona) => NovaSection(
-    header: t('人设强度', 'Persona strength'),
+    header: t('个性浓度', 'How much personality'),
     surface: Nova.sheetCell,
     children: [
       Container(
@@ -637,9 +640,9 @@ class _PersonaPageState extends State<PersonaPage> {
           key: const ValueKey('persona.strength'),
           groupValue: persona.strength,
           children: {
-            PersonaStrength.off: Text(t('关', 'Off')),
-            PersonaStrength.light: Text(t('轻', 'Light')),
-            PersonaStrength.standard: Text(t('标准', 'Standard')),
+            PersonaStrength.off: Text(t('不加', 'None')),
+            PersonaStrength.light: Text(t('一点点', 'A little')),
+            PersonaStrength.standard: Text(t('满满', 'Full')),
           },
           onValueChanged: _setStrength,
         ),
@@ -1062,7 +1065,7 @@ class _PersonaPageState extends State<PersonaPage> {
                     const SizedBox(height: 2),
                     Text(
                       t(
-                        '在体验 Space 里，不动你的数据',
+                        '在体验空间里，不动你的数据',
                         'In a sample Space; your data stays as is',
                       ),
                       style: TextStyle(color: Nova.secondary, fontSize: 12),

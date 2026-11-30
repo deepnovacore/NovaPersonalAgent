@@ -203,7 +203,7 @@ part 'app_settings.dart';
   }
   return (
     hint: zh
-        ? '还没有可显示的近况。资料按 Space 隔离，其他 Space 的记录不会出现在这里。'
+        ? '还没有可显示的近况。资料按空间隔离，其他空间的记录不会出现在这里。'
         : 'No updates available yet. Data is per-Space; records from other Spaces are not shown here.',
     connect: false,
   );
@@ -2972,7 +2972,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           NovaDrawerItem(
             id: 'switch_space',
             icon: LucideIcons.arrowLeftRight,
-            label: _t('切换 Space', 'Switch Space'),
+            label: _t('切换空间', 'Switch Space'),
             onTap: widget.onSwitchSpace,
           ),
       ],
@@ -3381,7 +3381,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                               padding: const EdgeInsets.all(12),
                               child: Text(
                                 _t(
-                                  '此 Space 的本地记忆不可用。聊天和语音仍可使用。',
+                                  '此空间的本地记忆不可用。聊天和语音仍可使用。',
                                   'Local memory is unavailable in this Space. Chat and voice still work.',
                                 ),
                               ),

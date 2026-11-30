@@ -89,7 +89,7 @@ void main() {
     (tester) async {
       final state = seededState();
       state.snapshot['notifications'] = [
-        {'id': 'event', 'title': '任务处理完成', 'body': '来自 Host 的真实执行回执'},
+        {'id': 'event', 'title': '任务处理完成', 'body': '来自电脑的真实执行回执'},
       ];
       state.snapshot['timeline_entries'] = [
         for (final day in [1, 2, 3, 4, 5, 6, 7, 8, 9])
@@ -120,7 +120,7 @@ void main() {
       await tester.tap(find.text('时间线'));
       await tester.pumpAndSettle();
       expect(find.text('真实进展9'), findsOneWidget);
-      expect(find.text('来自 Host 的真实执行回执'), findsNothing);
+      expect(find.text('来自电脑的真实执行回执'), findsNothing);
       expect(find.text('今日简报'), findsNothing);
       expect(find.byType(TimelinePage), findsOneWidget);
       expect(find.byType(TimelineBriefs), findsOneWidget);
@@ -155,7 +155,7 @@ void main() {
       await tester.tap(find.text('任务'));
       await tester.pumpAndSettle();
       expect(find.byType(ConversationHome), findsOneWidget);
-      expect(find.text('来自 Host 的真实执行回执'), findsNothing);
+      expect(find.text('来自电脑的真实执行回执'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('home.menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
@@ -163,7 +163,7 @@ void main() {
       await tester.tap(find.text('执行动态'));
       await tester.pumpAndSettle();
       expect(find.text('任务处理完成'), findsOneWidget);
-      expect(find.text('来自 Host 的真实执行回执'), findsOneWidget);
+      expect(find.text('来自电脑的真实执行回执'), findsOneWidget);
     },
   );
   testWidgets('pending approval is not presented as an offline Host', (
@@ -172,7 +172,7 @@ void main() {
     final state = seededState(online: false)..waitingForApproval = true;
     await pumpClient(tester, state);
     expect(find.textContaining('配对中，等待电脑确认绑定。'), findsOneWidget);
-    expect(find.textContaining('Host 不在线 ·'), findsNothing);
+    expect(find.textContaining('电脑不在线 ·'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.byTooltip('复制手机指纹'), findsOneWidget);
     expect(find.text('等电脑那边确认配对…'), findsOneWidget);
@@ -280,7 +280,7 @@ void main() {
       await tester.pump();
       expect(state.pending, hasLength(1));
       expect(find.textContaining('life.mutate'), findsNothing);
-      expect(find.text('等待 Host 确认'), findsNothing);
+      expect(find.text('等待电脑确认'), findsNothing);
       expect(find.text('待处理请求'), findsNothing);
     },
   );
@@ -457,7 +457,7 @@ void main() {
   testWidgets('offline notice appears only on chat and tasks', (tester) async {
     await pumpClient(tester, seededState(online: false));
     expect(find.byType(NovaNotice), findsOneWidget);
-    expect(find.textContaining('Host 不在线 · 展示上次缓存'), findsOneWidget);
+    expect(find.textContaining('电脑不在线 · 展示上次缓存'), findsOneWidget);
     expect(find.byType(ListTile), findsNothing);
     await tester.tap(find.text('任务'));
     await tester.pump();
@@ -473,7 +473,7 @@ void main() {
   testWidgets('online shows no banner at all', (tester) async {
     await pumpClient(tester, seededState());
     expect(find.byType(NovaNotice), findsNothing);
-    expect(find.textContaining('Host 在线'), findsNothing);
+    expect(find.textContaining('电脑在线'), findsNothing);
   });
 
   testWidgets(
@@ -484,7 +484,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ConversationHome), findsOneWidget);
       expect(find.text('想专门办的事，放这儿'), findsOneWidget);
-      expect(find.text('把 Space 客户端做漂亮'), findsNothing);
+      expect(find.text('把空间客户端做漂亮'), findsNothing);
       expect(
         tester
             .widget<FilledButton>(find.widgetWithText(FilledButton, '新建任务'))
@@ -625,10 +625,10 @@ void main() {
           findsOneWidget,
         );
       }
-      expect(find.text('Host 模型密钥'), findsNothing);
+      expect(find.text('电脑模型密钥'), findsNothing);
       await tester.tap(find.text('设备'));
       await tester.pumpAndSettle();
-      expect(find.text('Host 连接'), findsOneWidget);
+      expect(find.text('电脑连接'), findsOneWidget);
 
       // SelectableText carries its own Scrollable; scroll the page list.
       await tester.scrollUntilVisible(
@@ -642,11 +642,11 @@ void main() {
       Navigator.of(tester.element(find.byType(AlertDialog))).pop();
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('切换或新建 Space'),
+        find.text('切换或新建空间'),
         -500,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('切换或新建 Space'));
+      await tester.tap(find.text('切换或新建空间'));
       await tester.pumpAndSettle();
       expect(switched, 1);
     },
@@ -687,7 +687,7 @@ void main() {
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
-      expect(find.text('Host 连接'), findsNothing);
+      expect(find.text('电脑连接'), findsNothing);
       await tester.tap(find.text('关于你'));
       await tester.pumpAndSettle();
       expect(find.text('我喜欢徒步'), findsOneWidget);
@@ -698,17 +698,17 @@ void main() {
       expect(find.text('改一下'), findsNothing);
       await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();
-      state.snapshot['profile'] = {'about': 'Host 更新后的介绍', 'version': 3};
+      state.snapshot['profile'] = {'about': '电脑更新后的介绍', 'version': 3};
       state.notifyListeners();
       await tester.pump();
-      expect(find.text('Host 更新后的介绍'), findsOneWidget);
+      expect(find.text('电脑更新后的介绍'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('资讯'));
       await tester.tap(find.text('资讯'));
       await tester.pumpAndSettle();
       expect(find.text('今日简报'), findsOneWidget);
-      expect(find.text('Host 已完成处理'), findsNothing);
+      expect(find.text('电脑已完成处理'), findsNothing);
       state.snapshot['feed'] = <Map<String, dynamic>>[];
       state.notifyListeners();
       await tester.pump();
@@ -788,7 +788,7 @@ void main() {
           },
         },
       });
-      expect(find.textContaining('等待 Host'), findsNothing);
+      expect(find.textContaining('等待电脑'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -799,7 +799,7 @@ void main() {
     expect(find.byType(NovaHomeHeader), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('home.avatar')));
     await tester.pumpAndSettle();
-    expect(find.text('Nova 的样子'), findsOneWidget);
+    expect(find.text('定制你的伙伴'), findsOneWidget);
     expect(find.text('换形象'), findsOneWidget);
     // The Host owns the persona: nothing here rewrites it.
     expect(find.byKey(const ValueKey('persona.idea')), findsNothing);

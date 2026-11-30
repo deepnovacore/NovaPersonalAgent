@@ -511,7 +511,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Grounded profile'), findsOneWidget);
-        expect(find.text('部分内容'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('timeline-updated-info')),
+          findsOneWidget,
+        );
         expect(find.textContaining('近况可能不完整'), findsNothing);
         expect(find.textContaining('已整理 2 / 10 条消息'), findsNothing);
         await tester.ensureVisible(find.text('整理范围'));
@@ -619,16 +622,21 @@ void main() {
                 : 'Retained profile content.';
             expect(find.text(text), findsOneWidget);
             expect(
-              find.textContaining(language == 'zh' ? '最近成功整理' : 'Updated ·'),
-              findsOneWidget,
+              tester
+                  .widget<Text>(
+                    find.byKey(const ValueKey('timeline-updated-label')),
+                  )
+                  .data,
+              contains(language == 'zh' ? '更新' : 'Updated'),
             );
+            expect(find.textContaining('最近成功整理'), findsNothing);
             expect(
               find.text(language == 'zh' ? '历史结果' : 'Saved'),
-              findsOneWidget,
+              findsNothing,
             );
             expect(
               find.text(language == 'zh' ? '部分内容' : 'Partial'),
-              findsOneWidget,
+              findsNothing,
             );
             expect(find.byType(ProfileGenerationStatus), findsOneWidget);
             expect(
@@ -697,6 +705,29 @@ void main() {
                 language == 'zh'
                     ? '已整理 2 / 10 条消息'
                     : '2 / 10 messages reviewed',
+              ),
+              findsOneWidget,
+            );
+            await tester.ensureVisible(
+              find.byKey(const ValueKey('timeline-updated-info')),
+            );
+            await tester.tap(
+              find.byKey(const ValueKey('timeline-updated-info')),
+            );
+            await tester.pump();
+            expect(
+              find.textContaining(
+                language == 'zh'
+                    ? '之前整理的结果'
+                    : 'an earlier run',
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.textContaining(
+                language == 'zh'
+                    ? '有部分消息还没整理进来'
+                    : 'Some messages are not included yet',
               ),
               findsOneWidget,
             );

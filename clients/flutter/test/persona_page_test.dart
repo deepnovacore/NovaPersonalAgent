@@ -98,13 +98,13 @@ void main() {
     addTearDown(tester.view.reset);
     await stores();
     await pump(tester, store: persona);
-    expect(find.text('人设强度'), findsOneWidget);
+    expect(find.text('个性浓度'), findsOneWidget);
     expect(find.text('明天上午 10 点提醒你交报销，记下了。'), findsOneWidget);
-    await tester.tap(find.text('关'));
+    await tester.tap(find.text('不加'));
     await tester.pumpAndSettle();
     expect(persona.persona.strength, PersonaStrength.off);
     expect(find.text('明天上午 10 点提醒你交报销。'), findsOneWidget);
-    await tester.tap(find.text('标准'));
+    await tester.tap(find.text('满满'));
     await tester.pumpAndSettle();
     expect(persona.persona.strength, PersonaStrength.standard);
     expect(find.text('好的，明天上午 10 点提醒你交报销，到时候我叫你。'), findsOneWidget);
@@ -126,7 +126,7 @@ void main() {
         return _reply;
       },
     );
-    expect(find.text('Nova 的样子'), findsOneWidget);
+    expect(find.text('定制你的伙伴'), findsOneWidget);
     expect(find.text('换形象'), findsOneWidget);
     expect(find.text('温和、直接，偶尔开个玩笑'), findsOneWidget);
     // Every reviewed public preset is offered.
@@ -202,6 +202,8 @@ void main() {
     tester,
   ) async {
     await stores();
+    PersonaPage.showImport = true;
+    addTearDown(() => PersonaPage.showImport = false);
     final previous = pickPersonaFile;
     addTearDown(() => pickPersonaFile = previous);
     pickPersonaFile = () async => Uint8List.fromList(
@@ -242,6 +244,8 @@ void main() {
 
   testWidgets('the 已换成 bar with undo goes away on its own', (tester) async {
     await stores();
+    PersonaPage.showImport = true;
+    addTearDown(() => PersonaPage.showImport = false);
     final previous = pickPersonaFile;
     addTearDown(() => pickPersonaFile = previous);
     pickPersonaFile = () async => Uint8List.fromList(
@@ -268,6 +272,8 @@ void main() {
 
   testWidgets('undoing an import puts the portrait back too', (tester) async {
     await stores();
+    PersonaPage.showImport = true;
+    addTearDown(() => PersonaPage.showImport = false);
     final previous = pickPersonaFile;
     addTearDown(() => pickPersonaFile = previous);
     final png = await tester.runAsync(() async {
@@ -343,6 +349,8 @@ void main() {
       '${accept ? 'using' : 'dismissing'} an import cancels its sample line',
       (tester) async {
         await stores();
+        PersonaPage.showImport = true;
+        addTearDown(() => PersonaPage.showImport = false);
         final previous = pickPersonaFile;
         addTearDown(() => pickPersonaFile = previous);
         pickPersonaFile = () async => importFile();
@@ -467,7 +475,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(persona.persona.name, '阿简');
-    expect(find.text('阿简的样子'), findsOneWidget);
+    expect(find.text('定制你的伙伴'), findsOneWidget);
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
     expect(persona.persona.name, defaultAssistantName);
@@ -488,7 +496,7 @@ void main() {
     await pump(tester, onSamples: (_) => opened++);
     await tester.tap(find.text('换个示例人物看看'));
     expect(opened, 1);
-    expect(find.text('在体验 Space 里，不动你的数据'), findsOneWidget);
+    expect(find.text('在体验空间里，不动你的数据'), findsOneWidget);
   });
 
   test('a summary is written, else read off the style, else the default', () {

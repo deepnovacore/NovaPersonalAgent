@@ -8,6 +8,7 @@ import '../local_models/local_model_catalog.dart';
 import '../persona/persona.dart';
 import '../space/space_storage.dart';
 import '../ui/theme.dart';
+import 'meet_assistant.dart';
 
 /// Set once a Space exists, so the Get started flow never returns.
 const getStartedDoneKey = 'nova.get_started_done';
@@ -50,7 +51,7 @@ abstract final class GetStartedHandoff {
 /// A name for a new Space that no existing one uses.
 String defaultSpaceName(SpaceCatalog catalog, String language) {
   final taken = {for (final s in catalog.spaces) s.name};
-  final base = language == 'zh' ? '我的 Space' : 'My Space';
+  final base = language == 'zh' ? '我的空间' : 'My Space';
   var candidate = base;
   for (var i = 2; taken.contains(candidate); i++) {
     candidate = '$base $i';
@@ -58,95 +59,12 @@ String defaultSpaceName(SpaceCatalog catalog, String language) {
   return candidate;
 }
 
-/// The 「起个名字」 sheet shared by Get started and the Space chooser.
-/// Resolves to the trimmed name, or null when dismissed.
-Future<String?> showSpaceNameSheet(
-  BuildContext context, {
-  required String language,
-  required String initial,
-}) => showModalBottomSheet<String>(
-  context: context,
-  isScrollControlled: true,
-  backgroundColor: Nova.sheet,
-  shape: const RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(NovaRadius.sheet)),
-  ),
-  builder: (_) => _NameSheet(language: language, initial: initial),
-);
-
-class _NameSheet extends StatefulWidget {
-  const _NameSheet({required this.language, required this.initial});
-  final String language, initial;
-  @override
-  State<_NameSheet> createState() => _NameSheetState();
-}
-
-class _NameSheetState extends State<_NameSheet> {
-  late final controller = TextEditingController(text: widget.initial);
-  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
-  String? error;
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  void submit() {
-    final value = controller.text.trim();
-    if (value.isEmpty) {
-      setState(() => error = t('请为 Space 命名', 'Enter a Space name.'));
-      return;
-    }
-    Navigator.pop(context, value);
-  }
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(
-      20,
-      20,
-      20,
-      20 + MediaQuery.viewInsetsOf(context).bottom,
-    ),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(t('起个名字', 'Name it'), style: NovaText.title),
-        const SizedBox(height: 6),
-        Text(
-          t(
-            '用来区分不同的 Space，比如「工作」「家里」',
-            'Tells your Spaces apart, like “Work” or “Home”.',
-          ),
-          style: NovaText.caption,
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          key: const ValueKey('space.name'),
-          controller: controller,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          onChanged: (_) {
-            if (error != null) setState(() => error = null);
-          },
-          onSubmitted: (_) => submit(),
-          decoration: InputDecoration(errorText: error),
-        ),
-        const SizedBox(height: 16),
-        FilledButton(onPressed: submit, child: Text(t('创建', 'Create'))),
-      ],
-    ),
-  );
-}
-
-/// First run, with no Space at all: pick an assistant, name the Space, then
-/// connect a model. The Space itself is made by [onCreate].
+/// First run, with no Space at all: meet and pick an assistant, then
+/// connect a model. The Space itself is made by [onCreate], with the chosen
+/// assistant and the name given to it.
 class GetStartedFlow extends StatefulWidget {
   const GetStartedFlow({
     super.key,
-    required this.catalog,
     required this.language,
     required this.onCreate,
     required this.onConnectComputer,
@@ -155,8 +73,9 @@ class GetStartedFlow extends StatefulWidget {
     required this.onLocalModel,
     required this.onFinish,
   });
-  final SpaceCatalog catalog;
   final String language;
+
+  /// Makes the first Space with [preset], its assistant called [name].
   final Future<void> Function(PersonaPreset preset, String name) onCreate;
   final VoidCallback onConnectComputer;
 
@@ -172,10 +91,8 @@ class GetStartedFlow extends StatefulWidget {
 
 class _GetStartedFlowState extends State<GetStartedFlow> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
-  var selected = publicPersonaPresets.first;
   var step = 1;
-  bool busy = false;
-  String? error, localSize;
+  String? localSize;
 
   @override
   void initState() {
@@ -192,123 +109,14 @@ class _GetStartedFlowState extends State<GetStartedFlow> {
     } catch (_) {}
   }
 
-  Future<void> _choose() async {
-    if (busy) return;
-    final name = await showSpaceNameSheet(
-      context,
-      language: widget.language,
-      initial: defaultSpaceName(widget.catalog, widget.language),
-    );
-    if (name == null || !mounted) return;
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      await widget.onCreate(selected, name);
+  Widget _pick() => MeetAssistant(
+    language: widget.language,
+    onStart: (preset, name) async {
+      await widget.onCreate(preset, name);
       if (mounted) setState(() => step = 3);
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => error = t(
-            '无法创建 Space，请重试。',
-            'Could not create the Space. Try again.',
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Widget _tile(PersonaPreset preset) {
-    final on = preset.id == selected.id;
-    return Semantics(
-      button: true,
-      selected: on,
-      child: GestureDetector(
-        key: ValueKey('getstarted.preset.${preset.id}'),
-        onTap: () => setState(() => selected = preset),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: on ? Nova.wash : Nova.cell,
-            borderRadius: BorderRadius.circular(NovaRadius.panel),
-            border: Border.all(
-              color: on ? Nova.accent : Colors.transparent,
-              width: 1.5,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Image.asset(
-                  preset.avatar,
-                  width: 58,
-                  height: 58,
-                  cacheWidth: 116,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) =>
-                      const SizedBox(width: 58, height: 58),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                presetName(preset, widget.language),
-                style: NovaText.heading,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _pick() {
-    final name = presetName(selected, widget.language);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
-      children: [
-        Text(t('选一个助手', 'Pick an assistant'), style: NovaText.title),
-        const SizedBox(height: 6),
-        Text(
-          t('名字和性格之后都能改', 'You can change the name and personality later'),
-          style: NovaText.caption,
-        ),
-        const SizedBox(height: 20),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 1.25,
-          children: [for (final preset in publicPersonaPresets) _tile(preset)],
-        ),
-        if (error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        const SizedBox(height: 24),
-        FilledButton(
-          key: const ValueKey('getstarted.choose'),
-          onPressed: busy ? null : _choose,
-          child: Text(t('就选$name', 'Go with $name')),
-        ),
-        const SizedBox(height: 4),
-        TextButton(
-          key: const ValueKey('getstarted.connect'),
-          onPressed: busy ? null : widget.onConnectComputer,
-          child: Text(t('连接电脑', 'Connect a computer')),
-        ),
-      ],
-    );
-  }
+    },
+    onConnectComputer: widget.onConnectComputer,
+  );
 
   Widget _card(
     Key key,

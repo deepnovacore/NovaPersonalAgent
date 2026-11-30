@@ -1010,7 +1010,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _caption(
         _view.securityText ??
             t(
-              'Key 只存在这台手机，所有 Space 共用。',
+              'Key 只存在这台手机，所有空间共用。',
               'Keys stay on this phone, shared by every Space.',
             ),
       ),

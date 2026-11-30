@@ -934,7 +934,7 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
       context,
       language: widget.language,
       title: t(
-        '退出后，这台设备上保存的 OpenRouter 密钥会删除，用到它的设置（包括其他 Space）随之停用；正在用它对话的话，会改回体验模型。要彻底作废这把密钥，可在 OpenRouter 网站的 Keys 页面删除。',
+        '退出后，这台设备上保存的 OpenRouter 密钥会删除，用到它的设置（包括其他空间）随之停用；正在用它对话的话，会改回体验模型。要彻底作废这把密钥，可在 OpenRouter 网站的 Keys 页面删除。',
         'Signing out deletes the OpenRouter key saved on this device, and settings that use it (other Spaces too) stop working; a conversation using it goes back to the trial model. To revoke the key itself, delete it on OpenRouter’s Keys page.',
       ),
       actions: [
