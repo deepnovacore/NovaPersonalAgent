@@ -9,14 +9,38 @@ import '../space/native_scope.dart';
 import '../ui/pet_avatar.dart';
 import '../ui/theme.dart';
 
-/// Each public assistant's colour on the meeting page: the halo behind it
-/// and the ring around its avatar.
-({Color halo, Color ring}) _look(String id) => switch (id) {
-  'sprig' => (halo: const Color(0xffc6ecc9), ring: const Color(0xff2e9a4d)),
-  'mallow' => (halo: const Color(0xffffd6e2), ring: const Color(0xffd6577d)),
-  'pip' => (halo: const Color(0xffffe7a8), ring: const Color(0xffc98a06)),
-  _ => (halo: const Color(0xffbcd0ff), ring: Nova.accent),
-};
+/// Each public assistant's colour on the meeting page: the halo behind it,
+/// the ring around its avatar and the two stops of the disc it stands in.
+({Color halo, Color ring, Color discIn, Color discOut}) _look(String id) =>
+    switch (id) {
+      'sprig' => (
+        halo: const Color(0xffc6ecc9),
+        ring: const Color(0xff2e9a4d),
+        discIn: const Color(0xffeef5e2),
+        discOut: const Color(0xffd3e6c0),
+      ),
+      'mallow' => (
+        halo: const Color(0xffffd6e2),
+        ring: const Color(0xffd6577d),
+        discIn: const Color(0xffefebf8),
+        discOut: const Color(0xffdad2ee),
+      ),
+      'pip' => (
+        halo: const Color(0xffffe7a8),
+        ring: const Color(0xffc98a06),
+        discIn: const Color(0xfffcf1dc),
+        discOut: const Color(0xfff3dcb2),
+      ),
+      _ => (
+        halo: const Color(0xffbcd0ff),
+        ring: Nova.accent,
+        discIn: const Color(0xffe6ebfa),
+        discOut: const Color(0xffcbd5f3),
+      ),
+    };
+
+/// The matted call loop (transparent surround) drawn inside the disc.
+String _cutoutClip(String id) => 'assets/personas/cutout/$id-listening.webp';
 
 /// The short line each assistant introduces itself with.
 String _line(String id, String language) {
@@ -234,8 +258,10 @@ class _MeetAssistantState extends State<MeetAssistant>
     }
   }
 
-  Widget _hero(({Color halo, Color ring}) look) {
-    final clip = selected.callClips?.listening ?? selected.avatar;
+  Widget _hero(({Color halo, Color ring, Color discIn, Color discOut}) look) {
+    final clip = _cutoutClip(selected.id);
+    final fallback = selected.callClips?.listening ?? selected.avatar;
+    Color tone(Color c) => Nova.dark ? Color.lerp(c, Nova.page, .45)! : c;
     return SizedBox(
       width: 196,
       height: 206,
@@ -285,19 +311,42 @@ class _MeetAssistantState extends State<MeetAssistant>
               child: child,
             ),
           ),
-          child: Image.asset(
-            clip,
+          child: Container(
             key: ValueKey('meet.hero.${selected.id}'),
             width: 184,
             height: 184,
-            fit: BoxFit.contain,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => Image.asset(
-              selected.avatar,
-              width: 184,
-              height: 184,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                center: const Alignment(0, -.25),
+                radius: .85,
+                colors: [tone(look.discIn), tone(look.discOut)],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: Nova.dark ? .3 : .08),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            // The figure stands on the disc's lower edge, a little smaller
+            // than the disc so its head has room.
+            alignment: Alignment.bottomCenter,
+            child: Image.asset(
+              clip,
+              width: 166,
+              height: 166,
               fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => const SizedBox.square(dimension: 184),
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => Image.asset(
+                fallback,
+                width: 184,
+                height: 184,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
             ),
           ),
         ),

@@ -73,7 +73,7 @@ extension _ModelRoutes on _WorkbenchShellState {
           OfflineVoiceAutoEnable.pack.every(localModels.installed);
     } catch (_) {}
     var (call, read) = voiceSummary(voice, language);
-    final available = _t('本机离线可用', 'on-device available');
+    final available = _t('本地离线可用', 'on-device available');
     if (packReady && voice != null) {
       // A call already using part of the phone's voice needs no hint.
       final callUsesPhone =
@@ -89,6 +89,45 @@ extension _ModelRoutes on _WorkbenchShellState {
       read = _t('$read · 自动朗读开', '$read · reads replies');
     }
     return (call, read);
+  }
+
+  /// The on-device chat model list, opened straight from the chat when no
+  /// model is set up. Falls back to the model services page when this phone
+  /// runs none of them.
+  Future<void> _openLocalChatModels() async {
+    final settings = agentCore?.settings;
+    final localModels = await LocalRuntime.instance.manager();
+    final fits =
+        localModels != null &&
+        localChatModelRows(localModels).any((id) {
+          final model = localModels.catalog.find(id);
+          return model != null &&
+              localModels.fit(model) != LocalModelFit.unsupported;
+        });
+    if (!mounted) return;
+    if (settings == null || !fits) return _modelServices();
+    await Navigator.of(context).push<void>(
+      CupertinoPageRoute(
+        builder: (_) => LocalChatModelsPage(
+          manager: localModels,
+          settings: settings,
+          selections: SettingsLocalModelSelections(
+            model: settings,
+            voice: voiceSettings,
+          ),
+          canDelete: () =>
+              agentCore?.busy != true &&
+              phoneVoice?.active != true &&
+              phoneVoice?.connecting != true,
+          blocked: () => _chatModelBlock,
+          language: language,
+        ),
+      ),
+    );
+    if (mounted) {
+      _update(() => _modelRevision++);
+      unawaited(_readOnDevice());
+    }
   }
 
   Future<void> _modelServices() async {
@@ -111,11 +150,11 @@ extension _ModelRoutes on _WorkbenchShellState {
       // single row that says why not stays inline.
       final localChatFits =
           localModels != null &&
-          localChatModelRows(localModels).any(
-            (id) =>
-                localModels.catalog.find(id)?.iosFit(localModels.ramBytes) !=
-                LocalModelFit.unsupported,
-          );
+          localChatModelRows(localModels).any((id) {
+            final model = localModels.catalog.find(id);
+            return model != null &&
+                localModels.fit(model) != LocalModelFit.unsupported;
+          });
       // Deleting a model first undoes the choices that use it.
       final selections = SettingsLocalModelSelections(
         model: settings,

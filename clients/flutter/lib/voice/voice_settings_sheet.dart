@@ -42,7 +42,7 @@ String speechProviderLabel(
     SpeechProvider.gemini => 'Gemini',
     SpeechProvider.volcengine => t('火山语音', 'Volcengine'),
     SpeechProvider.selfHosted => t('自部署服务', 'Self-hosted'),
-    SpeechProvider.local => t('本机离线', 'On-device'),
+    SpeechProvider.local => t('本地离线', 'On-device'),
     SpeechProvider.elevenLabs => 'ElevenLabs',
   };
 }
@@ -91,8 +91,8 @@ CallMode callModeOf(VoiceConfiguration config) =>
     ),
     CallMode.offline =>
       config.localFastLlm
-          ? t('本机离线 · 全程不联网', 'On-device · fully offline')
-          : t('本机离线', 'On-device'),
+          ? t('本地离线 · 全程不联网', 'On-device · fully offline')
+          : t('本地离线', 'On-device'),
     CallMode.stepwise => t(
       '分步 · ${speechProviderLabel(config.asrProvider, asr: true, language: language)}',
       'Step by step · ${speechProviderLabel(config.asrProvider, asr: true, language: language)}',
@@ -214,7 +214,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   late final _ServiceFields _asr, _tts, _llm;
   final _byProvider = <(bool, SpeechProvider), VoiceServiceConfiguration>{};
 
-  /// What recognition and speech were before 「本机离线」 was chosen, so
+  /// What recognition and speech were before 「本地离线」 was chosen, so
   /// going back to 「分步」 restores them.
   (
     SpeechProvider,
@@ -328,7 +328,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       (widget.speechOnly || _draft.pipeline == VoicePipeline.cascaded);
 
   String get _missingLlmMessage => t(
-    '本机模型还没装好。下载完成后才能保存，或改用云端模型。',
+    '本地模型还没装好。下载完成后才能保存，或改用云端模型。',
     'The on-device model is not on this phone yet. Download it before saving, or use a cloud model.',
   );
 
@@ -858,7 +858,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        t('本机语音', 'On-device voice'),
+                        t('本地语音', 'On-device voice'),
                         style: TextStyle(
                           color: on ? Nova.accentInk : Nova.text,
                           fontSize: 15,
@@ -870,8 +870,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                         on
                             ? _modeCaption(CallMode.offline)
                             : t(
-                                '打开后识别和朗读都在手机上',
-                                'Recognition and reading aloud run on this phone',
+                                '打开后声音只在手机上处理，不上传',
+                                'When on, your voice stays on this phone',
                               ),
                         style: TextStyle(
                           color: on ? Nova.accentInk : Nova.secondary,
@@ -913,7 +913,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           ? t('断网也能打', 'Works without a network')
           : _llmFits && !_llmInstalled
           ? t(
-              '声音不上传。下载本机模型后断网也能打',
+              '声音不上传。下载本地模型后断网也能打',
               'Your voice stays here. Download the on-device model to call offline',
             )
           : t(
@@ -1111,6 +1111,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             controller: fields.model,
             enabled: !_saving,
             key: ValueKey('$title.model'),
+            // The folded row names the model; keep it current.
+            onChanged: (_) => setState(() {}),
             autocorrect: false,
             decoration: InputDecoration(labelText: t('模型', 'Model')),
           );
@@ -1200,7 +1202,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       t('语音合成 · 文字转语音', 'Speech synthesis · text to speech');
 
   /// What most people never change, folded inside the service it belongs
-  /// to: its model and address, with what is in use now as the subtitle.
+  /// to: one line with the model in use; the address shows once unfolded.
   Widget _advanced(String slot, List<Widget> fields, {String? summary}) =>
       fields.isEmpty
       ? const SizedBox.shrink()
@@ -1210,15 +1212,25 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             key: ValueKey('$slot.advanced'),
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 4),
-            title: Text(
-              t('模型与地址', 'Model and address'),
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            subtitle: Text(
-              summary ?? t('默认', 'Default'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+            title: Row(
+              children: [
+                Text(
+                  t('模型与地址', 'Model and address'),
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    summary ?? t('默认', 'Default'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: Nova.secondary),
+                  ),
+                ),
+              ],
             ),
             children: [
               for (final field in fields) ...[
@@ -1229,17 +1241,17 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           ),
         );
 
-  /// 「gemini-2.5-flash · 默认地址」: the model and where it is reached.
-  String _addressSummary(_ServiceFields fields, {bool model = true}) {
+  /// The model in use, or null to show 「默认」; the address shows unfolded.
+  /// A service whose model sits outside the fold (custom) names its host.
+  String? _addressSummary(_ServiceFields fields, {bool model = true}) {
+    if (model) {
+      final name = fields.model.text.trim();
+      return name.isEmpty ? null : name;
+    }
     final address = fields.endpoint.text.trim();
+    if (address.isEmpty) return null;
     final host = Uri.tryParse(address)?.host ?? '';
-    return [
-      if (model && fields.model.text.trim().isNotEmpty)
-        fields.model.text.trim(),
-      address.isEmpty
-          ? t('默认地址', 'default address')
-          : (host.isEmpty ? address : host),
-    ].join(' · ');
+    return host.isEmpty ? address : host;
   }
 
   Widget _speechSelector({required bool asr, bool includeLocal = true}) {
@@ -1597,7 +1609,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     ..._offlineThinkFields(),
   ];
 
-  /// Thinking on 「本机离线」: this phone or a cloud model. The phone is
+  /// Thinking on 「本地离线」: this phone or a cloud model. The phone is
   /// offered only where it can run the model; until it is downloaded its row
   /// is the download.
   List<Widget> _offlineThinkFields() {
@@ -1624,10 +1636,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                 title: t('这台手机', 'This phone'),
                 subtitle: Text(
                   manager == null
-                      ? t('本机模型暂时用不了', 'The on-device model is unavailable')
+                      ? t('本地模型暂时用不了', 'The on-device model is unavailable')
                       : _llmInstalled
                       ? manager.model(_callLlm).name
-                      : t('本机模型已删除，下载后才能用', 'Deleted. Download it to use it'),
+                      : t('本地模型已删除，下载后才能用', 'Deleted. Download it to use it'),
                 ),
                 trailing: check(local),
                 onTap: _saving || local ? null : () => setState(_thinkOnPhone),
@@ -1660,7 +1672,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           padding: const EdgeInsets.only(top: 8),
           child: Text(
             t(
-              '本机只陪你聊天，不能在通话里办事。',
+              '本地模型只陪你聊天，不能在通话里办事。',
               'On this phone it only chats; it cannot get things done in calls.',
             ),
             key: const ValueKey('call.think.phoneNote'),
@@ -1722,7 +1734,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     if (_error == _missingLlmMessage) _error = null;
   }
 
-  /// The model finished downloading while this page is open: on 「本机离线」
+  /// The model finished downloading while this page is open: on 「本地离线」
   /// with no cloud voice model that works, it is picked at once.
   /// Never after the user undid an automatic switch; never over a choice
   /// made while it was checking.
@@ -1797,7 +1809,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         local ? LucideIcons.smartphone : LucideIcons.cloud,
         color: selected ? Nova.accent : Nova.secondary,
       ),
-      title: Text(local ? t('本机离线', 'On-device') : t('云端声音', 'Cloud voice')),
+      title: Text(local ? t('本地离线', 'On-device') : t('云端声音', 'Cloud voice')),
       subtitle: Text(
         local
             ? _ttsInstalled
@@ -1868,7 +1880,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           optionalKey: _draft.ttsProvider == SpeechProvider.selfHosted,
           fallback: _ttsInstalled
               ? t(
-                  '$name 还不能用，先用本机离线声音念。',
+                  '$name 还不能用，先用本地离线声音念。',
                   '$name can’t be used yet; the on-device voice reads meanwhile.',
                 )
               : null,

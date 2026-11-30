@@ -38,7 +38,7 @@ void main() {
       asrProvider: SpeechProvider.local,
       ttsProvider: SpeechProvider.local,
     );
-    expect(voiceSummary(offline, 'zh'), ('本机离线', '本机离线'));
+    expect(voiceSummary(offline, 'zh'), ('本地离线', '本地离线'));
     expect(
       voiceSummary(base.copyWith(pipeline: VoicePipeline.cascaded), 'zh').$1,
       startsWith('分步 · '),

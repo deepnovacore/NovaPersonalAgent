@@ -2,6 +2,11 @@ import '../persona/persona.dart' show activeAssistantName, assistantNameIn;
 import '../persona/user_name.dart' show activeUserName;
 import 'shared_ideas.dart';
 
+/// What an opening is for. [intro] is the first meeting: Nova introduces
+/// itself and asks what to call the user, which is answered, not swapped.
+/// [topic] greets and offers one shared topic that can be swapped.
+enum OpeningKind { intro, topic }
+
 /// What Nova says first in an empty main chat: a greeting, then one topic at a
 /// time. The topics are written in the user's voice, so Nova offers one and
 /// the user's tap sends it; [topics] holds the few it can be swapped for.
@@ -9,6 +14,7 @@ class NovaOpening {
   const NovaOpening({
     required this.intro,
     required this.topics,
+    this.kind = OpeningKind.topic,
     this.lead = '',
     this.index = 0,
     this.at,
@@ -20,17 +26,27 @@ class NovaOpening {
     required DateTime now,
     String? userName,
     String? assistantName,
-  }) => NovaOpening(
-    intro: (userName ?? activeUserName).trim().isEmpty
-        ? _askName(
-            assistantNameIn(assistantName ?? activeAssistantName, language),
-            language == 'zh',
-          )
-        : _greeting(now, language == 'zh'),
-    lead: _lead(now, language == 'zh'),
-    topics: ideas.take(3).toList(),
-    at: now,
-  );
+  }) {
+    final zh = language == 'zh';
+    final user = (userName ?? activeUserName).trim();
+    if (user.isEmpty) {
+      return NovaOpening(
+        kind: OpeningKind.intro,
+        intro: _askName(
+          assistantNameIn(assistantName ?? activeAssistantName, language),
+          zh,
+        ),
+        topics: ideas.take(3).toList(),
+        at: now,
+      );
+    }
+    return NovaOpening(
+      intro: _greeting(now, zh, user),
+      lead: _lead(now, zh),
+      topics: ideas.take(3).toList(),
+      at: now,
+    );
+  }
 
   /// Null for anything that is not an opening with ideas, including the
   /// idea-less welcomes of earlier versions.
@@ -47,6 +63,7 @@ class NovaOpening {
     if (topics.isEmpty) return null;
     final lead = opening['lead'], index = opening['index'], at = opening['at'];
     return NovaOpening(
+      kind: opening['kind'] == 'intro' ? OpeningKind.intro : OpeningKind.topic,
       intro: intro,
       topics: topics,
       lead: lead is String ? lead : '',
@@ -55,6 +72,7 @@ class NovaOpening {
     );
   }
 
+  final OpeningKind kind;
   final String intro, lead;
   final List<SharedIdea> topics;
   final int index;
@@ -64,6 +82,7 @@ class NovaOpening {
 
   /// The same opening with its next topic.
   NovaOpening get next => NovaOpening(
+    kind: kind,
     intro: intro,
     topics: topics,
     lead: lead,
@@ -71,11 +90,16 @@ class NovaOpening {
     at: at,
   );
 
-  String get text =>
-      [intro, if (lead.isNotEmpty) lead, topic.text].join('\n\n');
+  /// The first meeting shows no topic: it only asks for a name.
+  bool get offersTopic => kind == OpeningKind.topic;
+
+  String get text => offersTopic
+      ? [intro, if (lead.isNotEmpty) lead, topic.text].join('\n\n')
+      : intro;
 
   Map<String, dynamic> toJson() => {
     'opening': {
+      if (kind == OpeningKind.intro) 'kind': 'intro',
       'intro': intro,
       if (lead.isNotEmpty) 'lead': lead,
       'topics': [
@@ -95,7 +119,7 @@ class NovaOpening {
       '随口一问：',
       '要不要一起琢磨琢磨这个？',
       '没想好聊什么的话，可以从这个开始：',
-      '今天的小问题：',
+      '有个小问题想跟你聊聊：',
       '这个你想过吗？',
     ];
     const enLeads = [
@@ -114,14 +138,17 @@ class NovaOpening {
   /// Before the user has said what to call them, Nova introduces itself and
   /// asks; the answer is picked up by the chat (see `userNameFrom`).
   static String _askName(String assistant, bool zh) => zh
-      ? '嗨，我是$assistant。怎么称呼你？'
-      : 'Hi, I’m $assistant. What should I call you?';
+      ? '嗨，我是$assistant，以后就在这儿陪你。怎么称呼你？'
+      : 'Hi, I’m $assistant. I’ll be here from now on. What should I call you?';
 
-  static String _greeting(DateTime now, bool zh) => switch (now.hour) {
-    >= 5 && < 11 => zh ? '早上好呀。' : 'Good morning.',
-    >= 11 && < 14 => zh ? '中午好，记得好好吃饭。' : 'Hello. Don’t forget lunch.',
-    >= 14 && < 18 => zh ? '下午好呀。' : 'Good afternoon.',
-    >= 18 && < 23 => zh ? '晚上好呀。' : 'Good evening.',
-    _ => zh ? '夜深了，还没睡呀。' : 'It’s late. Still up?',
-  };
+  /// Addressed to the user by name, so it reads as said to them.
+  static String _greeting(DateTime now, bool zh, String user) =>
+      switch (now.hour) {
+        >= 5 && < 11 => zh ? '$user，早上好～' : 'Good morning, $user.',
+        >= 11 && < 14 =>
+          zh ? '$user，中午好，记得好好吃饭。' : 'Hi $user. Don’t forget lunch.',
+        >= 14 && < 18 => zh ? '$user，下午好～' : 'Good afternoon, $user.',
+        >= 18 && < 23 => zh ? '$user，晚上好～' : 'Good evening, $user.',
+        _ => zh ? '$user，夜深了，还没睡呀。' : 'It’s late, $user. Still up?',
+      };
 }

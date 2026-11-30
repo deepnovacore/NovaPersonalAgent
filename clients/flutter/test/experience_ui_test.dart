@@ -44,7 +44,7 @@ void main() {
     await store.ensureMain();
     final host = AgentCoreHost(store: store, settings: FixtureSettings())
       ..error = 'model_settings_required';
-    var selected = 0;
+    var selected = 0, local = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -52,13 +52,17 @@ void main() {
             host: host,
             conversationId: ConversationStore.mainId,
             onChooseModel: () => selected++,
+            onLocalModels: () => local++,
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('选择模型'));
+    expect(find.text('还没有可用的模型哦！'), findsOneWidget);
+    await tester.tap(find.text('配置密钥'));
     expect(selected, 1);
+    await tester.tap(find.text('用本地模型'));
+    expect(local, 1);
     await tester.pumpWidget(const SizedBox.shrink());
     host.dispose();
   });
@@ -107,7 +111,7 @@ void main() {
           isEmpty,
         );
         await tester.tap(find.text('兑换体验码'));
-        await tester.tap(find.text('配置自己的模型'));
+        await tester.tap(find.text('配置密钥'));
         expect(redeemed, 1);
         expect(picked, 1);
         key.currentState!.prefill('');

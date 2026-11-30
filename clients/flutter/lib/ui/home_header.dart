@@ -209,7 +209,7 @@ void showOnDeviceNote(BuildContext context, String language) {
 }
 
 /// Marks a conversation or call running on this phone's own models: a mint
-/// dot and the word 端侧, so it is noticed. A tap switches the model when the
+/// dot and the word 本地, so it is noticed. A tap switches the model when the
 /// shell has said how ([openModels]); otherwise it explains.
 class OnDeviceDot extends StatelessWidget {
   const OnDeviceDot({super.key, required this.language});
@@ -221,7 +221,7 @@ class OnDeviceDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: language == 'zh' ? '正在用端侧模型，点按切换' : 'On-device model. Tap to switch',
+    label: language == 'zh' ? '正在用本地模型，点按切换' : 'On-device model. Tap to switch',
     child: GestureDetector(
       key: const ValueKey('home.onDevice'),
       behavior: HitTestBehavior.opaque,
@@ -251,7 +251,7 @@ class OnDeviceDot extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Text(
-                language == 'zh' ? '端侧' : 'On-device',
+                language == 'zh' ? '本地' : 'On-device',
                 style: TextStyle(
                   color: Nova.secondary,
                   fontSize: 11,

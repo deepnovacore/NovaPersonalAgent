@@ -418,6 +418,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// a single callback handler.
   NativeVoiceCompanion? _companion;
   PhoneTaskPet? _taskPet;
+  void Function()? _unbindPipAvatar;
   PetAvatarStore? _petAvatarStore;
   HomeTab _tab = HomeTab.chat;
   GoalsSection _goalsSection = GoalsSection.goals;
@@ -644,7 +645,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _toolHinted.add(id);
     NovaFloatingNotice.show(
       context,
-      title: _t('端侧模型用不了工具', 'The on-device model has no tools'),
+      title: _t('本地模型用不了工具', 'The on-device model has no tools'),
       detail: _t(
         '待办、日程、搜索这类事要换成云端模型',
         'To-dos, calendar and search need a cloud model',
@@ -863,6 +864,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               .catchError((Object _) {}),
         ),
       )..start(avatar: petAvatarStore);
+    } else if (companion != null && Platform.isIOS) {
+      // The call's picture-in-picture shows the selected persona's portrait.
+      unawaited(
+        bindTaskAvatar(
+          companion,
+          petAvatarStore,
+          onError: (Object _, StackTrace _) {},
+        ).then((unbind) {
+          if (mounted) {
+            _unbindPipAvatar = unbind;
+          } else {
+            unbind();
+          }
+        }, onError: (Object _) {}),
+      );
     }
     language =
         WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'zh'
@@ -2725,6 +2741,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _personaSources?.snapshot.dispose();
     // Before the tracker and the avatar store it uses.
     _taskPet?.dispose();
+    _unbindPipAvatar?.call();
     phoneRun?.dispose();
     _chatReserve.dispose();
     unawaited(browser?.dispose());
@@ -3445,6 +3462,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
+                                    onLocalModels:
+                                        !kIsWeb &&
+                                            (Platform.isIOS ||
+                                                Platform.isAndroid)
+                                        ? () =>
+                                              unawaited(_openLocalChatModels())
+                                        : null,
                                     onExperienceCode: _canUseExperience
                                         ? _openExperienceCode
                                         : null,
