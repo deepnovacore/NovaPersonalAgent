@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import '../agent_core/agent_workspace.dart';
+import '../agent_core/schedule_repository.dart';
+import '../agent_core/schedule_time.dart';
 import '../context/evidence_source.dart';
 import '../context/local_publication.dart';
 import '../context/profile_entries.dart';
@@ -18,9 +22,49 @@ import '../personal/local_diary.dart' show diaryDay;
 import '../personal/local_life.dart';
 import '../space/space_storage.dart';
 
+final class DemoArtifact {
+  const DemoArtifact({
+    required this.relativePath,
+    required this.bytes,
+    required this.modified,
+    this.sourceChat,
+  });
+
+  final String relativePath;
+  final Uint8List bytes;
+  final DateTime modified;
+  final String? sourceChat;
+}
+
+final class DemoSchedule {
+  const DemoSchedule({
+    required this.id,
+    required this.title,
+    required this.goal,
+    required this.acceptance,
+    required this.permission,
+    required this.context,
+    required this.rule,
+    this.lastRun,
+  });
+
+  final String id, title, goal, acceptance, permission;
+  final Map<String, dynamic> context, rule;
+  final ({DateTime at, String summary})? lastRun;
+}
+
+class _MemoryPersistence implements LifePersistence {
+  String? _value;
+  @override
+  Future<String?> read() async => _value;
+  @override
+  Future<void> write(String value) async => _value = value;
+}
+
 /// Development builds only: turns a demo `seed.json` (relative days, see
 /// the private demo packs) into the files (and optional prebuilt diary,
-/// profile, timeline and remark) of a fresh standalone Space.
+/// profile, timeline, remark, workspace artifacts and schedules) of a fresh
+/// standalone Space.
 final class DemoSeed {
   const DemoSeed({
     required this.name,
@@ -37,6 +81,8 @@ final class DemoSeed {
     this.timelineCount = 0,
     this.diaryCount = 0,
     this.hasObservedMemories = false,
+    this.artifacts = const [],
+    this.schedules = const [],
     this.weekdayMismatch,
   });
 
@@ -51,10 +97,14 @@ final class DemoSeed {
   final List<Map<String, dynamic>>? profileEntries;
   final Map<String, String>? evidenceFingerprints;
   final int? latestMessageEpochMs;
+  final List<DemoArtifact> artifacts;
+  final List<DemoSchedule> schedules;
 
   /// Messages written, and turns left out because they would lie in the future.
   final int turns, skipped, timelineCount, diaryCount;
   final bool hasObservedMemories;
+  int get artifactCount => artifacts.length;
+  int get scheduleCount => schedules.length;
 
   /// The weekday the pack was written for, when today is another one.
   final String? weekdayMismatch;
@@ -196,6 +246,121 @@ final class DemoSeed {
       throw FormatException('quote_not_said', errorId);
     }
 
+    // Optional workspace artifacts (HTML anywhere; other files under outputs/).
+    final artifacts = <DemoArtifact>[];
+    if (seed['artifacts'] != null && seed['artifacts'] is! List) {
+      throw const FormatException('bad_artifact');
+    }
+    final seenArtifacts = <String>{};
+    for (final (index, rawArtifact)
+        in (seed['artifacts'] as List? ?? const []).indexed) {
+      if (rawArtifact is! Map || rawArtifact['path'] is! String) {
+        throw FormatException('bad_artifact', '$index');
+      }
+      var path = (rawArtifact['path'] as String).trim();
+      if (path.isEmpty || path.contains('\u0000')) {
+        throw FormatException('bad_artifact', path);
+      }
+      if (path.startsWith('/workspace/')) {
+        path = path.substring('/workspace/'.length);
+      } else if (path.startsWith('/')) {
+        throw FormatException('bad_artifact', path);
+      }
+      final parts = path.split('/').where((p) => p.isNotEmpty).toList();
+      if (parts.isEmpty ||
+          parts.contains('.') ||
+          parts.contains('..') ||
+          parts.first == 'inbox') {
+        throw FormatException('bad_artifact', path);
+      }
+      final relativePath = parts.join('/');
+      if (!seenArtifacts.add(relativePath)) {
+        throw FormatException('duplicate_artifact', relativePath);
+      }
+      final dot = parts.last.lastIndexOf('.');
+      if (dot < 1) {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final ext = parts.last.substring(dot + 1).toLowerCase();
+      final isHtml = ext == 'html' || ext == 'htm';
+      if (!isHtml && parts.first != 'outputs') {
+        throw FormatException('artifact_must_be_in_outputs', relativePath);
+      }
+      final textContent = rawArtifact['content'];
+      final base64Content = rawArtifact['content_base64'];
+      if ((textContent == null) == (base64Content == null)) {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final Uint8List bytes;
+      if (textContent is String) {
+        bytes = Uint8List.fromList(utf8.encode(textContent));
+      } else if (base64Content is String) {
+        try {
+          bytes = base64Decode(base64Content.replaceAll(RegExp(r'\s+'), ''));
+        } catch (_) {
+          throw FormatException('bad_artifact', relativePath);
+        }
+      } else {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final limit = isHtml
+          ? AgentWorkspace.htmlBytes
+          : AgentWorkspace.documentBytes;
+      if (bytes.isEmpty || bytes.length > limit) {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final modified = at(rawArtifact);
+      final sourceChat = rawArtifact['source_chat'];
+      if (sourceChat != null) {
+        if (sourceChat is! String || sourceChat == ConversationStore.mainId) {
+          throw FormatException('bad_artifact_source', relativePath);
+        }
+        final chat = conversations
+            .where((c) => c['id'] == sourceChat)
+            .firstOrNull;
+        if (chat == null) {
+          throw FormatException('bad_artifact_source', sourceChat);
+        }
+        final callId = 'demo_artifact_$index';
+        final virtualPath = '/workspace/$relativePath';
+        final msgs = chat['messages'] as List;
+        msgs
+          ..add({
+            'role': 'assistant',
+            'content': '',
+            'tool_calls': [
+              {
+                'id': callId,
+                'type': 'function',
+                'function': {
+                  'name': 'file_write',
+                  'arguments': jsonEncode({'path': virtualPath}),
+                },
+              },
+            ],
+            'time': iso(modified),
+          })
+          ..add({
+            'role': 'tool',
+            'tool_call_id': callId,
+            'tool_name': 'file_write',
+            'content': jsonEncode({
+              'status': 'completed',
+              'data': {'path': virtualPath, 'bytes': bytes.length},
+            }),
+            'time': iso(modified.add(const Duration(seconds: 2))),
+          });
+      }
+      artifacts.add(
+        DemoArtifact(
+          relativePath: relativePath,
+          bytes: bytes,
+          modified: modified,
+          sourceChat: sourceChat as String?,
+        ),
+      );
+    }
+
     // Memories: explicit or observed (observed ones bind to their source ref).
     final entries = <Map<String, dynamic>>[];
     final memoryRows = (seed['memories'] as List? ?? const []).cast<Map>();
@@ -268,6 +433,110 @@ final class DemoSeed {
         }
       }
       receipts[operation] = {'hash': lifeFingerprint(input), 'result': result};
+    }
+
+    // Optional scheduled rules (compiled with device timezone on writeInto).
+    final schedules = <DemoSchedule>[];
+    if (seed['schedules'] != null && seed['schedules'] is! List) {
+      throw const FormatException('bad_schedule');
+    }
+    final rawSchedules = seed['schedules'] as List? ?? const [];
+    if (rawSchedules.length > 64) {
+      throw const FormatException('too_many_schedules');
+    }
+    final seenSchedules = <String>{};
+    for (final raw in rawSchedules) {
+      if (raw is! Map) throw const FormatException('bad_schedule');
+      final id = raw['id'],
+          title = raw['title'],
+          goal = raw['goal'],
+          acceptance = raw['acceptance'];
+      if (id is! String ||
+          id.trim().isEmpty ||
+          title is! String ||
+          title.trim().isEmpty ||
+          goal is! String ||
+          goal.trim().isEmpty ||
+          acceptance is! String ||
+          acceptance.trim().isEmpty) {
+        throw FormatException('bad_schedule', jsonEncode(raw));
+      }
+      if (!seenSchedules.add(id)) {
+        throw FormatException('duplicate_schedule', id);
+      }
+      final permission = raw['permission'] ?? 'read_only';
+      if (permission is! String ||
+          !ScheduleRepository.permissions.contains(permission)) {
+        throw FormatException('bad_schedule', id);
+      }
+      final context = raw['context'];
+      if (context is! Map ||
+          context.keys.toSet().difference({
+            'life',
+            'web',
+            'workspace',
+          }).isNotEmpty ||
+          context['life'] is! bool ||
+          context['web'] is! bool ||
+          (context.containsKey('workspace') && context['workspace'] is! bool)) {
+        throw FormatException('bad_schedule', id);
+      }
+      final rawRule = raw['rule'];
+      if (rawRule is! Map ||
+          !['once', 'daily', 'weekly'].contains(rawRule['kind']) ||
+          rawRule['time'] is! String ||
+          !RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$').hasMatch(rawRule['time'])) {
+        throw FormatException('bad_schedule', id);
+      }
+      final rule = <String, dynamic>{
+        'kind': rawRule['kind'],
+        'time': rawRule['time'],
+      };
+      if (rawRule['kind'] == 'weekly') {
+        final days = rawRule['weekdays'];
+        if (days is! List ||
+            days.isEmpty ||
+            days.toSet().length != days.length ||
+            !days.every((d) => d is int && d >= 1 && d <= 7)) {
+          throw FormatException('bad_schedule', id);
+        }
+        rule['weekdays'] = List<int>.from(days);
+      } else if (rawRule['kind'] == 'once') {
+        if (rawRule['days_ago'] is int) {
+          rule['date'] = date(rawRule['days_ago'] as int);
+        } else if (rawRule['date'] is String &&
+            RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(rawRule['date'])) {
+          rule['date'] = rawRule['date'];
+        } else {
+          throw FormatException('bad_schedule', id);
+        }
+      }
+      ({DateTime at, String summary})? lastRun;
+      if (raw['last_run'] != null) {
+        final lr = raw['last_run'];
+        if (lr is! Map ||
+            lr['summary'] is! String ||
+            (lr['summary'] as String).trim().isEmpty) {
+          throw FormatException('bad_schedule', id);
+        }
+        final runAt = at(lr);
+        if (runAt.isAfter(local)) {
+          throw FormatException('bad_schedule', id);
+        }
+        lastRun = (at: runAt, summary: (lr['summary'] as String).trim());
+      }
+      schedules.add(
+        DemoSchedule(
+          id: id,
+          title: title.trim(),
+          goal: goal.trim(),
+          acceptance: acceptance.trim(),
+          permission: permission,
+          context: Map<String, dynamic>.from(context),
+          rule: rule,
+          lastRun: lastRun,
+        ),
+      );
     }
 
     // Optional prebuilt diary entries bound to real seeded user messages.
@@ -588,6 +857,8 @@ final class DemoSeed {
       timelineCount: timelineCount,
       diaryCount: diaryCount,
       hasObservedMemories: observedCount > 0,
+      artifacts: artifacts,
+      schedules: schedules,
       weekdayMismatch: assumed is String && assumed != today ? assumed : null,
     );
   }
@@ -624,7 +895,105 @@ final class DemoSeed {
     };
   }
 
-  /// Writes the files (and optional keychain/observer state) into [space],
+  /// Compiles [schedules] against [clock] at [now] so every rule has a future
+  /// `next_slot`, plus completed historical runs and persisted task outputs.
+  Future<({String snapshot, Map<String, String> runTasks})>
+  buildSchedulesPayload({
+    required String deviceId,
+    required ScheduleClock clock,
+    required DateTime now,
+  }) async {
+    final zone = await clock.localTimezone();
+    final persistence = _MemoryPersistence();
+    final repo = ScheduleRepository(
+      persistence,
+      deviceId: deviceId,
+      clock: clock,
+      now: () => now,
+    );
+    await repo.open();
+    final createdIds = <DemoSchedule, String>{};
+    try {
+      for (final s in schedules) {
+        final rule = Map<String, dynamic>.from(s.rule)..['timezone'] = zone;
+        final created = await repo.create({
+          'title': s.title,
+          'goal': s.goal,
+          'acceptance': s.acceptance,
+          'permission': s.permission,
+          'provider': 'demo-seed',
+          'context': s.context,
+          'rule': rule,
+        });
+        createdIds[s] = created['id'] as String;
+      }
+    } finally {
+      repo.dispose();
+    }
+    final data = jsonDecode(await persistence.read() ?? '{}')
+        as Map<String, dynamic>;
+    final items = (data['items'] as List).cast<Map<String, dynamic>>();
+    final runs = <Map<String, dynamic>>[];
+    final runTasks = <String, String>{};
+    for (final s in schedules) {
+      final generatedId = createdIds[s]!;
+      final item = items.firstWhere((row) => row['id'] == generatedId);
+      item['id'] = s.id;
+      if (s.lastRun case final lr?) {
+        final runAt = lr.at.toLocal();
+        final day = diaryDay(runAt);
+        final time =
+            '${runAt.hour.toString().padLeft(2, '0')}:${runAt.minute.toString().padLeft(2, '0')}';
+        final scheduledIso = runAt.toUtc().toIso8601String();
+        final finishedIso = runAt
+            .add(const Duration(seconds: 24))
+            .toUtc()
+            .toIso8601String();
+        final runId = lifeFingerprint({
+          'owner': deviceId,
+          'schedule': s.id,
+          'slot': '$zone:$day:$time',
+        });
+        final taskId = 'task-$runId';
+        runs.add({
+          'run_id': runId,
+          'schedule_id': s.id,
+          'definition': Map<String, dynamic>.from(item),
+          'slot': {
+            'scheduled_at': scheduledIso,
+            'local_date': day,
+            'local_time': time,
+            'slot_key': '$zone:$day:$time',
+          },
+          'status': 'completed',
+          'control_revision': 1,
+          'task_id': taskId,
+          'claimed_at': scheduledIso,
+          'finished_at': finishedIso,
+        });
+        runTasks['nova.schedule.task.$runId'] = jsonEncode({
+          'schema_version': 1,
+          'conversations': [
+            {
+              'id': taskId,
+              'backend': 'local',
+              'messages': [
+                {
+                  'role': 'assistant',
+                  'content': lr.summary,
+                  'time': finishedIso,
+                },
+              ],
+            },
+          ],
+        });
+      }
+    }
+    data['runs'] = runs;
+    return (snapshot: jsonEncode(data), runTasks: runTasks);
+  }
+
+  /// Writes the files (and optional keychain/workspace state) into [space],
   /// before anything opens it.
   Future<void> writeInto(SpaceRecord space) async {
     final directory = await SpaceStorage.directory(space: space);
@@ -638,27 +1007,56 @@ final class DemoSeed {
       await FileLifePersistence(File('${directory.path}/$file')).write(value);
     }
 
+    if (artifacts.isNotEmpty) {
+      final workspaceRoot = Directory('${directory.path}/nova-workspace');
+      await workspaceRoot.create(recursive: true);
+      for (final artifact in artifacts) {
+        final file = File('${workspaceRoot.path}/${artifact.relativePath}');
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(artifact.bytes, flush: true);
+        try {
+          await file.setLastModified(artifact.modified);
+        } catch (_) {}
+      }
+    }
+
     if (profileEntries != null ||
+        schedules.isNotEmpty ||
         (hasObservedMemories && latestMessageEpochMs != null)) {
       await SpaceStorage.runScoped(space, () async {
-        if (profileEntries != null) {
+        if (profileEntries != null || schedules.isNotEmpty) {
           final publication = LocalPublicationContext(
             SecureContextPersistence('nova.local.publication.v1'),
             spaceId: space.id,
           );
           try {
             await publication.open();
-            final snapshot = profileSnapshot(
-              spaceId: publication.spaceId,
-              deviceId: publication.deviceId,
-              generatedAt: DateTime.now(),
-            )!;
-            await SecureContextPersistence(
-              'nova.profile.local.v1',
-            ).write(jsonEncode(snapshot));
-            await FileLifePersistence(
-              File('${directory.path}/$seededProfileFlag'),
-            ).write('1');
+            if (profileEntries != null) {
+              final snapshot = profileSnapshot(
+                spaceId: publication.spaceId,
+                deviceId: publication.deviceId,
+                generatedAt: DateTime.now(),
+              )!;
+              await SecureContextPersistence(
+                'nova.profile.local.v1',
+              ).write(jsonEncode(snapshot));
+              await FileLifePersistence(
+                File('${directory.path}/$seededProfileFlag'),
+              ).write('1');
+            }
+            if (schedules.isNotEmpty) {
+              final payload = await buildSchedulesPayload(
+                deviceId: publication.deviceId,
+                clock: ScheduleClock(),
+                now: DateTime.now(),
+              );
+              await SecureContextPersistence(
+                'nova.local.schedules.v1',
+              ).write(payload.snapshot);
+              for (final entry in payload.runTasks.entries) {
+                await SecureContextPersistence(entry.key).write(entry.value);
+              }
+            }
           } finally {
             publication.dispose();
           }
@@ -678,10 +1076,28 @@ final class DemoSeed {
   /// Removes keychain keys written by [writeInto] when a seeded import fails.
   static Future<void> cleanup(SpaceRecord space) async {
     await SpaceStorage.runScoped(space, () async {
+      try {
+        final raw = await SecureContextPersistence(
+          'nova.local.schedules.v1',
+        ).read();
+        if (raw != null) {
+          final runs = (jsonDecode(raw) as Map?)?['runs'];
+          if (runs is List) {
+            for (final run in runs) {
+              if (run is Map && run['run_id'] is String) {
+                await SecureContextPersistence(
+                  'nova.schedule.task.${run['run_id']}',
+                ).delete();
+              }
+            }
+          }
+        }
+      } catch (_) {}
       for (final key in const [
         'nova.local.publication.v1',
         'nova.profile.local.v1',
         'nova.memory.observer.v1',
+        'nova.local.schedules.v1',
       ]) {
         try {
           await SecureContextPersistence(key).delete();

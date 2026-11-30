@@ -265,8 +265,8 @@ class DevTestCasesPage extends StatelessWidget {
                   ),
                   subtitle: Text(
                     t(
-                      '新建独立 Space，写入对话、记忆、待办及可选的时间线/日记后切过去',
-                      'Creates a standalone Space with chats, memories, to-dos, and optional timeline/diary, then opens it',
+                      '新建独立 Space，写入对话、记忆、待办、作品、定时任务及可选时间线/日记后切过去',
+                      'Creates a standalone Space with chats, memories, to-dos, artifacts, schedules, and optional timeline/diary',
                     ),
                     style: TextStyle(color: Nova.tertiary, fontSize: 12),
                   ),
@@ -360,6 +360,10 @@ Future<void> importDemoSeed(
             t('${seed.timelineCount} 张时间线', '${seed.timelineCount} timeline'),
           if (seed.diaryCount > 0)
             t('${seed.diaryCount} 篇日记', '${seed.diaryCount} diary'),
+          if (seed.artifactCount > 0)
+            t('${seed.artifactCount} 件作品', '${seed.artifactCount} artifacts'),
+          if (seed.scheduleCount > 0)
+            t('${seed.scheduleCount} 条定时', '${seed.scheduleCount} schedules'),
         ].join(t('、', ', ')),
         if (seed.skipped > 0)
           t(

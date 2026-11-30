@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent_core/agent_workspace.dart';
+import 'package:nova_mobile/agent_core/schedule_repository.dart';
+import 'package:nova_mobile/agent_core/schedule_time.dart';
 import 'package:nova_mobile/context/local_evidence_sources.dart';
 import 'package:nova_mobile/context/local_publication.dart';
 import 'package:nova_mobile/context/profile_repository.dart';
@@ -12,6 +15,7 @@ import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/personal/diary_material.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/ui/artifacts_page.dart' show artifactSources;
 
 class _Memory implements LifePersistence {
   _Memory([this.value]);
@@ -142,10 +146,68 @@ Future<void> _verifyCompiledSeed(DemoSeed seed, DateTime now) async {
     sources.dispose();
   }
 
+  if (seed.artifacts.isNotEmpty) {
+    final dir = await Directory.systemTemp.createTemp('demo-artifacts-');
+    try {
+      final workspace = AgentWorkspace(dir);
+      await workspace.initialize();
+      for (final artifact in seed.artifacts) {
+        final file = File('${dir.path}/${artifact.relativePath}');
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(artifact.bytes, flush: true);
+        await file.setLastModified(artifact.modified);
+      }
+      final listed = await workspace.listArtifacts();
+      expect(listed.length, seed.artifactCount);
+      final sources = artifactSources(workspace, chats.conversations);
+      for (final artifact in seed.artifacts) {
+        if (artifact.sourceChat != null) {
+          expect(sources['/workspace/${artifact.relativePath}'], isNotNull);
+        }
+      }
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  }
+
+  if (seed.schedules.isNotEmpty) {
+    final clock = ScheduleClock();
+    final payload = await seed.buildSchedulesPayload(
+      deviceId: 'demo-device',
+      clock: clock,
+      now: now,
+    );
+    final repo = ScheduleRepository(
+      _Memory(payload.snapshot),
+      deviceId: 'demo-device',
+      clock: clock,
+      now: () => now,
+    );
+    await repo.open();
+    expect(repo.items.length, seed.scheduleCount);
+    for (final item in repo.items) {
+      expect(item['owner_device_id'], 'demo-device');
+      final nextAt = DateTime.parse(item['next_slot']['scheduled_at'] as String);
+      expect(nextAt.isAfter(now.toUtc()), isTrue);
+    }
+    for (final s in seed.schedules) {
+      if (s.lastRun != null) {
+        final run = repo.runs.firstWhere((r) => r['schedule_id'] == s.id);
+        expect(run['status'], 'completed');
+        expect(
+          payload.runTasks.containsKey('nova.schedule.task.${run['run_id']}'),
+          isTrue,
+        );
+      }
+    }
+    repo.dispose();
+  }
+
   life.dispose();
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   // A Thursday, before the last turn's clock.
   final now = DateTime(2026, 11, 26, 9, 30);
 
@@ -191,8 +253,20 @@ void main() {
     life.dispose();
   });
 
-  test('compiles direct observed memory, diary, profile, timeline and remark', () async {
-    final full = _seed()
+  test('compiles direct observed memory, diary, profile, timeline, artifacts, schedules and remark', () async {
+    final base = _seed();
+    (base['conversations'] as List).add({
+      'id': 'chat:task-notes',
+      'turns': [
+        {
+          'days_ago': -2,
+          'clock': '20:00',
+          'user': '整理个清单',
+          'assistant': '写好了。',
+        },
+      ],
+    });
+    final full = base
       ..['memories'] = [
         ...(_seed()['memories'] as List),
         {
@@ -253,11 +327,53 @@ void main() {
           'temporal_kind': 'ongoing',
         },
       ]
+      ..['artifacts'] = [
+        {
+          'path': 'disk-panel.html',
+          'content': '<!doctype html><html><body><h1>Panel</h1></body></html>',
+          'days_ago': -2,
+          'clock': '20:05',
+          'source_chat': 'chat:task-notes',
+        },
+        {
+          'path': 'outputs/checklist.pdf',
+          'content_base64': base64Encode(utf8.encode('%PDF-1.4\n%demo\n')),
+          'days_ago': -1,
+          'clock': '10:00',
+        },
+      ]
+      ..['schedules'] = [
+        {
+          'id': 'sched-morning',
+          'title': '早间待办',
+          'goal': '整理今日待办',
+          'acceptance': '简短 3 条内',
+          'permission': 'read_only',
+          'context': {'life': true, 'web': false, 'workspace': false},
+          'rule': {'kind': 'daily', 'time': '08:15'},
+          'last_run': {
+            'days_ago': -1,
+            'clock': '08:15',
+            'summary': '今天有 1 条待办。',
+          },
+        },
+        {
+          'id': 'sched-weekly',
+          'title': '周日冷备巡检',
+          'goal': '检查备份脚本',
+          'acceptance': '只读汇总',
+          'permission': 'read_only',
+          'context': {'life': false, 'web': false, 'workspace': true},
+          'rule': {'kind': 'weekly', 'weekdays': [7], 'time': '20:00'},
+        },
+      ]
       ..['remark'] = '嘴上说明天再看，备份的事还是记在心上。';
 
     final seed = DemoSeed.compile(full, now);
     expect(seed.diaryCount, 3);
     expect(seed.timelineCount, 1);
+    expect(seed.artifactCount, 2);
+    expect(seed.scheduleCount, 2);
     expect(seed.hasObservedMemories, isTrue);
     expect(seed.remark, '嘴上说明天再看，备份的事还是记在心上。');
 
@@ -309,7 +425,9 @@ void main() {
         '${memory.active.length} memories, '
         '${(life.life['todos'] as List).length} todos, '
         '${seed.timelineCount} timeline, '
-        '${seed.diaryCount} diary',
+        '${seed.diaryCount} diary, '
+        '${seed.artifactCount} artifacts, '
+        '${seed.scheduleCount} schedules',
       );
       life.dispose();
     }
@@ -368,6 +486,45 @@ void main() {
           'quotes': ['这句从未说过'],
         },
       };
+    });
+    rejects('artifact_must_be_in_outputs', (s) {
+      s['artifacts'] = [
+        {'path': 'notes.pdf', 'content': 'fake', 'days_ago': -1, 'clock': '10:00'},
+      ];
+    });
+    rejects('bad_artifact', (s) {
+      s['artifacts'] = [
+        {
+          'path': '../escape.html',
+          'content': '<html></html>',
+          'days_ago': -1,
+          'clock': '10:00',
+        },
+      ];
+    });
+    rejects('bad_artifact_source', (s) {
+      s['artifacts'] = [
+        {
+          'path': 'page.html',
+          'content': '<html></html>',
+          'days_ago': -1,
+          'clock': '10:00',
+          'source_chat': 'chat:main',
+        },
+      ];
+    });
+    rejects('bad_schedule', (s) {
+      s['schedules'] = [
+        {
+          'id': 's1',
+          'title': 't',
+          'goal': 'g',
+          'acceptance': 'a',
+          'permission': 'super_admin',
+          'context': {'life': true, 'web': false},
+          'rule': {'kind': 'daily', 'time': '08:00'},
+        },
+      ];
     });
   });
 
