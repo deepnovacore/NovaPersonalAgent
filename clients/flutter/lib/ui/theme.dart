@@ -115,9 +115,10 @@ BoxDecoration get novaBackground => BoxDecoration(
 /// surface drops a level; that drop is the only motion the system adds.
 enum NovaLevel { settled, resting, lifted }
 
-/// The surface for [level]. [tint] colours a resting surface's shadow (a
-/// diary day's mood) and a lifted surface's ring and glow (accent while
-/// running, amber at a deadline, red when stuck); null keeps them neutral.
+/// The surface for [level]. Shadows stay neutral and low; height shows in
+/// how far they reach, not in colour. [tint] colours only a lifted
+/// surface's hairline ring (accent while running, amber at a deadline, red
+/// when stuck); null keeps it neutral.
 ///
 /// Every level has the same border and two shadows, so an [AnimatedContainer]
 /// moving between levels interpolates instead of jumping.
@@ -156,17 +157,15 @@ BoxDecoration novaSurface(
       border: Border.all(color: hairline(), width: contrast ? 1 : .6),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withValues(alpha: dark ? .2 : .04),
+          color: Colors.black.withValues(alpha: dark ? .18 : .03),
           blurRadius: 2,
           offset: const Offset(0, 1),
         ),
         BoxShadow(
-          color: tint != null
-              ? tint.withValues(alpha: dark ? .3 : .32)
-              : Colors.black.withValues(alpha: dark ? .6 : .14),
-          blurRadius: 28,
-          spreadRadius: -12,
-          offset: const Offset(0, 13),
+          color: Colors.black.withValues(alpha: dark ? .3 : .05),
+          blurRadius: 12,
+          spreadRadius: -4,
+          offset: const Offset(0, 4),
         ),
       ],
     ),
@@ -175,31 +174,29 @@ BoxDecoration novaSurface(
       borderRadius: shape,
       border: Border.all(
         color: (tint ?? Nova.separator).withValues(
-          alpha: contrast ? 1 : (dark ? .38 : .28),
+          alpha: contrast ? 1 : (dark ? .45 : .35),
         ),
         width: 1,
       ),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withValues(alpha: dark ? .24 : .04),
-          blurRadius: 4,
-          offset: const Offset(0, 2),
+          color: Colors.black.withValues(alpha: dark ? .22 : .04),
+          blurRadius: 3,
+          offset: const Offset(0, 1),
         ),
         BoxShadow(
-          color: (tint ?? Colors.black).withValues(
-            alpha: tint == null ? (dark ? .6 : .18) : (dark ? .28 : .42),
-          ),
-          blurRadius: 44,
-          spreadRadius: -14,
-          offset: const Offset(0, 22),
+          color: Colors.black.withValues(alpha: dark ? .4 : .08),
+          blurRadius: 18,
+          spreadRadius: -6,
+          offset: const Offset(0, 6),
         ),
       ],
     ),
   };
 }
 
-/// The user's own bubble: the accent wash, lifted a hair by an accent-tinted
-/// shadow so it sits on the ground like the replies do.
+/// The user's own bubble: the accent wash with a hairline of the accent, no
+/// shadow.
 BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
   color: Nova.wash,
   borderRadius: const BorderRadius.only(
@@ -214,14 +211,6 @@ BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
     ),
     width: .6,
   ),
-  boxShadow: [
-    BoxShadow(
-      color: Nova.accent.withValues(alpha: Nova.dark ? .18 : .4),
-      blurRadius: 18,
-      spreadRadius: -10,
-      offset: const Offset(0, 8),
-    ),
-  ],
 );
 
 /// Keeps [Nova.dark] in step with the platform and rebuilds the whole tree
