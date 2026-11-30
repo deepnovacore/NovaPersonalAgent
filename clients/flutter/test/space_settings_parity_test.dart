@@ -83,7 +83,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         expect(find.text('Conversation model'), findsOneWidget);
-        expect(find.text('Memory writing'), findsOneWidget);
+        expect(find.text('Memory writing'), findsNothing);
+        expect(find.text('Speech to text'), findsOneWidget);
         await tester.tap(find.text('Calls'));
         await tester.pump();
         await tester.pump();

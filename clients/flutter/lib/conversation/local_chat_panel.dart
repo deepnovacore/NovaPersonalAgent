@@ -2451,15 +2451,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         child: Container(
           constraints: const BoxConstraints(maxWidth: 300),
           padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 13),
-          decoration: BoxDecoration(
-            color: Nova.wash,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(NovaRadius.bubble),
-              topRight: Radius.circular(NovaRadius.bubble),
-              bottomLeft: Radius.circular(NovaRadius.bubble),
-              bottomRight: Radius.circular(6),
-            ),
-          ),
+          decoration: novaUserBubble(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,

@@ -176,6 +176,39 @@ void main() {
     expect(again.entries.single.text, entry.text);
   });
 
+  test(
+    'the day keeps the mood its own line names, never as a paragraph',
+    () async {
+      final f = _Fixture(
+        [_source('a', '预算3万元定了，有点紧张')],
+        reply: (call) => [
+          jsonEncode({
+            'text': '你把预算定下来了，我替你松了口气。',
+            'refs': ['s1'],
+          }),
+          jsonEncode({'mood': call == 1 ? 'warm' : 'thrilled'}),
+        ].join('\n'),
+      );
+      final diary = await f.open();
+      await diary.check();
+      expect(diary.state, 'written');
+      final entry = diary.entries.single;
+      expect(entry.text, '你把预算定下来了，我替你松了口气。');
+      expect(entry.mood, DiaryMood.warm);
+      // Saved with the entry and read back.
+      expect((await f.open()).entries.single.mood, DiaryMood.warm);
+      // A word outside the four reads as no mood.
+      expect(DiaryMood.parse('thrilled'), isNull);
+      // An older entry without one stays neutral.
+      expect(
+        DiaryEntry.fromSnapshot([
+          {'id': 'diary:2026-11-20', 'day': '2026-11-20', 'text': '旧的'},
+        ]).single.mood,
+        isNull,
+      );
+    },
+  );
+
   test('catches up on missed days, one per run, newest first', () async {
     final f = _Fixture(
       [

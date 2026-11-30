@@ -12,9 +12,11 @@ class ReplyBubble extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     key: const ValueKey('reply.bubble'),
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-    decoration: BoxDecoration(
-      color: Nova.cell,
-      borderRadius: const BorderRadius.only(
+    // Resting: plain content that floats just off the ground.
+    decoration: novaSurface(
+      context,
+      level: NovaLevel.resting,
+      radius: const BorderRadius.only(
         topLeft: Radius.circular(NovaRadius.bubble),
         topRight: Radius.circular(NovaRadius.bubble),
         bottomRight: Radius.circular(NovaRadius.bubble),

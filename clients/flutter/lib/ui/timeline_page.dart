@@ -142,57 +142,53 @@ class TimelinePage extends StatelessWidget {
         now: current,
         child: child,
       );
-      return NovaTimelineWash(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            12,
-            20,
-            24 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: [
-            _todayHeader(context, current, life, briefs),
-            ?progress,
-            if (source != null) ...[
-              if (source is TimelineOpeningSource &&
-                  (source as TimelineOpeningSource).timelineOpening() != null)
-                _opening(
-                  context,
-                  (source as TimelineOpeningSource).timelineOpening()!,
-                )
-              else
-                _sectionLabel(
-                  context,
-                  t('近期', 'Recent'),
-                  labelKey: const ValueKey('timeline-morning-brief-label'),
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 26),
-                child: hosted ? withTodos(source) : source,
-              ),
-            ],
-            if (!hosted) ...[
+      return ListView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: [
+          _todayHeader(context, current, life, briefs),
+          ?progress,
+          if (source != null) ...[
+            if (source is TimelineOpeningSource &&
+                (source as TimelineOpeningSource).timelineOpening() != null)
+              _opening(
+                context,
+                (source as TimelineOpeningSource).timelineOpening()!,
+              )
+            else
               _sectionLabel(
                 context,
-                t('我的安排', 'My plans'),
-                labelKey: const ValueKey('timeline-plans-label'),
+                t('近期', 'Recent'),
+                labelKey: const ValueKey('timeline-morning-brief-label'),
+                color: Theme.of(context).colorScheme.primary,
               ),
-              if (todos.isEmpty)
-                EmptyNote(
-                  t(
-                    '今天还空着。跟我说说今天的计划，我帮你排进时间线。',
-                    'Nothing here yet. Tell me your plans for today and I’ll put them on the timeline.',
-                  ),
-                  glyph: DayArcIcon(color: Nova.tertiary, size: 34),
-                )
-              else
-                withTodos(
-                  TimelineBriefs(entries: const [], language: language),
-                ),
-            ],
+            Padding(
+              padding: const EdgeInsets.only(bottom: 26),
+              child: hosted ? withTodos(source) : source,
+            ),
           ],
-        ),
+          if (!hosted) ...[
+            _sectionLabel(
+              context,
+              t('我的安排', 'My plans'),
+              labelKey: const ValueKey('timeline-plans-label'),
+            ),
+            if (todos.isEmpty)
+              EmptyNote(
+                t(
+                  '今天还空着。跟我说说今天的计划，我帮你排进时间线。',
+                  'Nothing here yet. Tell me your plans for today and I’ll put them on the timeline.',
+                ),
+                glyph: DayArcIcon(color: Nova.tertiary, size: 34),
+              )
+            else
+              withTodos(TimelineBriefs(entries: const [], language: language)),
+          ],
+        ],
       );
     },
   );
@@ -403,10 +399,22 @@ class TimelinePage extends StatelessWidget {
   ) {
     final (kind, label) = _todoKind(row, now);
     final colors = timelineKindColors(context, kind);
+    // Done settles; overdue or due today lifts in its kind's colour.
+    final due = row['due'] is String
+        ? DateTime.tryParse(row['due'] as String)
+        : null;
+    final level = !_open(row)
+        ? NovaLevel.settled
+        : kind == 'attention' ||
+              (due != null && timelineDaysBetween(now, due) == 0)
+        ? NovaLevel.lifted
+        : NovaLevel.resting;
     final note = (row['note'] as String? ?? '').trim();
     final scheme = Theme.of(context).colorScheme;
     return TimelineCardFace(
       key: ValueKey('todo-card-${row['id']}'),
+      level: level,
+      tint: colors.accent,
       onTap: () => _openTodo(context, row),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 13, 4, 13),

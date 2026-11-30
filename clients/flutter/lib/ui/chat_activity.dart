@@ -118,9 +118,16 @@ class _ChatActivityState extends State<ChatActivity>
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        // Lifted while it runs: the one surface on screen that is working.
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(14, 12, 16, 12),
+          decoration: novaSurface(
+            context,
+            level: NovaLevel.lifted,
+            tint: Nova.accent,
+            radius: BorderRadius.circular(20),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,

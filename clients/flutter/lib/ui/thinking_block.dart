@@ -70,10 +70,26 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
             ),
           )
         : const SizedBox(width: 0);
+    // Lifted while the model thinks; once done it settles into a capsule on
+    // the ground, a pill when folded.
+    final live = widget.live;
     return Align(
       alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 260),
+        curve: Curves.easeOut,
+        margin: EdgeInsets.symmetric(vertical: live ? 6 : 2),
+        padding: live
+            ? const EdgeInsets.fromLTRB(14, 12, 16, 12)
+            : const EdgeInsets.fromLTRB(10, 8, 12, 8),
+        decoration: novaSurface(
+          context,
+          level: live ? NovaLevel.lifted : NovaLevel.settled,
+          tint: live ? Nova.accent : null,
+          radius: BorderRadius.circular(live || expanded ? 20 : 18),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -91,7 +107,11 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(LucideIcons.sparkles, size: 16, color: Nova.accent),
+                      Icon(
+                        LucideIcons.sparkles,
+                        size: 16,
+                        color: live ? Nova.accent : Nova.tertiary,
+                      ),
                       const SizedBox(width: 8),
                       Text(
                         title,
