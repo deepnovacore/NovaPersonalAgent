@@ -38,6 +38,15 @@ class NovaDrawerItem {
 /// A recent task in the drawer.
 typedef NovaDrawerRecent = ({String id, String title});
 
+/// How the Space in the drawer runs: [label] is read aloud and shown on a
+/// long press; [active] tints the icon (a connected computer that is online).
+class NovaDrawerMode {
+  const NovaDrawerMode(this.icon, this.label, {this.active = false});
+  final IconData icon;
+  final String label;
+  final bool active;
+}
+
 /// Width of the drawer on a screen [width] wide.
 double novaDrawerWidth(double width) => math.min(320, width * .84);
 
@@ -53,6 +62,7 @@ class NovaDrawer extends StatelessWidget {
     required this.items,
     required this.onSettings,
     this.subtitle,
+    this.mode,
     this.headerActions = const [],
     this.recent = const [],
     this.onRecent,
@@ -62,6 +72,9 @@ class NovaDrawer extends StatelessWidget {
   final PetAvatarStore avatar;
   final String title;
   final String? subtitle;
+
+  /// How this Space runs, as an icon before [subtitle].
+  final NovaDrawerMode? mode;
 
   /// Keys beside the header, such as switching Space.
   final List<NovaDrawerItem> headerActions;
@@ -165,11 +178,31 @@ class NovaDrawer extends StatelessWidget {
               ),
             ),
             if (subtitle case final line?)
-              Text(
-                line,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Nova.secondary, fontSize: 13),
+              Row(
+                children: [
+                  if (mode case final m?) ...[
+                    Tooltip(
+                      message: m.label,
+                      excludeFromSemantics: true,
+                      child: Icon(
+                        m.icon,
+                        key: const ValueKey('drawer.mode'),
+                        size: 14,
+                        semanticLabel: m.label,
+                        color: m.active ? Nova.accent : Nova.secondary,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Expanded(
+                    child: Text(
+                      line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Nova.secondary, fontSize: 13),
+                    ),
+                  ),
+                ],
               ),
           ],
         ),

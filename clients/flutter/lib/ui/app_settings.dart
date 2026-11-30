@@ -53,7 +53,11 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ),
         if (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.android)
-          ('quick_entry', _t('分享到 Nova', 'Share to Nova'), LucideIcons.share),
+          (
+            'quick_entry',
+            _t('分享到 NearSide', 'Share to NearSide'),
+            LucideIcons.share,
+          ),
         ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
       ]),
       SettingsSection(_t('数据', 'Data'), [

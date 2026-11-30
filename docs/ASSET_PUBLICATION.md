@@ -154,7 +154,7 @@ The project owner supplied and reviewed the silver-white Eclipse artwork and aut
 
 ## Nova Personal Agent desktop Eclipse launcher icon (2026-11-08)
 
-The owner confirmed the desktop display name as Nova Personal Agent (NPA), the mobile display name as NovaCore, and the existing approved white Eclipse logo on all three platforms. Desktop icon sizes below are mechanical resizes of the approved mobile default PNG (`eb8c6a9d101491d0729f2d8e1de6895e8ed172302e8aaaf05cd2687fc8def152`), without new character artwork. Application/storage identifiers remain unchanged.
+The owner confirmed the desktop display name as Nova Personal Agent (NPA), the mobile display name as NovaCore (renamed NearSide on 2026-11-30; dev builds NearSideDev), and the existing approved white Eclipse logo on all three platforms. Desktop icon sizes below are mechanical resizes of the approved mobile default PNG (`eb8c6a9d101491d0729f2d8e1de6895e8ed172302e8aaaf05cd2687fc8def152`), without new character artwork. Application/storage identifiers remain unchanged.
 
 | File | SHA-256 |
 | --- | --- |
@@ -331,7 +331,7 @@ Reference portraits were made with Codex's built-in image generation (1024 px); 
 
 The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
 
-On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. The stored default persona stays `Nova`, so the name follows the interface language.
+On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. On 2026-11-30 the owner renamed the app NearSide (dev builds NearSideDev); the persona names are unchanged. The stored default persona stays `Nova`, so the name follows the interface language.
 
 ## Persona call clips and the big-head 芽芽 (2026-11-28)
 

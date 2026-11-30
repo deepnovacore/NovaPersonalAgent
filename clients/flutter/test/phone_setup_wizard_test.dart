@@ -169,7 +169,7 @@ void main() {
     await _pump(tester, channel);
     for (final title in [
       '打开开发者选项',
-      '打开 Nova 的无障碍',
+      '打开 NearSide 的无障碍',
       '允许通知',
       '打开无线调试',
       '用配对码配对',
@@ -199,7 +199,7 @@ void main() {
       expect(find.text('我已经打开了，下一步'), findsOneWidget);
       await tester.tap(find.text('我已经打开了，下一步'));
       await tester.pump();
-      expect(find.textContaining('在系统的「无障碍」设置里找到 Nova'), findsOneWidget);
+      expect(find.textContaining('在系统的「无障碍」设置里找到 NearSide'), findsOneWidget);
       expect(find.text('已打开'), findsOneWidget);
     },
   );
@@ -239,9 +239,9 @@ void main() {
     await tester.tap(find.text('我已经打开了，下一步')); // developer
     await tester.pump();
     expect(find.textContaining('「无线调试」并打开'), findsOneWidget);
-    await tester.tap(find.text('打开 Nova 的无障碍'));
+    await tester.tap(find.text('打开 NearSide 的无障碍'));
     await tester.pump();
-    expect(find.textContaining('在系统的「无障碍」设置里找到 Nova'), findsOneWidget);
+    expect(find.textContaining('在系统的「无障碍」设置里找到 NearSide'), findsOneWidget);
     expect(find.textContaining('「无线调试」并打开'), findsNothing);
     await tester.tap(find.widgetWithText(FilledButton, '去无障碍设置'));
     await tester.pump();
@@ -769,7 +769,10 @@ void main() {
     addTearDown(channel.close);
     await _pump(tester, channel);
     expect(find.bySemanticsLabel(RegExp(r'^1\. 打开开发者选项$')), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp(r'^2\. 打开 Nova 的无障碍')), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'^2\. 打开 NearSide 的无障碍')),
+      findsOneWidget,
+    );
     // The title text and the numbered badge add no nodes of their own; the
     // one bare match is the step's action button, which has the same words.
     expect(find.bySemanticsLabel('打开开发者选项'), findsOneWidget);

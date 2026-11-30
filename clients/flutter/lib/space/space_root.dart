@@ -328,16 +328,15 @@ class _SpaceRootState extends State<SpaceRoot> {
 
   /// Creates the first Space with the chosen assistant, then applies it.
   Future<void> _createFirstSpace(PersonaPreset preset, String name) async {
-    await catalog.add(
-      SpaceRecord(
-        id: newSpaceId(),
-        name: defaultSpaceName(catalog, language),
-        mode: SpaceMode.standalone,
-        device: newSpaceId(),
-      ),
+    final space = SpaceRecord(
+      id: newSpaceId(),
+      name: defaultSpaceName(catalog, language),
+      mode: SpaceMode.standalone,
+      device: newSpaceId(),
     );
+    await catalog.add(space);
     await markGetStartedDone();
-    await applyPresetToNewSpace(preset, name, language);
+    await applyPresetToNewSpace(preset, name, language, space: space);
   }
 
   Widget _getStartedFlow() => Builder(
@@ -934,13 +933,11 @@ class _CreateSpaceState extends State<_CreateSpace> {
   /// Makes a standalone Space with the assistant met on the page; errors
   /// reach the page, which shows them.
   Future<void> createStandalone(PersonaPreset preset, String assistant) async {
-    await widget.catalog.add(
-      SpaceRecord(
-        id: newSpaceId(),
-        name: defaultSpaceName(widget.catalog, widget.language),
-        mode: SpaceMode.standalone,
-        device: newSpaceId(),
-      ),
+    final space = SpaceRecord(
+      id: newSpaceId(),
+      name: defaultSpaceName(widget.catalog, widget.language),
+      mode: SpaceMode.standalone,
+      device: newSpaceId(),
     );
     // An untouched page keeps the assistant as it is, including one that
     // was never a preset.
@@ -948,9 +945,16 @@ class _CreateSpaceState extends State<_CreateSpace> {
     final unchanged =
         preset.id == (persona.preset ?? 'nova') &&
         assistant == assistantNameIn(persona.name, widget.language);
-    if (!unchanged) {
-      await applyPresetToNewSpace(preset, assistant, widget.language);
-    }
+    await widget.catalog.add(space);
+    // The new Space keeps its own portrait, so it always gets the preset's;
+    // its screen, already open, follows the write.
+    await applyPresetToNewSpace(
+      preset,
+      assistant,
+      widget.language,
+      space: space,
+      persona: !unchanged,
+    );
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -1206,7 +1210,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   String? startupError;
   final chat = TextEditingController();
   late final drafts = ComposerDrafts(chat, 'chat:main', kept: widget.drafts);
-  final petAvatar = PetAvatarStore();
+  late final petAvatar = PetAvatarStore(space: widget.space);
   String? _ideaLanguage;
   late String language = widget.language ?? spacePlatformLanguage();
   String t(String zh, String en) => language == 'zh' ? zh : en;
@@ -1309,7 +1313,12 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     avatar: petAvatar,
     language: language,
     title: _assistantName(c),
-    subtitle: '${widget.space.name} · ${_hostLine(c.state)}',
+    subtitle: widget.space.name,
+    mode: NovaDrawerMode(
+      LucideIcons.monitorSmartphone,
+      _hostLine(c.state),
+      active: c.state.hostOnline && !c.state.waitingForApproval,
+    ),
     headerActions: [
       NovaDrawerItem(
         id: 'refresh',

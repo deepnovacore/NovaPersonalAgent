@@ -710,7 +710,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _sharedWaitShown = true;
           NovaFloatingNotice.show(
             context,
-            title: _t('有分享给 Nova 的内容', 'Something was shared to Nova'),
+            title: _t('有分享给 NearSide 的内容', 'Something was shared to NearSide'),
             detail: _t(
               '发完当前输入后再回来就会放进来',
               'It comes in once what you are typing is sent',
@@ -775,6 +775,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     PersonaStore.shared.addListener(_personaChanged);
     _personaChanged();
     UserNameStore.shared.addListener(_userNameChanged);
+    // Each Space keeps its own name; this screen is rebuilt per Space.
+    if (widget.space case final space?) {
+      unawaited(UserNameStore.shared.load(space: space));
+    }
     _userNameChanged();
     unawaited(lifeHost.open().catchError((Object _) {}));
     unawaited(maybeRunVoiceSelfTest(voiceSettings.read));
@@ -1684,7 +1688,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PetAvatarStore get petAvatarStore {
     final existing = _petAvatarStore;
     if (existing != null) return existing;
-    final store = PetAvatarStore();
+    final store = PetAvatarStore(space: widget.space);
     unawaited(store.load());
     return _petAvatarStore = store;
   }
@@ -2872,7 +2876,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       final s = await channel.status().timeout(const Duration(seconds: 2));
       return 'Live phone task readiness, checked just now: accessibility ${s.accessibility ? 'on' : 'off'}; virtual screen ${s.helperRunning && s.tier == PhoneTier.virtual ? 'available' : 'unavailable (main screen only)'}. '
           'This supersedes earlier claims about current accessibility or screen availability, not prior action outcomes or user authorization. '
-          '${s.accessibility ? 'For a new explicit request to operate a phone app, call device_run_task rather than refusing or asking them to re-enable settings because earlier attempts failed. Its result explains any new problem. Do not retry a denied or unknown action based on readiness alone.' : 'If the user asks to operate a phone app, tell them to turn on NovaCore in system accessibility settings.'}';
+          '${s.accessibility ? 'For a new explicit request to operate a phone app, call device_run_task rather than refusing or asking them to re-enable settings because earlier attempts failed. Its result explains any new problem. Do not retry a denied or unknown action based on readiness alone.' : 'If the user asks to operate a phone app, tell them to turn on NearSide in system accessibility settings.'}';
     } catch (_) {
       return null;
     }
@@ -2896,8 +2900,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     NovaFloatingNotice.show(
       context,
       title: _t(
-        '允许 NovaCore 显示在其他应用上层后，切到别的 App 时也能看到任务进度。',
-        'Allow NovaCore to display over other apps to see task progress while you use other apps.',
+        '允许 NearSide 显示在其他应用上层后，切到别的 App 时也能看到任务进度。',
+        'Allow NearSide to display over other apps to see task progress while you use other apps.',
       ),
       tone: NovaNoticeTone.warning,
       actionLabel: _t('去允许', 'Allow'),
@@ -3000,9 +3004,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       avatar: petAvatarStore,
       language: language,
       title: _assistantName,
-      subtitle: space == null
-          ? _t('在这台手机上', 'On this phone')
-          : _t('${space.name} · 独立运行', '${space.name} · On this device'),
+      subtitle: space == null ? _t('在这台手机上', 'On this phone') : space.name,
+      mode: space == null
+          ? null
+          : NovaDrawerMode(
+              LucideIcons.smartphone,
+              _t('在这台手机上独立运行', 'Runs on this phone'),
+            ),
       headerActions: [
         if (space != null && widget.onSwitchSpace != null)
           NovaDrawerItem(

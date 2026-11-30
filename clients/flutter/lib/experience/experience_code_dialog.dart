@@ -106,6 +106,17 @@ Future<bool> showExperienceCodeDialog(
                               ),
                             ),
                           if (canRedeem)
+                            Text(
+                              t(
+                                '填入体验码，可免费试用部分云端模型。',
+                                'Enter a code to try some cloud models for free.',
+                              ),
+                              style: TextStyle(
+                                color: Nova.secondary,
+                                fontSize: 13,
+                              ),
+                            ),
+                          if (canRedeem)
                             // The hint goes once text is typed; the label stays.
                             Semantics(
                               label: t('体验码', 'Experience code'),

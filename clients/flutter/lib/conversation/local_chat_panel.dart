@@ -3145,44 +3145,63 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       horizontal: 24,
                       vertical: 8,
                     ),
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
+                          key: const ValueKey('chat.error.text'),
                           _error(
                             host.error == 'tool_rejected' &&
                                     host.errorDetail == 'invalid_tool_arguments'
                                 ? host.errorDetail!
                                 : host.error!,
                           ),
+                          textAlign: TextAlign.center,
                           style: TextStyle(color: Nova.red, fontSize: 13),
                         ),
-                        if (_experienceCodeError(host.error!) &&
-                            widget.onExperienceCode != null)
-                          TextButton(
-                            onPressed: widget.onExperienceCode,
-                            child: Text(t('兑换体验码', 'Redeem experience code')),
-                          ),
-                        if (widget.onChooseModel != null &&
-                            _modelSetupError(host.error!))
-                          TextButton(
-                            onPressed: widget.onChooseModel,
-                            child: Text(
-                              _noModelError(host.error!)
-                                  ? t('配置密钥', 'Add an API key')
-                                  : host.experienceModel != null
-                                  ? t('配置自己的模型', 'Set up your own model')
-                                  : t('选择模型', 'Choose model'),
+                        // The ways out sit together on the line below.
+                        TextButtonTheme(
+                          data: TextButtonThemeData(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
                             ),
                           ),
-                        if (widget.onLocalModels != null &&
-                            _noModelError(host.error!))
-                          TextButton(
-                            key: const ValueKey('chat.error.localModels'),
-                            onPressed: widget.onLocalModels,
-                            child: Text(t('用本地模型', 'Use a local model')),
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            children: [
+                              if (_experienceCodeError(host.error!) &&
+                                  widget.onExperienceCode != null)
+                                TextButton(
+                                  onPressed: widget.onExperienceCode,
+                                  child: Text(
+                                    t('兑换体验码', 'Redeem experience code'),
+                                  ),
+                                ),
+                              if (widget.onChooseModel != null &&
+                                  _modelSetupError(host.error!))
+                                TextButton(
+                                  onPressed: widget.onChooseModel,
+                                  child: Text(
+                                    _noModelError(host.error!)
+                                        ? t('配置密钥', 'Add an API key')
+                                        : host.experienceModel != null
+                                        ? t('配置自己的模型', 'Set up your own model')
+                                        : t('选择模型', 'Choose model'),
+                                  ),
+                                ),
+                              if (widget.onLocalModels != null &&
+                                  _noModelError(host.error!))
+                                TextButton(
+                                  key: const ValueKey('chat.error.localModels'),
+                                  onPressed: widget.onLocalModels,
+                                  child: Text(t('用本地模型', 'Use a local model')),
+                                ),
+                            ],
                           ),
+                        ),
                       ],
                     ),
                   ),

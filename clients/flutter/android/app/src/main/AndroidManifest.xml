@@ -25,7 +25,7 @@
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:label="NovaCore"
+        android:label="NearSide"
         android:name=".NovaPushApplication"
         android:icon="@mipmap/ic_launcher">
         <provider android:name="androidx.core.content.FileProvider"
@@ -74,7 +74,7 @@
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:label="NovaCore"
+            android:label="NearSide"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>

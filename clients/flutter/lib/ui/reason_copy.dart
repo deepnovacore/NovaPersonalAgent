@@ -144,8 +144,8 @@ const _reasons = <String, (String, String)>{
     'The system accessibility service disconnected',
   ),
   'helper_unavailable': (
-    '手机助手没在运行：请打开「无线调试」，Nova 会自动重连',
-    'The phone helper isn’t running: turn on Wireless debugging and Nova reconnects',
+    '手机助手没在运行：请打开「无线调试」，NearSide 会自动重连',
+    'The phone helper isn’t running: turn on Wireless debugging and NearSide reconnects',
   ),
   'step_limit': ('步骤用完了', 'The step budget was used up'),
   'no_progress': (
@@ -327,7 +327,7 @@ const _reasons = <String, (String, String)>{
     '已核对执行结果，可以继续任务',
     'The result has been checked; the task can continue',
   ),
-  'foreground_required': ('需要先回到 Nova，再试一次', 'Open Nova and try again'),
+  'foreground_required': ('需要先回到 NearSide，再试一次', 'Open NearSide and try again'),
   'permission_denied': ('没有获得允许', 'Not allowed'),
   'permission_request_failed': (
     '这次没能弹出权限请求，请再试一次',
@@ -369,8 +369,8 @@ const _reasons = <String, (String, String)>{
     'The on-device model is unavailable right now',
   ),
   'local_model_background': (
-    '本地模型只在 Nova 打开时运行，回到 Nova 后再试',
-    'The on-device model runs only while Nova is open. Come back and try again',
+    '本地模型只在 NearSide 打开时运行，回到 NearSide 后再试',
+    'The on-device model runs only while NearSide is open. Come back and try again',
   ),
   'local_model_unsupported': (
     '这台设备运行不了这个本地模型，请换一个模型',

@@ -89,6 +89,10 @@ void main() {
       }
 
       await open(space, session);
+      expect(
+        find.text('Enter a code to try some cloud models for free.'),
+        findsOneWidget,
+      );
       await tester.enterText(find.byType(TextField), 'expired');
       await tester.tap(find.text('Redeem code'));
       await tester.pumpAndSettle();
@@ -114,10 +118,7 @@ void main() {
       final restarted = ExperienceSession(request: request);
       addTearDown(restarted.dispose);
       await open(other, restarted);
-      expect(
-        find.text('Active on this device.'),
-        findsOneWidget,
-      );
+      expect(find.text('Active on this device.'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(find.text('Enable'), findsNothing);
       expect((await restarted.model()).key, 'a' * 43);

@@ -357,8 +357,8 @@ class _CallsPageState extends State<CallsPage> {
             _config.mode == CallAnswerMode.auto &&
                 _status?.offerNotifications == false
             ? _t(
-                '来电通知没有开启横幅：Nova 不会自动接听，来电照常响铃。在系统设置里打开 Nova 的来电通知并允许横幅后才会生效。',
-                'Call notifications can\'t show as a banner, so Nova will not answer by itself and calls ring as usual. Allow banners for Nova\'s call notifications in system settings.',
+                '来电通知没有开启横幅：Nova 不会自动接听，来电照常响铃。在系统设置里打开 NearSide 的来电通知并允许横幅后才会生效。',
+                'Call notifications can\'t show as a banner, so Nova will not answer by itself and calls ring as usual. Allow banners for NearSide\'s call notifications in system settings.',
               )
             : _config.mode == CallAnswerMode.auto
             ? _t(
