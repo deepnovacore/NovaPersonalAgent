@@ -143,7 +143,7 @@ import 'quick_entry_page.dart';
 import 'dev_test_cases.dart';
 import '../experience/get_started.dart';
 import '../conversation/task_titles.dart';
-import '../dev/demo_seed.dart' show DemoSeedScope;
+import '../dev/demo_seed.dart' show DemoSeed, DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
@@ -496,6 +496,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   ProfileGenerationCoordinator? profileGeneration;
+  String? _demoRemark;
 
   /// What the run under way last said, for Nova's progress line.
   ProfileProgress? profileProgress;
@@ -1382,7 +1383,22 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           : null,
       yieldTo: () => ModelActivity.busy,
     );
+    var autoSchedule = true;
+    if (devToolsEnabled) {
+      try {
+        final dir = await SpaceStorage.directory(space: widget.space);
+        if (await File('${dir.path}/${DemoSeed.seededProfileFlag}').exists()) {
+          autoSchedule = false;
+        }
+        final remarkFile = File('${dir.path}/${DemoSeed.seededRemarkFile}');
+        if (await remarkFile.exists()) {
+          final text = (await remarkFile.readAsString()).trim();
+          if (text.isNotEmpty) _demoRemark = text;
+        }
+      } catch (_) {}
+    }
     final generation = ProfileGenerationCoordinator(
+      autoSchedule: autoSchedule,
       pauseAfterRound: const bool.fromEnvironment(
         'NOVA_PROFILE_PAUSE_AFTER_ROUND',
       ),
@@ -2473,6 +2489,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The cached remark for this persona and profile; a missing one is
   /// written in the background and simply not shown until then.
   ProfileView _withRemark(ProfileView view) {
+    if (devToolsEnabled && _demoRemark != null) {
+      return view.withRemark(_demoRemark);
+    }
     final remark = _remark, persona = _ownPersona?.persona;
     if (remark == null || persona == null) return view;
     final input = profileRemarkInputFor(

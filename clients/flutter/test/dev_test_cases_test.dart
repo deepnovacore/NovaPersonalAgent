@@ -116,6 +116,55 @@ void main() {
     expect(find.textContaining('Demo EN'), findsOneWidget);
   });
 
+  testWidgets('a bundled seed opens with one tap', (tester) async {
+    SpaceRecord? opened;
+    bundledDemoSeeds = () async => ['assets/dev_seeds/ios-launch-en.json'];
+    loadBundledDemoSeed = (asset) async {
+      expect(asset, 'assets/dev_seeds/ios-launch-en.json');
+      return jsonEncode({
+        'pack_id': 'bundled',
+        'language': 'en',
+        'conversations': [
+          {
+            'id': 'chat:main',
+            'turns': [
+              {
+                'days_ago': -1,
+                'clock': '08:00',
+                'user': 'hi',
+                'assistant': 'Hi.',
+              },
+            ],
+          },
+        ],
+      });
+    };
+    addTearDown(() {
+      bundledDemoSeeds = () async => const [];
+      loadBundledDemoSeed = (_) async => '{}';
+    });
+    final scope = DemoSeedScope(
+      open: (space, prepare) async {
+        opened = space;
+        return true;
+      },
+      child: const SizedBox(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevTestCasesPage(onRun: (_) {}, seeds: scope),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tile = find.byKey(
+      const ValueKey('dev-seed-bundled-assets/dev_seeds/ios-launch-en.json'),
+    );
+    expect(find.text('灌入内置演示：ios-launch-en'), findsOneWidget);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(opened?.mode, SpaceMode.standalone);
+  });
+
   testWidgets('without a scope there is no seed tile', (tester) async {
     await tester.pumpWidget(MaterialApp(home: DevTestCasesPage(onRun: (_) {})));
     expect(find.byKey(const ValueKey('dev-seed-import')), findsNothing);

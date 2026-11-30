@@ -249,6 +249,9 @@ class _SpaceRootState extends State<SpaceRoot> {
     } catch (_) {
       // Nothing points at the new directory yet; leave no orphan behind.
       try {
+        await DemoSeed.cleanup(space);
+      } catch (_) {}
+      try {
         await (await SpaceStorage.directory(
           space: space,
         )).delete(recursive: true);

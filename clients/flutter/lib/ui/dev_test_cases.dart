@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show AssetManifest, rootBundle;
 import 'package:flutter/material.dart'
     show MaterialPageRoute, ScaffoldMessenger, SnackBar;
 
@@ -268,13 +269,14 @@ class DevTestCasesPage extends StatelessWidget {
                   ),
                   subtitle: Text(
                     t(
-                      '新建独立空间，写入对话、记忆和待办后切过去',
-                      'Creates a standalone Space with chats, memories and to-dos, then opens it',
+                      '新建独立空间，写入对话、记忆、待办、作品、定时任务及可选时间线/日记后切过去',
+                      'Creates a standalone Space with chats, memories, to-dos, artifacts, schedules, and optional timeline/diary',
                     ),
                     style: TextStyle(color: Nova.tertiary, fontSize: 12),
                   ),
                   onTap: () => unawaited(importDemoSeed(context, seeds, t)),
                 ),
+                _BundledSeeds(seeds: seeds, t: t),
               ],
             ),
           NovaSection(
@@ -321,6 +323,79 @@ class DevTestCasesPage extends StatelessWidget {
   }
 }
 
+/// The demo seeds a development build carries (tool/dev_seeds.mjs copies
+/// them into assets/dev_seeds); empty in any other build. Replaced in tests.
+@visibleForTesting
+Future<List<String>> Function() bundledDemoSeeds = () async {
+  final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+  return manifest
+      .listAssets()
+      .where((a) => a.startsWith('assets/dev_seeds/') && a.endsWith('.json'))
+      .toList()
+    ..sort();
+};
+
+/// Reads one bundled seed; replaced in tests.
+@visibleForTesting
+Future<String> Function(String asset) loadBundledDemoSeed =
+    rootBundle.loadString;
+
+/// One tile per bundled seed: the pack's chats, memories and works
+/// (docx, pdf, xlsx, html) without picking a file.
+class _BundledSeeds extends StatefulWidget {
+  const _BundledSeeds({required this.seeds, required this.t});
+  final DemoSeedScope seeds;
+  final String Function(String zh, String en) t;
+
+  @override
+  State<_BundledSeeds> createState() => _BundledSeedsState();
+}
+
+class _BundledSeedsState extends State<_BundledSeeds> {
+  late final Future<List<String>> _assets = bundledDemoSeeds().catchError(
+    (Object _) => const <String>[],
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<String>>(
+    future: _assets,
+    builder: (context, snapshot) {
+      final t = widget.t;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final asset in snapshot.data ?? const <String>[])
+            NovaTile(
+              key: ValueKey('dev-seed-bundled-$asset'),
+              title: t(
+                '灌入内置演示：${_pack(asset)}',
+                'Seed bundled demo: ${_pack(asset)}',
+              ),
+              subtitle: Text(
+                t(
+                  '随开发包打进来的 seed，含作品文件',
+                  'Shipped with this dev build, works included',
+                ),
+                style: TextStyle(color: Nova.tertiary, fontSize: 12),
+              ),
+              onTap: () => unawaited(
+                importDemoSeed(
+                  context,
+                  widget.seeds,
+                  t,
+                  read: () => loadBundledDemoSeed(asset),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  static String _pack(String asset) =>
+      asset.substring(asset.lastIndexOf('/') + 1, asset.length - 5);
+}
+
 /// Which file the demo import reads; replaced in tests.
 @visibleForTesting
 Future<String?> Function() pickDemoSeed = () async {
@@ -337,48 +412,67 @@ Future<String?> Function() pickDemoSeed = () async {
   return handle.readAsString();
 };
 
+bool _importingDemoSeed = false;
+
 /// Reads a seed file, compiles it for today and opens it as a new Space.
 Future<void> importDemoSeed(
   BuildContext context,
   DemoSeedScope seeds,
-  String Function(String zh, String en) t,
-) async {
-  final messenger = ScaffoldMessenger.of(context);
-  void tell(String text) =>
-      messenger.showSnackBar(SnackBar(content: Text(text)));
-  final DemoSeed seed;
+  String Function(String zh, String en) t, {
+  Future<String?> Function()? read,
+}) async {
+  if (_importingDemoSeed) return;
+  _importingDemoSeed = true;
   try {
-    final raw = await pickDemoSeed();
-    if (raw == null) return;
-    seed = DemoSeed.compile(
-      jsonDecode(raw) as Map<String, dynamic>,
-      DateTime.now(),
+    final messenger = ScaffoldMessenger.of(context);
+    void tell(String text) =>
+        messenger.showSnackBar(SnackBar(content: Text(text)));
+    final DemoSeed seed;
+    try {
+      final raw = await (read ?? pickDemoSeed)();
+      if (raw == null) return;
+      seed = DemoSeed.compile(
+        jsonDecode(raw) as Map<String, dynamic>,
+        DateTime.now(),
+      );
+    } catch (e) {
+      tell(t('这个 seed 读不了：$e', 'That seed can’t be read: $e'));
+      return;
+    }
+    try {
+      if (!await openDemoSeed(seeds, seed)) return;
+    } catch (e) {
+      tell(t('灌入失败：$e', 'Seeding failed: $e'));
+      return;
+    }
+    tell(
+      [
+        [
+          t(
+            '已打开「${seed.name}」：${seed.turns} 轮对话',
+            'Opened “${seed.name}”: ${seed.turns} turns',
+          ),
+          if (seed.timelineCount > 0)
+            t('${seed.timelineCount} 张时间线', '${seed.timelineCount} timeline'),
+          if (seed.diaryCount > 0)
+            t('${seed.diaryCount} 篇日记', '${seed.diaryCount} diary'),
+          if (seed.artifactCount > 0)
+            t('${seed.artifactCount} 件作品', '${seed.artifactCount} artifacts'),
+          if (seed.scheduleCount > 0)
+            t('${seed.scheduleCount} 条定时', '${seed.scheduleCount} schedules'),
+        ].join(t('、', ', ')),
+        if (seed.skipped > 0)
+          t(
+            '${seed.skipped} 轮还没到时间，没写入',
+            '${seed.skipped} later today were left out',
+          ),
+        if (seed.weekdayMismatch case final day?)
+          t('语料按 $day 写，今天不是', 'written for a $day, today isn’t'),
+      ].join(t('；', '; ')),
     );
-  } catch (e) {
-    tell(t('这个 seed 读不了：$e', 'That seed can’t be read: $e'));
-    return;
+  } finally {
+    _importingDemoSeed = false;
   }
-  try {
-    if (!await openDemoSeed(seeds, seed)) return;
-  } catch (e) {
-    tell(t('灌入失败：$e', 'Seeding failed: $e'));
-    return;
-  }
-  tell(
-    [
-      t(
-        '已打开「${seed.name}」：${seed.turns} 轮对话',
-        'Opened “${seed.name}”: ${seed.turns} turns',
-      ),
-      if (seed.skipped > 0)
-        t(
-          '${seed.skipped} 轮还没到时间，没写入',
-          '${seed.skipped} later today were left out',
-        ),
-      if (seed.weekdayMismatch case final day?)
-        t('语料按 $day 写，今天不是', 'written for a $day, today isn’t'),
-    ].join(t('；', '; ')),
-  );
 }
 
 /// Get started as a new person sees it, with every effect left out: the

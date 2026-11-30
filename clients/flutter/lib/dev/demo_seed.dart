@@ -1,17 +1,70 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import '../agent_core/agent_workspace.dart';
+import '../agent_core/schedule_repository.dart';
+import '../agent_core/schedule_time.dart';
+import '../context/evidence_source.dart';
+import '../context/local_publication.dart';
+import '../context/profile_entries.dart';
+import '../context/profile_repository.dart';
+import '../context/secure_persistence.dart';
+import '../context/timeline_brief.dart';
+import '../context/timeline_time.dart';
 import '../conversation/local_conversation_store.dart';
 import '../memory/local_memory_store.dart';
+import '../persona/profile_remark.dart';
 import '../personal/life_reducer.dart';
+import '../personal/local_diary.dart' show diaryDay;
 import '../personal/local_life.dart';
 import '../space/space_storage.dart';
 
+final class DemoArtifact {
+  const DemoArtifact({
+    required this.relativePath,
+    required this.bytes,
+    required this.modified,
+    this.sourceChat,
+  });
+
+  final String relativePath;
+  final Uint8List bytes;
+  final DateTime modified;
+  final String? sourceChat;
+}
+
+final class DemoSchedule {
+  const DemoSchedule({
+    required this.id,
+    required this.title,
+    required this.goal,
+    required this.acceptance,
+    required this.permission,
+    required this.context,
+    required this.rule,
+    this.lastRun,
+  });
+
+  final String id, title, goal, acceptance, permission;
+  final Map<String, dynamic> context, rule;
+  final ({DateTime at, String summary})? lastRun;
+}
+
+class _MemoryPersistence implements LifePersistence {
+  String? _value;
+  @override
+  Future<String?> read() async => _value;
+  @override
+  Future<void> write(String value) async => _value = value;
+}
+
 /// Development builds only: turns a demo `seed.json` (relative days, see
-/// the private demo packs) into the three files of a fresh standalone Space.
-/// Profile, timeline and diary are not seeded; the real engines derive them.
+/// the private demo packs) into the files (and optional prebuilt diary,
+/// profile, timeline, remark, workspace artifacts and schedules) of a fresh
+/// standalone Space.
 final class DemoSeed {
   const DemoSeed({
     required this.name,
@@ -20,16 +73,38 @@ final class DemoSeed {
     required this.life,
     required this.turns,
     required this.skipped,
+    this.diary,
+    this.profileEntries,
+    this.evidenceFingerprints,
+    this.remark,
+    this.latestMessageEpochMs,
+    this.timelineCount = 0,
+    this.diaryCount = 0,
+    this.hasObservedMemories = false,
+    this.artifacts = const [],
+    this.schedules = const [],
     this.weekdayMismatch,
   });
+
+  static const seededProfileFlag = 'demo-seeded-profile.flag';
+  static const seededRemarkFile = 'demo-remark.txt';
 
   final String name;
 
   /// File contents, keyed by nothing else: each is written as is.
   final String conversations, memory, life;
+  final String? diary, remark;
+  final List<Map<String, dynamic>>? profileEntries;
+  final Map<String, String>? evidenceFingerprints;
+  final int? latestMessageEpochMs;
+  final List<DemoArtifact> artifacts;
+  final List<DemoSchedule> schedules;
 
   /// Messages written, and turns left out because they would lie in the future.
-  final int turns, skipped;
+  final int turns, skipped, timelineCount, diaryCount;
+  final bool hasObservedMemories;
+  int get artifactCount => artifacts.length;
+  int get scheduleCount => schedules.length;
 
   /// The weekday the pack was written for, when today is another one.
   final String? weekdayMismatch;
@@ -75,16 +150,33 @@ final class DemoSeed {
 
     // Conversations: one user message and its reply per turn.
     var skipped = 0, turns = 0;
-    final userTexts = <String>[];
+    int? latestMessageEpochMs;
+    final userMessages =
+        <
+          ({
+            String convId,
+            String isoTime,
+            DateTime sent,
+            String localDay,
+            String text,
+            Map<String, dynamic> evidence,
+          })
+        >[];
+    final originalsById = <String, Map<String, dynamic>>{};
     final conversations = <Map<String, dynamic>>[];
-    for (final chat in (seed['conversations'] as List? ?? const [])) {
-      final id = (chat as Map)['id'] as String? ?? ConversationStore.mainId;
+    for (final rawChat in (seed['conversations'] as List? ?? const [])) {
+      if (rawChat is! Map) throw const FormatException('bad_conversation');
+      final id = rawChat['id'] ?? ConversationStore.mainId;
+      final rawTurns = rawChat['turns'];
+      if (id is! String || id.trim().isEmpty || rawTurns is! List) {
+        throw FormatException('bad_conversation', jsonEncode(rawChat));
+      }
       if (conversations.any((c) => c['id'] == id)) {
         throw FormatException('duplicate_conversation', id);
       }
       final seen = <DateTime>{};
       final messages = <Map<String, dynamic>>[];
-      final rows = (chat['turns'] as List).cast<Map>().toList()
+      final rows = rawTurns.cast<Map>().toList()
         ..sort((a, b) => at(a).compareTo(at(b)));
       for (final turn in rows) {
         final sent = at(turn);
@@ -100,9 +192,31 @@ final class DemoSeed {
           skipped++;
           continue;
         }
-        userTexts.add(user);
+        final sentIso = iso(sent);
+        final evidence = localEvidenceRecord(
+          source: 'chat',
+          id: '$id:$sentIso',
+          chat: id,
+          relation: 'self',
+          at: DateTime.parse(sentIso),
+          text: user.trim(),
+        );
+        final evidenceId = evidence['evidence_id'] as String;
+        originalsById[evidenceId] = evidence;
+        userMessages.add((
+          convId: id,
+          isoTime: sentIso,
+          sent: sent,
+          localDay: diaryDay(sent),
+          text: user,
+          evidence: evidence,
+        ));
+        if (latestMessageEpochMs == null ||
+            sent.millisecondsSinceEpoch > latestMessageEpochMs) {
+          latestMessageEpochMs = sent.millisecondsSinceEpoch;
+        }
         messages
-          ..add({'role': 'user', 'content': user, 'time': iso(sent)})
+          ..add({'role': 'user', 'content': user, 'time': sentIso})
           ..add({
             'role': 'assistant',
             'content': reply,
@@ -120,26 +234,185 @@ final class DemoSeed {
       });
     }
 
-    // Explicit memories only; observed ones are left for the device to notice.
+    String resolveQuoteRef(String quote, String errorId) {
+      if (quote.trim().isEmpty) {
+        throw FormatException('quote_not_said', errorId);
+      }
+      for (final msg in userMessages) {
+        if (msg.text.contains(quote)) {
+          return msg.evidence['evidence_id'] as String;
+        }
+      }
+      throw FormatException('quote_not_said', errorId);
+    }
+
+    // Optional workspace artifacts (HTML anywhere; other files under outputs/).
+    final artifacts = <DemoArtifact>[];
+    if (seed['artifacts'] != null && seed['artifacts'] is! List) {
+      throw const FormatException('bad_artifact');
+    }
+    final seenArtifacts = <String>{};
+    for (final (index, rawArtifact)
+        in (seed['artifacts'] as List? ?? const []).indexed) {
+      if (rawArtifact is! Map || rawArtifact['path'] is! String) {
+        throw FormatException('bad_artifact', '$index');
+      }
+      var path = (rawArtifact['path'] as String).trim();
+      if (path.isEmpty || path.contains('\u0000')) {
+        throw FormatException('bad_artifact', path);
+      }
+      if (path.startsWith('/workspace/')) {
+        path = path.substring('/workspace/'.length);
+      } else if (path.startsWith('/')) {
+        throw FormatException('bad_artifact', path);
+      }
+      final parts = path.split('/').where((p) => p.isNotEmpty).toList();
+      if (parts.isEmpty ||
+          parts.contains('.') ||
+          parts.contains('..') ||
+          parts.first == 'inbox') {
+        throw FormatException('bad_artifact', path);
+      }
+      final relativePath = parts.join('/');
+      if (!seenArtifacts.add(relativePath)) {
+        throw FormatException('duplicate_artifact', relativePath);
+      }
+      final dot = parts.last.lastIndexOf('.');
+      if (dot < 1) {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final ext = parts.last.substring(dot + 1).toLowerCase();
+      final isHtml = ext == 'html' || ext == 'htm';
+      // Counted as a work only when the artifact browser will show it.
+      if (!AgentWorkspace.listsExtension(ext)) {
+        throw FormatException('artifact_not_listed', relativePath);
+      }
+      if (!isHtml && parts.first != 'outputs') {
+        throw FormatException('artifact_must_be_in_outputs', relativePath);
+      }
+      final textContent = rawArtifact['content'];
+      final base64Content = rawArtifact['content_base64'];
+      if ((textContent == null) == (base64Content == null)) {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final Uint8List bytes;
+      if (textContent is String) {
+        bytes = Uint8List.fromList(utf8.encode(textContent));
+      } else if (base64Content is String) {
+        try {
+          bytes = base64Decode(base64Content.replaceAll(RegExp(r'\s+'), ''));
+        } catch (_) {
+          throw FormatException('bad_artifact', relativePath);
+        }
+      } else {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final limit = isHtml
+          ? AgentWorkspace.htmlBytes
+          : AgentWorkspace.documentBytes;
+      if (bytes.isEmpty || bytes.length > limit) {
+        throw FormatException('bad_artifact', relativePath);
+      }
+      final modified = at(rawArtifact);
+      // Like a turn, a work dated later today is not there yet.
+      if (modified.isAfter(local)) {
+        skipped++;
+        continue;
+      }
+      final sourceChat = rawArtifact['source_chat'];
+      if (sourceChat != null) {
+        if (sourceChat is! String || sourceChat == ConversationStore.mainId) {
+          throw FormatException('bad_artifact_source', relativePath);
+        }
+        final chat = conversations
+            .where((c) => c['id'] == sourceChat)
+            .firstOrNull;
+        if (chat == null) {
+          throw FormatException('bad_artifact_source', sourceChat);
+        }
+        final callId = 'demo_artifact_$index';
+        final virtualPath = '/workspace/$relativePath';
+        final msgs = chat['messages'] as List;
+        // Placed among the turns by time, not after all of them.
+        final writtenAt = iso(modified);
+        final position = msgs.indexWhere(
+          (m) => ((m as Map)['time'] as String).compareTo(writtenAt) > 0,
+        );
+        msgs.insertAll(
+          position < 0 ? msgs.length : position,
+          <Map<String, dynamic>>[
+            {
+              'role': 'assistant',
+              'content': '',
+              'tool_calls': [
+                {
+                  'id': callId,
+                  'type': 'function',
+                  'function': {
+                    'name': 'file_write',
+                    'arguments': jsonEncode({'path': virtualPath}),
+                  },
+                },
+              ],
+              'time': writtenAt,
+            },
+            {
+              'role': 'tool',
+              'tool_call_id': callId,
+              'tool_name': 'file_write',
+              'content': jsonEncode({
+                'status': 'completed',
+                'data': {'path': virtualPath, 'bytes': bytes.length},
+              }),
+              'time': iso(modified.add(const Duration(seconds: 2))),
+            },
+          ],
+        );
+      }
+      artifacts.add(
+        DemoArtifact(
+          relativePath: relativePath,
+          bytes: bytes,
+          modified: modified,
+          sourceChat: sourceChat as String?,
+        ),
+      );
+    }
+
+    // Memories: explicit or observed (observed ones bind to their source ref).
     final entries = <Map<String, dynamic>>[];
     final memoryRows = (seed['memories'] as List? ?? const []).cast<Map>();
-    if (memoryRows.length > LocalMemoryStore.explicitLimit) {
-      throw const FormatException('too_many_memories');
-    }
+    var explicitCount = 0, observedCount = 0;
     for (final row in memoryRows) {
       if (entries.any((e) => e['id'] == row['id'])) {
         throw FormatException('duplicate_memory', '${row['id']}');
       }
+      final origin = row['origin'];
+      if (origin != null && origin != LocalMemoryEntry.observedOrigin) {
+        throw FormatException('bad_memory_origin', '${row['id']}');
+      }
+      if (origin == LocalMemoryEntry.observedOrigin) {
+        observedCount++;
+      } else {
+        explicitCount++;
+      }
+      if (explicitCount > LocalMemoryStore.explicitLimit ||
+          observedCount > LocalMemoryStore.observedLimit) {
+        throw const FormatException('too_many_memories');
+      }
       final quote = row['quote'];
-      if (quote is! String || !userTexts.any((u) => u.contains(quote))) {
+      if (quote is! String) {
         throw FormatException('quote_not_said', '${row['id']}');
       }
+      final source = resolveQuoteRef(quote, '${row['id']}');
       final entry = LocalMemoryEntry(
         id: row['id'] as String,
         kind: row['kind'] as String,
         text: row['text'] as String,
         quote: quote,
         createdAt: at(row),
+        origin: origin as String?,
+        source: origin == LocalMemoryEntry.observedOrigin ? source : null,
       );
       // Same checks the store applies when it opens the file.
       LocalMemoryEntry.fromJson(entry.toJson());
@@ -180,6 +453,407 @@ final class DemoSeed {
       receipts[operation] = {'hash': lifeFingerprint(input), 'result': result};
     }
 
+    // Optional scheduled rules (compiled with device timezone on writeInto).
+    final schedules = <DemoSchedule>[];
+    if (seed['schedules'] != null && seed['schedules'] is! List) {
+      throw const FormatException('bad_schedule');
+    }
+    final rawSchedules = seed['schedules'] as List? ?? const [];
+    if (rawSchedules.length > 64) {
+      throw const FormatException('too_many_schedules');
+    }
+    final seenSchedules = <String>{};
+    for (final raw in rawSchedules) {
+      if (raw is! Map) throw const FormatException('bad_schedule');
+      final id = raw['id'],
+          title = raw['title'],
+          goal = raw['goal'],
+          acceptance = raw['acceptance'];
+      if (id is! String ||
+          id.trim().isEmpty ||
+          title is! String ||
+          title.trim().isEmpty ||
+          goal is! String ||
+          goal.trim().isEmpty ||
+          acceptance is! String ||
+          acceptance.trim().isEmpty) {
+        throw FormatException('bad_schedule', jsonEncode(raw));
+      }
+      if (!seenSchedules.add(id)) {
+        throw FormatException('duplicate_schedule', id);
+      }
+      final permission = raw['permission'] ?? 'read_only';
+      if (permission is! String ||
+          !ScheduleRepository.permissions.contains(permission)) {
+        throw FormatException('bad_schedule', id);
+      }
+      final context = raw['context'];
+      if (context is! Map ||
+          context.keys.toSet().difference({
+            'life',
+            'web',
+            'workspace',
+          }).isNotEmpty ||
+          context['life'] is! bool ||
+          context['web'] is! bool ||
+          (context.containsKey('workspace') && context['workspace'] is! bool)) {
+        throw FormatException('bad_schedule', id);
+      }
+      final rawRule = raw['rule'];
+      if (rawRule is! Map ||
+          !['once', 'daily', 'weekly'].contains(rawRule['kind']) ||
+          rawRule['time'] is! String ||
+          !RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$').hasMatch(rawRule['time'])) {
+        throw FormatException('bad_schedule', id);
+      }
+      final rule = <String, dynamic>{
+        'kind': rawRule['kind'],
+        'time': rawRule['time'],
+      };
+      if (rawRule['kind'] == 'weekly') {
+        final days = rawRule['weekdays'];
+        if (days is! List ||
+            days.isEmpty ||
+            days.toSet().length != days.length ||
+            !days.every((d) => d is int && d >= 1 && d <= 7)) {
+          throw FormatException('bad_schedule', id);
+        }
+        rule['weekdays'] = List<int>.from(days);
+      } else if (rawRule['kind'] == 'once') {
+        if (rawRule['days_ago'] is int) {
+          rule['date'] = date(rawRule['days_ago'] as int);
+        } else if (rawRule['date'] is String &&
+            RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(rawRule['date'])) {
+          rule['date'] = rawRule['date'];
+        } else {
+          throw FormatException('bad_schedule', id);
+        }
+      }
+      ({DateTime at, String summary})? lastRun;
+      if (raw['last_run'] != null) {
+        final lr = raw['last_run'];
+        if (lr is! Map ||
+            lr['summary'] is! String ||
+            (lr['summary'] as String).trim().isEmpty) {
+          throw FormatException('bad_schedule', id);
+        }
+        final runAt = at(lr);
+        if (runAt.isAfter(local)) {
+          throw FormatException('bad_schedule', id);
+        }
+        lastRun = (at: runAt, summary: (lr['summary'] as String).trim());
+      }
+      schedules.add(
+        DemoSchedule(
+          id: id,
+          title: title.trim(),
+          goal: goal.trim(),
+          acceptance: acceptance.trim(),
+          permission: permission,
+          context: Map<String, dynamic>.from(context),
+          rule: rule,
+          lastRun: lastRun,
+        ),
+      );
+    }
+
+    // Optional prebuilt diary entries bound to real seeded user messages.
+    String? diaryJson;
+    var diaryCount = 0;
+    if (seed['diary'] != null && seed['diary'] is! List) {
+      throw const FormatException('bad_diary');
+    }
+    if (seed['diary'] case final List rawDiary) {
+      final diaryDays = <String>{};
+      final diaryEntries = <Map<String, dynamic>>[];
+      for (final row in rawDiary) {
+        if (row is! Map ||
+            row['days_ago'] is! int ||
+            row['text'] is! String ||
+            (row['text'] as String).trim().isEmpty) {
+          throw FormatException('bad_diary', jsonEncode(row));
+        }
+        final day = date(row['days_ago'] as int);
+        if (!diaryDays.add(day)) {
+          throw FormatException('duplicate_diary_day', day);
+        }
+        final sources = [
+          for (final msg in userMessages)
+            if (msg.localDay == day) 'message:${msg.convId}:${msg.isoTime}',
+        ];
+        if (sources.isEmpty) {
+          throw FormatException('diary_no_sources', day);
+        }
+        diaryEntries.add({
+          'id': 'demo-$pack-$day',
+          'day': day,
+          'text': (row['text'] as String).trim(),
+          'sources': sources,
+        });
+      }
+      diaryCount = diaryEntries.length;
+      diaryJson = jsonEncode({
+        'schema_version': 1,
+        'entries': diaryEntries,
+        'deleted': <dynamic>[],
+        'attempts': <String, dynamic>{},
+        'state': 'written',
+      });
+    }
+
+    // Optional prebuilt profile + timeline entries, validated with the real rules.
+    List<Map<String, dynamic>>? profileEntries;
+    Map<String, String>? evidenceFingerprints;
+    var timelineCount = 0;
+    final rawProfile = seed['profile'];
+    final rawTimeline = seed['timeline'];
+    if (rawProfile != null && rawProfile is! Map) {
+      throw const FormatException('bad_profile');
+    }
+    if (rawTimeline != null && rawTimeline is! List) {
+      throw const FormatException('bad_timeline');
+    }
+    if (rawProfile != null || rawTimeline != null) {
+      final combined = <Map<String, dynamic>>[];
+      if (rawProfile is Map) {
+        final about = rawProfile['about'];
+        if (about != null) {
+          if (about is! Map ||
+              about['text'] is! String ||
+              (about['text'] as String).trim().isEmpty ||
+              about['quotes'] is! List ||
+              (about['quotes'] as List).isEmpty) {
+            throw const FormatException('bad_profile_about');
+          }
+          final refs = <String>{
+            for (final q in (about['quotes'] as List).cast<String>())
+              resolveQuoteRef(q, 'profile.about'),
+          }.toList();
+          combined.add({
+            'key': 'about',
+            'kind': 'profile',
+            'text': (about['text'] as String).trim(),
+            'evidence_ids': refs,
+          });
+        }
+        for (final section in profileItemSections.keys) {
+          final rows = rawProfile[section];
+          if (rows == null) continue;
+          if (rows is! List || rows.isEmpty) {
+            throw FormatException('bad_profile_$section');
+          }
+          final items = <Map<String, dynamic>>[];
+          final usedIds = <String>{};
+          final sectionRefs = <String>{};
+          for (final (pos, item) in rows.indexed) {
+            if (item is! Map ||
+                item['quotes'] is! List ||
+                (item['quotes'] as List).isEmpty) {
+              throw FormatException('bad_profile_$section', '$pos');
+            }
+            final refs = <String>{
+              for (final q in (item['quotes'] as List).cast<String>())
+                resolveQuoteRef(q, 'profile.$section[$pos]'),
+            }.toList();
+            sectionRefs.addAll(refs);
+            var latest = 0;
+            for (final ref in refs) {
+              final ms = originalsById[ref]!['created_at'] as int;
+              if (ms > latest) latest = ms;
+            }
+            final addedAt = DateTime.fromMillisecondsSinceEpoch(
+              latest,
+              isUtc: true,
+            ).toIso8601String();
+            final name = switch (section) {
+              'work' => item['title'],
+              'interests' => item['label'],
+              _ => item['text'],
+            };
+            if (name is! String || name.trim().isEmpty) {
+              throw FormatException('bad_profile_$section', '$pos');
+            }
+            var itemId = profileItemBaseId(section, name);
+            var suffix = 2;
+            while (!usedIds.add(itemId)) {
+              itemId = '${profileItemBaseId(section, name)}_${suffix++}';
+            }
+            items.add(switch (section) {
+              'work' => {
+                'id': itemId,
+                'title': (item['title'] as String).trim(),
+                'text': ((item['text'] as String?) ?? '').trim(),
+                'added_at': addedAt,
+                'refs': refs,
+              },
+              'interests' => {
+                'id': itemId,
+                'label': (item['label'] as String).trim(),
+                if (item['detail'] is String)
+                  'detail': (item['detail'] as String).trim(),
+                'added_at': addedAt,
+                'refs': refs,
+              },
+              _ => {
+                'id': itemId,
+                'text': (item['text'] as String).trim(),
+                'added_at': addedAt,
+                'refs': refs,
+              },
+            });
+          }
+          combined.add({
+            'key': section,
+            'kind': 'profile',
+            'text': profileSectionText(section, items),
+            'items': items,
+            'evidence_ids': sectionRefs.toList(),
+          });
+        }
+      }
+
+      if (rawTimeline is List) {
+        final todayStr = diaryDay(local);
+        for (final (index, card) in rawTimeline.indexed) {
+          if (card is! Map ||
+              card['key'] is! String ||
+              card['facts'] is! List ||
+              (card['facts'] as List).isEmpty) {
+            throw FormatException('bad_timeline', '$index');
+          }
+          final key = card['key'] as String;
+          final resolvedFacts = <Map<String, dynamic>>[];
+          final evidenceIds = <String>[];
+          final seenEvidence = <String>{};
+          void addRef(String ref) {
+            if (seenEvidence.add(ref)) evidenceIds.add(ref);
+          }
+
+          for (final fact in card['facts'] as List) {
+            if (fact is! Map ||
+                fact['text'] is! String ||
+                fact['quote'] is! String) {
+              throw FormatException('bad_timeline_fact', key);
+            }
+            final quote = fact['quote'] as String;
+            final ref = resolveQuoteRef(quote, '$key.facts');
+            addRef(ref);
+            resolvedFacts.add({
+              'text': (fact['text'] as String).trim(),
+              'ref': ref,
+              'quote': quote,
+              if (fact['label'] is String)
+                'label': (fact['label'] as String).trim(),
+              if (fact['tone'] is String) 'tone': fact['tone'],
+            });
+          }
+
+          final rawTemporalDates = <Map<String, dynamic>>[];
+          for (final d in (card['temporal_dates'] as List? ?? const [])) {
+            if (d is! Map ||
+                d['role'] is! String ||
+                d['days_ago'] is! int ||
+                d['quote'] is! String) {
+              throw FormatException('bad_timeline_temporal', key);
+            }
+            final quote = d['quote'] as String;
+            final ref = resolveQuoteRef(quote, '$key.temporal');
+            addRef(ref);
+            rawTemporalDates.add({
+              'role': d['role'],
+              'date': date(d['days_ago'] as int),
+              'ref': ref,
+              'quote': quote,
+            });
+          }
+
+          final citedRecords = [
+            for (final id in evidenceIds) originalsById[id]!,
+          ];
+          final temporalKind = card['temporal_kind'] as String? ?? 'ongoing';
+          final groundedTemporal =
+              groundTimelineTemporal(
+                {'kind': temporalKind, 'dates': rawTemporalDates},
+                citedRecords,
+                localDate: todayStr,
+              ) ??
+              {'kind': 'ongoing', 'dates': const <dynamic>[]};
+          final resolvedTime = resolveTimelineTime(
+            groundedTemporal,
+            citedRecords,
+            localDate: todayStr,
+          );
+          if (resolvedTime == null) {
+            throw FormatException('bad_timeline_temporal', key);
+          }
+
+          final brief = normalizeTimelineBrief(
+            {
+              'kind': card['kind'],
+              'category': card['category'],
+              'title': card['title'],
+              'status_label': card['status_label'] ?? '',
+              'facts': resolvedFacts,
+              'why_now': card['why_now'],
+              'next_steps': card['next_steps'] ?? const <dynamic>[],
+              'uncertainty': card['uncertainty'] ?? '',
+              'temporal': groundedTemporal,
+            },
+            evidenceIds,
+            originalsById,
+            strict: true,
+          );
+          var maxCreatedAt = 0;
+          for (final rec in citedRecords) {
+            final ms = rec['created_at'] as int;
+            if (ms > maxCreatedAt) maxCreatedAt = ms;
+          }
+          combined.add({
+            'key': key,
+            'kind': 'timeline',
+            'policy_revision': timelinePolicyRevision,
+            'observed_at': DateTime.fromMillisecondsSinceEpoch(
+              maxCreatedAt,
+              isUtc: true,
+            ).toIso8601String(),
+            'text': timelineBriefText(brief),
+            'brief': brief,
+            'time': resolvedTime,
+            'evidence_ids': evidenceIds,
+          });
+          timelineCount++;
+        }
+      }
+
+      try {
+        validateProfileEntries(combined, originalsById);
+      } catch (e) {
+        throw FormatException('invalid_profile', '$e');
+      }
+      profileEntries = combined;
+      evidenceFingerprints = {
+        for (final entry in combined)
+          for (final id in entry['evidence_ids'] as List)
+            id as String: ProfileRepository.evidenceFingerprint(
+              originalsById[id]!,
+            ),
+      };
+    }
+
+    String? remark;
+    if (seed['remark'] != null) {
+      if (seed['remark'] is! String) {
+        throw const FormatException('bad_remark');
+      }
+      final trimmed = (seed['remark'] as String).trim();
+      if (trimmed.isNotEmpty) {
+        if (trimmed.length > profileRemarkMax) {
+          throw const FormatException('bad_remark');
+        }
+        remark = trimmed;
+      }
+    }
+
     final today = _weekdays[local.weekday - 1];
     final assumed = seed['assumes_today'];
     return DemoSeed(
@@ -196,22 +870,263 @@ final class DemoSeed {
         'state': state,
         'receipts': receipts,
       }),
+      diary: diaryJson,
+      profileEntries: profileEntries,
+      evidenceFingerprints: evidenceFingerprints,
+      remark: remark,
+      latestMessageEpochMs: latestMessageEpochMs,
       turns: turns,
       skipped: skipped,
+      timelineCount: timelineCount,
+      diaryCount: diaryCount,
+      hasObservedMemories: observedCount > 0,
+      artifacts: artifacts,
+      schedules: schedules,
       weekdayMismatch: assumed is String && assumed != today ? assumed : null,
     );
   }
 
-  /// Writes the files into [space]'s directory, before anything opens it.
+  /// Builds a stored `ProfileRepository` v2 snapshot bound to [spaceId] and
+  /// [deviceId], or null when this seed has no profile or timeline entries.
+  Map<String, dynamic>? profileSnapshot({
+    required String spaceId,
+    required String deviceId,
+    required DateTime generatedAt,
+  }) {
+    final entries = profileEntries;
+    final fingerprints = evidenceFingerprints;
+    if (entries == null || fingerprints == null) return null;
+    return {
+      'version': 1,
+      'space_id': spaceId,
+      'publisher_device_id': deviceId,
+      'revision': 1,
+      'generated_at': generatedAt.toUtc().toIso8601String(),
+      'processing_provider': null,
+      'source_identity': null,
+      'source_generation': 0,
+      'history_schema': 2,
+      'evidence_fingerprints': fingerprints,
+      'source_revision': 0,
+      'consent_revision': 0,
+      'entries': entries,
+      'preserved_history': 0,
+      'preserved_keys': <dynamic>[],
+      'incomplete_batches': 0,
+      'partial': false,
+      'host_keys': <dynamic>[],
+    };
+  }
+
+  /// Compiles [schedules] against [clock] at [now] so every rule has a future
+  /// `next_slot`, plus completed historical runs and persisted task outputs.
+  Future<({String snapshot, Map<String, String> runTasks})>
+  buildSchedulesPayload({
+    required String deviceId,
+    required ScheduleClock clock,
+    required DateTime now,
+  }) async {
+    final zone = await clock.localTimezone();
+    final persistence = _MemoryPersistence();
+    final repo = ScheduleRepository(
+      persistence,
+      deviceId: deviceId,
+      clock: clock,
+      now: () => now,
+    );
+    await repo.open();
+    final createdIds = <DemoSchedule, String>{};
+    try {
+      for (final s in schedules) {
+        final rule = Map<String, dynamic>.from(s.rule)..['timezone'] = zone;
+        final created = await repo.create({
+          'title': s.title,
+          'goal': s.goal,
+          'acceptance': s.acceptance,
+          'permission': s.permission,
+          'provider': 'demo-seed',
+          'context': s.context,
+          'rule': rule,
+        });
+        createdIds[s] = created['id'] as String;
+      }
+    } finally {
+      repo.dispose();
+    }
+    final data =
+        jsonDecode(await persistence.read() ?? '{}') as Map<String, dynamic>;
+    final items = (data['items'] as List).cast<Map<String, dynamic>>();
+    final runs = <Map<String, dynamic>>[];
+    final runTasks = <String, String>{};
+    for (final s in schedules) {
+      final generatedId = createdIds[s]!;
+      final item = items.firstWhere((row) => row['id'] == generatedId);
+      item['id'] = s.id;
+      // Shown, never run: no model is bound to 'demo-seed', so a wake would
+      // only create a task that fails.
+      item['enabled'] = false;
+      if (s.lastRun case final lr?) {
+        final runAt = lr.at.toLocal();
+        final day = diaryDay(runAt);
+        final time =
+            '${runAt.hour.toString().padLeft(2, '0')}:${runAt.minute.toString().padLeft(2, '0')}';
+        final scheduledIso = runAt.toUtc().toIso8601String();
+        final finishedIso = runAt
+            .add(const Duration(seconds: 24))
+            .toUtc()
+            .toIso8601String();
+        final runId = lifeFingerprint({
+          'owner': deviceId,
+          'schedule': s.id,
+          'slot': '$zone:$day:$time',
+        });
+        final taskId = 'task-$runId';
+        runs.add({
+          'run_id': runId,
+          'schedule_id': s.id,
+          'definition': Map<String, dynamic>.from(item),
+          'slot': {
+            'scheduled_at': scheduledIso,
+            'local_date': day,
+            'local_time': time,
+            'slot_key': '$zone:$day:$time',
+          },
+          'status': 'completed',
+          'control_revision': 1,
+          'task_id': taskId,
+          'claimed_at': scheduledIso,
+          'finished_at': finishedIso,
+        });
+        runTasks['nova.schedule.task.$runId'] = jsonEncode({
+          'schema_version': 1,
+          'conversations': [
+            {
+              'id': taskId,
+              'backend': 'local',
+              'messages': [
+                {
+                  'role': 'assistant',
+                  'content': lr.summary,
+                  'time': finishedIso,
+                },
+              ],
+            },
+          ],
+        });
+      }
+    }
+    data['runs'] = runs;
+    return (snapshot: jsonEncode(data), runTasks: runTasks);
+  }
+
+  /// Writes the files (and optional keychain/workspace state) into [space],
+  /// before anything opens it.
   Future<void> writeInto(SpaceRecord space) async {
     final directory = await SpaceStorage.directory(space: space);
     for (final (file, value) in [
       ('local-conversations-v1.json', conversations),
       ('local_memory.json', memory),
       ('local-life-v2.json', life),
+      if (diary case final diaryJson?) ('local-diary.json', diaryJson),
+      if (remark case final remarkText?) (seededRemarkFile, remarkText),
     ]) {
       await FileLifePersistence(File('${directory.path}/$file')).write(value);
     }
+
+    if (artifacts.isNotEmpty) {
+      final workspaceRoot = Directory('${directory.path}/nova-workspace');
+      await workspaceRoot.create(recursive: true);
+      for (final artifact in artifacts) {
+        final file = File('${workspaceRoot.path}/${artifact.relativePath}');
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(artifact.bytes, flush: true);
+        try {
+          await file.setLastModified(artifact.modified);
+        } catch (_) {}
+      }
+    }
+
+    if (profileEntries != null ||
+        schedules.isNotEmpty ||
+        (hasObservedMemories && latestMessageEpochMs != null)) {
+      await SpaceStorage.runScoped(space, () async {
+        if (profileEntries != null || schedules.isNotEmpty) {
+          final publication = LocalPublicationContext(
+            SecureContextPersistence('nova.local.publication.v1'),
+            spaceId: space.id,
+          );
+          try {
+            await publication.open();
+            if (profileEntries != null) {
+              final snapshot = profileSnapshot(
+                spaceId: publication.spaceId,
+                deviceId: publication.deviceId,
+                generatedAt: DateTime.now(),
+              )!;
+              await SecureContextPersistence(
+                'nova.profile.local.v1',
+              ).write(jsonEncode(snapshot));
+              await FileLifePersistence(
+                File('${directory.path}/$seededProfileFlag'),
+              ).write('1');
+            }
+            if (schedules.isNotEmpty) {
+              final payload = await buildSchedulesPayload(
+                deviceId: publication.deviceId,
+                clock: ScheduleClock(),
+                now: DateTime.now(),
+              );
+              await SecureContextPersistence(
+                'nova.local.schedules.v1',
+              ).write(payload.snapshot);
+              for (final entry in payload.runTasks.entries) {
+                await SecureContextPersistence(entry.key).write(entry.value);
+              }
+            }
+          } finally {
+            publication.dispose();
+          }
+        }
+        if (hasObservedMemories && latestMessageEpochMs != null) {
+          await SecureContextPersistence('nova.memory.observer.v1').write(
+            jsonEncode({'schema_version': 1, 'through': latestMessageEpochMs}),
+          );
+        }
+      });
+    }
+  }
+
+  /// Removes keychain keys written by [writeInto] when a seeded import fails.
+  static Future<void> cleanup(SpaceRecord space) async {
+    await SpaceStorage.runScoped(space, () async {
+      try {
+        final raw = await SecureContextPersistence(
+          'nova.local.schedules.v1',
+        ).read();
+        if (raw != null) {
+          final runs = (jsonDecode(raw) as Map?)?['runs'];
+          if (runs is List) {
+            for (final run in runs) {
+              if (run is Map && run['run_id'] is String) {
+                await SecureContextPersistence(
+                  'nova.schedule.task.${run['run_id']}',
+                ).delete();
+              }
+            }
+          }
+        }
+      } catch (_) {}
+      for (final key in const [
+        'nova.local.publication.v1',
+        'nova.profile.local.v1',
+        'nova.memory.observer.v1',
+        'nova.local.schedules.v1',
+      ]) {
+        try {
+          await SecureContextPersistence(key).delete();
+        } catch (_) {}
+      }
+    });
   }
 }
 

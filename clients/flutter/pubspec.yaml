@@ -98,6 +98,9 @@ flutter:
     # Agent browser page script, adapted from Mika (Apache-2.0).
     - assets/browser/page.js
     - assets/local_models/catalog.json
+    # Development builds only: private demo seeds copied in by
+    # tool/dev_seeds.mjs; ignored by Git, refused by release archives.
+    - assets/dev_seeds/
     # Third-party service marks shown beside their connector; see
     # docs/ASSET_PUBLICATION.md.
     - assets/connectors/feishu.png
