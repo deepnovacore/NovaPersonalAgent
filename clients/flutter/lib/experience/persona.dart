@@ -121,7 +121,9 @@ class ExperiencePersona {
   static String spaceDisplayName(SpaceRecord space) {
     for (final persona in choices) {
       if (space.personaId == persona.id &&
-          space.name == '${persona.name}的体验 Space') {
+          // Spaces made before the rename keep their old stored name.
+          (space.name == '${persona.name}的体验空间' ||
+              space.name == '${persona.name}的体验 Space')) {
         return persona.name;
       }
     }
@@ -159,7 +161,7 @@ class ExperiencePersona {
   static Future<String> context(String id, DateTime? anchor) async {
     final data = await _load(id);
     final day = anchor ?? localDayAnchor();
-    return '以下是当前体验 Space 的虚构示例资料。以该角色为背景协助用户，'
+    return '以下是当前体验空间的虚构示例资料。以该角色为背景协助用户，'
         '涉及人物或记录时明确是示例。\n'
         '${jsonEncode({'name': data['name'], 'occupation': data['occupation'], 'todos': _dated(data['todos'], day)})}';
   }

@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// The Swift client strips heading markers and renders each line separately.
 class AssistantText extends StatelessWidget {
@@ -163,13 +164,11 @@ Future<void> _openMap(BuildContext context, Uri uri) async {
   } catch (_) {}
   if (opened || !context.mounted) return;
   final zh = Localizations.localeOf(context).languageCode == 'zh';
-  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-    SnackBar(
-      content: Text(
-        zh
-            ? '没能打开高德地图。装好高德后再点一次。'
-            : 'Couldn’t open Amap. Install it and tap again.',
-      ),
-    ),
+  NovaFloatingNotice.show(
+    context,
+    title: zh
+        ? '没能打开高德地图。装好高德后再点一次。'
+        : 'Couldn’t open Amap. Install it and tap again.',
+    tone: NovaNoticeTone.error,
   );
 }

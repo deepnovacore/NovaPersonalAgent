@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
 import 'support/speech_fixture.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 
 class _Model extends ModelClient {
   _Model(this.reply);
@@ -319,17 +320,15 @@ void main() {
         outcome: SpeechOutcome.unavailable,
       );
       await chat.send('one');
-      expect(find.byKey(const ValueKey('autoRead.failed')), findsOneWidget);
+      expect(find.byKey(NovaFloatingNotice.key), findsOneWidget);
       expect(logs.where((l) => l.startsWith('[NovaSpeech]')), hasLength(1));
 
-      ScaffoldMessenger.of(
-        tester.element(find.byType(Scaffold)),
-      ).removeCurrentSnackBar();
+      NovaFloatingNotice.dismiss();
       await tester.pumpAndSettle();
       await chat.send('two');
       // Logged again, but the chat is not told twice.
       expect(logs.where((l) => l.startsWith('[NovaSpeech]')), hasLength(2));
-      expect(find.byKey(const ValueKey('autoRead.failed')), findsNothing);
+      expect(find.byKey(NovaFloatingNotice.key), findsNothing);
     } finally {
       debugPrint = original;
     }
@@ -342,7 +341,7 @@ void main() {
     SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
     final chat = await _open(tester, 'A reply.', outcome: SpeechOutcome.inUse);
     await chat.send('one');
-    expect(find.byKey(const ValueKey('autoRead.failed')), findsNothing);
+    expect(find.byKey(NovaFloatingNotice.key), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

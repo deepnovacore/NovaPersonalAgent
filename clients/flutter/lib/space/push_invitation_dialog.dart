@@ -30,7 +30,7 @@ class _PushInvitationDialogState extends State<PushInvitationDialog> {
         children: [
           Text(
             t(
-              '请输入通知服务提供的一次性邀请。兑换后此安装中的 Space 共用通知准入，不会开启其他 Space 的通知。',
+              '请输入通知服务提供的一次性邀请。兑换后此安装中的空间共用通知准入，不会开启其他空间的通知。',
               'Enter the one-time invitation from the notification service. Spaces in this installation then share notification access; it does not turn on notifications for other Spaces.',
             ),
           ),

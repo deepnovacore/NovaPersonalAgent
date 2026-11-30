@@ -708,20 +708,39 @@ class VoiceSettings {
 
   /// Dictation needs only ASR, independent of conversation/LLM/TTS settings.
   Future<VoiceConfiguration?> readForDictation() async {
+    final VoiceConfiguration? draft;
     try {
-      final draft = await readDraft();
-      if (draft == null) return null;
-      final config = draft.copyWith(
-        asr: await _resolveService(
-          draft.asr,
-          useDefault: draft.asrProvider != SpeechProvider.selfHosted,
-        ),
-      );
-      config.validateAsr();
-      return config;
+      draft = await readDraft();
     } catch (_) {
       throw const AgentFailure('dictation_settings_required');
     }
+    if (draft != null) {
+      try {
+        final config = draft.copyWith(
+          asr: await _resolveService(
+            draft.asr,
+            useDefault: draft.asrProvider != SpeechProvider.selfHosted,
+          ),
+        );
+        config.validateAsr();
+        // A saved offline recognizer whose files are gone cannot listen.
+        if (config.asrProvider != SpeechProvider.local ||
+            await _localInstalled(config.asr.model)) {
+          return config;
+        }
+      } catch (_) {
+        // Falls through to the offline recognizer, if there is one.
+      }
+    }
+    // Like speech: the installed offline pack is enough, nothing to save.
+    if (await _localInstalled(iosDefaultAsrId)) {
+      return (draft ?? const VoiceConfiguration()).copyWith(
+        asrProvider: SpeechProvider.local,
+        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      );
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('dictation_settings_required');
   }
 
   /// Speech output needs only TTS, whatever the call pipeline is. When the

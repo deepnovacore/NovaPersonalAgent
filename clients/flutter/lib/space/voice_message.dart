@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../ui/nova_notice.dart';
 import '../ui/theme.dart';
 import '../voice/speech_player.dart';
 import '../voice/tts_failure_copy.dart';
@@ -265,14 +266,12 @@ class _SpaceVoiceBubbleState extends State<SpaceVoiceBubble> {
     } else if (action == 'copy') {
       await Clipboard.setData(ClipboardData(text: widget.voice.script));
       if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(t('已复制', 'Copied')),
-            duration: const Duration(milliseconds: 1200),
-          ),
-        );
+      NovaFloatingNotice.show(
+        context,
+        title: t('已复制', 'Copied'),
+        tone: NovaNoticeTone.success,
+        duration: const Duration(milliseconds: 1500),
+      );
     }
   }
 

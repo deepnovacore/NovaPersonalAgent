@@ -99,7 +99,7 @@ void main() {
   testWidgets('the English page and form show no Chinese', (tester) async {
     await open(tester, onAsk: (_) {}, language: 'en');
     await settle(tester);
-    expect(find.text('Just say it in chat'), findsOneWidget);
+    expect(find.byKey(const ValueKey('schedule.examples')), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
     await tester.tap(find.byKey(const ValueKey('schedule.manual')));
     await settle(tester);

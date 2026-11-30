@@ -86,6 +86,46 @@ void main() {
     });
   }
 
+  testWidgets('Nova is a raised disc that does not grow the bar', (
+    tester,
+  ) async {
+    for (final selected in [HomeTab.chat, HomeTab.me]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Scaffold(
+            bottomNavigationBar: BottomAppBarTabs(
+              tab: selected,
+              language: 'zh',
+              onTap: (_) {},
+            ),
+          ),
+        ),
+      );
+      final badge = find.byKey(const ValueKey('home-chat-badge'));
+      expect(badge, findsOneWidget);
+      final capsule = tester.getRect(
+        find.byKey(const ValueKey('home-capsule')),
+      );
+      expect(capsule.height, 62);
+      // The 46 pt disc (40 pt plus its ring) rises above the other glyphs.
+      final disc = tester.getRect(
+        find.descendant(of: badge, matching: find.byType(Container)).first,
+      );
+      expect(disc.size, const Size(46, 46));
+      final me = tester.getRect(find.byType(CustomPaint).last);
+      expect(disc.top, lessThan(me.top));
+      expect(
+        tester
+            .widget<Opacity>(
+              find.descendant(of: badge, matching: find.byType(Opacity)),
+            )
+            .opacity,
+        selected == HomeTab.chat ? 1 : .85,
+      );
+    }
+  });
+
   testWidgets('a hardware keyboard reaches every key', (tester) async {
     final opened = <HomeTab>[];
     await tester.pumpWidget(

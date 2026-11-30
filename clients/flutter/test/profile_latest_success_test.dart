@@ -260,7 +260,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('last success'), findsOneWidget);
       expect(find.text('更新暂时不可用，保留上次结果。'), findsOneWidget);
-      expect(find.textContaining('最近成功整理'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('timeline-updated-label')),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox());
       host.dispose();
       f.publication.dispose();

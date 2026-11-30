@@ -1,5 +1,6 @@
 /* iOS 首次请求各项权限时显示。 */
 "NSCalendarsFullAccessUsageDescription" = "你在对话里问到日程时，Nova 会读取日历；修改前会先征得你同意。";
+"NSCalendarsWriteOnlyAccessUsageDescription" = "你让 Nova 往日历里添加日程时，会先征得你同意，再创建日程。";
 "NSCalendarsUsageDescription" = "你在对话里问到日程时，Nova 会读取日历；修改前会先征得你同意。";
 "NSRemindersFullAccessUsageDescription" = "你在对话里问到提醒事项时，Nova 会读取它们；修改前会先征得你同意。";
 "NSRemindersUsageDescription" = "你在对话里问到提醒事项时，Nova 会读取它们；修改前会先征得你同意。";

@@ -235,7 +235,7 @@ class SpacePushClient {
         status = registration['notification_key'] != null
             ? spaceText('锁屏通知已启用', 'Lock-screen notifications are on')
             : spaceText(
-                '等待 Host 完成通知密钥配置',
+                '等待电脑完成通知密钥配置',
                 'Waiting for the host to finish notification key setup',
               );
       }
@@ -458,7 +458,7 @@ class SpacePushClient {
       status = registration['notification_key'] != null
           ? spaceText('锁屏通知已启用', 'Lock-screen notifications are on')
           : spaceText(
-              '等待 Host 完成通知密钥配置',
+              '等待电脑完成通知密钥配置',
               'Waiting for the host to finish notification key setup',
             );
       state?.changed();
@@ -490,7 +490,7 @@ class SpacePushClient {
         status = registration['notification_key'] != null
             ? spaceText('锁屏通知已启用', 'Lock-screen notifications are on')
             : spaceText(
-                '等待 Host 完成通知密钥配置',
+                '等待电脑完成通知密钥配置',
                 'Waiting for the host to finish notification key setup',
               );
         state?.changed();
@@ -578,7 +578,7 @@ class SpacePushClient {
     }
     await _retire();
     status = spaceText(
-      '等待 Host 完成通知密钥配置',
+      '等待电脑完成通知密钥配置',
       'Waiting for the host to finish notification key setup',
     );
     state?.changed();

@@ -41,7 +41,7 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
       dirty: editedSince([name, text], () => (upload, processing)),
       builder: (context) => StatefulBuilder(
         builder: (context, setDialog) => AlertDialog(
-          title: Text(t('向 Host 发送采集输入', 'Send collected input to the host')),
+          title: Text(t('向电脑发送采集输入', 'Send collected input to the host')),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -67,11 +67,11 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
                   Text(
                     currentProvider == null
                         ? t(
-                            'Host 尚未配置模型：可上传，不会进行模型处理。',
+                            '电脑尚未配置模型：可上传，不会进行模型处理。',
                             'The host has no model configured: content can be uploaded but will not be processed by a model.',
                           )
                         : t(
-                            'Host 模型：${currentProvider['label']}\n授权仅限当前配置，Host 更换模型需重新授权。',
+                            '电脑模型：${currentProvider['label']}\n授权仅限当前配置，电脑更换模型需重新授权。',
                             'Host model: ${currentProvider['label']}\nAuthorization covers this configuration only; a model change on the host needs new authorization.',
                           ),
                   ),
@@ -79,7 +79,7 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
                     value: upload,
                     title: Text(
                       t(
-                        '允许将这份内容发送并保存在 Host',
+                        '允许将这份内容发送并保存在电脑',
                         'Allow this content to be sent to and stored on the host',
                       ),
                     ),
@@ -90,7 +90,7 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
                     value: processing,
                     title: Text(
                       t(
-                        '允许 Host 使用模型处理这份内容',
+                        '允许电脑使用模型处理这份内容',
                         'Allow the host to process this content with a model',
                       ),
                     ),
@@ -148,11 +148,11 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
         content: Text(
           delete
               ? t(
-                  '将请求 Host 删除这个来源及由它派生的资料。处理结果以 Host 回执为准。',
+                  '将请求电脑删除这个来源及由它派生的资料。处理结果以电脑回执为准。',
                   'Asks the host to delete this source and the data derived from it. The host’s receipt is authoritative.',
                 )
               : t(
-                  '将禁止 Host 继续上传和处理这个来源。Host 离线时会等待同步；已发送内容在撤销请求生效前仍可能被处理。',
+                  '将禁止电脑继续上传和处理这个来源。电脑离线时会等待同步；已发送内容在撤销请求生效前仍可能被处理。',
                   'Stops the host from uploading and processing this source. While the host is offline the request waits to sync; content already sent may still be processed until it takes effect.',
                 ),
         ),
@@ -181,7 +181,7 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
       NovaSection(
         header: t('手机采集与授权', 'Phone input & permissions'),
         footer: t(
-          '由你选择内容并授权 Host 处理。此设备不运行个人资料推断。',
+          '由你选择内容并授权电脑处理。此设备不运行个人资料推断。',
           'You choose content and authorize the host to process it. This device does not infer your profile.',
         ),
         children: [
@@ -249,24 +249,24 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
     final status = hasStatus ? processing['status'] : null;
     final needsUpdate = hasStatus && processing['needs_update'] == true;
     final title = !hasStatus
-        ? t('等待 Host 提供处理状态', 'Waiting for the host’s processing status')
+        ? t('等待电脑提供处理状态', 'Waiting for the host’s processing status')
         : switch (status) {
             'working' => t(
-              'Host 正在处理采集内容',
+              '电脑正在处理采集内容',
               'The host is processing collected content',
             ),
             'ready' =>
               needsUpdate
-                  ? t('Host 已完成上次处理', 'The host finished the previous run')
-                  : t('Host 已完成处理', 'The host finished processing'),
+                  ? t('电脑已完成上次处理', 'The host finished the previous run')
+                  : t('电脑已完成处理', 'The host finished processing'),
             'failed' => t(
-              'Host 处理失败，请检查 Host',
+              '电脑处理失败，请检查电脑',
               'Host processing failed; check the host',
             ),
-            _ => t('等待 Host 处理', 'Waiting for the host to process'),
+            _ => t('等待电脑处理', 'Waiting for the host to process'),
           };
     return NovaTile(
-      title: t('Host 处理汇总', 'Host processing summary'),
+      title: t('电脑处理汇总', 'Host processing summary'),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -277,11 +277,11 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
             Text(
               hasStatus
                   ? t(
-                      'Host 不在线，显示上次处理状态',
+                      '电脑不在线，显示上次处理状态',
                       'Host offline; showing the last processing status',
                     )
                   : t(
-                      'Host 不在线，等待获取处理状态',
+                      '电脑不在线，等待获取处理状态',
                       'Host offline; waiting for processing status',
                     ),
             ),
@@ -291,13 +291,13 @@ class _SpaceSourcePanelState extends State<SpaceSourcePanel> {
   }
 
   String _status(String? value) => switch (value) {
-    'accepted' => t('Host 已收妥', 'Received by host'),
+    'accepted' => t('电脑已收妥', 'Received by host'),
     'revoked' => t('授权已撤销', 'Authorization revoked'),
-    'deleted' => t('Host 已删除', 'Deleted by host'),
+    'deleted' => t('电脑已删除', 'Deleted by host'),
     'conflict' => t('授权存在冲突', 'Authorization conflict'),
-    'rejected' => t('Host 拒绝请求', 'Host rejected the request'),
-    'revoking' => t('等待 Host 撤销', 'Waiting for the host to revoke'),
-    'deleting' => t('等待 Host 删除', 'Waiting for the host to delete'),
-    _ => t('等待 Host 接收', 'Waiting for the host to receive'),
+    'rejected' => t('电脑拒绝请求', 'Host rejected the request'),
+    'revoking' => t('等待电脑撤销', 'Waiting for the host to revoke'),
+    'deleting' => t('等待电脑删除', 'Waiting for the host to delete'),
+    _ => t('等待电脑接收', 'Waiting for the host to receive'),
   };
 }

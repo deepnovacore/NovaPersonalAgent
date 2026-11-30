@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../persona/persona.dart' show named;
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter/material.dart';
 
 import 'components.dart';
@@ -23,6 +24,7 @@ import '../context/profile_entries.dart';
 import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import 'profile/profile_view.dart' show ProfileItem;
+import 'nova_notice.dart';
 
 /// Readable source messages behind a local profile [item], oldest first.
 /// Only references the repository still vouches for are opened.
@@ -309,41 +311,7 @@ class LocalProfileResults extends StatelessWidget
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text(
-                value['generated_at'] is String
-                    ? t(
-                        '最近成功整理 · ${sourceTime(value['generated_at'])}',
-                        'Updated · ${sourceTime(value['generated_at'])}',
-                      )
-                    : t('此前成功整理的内容', 'Saved results'),
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontSize: 12,
-                ),
-              ),
-              if (value['historical'] == true)
-                Text(
-                  t('历史结果', 'Saved'),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                ),
-              if (value['partial'] == true ||
-                  (value['incomplete_batches'] as int? ?? 0) > 0)
-                Text(
-                  t('部分内容', 'Partial'),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                ),
-            ],
-          ),
+          child: _updatedLine(context, value),
         ),
         if ((loading || failed) &&
             (generation == null ||
@@ -529,7 +497,7 @@ class LocalProfileResults extends StatelessWidget
     padding: const EdgeInsets.only(bottom: 24),
     child: Text(
       t(
-        '此设备此前生成的资料无法显示。它们属于其他账号或设备；重新连接或切回原 Space 后可能恢复。',
+        '此设备此前生成的资料无法显示。它们属于其他账号或设备；重新连接或切回原空间后可能恢复。',
         'Saved results on this device cannot be shown here. They belong to another account or device; reconnect or switch back to the original Space to restore them.',
       ),
       style: TextStyle(
@@ -538,6 +506,64 @@ class LocalProfileResults extends StatelessWidget
       ),
     ),
   );
+
+  /// One small grey line: when the shown result was made, with an ⓘ that
+  /// explains a saved or partial result.
+  Widget _updatedLine(BuildContext context, Map value) {
+    final generated = value['generated_at'] is String
+        ? DateTime.tryParse(value['generated_at'] as String)?.toLocal()
+        : null;
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final label = generated == null
+        ? t('此前成功整理的内容', 'Saved results')
+        : generated.year == now.year &&
+              generated.month == now.month &&
+              generated.day == now.day
+        ? t(
+            '${two(generated.hour)}:${two(generated.minute)} 更新',
+            'Updated ${two(generated.hour)}:${two(generated.minute)}',
+          )
+        : t(
+            '${generated.month}月${generated.day}日 更新',
+            'Updated ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][generated.month - 1]} ${generated.day}',
+          );
+    final historical = value['historical'] == true;
+    final partial =
+        value['partial'] == true ||
+        (value['incomplete_batches'] as int? ?? 0) > 0;
+    final note = [
+      if (historical)
+        t(
+          '其中有些是之前整理的结果',
+          'Some of this comes from an earlier run',
+        ),
+      if (partial) t('有部分消息还没整理进来', 'Some messages are not included yet'),
+    ].join(t('；', '; '));
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        Flexible(
+          child: Text(
+            label,
+            key: const ValueKey('timeline-updated-label'),
+            textAlign: TextAlign.end,
+            style: TextStyle(color: Nova.tertiary, fontSize: 12),
+          ),
+        ),
+        if (note.isNotEmpty)
+          InkWell(
+            key: const ValueKey('timeline-updated-info'),
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => NovaFloatingNotice.show(context, title: note),
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Icon(LucideIcons.info, size: 13, color: Nova.tertiary),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _emptyHintState(BuildContext context) {
     if (emptyHint == null) return const SizedBox.shrink();
@@ -819,23 +845,21 @@ class LocalProfileResults extends StatelessWidget
                         mutate: adoptTodo!,
                       );
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(t('已加入待办', 'Added to to-dos')),
-                          ),
+                        NovaFloatingNotice.show(
+                          context,
+                          title: t('已加入待办', 'Added to to-dos'),
+                          tone: NovaNoticeTone.success,
                         );
                       }
                     } catch (_) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              t(
-                                '未能加入待办，请确认原文仍可访问后重试。',
-                                'Could not add to to-dos. Check that the source messages are still available and retry.',
-                              ),
-                            ),
+                        NovaFloatingNotice.show(
+                          context,
+                          title: t(
+                            '未能加入待办，请确认原文仍可访问后重试。',
+                            'Could not add to to-dos. Check that the source messages are still available and retry.',
                           ),
+                          tone: NovaNoticeTone.error,
                         );
                       }
                     }

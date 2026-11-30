@@ -17,6 +17,10 @@ import '../ui/shared_idea_suggestions.dart';
 import '../services/preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../experience/onboarding.dart';
+import '../experience/get_started.dart';
+import '../experience/meet_assistant.dart';
+import '../experience/experience_session.dart';
+import '../experience/experience_code_dialog.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -73,6 +77,7 @@ import '../ui/timeline_page.dart';
 import '../ui/timeline_briefs.dart';
 import '../ui/conversation_home.dart';
 import 'connection_status.dart';
+import '../ui/nova_notice.dart';
 import '../persona/user_name.dart'
     show aboutUserTitle, activeUserName, userNameValid;
 
@@ -122,6 +127,14 @@ class _SpaceRootState extends State<SpaceRoot> {
   bool experienceUnavailable = false;
   final _leave = SpaceLeave();
 
+  /// Whether Get started was already shown (or a Space already existed); null
+  /// until read.
+  bool? _startedBefore;
+
+  /// Latched on first build: a first run with no Space shows Get started until
+  /// the person leaves it, even once the Space it creates is selected.
+  bool? _getStarted;
+
   /// The Space that was open when the chooser was reached by "switch", so the
   /// chooser can offer the way back. Null on first launch.
   String? _previousId;
@@ -139,6 +152,11 @@ class _SpaceRootState extends State<SpaceRoot> {
     unawaited(
       spaceSavedLanguage().then((value) {
         if (mounted) setState(() => language = value);
+      }),
+    );
+    unawaited(
+      getStartedDone().then((value) {
+        if (mounted) setState(() => _startedBefore = value);
       }),
     );
     catalog.addListener(_changed);
@@ -160,6 +178,7 @@ class _SpaceRootState extends State<SpaceRoot> {
 
   void _changed() {
     nativeScope = SpaceNativeScope.activate(catalog.selected);
+    if (catalog.spaces.isNotEmpty) unawaited(markGetStartedDone());
     _drafts.removeWhere((id, _) => !catalog.spaces.any((v) => v.id == id));
     if (catalog.selectedId != null ||
         !catalog.visibleSpaces.any((v) => v.id == _previousId)) {
@@ -199,18 +218,13 @@ class _SpaceRootState extends State<SpaceRoot> {
     final name = ExperiencePersona.spaceDisplayName(
       catalog.spaces.firstWhere((v) => v.id == id),
     );
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          persist: false,
-          content: Text(t('「$name」有新通知', 'New notification in “$name”')),
-          action: SnackBarAction(
-            label: t('打开', 'Open'),
-            onPressed: () => unawaited(_requestSelect(id)),
-          ),
-        ),
-      );
+    NovaFloatingNotice.show(
+      context,
+      title: t('「$name」有新通知', 'New notification in “$name”'),
+      tone: NovaNoticeTone.info,
+      actionLabel: t('打开', 'Open'),
+      onAction: () => unawaited(_requestSelect(id)),
+    );
   }
 
   /// Leaves the current Space, asking first when that cuts something short.
@@ -250,7 +264,7 @@ class _SpaceRootState extends State<SpaceRoot> {
   Widget _demoSeeds(Widget child) =>
       devToolsEnabled ? DemoSeedScope(open: _openSeeded, child: child) : child;
 
-  /// Pages pushed from the Space being left (its settings, 「Nova 的样子」)
+  /// Pages pushed from the Space being left (its settings, 「定制你的伙伴」)
   /// go with it rather than outliving its stores.
   void _closePages() {
     if (mounted) Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
@@ -264,7 +278,7 @@ class _SpaceRootState extends State<SpaceRoot> {
       final leave = await showCupertinoDialog<bool>(
         context: context,
         builder: (context) => CupertinoAlertDialog(
-          title: Text(t('离开这个 Space？', 'Leave this Space?')),
+          title: Text(t('离开这个空间？', 'Leave this Space?')),
           content: Text(loss),
           actions: [
             CupertinoDialogAction(
@@ -284,7 +298,7 @@ class _SpaceRootState extends State<SpaceRoot> {
     return true;
   }
 
-  /// The sample people, opened from a Space's 「Nova 的样子」.
+  /// The sample people, opened from a Space's 「定制你的伙伴」.
   SpaceSamples? get _samples =>
       experienceUnavailable || ExperiencePersona.choices.isEmpty
       ? null
@@ -308,16 +322,71 @@ class _SpaceRootState extends State<SpaceRoot> {
     super.dispose();
   }
 
+  void _finishGetStarted() {
+    if (mounted) setState(() => _getStarted = false);
+  }
+
+  /// Creates the first Space with the chosen assistant, then applies it.
+  Future<void> _createFirstSpace(PersonaPreset preset, String name) async {
+    await catalog.add(
+      SpaceRecord(
+        id: newSpaceId(),
+        name: defaultSpaceName(catalog, language),
+        mode: SpaceMode.standalone,
+        device: newSpaceId(),
+      ),
+    );
+    await markGetStartedDone();
+    await applyPresetToNewSpace(preset, name, language);
+  }
+
+  Widget _getStartedFlow() => Builder(
+    builder: (flowContext) => GetStartedFlow(
+      language: language,
+      onCreate: _createFirstSpace,
+      onConnectComputer: () => unawaited(() async {
+        await Navigator.of(flowContext).push(
+          MaterialPageRoute<void>(
+            builder: (_) => _CreateSpace(
+              catalog: catalog,
+              language: language,
+              initialMode: SpaceMode.client,
+            ),
+          ),
+        );
+        if (mounted && catalog.spaces.isNotEmpty) _finishGetStarted();
+      }()),
+      onExperienceCode: (context) async {
+        final session = ExperienceSession();
+        try {
+          return await showExperienceCodeDialog(
+            context,
+            session: session,
+            language: language,
+          );
+        } finally {
+          session.dispose();
+        }
+      },
+      onApiKey: () {
+        GetStartedHandoff.pending.value = GetStartedHandoff.apiKey;
+        _finishGetStarted();
+      },
+      onLocalModel: () {
+        GetStartedHandoff.pending.value = GetStartedHandoff.localModel;
+        _finishGetStarted();
+      },
+      onFinish: _finishGetStarted,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     if (error != null) {
       return Scaffold(
         body: Center(
           child: Text(
-            t(
-              '这个 Space 打不开。\n详情：$error',
-              'This Space won’t open.\nDetails: $error',
-            ),
+            t('这个空间打不开。\n详情：$error', 'This Space won’t open.\nDetails: $error'),
           ),
         ),
       );
@@ -325,6 +394,11 @@ class _SpaceRootState extends State<SpaceRoot> {
     if (!catalog.ready) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    if (_startedBefore == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    _getStarted ??= !_startedBefore! && catalog.spaces.isEmpty;
+    if (_getStarted!) return _getStartedFlow();
     final active = catalog.selected;
     final selected =
         active?.personaId != null &&
@@ -572,7 +646,7 @@ class _SpaceChooserState extends State<_SpaceChooser>
                           update(() {
                             busy = false;
                             problem = t(
-                              '未确认清理完成，原绑定已保留。请连接 Host，并选择已获所有者授权的绑定后重试。',
+                              '未确认清理完成，原绑定已保留。请连接电脑，并选择已获所有者授权的绑定后重试。',
                               'Cleanup was not confirmed; the original connections are kept. Connect to the host, choose a connection with owner authorization, and retry.',
                             );
                           });
@@ -597,11 +671,11 @@ class _SpaceChooserState extends State<_SpaceChooser>
         content: Text(
           space.mode == SpaceMode.client
               ? t(
-                  '将从这部手机移除连接。电脑上的 Space 和数据会保留。',
+                  '将从这部手机移除连接。电脑上的空间和数据会保留。',
                   'This removes the connection from this phone. The Space and its data stay on the computer.',
                 )
               : t(
-                  '将从 Space 列表移除。本机数据会保留以便恢复。',
+                  '将从空间列表移除。本机数据会保留以便恢复。',
                   'This removes it from the Space list. Local data is kept for recovery.',
                 ),
         ),
@@ -632,10 +706,10 @@ class _SpaceChooserState extends State<_SpaceChooser>
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(t('删除失败，请重试。', 'Could not delete Space. Try again.')),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: t('删除失败，请重试。', 'Could not delete Space. Try again.'),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -667,7 +741,7 @@ class _SpaceChooserState extends State<_SpaceChooser>
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
           child: Text(
             t(
-              '每个 Space 独立保存数据和模型配置。可以在本机运行，也可以连接电脑。',
+              '每个空间独立保存数据和模型配置。可以在本机运行，也可以连接电脑。',
               'Each Space keeps its own data and model settings. Run it on this device or connect to a computer.',
             ),
             style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.4),
@@ -699,7 +773,7 @@ class _SpaceChooserState extends State<_SpaceChooser>
                         : Nova.accent,
                   ),
                   trailing: PopupMenuButton<_SpaceAction>(
-                    tooltip: t('管理 Space', 'Manage Space'),
+                    tooltip: t('管理空间', 'Manage Space'),
                     icon: const Icon(LucideIcons.ellipsis),
                     onSelected: (action) => switch (action) {
                       _SpaceAction.cleanBindings => manageBindings(
@@ -716,7 +790,7 @@ class _SpaceChooserState extends State<_SpaceChooser>
                         ),
                       PopupMenuItem(
                         value: _SpaceAction.remove,
-                        child: Text(t('删除 Space', 'Delete Space')),
+                        child: Text(t('删除空间', 'Delete Space')),
                       ),
                     ],
                   ),
@@ -737,7 +811,7 @@ class _SpaceChooserState extends State<_SpaceChooser>
               await refresh();
             },
             icon: const Icon(LucideIcons.plus, size: 20),
-            label: Text(t('新建 Space', 'New Space')),
+            label: Text(t('新建空间', 'New Space')),
           ),
         ),
       ],
@@ -746,39 +820,29 @@ class _SpaceChooserState extends State<_SpaceChooser>
 }
 
 class _CreateSpace extends StatefulWidget {
-  const _CreateSpace({required this.catalog, required this.language});
+  const _CreateSpace({
+    required this.catalog,
+    required this.language,
+    this.initialMode = SpaceMode.standalone,
+  });
   final SpaceCatalog catalog;
   final String language;
+  final SpaceMode initialMode;
   @override
   State<_CreateSpace> createState() => _CreateSpaceState();
 }
 
 class _CreateSpaceState extends State<_CreateSpace> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
-  final name = TextEditingController(), code = TextEditingController();
-  SpaceMode mode = SpaceMode.standalone;
+  final name = TextEditingController();
+  late SpaceMode mode = widget.initialMode;
   bool scanning = false, busy = false;
-  String? error, nameError;
-  String _standaloneDefault = '';
+  String? error;
   SpaceInvitation? invitation;
-
-  @override
-  void initState() {
-    super.initState();
-    // A ready-to-use name, so creating a Space is one tap; still editable.
-    final taken = {for (final s in widget.catalog.spaces) s.name};
-    final base = t('我的 Space', 'My Space');
-    var candidate = base;
-    for (var i = 2; taken.contains(candidate); i++) {
-      candidate = '$base $i';
-    }
-    name.text = _standaloneDefault = candidate;
-  }
 
   @override
   void dispose() {
     name.dispose();
-    code.dispose();
     super.dispose();
   }
 
@@ -811,10 +875,7 @@ class _CreateSpaceState extends State<_CreateSpace> {
   }
 
   Future<bool> confirmConnection() async {
-    // The prefilled standalone name does not describe a paired computer.
-    if (name.text.trim().isEmpty || name.text == _standaloneDefault) {
-      name.text = t('我的电脑', 'My computer');
-    }
+    if (name.text.trim().isEmpty) name.text = t('我的电脑', 'My computer');
     return await showSpaceDialog<bool>(
           context: context,
           builder: (context) => StatefulBuilder(
@@ -827,7 +888,7 @@ class _CreateSpaceState extends State<_CreateSpace> {
                   children: [
                     Text(
                       t(
-                        '请核对电脑上的 Host 指纹',
+                        '请核对电脑上的电脑指纹',
                         'Check the host fingerprint on your computer.',
                       ),
                     ),
@@ -846,7 +907,7 @@ class _CreateSpaceState extends State<_CreateSpace> {
                       autofocus: true,
                       onChanged: (_) => update(() {}),
                       decoration: InputDecoration(
-                        labelText: t('Space 名称', 'Space name'),
+                        labelText: t('空间名称', 'Space name'),
                       ),
                     ),
                   ],
@@ -870,56 +931,75 @@ class _CreateSpaceState extends State<_CreateSpace> {
         false;
   }
 
-  Future<void> create() async {
-    if (busy) return;
-    if (mode == SpaceMode.standalone && name.text.trim().isEmpty) {
-      setState(() => nameError = t('请为 Space 命名', 'Enter a Space name.'));
+  /// Makes a standalone Space with the assistant met on the page; errors
+  /// reach the page, which shows them.
+  Future<void> createStandalone(PersonaPreset preset, String assistant) async {
+    await widget.catalog.add(
+      SpaceRecord(
+        id: newSpaceId(),
+        name: defaultSpaceName(widget.catalog, widget.language),
+        mode: SpaceMode.standalone,
+        device: newSpaceId(),
+      ),
+    );
+    // An untouched page keeps the assistant as it is, including one that
+    // was never a preset.
+    final persona = PersonaStore.shared.persona;
+    final unchanged =
+        preset.id == (persona.preset ?? 'nova') &&
+        assistant == assistantNameIn(persona.name, widget.language);
+    if (!unchanged) {
+      await applyPresetToNewSpace(preset, assistant, widget.language);
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  /// Reads a pairing code from the clipboard.
+  Future<void> paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (!mounted) return;
+    if (text == null || text.isEmpty) {
+      setState(
+        () => error = t(
+          '剪贴板里没有邀请码，先在电脑上复制一下。',
+          'No pairing code on the clipboard. Copy it on the computer first.',
+        ),
+      );
       return;
     }
+    parse(text);
+  }
+
+  Future<void> create() async {
+    if (busy) return;
     setState(() {
       busy = true;
       error = null;
-      nameError = null;
     });
     try {
-      if (mode == SpaceMode.standalone) {
-        await widget.catalog.add(
-          SpaceRecord(
-            id: newSpaceId(),
-            name: name.text.trim(),
-            mode: mode,
-            device: newSpaceId(),
+      if (invitation == null) {
+        setState(
+          () => error = t(
+            '请先扫描电脑上的邀请码',
+            'Scan the pairing code on your computer first.',
           ),
         );
-      } else {
-        if (invitation == null) {
-          setState(
-            () => error = t(
-              '请先扫描电脑上的邀请码',
-              'Scan the pairing code on your computer first.',
-            ),
-          );
-          return;
-        }
-        if (!await confirmConnection() || !mounted) return;
-        await invitation!.pair(
-          name.text.trim(),
-          widget.catalog,
-          allowLoopback: const bool.fromEnvironment(
-            'NOVA_ALLOW_LOOPBACK_RELAY',
-          ),
-        );
+        return;
       }
+      if (!await confirmConnection() || !mounted) return;
+      await invitation!.pair(
+        name.text.trim(),
+        widget.catalog,
+        allowLoopback: const bool.fromEnvironment('NOVA_ALLOW_LOOPBACK_RELAY'),
+      );
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
         setState(
-          () => error = mode == SpaceMode.client
-              ? t(
-                  '连不上电脑，看看网络，或者电脑上的 Nova 是否开着。',
-                  'I can’t reach the computer. Check the network, or whether Nova is running there.',
-                )
-              : t('无法创建 Space，请重试。', 'Could not create the Space. Try again.'),
+          () => error = t(
+            '连不上电脑，看看网络，或者电脑上的 Nova 是否开着。',
+            'I can’t reach the computer. Check the network, or whether Nova is running there.',
+          ),
         );
       }
     } finally {
@@ -928,90 +1008,61 @@ class _CreateSpaceState extends State<_CreateSpace> {
   }
 
   @override
-  Widget build(BuildContext context) => NovaPage(
-    title: t('创建 Space', 'Create a Space'),
-    body: ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-      children: [
-        Text(
-          t(
-            '新建 Space 不会带入旧 Space 的数据。要更换运行方式，请新建 Space。',
-            'New Spaces start without data from existing Spaces. Create a new Space to change how it runs.',
+  Widget build(BuildContext context) {
+    if (mode == SpaceMode.standalone) {
+      return NovaPage(
+        title: t('新建空间', 'New Space'),
+        body: MeetAssistant(
+          language: widget.language,
+          firstRun: false,
+          // The assistant is shared by every Space: start from the one in use.
+          initialPreset: PersonaStore.shared.persona.preset ?? 'nova',
+          initialName: assistantNameIn(
+            PersonaStore.shared.persona.name,
+            widget.language,
           ),
-          style: NovaText.caption,
+          sharedNote: t(
+            '换了助手，所有空间都会跟着换',
+            'Changing the assistant changes it in every Space',
+          ),
+          footnote: widget.catalog.spaces.isEmpty
+              ? null
+              : t(
+                  '新建空间不会带入旧空间的数据',
+                  'A new Space starts without data from your other Spaces',
+                ),
+          onStart: createStandalone,
+          onConnectComputer: () => setState(() {
+            mode = SpaceMode.client;
+            error = null;
+          }),
         ),
-        const SizedBox(height: 16),
-        Text(t('运行方式', 'How it runs'), style: NovaText.group),
-        const SizedBox(height: 6),
-        RadioGroup<SpaceMode>(
-          groupValue: mode,
-          onChanged: (v) {
-            if (v != null) setState(() => mode = v);
-          },
-          child: Material(
-            color: Nova.cell,
+      );
+    }
+    final content = <Widget>[
+      Text(t('连接电脑', 'Connect a computer'), style: NovaText.title),
+      const SizedBox(height: 6),
+      Text(
+        t(
+          '电脑上的 Nova 干活，手机看结果、发指令',
+          'Nova on your computer does the work; this phone follows and asks',
+        ),
+        style: NovaText.body.copyWith(color: Nova.secondary),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        t(
+          '电脑离线时不能聊天；数据只存在那台电脑上',
+          'No chats while the computer is offline; data lives only on that computer',
+        ),
+        style: NovaText.caption,
+      ),
+      if (scanning)
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: ClipRRect(
             borderRadius: BorderRadius.circular(NovaRadius.panel),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                RadioListTile(
-                  value: SpaceMode.standalone,
-                  contentPadding: const EdgeInsets.only(left: 4, right: 16),
-                  title: Text(t('独立运行', 'Run on this device')),
-                  subtitle: Text(
-                    t(
-                      '此设备运行聊天、资料处理与定时任务。',
-                      'Chats, data processing, and schedules run here.',
-                    ),
-                  ),
-                ),
-                Divider(height: 1, indent: 52, color: Nova.separator),
-                RadioListTile(
-                  value: SpaceMode.client,
-                  contentPadding: const EdgeInsets.only(left: 4, right: 16),
-                  title: Text(t('连接 Host', 'Connect to a computer')),
-                  subtitle: Text(
-                    t(
-                      '电脑处理聊天与后台任务；此设备展示缓存并发送操作。',
-                      'The computer handles chats and background tasks; this device shows cached data and sends actions.',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (mode == SpaceMode.standalone) ...[
-          const SizedBox(height: 24),
-          TextField(
-            controller: name,
-            textInputAction: TextInputAction.done,
-            onChanged: (_) {
-              if (nameError != null) setState(() => nameError = null);
-            },
-            onSubmitted: (_) => create(),
-            decoration: InputDecoration(
-              labelText: t('名称', 'Name'),
-              errorText: nameError,
-            ),
-          ),
-        ],
-        if (mode == SpaceMode.client) ...[
-          const SizedBox(height: 16),
-          Text(
-            t(
-              'Host 不在线时聊天不可用。Host 损坏会丢失这个 Space，不提供备份恢复。',
-              'Chats need an online host. If the host is lost, this Space cannot be recovered from a backup.',
-            ),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () => setState(() => scanning = !scanning),
-            icon: const Icon(LucideIcons.scanQrCode),
-            label: Text(t('扫描 Host 邀请码', 'Scan host pairing code')),
-          ),
-          if (scanning)
-            SizedBox(
+            child: SizedBox(
               height: 260,
               child: MobileScanner(
                 onDetect: (capture) {
@@ -1021,51 +1072,88 @@ class _CreateSpaceState extends State<_CreateSpace> {
                 },
               ),
             ),
-          TextField(
-            controller: code,
-            autocorrect: false,
-            smartQuotesType: SmartQuotesType.disabled,
-            smartDashesType: SmartDashesType.disabled,
-            minLines: 2,
-            maxLines: 4,
-            decoration: InputDecoration(
-              labelText: t('或粘贴邀请码', 'Or paste the pairing code'),
-            ),
-          ),
-          TextButton(
-            onPressed: () => parse(code.text),
-            child: Text(t('读取邀请码', 'Read pairing code')),
-          ),
-          if (invitation != null)
-            Text(
-              t(
-                '已读取电脑邀请码，可继续确认连接。',
-                'Pairing code read. Confirm the connection to continue.',
-              ),
-            ),
-        ],
-        if (error != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        const SizedBox(height: 24),
-        FilledButton(
-          onPressed: busy ? null : create,
-          child: Text(
-            busy
-                ? t('正在创建…', 'Creating…')
-                : mode == SpaceMode.client
-                ? t('确认连接电脑', 'Connect to computer')
-                : t('创建独立 Space', 'Create standalone Space'),
           ),
         ),
-      ],
-    ),
-  );
+      if (invitation != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            t(
+              '已读取电脑邀请码，可继续确认连接。',
+              'Pairing code read. Confirm the connection to continue.',
+            ),
+          ),
+        ),
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      const SizedBox(height: 24),
+      SizedBox(
+        height: 52,
+        child: FilledButton(
+          key: const ValueKey('space.create'),
+          style: FilledButton.styleFrom(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          onPressed: busy
+              ? null
+              : invitation == null
+              ? () => setState(() => scanning = !scanning)
+              : () => create(),
+          child: Text(
+            busy
+                ? t('正在连接…', 'Connecting…')
+                : invitation == null
+                ? t('扫描邀请码', 'Scan pairing code')
+                : t('确认连接电脑', 'Connect to computer'),
+          ),
+        ),
+      ),
+      TextButton(
+        key: const ValueKey('space.paste'),
+        onPressed: busy ? null : () => unawaited(paste()),
+        child: Text(t('粘贴邀请码', 'Paste pairing code')),
+      ),
+      if (widget.initialMode == SpaceMode.standalone)
+        TextButton(
+          key: const ValueKey('space.mode.standalone'),
+          onPressed: busy
+              ? null
+              : () => setState(() {
+                  mode = SpaceMode.standalone;
+                  scanning = false;
+                  error = null;
+                }),
+          child: Text(
+            t('改为在这台手机上', 'Use this phone instead'),
+            style: TextStyle(color: Nova.secondary),
+          ),
+        ),
+    ];
+    return NovaPage(
+      title: t('连接电脑', 'Connect a computer'),
+      body: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: box.maxHeight - 40),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: content,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class SpaceClientScreen extends StatefulWidget {
@@ -1185,7 +1273,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
   static bool get _nativeAudio =>
       !kIsWeb && (Platform.isIOS || Platform.isAndroid);
   Widget _switchSpaceButton() => IconButton(
-    tooltip: t('切换 Space', 'Switch Space'),
+    tooltip: t('切换空间', 'Switch Space'),
     onPressed: widget.onSwitchSpace,
     icon: const Icon(LucideIcons.arrowLeftRight, size: 23),
   );
@@ -1232,7 +1320,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       NovaDrawerItem(
         id: 'switch_space',
         icon: LucideIcons.arrowLeftRight,
-        label: t('切换 Space', 'Switch Space'),
+        label: t('切换空间', 'Switch Space'),
         onTap: widget.onSwitchSpace,
       ),
     ],
@@ -1545,7 +1633,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       'This approval was already handled or no longer exists.',
     ),
     'owner_required' || 'owner_unassigned' => t(
-      '仅 Space 所有者可以确认电脑上的操作。',
+      '仅空间所有者可以确认电脑上的操作。',
       'Only the Space owner can approve actions on the computer.',
     ),
     _ => t(
@@ -1639,7 +1727,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                                       'Expired; the computer will not run it.',
                                     )
                                   : t(
-                                      'Host 不在线，暂时无法确认。',
+                                      '电脑不在线，暂时无法确认。',
                                       'Host offline; cannot decide now.',
                                     ),
                               style: TextStyle(
@@ -1730,7 +1818,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
 
   void message(String text) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      NovaFloatingNotice.show(context, title: text, tone: NovaNoticeTone.info);
     }
   }
 
@@ -1932,7 +2020,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                 'The message is too long. Shorten it and send again.',
               )
             : t(
-                'Host 不在线或连接中断。请恢复连接以确认发送结果；不会自动重发。',
+                '电脑不在线或连接中断。请恢复连接以确认发送结果；不会自动重发。',
                 'The host is offline or the connection dropped. Reconnect to confirm the result; nothing is resent automatically.',
               ),
       );
@@ -2121,7 +2209,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     // still-connecting link says nothing rather than contradicting what works.
     final lines = [
       if (!state.hostOnline && status != SpaceLinkStatus.disconnected)
-        t('Host 不在线 · 展示上次缓存', 'Host offline · showing last cached data'),
+        t('电脑不在线 · 展示上次缓存', 'Host offline · showing last cached data'),
       if (status == SpaceLinkStatus.blocked) _connectionText(state.error!),
     ];
     return lines.isEmpty
@@ -2298,7 +2386,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                         children: [
                           Expanded(
                             child: Text(
-                              t('Host 正在回复…', 'Host is replying…'),
+                              t('电脑正在回复…', 'Host is replying…'),
                               style: TextStyle(
                                 color: Nova.secondary,
                                 fontSize: 13,
@@ -2318,7 +2406,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                               } catch (_) {
                                 message(
                                   t(
-                                    'Host 不在线，无法取消。',
+                                    '电脑不在线，无法取消。',
                                     'Host is offline; cannot cancel.',
                                   ),
                                 );
@@ -2457,7 +2545,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       title: Text(t('手机工具', 'Phone tools')),
       content: Text(
         t(
-          '手机工具由 Host 指定动作，并受系统权限限制。iOS 支持日历读取、提醒事项创建、拍照；Android 支持日历读取、拍照。执行结果不明确时不会自动重试。',
+          '手机工具由电脑指定动作，并受系统权限限制。iOS 支持日历读取、提醒事项创建、拍照；Android 支持日历读取、拍照。执行结果不明确时不会自动重试。',
           'The host chooses phone tool actions, limited by system permissions. iOS supports reading calendars, creating reminders and taking photos; Android supports reading calendars and taking photos. Unclear results are never retried automatically.',
         ),
       ),
@@ -2672,7 +2760,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     return shown;
   }
 
-  /// 「Nova 的样子」: the Host owns the persona, so only the portrait here.
+  /// 「定制你的伙伴」: the Host owns the persona, so only the portrait here.
   void _openNova(SpaceClientController c) => unawaited(
     openPersonaPage(
       context,
@@ -2723,7 +2811,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: false),
       ),
-      SettingsSection(t('Space 与电脑', 'Space and computer'), [
+      SettingsSection(t('空间与电脑', 'Space and computer'), [
         ('devices', t('设备', 'Devices'), LucideIcons.monitor),
       ]),
     ],
@@ -2824,7 +2912,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       c.state.snapshot['owner'] != true
       ? _empty(
           t(
-            '仅 Space 所有者可以修改电脑上的设置',
+            '仅空间所有者可以修改电脑上的设置',
             'Only the Space owner can change settings on the computer',
           ),
         )
@@ -2847,7 +2935,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     if (models == null || c.state.snapshot['owner'] != true) {
       return _empty(
         t(
-          '暂时无法读取电脑上的模型设置，请连接 Host 后刷新',
+          '暂时无法读取电脑上的模型设置，请连接电脑后刷新',
           'Cannot read the computer’s model settings. Connect to the host and refresh.',
         ),
       );
@@ -2920,7 +3008,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         NovaSection(
           header: 'Space',
           footer: t(
-            'Host 损坏会丢失此 Space；不提供备份恢复。',
+            '电脑损坏会丢失此空间；不提供备份恢复。',
             'If the host is lost, this Space is lost; there is no backup recovery.',
           ),
           children: [
@@ -2933,13 +3021,13 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
                         'Waiting for the computer to confirm pairing',
                       )
                     : state.hostOnline
-                    ? t('Host 在线', 'Host online')
-                    : t('Host 不在线', 'Host offline'),
+                    ? t('电脑在线', 'Host online')
+                    : t('电脑不在线', 'Host offline'),
               ),
               leading: const NovaIconTile(LucideIcons.monitor),
             ),
             NovaTile(
-              title: t('切换或新建 Space', 'Switch or create a Space'),
+              title: t('切换或新建空间', 'Switch or create a Space'),
               leading: const NovaIconTile(LucideIcons.arrowLeftRight),
               trailing: const CupertinoListTileChevron(),
               onTap: () {
@@ -2950,9 +3038,9 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
           ],
         ),
         NovaSection(
-          header: t('Host 连接', 'Host connection'),
+          header: t('电脑连接', 'Host connection'),
           footer: t(
-            '请在 Host 上核对指纹并批准连接。通信内容端到端加密；通知网关可见设备令牌、时间与密文大小。',
+            '请在电脑上核对指纹并批准连接。通信内容端到端加密；通知网关可见设备令牌、时间与密文大小。',
             'Check the fingerprint and approve the connection on the host. Messages are end-to-end encrypted; the notification gateway can see the device token, timing and ciphertext size.',
           ),
           children: [
@@ -3132,22 +3220,19 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     if (error.contains('incompatible_business_version') ||
         error.contains('unsupported_display_version')) {
       return t(
-        'Host 与此设备的协议版本不兼容，请更新应用后重试。',
+        '电脑与此设备的协议版本不兼容，请更新应用后重试。',
         'The host and this device use incompatible protocol versions. Update the app and retry.',
       );
     }
     if (error.contains('unknown_device') || error.contains('inactive')) {
       return t(
-        '等待 Host 确认配对。请在连接页核对此设备指纹。',
+        '等待电脑确认配对。请在连接页核对此设备指纹。',
         'Waiting for the host to confirm pairing. Check this device’s fingerprint on the connection page.',
       );
     }
     if (error.contains('waiting_for_host_key') ||
         error.contains('missing_content_key')) {
-      return t(
-        '等待 Host 发送空间密钥。',
-        'Waiting for the host to send the Space key.',
-      );
+      return t('等待电脑发送空间密钥。', 'Waiting for the host to send the Space key.');
     }
     if (error.contains('needs_repair')) {
       return t(
@@ -3157,7 +3242,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
     }
     if (error.contains('revoked')) {
       return t(
-        '此设备已被撤销。请创建新 Space 后重新配对。',
+        '此设备已被撤销。请创建新空间后重新配对。',
         'This device was revoked. Create a new Space and pair again.',
       );
     }

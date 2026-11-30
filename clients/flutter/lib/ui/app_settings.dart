@@ -82,21 +82,29 @@ extension _SettingsRoutes on _WorkbenchShellState {
       case 'local_schedules':
         final runner = localSchedules;
         if (runner == null) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(
-              content: Text(
-                _t(
-                  '定时任务还没准备好，稍等一下再来。',
-                  'Schedules aren’t ready yet. Try again in a moment.',
-                ),
-              ),
+          NovaFloatingNotice.show(
+            context,
+            title: _t(
+              '定时任务还没准备好，稍等一下再来。',
+              'Schedules aren’t ready yet. Try again in a moment.',
             ),
+            tone: NovaNoticeTone.warning,
           );
         } else {
-          await Navigator.of(context).push<void>(
+          final navigator = Navigator.of(context);
+          final home = ModalRoute.of(context);
+          await navigator.push<void>(
             MaterialPageRoute(
-              builder: (_) =>
-                  LocalSchedulesPage(runner: runner, language: language),
+              builder: (_) => LocalSchedulesPage(
+                runner: runner,
+                language: language,
+                // Back to the home, with the example waiting in a new chat's
+                // composer; the same hand-off as the Tasks tab.
+                onAsk: (text) {
+                  navigator.popUntil((route) => route == home);
+                  unawaited(_newChat(draft: text));
+                },
+              ),
             ),
           );
         }
@@ -194,7 +202,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
     }
   }
 
-  /// 「Nova 的样子」, from the card in 我的 and the pet in the chat header.
+  /// 「定制你的伙伴」, from the card in 我的 and the pet in the chat header.
   Future<void> _openNova() async {
     if (!mounted) return;
     final settings = agentCore?.settings;
@@ -223,15 +231,13 @@ extension _SettingsRoutes on _WorkbenchShellState {
           agentCore?.error = null;
         }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _t(
-              '已兑换，这台设备上的 Space 都可以使用。',
-              'Code redeemed for all Spaces on this device.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: _t(
+          '已兑换，这台设备上的空间都可以使用。',
+          'Code redeemed for all Spaces on this device.',
         ),
+        tone: NovaNoticeTone.success,
       );
     }
   }
@@ -282,15 +288,13 @@ extension _SettingsRoutes on _WorkbenchShellState {
       if (mounted) _update(() => showProcess = selected);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法保存消息显示设置，请重试。',
-                'Could not save message display settings. Please retry.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法保存消息显示设置，请重试。',
+            'Could not save message display settings. Please retry.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -334,12 +338,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t('无法保存语言设置，请重试。', 'Could not save language. Please retry.'),
-            ),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('无法保存语言设置，请重试。', 'Could not save language. Please retry.'),
+          tone: NovaNoticeTone.error,
         );
       }
     }

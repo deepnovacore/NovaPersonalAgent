@@ -21,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'phone_voice_session_test.dart' show TestVoiceProvider;
 import 'support/fake_audio.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 
 /// A selected cloud model, so delegated tasks have a route to run on.
 class _CloudModel extends ModelSettings {
@@ -412,16 +413,13 @@ void main() {
       expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
       expect(find.byType(LocalChatPanel), findsOneWidget);
       const message =
-          'The call didn’t fully close; the microphone may still be on. End it from the notification.';
+          'The call didn’t fully close; the microphone may still be on';
       expect(find.text(message), findsNothing);
       gate.complete();
       await tester.pumpAndSettle();
       expect(call.error, 'provider_failed');
       expect(find.text(message), findsOneWidget);
-      final messenger = tester.state<ScaffoldMessengerState>(
-        find.byType(ScaffoldMessenger),
-      );
-      messenger.removeCurrentSnackBar();
+      NovaFloatingNotice.dismiss();
       await call.stop();
       await tester.pumpAndSettle();
       expect(find.text(message), findsNothing);
@@ -488,7 +486,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(message).hitTestable(), findsOneWidget);
-      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(NovaFloatingNotice.key), findsNothing);
       expect(find.byType(LocalChatPanel), findsNothing);
       expect(find.byType(BottomAppBarTabs), findsNothing);
       final panel = tester.widget<PhoneVoicePanel>(

@@ -32,15 +32,13 @@ extension _ConnectorRoutes on _WorkbenchShellState {
       if (mounted) _update(() => _profileRevision++);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法打开安全存储，请解锁手机后重试。',
-                'Unlock the phone and retry secure storage.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法打开安全存储，请解锁手机后重试。',
+            'Unlock the phone and retry secure storage.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -102,12 +100,10 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     } catch (error) {
       debugPrint('connector ${account.id}: could not connect: $error');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _t('没连上，请稍后再试。', 'Could not connect. Try again later.'),
-          ),
-        ),
+      NovaFloatingNotice.show(
+        context,
+        title: _t('没连上，请稍后再试。', 'Could not connect. Try again later.'),
+        tone: NovaNoticeTone.error,
       );
     }
   }

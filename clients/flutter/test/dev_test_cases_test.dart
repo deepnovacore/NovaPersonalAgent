@@ -64,6 +64,8 @@ void main() {
       );
       final phone = find.byKey(const ValueKey('dev-case-phone-number'));
       await tester.scrollUntilVisible(phone, 300);
+      await tester.ensureVisible(phone);
+      await tester.pumpAndSettle();
       await tester.tap(phone);
       expect(ran, devCases.firstWhere((c) => c.id == 'phone-number').en);
     },

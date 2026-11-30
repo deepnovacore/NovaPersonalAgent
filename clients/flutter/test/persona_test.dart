@@ -22,6 +22,7 @@ void main() {
       final persona = Persona(
         name: row['assistant_name'] as String,
         style: row['style'] as String,
+        strength: PersonaStrength.standard,
       );
       expect(
         personaContext(persona, userName: row['user_name'] as String),
@@ -185,6 +186,128 @@ void main() {
       expect(store.persona.name, '小满');
     },
   );
+
+  group('strength and scopes', () {
+    const style = '温和，爱用比喻。';
+
+    test('defaults are light and everything but tasks', () {
+      expect(Persona.initial.strength, PersonaStrength.light);
+      expect(Persona.initial.scopes, {
+        PersonaScope.chat,
+        PersonaScope.diary,
+        PersonaScope.memory,
+        PersonaScope.impression,
+      });
+    });
+
+    test('stored personas without the fields read as the defaults', () {
+      final old = Persona.fromJson({'name': '阿简', 'style': style});
+      expect(old.strength, PersonaStrength.light);
+      expect(old.scopes, defaultPersonaScopes);
+      final broken = Persona.fromJson({
+        'name': '阿简',
+        'strength': 'loud',
+        'scopes': 'all',
+      });
+      expect(broken.strength, PersonaStrength.light);
+      expect(broken.scopes, defaultPersonaScopes);
+      final some = Persona.fromJson({
+        'name': '阿简',
+        'strength': 'standard',
+        'scopes': ['tasks', 'chat', 'nope', 3],
+      });
+      expect(some.strength, PersonaStrength.standard);
+      expect(some.scopes, {PersonaScope.chat, PersonaScope.tasks});
+      expect(Persona.fromJson({'scopes': []}).scopes, isEmpty);
+    });
+
+    test('round trips through json', () {
+      final persona = Persona(
+        name: '阿简',
+        style: style,
+        strength: PersonaStrength.off,
+        scopes: {PersonaScope.tasks, PersonaScope.diary},
+      );
+      final json = jsonDecode(jsonEncode(persona.toJson()));
+      expect(json['strength'], 'off');
+      expect(json['scopes'], ['diary', 'tasks']);
+      expect(Persona.fromJson(json), persona);
+    });
+
+    test('off sends only the names', () {
+      final context = personaContext(
+        const Persona(name: '阿简', style: style, strength: PersonaStrength.off),
+        userName: '阿林',
+      )!;
+      expect(context, contains('user_selected_names'));
+      expect(context, isNot(contains('user_role_setting')));
+      expect(
+        personaContext(
+          const Persona(style: style, strength: PersonaStrength.off),
+        ),
+        isNull,
+      );
+    });
+
+    test('light keeps the style to tone, standard does not say so', () {
+      final light = personaContext(const Persona(style: style))!;
+      final standard = personaContext(
+        const Persona(style: style, strength: PersonaStrength.standard),
+      )!;
+      expect(light, contains(lightStyleLine));
+      expect(light, contains('No catchphrases, interjections or roleplay'));
+      expect(standard, isNot(contains(lightStyleLine)));
+      for (final text in [light, standard]) {
+        expect(text, contains('不要写括号里的动作、神态或旁白'));
+        expect(text, contains('<user_role_setting>'));
+      }
+    });
+
+    test('a scope that is off drops the style but keeps the names', () {
+      const persona = Persona(name: '阿简', style: style);
+      expect(
+        personaContext(persona, scope: PersonaScope.chat),
+        contains('<user_role_setting>'),
+      );
+      final tasks = personaContext(persona, scope: PersonaScope.tasks)!;
+      expect(tasks, contains('阿简'));
+      expect(tasks, isNot(contains('user_role_setting')));
+      expect(personaStyleFor(persona, PersonaScope.tasks), isNull);
+      expect(personaStyleFor(persona, PersonaScope.diary), isNotNull);
+      expect(
+        personaStyleFor(
+          const Persona(style: style, scopes: {PersonaScope.tasks}),
+          PersonaScope.tasks,
+        ),
+        isNotNull,
+      );
+    });
+
+    test(
+      'the store keeps strength and scopes across apply and reload',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final store = PersonaStore();
+        await store.load();
+        final before = await store.updateStrength(
+          strength: PersonaStrength.standard,
+          scopes: {PersonaScope.chat, PersonaScope.tasks},
+        );
+        expect(before.version, 0);
+        expect(store.persona.version, 1);
+        await store.apply(name: '阿简', style: style);
+        expect(store.persona.strength, PersonaStrength.standard);
+        expect(store.persona.scopes, {PersonaScope.chat, PersonaScope.tasks});
+        await store.updateStrength(strength: PersonaStrength.off);
+        expect(store.persona.scopes, {PersonaScope.chat, PersonaScope.tasks});
+        final again = PersonaStore();
+        await again.load();
+        expect(again.persona, store.persona);
+        expect(again.persona.name, '阿简');
+        expect(again.persona.strength, PersonaStrength.off);
+      },
+    );
+  });
 
   group('copy follows the assistant name', () {
     tearDown(() => activeAssistantName = defaultAssistantName);

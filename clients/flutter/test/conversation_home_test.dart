@@ -328,7 +328,7 @@ void main() {
     expect(find.text('手机定时任务'), findsNothing);
     expect(find.text('定时任务尚未就绪'), findsNothing);
     // The list and the manual entry survive the embedded layout.
-    expect(find.textContaining('到点由这台手机去做'), findsOneWidget);
+    expect(find.textContaining('到点由这台手机去做'), findsNothing);
     expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

@@ -5,9 +5,12 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart' show ScaffoldMessenger, SnackBar;
+import 'package:flutter/material.dart'
+    show MaterialPageRoute, ScaffoldMessenger, SnackBar;
 
 import '../dev/demo_seed.dart';
+import '../experience/get_started.dart';
+import 'nova_notice.dart';
 import 'components.dart';
 import 'theme.dart';
 
@@ -260,12 +263,12 @@ class DevTestCasesPage extends StatelessWidget {
                 NovaTile(
                   key: const ValueKey('dev-seed-import'),
                   title: t(
-                    '从 seed.json 灌入新 Space',
+                    '从 seed.json 灌入新空间',
                     'Seed a new Space from seed.json',
                   ),
                   subtitle: Text(
                     t(
-                      '新建独立 Space，写入对话、记忆、待办、作品、定时任务及可选时间线/日记后切过去',
+                      '新建独立空间，写入对话、记忆、待办、作品、定时任务及可选时间线/日记后切过去',
                       'Creates a standalone Space with chats, memories, to-dos, artifacts, schedules, and optional timeline/diary',
                     ),
                     style: TextStyle(color: Nova.tertiary, fontSize: 12),
@@ -274,6 +277,23 @@ class DevTestCasesPage extends StatelessWidget {
                 ),
               ],
             ),
+          NovaSection(
+            header: t('界面', 'Screens'),
+            children: [
+              NovaTile(
+                key: const ValueKey('dev-preview-getstarted'),
+                title: t('预览新手引导', 'Preview Get started'),
+                subtitle: Text(
+                  t(
+                    '每一步都能走，但不建空间、不改形象和设置',
+                    'Walk every step; no Space, assistant or setting changes',
+                  ),
+                  style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                ),
+                onTap: () => unawaited(previewGetStarted(context, language)),
+              ),
+            ],
+          ),
           for (final MapEntry(key: category, value: label)
               in devCaseCategories.entries)
             if (cases.any((c) => c.category == category))
@@ -377,4 +397,34 @@ Future<void> importDemoSeed(
   } finally {
     _importingDemoSeed = false;
   }
+}
+
+/// Get started as a new person sees it, with every effect left out: the
+/// assistant, its name, the Space and the model choice are all discarded.
+Future<void> previewGetStarted(BuildContext context, String language) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final navigator = Navigator.of(context);
+  void leave(BuildContext page) {
+    if (!page.mounted) return;
+    Navigator.of(page).pop();
+    NovaFloatingNotice.show(
+      context,
+      title: t('预览结束，没有改动', 'Preview over; nothing changed'),
+    );
+  }
+
+  await navigator.push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (page) => GetStartedFlow(
+        language: language,
+        onCreate: (_, _) async {},
+        onConnectComputer: () => leave(page),
+        onExperienceCode: (_) async => false,
+        onApiKey: () => leave(page),
+        onLocalModel: () => leave(page),
+        onFinish: () => leave(page),
+      ),
+    ),
+  );
 }

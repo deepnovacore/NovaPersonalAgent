@@ -9,6 +9,7 @@ import '../local_models/local_model_selections.dart';
 import 'components.dart';
 import 'local_model_row.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// What the conversation runs on, when it is one of the on-device chat
 /// models: its catalog id, else null.
@@ -138,9 +139,7 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
     if (_switching || _inUse == id) return;
     final why = widget.blocked?.call();
     if (why != null) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(why)));
+      NovaFloatingNotice.show(context, title: why, tone: NovaNoticeTone.info);
       return;
     }
     _switching = true;
@@ -149,12 +148,13 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
       if (mounted) setState(() => _inUse = id);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              t('没能换成这个模型，请重试。', 'Could not switch to this model. Try again.'),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '没能换成这个模型，请重试。',
+            'Could not switch to this model. Try again.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {

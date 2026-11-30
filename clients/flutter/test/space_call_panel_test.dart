@@ -174,7 +174,7 @@ void main() {
       await tester.tap(find.byKey(_start));
       await settle(tester);
       expect(find.byKey(_panel), findsOneWidget);
-      expect(find.text('正在呼叫 Host…'), findsOneWidget);
+      expect(find.text('正在呼叫电脑…'), findsOneWidget);
       expect(rig.signals.intents.single['kind'], 'voice.start');
       // Called in the test zone: the call's futures were created there.
       unawaited(
@@ -187,7 +187,7 @@ void main() {
         }),
       );
       await settle(tester);
-      expect(find.text('Host 上已有其他语音通话'), findsOneWidget);
+      expect(find.text('电脑上已有其他语音通话'), findsOneWidget);
       expect(
         tester.widget<TextButton>(find.byKey(_retry)).onPressed,
         isNotNull,

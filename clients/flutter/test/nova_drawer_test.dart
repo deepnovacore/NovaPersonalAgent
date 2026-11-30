@@ -29,7 +29,7 @@ void main() {
               NovaDrawerItem(
                 id: 'switch_space',
                 icon: LucideIcons.arrowLeftRight,
-                label: '切换 Space',
+                label: '切换空间',
                 onTap: () => act('switch'),
               ),
             ],

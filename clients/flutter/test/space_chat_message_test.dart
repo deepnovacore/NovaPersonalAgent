@@ -87,7 +87,7 @@ void main() {
           ),
         ),
       );
-      expect(find.textContaining('Host 重启或执行中断'), findsOneWidget);
+      expect(find.textContaining('电脑重启或执行中断'), findsOneWidget);
       expect(find.text('回复已取消。'), findsOneWidget);
       expect(find.textContaining('模型未能完成回复'), findsOneWidget);
       expect(find.textContaining('本条未被接受'), findsOneWidget);

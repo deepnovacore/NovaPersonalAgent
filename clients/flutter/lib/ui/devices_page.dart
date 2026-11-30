@@ -16,7 +16,7 @@ class DevicesPage extends StatelessWidget {
       child: ListView(
         children: [
           NovaSection(
-            header: t('当前 Space', 'CURRENT SPACE'),
+            header: t('当前空间', 'CURRENT SPACE'),
             children: [
               NovaTile(
                 leading: const NovaIconTile(LucideIcons.smartphone),

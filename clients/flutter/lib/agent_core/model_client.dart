@@ -708,9 +708,22 @@ class CompletedModelUsage {
     required this.model,
     required this.promptTokens,
     required this.completionTokens,
+    this.cachedPromptTokens,
   });
   final String responseId, model;
   final int promptTokens, completionTokens;
+
+  /// Prompt tokens the provider served from its prefix cache, when it says.
+  final int? cachedPromptTokens;
+}
+
+/// OpenAI-style `prompt_tokens_details.cached_tokens`, or DeepSeek's
+/// `prompt_cache_hit_tokens`. Optional: anything unusable is just unknown.
+int? _cachedPromptTokens(Map usage, int input) {
+  int? valid(Object? v) => v is int && v >= 0 && v <= input ? v : null;
+  final details = usage['prompt_tokens_details'];
+  return valid(details is Map ? details['cached_tokens'] : null) ??
+      valid(usage['prompt_cache_hit_tokens']);
 }
 
 class ChatCompletionUsage {
@@ -791,6 +804,7 @@ class ChatCompletionUsage {
       model: model,
       promptTokens: input,
       completionTokens: output,
+      cachedPromptTokens: _cachedPromptTokens(usage, input),
     );
   }
 

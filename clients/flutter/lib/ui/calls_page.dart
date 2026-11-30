@@ -15,6 +15,7 @@ import 'local_dialog.dart';
 import 'theme.dart';
 import '../call/call_sheet.dart' show callReasonCopy;
 import '../persona/user_name.dart';
+import 'nova_notice.dart';
 
 /// Opens AI phone calls: answering, placing, and the call log.
 Future<void> showCallsPage(
@@ -755,10 +756,10 @@ class _CallsPageState extends State<CallsPage> {
       await widget.records?.clear();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_t('没能清空，请重试。', 'Could not clear. Please retry.')),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('没能清空，请重试。', 'Could not clear. Please retry.'),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -975,20 +976,13 @@ class _NumbersPageState extends State<_NumbersPage> {
           : _config.copyWith(never: mine),
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          persist: false,
-          content: Text(
-            widget.language == 'zh' ? '已移除 $number' : 'Removed $number',
-          ),
-          action: SnackBarAction(
-            label: widget.language == 'zh' ? '撤销' : 'Undo',
-            onPressed: () => unawaited(widget.calls.setAnswering(before)),
-          ),
-        ),
-      );
+    NovaFloatingNotice.show(
+      context,
+      title: widget.language == 'zh' ? '已移除 $number' : 'Removed $number',
+      tone: NovaNoticeTone.info,
+      actionLabel: widget.language == 'zh' ? '撤销' : 'Undo',
+      onAction: () => unawaited(widget.calls.setAnswering(before)),
+    );
   }
 
   @override
@@ -1208,12 +1202,10 @@ class _RecordPage extends StatelessWidget {
                 if (deleted) {
                   Navigator.pop(context);
                 } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        _t('没能删除，请重试。', 'Could not delete. Please retry.'),
-                      ),
-                    ),
+                  NovaFloatingNotice.show(
+                    context,
+                    title: _t('没能删除，请重试。', 'Could not delete. Please retry.'),
+                    tone: NovaNoticeTone.error,
                   );
                 }
               },

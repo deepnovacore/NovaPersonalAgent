@@ -148,7 +148,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
     _ => t('偶尔（约 20%）', 'Sometimes (about 20%)'),
   };
   String get _frequencyNote => t(
-    '开启后，主动消息的内容会发送给 Host 配置的语音合成服务，可能产生费用。',
+    '开启后，主动消息的内容会发送给电脑配置的语音合成服务，可能产生费用。',
     'When on, the content of proactive messages is sent to the speech service configured on the host, which may incur charges.',
   );
 
@@ -273,9 +273,9 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
       children: [
         if (widget.section == null || widget.section == 'assistant')
           NovaSection(
-            header: t('Host 设置', 'Host settings'),
+            header: t('电脑设置', 'Host settings'),
             footer: t(
-              '修改将发送到 Host 执行，仅限本 Space 的所有者设备。',
+              '修改将发送到电脑执行，仅限本空间的所有者设备。',
               'Changes are sent to the host to apply, and only the Space owner’s device can make them.',
             ),
             children: [
@@ -382,11 +382,11 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
             header: t('API 密钥', 'API keys'),
             footer: credentialsDamaged
                 ? t(
-                    'Host 上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。',
+                    '电脑上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。',
                     'The key file saved on the host is damaged and was ignored at this start. Enter the keys you need again.',
                   )
                 : t(
-                    '密钥只发送给 Host，不会回显；写入后需重启 Host 生效，Host 环境变量中已设置的密钥优先。',
+                    '密钥只发送给电脑，不会回显；写入后需重启电脑生效，电脑环境变量中已设置的密钥优先。',
                     'Keys are sent only to the host and never shown again. Restart the host after saving; keys already set in the host’s environment take precedence.',
                   ),
             children: [
@@ -426,9 +426,9 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
           ),
         if (widget.section == null || widget.section == 'feishu')
           NovaSection(
-            header: t('Host 飞书', 'Host Feishu'),
+            header: t('电脑飞书', 'Host Feishu'),
             footer: t(
-              '授权在 Host 上完成，手机不保存也不转交飞书令牌。',
+              '授权在电脑上完成，手机不保存也不转交飞书令牌。',
               'Authorization happens on the host; this phone never stores or forwards Feishu tokens.',
             ),
             children: [
@@ -493,7 +493,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   title: t('完成', 'Done'),
                   subtitle: Text(
                     t(
-                      '在授权页确认后点此通知 Host',
+                      '在授权页确认后点此通知电脑',
                       'Tap after confirming on the authorization page to notify the host',
                     ),
                   ),

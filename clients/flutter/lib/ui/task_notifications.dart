@@ -8,8 +8,11 @@ import 'tool_step.dart' show toolLabel;
 
 /// One user-facing notice about how a task ended.
 class TaskNotice {
-  const TaskNotice(this.id, this.title, this.body);
+  const TaskNotice(this.id, this.title, this.body, {this.failed = false});
   final String id, title, body;
+
+  /// The task did not finish (as opposed to finished or merely paused).
+  final bool failed;
 }
 
 typedef TaskNoticeSink = void Function(TaskNotice notice);
@@ -77,6 +80,7 @@ TaskNotice? taskOutcomeNotice({
     conversationId,
     zh ? '任务没完成：$name' : 'Task did not finish: $name',
     reasonCopy(error, language: language),
+    failed: true,
   );
 }
 

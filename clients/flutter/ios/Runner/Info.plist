@@ -10,6 +10,8 @@
 	<array><string>fetch</string><string>audio</string></array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>When you ask Nova to add something to your calendar, it asks you first, then creates the event.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

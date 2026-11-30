@@ -14,6 +14,7 @@ import 'components.dart';
 import 'local_dialog.dart';
 import 'local_model_row.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// An account route the conversation can run on: signed in from the
 /// "Account" segment rather than set up with a pasted key.
@@ -590,7 +591,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   }
 
   /// A new pick retires a pending "back on the trial model" Undo.
-  void _dropUndo() => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+  void _dropUndo() => NovaFloatingNotice.dismiss();
 
   /// Set from the first tap on, so a second tap before the row rebuilds
   /// disabled cannot clear twice.
@@ -601,7 +602,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     _clearing = true;
     // Everything the snack bars need is taken now: once the page has popped,
     // this State may be gone before Undo is tapped.
-    final messenger = ScaffoldMessenger.of(context);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
     final done = t('已改回体验模型', 'Back on the trial model');
     final undoLabel = t('撤销', 'Undo');
     final undoFailed = t(
@@ -630,35 +631,34 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       return;
     }
     if (mounted) Navigator.of(context).pop();
-    if (!messenger.mounted) return;
+    if (overlay == null || !overlay.mounted) return;
     var undone = false;
-    messenger.showSnackBar(
-      SnackBar(
-        persist: false,
-        content: Text(done),
-        duration: const Duration(seconds: 5),
-        action: restore == null
-            ? null
-            : SnackBarAction(
-                label: undoLabel,
-                onPressed: () async {
-                  if (undone) return;
-                  undone = true;
-                  try {
-                    await restore!();
-                  } catch (e) {
-                    final stale =
-                        e is StateError &&
-                        e.message == 'conversation_selection_changed';
-                    if (messenger.mounted) {
-                      messenger.showSnackBar(
-                        SnackBar(content: Text(stale ? undoStale : undoFailed)),
-                      );
-                    }
-                  }
-                },
-              ),
-      ),
+    NovaFloatingNotice.showIn(
+      overlay,
+      title: done,
+      tone: NovaNoticeTone.success,
+      duration: const Duration(seconds: 6),
+      actionLabel: restore == null ? null : undoLabel,
+      onAction: restore == null
+          ? null
+          : () async {
+              if (undone) return;
+              undone = true;
+              try {
+                await restore!();
+              } catch (e) {
+                final stale =
+                    e is StateError &&
+                    e.message == 'conversation_selection_changed';
+                if (overlay.mounted) {
+                  NovaFloatingNotice.showIn(
+                    overlay,
+                    title: stale ? undoStale : undoFailed,
+                    tone: stale ? NovaNoticeTone.warning : NovaNoticeTone.error,
+                  );
+                }
+              }
+            },
     );
   }
 
@@ -1010,7 +1010,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _caption(
         _view.securityText ??
             t(
-              'Key 只存在这台手机，所有 Space 共用。',
+              'Key 只存在这台手机，所有空间共用。',
               'Keys stay on this phone, shared by every Space.',
             ),
       ),

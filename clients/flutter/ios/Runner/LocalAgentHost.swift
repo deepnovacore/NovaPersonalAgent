@@ -253,6 +253,10 @@ enum NovaPermissionLog {
       } catch {
         return ["scope": scope, "available": false, "error": (error as? LocalAgentError)?.code ?? "native_query_failed"]
       }
+    case "save":
+      // The calendar_save tool: one confirmed write straight to EventKit, no
+      // sub-agent model. Same payload as Android: {scope, action}.
+      return try tools.save(input["action"] as? [String: Any] ?? [:], scope: input["scope"] as? String ?? "calendar")
     case "weatherNow":
       // The weather_now tool: never prompts; Dart checks the connector first.
       return try await NovaWeather.shared.now()

@@ -984,7 +984,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   if (!widget.publication.canPublish)
                     Text(
                       t(
-                        '此 Space 的个人信息由 Host 更新；已同步的消息保留在这台设备。',
+                        '此空间的个人信息由电脑更新；已同步的消息保留在这台设备。',
                         'This Space uses its Host to update personal info. Synced messages stay on this device.',
                       ),
                     ),

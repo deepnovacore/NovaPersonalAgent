@@ -10,12 +10,13 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/local_diary.dart' show DiaryModel;
 import '../ui/components.dart';
 import '../ui/pet_avatar.dart';
+import '../ui/nova_notice.dart';
 import '../ui/theme.dart';
 import 'persona.dart';
 import 'persona_draft.dart';
 import 'persona_file.dart';
 
-/// Opens 「Nova 的样子」: the one place the assistant's portrait, name and
+/// Opens 「定制你的伙伴」: the one place the assistant's portrait, name and
 /// personality are changed. Without [persona] (a connected or sample Space)
 /// only the portrait is this device's to change.
 Future<void> openPersonaPage(
@@ -55,6 +56,11 @@ Future<Uint8List?> Function() pickPersonaFile = () async {
 };
 
 class PersonaPage extends StatefulWidget {
+  /// Importing a persona file is hidden for now; its code and tests stay so
+  /// it can come back by flipping this.
+  @visibleForTesting
+  static bool showImport = false;
+
   const PersonaPage({
     super.key,
     required this.avatar,
@@ -151,32 +157,36 @@ class _PersonaPageState extends State<PersonaPage> {
     String text, {
     Future<void> Function()? undo,
     VoidCallback? closed,
+    NovaNoticeTone? tone,
   }) {
-    final messenger = ScaffoldMessenger.of(context);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
     final undoLabel = t('撤销', 'Undo');
     final failed = t('没能撤销，它刚刚又被改过。', 'Couldn’t undo; it changed again since.');
-    messenger.hideCurrentSnackBar();
-    final bar = messenger.showSnackBar(
-      SnackBar(
-        persist: false,
-        duration: Duration(seconds: undo == null ? 4 : 6),
-        content: Text(text),
-        action: undo == null
-            ? null
-            : SnackBarAction(
-                label: undoLabel,
-                onPressed: () => unawaited(
-                  undo().catchError((Object _) {
-                    // The page may be long gone by the time undo is refused.
-                    if (messenger.mounted) {
-                      messenger.showSnackBar(SnackBar(content: Text(failed)));
-                    }
-                  }),
-                ),
-              ),
-      ),
+    NovaFloatingNotice.showIn(
+      overlay,
+      title: text,
+      tone:
+          tone ??
+          (undo == null ? NovaNoticeTone.error : NovaNoticeTone.success),
+      duration: Duration(seconds: undo == null ? 4 : 6),
+      actionLabel: undo == null ? null : undoLabel,
+      onAction: undo == null
+          ? null
+          : () => unawaited(
+              undo().catchError((Object _) {
+                // The page may be long gone by the time undo is refused.
+                if (overlay.mounted) {
+                  NovaFloatingNotice.showIn(
+                    overlay,
+                    title: failed,
+                    tone: NovaNoticeTone.error,
+                  );
+                }
+              }),
+            ),
+      onClosed: closed,
     );
-    if (closed != null) unawaited(bar.closed.then((_) => closed()));
   }
 
   /// One change at a time: a second tap while the first is being written is
@@ -512,15 +522,11 @@ class _PersonaPageState extends State<PersonaPage> {
     _ => t('未能保存形象，请重试。', 'Could not save the portrait. Please retry.'),
   };
 
-  /// 「Nova 的样子」 but 「阿简的样子」: a space only after a Latin name.
-  String _of(String name, String zh) =>
-      RegExp(r'[A-Za-z0-9]$').hasMatch(name) ? '$name $zh' : '$name$zh';
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.avatar, ?widget.persona]),
     builder: (context, _) => NovaPage(
-      title: t(_of(_name, '的样子'), 'How $_name shows up'),
+      title: t('定制你的伙伴', 'Make it yours'),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           0,
@@ -550,10 +556,13 @@ class _PersonaPageState extends State<PersonaPage> {
                 ),
               ],
             ),
+            _strength(persona),
             _ideaField(),
             ..._ideaResult(),
-            _importRow(),
-            ..._importResult(),
+            if (PersonaPage.showImport) ...[
+              _importRow(),
+              ..._importResult(),
+            ],
           ] else
             NovaSection(
               surface: Nova.sheetCell,
@@ -563,6 +572,91 @@ class _PersonaPageState extends State<PersonaPage> {
         ],
       ),
     ),
+  );
+
+  Future<void> _setStrength(PersonaStrength? value) async {
+    final store = widget.persona;
+    if (value == null || store == null || _applying) return;
+    setState(() => _applying = true);
+    try {
+      await store.updateStrength(strength: value);
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
+  }
+
+  /// The one reply a level would give, so the setting shows what it does.
+  String _strengthLine(Persona persona) {
+    switch (persona.strength) {
+      case PersonaStrength.off:
+        return t(
+          '明天上午 10 点提醒你交报销。',
+          'I’ll remind you to file your expenses at 10 am tomorrow.',
+        );
+      case PersonaStrength.light:
+        return t(
+          '明天上午 10 点提醒你交报销，记下了。',
+          'I’ll remind you to file your expenses at 10 am tomorrow. Noted.',
+        );
+      case PersonaStrength.standard:
+        final id =
+            persona.preset ??
+            (persona.name.trim() == defaultAssistantName ? 'nova' : null);
+        final line = switch (id) {
+          'nova' => t(
+            '好的，明天上午 10 点提醒你交报销，到时候我叫你。',
+            'Got it. I’ll remind you at 10 am tomorrow to file your expenses.',
+          ),
+          'sprig' => t(
+            '记下了，明天上午 10 点提醒你交报销，先把票据理一理就好。',
+            'Noted. I’ll remind you at 10 am tomorrow; just sort the receipts first.',
+          ),
+          'mallow' => t(
+            '好哒，明天上午 10 点提醒你交报销，别担心，我记着呢。',
+            'Okie, I’ll remind you at 10 am tomorrow to file your expenses. No worries, I’ve got it.',
+          ),
+          'pip' => t(
+            '收到！明天上午 10 点提醒你交报销，票据别忘了带。',
+            'Got it! Reminder set for 10 am tomorrow to file your expenses. Bring the receipts.',
+          ),
+          _ => null,
+        };
+        return line ??
+            t(
+              '明天上午 10 点提醒你交报销，记下了。会按你设的性格来说。',
+              'I’ll remind you to file your expenses at 10 am tomorrow, in the personality you set.',
+            );
+    }
+  }
+
+  Widget _strength(Persona persona) => NovaSection(
+    header: t('个性浓度', 'How much personality'),
+    surface: Nova.sheetCell,
+    children: [
+      Container(
+        color: Nova.sheetCell,
+        padding: const EdgeInsets.all(10),
+        child: CupertinoSlidingSegmentedControl<PersonaStrength>(
+          key: const ValueKey('persona.strength'),
+          groupValue: persona.strength,
+          children: {
+            PersonaStrength.off: Text(t('不加', 'None')),
+            PersonaStrength.light: Text(t('一点点', 'A little')),
+            PersonaStrength.standard: Text(t('满满', 'Full')),
+          },
+          onValueChanged: _setStrength,
+        ),
+      ),
+      Container(
+        key: const ValueKey('persona.strength.example'),
+        color: Nova.sheetCell,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+        child: Text(
+          _strengthLine(persona),
+          style: TextStyle(color: Nova.text, fontSize: 15, height: 1.4),
+        ),
+      ),
+    ],
   );
 
   Widget _portrait() {
@@ -971,7 +1065,7 @@ class _PersonaPageState extends State<PersonaPage> {
                     const SizedBox(height: 2),
                     Text(
                       t(
-                        '在体验 Space 里，不动你的数据',
+                        '在体验空间里，不动你的数据',
                         'In a sample Space; your data stays as is',
                       ),
                       style: TextStyle(color: Nova.secondary, fontSize: 12),

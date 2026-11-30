@@ -74,7 +74,7 @@ SpaceClientState seededState({bool online = true, String? error}) {
       'goals': [
         {
           'id': 'g1',
-          'title': '把 Space 客户端做漂亮',
+          'title': '把空间客户端做漂亮',
           'note': '',
           'status': 'active',
           'version': 1,
@@ -98,7 +98,7 @@ SpaceClientState seededState({bool online = true, String? error}) {
       ],
       'ideas': <Map<String, dynamic>>[],
       'notifications': [
-        {'id': 'n1', 'title': 'Host 已完成处理', 'body': '三份采集内容已整理为资料。'},
+        {'id': 'n1', 'title': '电脑已完成处理', 'body': '三份采集内容已整理为资料。'},
       ],
       'feed': [
         {'id': 'f1', 'title': '今日简报', 'body': '明天上海多云，14–21°C，下午有短时阵雨，出门带伞。'},
