@@ -169,4 +169,54 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: DevTestCasesPage(onRun: (_) {})));
     expect(find.byKey(const ValueKey('dev-seed-import')), findsNothing);
   });
+
+  testWidgets('seed with calendar_events syncs phone calendar after Space open', (
+    tester,
+  ) async {
+    List<DemoCalendarEvent>? synced;
+    pickDemoSeed = () async => jsonEncode({
+      'pack_id': 'cal',
+      'language': 'zh',
+      'conversations': [
+        {
+          'id': 'chat:main',
+          'turns': [
+            {
+              'days_ago': -1,
+              'clock': '09:00',
+              'user': '晚上七点半上课',
+              'assistant': '好。',
+            },
+          ],
+        },
+      ],
+      'calendar_events': [
+        {'title': '口语课', 'day_offset': 0, 'clock': '19:30'},
+        {'title': '游泳', 'day_offset': 1, 'clock': '18:30'},
+      ],
+    });
+    syncDemoCalendar = (events) async {
+      synced = events;
+      return (created: 1, skipped: 1, error: 'permission_denied');
+    };
+    addTearDown(() {
+      pickDemoSeed = () async => null;
+      syncDemoCalendar = syncDemoCalendarEvents;
+    });
+    final scope = DemoSeedScope(
+      open: (_, _) async => true,
+      child: const SizedBox(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevTestCasesPage(onRun: (_) {}, seeds: scope),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('dev-seed-import')));
+    await tester.pumpAndSettle();
+    expect(synced?.map((e) => e.title), ['口语课', '游泳']);
+    expect(find.textContaining('1 条手机日程'), findsOneWidget);
+    expect(find.textContaining('1 条日程已存在跳过'), findsOneWidget);
+    expect(find.textContaining('permission_denied'), findsOneWidget);
+  });
 }

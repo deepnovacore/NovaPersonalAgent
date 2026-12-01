@@ -2,9 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../agent/local_agent.dart';
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/schedule_repository.dart';
 import '../agent_core/schedule_time.dart';
@@ -17,13 +21,32 @@ import '../context/timeline_brief.dart';
 import '../context/timeline_time.dart';
 import '../conversation/local_conversation_store.dart';
 import '../memory/local_memory_store.dart';
+import '../memory/memory_tool_history.dart' show isLiveOnlyTool;
 import '../persona/profile_remark.dart';
 import '../persona/user_name.dart';
 import '../personal/life_reducer.dart';
-import '../personal/local_diary.dart' show diaryDay;
+import '../personal/local_diary.dart' show DiaryMood, diaryDay;
 import '../personal/local_life.dart';
 import '../space/space_identity.dart';
 import '../space/space_storage.dart';
+import '../ui/native_abilities.dart'
+    show nativeCalendarSupported, saveNativeCalendar;
+
+final class DemoCalendarEvent {
+  const DemoCalendarEvent({
+    required this.title,
+    required this.start,
+    required this.end,
+    this.location,
+    this.note,
+    this.alarmMinutes,
+  });
+
+  final String title;
+  final DateTime start, end;
+  final String? location, note;
+  final int? alarmMinutes;
+}
 
 final class DemoArtifact {
   const DemoArtifact({
@@ -87,6 +110,7 @@ final class DemoSeed {
     this.hasObservedMemories = false,
     this.artifacts = const [],
     this.schedules = const [],
+    this.calendarEvents = const [],
     this.weekdayMismatch,
   });
 
@@ -106,12 +130,14 @@ final class DemoSeed {
   final int? latestMessageEpochMs;
   final List<DemoArtifact> artifacts;
   final List<DemoSchedule> schedules;
+  final List<DemoCalendarEvent> calendarEvents;
 
   /// Messages written, and turns left out because they would lie in the future.
   final int turns, skipped, timelineCount, diaryCount;
   final bool hasObservedMemories;
   int get artifactCount => artifacts.length;
   int get scheduleCount => schedules.length;
+  int get calendarEventCount => calendarEvents.length;
 
   /// The weekday the pack was written for, when today is another one.
   final String? weekdayMismatch;
@@ -185,11 +211,19 @@ final class DemoSeed {
       final messages = <Map<String, dynamic>>[];
       final rows = rawTurns.cast<Map>().toList()
         ..sort((a, b) => at(a).compareTo(at(b)));
-      for (final turn in rows) {
+      for (final (turnIndex, turn) in rows.indexed) {
         final sent = at(turn);
         final user = turn['user'], reply = turn['assistant'];
         if (user is! String || reply is! String || user.trim().isEmpty) {
           throw FormatException('bad_turn', jsonEncode(turn));
+        }
+        final rawTools = turn['tools'];
+        if (rawTools != null && rawTools is! List) {
+          throw FormatException('bad_turn_tools', jsonEncode(turn));
+        }
+        final turnTools = rawTools as List? ?? const [];
+        if (turnTools.length > 10) {
+          throw FormatException('too_many_turn_tools', id);
         }
         if (!seen.add(sent)) {
           // Chat id and time identify a message for the diary's evidence.
@@ -222,13 +256,78 @@ final class DemoSeed {
             sent.millisecondsSinceEpoch > latestMessageEpochMs) {
           latestMessageEpochMs = sent.millisecondsSinceEpoch;
         }
-        messages
-          ..add({'role': 'user', 'content': user, 'time': sentIso})
-          ..add({
-            'role': 'assistant',
-            'content': reply,
-            'time': iso(sent.add(_replyDelay)),
-          });
+        messages.add({'role': 'user', 'content': user, 'time': sentIso});
+        for (final (toolIndex, rawTool) in turnTools.indexed) {
+          if (rawTool is! Map ||
+              rawTool['name'] is! String ||
+              (rawTool['name'] as String).trim().isEmpty) {
+            throw FormatException('bad_turn_tools', jsonEncode(turn));
+          }
+          final toolName = (rawTool['name'] as String).trim();
+          final wireName = toolName.replaceAll('.', '_');
+          if (isLiveOnlyTool(toolName) || isLiveOnlyTool(wireName)) {
+            throw FormatException('redacted_demo_tool', toolName);
+          }
+          final rawArgs = rawTool['arguments'];
+          if (rawArgs != null && rawArgs is! Map) {
+            throw FormatException('bad_turn_tools', toolName);
+          }
+          final rawStatus = rawTool['status'] ?? 'completed';
+          if (rawStatus is! String || rawStatus.trim().isEmpty) {
+            throw FormatException('bad_turn_tools', toolName);
+          }
+          final rawSummary = rawTool['summary'];
+          if (rawSummary != null && rawSummary is! String) {
+            throw FormatException('bad_turn_tools', toolName);
+          }
+          final rawData = rawTool['data'];
+          if (rawData != null && rawData is! Map) {
+            throw FormatException('bad_turn_tools', toolName);
+          }
+          final rawNarration = rawTool['narration'];
+          if (rawNarration != null && rawNarration is! String) {
+            throw FormatException('bad_turn_tools', toolName);
+          }
+          final callId = 'demo_tool_${id}_${turnIndex}_$toolIndex';
+          final callTime = sent.add(Duration(seconds: 4 + toolIndex * 3));
+          final resultTime = callTime.add(const Duration(seconds: 1));
+          final data = <String, dynamic>{
+            if (rawData is Map)
+              for (final e in rawData.entries) '${e.key}': e.value,
+            if (rawSummary is String && rawSummary.trim().isNotEmpty)
+              'summary': rawSummary.trim(),
+          };
+          messages
+            ..add({
+              'role': 'assistant',
+              'content': '',
+              if (rawNarration is String && rawNarration.trim().isNotEmpty)
+                'reasoning_content': rawNarration.trim(),
+              'tool_calls': [
+                {
+                  'id': callId,
+                  'type': 'function',
+                  'function': {
+                    'name': toolName,
+                    'arguments': jsonEncode(rawArgs ?? const <String, dynamic>{}),
+                  },
+                },
+              ],
+              'time': iso(callTime),
+            })
+            ..add({
+              'role': 'tool',
+              'tool_call_id': callId,
+              'tool_name': toolName,
+              'content': jsonEncode({'status': rawStatus.trim(), 'data': data}),
+              'time': iso(resultTime),
+            });
+        }
+        messages.add({
+          'role': 'assistant',
+          'content': reply,
+          'time': iso(sent.add(_replyDelay)),
+        });
         turns++;
       }
       conversations.add({'id': id, 'backend': 'local', 'messages': messages});
@@ -447,14 +546,50 @@ final class DemoSeed {
       final operation = 'demo.$pack.life.$index';
       final reduced = reduceLife(state, input, operation);
       final created = iso(at(row));
-      final result = Map<String, dynamic>.of(reduced.result)
+      var updated = created;
+      var result = Map<String, dynamic>.of(reduced.result)
         ..['created_at'] = created
         ..['updated_at'] = created;
       state = reduced.state;
+      final status = row['status'];
+      if (status != null) {
+        if (status is! String) {
+          throw FormatException('bad_life_status', jsonEncode(row));
+        }
+        final statusOp = '$operation.status';
+        final statusInput = <String, dynamic>{
+          'op': 'update',
+          'kind': row['kind'],
+          'id': result['id'],
+          'expected_version': 1,
+          'status': status,
+        };
+        try {
+          final nextReduced = reduceLife(state, statusInput, statusOp);
+          state = nextReduced.state;
+          if (row['completed_days_ago'] != null) {
+            updated = iso(
+              at({
+                'days_ago': row['completed_days_ago'],
+                'clock': row['completed_clock'] ?? row['clock'] ?? '09:00',
+              }),
+            );
+          }
+          result = Map<String, dynamic>.of(nextReduced.result)
+            ..['created_at'] = created
+            ..['updated_at'] = updated;
+          receipts[statusOp] = {
+            'hash': lifeFingerprint(statusInput),
+            'result': result,
+          };
+        } on StateError catch (e) {
+          throw FormatException('bad_life_status', e.message);
+        }
+      }
       for (final item in state[lifeCollection(row['kind'] as String)] as List) {
         if (item['id'] == result['id']) {
           item['created_at'] = created;
-          item['updated_at'] = created;
+          item['updated_at'] = updated;
         }
       }
       receipts[operation] = {'hash': lifeFingerprint(input), 'result': result};
@@ -591,10 +726,15 @@ final class DemoSeed {
         if (sources.isEmpty) {
           throw FormatException('diary_no_sources', day);
         }
+        final rawMood = row['mood'];
+        if (rawMood != null && DiaryMood.parse(rawMood) == null) {
+          throw FormatException('bad_diary_mood', day);
+        }
         diaryEntries.add({
           'id': 'demo-$pack-$day',
           'day': day,
           'text': (row['text'] as String).trim(),
+          if (rawMood is String) 'mood': rawMood,
           'sources': sources,
         });
       }
@@ -794,22 +934,31 @@ final class DemoSeed {
             throw FormatException('bad_timeline_temporal', key);
           }
 
-          final brief = normalizeTimelineBrief(
-            {
-              'kind': card['kind'],
-              'category': card['category'],
-              'title': card['title'],
-              'status_label': card['status_label'] ?? '',
-              'facts': resolvedFacts,
-              'why_now': card['why_now'],
-              'next_steps': card['next_steps'] ?? const <dynamic>[],
-              'uncertainty': card['uncertainty'] ?? '',
-              'temporal': groundedTemporal,
-            },
-            evidenceIds,
-            originalsById,
-            strict: true,
-          );
+          final Map<String, dynamic> brief;
+          try {
+            brief = normalizeTimelineBrief(
+              {
+                'kind': card['kind'],
+                'category': card['category'],
+                'title': card['title'],
+                'status_label': card['status_label'] ?? '',
+                'facts': resolvedFacts,
+                'why_now': card['why_now'],
+                'next_steps': card['next_steps'] ?? const <dynamic>[],
+                'uncertainty': card['uncertainty'] ?? '',
+                'temporal': groundedTemporal,
+                if (card.containsKey('actions')) 'actions': card['actions'],
+                if (card.containsKey('question')) 'question': card['question'],
+                if (card.containsKey('people')) 'people': card['people'],
+                if (card.containsKey('closing')) 'closing': card['closing'],
+              },
+              evidenceIds,
+              originalsById,
+              strict: true,
+            );
+          } on ProfileValidationFailure catch (e) {
+            throw FormatException('invalid_profile', '$e');
+          }
           var maxCreatedAt = 0;
           for (final rec in citedRecords) {
             final ms = rec['created_at'] as int;
@@ -870,6 +1019,56 @@ final class DemoSeed {
       userName = value.trim();
     }
 
+    // Optional system calendar events written directly on import.
+    final calendarEvents = <DemoCalendarEvent>[];
+    if (seed['calendar_events'] != null && seed['calendar_events'] is! List) {
+      throw const FormatException('bad_calendar_event');
+    }
+    for (final (index, rawEvent)
+        in (seed['calendar_events'] as List? ?? const []).indexed) {
+      if (rawEvent is! Map) {
+        throw FormatException('bad_calendar_event', '$index');
+      }
+      final title = rawEvent['title'];
+      if (title is! String || title.trim().isEmpty || title.trim().length > 200) {
+        throw FormatException('bad_calendar_event', '$index');
+      }
+      final offsetKey = rawEvent.containsKey('day_offset')
+          ? 'day_offset'
+          : 'days_ago';
+      if (rawEvent[offsetKey] is! int) {
+        throw FormatException('bad_calendar_event', '$index');
+      }
+      final start = at(rawEvent, key: offsetKey);
+      final duration = rawEvent['duration_minutes'] ?? 60;
+      if (duration is! int || duration < 5 || duration > 1440) {
+        throw FormatException('bad_calendar_event', '$index');
+      }
+      final location = rawEvent['location'];
+      if (location != null &&
+          (location is! String || location.trim().length > 200)) {
+        throw FormatException('bad_calendar_event', '$index');
+      }
+      final note = rawEvent['note'];
+      if (note != null && (note is! String || note.trim().length > 4000)) {
+        throw FormatException('bad_calendar_event', '$index');
+      }
+      final alarm = rawEvent['alarm_minutes'];
+      if (alarm != null && (alarm is! int || alarm < 0 || alarm > 10080)) {
+        throw FormatException('bad_calendar_event', '$index');
+      }
+      calendarEvents.add(
+        DemoCalendarEvent(
+          title: title.trim(),
+          start: start,
+          end: start.add(Duration(minutes: duration)),
+          location: (location as String?)?.trim(),
+          note: (note as String?)?.trim(),
+          alarmMinutes: alarm as int?,
+        ),
+      );
+    }
+
     final today = _weekdays[local.weekday - 1];
     final assumed = seed['assumes_today'];
     return DemoSeed(
@@ -899,6 +1098,7 @@ final class DemoSeed {
       hasObservedMemories: observedCount > 0,
       artifacts: artifacts,
       schedules: schedules,
+      calendarEvents: calendarEvents,
       weekdayMismatch: assumed is String && assumed != today ? assumed : null,
     );
   }
@@ -1185,4 +1385,112 @@ Future<bool> openDemoSeed(DemoSeedScope scope, DemoSeed seed) {
     device: newSpaceId(),
   );
   return scope.open(space, () => seed.writeInto(space));
+}
+
+const _calendarPermissionErrors = {
+  'calendar_permission_required',
+  'permission_denied',
+  'permission_required_in_settings',
+};
+
+String _calendarEventKey(String title, DateTime start) =>
+    '${title.trim()}|${start.toUtc().millisecondsSinceEpoch ~/ 60000}';
+
+/// Writes [events] straight into the device's system Calendar via the native
+/// bridge (`requestPermission`, `query`, `save`). Duplicate title + start-minute
+/// events are skipped when Calendar read access is available; errors are
+/// returned rather than thrown so Space seeding is never aborted.
+Future<({int created, int skipped, String? error})> syncDemoCalendarEvents(
+  List<DemoCalendarEvent> events, {
+  LocalAgent? agent,
+  TargetPlatform? platform,
+}) async {
+  if (events.isEmpty ||
+      !nativeCalendarSupported(platform ?? defaultTargetPlatform)) {
+    return (created: 0, skipped: 0, error: null);
+  }
+  final localAgent = agent ?? const NativeLocalAgent();
+  try {
+    await localAgent.call('requestPermission', {'permission': 'calendar'});
+  } on PlatformException catch (e) {
+    return (created: 0, skipped: 0, error: e.code);
+  } catch (_) {
+    return (created: 0, skipped: 0, error: 'calendar_unavailable');
+  }
+
+  final existing = <String>{};
+  var minStart = events.first.start;
+  var maxEnd = events.first.end;
+  for (final event in events.skip(1)) {
+    if (event.start.isBefore(minStart)) minStart = event.start;
+    if (event.end.isAfter(maxEnd)) maxEnd = event.end;
+  }
+  try {
+    final queried = await localAgent.call('query', {
+      'scope': 'calendar',
+      'start': minStart.subtract(const Duration(days: 1)).toUtc().toIso8601String(),
+      'end': maxEnd.add(const Duration(days: 1)).toUtc().toIso8601String(),
+      'request_permission': false,
+    });
+    if (queried is Map &&
+        queried['available'] == true &&
+        queried['items'] is List) {
+      for (final item in queried['items'] as List) {
+        if (item is! Map) continue;
+        final title = item['title'];
+        final rawStart = item['start'];
+        if (title is String && rawStart is String) {
+          final parsed = DateTime.tryParse(rawStart);
+          if (parsed != null) {
+            existing.add(_calendarEventKey(title, parsed));
+          }
+        }
+      }
+    }
+  } catch (_) {
+    // Write-only access or query failure: still try creating events below.
+  }
+
+  var created = 0, skipped = 0;
+  String? firstError;
+  for (final event in events) {
+    final key = _calendarEventKey(event.title, event.start);
+    if (existing.contains(key)) {
+      skipped++;
+      continue;
+    }
+    try {
+      final result = await saveNativeCalendar(localAgent, {
+        'scope': 'calendar',
+        'action': {
+          'tool': 'calendar',
+          'input': {
+            'op': 'create',
+            'title': event.title,
+            'start': event.start.toUtc().toIso8601String(),
+            'end': event.end.toUtc().toIso8601String(),
+            if (event.location != null && event.location!.isNotEmpty)
+              'location': event.location,
+            if (event.note != null && event.note!.isNotEmpty)
+              'note': event.note,
+            if (event.alarmMinutes != null)
+              'alarm_minutes': event.alarmMinutes,
+          },
+        },
+      });
+      if (result['status'] == 'completed') {
+        created++;
+        existing.add(key);
+      } else {
+        final reason = result['reason']?.toString() ?? 'save_failed';
+        if (_calendarPermissionErrors.contains(reason)) {
+          return (created: created, skipped: skipped, error: reason);
+        }
+        firstError ??= reason;
+      }
+    } catch (e) {
+      firstError ??= e.toString();
+    }
+  }
+  return (created: created, skipped: skipped, error: firstError);
 }
