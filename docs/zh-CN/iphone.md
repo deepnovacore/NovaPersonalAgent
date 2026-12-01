@@ -54,3 +54,20 @@ NovaCore 会返回一张 JPEG（最长边不超过 640 px，小于 64 KiB）以�
 - Client Space 的实时语音需要 Host 在线且 relay 提供媒体转发，默认仅所有者可以发起。没有通话按钮时请使用听写。详见 [Space / Host / Client 部署与使用](space-host-client.md#实时语音可选)。
 - 暂不支持持续的手机摄像头、屏幕共享与后台语音唤醒词。
 - Host 丢失即对应 Client Space 丢失（不提供云端备份或自动主备切换）。
+
+## NearSide 技术拆解
+
+下表给出每条 claim 对应的源码位置，路径都相对于 `clients/flutter/`。
+
+| 模块 | iOS | Android / 两端共用 |
+|---|---|---|
+| 端侧 LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift`、`MiniCPMV/` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
+| 模型目录 | `assets/local_models/catalog.json`（13 个模型，按平台标注最低内存） | 共用 |
+| 离线通话 | `lib/voice/cascaded/cascaded_voice_provider.dart`、`vad_endpointing.dart` | `packages/nova_local_ai/lib/src/{speech,vad}.dart` |
+| Linux | `ios/Runner/NovaWorkspaceBridge.swift`、`ios/Vendor/OpenMinis/` | `android/…/LinuxWorkspaceHost.kt`（PRoot） |
+| 浏览器 | `ios/Runner/BrowserWebHost.swift`、`lib/ui/browser_pip.dart` | `android/…/BrowserWebHost.kt` |
+| 操控手机 | `ios/Runner/SendToNovaIntent.swift`、`ios/NovaShareExtension/` | `android/…/phone/a11y/`、`calls/NovaInCallService.kt` |
+| 记忆 | `lib/memory/local_memory_observer.dart`、`lib/context/` | 共用 |
+| 相册 | `ios/Runner/PhotoInsight.swift` | 端侧 VLM |
+
+**代价也说清楚。** iSH 在用户态模拟 x86，没有 JIT，所以 shell 很慢，每一步要按秒算，不是毫秒。MLX 只能在 App 处于前台时运行。端侧模型只负责聊天，不调用工具。
