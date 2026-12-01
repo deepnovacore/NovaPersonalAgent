@@ -113,8 +113,19 @@ void main() {
             tester.getTopLeft(after).dy - tester.getBottomLeft(before).dy;
         // The saved page's card follows its run instead of splitting it.
         expect(find.byType(ToolTimeline), findsNWidgets(2));
-        expect(gap(tools.at(0), thoughts.at(0)), closeTo(8, .01));
-        expect(gap(thoughts.at(0), reply('Tool preamble')), closeTo(8, .01));
+        // The first run and Think C lead to the preamble: they sit on top
+        // of its card, steps first, then the thought, then the words.
+        Finder inCard(Finder f) =>
+            find.descendant(of: reply('Tool preamble'), matching: f);
+        expect(inCard(tools.at(0)), findsOneWidget);
+        expect(inCard(thoughts.at(0)), findsOneWidget);
+        expect(gap(tools.at(0), thoughts.at(0)), greaterThanOrEqualTo(0));
+        expect(
+          gap(thoughts.at(0), find.text('Tool preamble', findRichText: true)),
+          greaterThanOrEqualTo(0),
+        );
+        // The second run ends in a thought, not words: both stay on the
+        // ground with symmetric gaps.
         expect(gap(reply('Tool preamble'), tools.at(1)), closeTo(8, .01));
         expect(gap(tools.at(1), thoughts.at(1)), closeTo(8, .01));
         // Messages carry no action row: every text keeps 24 px below it.
@@ -126,7 +137,7 @@ void main() {
           (widget) =>
               widget is Container && widget.constraints?.maxWidth == 300,
         );
-        expect(gap(users.first, tools.at(0)), closeTo(24, .01));
+        expect(gap(users.first, reply('Tool preamble')), closeTo(24, .01));
         // The saved page's card closes the turn, under its last reply.
         final card = find.byKey(
           const ValueKey('reply.file:/workspace/page.html'),

@@ -205,12 +205,10 @@ BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
     bottomLeft: Radius.circular(NovaRadius.bubble),
     bottomRight: Radius.circular(6),
   ),
-  border: Border.all(
-    color: Nova.accent.withValues(
-      alpha: MediaQuery.highContrastOf(context) ? 1 : (Nova.dark ? .25 : .14),
-    ),
-    width: .6,
-  ),
+  // The fill alone sets it apart; high contrast adds an edge.
+  border: MediaQuery.highContrastOf(context)
+      ? Border.all(color: Nova.accent, width: .6)
+      : null,
 );
 
 /// Keeps [Nova.dark] in step with the platform and rebuilds the whole tree

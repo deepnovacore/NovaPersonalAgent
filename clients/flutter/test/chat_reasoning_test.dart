@@ -115,6 +115,12 @@ Future<void> _pumpPanel(WidgetTester tester, AgentCoreHost host, String id) {
   );
 }
 
+/// The thinking line's accessibility hint (it has no visible tooltip, which
+/// would take the reply card's long press).
+Finder _hint(String hint) => find.byWidgetPredicate(
+  (widget) => widget is Semantics && widget.properties.tooltip == hint,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -340,10 +346,10 @@ void main() {
     // Collapsed by default: only the last line summary is visible.
     expect(find.text('最后写答案'), findsOneWidget);
     expect(find.textContaining('先分析问题', findRichText: true), findsNothing);
-    await tester.tap(find.byTooltip('查看思考过程'));
+    await tester.tap(_hint('查看思考过程'));
     await tester.pumpAndSettle();
     expect(find.textContaining('先分析问题', findRichText: true), findsOneWidget);
-    expect(find.byTooltip('收起思考过程'), findsOneWidget);
+    expect(_hint('收起思考过程'), findsOneWidget);
   });
 
   testWidgets('tool-call turns show their thinking instead of hiding', (
@@ -431,7 +437,7 @@ void main() {
     expect(find.text('思考'), findsOneWidget);
     expect(find.text('第二步'), findsOneWidget);
     expect(find.textContaining('第一步', findRichText: true), findsNothing);
-    await tester.tap(find.byTooltip('查看思考过程'));
+    await tester.tap(_hint('查看思考过程'));
     await tester.pumpAndSettle();
     expect(find.textContaining('第一步', findRichText: true), findsOneWidget);
   });
@@ -459,10 +465,10 @@ void main() {
     expect(find.text('last line'), findsOneWidget);
     expect(find.text('1m 15s'), findsOneWidget);
     expect(find.byType(SelectableText), findsNothing);
-    await tester.tap(find.byTooltip('Show thinking'));
+    await tester.tap(_hint('Show thinking'));
     await tester.pumpAndSettle();
     expect(find.byType(SelectableText), findsOneWidget);
     expect(find.textContaining('line one', findRichText: true), findsOneWidget);
-    expect(find.byTooltip('Hide thinking'), findsOneWidget);
+    expect(_hint('Hide thinking'), findsOneWidget);
   });
 }
