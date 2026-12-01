@@ -1,9 +1,8 @@
 <!-- Keep in sync with README.zh-CN.md -->
-<!-- DRAFT 1.1.0 (feat/ios-launch): image paths under assets/gallery/launch/ are placeholders until the launch capture lands; numbers marked TBD come from device runs. -->
 
 <div align="center">
 
-<img src="assets/brand/npa-header.svg" alt="NearSide by Nova Personal Agent" width="100%">
+<img src="assets/brand/npa-header.svg" alt="Nova Personal Agent — Understands you. Interacts in real time." width="100%">
 
 <a href="README.md"><ins>English</ins></a> | <a href="README.zh-CN.md"><ins>简体中文</ins></a>
 
@@ -11,36 +10,30 @@
 [![License](https://img.shields.io/badge/License-GPL-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/deepnovacore/NovaPersonalAgent?label=Release)](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20·%20TestFlight-000000?logo=apple)](https://testflight.apple.com/join/eQrtvXYJ)
-[![Android](https://img.shields.io/badge/Android-arm64%20APK-3DDC84?logo=android&logoColor=white)](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)
+[![Android](https://img.shields.io/badge/Android-arm64%20APK-3DDC84?logo=android&logoColor=white)](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)<br>
+[![Node.js](https://img.shields.io/badge/Node.js-22.13%2B-339933.svg)](package.json)
+[![NPM](https://img.shields.io/npm/d18m/nova-personal-agent?logo=npm&label=NPM)](https://npm-stat.com/charts.html?package=nova-personal-agent)
+[![Website](https://img.shields.io/badge/Website-Project-222222?logo=github)](https://deepnovacore.github.io/NovaPersonalAgent/)
+[![YouTube](https://img.shields.io/badge/YouTube-Video-FF0000?logo=youtube&logoColor=white)](https://youtu.be/3qyZupBgOEs)
 
-## The first AI agent that lives entirely in your phone.
+**Nova Personal Agent (NPA) is a voice-first and local-first open-source personal agent. It talks while it works, understands you over time, runs locally and freely (mobile-native and pc-native, no cloud computer required).**
 
-**NearSide** puts a real Linux, a real browser and an offline voice inside your iPhone.<br>
-Airplane mode? Nova keeps talking, remembering and working. Open source, and not neutered for the App Store.
 
-[**TestFlight (iOS)**](https://testflight.apple.com/join/eQrtvXYJ) · [**Android APK**](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) · [Build from source](#33-build-from-source) · [Under the hood](#4-under-the-hood)
+Nova thinks ahead before you ask, keeps talking while it works, picks up on your phone where your computer left off, and gets to know you better with every conversation. It remembers you, understands the moment, then acts for you on any device. 
+
+**New in 1.1 · NearSide.** The whole agent runtime can now live on your phone: a real Linux, a persistent browser and offline voice calls on iPhone and Android, with no cloud computer. [Join the TestFlight](https://testflight.apple.com/join/eQrtvXYJ).
+
+**[Website](https://deepnovacore.github.io/NovaPersonalAgent/) · [Documentation](docs/en/README.md) · [Product film](https://youtu.be/3qyZupBgOEs)**
+
+[Quickstart](#3-quickstart) · [Highlights](#1-highlights) · [Gallery](#2-gallery) · [iOS (TestFlight)](https://testflight.apple.com/join/eQrtvXYJ) | [Android](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) | [macOS](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg)
 
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/gallery/launch/en/t0-hero.dark.webp">
-  <img src="assets/gallery/launch/en/t0-hero.light.webp" alt="NearSide on iPhone: pick a companion, chat while it runs real tools, Spaces on this phone, an offline voice call in airplane mode, and a profile with sources" width="100%">
-</picture>
+---
 
-<details>
-<summary>Open the five screens at full size</summary>
+https://github.com/user-attachments/assets/3a4bfcee-dcb4-4b12-b03c-cdb0133bffa0
 
-<table>
-  <tr>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a1-meet.webp"><img src="assets/gallery/launch/en/a1-meet.webp" alt="Pick a companion for a new Space" width="100%"></a><br><b>01 · Meet</b><br><sub>Pick a companion</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a2-chat-tools.webp"><img src="assets/gallery/launch/en/a2-chat-tools.webp" alt="Chat with shell.execute steps visible" width="100%"></a><br><b>02 · Chat + tools</b><br><sub><code>shell.execute</code> on the phone</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a3-spaces.webp"><img src="assets/gallery/launch/en/a3-spaces.webp" alt="Drawer with several Spaces on this phone" width="100%"></a><br><b>03 · Spaces</b><br><sub>All on this phone</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a4-offline-call.webp"><img src="assets/gallery/launch/en/a4-offline-call.webp" alt="Offline voice call in airplane mode" width="100%"></a><br><b>04 · Offline call ✈</b><br><sub>SenseVoice · Kokoro · MLX</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a5-profile.webp"><img src="assets/gallery/launch/en/a5-profile.webp" alt="Profile entries with sources and forget controls" width="100%"></a><br><b>05 · Knows you</b><br><sub>Cited, editable, forgettable</sub></td>
-  </tr>
-</table>
-
-</details>
+<sub>Product film, recorded on persona accounts. More stills in the [gallery](#2-gallery); clips on the [website](https://deepnovacore.github.io/NovaPersonalAgent/#gallery).</sub>
 
 ## News
 
@@ -61,7 +54,23 @@ Airplane mode? Nova keeps talking, remembering and working. Open source, and not
 
 </details>
 
-## 1. What lives on your phone
+## 1. Highlights
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture/nova-overview.en.dark.svg">
+  <img src="assets/architecture/nova-overview.en.light.svg" alt="Nova architecture: devices, Space, conversation, task coordination and specialist executors" width="100%">
+</picture>
+
+Your context informs the conversation; the front brain coordinates work with the back brain. Nova checks results and speaks when it matters.
+
+- **Proactive.** Nova chooses what matters and when to speak, and drafts instead of sending.
+- **Memory.** A source-backed Timeline and Profile grow as you talk; every memory can be traced, edited or forgotten.
+- **Voice-first.** Full-duplex voice: a front brain that talks and a back brain that works.
+- **Local-first.** Your Space lives on a Host you control; devices sync through an end-to-end encrypted relay, either self-hosted or set up automatically over your Tailscale network. Voice can stay local too: one Docker command runs ASR, LLM and TTS on your Mac ([guide](docs/en/deployment/mac-local-voice.md)).
+
+[How Nova works](docs/en/architecture.md) · [Task controls](docs/en/tasks.md) · [Executors](docs/en/executors/overview.md) · [Source permissions](docs/en/sources-and-connectors.md)
+
+### 1.1 NearSide on iPhone and Android
 
 To our knowledge, NearSide is the first agent whose whole runtime (shell, files, browser, memory, voice) runs on the phone itself. You don't need a cloud computer or a remote sandbox. It may also be the most capable local agent on iOS. Judge for yourself:
 
@@ -80,47 +89,53 @@ To our knowledge, NearSide is the first agent whose whole runtime (shell, files,
 
 **Same agent, two OS philosophies.** On iOS, the system invites Nova in through Share, Intents and Shortcuts. On Android, Nova can do the tapping for you, on a virtual screen you can watch and stop.
 
-<table>
-  <tr>
-    <td width="33%" align="center" valign="top"><img src="assets/gallery/launch/en/d1-android-a11y.webp" alt="Android supervised GUI-use on a virtual screen" width="100%"><br><b>Supervised GUI-use</b><br><sub>AccessibilityService</sub></td>
-    <td width="33%" align="center" valign="top"><img src="assets/gallery/launch/en/d2-android-proot.webp" alt="Android PRoot Linux shell" width="100%"><br><b>Linux shell</b><br><sub>PRoot · /workspace</sub></td>
-    <td width="33%" align="center" valign="top"><img src="assets/gallery/launch/en/d3-android-call.webp" alt="Android offline voice call" width="100%"><br><b>Offline call</b><br><sub>sherpa-onnx · llama.cpp</sub></td>
-  </tr>
-</table>
+Which code implements each row: [NearSide under the hood](docs/en/iphone.md#nearside-under-the-hood).
 
 ## 2. Gallery
 
-Recorded on a Release build with a demo persona. Tap any screen to open it at full size.
+NearSide on iPhone, recorded on a Release build with a demo persona. Tap any screen to open it at full size.
 
 <table>
   <tr>
-    <td width="25%" align="center" valign="top"><a href="assets/gallery/launch/en/b1-browser.webp"><img src="assets/gallery/launch/en/b1-browser.webp" alt="Agent browsing a job site in a persistent WKWebView with picture-in-picture" width="100%"></a><br><b>Browses for you</b><br><sub>WKWebView · PiP · takeover</sub></td>
-    <td width="25%" align="center" valign="top"><a href="assets/gallery/launch/en/b2-pdf-docx.webp"><img src="assets/gallery/launch/en/b2-pdf-docx.webp" alt="Reading a PDF and writing a docx with Python inside the phone" width="100%"></a><br><b>PDF in, .docx out</b><br><sub>Python on iSH Alpine</sub></td>
-    <td width="25%" align="center" valign="top"><a href="assets/gallery/launch/en/b3-artifacts.webp"><img src="assets/gallery/launch/en/b3-artifacts.webp" alt="Generated files in Artifacts" width="100%"></a><br><b>Artifacts</b><br><sub><code>/workspace/outputs</code></sub></td>
-    <td width="25%" align="center" valign="top"><a href="assets/gallery/launch/en/b4-schedules.webp"><img src="assets/gallery/launch/en/b4-schedules.webp" alt="Scheduled agent tasks" width="100%"></a><br><b>Runs on a schedule</b><br><sub>Background refresh</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a1-meet.webp"><img src="assets/gallery/launch/en/a1-meet.webp" alt="Meet" width="100%"></a><br><b>Meet</b><br><sub>Pick a companion</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a2-chat-tools.webp"><img src="assets/gallery/launch/en/a2-chat-tools.webp" alt="Chat + tools" width="100%"></a><br><b>Chat + tools</b><br><sub>Real tool calls on the phone</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a3-spaces.webp"><img src="assets/gallery/launch/en/a3-spaces.webp" alt="Spaces" width="100%"></a><br><b>Spaces</b><br><sub>All on this phone</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a4-offline-call.webp"><img src="assets/gallery/launch/en/a4-offline-call.webp" alt="Offline call ✈" width="100%"></a><br><b>Offline call ✈</b><br><sub>SenseVoice · Kokoro · MLX</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a5-profile.webp"><img src="assets/gallery/launch/en/a5-profile.webp" alt="Knows you" width="100%"></a><br><b>Knows you</b><br><sub>Cited, editable, forgettable</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b1-browser.webp"><img src="assets/gallery/launch/en/b1-browser.webp" alt="Browses for you" width="100%"></a><br><b>Browses for you</b><br><sub>WKWebView · live PiP</sub></td>
+    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b1-takeover.webp"><img src="assets/gallery/launch/en/b1-takeover.webp" alt="Hands you the step" width="100%"></a><br><b>Hands you the step</b><br><sub>Your input never reaches Nova</sub></td>
+    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b3-artifacts.webp"><img src="assets/gallery/launch/en/b3-artifacts.webp" alt="Artifacts" width="100%"></a><br><b>Artifacts</b><br><sub><code>/workspace/outputs</code></sub></td>
   </tr>
   <tr>
-    <td width="25%" align="center" valign="top"><a href="assets/gallery/launch/en/b5-timeline.webp"><img src="assets/gallery/launch/en/b5-timeline.webp" alt="Timeline with cited entries" width="100%"></a><br><b>Timeline</b><br><sub>Every entry has a source</sub></td>
-    <td width="25%" align="center" valign="top"><a href="assets/gallery/launch/en/b6-diary.webp"><img src="assets/gallery/launch/en/b6-diary.webp" alt="Diary written from your day" width="100%"></a><br><b>Diary</b><br><sub>Written from your day</sub></td>
-    <td width="25%" align="center" valign="top"><a href="assets/gallery/launch/en/b7-settings.webp"><img src="assets/gallery/launch/en/b7-settings.webp" alt="Settings: on-device models, providers, MCP" width="100%"></a><br><b>Your models, your keys</b><br><sub>On-device · BYOK · MCP</sub></td>
-    <td width="25%" valign="top">
-      <b>What runs where</b><br><br>
-      <sub>
-      Chat brain: <code>MLX</code> / <code>llama.cpp</code> · on phone<br>
-      Voice: <code>sherpa-onnx</code> · on phone<br>
-      Shell: <code>iSH Alpine</code> / <code>PRoot</code> · on phone<br>
-      Browser: <code>WKWebView</code> · on phone<br>
-      Photos: <code>Apple Vision</code> · on phone<br>
-      Memory: on-device store · on phone<br>
-      Tool brain: <b>your pick</b>
-      </sub>
-    </td>
+    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b4-schedules.webp"><img src="assets/gallery/launch/en/b4-schedules.webp" alt="Runs on a schedule" width="100%"></a><br><b>Runs on a schedule</b><br><sub>Background refresh</sub></td>
+    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b5-timeline.webp"><img src="assets/gallery/launch/en/b5-timeline.webp" alt="Timeline" width="100%"></a><br><b>Timeline</b><br><sub>Every entry has a source</sub></td>
+    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b6-diary.webp"><img src="assets/gallery/launch/en/b6-diary.webp" alt="Diary" width="100%"></a><br><b>Diary</b><br><sub>Written from your day</sub></td>
+  </tr>
+</table>
+
+**Nova on your desktop (v1.0).** Real recordings on persona accounts. Clips and the film are on the [website gallery](https://deepnovacore.github.io/NovaPersonalAgent/#gallery).
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="Nova searching a video and liking it on a Mac" width="100%"></a><br><b>Works your computer</b><br>Searches a video and likes it, in plain view.</td>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-timeline-cited.webp"><img src="assets/gallery/stills/pc-timeline-cited.webp" alt="An answer with citations from the Timeline" width="100%"></a><br><b>Learns you over time</b><br>Answers come with sources.</td>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-draft-unsent.webp"><img src="assets/gallery/stills/pc-draft-unsent.webp" alt="A reply saved to Drafts and not sent" width="100%"></a><br><b>Drafts, never sends</b><br>The reply lands in Drafts. Sending is your call.</td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/phone-mobile-result.webp"><img src="assets/gallery/stills/phone-mobile-result.webp" alt="Nova browsing apps on a virtual phone screen" height="400"></a><br><b>Works your phone</b><br>Browses on a virtual screen. Nothing is ordered without you.</td>
+    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/phone-voice-site.webp"><img src="assets/gallery/stills/phone-voice-site.webp" alt="A website requested by voice on a phone" height="400"></a><br><b>Chat while it works</b><br>Describe a site by voice; keep talking while it builds.</td>
+    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/iphone-feed.webp"><img src="assets/gallery/stills/iphone-feed.webp" alt="iPhone notifications that Nova judged worth sending" height="400"></a><br><b>Proactive</b><br>Only what is worth a nudge.</td>
   </tr>
 </table>
 
 ## 3. Quickstart
 
-### 3.1 iPhone (iOS 17+)
+### 3.1 iPhone and Android
 
 1. Join the [TestFlight beta](https://testflight.apple.com/join/eQrtvXYJ).
 2. Create a Space and pick a companion.
@@ -128,54 +143,11 @@ Recorded on a Release build with a demo persona. Tap any screen to open it at fu
 
 We distribute through TestFlight and source on purpose. App Review would not let an app ship an embedded Linux, a persistent agent browser and an on-device MLX stack together.
 
-### 3.2 Android (arm64)
+**Android (arm64)**
 
 Install the [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk). Phone GUI-use needs the accessibility service and the in-app helper pairing. The app walks you through both.
 
-### 3.3 Build from source
-
-```bash
-git clone https://github.com/deepnovacore/NovaPersonalAgent.git
-cd NovaPersonalAgent
-xcodebuild -downloadComponent MetalToolchain        # MLX needs the Metal toolchain
-export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # keep build outputs on internal storage
-python3 clients/flutter/tool/linux/ios/build_runtime.py --output-root "$NOVA_LINUX_ROOT" --sdk iphoneos
-cd clients/flutter && flutter pub get
-open ios/Runner.xcworkspace                         # set your team, pass NOVA_LINUX_ROOT, run on an iOS 17+ device
-```
-
-The iSH runtime needs Meson, Ninja, `ld.lld` and libarchive ([details](clients/flutter/tool/linux/ios/README.md)). Release archives for TestFlight go through `tool/ios/archive_testflight.sh`. See [mobile docs](docs/en/iphone.md) for signing, the Android build and device tests.
-
-## 4. Under the hood
-
-The table below maps each claim to the code that implements it. Paths are under `clients/flutter/`.
-
-| Piece | iOS | Android / shared |
-|---|---|---|
-| On-device LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift`, `MiniCPMV/` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
-| Model catalog | `assets/local_models/catalog.json` (13 models, RAM floors per platform) | shared |
-| Offline call | `lib/voice/cascaded/cascaded_voice_provider.dart`, `vad_endpointing.dart` | `packages/nova_local_ai/lib/src/{speech,vad}.dart` |
-| Linux | `ios/Runner/NovaWorkspaceBridge.swift`, `ios/Vendor/OpenMinis/` | `android/…/LinuxWorkspaceHost.kt` (PRoot) |
-| Browser | `ios/Runner/BrowserWebHost.swift`, `lib/ui/browser_pip.dart` | `android/…/BrowserWebHost.kt` |
-| Drive the phone | `ios/Runner/SendToNovaIntent.swift`, `ios/NovaShareExtension/` | `android/…/phone/a11y/`, `calls/NovaInCallService.kt` |
-| Memory | `lib/memory/local_memory_observer.dart`, `lib/context/` | shared |
-| Photos | `ios/Runner/PhotoInsight.swift` | on-device VLM |
-
-<!-- TODO(1.1.0): fill from device runs before publishing; drop rows that are not measured. -->
-| Measured | iPhone (TBD) | Android (Xiaomi 14) |
-|---|---|---|
-| Qwen3.5-2B decode | TBD tok/s | TBD tok/s |
-| Offline call, end of speech → first audio | TBD ms | TBD ms |
-| Peak memory during a call | TBD | TBD |
-| `python3 make_docx.py` in the sandbox | TBD s (iSH) | TBD s (PRoot) |
-
-**The trade-offs, honestly.** iSH emulates x86 in user space without JIT, so the shell is slow. Expect seconds per step, not milliseconds. MLX runs only while the app is in the foreground. The on-device models chat but do not call tools.
-
-## 5. Beyond the phone: desktop, Host and CLI
-
-NearSide runs standalone. A desktop Host is optional and adds computer use, coding agents and a Space shared across devices over an end-to-end encrypted relay.
-
-### 5.1 Install and run
+### 3.2 Install and run
 
 **v1.1.0 downloads** — [Release notes and SHA-256 checksums](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0) · [All releases](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)
 
@@ -184,6 +156,8 @@ NearSide runs standalone. A desktop Host is optional and adds computer use, codi
 | macOS · Apple Silicon (arm64) | [DMG (unsigned)](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg) |
 | Windows · x64 | [EXE (unsigned)](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-windows-x64.exe) |
 | Linux · x64 (Ubuntu 22.04+) | [AppImage](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.AppImage) · [deb](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.deb) (unsigned) |
+| iOS · NearSide | [TestFlight](https://testflight.apple.com/join/eQrtvXYJ) |
+| Android · arm64 · NearSide | [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) |
 
 **Or install the CLI with npm** (1.1.0; Node.js 22.13+). The command is `npa`; `novapersonal` still works:
 
@@ -205,7 +179,7 @@ For coding tasks, install and sign in to the coding agent you choose (Codex by d
 
 > A Client Space needs its Host online to chat; a standalone phone Space does not. Losing the Host loses its Space, and switching modes creates a new Space without migrating data. Upgrading from v0.4? Read the [upgrade notes](docs/releases/v1.0.0.md).
 
-### 5.2 Develop from source
+### 3.3 Develop from source
 
 For development from source:
 
@@ -229,7 +203,21 @@ node runtime/dist/src/cli.js demo all
 
 The client includes microphone, sound, settings and external MCP controls.
 
-### 5.3 Support matrix
+**NearSide for iPhone.**
+
+```bash
+git clone https://github.com/deepnovacore/NovaPersonalAgent.git
+cd NovaPersonalAgent
+xcodebuild -downloadComponent MetalToolchain        # MLX needs the Metal toolchain
+export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # keep build outputs on internal storage
+python3 clients/flutter/tool/linux/ios/build_runtime.py --output-root "$NOVA_LINUX_ROOT" --sdk iphoneos
+cd clients/flutter && flutter pub get
+open ios/Runner.xcworkspace                         # set your team, pass NOVA_LINUX_ROOT, run on an iOS 17+ device
+```
+
+The iSH runtime needs Meson, Ninja, `ld.lld` and libarchive ([details](clients/flutter/tool/linux/ios/README.md)). Release archives for TestFlight go through `tool/ios/archive_testflight.sh`. See [mobile docs](docs/en/iphone.md) for signing, the Android build and device tests.
+
+### 3.4 Support matrix
 
 | Platform | Desktop app (Host or standalone) | Headless server | Mobile Client |
 |---|---|---|---|
@@ -248,7 +236,7 @@ The client includes microphone, sound, settings and external MCP controls.
 
 Models, credentials and per-provider limits: [support matrix](docs/en/support-matrix.md).
 
-## 6. Documentation
+## 4. Documentation
 
 | Read this | For |
 |---|---|
@@ -261,7 +249,7 @@ Models, credentials and per-provider limits: [support matrix](docs/en/support-ma
 | [Architecture](docs/en/architecture.md) · [Security and privacy](docs/en/security.md) · [Glossary](docs/en/glossary.md) | How Nova works and what it guarantees |
 | [When should a voice agent speak?](docs/en/blog/2026-08-proactive-voice-agent-design-space.md) | Voice interaction design |
 
-## 7. Roadmap
+## 5. Roadmap
 
 - [x] **v0.4.0 — Ongoing context and specialist agents.** Persistent home and Timeline, scheduled tasks, incremental Profile updates and multiple coding backends. GUI/device execution remains experimental.
 - [x] **v1.0.0 — Voice-first, local-first.** Space / Host / Client, a unified mobile companion, the rebuilt Workbench, more executors and an auditable memory ledger.
@@ -270,7 +258,7 @@ Models, credentials and per-provider limits: [support matrix](docs/en/support-ma
 
 Development integrations are not release guarantees. Features ship after their supported configurations pass acceptance.
 
-## 8. Contribution
+## 6. Contribution
 
 ```bash
 npm ci && npm run check && npm run build && npm test
@@ -280,10 +268,10 @@ Live integrations are credential- and hardware-dependent and never substitute fo
 deterministic tests. Security reports: [SECURITY.md](SECURITY.md); contribution rules and
 invariants: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 9. License
+## 7. License
 
 Copyright 2026 DeepNovaCore, [GNU GPL v3 or later](LICENSE).
 
-## 10. Acknowledgements
+## 8. Acknowledgements
 
 Nova builds on open-source work including OpenMinis (GPL-3.0) and Mika (Apache-2.0). See [LICENSES](LICENSES) for third-party notices.

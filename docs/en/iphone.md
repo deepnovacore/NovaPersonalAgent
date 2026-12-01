@@ -54,3 +54,20 @@ NovaCore returns one JPEG, scaled to at most 640 px and under 64 KiB, with the p
 - Client Space realtime voice needs the Host online and a relay that serves media, and only the owner can call by default. Without the call button, use dictation. See [Space / Host / Client setup and deployment](space-host-client.md#realtime-voice-optional).
 - There is no continuous phone camera, screen sharing or background wake word.
 - Host loss means Client Space loss (there is no cloud backup or automatic failover).
+
+## NearSide under the hood
+
+The table below maps each claim to the code that implements it. Paths are under `clients/flutter/`.
+
+| Piece | iOS | Android / shared |
+|---|---|---|
+| On-device LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift`, `MiniCPMV/` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
+| Model catalog | `assets/local_models/catalog.json` (13 models, RAM floors per platform) | shared |
+| Offline call | `lib/voice/cascaded/cascaded_voice_provider.dart`, `vad_endpointing.dart` | `packages/nova_local_ai/lib/src/{speech,vad}.dart` |
+| Linux | `ios/Runner/NovaWorkspaceBridge.swift`, `ios/Vendor/OpenMinis/` | `android/…/LinuxWorkspaceHost.kt` (PRoot) |
+| Browser | `ios/Runner/BrowserWebHost.swift`, `lib/ui/browser_pip.dart` | `android/…/BrowserWebHost.kt` |
+| Drive the phone | `ios/Runner/SendToNovaIntent.swift`, `ios/NovaShareExtension/` | `android/…/phone/a11y/`, `calls/NovaInCallService.kt` |
+| Memory | `lib/memory/local_memory_observer.dart`, `lib/context/` | shared |
+| Photos | `ios/Runner/PhotoInsight.swift` | on-device VLM |
+
+**The trade-offs, honestly.** iSH emulates x86 in user space without JIT, so the shell is slow. Expect seconds per step, not milliseconds. MLX runs only while the app is in the foreground. The on-device models chat but do not call tools.
