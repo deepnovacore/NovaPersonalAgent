@@ -6,7 +6,6 @@ import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/space/chat_message.dart';
-import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/ui/thinking_block.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_chat_preview_test.dart' show PreviewWorkspace;
@@ -79,18 +78,14 @@ void main() {
     expect(_bubble, findsOneWidget);
     expect(_inBubble(_text('answer')), findsOneWidget);
     expect(_inBubble(_text('question')), findsNothing);
-    expect(_inBubble(find.byType(ThinkingBlock)), findsNothing);
+    // How it got there is a quiet line on top of the same card.
+    expect(_inBubble(find.byType(ThinkingBlock)), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(ThinkingBlock)).dy,
+      lessThan(tester.getTopLeft(_text('answer')).dy),
+    );
     expect(_inBubble(find.text('这条回复没说完')), findsNothing);
     expect(find.text('这条回复没说完'), findsOneWidget);
-    // Finished thinking settles into a capsule on the ground: the inset
-    // colour, never a second reply bubble.
-    final capsule = tester.widget<AnimatedContainer>(
-      find.descendant(
-        of: find.byType(ThinkingBlock),
-        matching: find.byType(AnimatedContainer),
-      ),
-    );
-    expect((capsule.decoration! as BoxDecoration).color, Nova.inset);
   });
 
   testWidgets('a reply with no words draws no bubble', (tester) async {

@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
-/// What the assistant says. Thinking, tool steps, status notes and the files
-/// it made stay outside.
+/// What the assistant says, one card per reply. How it got there (thinking,
+/// tool steps) sits on top as a quiet [header]; status notes and the files it
+/// made stay outside.
 class ReplyBubble extends StatelessWidget {
-  const ReplyBubble({super.key, required this.child});
+  const ReplyBubble({super.key, required this.child, this.header});
   final Widget child;
+  final Widget? header;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -23,6 +25,12 @@ class ReplyBubble extends StatelessWidget {
         bottomLeft: Radius.circular(6),
       ),
     ),
-    child: child,
+    child: header == null
+        ? child
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [header!, const SizedBox(height: 6), child],
+          ),
   );
 }
