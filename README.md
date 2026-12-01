@@ -33,16 +33,16 @@ Nova thinks ahead before you ask, keeps talking while it works, picks up on your
 
 To our knowledge, NearSide is the first agent whose whole runtime (shell, files, browser, memory, voice) runs on the phone itself. You don't need a cloud computer or a remote sandbox. It may also be the most capable local agent on iOS. Judge for yourself:
 
-| Capability | NearSide · iOS | NearSide · Android | Phone AI apps | Cloud agents |
-|---|---|---|---|---|
-| **On-device LLM** | ✅ Apple MLX: Qwen, MiniCPM-V | ✅ llama.cpp: Qwen, MiniCPM-V, Gemma | ❌ Cloud only | ❌ Cloud only |
-| **Offline voice call** | ✅ On-device ASR + TTS + LLM, with barge-in, in airplane mode | ✅ Same pipeline | ⚠️ Online only | ❌ |
-| **Linux in your phone** | ✅ Alpine on iSH, `/workspace`, Python | ✅ PRoot Linux | ❌ | ☁️ Remote container |
-| **Browser-use** | ✅ Persistent WKWebView: your logins stay on the phone, live PiP, and Nova hands you the sensitive steps | ✅ Native WebView host with takeover | ❌ | ☁️ Headless, without your logins |
-| **Drive the phone** | 🔗 **The iOS way:** Share Extension, App Intents, Shortcuts, Action Button | ✅ **The Android way:** accessibility service plus a self-ADB virtual screen for supervised GUI-use; call answering 🧪 | ❌ | ❌ |
-| **Memory and profile** | ✅ On device, every entry cited, editable, forgettable | ✅ Same | ☁️ Vendor cloud | ☁️ Vendor cloud |
-| **Photos and vision** | ✅ Apple Vision tags on device; no pixels leave the phone | ✅ On-device VLM | ☁️ Uploaded | ☁️ Uploaded |
-| **System and model freedom** | ✅ Calendar, weather, background schedules; your own key or ChatGPT, remote MCP; GPLv3 | ✅ Calendar, weather, share target; same model choices | 🔒 One vendor | 🔒 One vendor |
+| Capability | NearSide · iOS | NearSide · Android | Nova · PC | Phone AI apps | Cloud agents |
+|---|---|---|---|---|---|
+| **On-device LLM** | ✅ Apple MLX: Qwen, MiniCPM-V | ✅ llama.cpp: Qwen, MiniCPM-V, Gemma | ✅ Local stack on Mac (Docker) | ❌ Cloud only | ❌ Cloud only |
+| **Offline voice call** | ✅ On-device ASR + TTS + LLM, with barge-in, in airplane mode | ✅ Same pipeline | ✅ Mac local ASR + LLM + TTS | ⚠️ Online only | ❌ |
+| **Linux in your phone** | ✅ Alpine on iSH, `/workspace`, Python | ✅ PRoot Linux | ✅ Your own shell, coding agents | ❌ | ☁️ Remote container |
+| **Browser-use** | ✅ Persistent WKWebView: your logins stay on the phone, live PiP, and Nova hands you the sensitive steps | ✅ Native WebView host with takeover | ✅ Computer use | ❌ | ☁️ Headless, without your logins |
+| **Drive the phone** | 🔗 **The iOS way:** Share Extension, App Intents, Shortcuts, Action Button | ✅ **The Android way:** accessibility service plus a self-ADB virtual screen for supervised GUI-use; call answering 🧪 | ✅ Supervised mobile use | ❌ | ❌ |
+| **Memory and profile** | ✅ On device, every entry cited, editable, forgettable | ✅ Same | ✅ On your Host | ☁️ Vendor cloud | ☁️ Vendor cloud |
+| **Photos and vision** | ✅ Apple Vision tags on device; no pixels leave the phone | ✅ On-device VLM | ✅ VLM, cloud or local | ☁️ Uploaded | ☁️ Uploaded |
+| **System and model freedom** | ✅ Calendar, weather, background schedules; your own key or ChatGPT, remote MCP; GPLv3 | ✅ Calendar, weather, share target; same model choices | ✅ Many providers, coding agents; GPLv3 | 🔒 One vendor | 🔒 One vendor |
 
 <sub>On-device models handle chat and offline calls. Tool work runs on the brain you pick: a local model for chat, or your own API key, ChatGPT or OpenRouter for tasks. The runtime always stays on the phone. 🧪 = experimental.</sub>
 
@@ -53,21 +53,8 @@ Which code implements each row: [NearSide under the hood](docs/en/iphone.md#near
 ## News
 
 - **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide: the agent moves into your phone.** A standalone iPhone Space with an embedded Alpine Linux (Python included), a persistent browser with picture-in-picture, fully offline voice calls (SenseVoice + Kokoro + on-device MLX), on-device memory and Apple Vision photo insight. Android gets the same runtime through PRoot, llama.cpp and accessibility-driven phone use. [Release notes](docs/releases/v1.1.0.md).
-- **2026-11 · [v1.0.2](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.2)** — Client Space realtime voice through the Host, executor approvals and dictation on phones, English Client Space, the `nova-personal-agent` data identity with an optional `npa migrate-data`, and many reliability fixes. [Release notes](docs/releases/v1.0.2.md).
 - **2026-11 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **Talks while it works, understands you over time, stays on your devices:** Space / Host / Client with end-to-end encrypted sync, a unified iOS and Android companion, a rebuilt Workbench, more executors (coding, computer use, supervised mobile use). [Release notes](docs/releases/v1.0.0.md).
-- **2026-10-13 · [v0.4.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.4.0)** — **Continuous context, ongoing work:** GUI-use across browser, computer and phone (experimental), Scheduled Agent Tasks, and a full Timeline for context, evidence and task results.
-- **2026-10-07 · [v0.3.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.3.0)** — **Your personal agent:** Todos, Ideas, Goals, Feeds and Profile, with source-backed memory and evidence-checked tasks.
-- **2026-09-21 · [v0.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.2.0)** — **Voice, your way:** configurable ASR / LLM / TTS, personal memory, MCP and an iPhone companion.
 - **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **Always-on voice assistant with dual brains:** responsive frontend conversation and background agent execution, with live steering.
-
-<details>
-<summary>Earlier minor releases</summary>
-
-- **2026-10-09 · [v0.3.1](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.3.1)** — **A smoother start:** ready-to-use text chat and easier desktop upgrades.
-- **2026-09-24 · [v0.2.3](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.2.3)** — Guided first run with one DashScope API key.
-- **2026-09-21 · [v0.2.2](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.2.2)** — Ubuntu desktop and a headless server with QR pairing.
-
-</details>
 
 ## 1. Highlights
 
@@ -113,36 +100,9 @@ NearSide on a real iPhone, with demo personas.
 
 </details>
 
-**Nova on your desktop (v1.0).** Real recordings on persona accounts. Clips and the film are on the [website gallery](https://deepnovacore.github.io/NovaPersonalAgent/#gallery).
-
-<table>
-  <tr>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="Nova searching a video and liking it on a Mac" width="100%"></a><br><b>Works your computer</b><br>Searches a video and likes it, in plain view.</td>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-timeline-cited.webp"><img src="assets/gallery/stills/pc-timeline-cited.webp" alt="An answer with citations from the Timeline" width="100%"></a><br><b>Learns you over time</b><br>Answers come with sources.</td>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-draft-unsent.webp"><img src="assets/gallery/stills/pc-draft-unsent.webp" alt="A reply saved to Drafts and not sent" width="100%"></a><br><b>Drafts, never sends</b><br>The reply lands in Drafts. Sending is your call.</td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/phone-mobile-result.webp"><img src="assets/gallery/stills/phone-mobile-result.webp" alt="Nova browsing apps on a virtual phone screen" height="400"></a><br><b>Works your phone</b><br>Browses on a virtual screen. Nothing is ordered without you.</td>
-    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/phone-voice-site.webp"><img src="assets/gallery/stills/phone-voice-site.webp" alt="A website requested by voice on a phone" height="400"></a><br><b>Chat while it works</b><br>Describe a site by voice; keep talking while it builds.</td>
-    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/iphone-feed.webp"><img src="assets/gallery/stills/iphone-feed.webp" alt="iPhone notifications that Nova judged worth sending" height="400"></a><br><b>Proactive</b><br>Only what is worth a nudge.</td>
-  </tr>
-</table>
-
 ## 3. Quickstart
 
-### 3.1 iPhone and Android
-
-1. Join the [TestFlight beta](https://testflight.apple.com/join/eQrtvXYJ).
-2. Create a Space and pick a companion.
-3. Choose a brain. Download the on-device pack (chat model, SenseVoice, Kokoro), or sign in with ChatGPT or OpenRouter, or paste an API key. You can mix them: the local model for offline chat and calls, your own key for tool work.
-
-We distribute through TestFlight and source on purpose. App Review would not let an app ship an embedded Linux, a persistent agent browser and an on-device MLX stack together.
-
-**Android (arm64)**
-
-Install the [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk). Phone GUI-use needs the accessibility service and the in-app helper pairing. The app walks you through both.
-
-### 3.2 Install and run
+### 3.1 Install and run
 
 **v1.1.0 downloads** — [Release notes and SHA-256 checksums](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0) · [All releases](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)
 
@@ -151,8 +111,10 @@ Install the [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/dow
 | macOS · Apple Silicon (arm64) | [DMG (unsigned)](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg) |
 | Windows · x64 | [EXE (unsigned)](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-windows-x64.exe) |
 | Linux · x64 (Ubuntu 22.04+) | [AppImage](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.AppImage) · [deb](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.deb) (unsigned) |
-| iOS · NearSide | [TestFlight](https://testflight.apple.com/join/eQrtvXYJ) |
+| iOS 17+ · NearSide | [TestFlight](https://testflight.apple.com/join/eQrtvXYJ) |
 | Android · arm64 · NearSide | [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) |
+
+**On the phone,** join TestFlight (or install the APK), create a Space and pick a brain: the on-device pack, ChatGPT, OpenRouter or your own API key. Phone GUI-use on Android needs the accessibility service and the in-app helper pairing; the app walks you through it.
 
 **Or install the CLI with npm** (1.1.0; Node.js 22.13+). The command is `npa`; `novapersonal` still works:
 
@@ -174,7 +136,7 @@ For coding tasks, install and sign in to the coding agent you choose (Codex by d
 
 > A Client Space needs its Host online to chat; a standalone phone Space does not. Losing the Host loses its Space, and switching modes creates a new Space without migrating data. Upgrading from v0.4? Read the [upgrade notes](docs/releases/v1.0.0.md).
 
-### 3.3 Develop from source
+### 3.2 Develop from source
 
 For development from source:
 
@@ -212,7 +174,7 @@ open ios/Runner.xcworkspace                         # set your team, pass NOVA_L
 
 The iSH runtime needs Meson, Ninja, `ld.lld` and libarchive ([details](clients/flutter/tool/linux/ios/README.md)). Release archives for TestFlight go through `tool/ios/archive_testflight.sh`. See [mobile docs](docs/en/iphone.md) for signing, the Android build and device tests.
 
-### 3.4 Support matrix
+### 3.3 Support matrix
 
 | Platform | Desktop app (Host or standalone) | Headless server | Mobile Client |
 |---|---|---|---|
@@ -244,16 +206,7 @@ Models, credentials and per-provider limits: [support matrix](docs/en/support-ma
 | [Architecture](docs/en/architecture.md) · [Security and privacy](docs/en/security.md) · [Glossary](docs/en/glossary.md) | How Nova works and what it guarantees |
 | [When should a voice agent speak?](docs/en/blog/2026-08-proactive-voice-agent-design-space.md) | Voice interaction design |
 
-## 5. Roadmap
-
-- [x] **v0.4.0 — Ongoing context and specialist agents.** Persistent home and Timeline, scheduled tasks, incremental Profile updates and multiple coding backends. GUI/device execution remains experimental.
-- [x] **v1.0.0 — Voice-first, local-first.** Space / Host / Client, a unified mobile companion, the rebuilt Workbench, more executors and an auditable memory ledger.
-- [x] **v1.1.0 — The agent moves into your phone.** NearSide standalone on iPhone and Android: embedded Linux, persistent browser, offline voice calls and on-device memory.
-- [ ] **Next.** Broader platform acceptance (Windows, Linux and Android recordings), the local voice stack beyond macOS, and deeper mobile use.
-
-Development integrations are not release guarantees. Features ship after their supported configurations pass acceptance.
-
-## 6. Contribution
+## 5. Contribution
 
 ```bash
 npm ci && npm run check && npm run build && npm test
@@ -263,10 +216,10 @@ Live integrations are credential- and hardware-dependent and never substitute fo
 deterministic tests. Security reports: [SECURITY.md](SECURITY.md); contribution rules and
 invariants: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 7. License
+## 6. License
 
 Copyright 2026 DeepNovaCore, [GNU GPL v3 or later](LICENSE).
 
-## 8. Acknowledgements
+## 7. Acknowledgements
 
 Nova builds on open-source work including OpenMinis (GPL-3.0) and Mika (Apache-2.0). See [LICENSES](LICENSES) for third-party notices.
