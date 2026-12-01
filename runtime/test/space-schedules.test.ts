@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp,realpath,rm} from 'node:fs/promises'
-import {readdirSync,readFileSync} from 'node:fs'
+import {existsSync,readdirSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
@@ -11,7 +11,11 @@ import {displaySnapshot,scheduleProjection} from '../src/space-host/projection.j
 import {displaySchedulesSchema,intentSchema,scheduleAdoptResultSchema,scheduleMutateSchema,SCHEDULE_SNAPSHOT_ITEMS,SCHEDULE_SNAPSHOT_RUNS} from '../src/space-host/contracts.js'
 import './helpers/space-host-sync-open.js'
 
-const root=resolve(import.meta.dirname,'../../../tests/fixtures/personal-agent/v1/contract/space-schedules')
+// The compiled test runs from runtime/dist/test, or from an isolated Space
+// stack build whose working directory is the repository.
+const fixtures='tests/fixtures/personal-agent/v1/contract/space-schedules'
+const root=[resolve(import.meta.dirname,'../../..'),process.cwd()].map(base=>join(base,fixtures)).find(existsSync)
+  ?? resolve(import.meta.dirname,'../../..',fixtures)
 const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
 const input={title:'Review',goal:'Prioritize today',acceptance:['One action'],rule:{kind:'daily' as const,timezone:'UTC',time:'10:00'},context}
 const authority={user_scope:'test',source:'ui' as const,origin_ref:'ui:create',source_refs:[],allowed_context:context}
