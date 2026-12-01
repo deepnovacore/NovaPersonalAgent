@@ -675,7 +675,7 @@ test('another program answering on the port is never taken for the engine', asyn
   await assert.rejects(starting, {code: 'engine_exited'})
 })
 
-test('a later start clears what a crashed app left, and only that', async t => {
+test('a later start clears what a crashed app left, and only that', {skip: process.platform === 'win32' && 'local models run only on Apple silicon Macs; the sweep is POSIX-only'}, async t => {
   const directory = temporary()
   t.after(() => rmSync(directory, {recursive: true, force: true}))
   const owned = (parent, hex, pid) => {
