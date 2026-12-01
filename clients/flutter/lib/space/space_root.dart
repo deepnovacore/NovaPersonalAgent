@@ -82,15 +82,7 @@ import '../persona/user_name.dart'
     show aboutUserTitle, activeUserName, userNameValid;
 
 /// The App language preference, falling back to the platform language.
-Future<String> spaceSavedLanguage() async {
-  final system = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
-  try {
-    final saved = Preferences(await SharedPreferences.getInstance());
-    return saved.language(system) == 'zh' ? 'zh' : 'en';
-  } catch (_) {
-    return system.startsWith('zh') ? 'zh' : 'en';
-  }
-}
+Future<String> spaceSavedLanguage() => savedAppLanguage();
 
 /// A fingerprint in fours, the way the computer shows it, so the two can be
 /// compared by eye.

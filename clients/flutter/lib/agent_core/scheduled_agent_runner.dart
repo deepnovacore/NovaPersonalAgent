@@ -18,6 +18,7 @@ import 'schedule_time.dart';
 import 'model_client.dart';
 import 'schedule_wake.dart';
 import '../space/space_language.dart';
+import '../services/preferences.dart' show savedAppLanguage;
 
 /// Deletes one run's task conversation and tool journal from secure storage.
 Future<void> purgeScheduleRunStorage(String runId) async {
@@ -350,8 +351,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       _active = host;
       _changed();
       await repository.checkpoint(id, revision, 'running');
+      final language = await savedAppLanguage();
       await host.send(
         taskId,
+        language: language,
         'Scheduled task authorized by the user. Goal: ${definition['goal']}\nAcceptance: ${definition['acceptance']}\nReport what was actually observed or done. A denied action or unknown outcome is not success. Do not broaden the selected context or execution scope.',
         userAuthored: false,
         approve: (offer) async {

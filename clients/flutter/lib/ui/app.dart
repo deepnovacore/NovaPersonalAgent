@@ -1103,6 +1103,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                       language: language,
                       userName: UserNameStore.shared.name,
                     ),
+              uiLanguage: () => language,
             ),
             registry: _experience
                 ? ToolRegistry(
@@ -3546,6 +3547,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                 selectedChat!,
                                                 text,
                                                 approve: approve,
+                                                language: language,
                                               )
                                         : null,
                                     onOpenTask: (id) => setState(() {

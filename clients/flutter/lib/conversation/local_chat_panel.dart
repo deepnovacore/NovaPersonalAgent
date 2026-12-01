@@ -1322,7 +1322,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   Future<void> sendSharedIdea(String text) async {
     if (!canSendSharedIdea) return;
     atBottom = true;
-    await widget.host.send(ConversationStore.mainId, text, approve: _approve);
+    await widget.host.send(
+      ConversationStore.mainId,
+      text,
+      approve: _approve,
+      language: widget.language,
+    );
   }
 
   /// Sends [text] into this chat as the user, with the usual approvals; for
@@ -1343,7 +1348,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     atBottom = true;
     try {
-      await widget.host.send(widget.conversationId, text, approve: _approve);
+      await widget.host.send(
+        widget.conversationId,
+        text,
+        approve: _approve,
+        language: widget.language,
+      );
     } catch (_) {
       if (mounted) {
         tell('这条没发出去，等一下再试试。', 'That didn’t send. Try again in a moment.');
@@ -1446,7 +1456,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     try {
       final sendTask = widget.onTaskText;
       if (sendTask == null) {
-        await host.send(origin, text, approve: _approve, images: images);
+        await host.send(
+          origin,
+          text,
+          approve: _approve,
+          images: images,
+          language: widget.language,
+        );
       } else {
         await sendTask(text, _approve);
       }

@@ -497,6 +497,78 @@ void main() {
     expect(system, isNot(contains('the user\'s language')));
   });
 
+  test(
+    'the host\'s English instruction wins over a Chinese system locale',
+    () async {
+      final client = LocalModelClient(
+        ModelClient(),
+        runtime: runtime,
+        uiLanguage: () => 'zh',
+      );
+      final result = client.stream(_local, [
+        {'role': 'system', 'content': '用户画像：喜欢咖啡'},
+        {'role': 'system', 'content': responseLanguageInstruction('en')},
+        {'role': 'user', 'content': 'hi'},
+      ]).toList();
+      await started();
+      llm.done();
+      await result;
+      final system = llm.generations.single.messages.first['content'];
+      expect(system, contains('Always reply briefly in English'));
+    },
+  );
+
+  test(
+    'wrap reads the App language at each turn, not the system locale',
+    () async {
+      var language = 'zh';
+      final factory = LocalModelClient.wrap(
+        ModelClient.new,
+        runtime: runtime,
+        uiLanguage: () => language,
+      );
+      for (final (expected, marker) in [
+        ('zh', '用用户的语言'),
+        ('en', 'You are Nova.'),
+      ]) {
+        language = expected;
+        llm.current = null;
+        final result = factory().stream(_local, [
+          {'role': 'user', 'content': 'hi'},
+        ]).toList();
+        await started();
+        llm.done();
+        await result;
+        expect(
+          llm.generations.last.messages.first['content'],
+          contains(marker),
+        );
+      }
+    },
+  );
+
+  test(
+    'a spoken wrap falls back to the App language when the call fixes none',
+    () async {
+      final factory = LocalModelClient.wrap(
+        ModelClient.new,
+        runtime: runtime,
+        spoken: true,
+        uiLanguage: () => 'en',
+      );
+      final result = factory().stream(_local, [
+        {'role': 'user', 'content': 'hi'},
+      ]).toList();
+      await started();
+      llm.done();
+      await result;
+      expect(
+        llm.generations.single.messages.first['content'],
+        contains('Always reply in English'),
+      );
+    },
+  );
+
   test('thinking is opt-in and disableThinking always wins', () async {
     for (final (thinking, disable, expected) in [
       (false, false, false),
@@ -1048,7 +1120,7 @@ void main() {
   group('spoken (calls)', () {
     final day = DateTime(2026, 11, 27);
     const callInstructions =
-        'Current device local date and time: 2026-11-27T10:00:00. Use Simplified Chinese for user-facing speech and task summaries unless the user explicitly asks for another language. You are Nova, a personal AI in a live phone conversation. Use delegate_task only for explicit user requests needing tools.';
+        'Current device local date and time: 2026-11-27T10:00:00. Use Simplified Chinese for user-facing speech and task summaries unless the user explicitly asks for another language; personal context, memory, persona style and tool results in another language do not change it. You are Nova, a personal AI in a live phone conversation. Use delegate_task only for explicit user requests needing tools.';
 
     test('a call gets the short spoken prompt in its own language, capped '
         'output and no tools', () async {

@@ -300,17 +300,20 @@ class LocalModelClient extends ModelClient {
 
   /// A client factory that can also run the on-device model.
   /// [spoken] is for calls: replies follow [localVoiceSystemPrompt] and stay short.
+  /// [uiLanguage] is the App language, read at each turn; the system locale may differ from it.
   static ModelClient Function() wrap(
     ModelClient Function() cloud, {
     LocalRuntime? runtime,
     bool spoken = false,
     String? Function()? persona,
+    String Function()? uiLanguage,
   }) =>
       () => LocalModelClient(
         cloud(),
         runtime: runtime,
         spoken: spoken,
         persona: persona,
+        uiLanguage: uiLanguage,
       );
 
   /// [factory] without the on-device engine: task and background work must never run there, so a

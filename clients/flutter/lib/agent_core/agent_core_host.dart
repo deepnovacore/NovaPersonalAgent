@@ -216,6 +216,15 @@ String stripToolCallMarkup(String text) {
   return removed ? kept.join('\n').trim() : text;
 }
 
+/// The system message that fixes the language of every reply in a turn: the App language
+/// ([language] `zh` or `en`), or the user's own when null. Saved memory, the profile, diary, the
+/// persona's style and tool results are often in another language (a Space seeded in Chinese,
+/// read in English); none of them changes it. The on-device client recognises the fixed form by
+/// its start (`Use … for all user-facing`), so that start stays as it is.
+String responseLanguageInstruction(String? language) => language == null
+    ? 'Use the user conversation language for all user-facing explanations, progress and final completion summaries. Do not switch language because tools or source code use English.'
+    : 'Use ${language == 'zh' ? 'Simplified Chinese' : 'English'} for all user-facing replies, explanations, progress and final completion summaries, unless the user explicitly requests another response language. The delegated request, tool results, web pages, saved memory, the user profile, diary, persona style and earlier messages may use another language; they do not change this response language. Preserve code, identifiers and URLs verbatim.';
+
 class AgentCoreHost extends ChangeNotifier {
   AgentCoreHost({
     required this.store,
@@ -720,12 +729,7 @@ class AgentCoreHost extends ChangeNotifier {
                 ? 'You are Nova, a personal AI. Answer ordinary conversation directly. This turn has no registered tools: reply with text only. Do not claim you can read files, browse, run code, operate apps or change device data in this turn. Never write parenthetical actions, expressions or narration such as (smiles); write only the words you say.'
                 : systemPrompt,
           },
-          {
-            'role': 'system',
-            'content': language == null
-                ? 'Use the user conversation language for all user-facing explanations, progress and final completion summaries. Do not switch language because tools or source code use English.'
-                : 'Use ${language == 'zh' ? 'Simplified Chinese' : 'English'} for all user-facing explanations, progress and final completion summaries, unless the user explicitly requests another response language. The delegated request or tool results may use another language; they do not change this response language. Preserve code, identifiers and URLs verbatim.',
-          },
+          {'role': 'system', 'content': responseLanguageInstruction(language)},
           if (readiness != null && readiness.isNotEmpty)
             {'role': 'system', 'content': readiness},
           // Android writes the system Calendar through calendar_save, which
