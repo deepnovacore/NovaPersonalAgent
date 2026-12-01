@@ -1,0 +1,449 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 2704" width="1440" height="2704" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif">
+<rect width="1440" height="2704" fill="#f6f7f9"/>
+<rect x="40" y="24" width="1360" height="68" rx="14" fill="#ffffff" stroke="#dde2ea"/>
+<text x="64" y="54" font-size="20" font-weight="800" fill="#1b2027">NearSide 1.1.0 — iOS Launch Board</text>
+<text x="64" y="76" font-size="12" fill="#4f5863">README column at 1:1 (896px) · T0 ×5 · main table · Android strip · T1 2×4 · posts &amp; capture plan</text>
+<rect x="1240" y="41" width="140" height="34" rx="17" fill="#e4edfe"/>
+<text x="1310" y="63" font-size="12" font-weight="700" fill="#1f4fc4" text-anchor="middle">BOARD v4 · 11-30</text>
+<rect x="40" y="108" width="896" height="2566" rx="16" fill="#ffffff" stroke="#dde2ea"/>
+<!--LEFT-->
+<text x="64" y="154" font-size="12" font-weight="700" fill="#4f5863" text-anchor="start">NearSide — by Nova Personal Agent</text>
+<text x="64" y="190" font-size="26" font-weight="800" fill="#1b2027" text-anchor="start">The first AI agent that lives entirely in your phone.</text>
+<text x="64" y="218" font-size="13" font-weight="400" fill="#4f5863" text-anchor="start">A real Linux, a real browser and an offline voice — inside your iPhone. Airplane mode? Still working.</text>
+<text x="64" y="240" font-size="12" font-weight="400" fill="#656e79" text-anchor="start">第一个完整住在手机里的 AI Agent · iPhone 里的真 Linux、真浏览器、离线嗓子</text>
+<rect x="64" y="256" width="142.4" height="30" rx="15" fill="#2f62de" stroke="#2f62de" stroke-width="1"/>
+<text x="135.2" y="276" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">TestFlight · iOS</text>
+<rect x="216.4" y="256" width="105.4" height="30" rx="15" fill="#ffffff" stroke="#2f62de" stroke-width="1"/>
+<text x="269.1" y="276" font-size="12" font-weight="700" fill="#2f62de" text-anchor="middle">Android APK</text>
+<rect x="331.8" y="256" width="149.8" height="30" rx="15" fill="#ffffff" stroke="#2f62de" stroke-width="1"/>
+<text x="406.70000000000005" y="276" font-size="12" font-weight="700" fill="#2f62de" text-anchor="middle">Build from source</text>
+<rect x="491.6" y="256" width="105.4" height="30" rx="15" fill="#ffffff" stroke="#2f62de" stroke-width="1"/>
+<text x="544.3000000000001" y="276" font-size="12" font-weight="700" fill="#2f62de" text-anchor="middle">▶ 40s video</text>
+<text x="64" y="316" font-size="13" font-weight="800" fill="#1b2027" text-anchor="start">T0 · Hero banner — 1 × 5   t0-hero.{en,zh}.{light,dark}.webp</text>
+<text x="912" y="316" font-size="11" font-weight="400" fill="#656e79" text-anchor="end">5 张 · 认识 → 干活 → 多 Space → 断网通话 → 懂你</text>
+<rect x="64" y="340" width="67.8" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="97.9" y="352" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">01 · MEET</text>
+<text x="64" y="376" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Pick a companion</text>
+<rect x="64" y="386" width="160" height="346" rx="17.6" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="78" y="406" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<circle cx="144.0" cy="460" r="30" fill="#e4edfe" stroke="#2f62de" stroke-width="2"/>
+<text x="144.0" y="465" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">Nova</text>
+<rect x="76" y="506" width="22.54" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="87.27" y="516.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">芽芽</text>
+<rect x="102.53999999999999" y="506" width="22.54" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="113.80999999999999" y="516.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">棉棉</text>
+<rect x="129.07999999999998" y="506" width="22.54" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="140.35" y="516.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">啾啾</text>
+<rect x="112.0" y="534" width="102.0" height="26" rx="8" fill="#2f62de" stroke="none" stroke-width="1"/>
+<text x="206" y="551" font-size="9" font-weight="400" fill="#ffffff" text-anchor="end">Create Space</text>
+<text x="144.0" y="718" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="64" y="750" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">approved presets</text>
+<rect x="236" y="340" width="67.8" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="269.9" y="352" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">02 · CHAT</text>
+<text x="236" y="376" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Chat + real tools</text>
+<rect x="236" y="386" width="160" height="346" rx="17.6" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="250" y="406" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<rect x="284.0" y="426" width="102.0" height="26" rx="8" fill="#2f62de" stroke="none" stroke-width="1"/>
+<text x="378" y="443" font-size="9" font-weight="400" fill="#ffffff" text-anchor="end">PDF → docx, please</text>
+<rect x="246" y="460" width="140" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="252" y="476" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">$ shell.execute</text>
+<rect x="246" y="490" width="140" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="252" y="506" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">python3 make_docx.py</text>
+<rect x="246" y="520" width="140" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="252" y="536" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">✓ outputs/brief.docx</text>
+<rect x="246" y="550" width="140" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="254" y="569" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Done — 2 pages</text>
+<text x="316.0" y="718" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="236" y="750" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">shell.execute</text>
+<rect x="408" y="340" width="80.2" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="448.1" y="352" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">03 · SPACES</text>
+<text x="408" y="376" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Spaces on this phone</text>
+<rect x="408" y="386" width="160" height="346" rx="17.6" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="422" y="406" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="420" y="436" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Spaces</text>
+<rect x="418" y="446" width="140" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="426" y="465" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">● Personal · this phone</text>
+<rect x="418" y="484" width="140" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="426" y="503" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">○ Side project · this phone</text>
+<rect x="418" y="522" width="140" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="426" y="541" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">○ Mac host · optional</text>
+<text x="488.0" y="718" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="408" y="750" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">on this phone · E2EE</text>
+<rect x="580" y="340" width="98.8" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="629.4" y="352" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">04 · OFFLINE ✈</text>
+<text x="580" y="376" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Voice call, zero cloud</text>
+<rect x="580" y="386" width="160" height="346" rx="17.6" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="594" y="406" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="726" y="406" font-size="9" font-weight="700" fill="#2f62de" text-anchor="end">✈</text>
+<circle cx="660.0" cy="460" r="30" fill="#e4edfe" stroke="#2f62de" stroke-width="2"/>
+<text x="660.0" y="465" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">Nova</text>
+<rect x="590" y="506" width="140" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="598" y="525" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">“…what's left this weekend?”</text>
+<rect x="592" y="544" width="64.7" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="624.35" y="554.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">Qwen3.5-2B</text>
+<rect x="660.7" y="544" width="27.810000000000002" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="674.605" y="554.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">MLX</text>
+<rect x="628.0" y="572" width="102.0" height="26" rx="8" fill="#2f62de" stroke="none" stroke-width="1"/>
+<text x="722" y="589" font-size="9" font-weight="400" fill="#ffffff" text-anchor="end">End</text>
+<text x="660.0" y="718" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="580" y="750" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">SenseVoice·Kokoro·MLX</text>
+<rect x="752" y="340" width="98.8" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="801.4" y="352" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">05 · KNOWS YOU</text>
+<text x="752" y="376" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Profile with receipts</text>
+<rect x="752" y="386" width="160" height="346" rx="17.6" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="766" y="406" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="764" y="436" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Me</text>
+<rect x="762" y="446" width="140" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="770" y="465" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Prefers split keyboards</text>
+<rect x="764" y="484" width="43.620000000000005" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="785.81" y="494.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">source</text>
+<rect x="811.62" y="484" width="43.620000000000005" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="833.4300000000001" y="494.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">forget</text>
+<rect x="762" y="512" width="140" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="770" y="531" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Homelab: N100 box</text>
+<rect x="764" y="550" width="43.620000000000005" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="785.81" y="560.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">source</text>
+<rect x="811.62" y="550" width="43.620000000000005" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="833.4300000000001" y="560.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">forget</text>
+<text x="832.0" y="718" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="752" y="750" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">cited · editable · forget</text>
+<text x="64" y="792" font-size="13" font-weight="800" fill="#1b2027" text-anchor="start">Main table — 8 capabilities × 5 columns (categories, never named products)</text>
+<rect x="64" y="806" width="848" height="270" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<rect x="214" y="806" width="500" height="270" rx="0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="72" y="826" font-size="11" font-weight="800" fill="#1b2027" text-anchor="start">Capability</text>
+<text x="222" y="826" font-size="11" font-weight="800" fill="#1f4fc4" text-anchor="start">NearSide · iOS</text>
+<text x="472" y="826" font-size="11" font-weight="800" fill="#1f4fc4" text-anchor="start">NearSide · Android</text>
+<text x="722" y="826" font-size="11" font-weight="800" fill="#1b2027" text-anchor="start">Phone AI apps</text>
+<text x="820" y="826" font-size="11" font-weight="800" fill="#1b2027" text-anchor="start">Cloud agents</text>
+<line x1="64" y1="836" x2="912" y2="836" stroke="#dde2ea"/>
+<text x="72" y="856" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">On-device LLM</text>
+<text x="222" y="856" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="238" y="856" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">MLX · Qwen3.5 · MiniCPM-V</text>
+<text x="472" y="856" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="856" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">llama.cpp GGUF · GPU vision</text>
+<text x="722" y="856" font-size="12" font-weight="800" fill="#b42318" text-anchor="start">✗</text>
+<text x="738" y="856" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">cloud</text>
+<text x="820" y="856" font-size="12" font-weight="800" fill="#b42318" text-anchor="start">✗</text>
+<text x="836" y="856" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">cloud</text>
+<line x1="64" y1="866" x2="912" y2="866" stroke="#dde2ea"/>
+<text x="72" y="886" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Offline voice call</text>
+<text x="222" y="886" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="238" y="886" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">SenseVoice+Kokoro+VAD ✈</text>
+<text x="472" y="886" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="886" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">same sherpa-onnx</text>
+<text x="722" y="886" font-size="12" font-weight="800" fill="#884d07" text-anchor="start">!</text>
+<text x="738" y="886" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">online</text>
+<text x="820" y="886" font-size="12" font-weight="800" fill="#b42318" text-anchor="start">✗</text>
+<text x="836" y="886" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start"></text>
+<line x1="64" y1="896" x2="912" y2="896" stroke="#dde2ea"/>
+<text x="72" y="916" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Linux in your phone</text>
+<text x="222" y="916" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="238" y="916" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">iSH Alpine · Python 3.12</text>
+<text x="472" y="916" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="916" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">PRoot Linux</text>
+<text x="722" y="916" font-size="12" font-weight="800" fill="#b42318" text-anchor="start">✗</text>
+<text x="738" y="916" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start"></text>
+<text x="820" y="916" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">☁</text>
+<text x="836" y="916" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">remote</text>
+<line x1="64" y1="926" x2="912" y2="926" stroke="#dde2ea"/>
+<text x="72" y="946" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Browser-use</text>
+<text x="222" y="946" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="238" y="946" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">WKWebView · PiP · takeover</text>
+<text x="472" y="946" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="946" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">WebView host · takeover</text>
+<text x="722" y="946" font-size="12" font-weight="800" fill="#b42318" text-anchor="start">✗</text>
+<text x="738" y="946" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start"></text>
+<text x="820" y="946" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">☁</text>
+<text x="836" y="946" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">headless</text>
+<line x1="64" y1="956" x2="912" y2="956" stroke="#dde2ea"/>
+<rect x="65" y="957" width="846" height="28" rx="4" fill="none" stroke="#884d07" stroke-width="1.5"/>
+<text x="72" y="976" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Drive the phone ★</text>
+<text x="222" y="976" font-size="12" font-weight="800" fill="#2f62de" text-anchor="start">↗</text>
+<text x="238" y="976" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">Share · App Intents · Shortcuts</text>
+<text x="472" y="976" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="976" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">Accessibility GUI-use · calls (exp.)</text>
+<text x="722" y="976" font-size="12" font-weight="800" fill="#b42318" text-anchor="start">✗</text>
+<text x="738" y="976" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start"></text>
+<text x="820" y="976" font-size="12" font-weight="800" fill="#b42318" text-anchor="start">✗</text>
+<text x="836" y="976" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start"></text>
+<line x1="64" y1="986" x2="912" y2="986" stroke="#dde2ea"/>
+<text x="72" y="1006" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Memory &amp; profile</text>
+<text x="222" y="1006" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="238" y="1006" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">on device · cited · forget</text>
+<text x="472" y="1006" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="1006" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">same</text>
+<text x="722" y="1006" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">☁</text>
+<text x="738" y="1006" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">vendor</text>
+<text x="820" y="1006" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">☁</text>
+<text x="836" y="1006" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">vendor</text>
+<line x1="64" y1="1016" x2="912" y2="1016" stroke="#dde2ea"/>
+<text x="72" y="1036" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Photos &amp; vision</text>
+<text x="222" y="1036" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="238" y="1036" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">Apple Vision · 0 px out</text>
+<text x="472" y="1036" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="1036" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">on-device VLM</text>
+<text x="722" y="1036" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">☁</text>
+<text x="738" y="1036" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">upload</text>
+<text x="820" y="1036" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">☁</text>
+<text x="836" y="1036" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">upload</text>
+<line x1="64" y1="1046" x2="912" y2="1046" stroke="#dde2ea"/>
+<text x="72" y="1066" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">System &amp; model freedom</text>
+<text x="222" y="1066" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="238" y="1066" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">EventKit · BYOK · MCP · GPLv3</text>
+<text x="472" y="1066" font-size="12" font-weight="800" fill="#1e7a3a" text-anchor="start">✓</text>
+<text x="488" y="1066" font-size="10.5" font-weight="400" fill="#1b2027" text-anchor="start">calendar · weather · share</text>
+<text x="722" y="1066" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">⊘</text>
+<text x="738" y="1066" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">1 vendor</text>
+<text x="820" y="1066" font-size="12" font-weight="800" fill="#656e79" text-anchor="start">⊘</text>
+<text x="836" y="1066" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">1 vendor</text>
+<text x="64" y="1094" font-size="10.5" font-weight="400" fill="#656e79" text-anchor="start">Footnote: on-device models chat; tools run on the brain you pick. The runtime — shell, browser, memory, files — stays on the phone.</text>
+<text x="64" y="1124" font-size="13" font-weight="800" fill="#1b2027" text-anchor="start">Same agent, Android's way — 1 × 3</text>
+<rect x="64" y="1140" width="67.8" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="97.9" y="1152" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">D1 · A11Y</text>
+<text x="64" y="1176" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">GUI-use, supervised</text>
+<rect x="64" y="1186" width="140" height="302" rx="15.4" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="78" y="1206" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="76" y="1236" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Virtual screen</text>
+<rect x="74" y="1246" width="120" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="82" y="1265" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">tap “Search”</text>
+<rect x="76" y="1284" width="33.08" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="92.53999999999999" y="1294.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">stop</text>
+<rect x="113.08" y="1284" width="59.43" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="142.795" y="1294.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">take over</text>
+<text x="134.0" y="1474" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="64" y="1506" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">AccessibilityService</text>
+<rect x="220" y="1140" width="74.0" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="257.0" y="1152" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">D2 · PROOT</text>
+<text x="220" y="1176" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Linux shell</text>
+<rect x="220" y="1186" width="140" height="302" rx="15.4" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="234" y="1206" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<rect x="230" y="1226" width="120" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="236" y="1242" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">$ uname -a</text>
+<rect x="230" y="1256" width="120" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="236" y="1272" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">Linux aarch64</text>
+<rect x="230" y="1286" width="120" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="236" y="1302" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">$ python3 -V</text>
+<text x="290.0" y="1474" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="220" y="1506" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">PRoot · /workspace</text>
+<rect x="376" y="1140" width="86.4" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="419.2" y="1152" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">D3 · OFFLINE</text>
+<text x="376" y="1176" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Offline call</text>
+<rect x="376" y="1186" width="140" height="302" rx="15.4" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="390" y="1206" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<circle cx="446.0" cy="1260" r="30" fill="#e4edfe" stroke="#1e7a3a" stroke-width="2"/>
+<text x="446.0" y="1265" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">Nova</text>
+<rect x="388" y="1306" width="59.43" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="417.715" y="1316.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">llama.cpp</text>
+<text x="446.0" y="1474" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="376" y="1506" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">sherpa-onnx</text>
+<rect x="540" y="1172" width="372" height="150" rx="10" fill="#f3f5f8" stroke="none" stroke-width="1"/>
+<text x="554" y="1198" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">Only shoot what differs from iOS.</text>
+<text x="554" y="1222" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">Device: Xiaomi 14 (live-drive recipe).</text>
+<text x="554" y="1246" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">D1 is the hero of post ③:</text>
+<text x="554" y="1270" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">iOS is invited in (Share / Intents);</text>
+<text x="554" y="1294" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">Android does it for you (a11y).</text>
+<text x="64" y="1548" font-size="13" font-weight="800" fill="#1b2027" text-anchor="start">T1 · Gallery — 2 × 4 (7 shots + 1 info card), HTML &lt;table&gt;</text>
+<text x="64" y="1578" font-size="11" font-weight="700" fill="#656e79" text-anchor="start">Works on the phone</text>
+<rect x="64" y="1586" width="86.4" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="107.2" y="1598" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">B1 · BROWSER</text>
+<text x="64" y="1622" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Browser + PiP</text>
+<rect x="64" y="1632" width="200" height="432" rx="22.0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="78" y="1652" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<rect x="124.0" y="1672" width="130.0" height="26" rx="8" fill="#2f62de" stroke="none" stroke-width="1"/>
+<text x="246" y="1689" font-size="9" font-weight="400" fill="#ffffff" text-anchor="end">Shortlist 3 iOS jobs</text>
+<rect x="74" y="1706" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="82" y="1725" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">jobs page (logged out)</text>
+<rect x="74" y="1744" width="180" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="80" y="1760" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">browser.tap @e4</text>
+<rect x="76" y="1774" width="54.16" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="103.08" y="1784.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">PiP live</text>
+<rect x="134.16" y="1774" width="64.7" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="166.51" y="1784.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">hand to me</text>
+<text x="164.0" y="2050" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="64" y="2082" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">WKWebView · takeover</text>
+<rect x="280" y="1586" width="105.0" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="332.5" y="1598" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">B2 · PDF→DOCX ★</text>
+<text x="280" y="1622" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Reads PDF, writes docx</text>
+<rect x="280" y="1632" width="200" height="432" rx="22.0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="294" y="1652" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<rect x="340.0" y="1672" width="130.0" height="26" rx="8" fill="#2f62de" stroke="none" stroke-width="1"/>
+<text x="462" y="1689" font-size="9" font-weight="400" fill="#ffffff" text-anchor="end">Summarize PDF → docx</text>
+<rect x="290" y="1706" width="180" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="296" y="1722" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">$ python3 read_pdf.py</text>
+<rect x="290" y="1736" width="180" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="296" y="1752" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">$ python3 make_docx.py</text>
+<rect x="290" y="1766" width="180" height="24" rx="6" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="296" y="1782" font-size="8.5" font-weight="400" fill="#1f4fc4" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">✓ outputs/summary.docx</text>
+<rect x="290" y="1796" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="298" y="1815" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Opened in Artifacts</text>
+<text x="380.0" y="2050" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="280" y="2082" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">iSH · python-docx</text>
+<rect x="496" y="1586" width="98.8" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="545.4" y="1598" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">B3 · ARTIFACTS</text>
+<text x="496" y="1622" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Artifacts</text>
+<rect x="496" y="1632" width="200" height="432" rx="22.0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="510" y="1652" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="508" y="1682" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Artifacts</text>
+<rect x="506" y="1692" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="514" y="1711" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">summary.docx · 24 KB</text>
+<rect x="506" y="1730" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="514" y="1749" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">weekend.html · preview</text>
+<rect x="506" y="1768" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="514" y="1787" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">report_zh.pdf</text>
+<text x="596.0" y="2050" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="496" y="2082" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">/workspace/outputs</text>
+<rect x="712" y="1586" width="98.8" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="761.4" y="1598" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">B4 · SCHEDULES</text>
+<text x="712" y="1622" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Scheduled tasks</text>
+<rect x="712" y="1632" width="200" height="432" rx="22.0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="726" y="1652" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="724" y="1682" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Schedules</text>
+<rect x="722" y="1692" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="730" y="1711" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">08:00 · morning brief</text>
+<rect x="722" y="1730" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="730" y="1749" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Fri · homelab check</text>
+<rect x="722" y="1768" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="730" y="1787" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Sun · weekly review</text>
+<text x="812.0" y="2050" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="712" y="2082" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">BGAppRefresh</text>
+<text x="64" y="2132" font-size="11" font-weight="700" fill="#656e79" text-anchor="start">Knows you, you own it</text>
+<rect x="64" y="2140" width="92.6" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="110.3" y="2152" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">B5 · TIMELINE</text>
+<text x="64" y="2176" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Timeline</text>
+<rect x="64" y="2186" width="200" height="432" rx="22.0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="78" y="2206" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="76" y="2236" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Timeline</text>
+<rect x="74" y="2246" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="82" y="2265" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Tue · fixed NAS alert</text>
+<rect x="76" y="2284" width="43.620000000000005" height="18.5" rx="9.25" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="97.81" y="2294.5" font-size="8.5" font-weight="700" fill="#4f5863" text-anchor="middle">source</text>
+<rect x="74" y="2312" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="82" y="2331" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Sat · local meetup</text>
+<text x="164.0" y="2604" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="64" y="2636" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">cited · calendar</text>
+<rect x="280" y="2140" width="74.0" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="317.0" y="2152" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">B6 · DIARY</text>
+<text x="280" y="2176" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Diary</text>
+<rect x="280" y="2186" width="200" height="432" rx="22.0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="294" y="2206" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="292" y="2236" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Diary</text>
+<rect x="290" y="2246" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="298" y="2265" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Long day; cat won.</text>
+<rect x="290" y="2284" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="298" y="2303" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Keyboard arrived.</text>
+<text x="380.0" y="2604" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="280" y="2636" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">written from your day</text>
+<rect x="496" y="2140" width="92.6" height="20" rx="10.0" fill="#e4edfe" stroke="none" stroke-width="1"/>
+<text x="542.3" y="2152" font-size="10" font-weight="700" fill="#1f4fc4" text-anchor="middle">B7 · SETTINGS</text>
+<text x="496" y="2176" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Settings</text>
+<rect x="496" y="2186" width="200" height="432" rx="22.0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<text x="510" y="2206" font-size="9" font-weight="700" fill="#4f5863" text-anchor="start">9:41</text>
+<text x="508" y="2236" font-size="10" font-weight="700" fill="#1b2027" text-anchor="start">Settings</text>
+<rect x="506" y="2246" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="514" y="2265" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">On-device models</text>
+<rect x="506" y="2284" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="514" y="2303" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Providers · BYOK</text>
+<rect x="506" y="2322" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="514" y="2341" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">MCP servers</text>
+<rect x="506" y="2360" width="180" height="30" rx="8" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="514" y="2379" font-size="9" font-weight="400" fill="#4f5863" text-anchor="start">Photos</text>
+<text x="596.0" y="2604" font-size="8.5" font-weight="400" fill="#656e79" text-anchor="middle">screenshot slot</text>
+<text x="496" y="2636" font-size="9.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">no dev entries</text>
+<rect x="712" y="2140" width="67.8" height="20" rx="10.0" fill="#eef1f5" stroke="none" stroke-width="1"/>
+<text x="745.9" y="2152" font-size="10" font-weight="700" fill="#4f5863" text-anchor="middle">INFO CARD</text>
+<text x="712" y="2176" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">What runs where</text>
+<rect x="712" y="2186" width="200" height="432" rx="14" fill="#ffffff" stroke="#2f62de" stroke-width="1.5"/>
+<text x="728" y="2224" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Chat brain</text>
+<text x="728" y="2242" font-size="10" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">MLX / llama.cpp</text>
+<text x="896" y="2232" font-size="9.5" font-weight="700" fill="#1e7a3a" text-anchor="end">on phone</text>
+<text x="728" y="2276" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Voice</text>
+<text x="728" y="2294" font-size="10" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">sherpa-onnx</text>
+<text x="896" y="2284" font-size="9.5" font-weight="700" fill="#1e7a3a" text-anchor="end">on phone</text>
+<text x="728" y="2328" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Shell</text>
+<text x="728" y="2346" font-size="10" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">iSH Alpine</text>
+<text x="896" y="2336" font-size="9.5" font-weight="700" fill="#1e7a3a" text-anchor="end">on phone</text>
+<text x="728" y="2380" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Browser</text>
+<text x="728" y="2398" font-size="10" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">WKWebView</text>
+<text x="896" y="2388" font-size="9.5" font-weight="700" fill="#1e7a3a" text-anchor="end">on phone</text>
+<text x="728" y="2432" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Photos</text>
+<text x="728" y="2450" font-size="10" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">Apple Vision</text>
+<text x="896" y="2440" font-size="9.5" font-weight="700" fill="#1e7a3a" text-anchor="end">on phone</text>
+<text x="728" y="2484" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Memory</text>
+<text x="728" y="2502" font-size="10" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">on-device store</text>
+<text x="896" y="2492" font-size="9.5" font-weight="700" fill="#1e7a3a" text-anchor="end">on phone</text>
+<text x="728" y="2536" font-size="11" font-weight="700" fill="#1b2027" text-anchor="start">Tools brain</text>
+<text x="728" y="2554" font-size="10" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">yours: BYOK / API</text>
+<text x="896" y="2544" font-size="9.5" font-weight="700" fill="#884d07" text-anchor="end">you pick</text>
+<!--RIGHT-->
+<rect x="960" y="120" width="440" height="396" rx="12" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="980" y="150" font-size="14" font-weight="800" fill="#1b2027" text-anchor="start">Two OS philosophies — 2 × 2</text>
+<text x="980" y="168" font-size="11" font-weight="400" fill="#656e79" text-anchor="start">横轴：App 内沙箱 ↔ 驱动系统 · 纵轴：端侧大脑 ↔ 自选大脑</text>
+<rect x="1010" y="190.0" width="170" height="136.0" rx="0" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<rect x="1010" y="326.0" width="170" height="136.0" rx="0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<rect x="1180" y="190.0" width="170" height="136.0" rx="0" fill="#f3f5f8" stroke="#dde2ea" stroke-width="1"/>
+<rect x="1180" y="326.0" width="170" height="136.0" rx="0" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="1180" y="484.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="middle">in-app sandbox  ←→  drives the system</text>
+<text x="996" y="326.0" font-size="10.5" fill="#4f5863" text-anchor="middle" transform="rotate(-90 996 326.0)">your brain  ←→  on-device brain</text>
+<text x="1022" y="214.0" font-size="11.5" font-weight="800" fill="#2f62de" text-anchor="start">iOS + Android</text>
+<text x="1022" y="236.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">offline call</text>
+<text x="1022" y="254.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">on-device chat</text>
+<text x="1022" y="350.0" font-size="11.5" font-weight="800" fill="#2f62de" text-anchor="start">iOS + Android</text>
+<text x="1022" y="372.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">Linux shell</text>
+<text x="1022" y="390.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">browser-use</text>
+<text x="1192" y="214.0" font-size="11.5" font-weight="800" fill="#656e79" text-anchor="start">—</text>
+<text x="1192" y="236.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">(nobody yet)</text>
+<text x="1192" y="350.0" font-size="11.5" font-weight="800" fill="#1e7a3a" text-anchor="start">Android</text>
+<text x="1192" y="372.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">a11y GUI-use</text>
+<text x="1192" y="390.0" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start">call answering (exp.)</text>
+<text x="980" y="502" font-size="10.5" font-weight="400" fill="#656e79" text-anchor="start">iOS 由系统邀请进来：Share · App Intents · Shortcuts · Action Button</text>
+<rect x="960" y="536" width="440" height="320" rx="12" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="980" y="566" font-size="14" font-weight="800" fill="#1b2027" text-anchor="start">Posts — one claim each</text>
+<text x="980" y="604" font-size="16" font-weight="800" fill="#2f62de" text-anchor="start">①</text>
+<text x="1008" y="598" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">We put a real Linux in iPhone</text>
+<text x="1008" y="616" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">B2 · shell → docx · iSH time</text>
+<text x="980" y="656" font-size="16" font-weight="800" fill="#2f62de" text-anchor="start">②</text>
+<text x="1008" y="650" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Airplane mode. Full voice call. Zero cloud.</text>
+<text x="1008" y="668" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">A4 · 15s clip · latency · RAM</text>
+<text x="980" y="708" font-size="16" font-weight="800" fill="#2f62de" text-anchor="start">③</text>
+<text x="1008" y="702" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Same agent, two OS philosophies</text>
+<text x="1008" y="720" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">main table + quadrant + D1</text>
+<text x="980" y="760" font-size="16" font-weight="800" fill="#2f62de" text-anchor="start">④</text>
+<text x="1008" y="754" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">How we crammed iSH + MLX + sherpa-onnx (HN)</text>
+<text x="1008" y="772" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">source table + numbers</text>
+<text x="980" y="812" font-size="16" font-weight="800" fill="#2f62de" text-anchor="start">⑤</text>
+<text x="1008" y="806" font-size="12" font-weight="700" fill="#1b2027" text-anchor="start">Memory lives on your phone, with receipts</text>
+<text x="1008" y="824" font-size="10.5" font-weight="400" fill="#4f5863" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, monospace">A5 · source + forget</text>
+<rect x="960" y="876" width="440" height="154" rx="12" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="980" y="906" font-size="14" font-weight="800" fill="#1b2027" text-anchor="start">Channel reuse</text>
+<text x="980" y="934" font-size="11.5" font-weight="700" fill="#1b2027" text-anchor="start">X</text>
+<text x="1100" y="934" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">4 images: hero + 3 evidence</text>
+<text x="980" y="960" font-size="11.5" font-weight="700" fill="#1b2027" text-anchor="start">HN</text>
+<text x="1100" y="960" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">no image · numbers in text</text>
+<text x="980" y="986" font-size="11.5" font-weight="700" fill="#1b2027" text-anchor="start">即刻 / 小红书</text>
+<text x="1100" y="986" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">9-grid: T0 ×5 + B1 B2 B5 + info</text>
+<text x="980" y="1012" font-size="11.5" font-weight="700" fill="#1b2027" text-anchor="start">V2EX / 少数派</text>
+<text x="1100" y="1012" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">main table + T1 gallery</text>
+<rect x="960" y="1050" width="440" height="206" rx="12" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="980" y="1080" font-size="14" font-weight="800" fill="#1b2027" text-anchor="start">Capture order</text>
+<text x="980" y="1108" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">1. Seed → cloud pass → A5 B5 B6 (longest chain)</text>
+<text x="980" y="1134" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">2. PDF→docx run → B2 → B3 → A2 (same session)</text>
+<text x="980" y="1160" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">3. Browser B1 → A3 A1 B4 B7 → T2 pages</text>
+<text x="980" y="1186" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">4. Airplane mode → A4 + call clip</text>
+<text x="980" y="1212" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">5. Android D1–D3 on Xiaomi 14</text>
+<text x="980" y="1238" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">6. Repeat in the other language</text>
+<rect x="960" y="1276" width="440" height="218" rx="12" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="980" y="1306" font-size="14" font-weight="800" fill="#1b2027" text-anchor="start">Capture rules</text>
+<text x="980" y="1334" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• Release build only (no NearSideDev)</text>
+<text x="980" y="1358" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• 9:41 · same device · ✈ only on A4</text>
+<text x="980" y="1382" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• Real screen, 1px border, no fake bezel</text>
+<text x="980" y="1406" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• Light + dark via &lt;picture&gt;</text>
+<text x="980" y="1430" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• Approved companions only</text>
+<text x="980" y="1454" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• Mask names on job pages</text>
+<text x="980" y="1478" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• Every file → ASSET_PUBLICATION.md + SHA-256</text>
+<rect x="960" y="1514" width="440" height="146" rx="12" fill="#ffffff" stroke="#dde2ea" stroke-width="1"/>
+<text x="980" y="1544" font-size="14" font-weight="800" fill="#1b2027" text-anchor="start">T2 — docs &amp; folded sections</text>
+<text x="980" y="1572" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• LocalChatModelsPage — models, sizes, RAM floor</text>
+<text x="980" y="1596" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• ProviderSetupPage — BYOK / ChatGPT / OpenRouter</text>
+<text x="980" y="1620" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• McpPage — remote MCP</text>
+<text x="980" y="1644" font-size="11" font-weight="400" fill="#4f5863" text-anchor="start">• GoalsPage · photo settings · persona</text>
+</svg>

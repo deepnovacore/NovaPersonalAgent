@@ -1,6 +1,6 @@
 {
   "name": "@nova-personal-agent/push-gateway",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Token-isolating, quota-enforced APNs/FCM/MiPush gateway",
