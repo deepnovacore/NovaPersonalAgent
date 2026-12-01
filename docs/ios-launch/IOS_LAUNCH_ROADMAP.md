@@ -216,13 +216,33 @@
 
 | 日期 | 任务 | 完成标志 |
 |---|---|---|
-| **11-30 周一** | 版本号 1.1.0 ✅；路线图、board、README 草稿 ✅；打 Release 包并确认没有内嵌 `NOVA_DEV_KEYS` | 本分支已提交 |
+| **11-30 周一** | 版本号 1.1.0 ✅；路线图、board、README 草稿 ✅；合入 dev（含 ChatGPT 流修复、demo seed）✅；`archive_testflight.sh` 导出 `NearSide.ipa` ✅，没有内嵌 `NOVA_DEV_KEYS` 和 dev seed ✅ | 本分支已提交，见 §7.1 |
 | **12-01 周二** | **上传 TestFlight，提交外部测试审核**；真机跑通 5 条链路，排查 handoff D1–D6 | Build 进入审核队列 |
 | **12-02 周三** | 测完 §2.2 的数字；灌 seed、生成画像；拍 T0、T1 中文版 | 数字表填满 |
 | **12-03 周四** | 拍英文版和 Android D1–3；录 ①、② 的视频；在 `ASSET_PUBLICATION.md` 登记 | 素材齐全，哈希已登记 |
 | **12-04 周五** | README 定稿、换掉占位图；写 Release notes（`docs/releases/v1.1.0.md`）；Android APK 签名；确认 TestFlight 已过审 → 合入 PR、发 Release、发帖 ① | 链接可用，版本号一致 |
 | 12-05 周六 | 缓冲日；发帖 ② | — |
 | 12-07 起 | 发帖 ③；④ 投 HN（周二上午，美西时间）；⑤ | — |
+
+### 7.1 发版 checklist（11-30 晚更新）
+
+**已完成**
+- [x] dev 合入本分支，`HEAD..dev = 0`；`flutter analyze` 0 issue，全量 `flutter test` 3675 个通过、25 个跳过
+- [x] 版本一致：npm 包、CLI 产物名、pubspec `1.1.0+6`、iOS `MARKETING_VERSION`；两个扩展跟随 Flutter build 号（上一版 build 是 5）
+- [x] `release-publish.yml` 已经没有 nova-audio-agent 的发布步骤
+- [x] 归档：`archive_testflight.sh`（不带 `--upload`）导出 `NearSide.ipa`（约 103 MB）。主 App 和两个扩展都是 `com.nova.novaMobile*` / `1.1.0 (6)`，显示名 NearSide；`dev_seeds/` 为空，二进制里没有 `NOVA_DEV_KEYS`
+
+**12-01 周二**
+- [ ] 上传：在本分支 HEAD 上重新跑 `archive_testflight.sh --upload`，再在 App Store Connect 提交外部测试审核（What to Test 写离线通话、Linux、浏览器三条）
+- [ ] 真机 5 条黄金链路：①飞行模式下的 MLX 对话、离线通话和朗读 ②`shell.execute` 生成 docx 或 PDF 并预览 ③WKWebView 浏览器 + PiP + 接管确认 ④时间线、画像出处、遗忘 + Apple Vision 相册 ⑤Share Extension → EventKit 写入 + 天气；附加：全新安装后 3 分钟内跑通首条任务
+- [ ] ChatGPT 登录走 `/v1/responses` 流式回复（本次 Swift 修复）
+- [ ] handoff D1–D6：D1 PiP 下的离线通话、D2 Kokoro 首音延迟、D3 英文专名读音、D4 6 GB 机型三模型同时驻留、D5 KV cache 跨人设、D6 短回答被当填充词吞掉
+- [ ] 端侧权重换成 6/8-bit 后（`902de5bb`），2B 下载为 2.21 GB：确认已装旧版的用户能看到「需要更新」并能重新下载
+
+**公开 PR 之前**
+- [ ] 决定 `docs/ios-launch/` 是否留在公开分支（目前被 Git 跟踪）
+- [ ] 本地 dev 比 origin/dev 多约 360 个提交：按 `AGENTS.md` 审计 outgoing commits 和最终文件树（内部角色、组织标识、私有 seed）
+- [ ] 在 `docs/ASSET_PUBLICATION.md` 新增「1.1.0 launch media」一节，登记截图和视频
 
 **Non-Goals（本周冻结）**：端侧模型的工具调用、Android 新特性（包括 llama.cpp spike）、新连接器、Live Activities、桌面端新功能。
 
