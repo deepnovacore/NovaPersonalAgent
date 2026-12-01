@@ -257,7 +257,7 @@ void main() {
       await _pumpRow(tester, LocalModelRow.chat(manager));
       expect(find.text('Qwen3.5 2B'), findsOneWidget);
       expect(find.text(llmSize), findsOneWidget);
-      expect(llmSize, '1.74 GB');
+      expect(llmSize, '2.21 GB');
       await tester.tap(_key('localModels.chat.download'));
       await tester.pump();
       expect(manager.calls, ['download $iosLocalLlmId']);
@@ -394,12 +394,12 @@ void main() {
       await _pumpRow(tester, LocalModelRow.chat(manager));
       manager.progress(iosLocalLlmId, 806000000);
       await tester.pumpAndSettle();
-      expect(find.text('806 MB / 1.74 GB'), findsOneWidget);
+      expect(find.text('806 MB / 2.21 GB'), findsOneWidget);
       expect(find.text('可以离开这个页面'), findsOneWidget);
       expect(_key('localModels.chat.progress'), findsOneWidget);
       manager.progress(iosLocalLlmId, 1200000000);
       await tester.pumpAndSettle();
-      expect(find.text('1.20 GB / 1.74 GB'), findsOneWidget);
+      expect(find.text('1.20 GB / 2.21 GB'), findsOneWidget);
       await tester.tap(_key('localModels.chat.pause'));
       await tester.pump();
       expect(manager.calls, ['cancel $iosLocalLlmId']);
@@ -784,7 +784,7 @@ void main() {
       final manager = _FakeManager();
       await _pumpRow(tester, LocalModelRow.chat(manager, language: 'en'));
       expect(find.text('Qwen3.5 2B'), findsOneWidget);
-      expect(find.text('1.74 GB'), findsOneWidget);
+      expect(find.text('2.21 GB'), findsOneWidget);
       expect(find.text('Download'), findsOneWidget);
     });
   });
@@ -890,7 +890,7 @@ void main() {
         of: row(id),
         matching: find.byIcon(LucideIcons.check),
       );
-      expect(find.text('1.69 GB'), findsOneWidget);
+      expect(find.text('2.19 GB'), findsOneWidget);
       expect(check(iosSmallLlmId), findsOneWidget);
       expect(check(iosLocalLlmId), findsNothing);
       await tester.tap(row(iosMiniCpmLlmId));
