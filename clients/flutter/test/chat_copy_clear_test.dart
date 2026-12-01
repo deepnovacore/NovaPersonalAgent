@@ -574,6 +574,9 @@ void main() {
 
     await hold(tester, find.text('opened'), 'Copy');
     expect(copied.last, 'on it\n\nopened');
+    // Let the "copied" notice leave: it floats over the first turn.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await hold(tester, find.text('welcome'), 'Copy');
     expect(copied.last, 'hello\n\nwelcome');
 

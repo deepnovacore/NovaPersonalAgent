@@ -157,7 +157,12 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
   Widget build(BuildContext context) {
     final opening = widget.opening, zh = widget.language == 'zh';
     final send = widget.onSend, next = widget.onNext;
-    final style = TextStyle(color: Nova.text, fontSize: 16, height: 1.5);
+    final style = TextStyle(
+      color: Nova.text,
+      fontSize: 16,
+      height: 1.45,
+      letterSpacing: 0,
+    );
     // The first meeting only asks for a name: answered in the composer,
     // never swapped for something else.
     if (!opening.offersTopic) {

@@ -78,82 +78,93 @@ class AssistantText extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      for (final line in text.split('\n'))
-        MarkdownBody(
-          data: line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
-          // Code stands out from the grey reply bubble around it.
-          styleSheet: MarkdownStyleSheet(
-            code: TextStyle(
-              backgroundColor: Nova.page,
-              color: Nova.text,
-              fontFamily: 'Menlo',
-              fontSize: 14,
+  Widget build(BuildContext context) {
+    // The words take the caller's text style (the reply card sets 16 pt),
+    // never Material's default body size or its extra letter spacing.
+    final words = DefaultTextStyle.of(context).style.copyWith(letterSpacing: 0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final line in text.split('\n'))
+          if (line.trim().isEmpty)
+            // A blank line is a paragraph break.
+            const SizedBox(height: 6)
+          else
+            MarkdownBody(
+              data: line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
+              // Code stands out from the reply card around it.
+              styleSheet: MarkdownStyleSheet(
+                p: words,
+                listBullet: words,
+                code: TextStyle(
+                  backgroundColor: Nova.inset,
+                  color: Nova.text,
+                  fontFamily: 'Menlo',
+                  fontSize: 14,
+                ),
+                codeblockDecoration: BoxDecoration(
+                  color: Nova.inset,
+                  borderRadius: BorderRadius.circular(NovaRadius.control),
+                ),
+              ),
+              // Holding the message copies it whole (see MessageHold); word
+              // selection would take that gesture.
+              selectable: false,
+              imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
+              onTapLink: (_, href, _) async {
+                final uri = Uri.tryParse(href ?? '');
+                if (uri?.scheme == 'nova-artifact' &&
+                    uri!.host.isNotEmpty &&
+                    onArtifactLink != null) {
+                  await onArtifactLink!(uri.host);
+                  return;
+                }
+                if (uri != null &&
+                    (uri.scheme == 'nova-file' ||
+                        (uri.scheme.isEmpty &&
+                            uri.path.startsWith('/workspace/'))) &&
+                    onArtifactLink != null) {
+                  await onArtifactLink!(href!);
+                  return;
+                }
+                if (uri != null &&
+                    ['https', 'http', 'mailto'].contains(uri.scheme)) {
+                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                }
+              },
             ),
-            codeblockDecoration: BoxDecoration(
-              color: Nova.page,
-              borderRadius: BorderRadius.circular(NovaRadius.control),
+        for (final uri in mapLinks)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: FilledButton.tonalIcon(
+              onPressed: () => _openMap(context, uri),
+              icon: const Icon(LucideIcons.navigation, size: 18),
+              label: Text(
+                uri.path == '/navigation' || uri.host == 'navi'
+                    ? (Localizations.localeOf(context).languageCode == 'zh'
+                          ? '用高德导航'
+                          : 'Navigate with Amap')
+                    : (Localizations.localeOf(context).languageCode == 'zh'
+                          ? '在高德地图中查看'
+                          : 'Open in Amap'),
+              ),
             ),
           ),
-          // Holding the message copies it whole (see MessageHold); word
-          // selection would take that gesture.
-          selectable: false,
-          imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
-          onTapLink: (_, href, _) async {
-            final uri = Uri.tryParse(href ?? '');
-            if (uri?.scheme == 'nova-artifact' &&
-                uri!.host.isNotEmpty &&
-                onArtifactLink != null) {
-              await onArtifactLink!(uri.host);
-              return;
-            }
-            if (uri != null &&
-                (uri.scheme == 'nova-file' ||
-                    (uri.scheme.isEmpty &&
-                        uri.path.startsWith('/workspace/'))) &&
-                onArtifactLink != null) {
-              await onArtifactLink!(href!);
-              return;
-            }
-            if (uri != null &&
-                ['https', 'http', 'mailto'].contains(uri.scheme)) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-            }
-          },
-        ),
-      for (final uri in mapLinks)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: FilledButton.tonalIcon(
-            onPressed: () => _openMap(context, uri),
-            icon: const Icon(LucideIcons.navigation, size: 18),
-            label: Text(
-              uri.path == '/navigation' || uri.host == 'navi'
-                  ? (Localizations.localeOf(context).languageCode == 'zh'
-                        ? '用高德导航'
-                        : 'Navigate with Amap')
-                  : (Localizations.localeOf(context).languageCode == 'zh'
-                        ? '在高德地图中查看'
-                        : 'Open in Amap'),
+        if (showFileLinks && onArtifactLink != null)
+          for (final uri in fileLinks)
+            TextButton.icon(
+              onPressed: () => onArtifactLink!(uri.toString()),
+              icon: Icon(
+                RegExp(r'\.html?$', caseSensitive: false).hasMatch(uri.path)
+                    ? LucideIcons.externalLink
+                    : LucideIcons.file,
+                size: 18,
+              ),
+              label: Text(uri.pathSegments.last),
             ),
-          ),
-        ),
-      if (showFileLinks && onArtifactLink != null)
-        for (final uri in fileLinks)
-          TextButton.icon(
-            onPressed: () => onArtifactLink!(uri.toString()),
-            icon: Icon(
-              RegExp(r'\.html?$', caseSensitive: false).hasMatch(uri.path)
-                  ? LucideIcons.externalLink
-                  : LucideIcons.file,
-              size: 18,
-            ),
-            label: Text(uri.pathSegments.last),
-          ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 /// Opens a map link; says so when nothing on the phone could open it.

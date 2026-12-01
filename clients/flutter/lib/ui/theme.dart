@@ -211,6 +211,57 @@ BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
       : null,
 );
 
+/// What Nova says: a plain card with no edge, a faint lift in light mode
+/// and none in dark; high contrast adds a hairline.
+BoxDecoration novaReplyCard(BuildContext context) => BoxDecoration(
+  color: Nova.dark ? Nova.cell : Nova.page,
+  borderRadius: const BorderRadius.only(
+    topLeft: Radius.circular(NovaRadius.bubble),
+    topRight: Radius.circular(NovaRadius.bubble),
+    bottomRight: Radius.circular(NovaRadius.bubble),
+    bottomLeft: Radius.circular(6),
+  ),
+  border: MediaQuery.highContrastOf(context)
+      ? Border.all(color: Nova.separator, width: 1)
+      : null,
+  boxShadow: Nova.dark
+      ? null
+      : const [
+          BoxShadow(
+            color: Color(0x0d141e32),
+            blurRadius: 3,
+            offset: Offset(0, 1),
+          ),
+          BoxShadow(
+            color: Color(0x14141e32),
+            blurRadius: 16,
+            spreadRadius: -8,
+            offset: Offset(0, 6),
+          ),
+        ],
+);
+
+/// A quiet pill for how a reply got there (its tools, its thinking).
+BoxDecoration novaProcessChip() => BoxDecoration(
+  color: Nova.text.withValues(alpha: Nova.dark ? .07 : .05),
+  borderRadius: BorderRadius.circular(999),
+);
+
+/// Keeps a [novaProcessChip] easy to hit: the pill stays small, the tap
+/// area around it is at least 44 pt tall.
+Widget novaChipTarget(Widget pill) => ConstrainedBox(
+  constraints: const BoxConstraints(minHeight: 44),
+  child: Align(alignment: Alignment.centerLeft, widthFactor: 1, child: pill),
+);
+
+/// Text on a [novaProcessChip].
+TextStyle novaProcessText({Color? color}) => TextStyle(
+  color: color ?? Nova.secondary,
+  fontSize: 13,
+  height: 1.3,
+  letterSpacing: 0,
+);
+
 /// Keeps [Nova.dark] in step with the platform and rebuilds the whole tree
 /// when it flips, so widgets that read the palette directly repaint too.
 class NovaBrightness extends StatefulWidget {
