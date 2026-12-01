@@ -81,8 +81,8 @@ test('the MLX entry is for iOS only: mirrored per file and invisible to the desk
   assert.deepEqual(mlx.files.map(file => file.role), ['model', 'config', 'template', 'tokenizer', 'tokenizer-config'])
   for (const file of mlx.files) {
     assert.deepEqual(file.sources, [
-      `https://modelscope.cn/models/mlx-community/Qwen3.5-2B-4bit/resolve/master/${file.name}`,
-      `https://huggingface.co/mlx-community/Qwen3.5-2B-4bit/resolve/674aaa7240b91e8012fcad5d791b7dfe5ba90207/${file.name}`,
+      `https://modelscope.cn/models/mlx-community/Qwen3.5-2B-6bit/resolve/master/${file.name}`,
+      `https://huggingface.co/mlx-community/Qwen3.5-2B-6bit/resolve/ba2bcf03dd5b502646de7e32b003cf538f2ca4d6/${file.name}`,
     ])
   }
   const desktop = loadDesktopCatalog()
@@ -216,8 +216,8 @@ test('a 200 response that carries Content-Range resumes instead of overwriting t
 
 test('every sherpa-onnx file has a mirror reachable from mainland China', () => {
   for (const model of loadCatalog().models.filter(model => model.engine === 'sherpa-onnx')) {
-    // No byte-identical ModelScope copy of the Matcha archive exists yet; it is not a default model.
-    for (const file of model.files.filter(file => !(model.id === 'matcha-zh-en' && file.role === 'archive'))) {
+    // No byte-identical ModelScope copy of the Matcha or SenseVoice archives exists yet; neither is a default model.
+    for (const file of model.files.filter(file => !(['matcha-zh-en', 'sensevoice-small-int8'].includes(model.id) && file.role === 'archive'))) {
       assert.ok(file.sources.some(source => source.startsWith('https://modelscope.cn/')), `${model.id} ${file.name}`)
     }
   }
