@@ -7,8 +7,8 @@ import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
-import 'package:nova_mobile/ui/assistant_text.dart';
 import 'package:nova_mobile/ui/thinking_block.dart';
+import 'package:nova_mobile/ui/tool_step.dart';
 import 'package:nova_mobile/ui/tool_timeline.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_chat_preview_test.dart' show PreviewWorkspace;
@@ -104,35 +104,47 @@ void main() {
         final thoughts = find.byType(ThinkingBlock);
         expect(thoughts, findsNWidgets(2));
         final tools = find.byWidgetPredicate(
-          (widget) => widget is ExpansionTile || widget is ToolTimeline,
+          (widget) => widget is ToolStepChip || widget is ToolTimeline,
         );
         Finder reply(String text) => find.ancestor(
           of: find.text(text, findRichText: true),
-          matching: find.byType(AssistantText),
+          matching: find.byKey(const ValueKey('reply.bubble')),
         );
         double gap(Finder before, Finder after) =>
             tester.getTopLeft(after).dy - tester.getBottomLeft(before).dy;
         // The saved page's card follows its run instead of splitting it.
         expect(find.byType(ToolTimeline), findsNWidgets(2));
-        expect(gap(tools.at(0), thoughts.at(0)), closeTo(8, .01));
-        expect(gap(thoughts.at(0), reply('Tool preamble')), closeTo(8, .01));
-        expect(gap(reply('Tool preamble'), tools.at(1)), closeTo(8, .01));
+        // The first run and Think C lead to the preamble: they sit on top
+        // of its card, steps first, then the thought, then the words.
+        Finder inCard(Finder f) =>
+            find.descendant(of: reply('Tool preamble'), matching: f);
+        expect(inCard(tools.at(0)), findsOneWidget);
+        expect(inCard(thoughts.at(0)), findsOneWidget);
+        expect(gap(tools.at(0), thoughts.at(0)), greaterThanOrEqualTo(0));
         expect(
-          gap(find.widgetWithText(ListTile, 'page.html'), thoughts.at(1)),
-          closeTo(16, .01),
+          gap(thoughts.at(0), find.text('Tool preamble', findRichText: true)),
+          greaterThanOrEqualTo(0),
         );
-        // Only the turn's last text ends in the 32 px action row; earlier
-        // texts keep the 24 px bottom padding.
+        // The second run ends in a thought, not words: both stay on the
+        // ground with symmetric gaps.
+        expect(gap(reply('Tool preamble'), tools.at(1)), closeTo(8, .01));
+        expect(gap(tools.at(1), thoughts.at(1)), closeTo(8, .01));
+        // Messages carry no action row: every text keeps 16 px below it.
         expect(
           gap(reply('Final paragraph one'), reply('Final paragraph two')),
-          closeTo(24, .01),
+          closeTo(16, .01),
         );
         final users = find.byWidgetPredicate(
           (widget) =>
               widget is Container && widget.constraints?.maxWidth == 300,
         );
-        expect(gap(users.first, tools.at(0)), closeTo(32, .01));
-        expect(gap(reply('Final paragraph two'), users.last), closeTo(32, .01));
+        expect(gap(users.first, reply('Tool preamble')), closeTo(16, .01));
+        // The saved page's card closes the turn, under its last reply.
+        final card = find.byKey(
+          const ValueKey('reply.file:/workspace/page.html'),
+        );
+        expect(gap(reply('Final paragraph two'), card), closeTo(16, .01));
+        expect(gap(card, users.last), closeTo(16, .01));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

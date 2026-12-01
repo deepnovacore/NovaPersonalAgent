@@ -6,6 +6,8 @@ import 'experience_test.dart' show fixture;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
+import 'package:nova_mobile/ui/profile/profile_page.dart';
+import 'package:nova_mobile/ui/profile/profile_view.dart';
 import 'package:nova_mobile/ui/timeline_briefs.dart';
 import 'package:nova_mobile/ui/timeline_page.dart';
 import 'package:nova_mobile/ui/theme.dart';
@@ -63,7 +65,7 @@ void main() {
         MaterialApp(
           theme: ThemeData(
             colorScheme: ColorScheme.fromSeed(
-              seedColor: Nova.mint,
+              seedColor: Nova.accent,
               brightness: brightness,
             ),
           ),
@@ -81,25 +83,24 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    final theme = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: Nova.mint,
-        brightness: brightness,
-      ),
-    );
+    final theme = novaTheme(brightness);
     testWidgets('Profile text and labels contrast in $brightness', (
       tester,
     ) async {
+      Nova.dark = brightness == Brightness.dark;
+      addTearDown(() => Nova.dark = false);
       await tester.pumpWidget(
         MaterialApp(
           theme: theme,
           home: Scaffold(
             body: MyOverview(
               language: 'en',
-              life: const {
-                'profile': {'about': 'Sample profile', 'version': 1},
-              },
-              draft: const {},
+              profile: ProfileSummary(
+                view: ProfileView.space(const {
+                  'about': 'Sample profile',
+                  'source': 'empty',
+                }),
+              ),
               onOpen: (_) {},
             ),
           ),
@@ -107,14 +108,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expectReadable(tester, 'Sample profile');
-      expectReadable(tester, 'Profile');
-      expectReadable(tester, 'Written by you');
-      expectReadable(tester, 'View and edit');
+      expectReadable(tester, 'About you');
       expect(tester.takeException(), isNull);
     });
     testWidgets('Timeline cards and nested step contrast in $brightness', (
       tester,
     ) async {
+      Nova.dark = brightness == Brightness.dark;
+      addTearDown(() => Nova.dark = false);
       tester.view.physicalSize = const Size(440, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);

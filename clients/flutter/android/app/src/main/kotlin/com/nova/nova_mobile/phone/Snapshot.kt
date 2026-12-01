@@ -14,9 +14,11 @@ val SNAPSHOT_REF = Regex("^@e[1-9][0-9]{0,3}$")
 /**
  * The only element DTO for phone control (phone-core copies ElementLocator/relocate, not Mika's UiElement).
  * Wire: {ref, role, name, bounds:[l,t,r,b], resource_id?, clickable, editable, scrollable, focused, secret,
- * checkable, checked, selected, enabled, state_description?}.
+ * checkable, checked, selected, enabled, state_description?, input?}.
  * [role] is the short class name (e.g. "Button", "EditText", "View"). [secret] marks password fields.
- * Editable and secret fields are named by their hint/label only, never by their content.
+ * Editable and secret fields are named by their hint/label only, never by their content. [input] (editable, non-secret
+ * fields only) says what the field holds without showing it: `empty` (placeholder or nothing), `typed_by_you` (exactly
+ * the text the run last typed) or `other_text`.
  */
 data class UiElement(
     val ref: String,
@@ -36,6 +38,9 @@ data class UiElement(
     val stateDescription: String? = null,
     val packageName: String? = null,
     val className: String? = null,
+    /** Named by its descendants' joined texts (an unnamed clickable container); not on the wire. */
+    val aggregated: Boolean = false,
+    val input: String? = null,
 )
 
 /**

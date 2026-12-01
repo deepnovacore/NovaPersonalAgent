@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:nova_audio/nova_audio.dart';
+import '../local_models/local_speech.dart';
 import '../voice/audio_owner.dart';
 import '../voice/cascaded/ports.dart';
+import '../voice/speech_player.dart';
 import '../voice/voice_provider_factory.dart';
 import '../voice/voice_settings.dart';
 
@@ -17,6 +20,45 @@ class _DictationRun {
   Future<void>? stopping;
 }
 
+/// Loudness and length of the running capture, for display only. Notifies on
+/// its own so a waveform never rebuilds the page around it.
+class DictationMeter extends ChangeNotifier {
+  static const bars = 64;
+
+  /// 80 ms of 16 kHz mono PCM16 per bar.
+  static const _barSamples = 1280;
+  final levels = List<double>.filled(bars, 0, growable: true);
+  double _square = 0;
+  int _samples = 0, _total = 0;
+  Duration get captured => Duration(milliseconds: _total ~/ 16);
+
+  void _add(Uint8List pcm) {
+    final data = ByteData.sublistView(pcm);
+    var moved = false;
+    for (var i = 0; i + 1 < pcm.length; i += 2) {
+      final sample = data.getInt16(i, Endian.little) / 32768;
+      _square += sample * sample;
+      _total++;
+      if (++_samples < _barSamples) continue;
+      levels
+        ..removeAt(0)
+        ..add(min(1, sqrt(_square / _samples) * 8));
+      _square = 0;
+      _samples = 0;
+      moved = true;
+    }
+    if (moved) notifyListeners();
+  }
+
+  void _reset() {
+    if (_total == 0) return;
+    levels.fillRange(0, bars, 0);
+    _square = 0;
+    _samples = _total = 0;
+    notifyListeners();
+  }
+}
+
 /// Explicit microphone capture followed by configured API ASR. The only output
 /// is draft text: this controller never sends messages or invokes LLM/tools/TTS.
 class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
@@ -27,12 +69,16 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     required AudioOwner audioOwner,
     Future<VoiceConfiguration?> Function()? readConfiguration,
     CascadeAsr Function(VoiceConfiguration)? createAsr,
+    Future<bool> Function()? localAsrInstalled,
   }) : _audio = OwnedAudioPort(
          audio is OwnedAudioPort ? audio.native : audio,
          audioOwner,
        ),
-       readConfiguration =
-           readConfiguration ?? VoiceSettings().readForDictation,
+       // Without a usable cloud recogniser, an installed on-device one is used.
+       readConfiguration = withLocalDictationFallback(
+         readConfiguration ?? VoiceSettings().readForDictation,
+         localAsrInstalled: localAsrInstalled,
+       ),
        createAsr = createAsr ?? createVoiceAsr {
     WidgetsBinding.instance.addObserver(this);
     _events = _audio.events.listen(
@@ -48,7 +94,9 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
   final CascadeAsr Function(VoiceConfiguration) createAsr;
   final OwnedAudioPort _audio;
   late final StreamSubscription<Map<String, Object?>> _events;
-  static const _maxCaptureBytes = 16000 * 2 * 45;
+  static const limit = Duration(seconds: 45);
+  static final _maxCaptureBytes = 16000 * 2 * limit.inSeconds;
+  final meter = DictationMeter();
   _DictationRun? _run;
   int _generation = 0;
   Future<void> _teardown = Future.value();
@@ -76,6 +124,10 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     _changed();
     try {
       await _teardown;
+      if (!_owns(run)) return;
+      // Speech yields to the microphone only after this run is visibly
+      // starting, so a release or cancel while it stops is not lost.
+      await SpeechPlayer.yieldAudio();
       if (!_owns(run)) return;
       if (_teardownFailed) throw const CascadeFailure('dictation_unavailable');
       final VoiceConfiguration? configuration;
@@ -110,7 +162,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       }
       starting = false;
       recording = true;
-      _limit = Timer(const Duration(seconds: 45), () => unawaited(finish()));
+      _limit = Timer(limit, () => unawaited(finish()));
       _changed();
     } catch (error) {
       if (_owns(run)) {
@@ -151,9 +203,11 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final remaining = _maxCaptureBytes - run.pcm.length;
-    run.pcm.add(
-      pcm.length > remaining ? Uint8List.sublistView(pcm, 0, remaining) : pcm,
-    );
+    final kept = pcm.length > remaining
+        ? Uint8List.sublistView(pcm, 0, remaining)
+        : pcm;
+    run.pcm.add(kept);
+    meter._add(kept);
     if (run.pcm.length == _maxCaptureBytes) {
       run.accepting = false;
       unawaited(finish());
@@ -188,6 +242,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     recording = false;
     transcribing = true;
     _limit?.cancel();
+    meter._reset();
     _changed();
     try {
       // The capture owner is released before any audio reaches the ASR service.
@@ -270,6 +325,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     _limit?.cancel();
     run?.cancel.cancel();
     run?.pcm.clear();
+    if (!_disposed) meter._reset();
     starting = recording = transcribing = false;
     partial = '';
     _changed();
@@ -304,6 +360,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
         await _audio.dispose();
       } catch (_) {}
     }());
+    meter.dispose();
     super.dispose();
   }
 }

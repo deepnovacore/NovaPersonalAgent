@@ -12,7 +12,7 @@ The mobile companion app **NovaCore** (`clients/flutter`) supports both **iOS an
 1. On the desktop, open **Settings → Devices** (设置 → 设备). Under **Connection**, keep **Tailscale automatic setup** (or choose **Advanced: existing relay** and enter your self-hosted [relay](../../relay/README.md)), then choose **Create Space**.
 2. In **Connect your phone**, choose **Create one-time pairing code** to show a QR code.
 3. In NovaCore on iOS or Android, create a Space, choose **Connect to a computer**, and scan the code or paste it.
-4. Back on the desktop, under **Phone waiting to connect**, enter the full fingerprint shown on the phone and choose **Confirm pairing**.
+4. Back on the desktop, **A phone wants to connect** appears by itself. Compare the fingerprint with the one on the phone and choose **It matches, connect**.
 
 The first confirmed phone on a fresh Host becomes the Space **owner**. Only the owner can approve Host actions from the phone and manage Host settings, model keys and Feishu sign-in. You can revoke paired devices from the desktop or CLI at any time. For the full flow and network requirements, see [Space / Host / Client setup and deployment](space-host-client.md).
 
@@ -54,4 +54,20 @@ NovaCore returns one JPEG, scaled to at most 640 px and under 64 KiB, with the p
 - Client Space realtime voice needs the Host online and a relay that serves media, and only the owner can call by default. Without the call button, use dictation. See [Space / Host / Client setup and deployment](space-host-client.md#realtime-voice-optional).
 - There is no continuous phone camera, screen sharing or background wake word.
 - Host loss means Client Space loss (there is no cloud backup or automatic failover).
-- Legacy native iOS client sources remain in `clients/ios/Nova`; active cross-platform development targets `clients/flutter`.
+
+## NearSide under the hood
+
+The table below maps each claim to the code that implements it. Paths are under `clients/flutter/`.
+
+| Piece | iOS | Android / shared |
+|---|---|---|
+| On-device LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift`, `MiniCPMV/` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
+| Model catalog | `assets/local_models/catalog.json` (13 models, RAM floors per platform) | shared |
+| Offline call | `lib/voice/cascaded/cascaded_voice_provider.dart`, `vad_endpointing.dart` | `packages/nova_local_ai/lib/src/{speech,vad}.dart` |
+| Linux | `ios/Runner/NovaWorkspaceBridge.swift`, `ios/Vendor/OpenMinis/` | `android/…/LinuxWorkspaceHost.kt` (PRoot) |
+| Browser | `ios/Runner/BrowserWebHost.swift`, `lib/ui/browser_pip.dart` | `android/…/BrowserWebHost.kt` |
+| Drive the phone | `ios/Runner/SendToNovaIntent.swift`, `ios/NovaShareExtension/` | `android/…/phone/a11y/`, `calls/NovaInCallService.kt` |
+| Memory | `lib/memory/local_memory_observer.dart`, `lib/context/` | shared |
+| Photos | `ios/Runner/PhotoInsight.swift` | on-device VLM |
+
+**The trade-offs, honestly.** iSH emulates x86 in user space without JIT, so the shell is slow. Expect seconds per step, not milliseconds. MLX runs only while the app is in the foreground. The on-device models chat but do not call tools.

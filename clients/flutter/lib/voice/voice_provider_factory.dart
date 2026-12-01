@@ -7,8 +7,20 @@ import 'cascaded/speech_adapters.dart';
 import 'cascaded/model_llm.dart';
 import 'cascaded/volc_speech.dart';
 import 'cascaded/ark_llm.dart';
+import '../agent_core/model_client.dart';
+import '../local_models/local_model_client.dart';
+import '../local_models/local_runtime.dart';
+import 'dart:async';
+import 'dart:typed_data';
+import 'package:nova_local_ai/nova_local_ai.dart'
+    show SileroVad, kokoroEnglishSpeakerId;
+import '../local_models/local_speech.dart';
 
-VoiceProvider createVoiceProvider(VoiceConfiguration config) {
+/// [language] is the app's (`zh` or `en`); it picks the offline voice's default speaker.
+VoiceProvider createVoiceProvider(
+  VoiceConfiguration config, {
+  String language = 'zh',
+}) {
   config.validate();
   if (config.pipeline == VoicePipeline.integrated) {
     final c = config.integrated;
@@ -33,7 +45,6 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
       },
     );
   }
-  final t = config.tts;
   return CascadedVoiceProvider(
     asr: createVoiceAsr(config),
     llm: switch (config.fastLlmProtocol) {
@@ -42,42 +53,145 @@ VoiceProvider createVoiceProvider(VoiceConfiguration config) {
       FastLlmProtocol.arkResponses => ArkResponsesCascadeLlm(
         configuration: config.fastLlmConfiguration,
       ),
-    },
-    tts: switch (config.ttsProvider) {
-      SpeechProvider.groq || SpeechProvider.mistral =>
-        throw const FormatException('Selected preset supports ASR only'),
-      SpeechProvider.stepfun ||
-      SpeechProvider.together ||
-      SpeechProvider.togetherKokoro ||
-      SpeechProvider.openRouter ||
-      SpeechProvider.zhipu ||
-      SpeechProvider.openaiCompatible ||
-      SpeechProvider.siliconFlow => OpenAiCompatibleTts(
-        endpoint: t.endpoint,
-        model: t.model,
-        apiKey: t.key,
-        voice: t.voice,
-        requestSampleRate: config.ttsProvider == SpeechProvider.siliconFlow,
-      ),
-      SpeechProvider.gemini => GeminiBatchTts(
-        endpoint: t.endpoint,
-        model: t.model,
-        apiKey: t.key,
-        voice: t.voice,
-      ),
-      SpeechProvider.selfHosted => SelfHostedPcmTts(
-        endpoint: t.endpoint,
-        apiKey: t.key,
-        instruction: t.voice,
-      ),
-      SpeechProvider.volcengine => VolcTts(
-        endpoint: t.endpoint,
-        apiKey: t.key,
-        resourceId: t.resourceId,
-        voice: t.voice,
+      // On the phone: short spoken replies, no tools (none reach the engine).
+      FastLlmProtocol.local => ChatCompletionsCascadeLlm(
+        configuration: config.fastLlmConfiguration,
+        clientFactory: LocalModelClient.wrap(
+          () => ModelClient(
+            maxOutputBytes: 32000,
+            maxDuration: const Duration(minutes: 2),
+            disableThinking: true,
+          ),
+          spoken: true,
+          uiLanguage: () => language == 'zh' ? 'zh' : 'en',
+        ),
       ),
     },
+    tts: createVoiceTts(config, language: language),
+    // On-device synthesis runs near real time: buffer enough to play through.
+    paceSpeech: config.ttsProvider == SpeechProvider.local,
+    // A voice model, not loudness, decides when someone speaks.
+    endpointing: VadEndpointing(_SileroActivity.open()),
+    // The on-device model runs only in front: behind Picture in Picture a turn waits for it.
+    foregrounded: config.localFastLlm
+        ? () => LocalRuntime.instance.foregrounded
+        : null,
+    inBackground: config.localFastLlm
+        ? () => LocalRuntime.instance.inBackground
+        : null,
   );
+}
+
+class _SileroActivity implements VoiceActivity {
+  _SileroActivity(this._vad);
+  static Future<VoiceActivity> open() async =>
+      // A short minimum silence keeps the model's answer close to the voice itself; the pause
+      // that ends a turn is timed by VadEndpointing, so quiet never counts as voice.
+      _SileroActivity(
+        await SileroVad.open(minSilence: const Duration(milliseconds: 160)),
+      );
+  final SileroVad _vad;
+  @override
+  bool accept(Float32List window) => _vad.accept(window);
+  @override
+  void reset() => _vad.reset();
+  @override
+  void dispose() => _vad.free();
+}
+
+/// Starts loading the on-device voice model as a call connects, so the first
+/// reply does not also wait for the weights. Failures surface on that reply.
+void prewarmVoiceModel(
+  VoiceConfiguration config, {
+  LocalRuntime? runtime,
+  String language = 'zh',
+}) {
+  if (config.pipeline != VoicePipeline.cascaded) return;
+  if (config.localFastLlm) {
+    unawaited(
+      (runtime ?? LocalRuntime.instance)
+          .ensureLlm(config.fastLlm.model)
+          .then((_) {}, onError: (Object _) {}),
+    );
+  }
+  if (config.ttsProvider == SpeechProvider.local) {
+    // The voice loads on its first sentence; saying one now keeps that off the first reply.
+    unawaited(
+      LocalTts(
+            model: config.tts.model,
+            voice: localTtsVoice(config.tts.voice, language),
+            runtime: runtime,
+          )
+          .synthesize(language == 'zh' ? '好。' : 'OK.', CascadeCancellation())
+          .drain<void>()
+          .catchError((Object _) {}),
+    );
+  }
+}
+
+/// The offline voice's speaker: the one chosen in settings, else an English
+/// speaker when the app speaks English. Empty keeps the engine's (Mandarin) default.
+String localTtsVoice(String voice, String language) =>
+    voice.isEmpty && language != 'zh' ? '$kokoroEnglishSpeakerId' : voice;
+
+CascadeTts createVoiceTts(VoiceConfiguration config, {String language = 'zh'}) {
+  config.validateTts();
+  final t = config.tts;
+  return switch (config.ttsProvider) {
+    SpeechProvider.groq || SpeechProvider.mistral =>
+      throw const FormatException('Selected preset supports ASR only'),
+    SpeechProvider.stepfun ||
+    SpeechProvider.together ||
+    SpeechProvider.togetherKokoro ||
+    SpeechProvider.openRouter ||
+    SpeechProvider.zhipu ||
+    SpeechProvider.openaiCompatible ||
+    SpeechProvider.siliconFlow => OpenAiCompatibleTts(
+      endpoint: t.endpoint,
+      model: t.model,
+      apiKey: t.key,
+      voice: t.voice,
+      requestSampleRate: config.ttsProvider == SpeechProvider.siliconFlow,
+    ),
+    SpeechProvider.gemini => GeminiBatchTts(
+      endpoint: t.endpoint,
+      model: t.model,
+      apiKey: t.key,
+      voice: t.voice,
+    ),
+    SpeechProvider.selfHosted => SelfHostedPcmTts(
+      endpoint: t.endpoint,
+      apiKey: t.key,
+      instruction: t.voice,
+    ),
+    SpeechProvider.volcengine => VolcTts(
+      endpoint: t.endpoint,
+      apiKey: t.key,
+      resourceId: t.resourceId,
+      voice: t.voice,
+    ),
+    SpeechProvider.local => LocalTts(
+      model: t.model,
+      voice: localTtsVoice(t.voice, language),
+    ),
+    SpeechProvider.elevenLabs => ElevenLabsTts(
+      endpoint: t.endpoint,
+      model: t.model,
+      apiKey: t.key,
+      voice: t.voice,
+    ),
+  };
+}
+
+/// Cheap, offline check that [config] describes a usable speech service.
+bool voiceTtsAvailable(VoiceConfiguration? config) {
+  if (config == null) return false;
+  try {
+    createVoiceTts(config);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 CascadeAsr createVoiceAsr(VoiceConfiguration config) {
@@ -113,6 +227,10 @@ CascadeAsr createVoiceAsr(VoiceConfiguration config) {
       endpoint: a.endpoint,
       apiKey: a.key,
       resourceId: a.resourceId,
+    ),
+    SpeechProvider.local => LocalAsr(model: a.model),
+    SpeechProvider.elevenLabs => throw const FormatException(
+      'Selected preset supports TTS only',
     ),
   };
 }

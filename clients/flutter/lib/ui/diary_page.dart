@@ -1,0 +1,437 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../personal/local_diary.dart';
+import 'appear_once.dart';
+import 'local_dialog.dart';
+import 'nova_progress_line.dart';
+import 'theme.dart';
+import 'nova_notice.dart';
+
+export '../personal/local_diary.dart' show DiaryEntry;
+
+/// A diary day as the user would say it.
+String diaryDate(String day, String language) {
+  final date = DateTime.tryParse(day);
+  if (date == null) return day;
+  if (language == 'zh') {
+    const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+    return '${date.month}月${date.day}日 周${weekdays[date.weekday - 1]}';
+  }
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  return '${weekdays[date.weekday - 1]}, ${months[date.month - 1]} ${date.day}';
+}
+
+/// Why there is no diary yet, from a content-free state.
+String diaryEmptyText(
+  String? state,
+  String language, {
+  bool enabled = true,
+  String assistantName = 'Nova',
+}) {
+  final zh = language == 'zh';
+  if (!enabled) {
+    return zh
+        ? '每日日记已关闭，可以在设置里打开。'
+        : 'The daily diary is off. Turn it on in Settings.';
+  }
+  return switch (state) {
+    'no_model' =>
+      zh
+          ? '配好对话模型后，$assistantName 就开始写日记'
+          : 'Set up a chat model and $assistantName starts the diary',
+    'timeout' || 'model_unavailable' =>
+      zh
+          ? '写日记时没连上模型，稍后会再试。'
+          : 'The model was unreachable. $assistantName will try again later.',
+    'store_failed' =>
+      zh
+          ? '日记写好了但没能保存，稍后会再试。'
+          : 'The entry could not be saved. $assistantName will try again later.',
+    'invalid_output' || 'fact_mismatch' =>
+      zh
+          ? '写出的日记和记录对不上，已丢弃，稍后会再试。'
+          : 'The draft did not match the records and was discarded. $assistantName will try again later.',
+    _ =>
+      zh
+          ? '还没有日记。聊过天之后，$assistantName 会在第二天写下那一天。'
+          : 'No diary yet. After you chat, $assistantName writes about that day the next day.',
+  };
+}
+
+/// The assistant's diary, one entry per day.
+class DiaryPage extends StatelessWidget {
+  const DiaryPage({
+    super.key,
+    required this.changes,
+    required this.entries,
+    required this.emptyText,
+    this.onDelete,
+    this.language = 'zh',
+    this.assistantName = 'Nova',
+    this.writing,
+    this.avatar,
+  });
+  final Listenable changes;
+
+  /// Whether an entry is still being written: its paragraphs show as they
+  /// arrive. Null where nothing is written on this device.
+  final bool Function(DiaryEntry entry)? writing;
+
+  /// The pet portrait beside the writing line.
+  final Widget? avatar;
+  final String assistantName;
+  final List<DiaryEntry> Function() entries;
+  final String Function() emptyText;
+
+  /// Null where the entries belong to a paired computer.
+  final Future<void> Function(String id)? onDelete;
+  final String language;
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+
+  /// A short line stays on one line, shrinking for a long name; a long
+  /// explanation wraps.
+  Widget _empty(String text) {
+    final style = TextStyle(color: Nova.secondary, fontSize: 15, height: 1.6);
+    if (text.length > 50) {
+      return Text(text, textAlign: TextAlign.center, style: style);
+    }
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(text, maxLines: 1, softWrap: false, style: style),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    // Its own ground, so the page beneath never shows through as it slides in.
+    decoration: novaBackground,
+    child: Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
+      ),
+      body: ListenableBuilder(
+        listenable: changes,
+        builder: (context, _) {
+          final rows = entries();
+          bool isWriting(DiaryEntry entry) => writing?.call(entry) ?? false;
+          final live = rows.any(isWriting);
+          // The newest finished day stays open; older days fold to a line.
+          final newest = rows.where((entry) => !isWriting(entry)).firstOrNull;
+          return NovaAppearScope(
+            ids: [
+              for (final entry in rows)
+                for (final (index, _) in _paragraphs(entry).indexed)
+                  '${entry.id}:$index',
+            ],
+            live: live,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                8,
+                18,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                if (rows.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 80),
+                    child: Column(
+                      children: [
+                        Icon(
+                          LucideIcons.notebookPen,
+                          size: 30,
+                          color: Nova.tertiary,
+                        ),
+                        const SizedBox(height: 12),
+                        _empty(emptyText()),
+                      ],
+                    ),
+                  ),
+                for (final entry in rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _DiaryDay(
+                      key: ValueKey('diary:${entry.id}'),
+                      entry: entry,
+                      page: this,
+                      writing: isWriting(entry),
+                      openByDefault: isWriting(entry) || entry == newest,
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
+  static List<String> _paragraphs(DiaryEntry entry) => [
+    for (final paragraph in entry.text.split('\n\n'))
+      if (paragraph.trim().isNotEmpty) paragraph.trim(),
+  ];
+
+  Future<void> _delete(BuildContext context, DiaryEntry entry) async {
+    final confirmed = await showLocalDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('删除这篇日记？', 'Delete this entry?')),
+        content: Text(
+          t(
+            '删除后无法恢复，$assistantName 也不会重写这一天。',
+            'This cannot be undone, and $assistantName will not write about this day again.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(t('取消', 'Cancel')),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Nova.red),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(t('删除', 'Delete')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await onDelete!(entry.id);
+    } catch (_) {
+      if (context.mounted) {
+        NovaFloatingNotice.show(
+          context,
+          title: t('删除失败，请重试', 'Could not delete. Please retry.'),
+          tone: NovaNoticeTone.error,
+        );
+      }
+    }
+  }
+}
+
+/// The colour a day's mood lends its date, the one place it shows. No
+/// mood is plain text.
+Color diaryMoodInk(DiaryMood? mood) => switch (mood) {
+  DiaryMood.bright => Nova.amber,
+  DiaryMood.warm => Nova.voice,
+  DiaryMood.calm => Nova.accent,
+  DiaryMood.low => Nova.tertiary,
+  null => Nova.text,
+};
+
+/// One day. Being written it is lifted; finished and open it rests; folded
+/// it settles to one line. The day's mood colours only its date. A tap on a
+/// folded day opens it.
+class _DiaryDay extends StatefulWidget {
+  const _DiaryDay({
+    super.key,
+    required this.entry,
+    required this.page,
+    required this.writing,
+    required this.openByDefault,
+  });
+  final DiaryEntry entry;
+  final DiaryPage page;
+  final bool writing, openByDefault;
+
+  @override
+  State<_DiaryDay> createState() => _DiaryDayState();
+}
+
+class _DiaryDayState extends State<_DiaryDay> {
+  /// The reader's own choice, kept over the default once made.
+  bool? opened;
+
+  String t(String zh, String en) => widget.page.t(zh, en);
+
+  ({String day, String month, String weekday}) _date() {
+    final date = DateTime.tryParse(widget.entry.day);
+    if (date == null) return (day: widget.entry.day, month: '', weekday: '');
+    final zh = widget.page.language == 'zh';
+    const zhWeek = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    const enWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const enMonth = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return (
+      day: '${date.day}',
+      month: zh ? '${date.month}月' : enMonth[date.month - 1],
+      weekday: (zh ? zhWeek : enWeek)[date.weekday - 1],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final open = widget.writing || (opened ?? widget.openByDefault);
+    final ink = diaryMoodInk(entry.mood);
+    final date = _date();
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    final paragraphs = DiaryPage._paragraphs(entry);
+    final Widget body;
+    if (!open) {
+      body = Semantics(
+        button: true,
+        expanded: false,
+        label: diaryDate(entry.day, widget.page.language),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() => opened = true),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 32,
+                    child: Text(
+                      date.day,
+                      style: TextStyle(
+                        color: ink,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  Text(
+                    date.weekday,
+                    style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      paragraphs.firstOrNull ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Nova.secondary, fontSize: 14),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } else {
+      body = Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  date.day,
+                  style: TextStyle(
+                    color: widget.writing ? Nova.text : ink,
+                    fontSize: 44,
+                    height: .95,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -1.5,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          date.month,
+                          style: TextStyle(
+                            color: Nova.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          date.weekday,
+                          style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (widget.page.onDelete != null && !widget.writing)
+                  PopupMenuButton<String>(
+                    tooltip: t('更多', 'More'),
+                    icon: Icon(
+                      LucideIcons.ellipsis,
+                      size: 18,
+                      color: Nova.tertiary,
+                    ),
+                    onSelected: (_) => widget.page._delete(context, entry),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(
+                          t('删除日记', 'Delete entry'),
+                          style: TextStyle(color: Nova.red),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            for (final (index, paragraph) in paragraphs.indexed)
+              Padding(
+                padding: EdgeInsets.only(top: index == 0 ? 0 : 12),
+                child: NovaAppear(
+                  id: '${entry.id}:$index',
+                  child: SelectableText(
+                    paragraph,
+                    style: TextStyle(
+                      color: Nova.text,
+                      fontSize: 16,
+                      height: 1.75,
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.writing)
+              Padding(
+                padding: EdgeInsets.only(top: paragraphs.isEmpty ? 0 : 12),
+                child: NovaSaying(
+                  t('还在写这一天…', 'Still writing about this day…'),
+                  key: ValueKey('diary-writing:${entry.id}'),
+                  avatar: widget.page.avatar,
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    return AnimatedContainer(
+      duration: animate ? const Duration(milliseconds: 260) : Duration.zero,
+      curve: Curves.easeOut,
+      decoration: novaSurface(
+        context,
+        level: widget.writing
+            ? NovaLevel.lifted
+            : open
+            ? NovaLevel.resting
+            : NovaLevel.settled,
+        tint: widget.writing ? Nova.accent : null,
+      ),
+      child: Material(type: MaterialType.transparency, child: body),
+    );
+  }
+}

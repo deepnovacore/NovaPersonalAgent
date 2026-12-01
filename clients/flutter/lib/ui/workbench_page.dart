@@ -1,18 +1,22 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'shared_idea_suggestions.dart';
 import 'scheduled_tasks_page.dart';
 import 'news_interests.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../personal/personal_store.dart';
 import '../personal/commands.dart';
 import 'components.dart';
+import 'draft_examples.dart';
 import 'strings.dart';
 import 'reason_copy.dart';
 import 'task_details.dart';
 import 'theme.dart';
 import 'todo_editor.dart';
+import 'nova_notice.dart';
 
 const activePhases = ['running', 'waiting', 'verifying'];
 
@@ -63,12 +67,15 @@ class WorkbenchPage extends StatefulWidget {
     this.onSharedIdea,
     this.showHeading = true,
     this.language = 'en',
-    this.localProfile,
+    this.emptyGlyph,
   });
   final PersonalStore store;
-  final Widget Function(bool excludeAbout)? localProfile;
 
-  /// 0 reminders, 1 feeds, 2 todos, 3 ideas, 4 goals, 5 profile.
+  /// Drawn over an empty to-do, idea or goal list, such as the user's avatar.
+  final Widget? emptyGlyph;
+
+  /// 0 reminders, 1 feeds, 2 todos, 3 ideas, 4 goals. The profile has its
+  /// own page (`ProfilePage`).
   final int page;
   final bool showHeading;
   final String language;
@@ -112,16 +119,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return await action();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                error is StateError && error.message == 'saved_limit_100'
-                    ? 'Saved articles are full (100). Remove one first.'
-                    : 'Could not save news. Please try again.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            error is StateError && error.message == 'saved_limit_100'
+                ? 'Saved articles are full (100). Remove one first.'
+                : 'Could not save news. Please try again.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
       return null;
@@ -152,9 +157,11 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return await action();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        NovaFloatingNotice.show(
           context,
-        ).showSnackBar(SnackBar(content: Text(error.toString())));
+          title: error.toString(),
+          tone: NovaNoticeTone.error,
+        );
       }
       return null;
     }
@@ -170,27 +177,32 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         lines: limit > 200 ? 4 : 1,
       );
 
+  /// To-dos, goals and ideas all start the same way: a whole example
+  /// sentence in the main chat, left for the user to change and send. The
+  /// sheet is only for hosts without a chat to hand it to.
   Future<void> _create() async {
-    final kind = _kind;
+    final kind = _kind, delegate = widget.onDelegate;
+    if (delegate != null) {
+      delegate(DraftExamples.pick(kind, widget.language));
+      return;
+    }
     final title = await _edit('New $kind', '');
     if (title == null || title.isEmpty) return;
     final result = await _run(
       () => store.mutate({'op': 'create', 'kind': kind, 'title': title}),
     );
     if (!mounted || result is! Map || kind != 'todo') return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(t('Todo created')),
-        action: SnackBarAction(
-          label: t('Undo'),
-          onPressed: () => _run(
-            () => store.mutate({
-              'op': 'undo_create',
-              'id': result['id'],
-              'expected_version': 1,
-            }),
-          ),
-        ),
+    NovaFloatingNotice.show(
+      context,
+      title: t('Todo created'),
+      tone: NovaNoticeTone.success,
+      actionLabel: t('Undo'),
+      onAction: () => _run(
+        () => store.mutate({
+          'op': 'undo_create',
+          'id': result['id'],
+          'expected_version': 1,
+        }),
       ),
     );
   }
@@ -198,17 +210,15 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   Future<void> _status(Map<String, dynamic> row, String status) async {
     final result = await _run(() => store.updateItem(row, {'status': status}));
     if (!mounted || result is! Map) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${row['title']} · ${t(status)}'),
-        action: SnackBarAction(
-          label: t('Undo'),
-          onPressed: () => _run(
-            () => store.updateItem(
-              {...row, 'version': result['version']},
-              {'status': row['status']},
-            ),
-          ),
+    NovaFloatingNotice.show(
+      context,
+      title: '${row['title']} · ${t(status)}',
+      tone: NovaNoticeTone.info,
+      actionLabel: t('Undo'),
+      onAction: () => _run(
+        () => store.updateItem(
+          {...row, 'version': result['version']},
+          {'status': row['status']},
         ),
       ),
     );
@@ -219,6 +229,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      enableDrag: false,
       builder: (_) => TodoEditor(
         row: row,
         language: widget.language,
@@ -244,15 +255,48 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (action == 'cancel') await _status(row, 'cancelled');
   }
 
+  /// Turns [row], an idea, into a to-do or goal. Only a row this action made
+  /// can be undone; a repeat returns the earlier row, which stays.
+  Future<void> _convert(Map<String, dynamic> row, String target) async {
+    final result = await _run(
+      () => store.mutate({
+        'op': 'convert',
+        'id': row['id'],
+        'expected_version': row['version'],
+        'target': target,
+      }),
+    );
+    if (!mounted || result is! Map || result['created'] != true) return;
+    NovaFloatingNotice.show(
+      context,
+      title:
+          '${row['title']} · ${t(target == 'todo' ? 'Now a todo' : 'Now a goal')}',
+      tone: NovaNoticeTone.success,
+      actionLabel: t('Undo'),
+      onAction: () => _run(
+        () => store.mutate({
+          'op': 'undo_create',
+          'kind': target,
+          'id': result['id'],
+          'expected_version': 1,
+        }),
+      ),
+    );
+  }
+
   Future<void> _rowActions(Map<String, dynamic> row) async {
-    final kind = row['kind'] as String;
+    final kind = row['kind'] as String, delegate = widget.onDelegate;
     final action = await showNovaActions(
       context,
       language: widget.language,
       title: '${row['title']}',
       actions: [
-        (value: 'title', label: t('Edit title'), destructive: false),
-        (value: 'note', label: t('Edit notes'), destructive: false),
+        if (delegate != null)
+          (value: 'edit', label: t('Edit'), destructive: false)
+        else ...[
+          (value: 'title', label: t('Edit title'), destructive: false),
+          (value: 'note', label: t('Edit notes'), destructive: false),
+        ],
         if (kind == 'idea') ...[
           (value: 'todo', label: t('Convert to todo'), destructive: false),
           (value: 'goal', label: t('Convert to goal'), destructive: false),
@@ -269,7 +313,11 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       ],
     );
     if (!mounted || action == null) return;
-    if (action == 'title' || action == 'note') {
+    if (action == 'edit') {
+      delegate?.call(
+        DraftExamples.edit(kind, '${row['title']}', widget.language),
+      );
+    } else if (action == 'title' || action == 'note') {
       final note = action == 'note';
       final value = await _edit(
         note ? 'Notes' : 'Title',
@@ -279,14 +327,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       if (value == null || (!note && value.isEmpty)) return;
       await _run(() => store.updateItem(row, {note ? 'note' : 'title': value}));
     } else if (action == 'todo' || action == 'goal') {
-      await _run(
-        () => store.mutate({
-          'op': 'convert',
-          'id': row['id'],
-          'expected_version': row['version'],
-          'target': action,
-        }),
-      );
+      await _convert(row, action);
     } else {
       await _status(row, action);
     }
@@ -354,13 +395,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               done: progress?['done'] as num? ?? 0,
               total: progress?['total'] as num? ?? 0,
             )
-          : const Icon(CupertinoIcons.lightbulb, size: 22, color: Nova.amber),
+          : Icon(LucideIcons.lightbulb, size: 22, color: Nova.amber),
       subtitle: hasMeta
           ? MetaLine(meta, urgent: {if (due?.urgent == true) due!.text})
           : null,
       trailing: kind == 'todo'
           ? null
-          : const Icon(CupertinoIcons.ellipsis, size: 18, color: Nova.tertiary),
+          : Icon(LucideIcons.ellipsis, size: 18, color: Nova.tertiary),
       onTap: store.available
           ? () => kind == 'todo' ? _editTodo(item) : _rowActions(item)
           : null,
@@ -379,13 +420,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       },
       background: _swipe(
         Alignment.centerLeft,
-        Nova.mint,
-        kind == 'todo' ? CupertinoIcons.checkmark : CupertinoIcons.archivebox,
+        Nova.accent,
+        kind == 'todo' ? LucideIcons.check : LucideIcons.archive,
       ),
       secondaryBackground: _swipe(
         Alignment.centerRight,
-        kind == 'todo' ? Nova.amber : const Color(0xff5b6670),
-        kind == 'todo' ? CupertinoIcons.calendar : CupertinoIcons.archivebox,
+        kind == 'todo' ? Nova.amber : Nova.secondary,
+        kind == 'todo' ? LucideIcons.calendar : LucideIcons.archive,
       ),
       child: nested
           ? Padding(padding: const EdgeInsets.only(left: 38), child: tile)
@@ -399,7 +440,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       alignment: alignment,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 22),
-        child: Icon(icon, color: Nova.ink),
+        child: Icon(icon, color: Nova.onAccent),
       ),
     ),
   );
@@ -446,9 +487,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             minimumSize: const Size(28, 22),
             onPressed: () => setState(() => _completedOpen = !_completedOpen),
             child: Icon(
-              _completedOpen
-                  ? CupertinoIcons.chevron_up
-                  : CupertinoIcons.chevron_down,
+              _completedOpen ? LucideIcons.chevronUp : LucideIcons.chevronDown,
               size: 15,
               color: Nova.secondary,
             ),
@@ -487,21 +526,51 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           'Goals you set yourself live here; the directions below are not added automatically.',
     }[tab]!;
     final emptyText = {
-      'todos': 'No open todos',
-      'ideas': 'No ideas yet',
-      'goals': 'No goals yet',
+      'todos':
+          'Anything to remember, hand it to me and I’ll remind you when it’s time.',
+      'ideas':
+          'Park passing thoughts here. When you want to dig into one, we’ll talk it through.',
+      'goals':
+          'What’s one thing you’d like to get done lately? I’ll break it into small steps.',
     }[tab]!;
+    final bare = cards.isEmpty && !hasRecap;
+    final create = store.available ? () => unawaited(_create()) : null;
+    final discuss = widget.onDelegate;
     return [
-      if (!hasRows)
+      if (!hasRows && !bare) EmptyNote(t(emptyHint)),
+      if (!hasRows && bare)
         EmptyNote(
-          t(cards.isEmpty && !hasRecap ? emptyText : emptyHint),
-          icon: cards.isEmpty && !hasRecap
-              ? const {
-                  'todos': CupertinoIcons.check_mark_circled,
-                  'ideas': CupertinoIcons.lightbulb,
-                  'goals': CupertinoIcons.flag,
-                }[tab]
-              : null,
+          t(emptyText),
+          title: t(
+            const {
+              'todos': 'All clear',
+              'ideas': 'No ideas yet',
+              'goals': 'No goals yet',
+            }[tab]!,
+          ),
+          glyph: widget.emptyGlyph,
+          icon: const {
+            'todos': LucideIcons.circleCheck,
+            'ideas': LucideIcons.lightbulb,
+            'goals': LucideIcons.flag,
+          }[tab],
+          actions: [
+            if (tab == 'goals' && discuss != null)
+              (
+                label: t('Talk it over with Nova'),
+                onPressed: () => discuss(t('I want to set a goal: ')),
+              ),
+            (
+              label: t(
+                const {
+                  'todos': 'Note a to-do',
+                  'ideas': 'Note an idea',
+                  'goals': 'Write one myself',
+                }[tab]!,
+              ),
+              onPressed: create,
+            ),
+          ],
         ),
       if (hasRecap)
         NovaSection(
@@ -513,7 +582,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 child: Text(
                   recap['text'] as String,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Nova.text,
                     fontSize: 15,
                     height: 1.45,
@@ -533,7 +602,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           padding: const EdgeInsets.fromLTRB(32, 8, 32, 6),
           child: Row(
             children: [
-              const Icon(CupertinoIcons.sparkles, size: 14, color: Nova.mint),
+              Icon(LucideIcons.sparkles, size: 14, color: Nova.accent),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -544,7 +613,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         ? 'Directions to set'
                         : 'Nova\'s ideas',
                   ),
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Nova.secondary,
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
@@ -584,7 +653,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             const SizedBox(height: 6),
             Text(
               body,
-              style: const TextStyle(
+              style: TextStyle(
                 color: Nova.secondary,
                 fontSize: 14,
                 height: 1.45,
@@ -602,7 +671,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             const SizedBox(height: 8),
             Text(
               t('Based on {0} sources').replaceFirst('{0}', '$sources'),
-              style: const TextStyle(color: Nova.tertiary, fontSize: 12),
+              style: TextStyle(color: Nova.tertiary, fontSize: 12),
             ),
           ],
           const SizedBox(height: 4),
@@ -722,7 +791,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               const SizedBox(height: 6),
               Text(
                 row['why_now'] as String,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Nova.secondary,
                   fontSize: 14,
                   height: 1.45,
@@ -739,7 +808,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 ),
                 child: Text(
                   '${t('Based on {0} sources').replaceFirst('{0}', '${evidence.length}')} ${_evidenceOpen.contains(id) ? '▴' : '▾'}',
-                  style: const TextStyle(color: Nova.tertiary, fontSize: 12),
+                  style: TextStyle(color: Nova.tertiary, fontSize: 12),
                 ),
               ),
               if (_evidenceOpen.contains(id))
@@ -748,10 +817,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
                       '$ref',
-                      style: const TextStyle(
-                        color: Nova.tertiary,
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: Nova.tertiary, fontSize: 12),
                     ),
                   ),
             ],
@@ -809,10 +875,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     titleLines: 2,
     leading: Icon(
       task['phase'] == 'waiting'
-          ? CupertinoIcons.pause_circle
-          : CupertinoIcons.play_circle,
+          ? LucideIcons.circlePause
+          : LucideIcons.circlePlay,
       size: 24,
-      color: task['phase'] == 'waiting' ? Nova.amber : Nova.mint,
+      color: task['phase'] == 'waiting' ? Nova.amber : Nova.accent,
     ),
     subtitle: MetaLine([
       _label('phase', task['phase']),
@@ -829,60 +895,415 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     ),
   );
 
-  Widget _article(Map<String, dynamic> article) => NovaTile(
-    title: article['title'] as String? ?? 'Article',
-    titleLines: 2,
-    subtitle: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        MetaLine([
-          article['source_name'] as String? ?? article['source_id'] as String?,
-          relativeTime(article['published_at'] as String?, widget.language),
-          if (article['saved'] == true) t('Saved'),
-          if (article['read'] == true) t('Read'),
-        ]),
-        if ((article['summary'] as String? ?? '').isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text(
-              article['summary'] as String,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+  /// The interest word the news list is narrowed to; null shows everything.
+  String? _topic;
+
+  Future<void> _configureNews(Map news, List<String> interests) async {
+    await store.command('news.configure', {
+      'enabled': news['enabled'] ?? true,
+      'explore': news['explore'] ?? true,
+      'interests': interests,
+      'keep_mined': true,
+      if (news['profile_version'] != null)
+        'expected_version': news['profile_version'],
+    });
+  }
+
+  /// Content first: a header with Latest / Saved and a menu, the topic
+  /// chips, then the articles. Sources and their health live in the menu;
+  /// the list only speaks up when every source fails.
+  List<Widget> _newsPage(
+    Map<String, dynamic> news,
+    List<Map<String, dynamic>> articles,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final interests = newsInterestWords(news);
+    final topic = !_saved && interests.contains(_topic) ? _topic : null;
+    final shown = topic == null
+        ? articles
+        : articles.where((a) => newsArticleMatches(news, a, topic)).toList();
+    final sources = _rows(news['sources']);
+    final allFailing =
+        sources.isNotEmpty && sources.every((s) => s['error'] != null);
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 8, 8),
+        child: Row(
+          children: [
+            if (widget.showHeading)
+              Expanded(
+                child: Text(
+                  t('Feeds'),
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -.5,
+                  ),
+                ),
+              )
+            else
+              const Spacer(),
+            CupertinoSlidingSegmentedControl<bool>(
+              groupValue: _saved,
+              backgroundColor: colors.surfaceContainerHighest,
+              thumbColor: colors.surface,
+              children: {
+                false: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    t(news['mode'] == 'personalized' ? 'For you' : 'Latest'),
+                    style: TextStyle(color: colors.onSurface, fontSize: 13),
+                  ),
+                ),
+                true: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    t('Saved'),
+                    style: TextStyle(color: colors.onSurface, fontSize: 13),
+                  ),
+                ),
+              },
+              onValueChanged: (value) =>
+                  setState(() => _saved = value ?? false),
+            ),
+            IconButton(
+              key: const ValueKey('news.menu'),
+              tooltip: t('News sources'),
+              icon: const Icon(LucideIcons.ellipsis),
+              onPressed: () => _newsMenu(),
+            ),
+          ],
+        ),
+      ),
+      if (news['refreshing'] == true)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: LinearProgressIndicator(minHeight: 2),
+        ),
+      if (!_saved)
+        NewsTopicBar(
+          interests: interests,
+          selected: topic,
+          language: widget.language,
+          onSelect: (word) => setState(() => _topic = word),
+          onAdd: store.available ? _editInterests : null,
+          onRemove: store.available
+              ? (word) => _runNews(
+                  () => _configureNews(
+                    news,
+                    interests.where((i) => i != word).toList(),
+                  ),
+                )
+              : null,
+        ),
+      if (!store.available)
+        _notice(t('Offline · cached data. Reconnect to make changes.')),
+      if (store.error != null)
+        _notice(store.error!, icon: LucideIcons.circleAlert),
+      if (news['error'] != null)
+        _notice(
+          t('Could not save news. Please try again.'),
+          icon: LucideIcons.circleAlert,
+        ),
+      // Cached articles still show when every source fails, so the failure
+      // is said above them, with a way to retry.
+      if (allFailing && !_saved && shown.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
+          child: Row(
+            children: [
+              Icon(LucideIcons.wifiOff, size: 16, color: Nova.amber),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  t('Sources are unreachable right now. Showing saved news.'),
+                  style: TextStyle(color: Nova.amber, fontSize: 13),
+                ),
+              ),
+              TextButton(
+                onPressed: store.available
+                    ? () => _runNews(() => store.command('news.refresh'))
+                    : null,
+                child: Text(t('Retry')),
+              ),
+            ],
+          ),
+        ),
+      const SizedBox(height: 8),
+      if (shown.isEmpty)
+        _newsEmpty(news, interests, topic: topic, allFailing: allFailing)
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            children: [
+              for (final (i, article) in shown.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _article(article, lead: i == 0 && !_saved),
+                ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  Widget _newsEmpty(
+    Map<String, dynamic> news,
+    List<String> interests, {
+    required String? topic,
+    required bool allFailing,
+  }) {
+    if (_saved) {
+      return EmptyNote(t('No saved articles yet'), icon: LucideIcons.bookmark);
+    }
+    if (news['refreshing'] == true) {
+      return EmptyNote(t('Loading public news…'), icon: LucideIcons.newspaper);
+    }
+    void retry() => _runNews(() => store.command('news.refresh'));
+    if (allFailing) {
+      return EmptyNote(
+        t('Sources are unreachable right now. Try again in a moment.'),
+        icon: LucideIcons.wifiOff,
+        actions: [
+          (label: t('Retry'), onPressed: store.available ? retry : null),
+        ],
+      );
+    }
+    if (topic != null) {
+      return EmptyNote(
+        t('Nothing new under this topic yet'),
+        icon: LucideIcons.newspaper,
+      );
+    }
+    if (interests.isEmpty) {
+      return EmptyNote(
+        t('Add a topic and Nova picks a few stories each day.'),
+        title: t('What would you like to read?'),
+        icon: LucideIcons.rss,
+        actions: [
+          (
+            label: t('Add a topic'),
+            onPressed: store.available ? _editInterests : null,
+          ),
+        ],
+      );
+    }
+    return EmptyNote(
+      t('No articles yet. Pull down to retry.'),
+      icon: LucideIcons.newspaper,
+    );
+  }
+
+  /// Interest words, edited in a sheet so the page stays about reading.
+  Future<void> _editInterests() => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (context) => Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final news = store.snapshot?.object('news') ?? {};
+          // Scrolls once many long words and the keyboard leave little room.
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                NewsInterests(
+                  news: news,
+                  heading: true,
+                  language: widget.language,
+                  available: store.available,
+                  suggestions: newsSuggestedTopics(
+                    _rows(news['items']),
+                    newsInterestWords(news),
+                    language: widget.language,
+                  ),
+                  configure: (interests) => _configureNews(news, interests),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
+  /// Where the news comes from and how each source is doing, plus the
+  /// interest words: everything that is set once and rarely looked at.
+  Future<void> _newsMenu() => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => ListenableBuilder(
+      listenable: store,
+      builder: (sheet, _) {
+        final news = store.snapshot?.object('news') ?? {};
+        final interests = newsInterestWords(news);
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(0, 0, 0, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                NovaSection(
+                  header: t('News sources'),
+                  children: [
+                    for (final source in _rows(news['sources']))
+                      NovaTile(
+                        title:
+                            source['name'] as String? ??
+                            source['id'] as String? ??
+                            '',
+                        trailing: Text(
+                          source['error'] != null
+                              ? t('Temporarily unavailable')
+                              : source['last_success'] == null
+                              ? t('Waiting for first update')
+                              : relativeTime(
+                                  source['last_success'] as String?,
+                                  widget.language,
+                                ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: source['error'] != null
+                                ? Nova.amber
+                                : Nova.secondary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                NovaSection(
+                  children: [
+                    NovaTile(
+                      title: t('Interests'),
+                      subtitle: interests.isEmpty
+                          ? null
+                          : Text(
+                              interests.join('、'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                      onTap: store.available
+                          ? () {
+                              Navigator.of(sheet).pop();
+                              unawaited(_editInterests());
+                            }
+                          : null,
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-      ],
-    ),
-    trailing: IconButton(
-      tooltip: t(article['saved'] == true ? 'Unsave article' : 'Save article'),
-      icon: Icon(
-        article['saved'] == true
-            ? CupertinoIcons.bookmark_fill
-            : CupertinoIcons.bookmark,
-        color: article['saved'] == true ? Nova.mint : Nova.secondary,
-      ),
-      onPressed: !store.available
-          ? null
-          : () => _runNews(
-              () => store.command('news.action', {
-                'action': 'save',
-                'id': article['id'],
-                'value': article['saved'] != true,
-              }),
-            ),
-    ),
-    onTap: () async {
-      if (store.available) {
-        await _runNews(
-          () => store.command('news.action', {
-            'action': 'read',
-            'id': article['id'],
-            'value': true,
-          }),
         );
-      }
-      if (mounted) await _openArticle(article);
-    },
+      },
+    ),
   );
+
+  /// A card per article; the first of the latest list leads, bigger and with
+  /// a longer summary. Read articles step back in colour.
+  Widget _article(Map<String, dynamic> article, {bool lead = false}) {
+    final read = article['read'] == true, saved = article['saved'] == true;
+    final summary = article['summary'] as String? ?? '';
+    return Material(
+      color: Nova.sheetCell,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          if (store.available) {
+            await _runNews(
+              () => store.command('news.action', {
+                'action': 'read',
+                'id': article['id'],
+                'value': true,
+              }),
+            );
+          }
+          if (mounted) await _openArticle(article);
+        },
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, lead ? 14 : 10, 4, lead ? 16 : 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: MetaLine([
+                      article['source_name'] as String? ??
+                          article['source_id'] as String?,
+                      relativeTime(
+                        article['published_at'] as String?,
+                        widget.language,
+                      ),
+                    ]),
+                  ),
+                  IconButton(
+                    tooltip: t(saved ? 'Unsave article' : 'Save article'),
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      saved ? LucideIcons.bookmarkCheck : LucideIcons.bookmark,
+                      size: 19,
+                      color: saved ? Nova.accent : Nova.tertiary,
+                    ),
+                    onPressed: !store.available
+                        ? null
+                        : () => _runNews(
+                            () => store.command('news.action', {
+                              'action': 'save',
+                              'id': article['id'],
+                              'value': !saved,
+                            }),
+                          ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      article['title'] as String? ?? 'Article',
+                      maxLines: lead ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: lead ? 19 : 16,
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                        color: read ? Nova.secondary : Nova.text,
+                      ),
+                    ),
+                    if (summary.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        summary,
+                        maxLines: lead ? 3 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.45,
+                          color: Nova.secondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Future<void> _openArticle(Map<String, dynamic> article) =>
       showModalBottomSheet<void>(
@@ -909,7 +1330,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               ),
               const SizedBox(height: 18),
               DefaultTextStyle.merge(
-                style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
                 child: MetaLine([
                   article['source_name'] as String? ??
                       article['source_id'] as String?,
@@ -942,7 +1363,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                   ),
                   onPressed: () =>
                       launchUrl(url, mode: LaunchMode.externalApplication),
-                  icon: const Icon(CupertinoIcons.arrow_up_right_square),
+                  icon: const Icon(LucideIcons.squareArrowOutUpRight),
                   label: Text(t('Open original')),
                 ),
               ],
@@ -951,222 +1372,18 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         ),
       );
 
-  List<Widget> _profile(Map<String, dynamic> life) {
-    final snapshot = store.snapshot;
-    final profile = life['profile'] as Map? ?? {};
-    final confirmed = profile['about'] as String? ?? '';
-    final version = profile['version'] as int? ?? 0;
-    final draft =
-        snapshot?.object('profile_preparation')['draft'] as Map? ?? {};
-    final suggested = version > 0 ? '' : draft['about'] as String? ?? '';
-    final work = version > 0 ? const [] : _rows(draft['work']);
-    final about = confirmed.isNotEmpty ? confirmed : suggested;
-    final interests = (draft['interests'] as List? ?? [])
-        .whereType<String>()
-        .toList();
-    final memory = snapshot?.object('memory') ?? {};
-    final overview = memory['overview'] as Map?;
-    final entries = _rows(
-      memory['entries'],
-    ).where((e) => '${e['content'] ?? ''}'.trim().isNotEmpty).toList();
-    Future<void> editAbout() async {
-      final text = await _edit(
-        'About you',
-        confirmed.isNotEmpty
-            ? confirmed
-            : [
-                suggested,
-                for (final item in work) '${item['title']}：${item['text']}',
-              ].where((s) => s.isNotEmpty).join('\n\n'),
-        limit: 5000,
-      );
-      if (text == null) return;
-      await _run(
-        () => store.mutate({
-          'op': 'profile',
-          'about': text,
-          'expected_version': version,
-        }),
-      );
-    }
-
-    return [
-      NovaSection(
-        header: t('About me'),
-        footer:
-            widget.localProfile != null &&
-                version == 0 &&
-                confirmed.isEmpty &&
-                suggested.isEmpty
-            ? t(
-                'Add your introduction here. Information from connected sources appears below.',
-              )
-            : t(
-                confirmed.isNotEmpty
-                    ? 'Written by you'
-                    : version > 0
-                    ? 'You cleared your introduction. Write a new one any time.'
-                    : suggested.isNotEmpty || work.isNotEmpty
-                    ? 'Drafted by Nova from your recent work. Edit any time.'
-                    : 'Nova will draft one after reading your sources, or write your own.',
-              ),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(0, 22),
-          onPressed: store.available ? editAbout : null,
-          child: Text(
-            t(about.isEmpty ? 'Write' : 'Edit'),
-            style: TextStyle(
-              fontSize: 15,
-              color: store.available ? Nova.mint : Nova.tertiary,
-            ),
-          ),
+  Widget _notice(String text, {IconData icon = LucideIcons.wifiOff}) => Padding(
+    padding: const EdgeInsets.fromLTRB(32, 0, 32, 12),
+    child: Row(
+      children: [
+        Icon(icon, size: 14, color: Nova.amber),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(text, style: TextStyle(color: Nova.amber, fontSize: 13)),
         ),
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-            child: Text(
-              about.isEmpty ? t('Tell Nova about yourself') : about,
-              style: TextStyle(
-                fontSize: 15,
-                height: 1.5,
-                color: about.isEmpty ? Nova.tertiary : Nova.text,
-              ),
-            ),
-          ),
-        ],
-      ),
-      if (widget.localProfile != null)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: widget.localProfile!(version > 0 || confirmed.isNotEmpty),
-        ),
-      if (work.isNotEmpty)
-        NovaSection(
-          header: t('Recently working on'),
-          children: [
-            for (final item in work)
-              NovaTile(
-                title: '${item['title'] ?? ''}',
-                titleLines: 1,
-                subtitle: Text('${item['text'] ?? ''}'),
-              ),
-          ],
-        ),
-      if (interests.isNotEmpty)
-        NovaSection(
-          header: widget.language == 'zh' ? '关注' : 'Interests',
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(interests.join(' · ')),
-              ),
-            ),
-          ],
-        ),
-      if (overview != null && '${overview['summary'] ?? ''}'.isNotEmpty)
-        NovaSection(
-          header: t('Memory'),
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-              child: Text(
-                '${overview['summary']}',
-                style: const TextStyle(fontSize: 15, height: 1.5),
-              ),
-            ),
-          ],
-        ),
-      NovaSection(
-        header: overview == null ? t('Memory') : null,
-        children: [
-          if (entries.isEmpty)
-            NovaTile(title: t('Nothing remembered yet'))
-          else
-            for (final entry in entries)
-              NovaTile(
-                title: entry['content'] as String,
-                subtitle: MetaLine([
-                  _label('kind', entry['kind']),
-                  _label('origin', entry['origin']),
-                  relativeTime(
-                    entry['observed_at'] as String?,
-                    widget.language,
-                  ),
-                  if ((entry['evidence_refs'] as List? ?? []).isNotEmpty)
-                    t('{0} evidence').replaceFirst(
-                      '{0}',
-                      '${(entry['evidence_refs'] as List).length}',
-                    ),
-                ]),
-                onTap:
-                    store.connected &&
-                        entry['version'] != null &&
-                        entry['editable'] != false
-                    ? () => _memoryActions(entry)
-                    : null,
-              ),
-          if (memory['cursor'] != null)
-            NovaTile(
-              title: t('More memories'),
-              trailing: const CupertinoListTileChevron(),
-              onTap: store.connected
-                  ? () => _run(
-                      () => store.command('memory.list', {
-                        'cursor': memory['cursor'],
-                      }),
-                    )
-                  : null,
-            ),
-        ],
-      ),
-    ];
-  }
-
-  Future<void> _memoryActions(Map<String, dynamic> entry) async {
-    final action = await showNovaActions(
-      context,
-      language: widget.language,
-      title: entry['content'] as String?,
-      actions: [
-        (value: 'correct', label: t('Correct'), destructive: false),
-        (value: 'forget', label: t('Forget'), destructive: true),
       ],
-    );
-    if (!mounted || action == null) return;
-    final content = action == 'correct'
-        ? await _edit('Memory', entry['content'] as String? ?? '', limit: 500)
-        : null;
-    if (action == 'correct' && content == null) return;
-    await _run(
-      () => store.command('memory.$action', {
-        'id': entry['id'],
-        'expected_version': entry['version'],
-        'content': ?content,
-      }),
-    );
-  }
-
-  Widget _notice(String text, {IconData icon = CupertinoIcons.wifi_slash}) =>
-      Padding(
-        padding: const EdgeInsets.fromLTRB(32, 0, 32, 12),
-        child: Row(
-          children: [
-            Icon(icon, size: 14, color: Nova.amber),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                text,
-                style: const TextStyle(color: Nova.amber, fontSize: 13),
-              ),
-            ),
-          ],
-        ),
-      );
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1196,7 +1413,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           .where((t) => activePhases.contains(t['phase']))
           .toList();
       final news = snapshot?.object('news') ?? {};
-      final colors = Theme.of(context).colorScheme;
       final articles = _rows(news[_saved ? 'saved' : 'items']);
       final rows = widget.page == 3 || widget.page == 4
           ? _rows(
@@ -1207,13 +1423,26 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return Scaffold(
         backgroundColor: Colors.transparent,
         floatingActionButton: widget.page >= 2 && widget.page <= 4
-            ? FloatingActionButton(
-                tooltip: 'New $_kind',
-                onPressed: store.available ? _create : null,
-                backgroundColor: store.available
-                    ? Nova.mint
-                    : Nova.mint.withValues(alpha: .25),
-                child: const Icon(CupertinoIcons.add, size: 26),
+            ? Padding(
+                // Clear of a bar the page extends beneath; Scaffold already
+                // keeps the button above the system inset.
+                padding: EdgeInsets.only(
+                  bottom: math.max(
+                    0,
+                    MediaQuery.paddingOf(context).bottom -
+                        MediaQuery.viewPaddingOf(context).bottom,
+                  ),
+                ),
+                child: FloatingActionButton(
+                  // The Goals tab stays mounted beside other tabs' buttons.
+                  heroTag: null,
+                  tooltip: t('New $_kind'),
+                  onPressed: store.available ? _create : null,
+                  backgroundColor: store.available
+                      ? Nova.accent
+                      : Nova.accent.withValues(alpha: .25),
+                  child: const Icon(LucideIcons.plus, size: 26),
+                ),
               )
             : null,
         body: NotificationListener<ScrollNotification>(
@@ -1222,7 +1451,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             return false;
           },
           child: RefreshIndicator(
-            color: Nova.mint,
+            color: Nova.accent,
             backgroundColor: Nova.cell,
             onRefresh: () async {
               if (widget.page == 1) {
@@ -1234,9 +1463,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             child: ListView(
               key: _viewport,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(top: 4, bottom: 104),
+              padding: EdgeInsets.only(
+                top: 4,
+                bottom: 104 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
-                if (widget.showHeading)
+                // The news page draws its own header, with its controls.
+                if (widget.showHeading && widget.page != 1)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                     child: Text(
@@ -1257,15 +1490,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       ),
                     ),
                   ),
-                if (!store.available)
+                // The news page shows these under its own header.
+                if (!store.available && widget.page != 1)
                   _notice(
                     t('Offline · cached data. Reconnect to make changes.'),
                   ),
-                if (store.error != null)
-                  _notice(
-                    store.error!,
-                    icon: CupertinoIcons.exclamationmark_circle,
-                  ),
+                if (store.error != null && widget.page != 1)
+                  _notice(store.error!, icon: LucideIcons.circleAlert),
                 if (widget.page == 0 &&
                     snapshot?.object('capabilities')['schedules'] == true) ...[
                   Padding(
@@ -1323,154 +1554,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       children: tasks.map(_task).toList(),
                     ),
                   if (feeds.isEmpty)
-                    EmptyNote(
-                      t('No active reminders'),
-                      icon: CupertinoIcons.bell,
-                    ),
+                    EmptyNote(t('No active reminders'), icon: LucideIcons.bell),
                   ...feeds.map(_feed),
                 ],
-                if (widget.page == 1) ...[
-                  NewsInterests(
-                    news: news,
-                    language: widget.language,
-                    available: store.available,
-                    configure: (interests) async {
-                      await store.command('news.configure', {
-                        'enabled': news['enabled'] ?? true,
-                        'explore': news['explore'] ?? true,
-                        'interests': interests,
-                        'keep_mined': true,
-                        if (news['profile_version'] != null)
-                          'expected_version': news['profile_version'],
-                      });
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 16, 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            t(
-                              news['mode'] == 'personalized'
-                                  ? 'For you'
-                                  : 'Public news, newest first',
-                            ),
-                            style: const TextStyle(
-                              color: Nova.secondary,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        if (news['refreshing'] == true)
-                          const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        else
-                          IconButton(
-                            tooltip: t('Refresh'),
-                            icon: const Icon(CupertinoIcons.refresh),
-                            onPressed: !store.available
-                                ? null
-                                : () => _runNews(
-                                    () => store.command('news.refresh'),
-                                  ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (_rows(news['sources']).isNotEmpty)
-                    ExpansionTile(
-                      title: Text(
-                        t('News sources'),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Nova.secondary,
-                        ),
-                      ),
-                      tilePadding: const EdgeInsets.symmetric(horizontal: 20),
-                      dense: true,
-                      children: [
-                        for (final source in _rows(news['sources']))
-                          ListTile(
-                            dense: true,
-                            title: Text(
-                              source['name'] as String? ??
-                                  source['id'] as String? ??
-                                  '',
-                            ),
-                            subtitle: Text(
-                              source['last_success'] == null
-                                  ? t(
-                                      source['error'] != null
-                                          ? 'Temporarily unavailable'
-                                          : 'Waiting for first update',
-                                    )
-                                  : '${t('Last updated')} ${relativeTime(source['last_success'] as String?, widget.language)}',
-                            ),
-                            trailing: source['error'] != null
-                                ? const Icon(
-                                    CupertinoIcons.exclamationmark_circle,
-                                    color: Nova.amber,
-                                    size: 18,
-                                  )
-                                : null,
-                          ),
-                      ],
-                    ),
-                  if (news['error'] != null ||
-                      _rows(news['sources']).any((s) => s['error'] != null))
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                      child: Text(
-                        t(
-                          news['error'] != null
-                              ? 'Could not save news. Please try again.'
-                              : 'Some sources are unavailable. Saved news is still available.',
-                        ),
-                        style: const TextStyle(color: Nova.amber, fontSize: 13),
-                      ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                    child: CupertinoSlidingSegmentedControl<bool>(
-                      groupValue: _saved,
-                      backgroundColor: colors.surfaceContainerHighest,
-                      thumbColor: colors.surface,
-                      children: {
-                        false: Text(
-                          t(
-                            news['mode'] == 'personalized'
-                                ? 'For you'
-                                : 'Latest',
-                          ),
-                          style: TextStyle(color: colors.onSurface),
-                        ),
-                        true: Text(
-                          t('Saved'),
-                          style: TextStyle(color: colors.onSurface),
-                        ),
-                      },
-                      onValueChanged: (value) =>
-                          setState(() => _saved = value ?? false),
-                    ),
-                  ),
-                  if (articles.isEmpty)
-                    EmptyNote(
-                      t(
-                        _saved
-                            ? 'No saved articles yet'
-                            : news['refreshing'] == true
-                            ? 'Loading public news…'
-                            : 'No articles yet. Pull down to retry.',
-                      ),
-                      icon: CupertinoIcons.news,
-                    )
-                  else
-                    NovaSection(children: articles.map(_article).toList()),
-                ],
+                if (widget.page == 1) ..._newsPage(news, articles),
                 if (widget.page == 2) ...[
                   ..._todoGroups(todos),
                   ..._suggestions(
@@ -1505,7 +1592,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     ),
                   ..._suggestions('goals', rows.isNotEmpty),
                 ],
-                if (widget.page == 5) ..._profile(life),
               ],
             ),
           ),

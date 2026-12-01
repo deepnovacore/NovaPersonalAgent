@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'profile_repository.dart';
+import 'evidence_source.dart';
 import 'source_store.dart';
+import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 
 /// Character budget for one profile_read page, leaving room for the tool
 /// envelope inside provider limits.
@@ -40,36 +42,40 @@ Future<Map<String, dynamic>> readProfileForModel({
     }
   }
 
-  if (!permitted()) return unavailable('processing_consent_required');
+  // Feishu-derived entries need the Feishu processing grant. Entries built
+  // only from what the user keeps on this phone do not.
+  var feishu = permitted();
   await repository.open();
   // Consent may be withdrawn while the projection loads.
-  if (!permitted()) return unavailable('processing_consent_required');
+  feishu = feishu && permitted();
   final value = repository.value;
-  if (value == null) return unavailable('no_confirmed_profile');
-  // A correction is granted to the model the user named when saving it.
-  final corrections =
-      repository.corrections
-          ?.values(repository.correctionScope, provider: provider)
-          .keys
-          .toSet() ??
-      const <String>{};
+  if (value == null) {
+    return unavailable(
+      feishu ? 'no_confirmed_profile' : 'processing_consent_required',
+    );
+  }
   // Retained history of removed or expired sources stays on this phone; a
   // derived entry is model-visible only while all its evidence is authorized.
   final available = Set<String>.from(
     value['available_evidence_ids'] as List? ?? const [],
   );
-  available.retainAll(
-    sources
-        .readAuthorizedEvidence(provider, 'profile')
-        .map((row) => row['evidence_id'] as String),
-  );
+  final authorized = {
+    if (feishu)
+      for (final row in sources.readAuthorizedEvidence(provider, 'profile'))
+        row['evidence_id'] as String,
+  };
+  available.retainWhere((id) => isLocalEvidence(id) || authorized.contains(id));
+  if (!feishu && !available.any(isLocalEvidence)) {
+    return unavailable('processing_consent_required');
+  }
   final section = args['section'] as String;
   final rows = [
     for (final entry in (value['entries'] as List).whereType<Map>())
       if ((entry['kind'] ?? 'profile') == section &&
-          (entry['explicit'] == true
-              ? corrections.contains(entry['key'])
-              : _authorized(entry, available)))
+          _authorized(entry, available) &&
+          // A day of photos is evidence, not an event: cards earlier versions
+          // wrote from photos alone stay out, as they do on screen.
+          !photoOnlyTimelineEntry(entry))
         _project(entry),
   ];
   return {..._page(rows, args), 'historical': value['historical'] == true};
@@ -191,7 +197,6 @@ Map<String, dynamic> _project(Map entry) {
         for (final fact in (brief['facts'] as List).whereType<Map>())
           if (fact['text'] is String) _clip(fact['text']),
       ],
-    if (entry['explicit'] == true) 'user_corrected': true,
   };
 }
 

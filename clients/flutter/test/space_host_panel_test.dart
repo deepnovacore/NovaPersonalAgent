@@ -79,7 +79,7 @@ void main() {
         },
       }),
     );
-    expect(find.text('Host 设置'), findsNothing);
+    expect(find.text('电脑设置'), findsNothing);
     expect(find.text('OPENAI_API_KEY'), findsNothing);
   });
 
@@ -117,6 +117,73 @@ void main() {
       });
     },
   );
+
+  testWidgets(
+    'voice message frequency is offered only when the Host reports it',
+    (tester) async {
+      Map<String, dynamic> settings(Map<String, dynamic> discovery) => {
+        'owner': true,
+        'host_settings': {
+          'identity': {'assistant_name': 'nova'},
+          'soul': {'available': false},
+          'discovery': discovery,
+          'news': {'interests': [], 'explore': true, 'profile_version': 0},
+        },
+      };
+      // An older Host rejects the unknown field, so it must not be offered.
+      await pump(tester, stateWith(settings({'discovery_enabled': true})));
+      expect(
+        find.byKey(const ValueKey('host.voice_message_frequency')),
+        findsNothing,
+      );
+      final state = stateWith(
+        settings({
+          'discovery_enabled': true,
+          'voice_message_frequency': 'often',
+        }),
+      );
+      await pump(tester, state);
+      final tile = find.byKey(const ValueKey('host.voice_message_frequency'));
+      expect(tile, findsOneWidget);
+      expect(find.textContaining('经常（约 50%）'), findsOneWidget);
+      expect(find.textContaining('语音合成服务'), findsOneWidget);
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      for (final label in ['从不', '偶尔（约 20%）', '经常（约 50%）', '总是']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.tap(
+        find.byKey(const ValueKey('host.voice_message_frequency.always')),
+      );
+      await tester.pumpAndSettle();
+      expect(state.pending.single['kind'], 'settings.patch');
+      expect(state.pending.single['input'], {
+        'method': 'discovery.configure',
+        'params': {'voice_message_frequency': 'always'},
+      });
+    },
+  );
+
+  testWidgets('choosing the current voice message frequency sends nothing', (
+    tester,
+  ) async {
+    final state = stateWith({
+      'owner': true,
+      'host_settings': {
+        'discovery': {'voice_message_frequency': 'never'},
+      },
+    });
+    await pump(tester, state);
+    await tester.tap(
+      find.byKey(const ValueKey('host.voice_message_frequency')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('host.voice_message_frequency.never')),
+    );
+    await tester.pumpAndSettle();
+    expect(state.pending, isEmpty);
+  });
 
   testWidgets('owner edits enqueue settings.patch and credential intents', (
     tester,
@@ -177,7 +244,10 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey('host.credential.clear.OPENAI_API_KEY')),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(state.pending.last['kind'], 'secret.put', reason: 'asks first');
+    await tester.tap(find.text('清除密钥'));
+    await tester.pumpAndSettle();
     expect(state.pending.last['kind'], 'secret.clear');
     expect(state.pending.last['input'], {'name': 'OPENAI_API_KEY'});
     // Queued offline name edits carry only their own field so neither reverts the other.
@@ -211,6 +281,51 @@ void main() {
       {'assistant_name': 'Nova2'},
       {'user_name': 'Bea'},
     ]);
+    // Only the user's own name can be cleared; an empty assistant name saves nothing.
+    for (final key in ['host.assistant_name', 'host.user_name']) {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      expect(
+        tester.widget<TextField>(field).maxLength,
+        key == 'host.user_name' ? 64 : 40,
+      );
+      expect(tester.widget<TextField>(field).maxLines, 1);
+      for (final (text, error) in [
+        ('😀' * (key == 'host.user_name' ? 33 : 21), '太长了'),
+        ('👨\u200d👩', '组合表情'),
+        ('零\u200b宽', '不可见字符'),
+        ('制\t表', '换行'),
+      ]) {
+        await tester.enterText(field, text);
+        await tester.pump();
+        expect(find.textContaining(error), findsOneWidget);
+        expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, '保存'))
+              .onPressed,
+          isNull,
+        );
+      }
+      // A pasted line break never reaches the single-line field.
+      await tester.enterText(field, '两\n行');
+      expect(tester.widget<TextField>(field).controller!.text, '两行');
+      await tester.enterText(field, '');
+      await tester.pump();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+    }
+    final cleared = state.pending
+        .where((op) => (op['input'] as Map)['method'] == 'identity.configure')
+        .map((op) => (op['input'] as Map)['params'])
+        .toList();
+    expect(cleared, [
+      ...identity,
+      {'user_name': ''},
+    ]);
   });
 
   testWidgets(
@@ -226,7 +341,7 @@ void main() {
         },
       });
       await pump(tester, state);
-      expect(find.text('Host 上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。'), findsOneWidget);
+      expect(find.text('电脑上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。'), findsOneWidget);
       expect(find.text('未配置'), findsOneWidget);
     },
   );
@@ -291,7 +406,16 @@ void main() {
     expect(find.text('飞书暂时无法验证登录，网络恢复后会自动继续'), findsOneWidget);
     expect(find.text('未连接'), findsNothing);
     expect(find.text('登录飞书'), findsNothing);
-    expect(find.byKey(const ValueKey('host.feishu.logout')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('host.feishu.logout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(state.pending, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('host.feishu.logout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('退出登录').last);
+    await tester.pumpAndSettle();
+    expect(state.pending.single['input'], {'action': 'logout'});
   });
 
   test('conflict retry refreshes the version Host checks', () {

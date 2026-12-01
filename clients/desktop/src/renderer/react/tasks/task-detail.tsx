@@ -1,7 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { t } from '../../locale.mjs'
-import { TASK_PHASE_LABEL, taskWaitingLabel, taskDraftKey, taskErrorText, taskHeadline, sessionLabel, evidenceLabel, publicEventSummary, artifactLabel } from './helpers.mjs'
+import { TASK_PHASE_LABEL, taskWaitingLabel, taskDraftKey, taskErrorText, taskHeadline, sessionLabel, evidenceLabel, publicEventSummary, artifactLabel, artifactError } from './helpers.mjs'
 
 export type TaskHistory = { items: Map<number, any>; cursor: number; incomplete: boolean; truncated: boolean }
 export type TaskDetailHandle = { receive(frame: any): Promise<void> | void; refresh(): Promise<void>; focus(): void; focusApproval(): void }
@@ -117,10 +117,13 @@ const TaskDetailView = forwardRef<TaskDetailHandle, TaskDetailProps>(function Ta
   useEffect(()=>{if(!props.focusApproval){approvalFocusDone.current=false;return}if(m.detail&&!approvalFocusDone.current){approvalFocusDone.current=true;((approvals.current?.querySelector('button:not(:disabled)') as HTMLButtonElement)??back.current)?.focus()}},[props.focusApproval,m.detail?.approvals])
   const detail=m.detail, caps=detail?.capabilities??{},terminal=['completed','cancelled'].includes(detail?.phase)
   const owned=detail?.controller?.kind==='user'&&detail.controller.client_id===detail.viewer?.client_id,decide=owned||detail?.controller?.kind==='nova'
+  // Refs without a matching finished file (source code, deleted files) stay plain text.
+  const [artifacts,setArtifacts]=useState<any[]>([]),refCount=detail?.artifact_refs?.length??0,canOpen=props.c.snapshot?.capabilities?.artifacts===true&&props.c.connected!==false
+  useEffect(()=>{if(!refCount||!canOpen)return;let live=true;void props.c.command('artifacts.list',{}).then((result:any)=>{if(live)setArtifacts((result?.items??[]).filter((item:any)=>item.source?.task_id===props.id))}).catch(()=>{});return()=>{live=false}},[props.id,refCount,canOpen])
   const disabled=m.busy||props.c.connected===false, noSession=!detail?.session_ids?.length
   const draftDisabled=disabled||!owned||!detail?.viewer?.client_id||!m.session||!caps.input||terminal||!!m.draft.pending
   function control(label:string,method:string,params:()=>any,hidden=false,otherDisabled=false,title?:string){return <button type="button" hidden={hidden} disabled={disabled||otherDisabled} title={title} onClick={()=>void act(method,params())}>{t(label)}</button>}
-  return <section className="task-detail" onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();props.onClose()}}}>
+  return <section className="task-detail" onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing&&!(e.target as HTMLElement).closest('input,textarea,select,[contenteditable=true]')){e.preventDefault();props.onClose()}}}>
     <button ref={back} type="button" onClick={props.onClose}><ArrowLeft size={14} aria-hidden="true" />{t('返回任务卡片')}</button>
     {!detail&&<p role="status">{t('正在加载…')}</p>}
     {detail&&<>
@@ -147,7 +150,7 @@ const TaskDetailView = forwardRef<TaskDetailHandle, TaskDetailProps>(function Ta
         {[...m.history.items.values()].map((event:any)=>{const readable=publicEventSummary(event);return <article key={event.seq}><small>{t(({nova:'Nova','user-to-executor':'你 → 执行器',executor:'执行器',verification:'验证',control:'控制',status:'状态',tool:'工具',artifact:'产物'} as any)[event.sender??event.kind]??event.kind??'活动')}{event.session_id?` · ${sessionLabel(detail.session_ids,event.session_id,undefined)}`:''}</small><p>{readable??event.text}</p>{(readable!==null||!!event.refs?.length)&&<details><summary>{t('公开回执与依据')}</summary><pre>{[event.text,...event.refs??[]].join('\n')}</pre></details>}</article>})}
       </section>
       <div><button type="button" hidden={!m.more} disabled={!!m.refreshing||props.c.connected===false} onClick={()=>void refresh().catch(fail)}>{t('加载更多活动')}</button></div>
-      <section className="task-section">{!!detail.artifact_refs?.length&&<h3>{t('产物引用')}</h3>}{(detail.artifact_refs??[]).map((value:string,i:number)=><p key={i} title={String(value)}>{artifactLabel(value)}</p>)}</section>
+      <section className="task-section">{!!detail.artifact_refs?.length&&<h3>{t('产物引用')}</h3>}{(detail.artifact_refs??[]).map((value:string,i:number)=>{const artifact=artifacts.find(item=>item.source.ref===value);return <p key={i} title={String(value)}>{artifact?<button type="button" className="artifact-ref" disabled={disabled} onClick={()=>void props.c.command('artifacts.open',{id:artifact.id}).catch((error:any)=>{m.error=artifactError(error);emit()})}>{artifactLabel(value)}</button>:artifactLabel(value)}</p>})}</section>
       <div className="task-section" hidden={noSession}><button type="button" disabled={draftDisabled||!m.draft.text?.trim()} onClick={()=>void send()}>{t('发送给执行器')}</button><p>{t('发送至执行器会话：{0}{1}',m.session?sessionLabel(detail.session_ids,m.session,detail):t('尚无会话'),m.draft.text&&m.draft.control_revision!==detail.control_revision?t(' · 上一控制期间的草稿（不会自动发送）'):'')}</p><textarea aria-label={t('回复执行器')} maxLength={16000} disabled={draftDisabled} value={m.draft.text??''} onChange={e=>{m.draft.text=e.target.value;m.draft.control_revision=detail.control_revision;save();emit()}} /></div>
     </>}
     <p role="alert">{m.error}</p>

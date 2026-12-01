@@ -23,7 +23,7 @@ function inline(text:string,openLink:Props['openLink'],depth=0):ReactNode[]{
 const FENCE=/^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/,HEADING=/^(#{1,6})\s+(.+?)\s*#*\s*$/,LIST=/^(\s*)([-*+]|\d+[.)])\s+(.*)$/,QUOTE=/^\s*>\s?(.*)$/,RULE=/^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/
 function cells(line:string){if(!line.includes('|'))return null;const result:string[]=[];let cell='';for(let i=0;i<line.length;i++){if(line[i]==='\\'&&line[i+1]==='|'){cell+='|';i++}else if(line[i]==='|'){result.push(cell.trim());cell=''}else cell+=line[i]}result.push(cell.trim());if(!result[0])result.shift();if(!result.at(-1))result.pop();return result}
 /** Untrusted text becomes React elements; images remain literal and links use the host opener. */
-export function Markdown({text,openLink}:Props){
+export const Markdown=React.memo(function Markdown({text,openLink}:Props){
  const result:ReactNode[]=[],lines=String(text??'').replace(/\r\n?/g,'\n').split('\n');let paragraph:string[]=[]
  const add=(tag:string,body?:ReactNode,props:any={})=>result.push(React.createElement(tag,{...props,key:result.length},body))
  const flush=()=>{if(paragraph.length){add('p',inline(paragraph.join('\n'),openLink));paragraph=[]}}
@@ -39,4 +39,4 @@ export function Markdown({text,openLink}:Props){
   if(!line.trim()){flush();continue}paragraph.push(line)
  }
  flush();return <div className="md">{result}</div>
-}
+})

@@ -179,7 +179,7 @@ export class SensitiveContentPolicy {
       return '[redacted]'
     })
     scrubbed = replaceAll(scrubbed, /(?:密码|口令|密钥|私钥|访问令牌|CVC|CVV|安全码)[ \t]+[`"']?[A-Za-z0-9!@#$%^&*_.+=\/-]{3,}[`"']?/giu,()=>{matches++;return '[redacted]'})
-    scrubbed = replaceAll(scrubbed, /\b(?:sk|rk|pk|ak|tskey|xox[baprs]|ghp|github_pat)[_-][A-Za-z0-9][A-Za-z0-9_-]{11,}\b/giu, () => {
+    scrubbed = replaceAll(scrubbed, /\b(?:sk|rk|pk|ak|tskey|xox[baprs]|gh[opusr]|github_pat)[_-][A-Za-z0-9][A-Za-z0-9_-]{11,}\b/giu, () => {
       matches += 1
       return '[redacted]'
     })

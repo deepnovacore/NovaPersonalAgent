@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "intent",
+  "op_id": "op-1",
+  "kind": "schedule.mutate",
+  "input": {
+    "op": "run_now",
+    "id": "sch-1",
+    "expected_revision": 2
+  },
+  "created_at": 1795500000000
+}

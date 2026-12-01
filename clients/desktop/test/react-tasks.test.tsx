@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true })
 const { render, fireEvent, waitFor, cleanup, act } = await import('@testing-library/react')
-const { TasksPage, TaskDetail, ScheduledTasksPage, ScheduleEditor } = await import('../src/renderer/react/tasks.tsx')
+const { TasksPage, TaskDetail, ScheduledTasksPage, ScheduleEditor, ArtifactsPage } = await import('../src/renderer/react/tasks.tsx')
 const { ScheduleDraft } = await import('../src/renderer/react/tasks/helpers.mjs')
 afterEach(() => { cleanup(); dom.window.localStorage.clear() })
 const task = (extra: any = {}) => ({ id:'t',conversation_id:'chat:t',goal:'Fix login',phase:'running',control_revision:0,goal_revision:0,controller:{kind:'nova'},session_ids:['s1','s2'],events:{items:[],next:0},artifact_refs:[],approvals:[],viewer:{client_id:'client',can_takeover:true},capabilities:{detail:'conversation',input:true},...extra })
@@ -206,6 +206,76 @@ test('schedule editor shows a draft change made before its subscription and prev
  model.subscribe=(listener:()=>void)=>{model.set('title','Late edit');return subscribe(listener)}
  const v=render(<ScheduleEditor model={model} onSaved={()=>{}} onCancel={()=>{}} onReload={()=>{}} />)
  await waitFor(()=>assert.equal((v.getByLabelText('任务名称') as HTMLInputElement).value,'Late edit'))
- await waitFor(()=>assert.ok(v.container.querySelector('.schedule-preview')!.textContent!.includes('首次执行')))
+ await waitFor(()=>assert.match(v.container.querySelector('.schedule-preview')!.textContent!,/首次执行/))
  assert.equal(previews,1)
+})
+test('a finished one-off schedule is renamed without a future slot, and a new time needs one', async () => {
+ const sent:any[]=[],rule={kind:'once',date:'2020-01-01',time:'09:00',timezone:'Asia/Shanghai'}
+ const model:any=new ScheduleDraft({id:'s1',revision:3,title:'Before',goal:'g',acceptance:['a'],rule,context:{}},async(method:string,params:any)=>{if(method==='schedules.preview')return {next_slot:params.rule.date.startsWith('2020')?null:{scheduled_at:'2030-01-01T01:00:00.000Z'}};sent.push({method,params});return {id:'s1'}})
+ const v=render(<ScheduleEditor model={model} onSaved={()=>{}} onCancel={()=>{}} onReload={()=>{}} />)
+ // assert.match, not assert.ok: a failing assert.ok re-parses the rest of this file to build its message, on every poll.
+ await waitFor(()=>assert.match(v.container.querySelector('.schedule-preview')!.textContent!,/已经执行过/))
+ assert.equal(model.error,'');assert.equal((v.getByText('保存定时任务') as HTMLButtonElement).disabled,false)
+ model.set('title','After');await model.save()
+ assert.equal(sent[0].method,'schedules.update');assert.equal(sent[0].params.input.title,'After');assert.equal(sent[0].params.expected_revision,3)
+ model.set('rule',{timezone:rule.timezone,time:rule.time,date:rule.date,kind:'once'});assert.equal(model.keepsRule,true)
+ model.set('rule',{...rule,date:'2020-01-02'});await model.preview()
+ assert.equal(model.keepsRule,false);await assert.rejects(model.save(),/preview_required/)
+})
+
+const artifact = (extra: any = {}) => ({id:'a1',title:'landing',name:'index.html',type:'web',size:10,updated_at:'2026-01-01T00:00:00Z',source:{kind:'task',conversation_id:'chat:t',task_id:'t',title:'做官网',ref:'workspace-file:index.html'},...extra})
+const rows = () => [artifact(),artifact({id:'a2',title:'数据',name:'数据.csv',type:'sheet',source:{kind:'build',conversation_id:'build:1',title:'周报'}})]
+
+test('artifact gallery searches, filters, opens by id and reveals its source', async () => {
+ const calls:any[]=[],opened:string[]=[]
+ const c=controller(async(method:string,params:any)=>{calls.push([method,params]);if(method==='artifacts.list')return {items:rows()};if(method==='artifacts.preview')return {kind:'html',media_type:'text/html',data_base64:''};return {opened:true}},{capabilities:{artifacts:true}})
+ const v=render(<ArtifactsPage c={c} run={(f:any)=>f()} api={{personal:{artifactThumbnail:async()=>null}}} openTask={(id:string)=>opened.push(id)} openConversation={(id:string)=>opened.push(id)} now={Date.parse('2026-01-03T00:00:00Z')}/>)
+ await waitFor(()=>v.getByText('landing'))
+ assert.match(v.container.querySelector('.artifact-meta')!.textContent!,/做官网 · /)
+ // A thumbnail that cannot be made leaves the icon, never a broken image.
+ await waitFor(()=>assert.ok(calls.some(([method])=>method==='artifacts.preview')));assert.equal(v.container.querySelector('.artifact-cover img'),null)
+ fireEvent.change(v.getByLabelText('搜索作品'),{target:{value:'周报'}});assert.equal(v.queryByText('landing'),null);assert.ok(v.getByText('数据'))
+ fireEvent.change(v.getByLabelText('搜索作品'),{target:{value:'nothing'}});assert.ok(v.getByText('没有匹配的作品'))
+ fireEvent.change(v.getByLabelText('搜索作品'),{target:{value:''}});fireEvent.change(v.getByLabelText('作品类型'),{target:{value:'sheet'}});assert.equal(v.queryByText('landing'),null)
+ fireEvent.change(v.getByLabelText('作品类型'),{target:{value:'all'}})
+ fireEvent.click(v.getByLabelText('列表'));assert.equal(v.container.querySelector('.artifact-grid')!.getAttribute('data-view'),'list');assert.equal(dom.window.localStorage.getItem('nova:artifacts-view'),'list')
+ fireEvent.click(v.getByText('landing'));await waitFor(()=>assert.deepEqual(calls.at(-1),['artifacts.open',{id:'a1'}]))
+ fireEvent.click(v.getByLabelText('更多操作：landing'));fireEvent.click(v.getByText('在文件夹中显示'));await waitFor(()=>assert.deepEqual(calls.at(-1),['artifacts.open',{id:'a1',reveal:true}]))
+ fireEvent.click(v.getByLabelText('更多操作：landing'));fireEvent.click(v.getByText('查看来源任务'));await waitFor(()=>assert.deepEqual(opened,['t']))
+ fireEvent.click(v.getByLabelText('更多操作：数据'));fireEvent.click(v.getByText('查看来源任务'));await waitFor(()=>assert.deepEqual(opened,['t','build:1']))
+})
+
+test('artifact gallery shows a thumbnail when one is made and refetches only when work moved', async () => {
+ let lists=0;const image='data:image/jpeg;base64,AA=='
+ const c:any=controller(async(method:string)=>{if(method==='artifacts.list'){lists++;return {items:[artifact({id:'thumb'})]}}return {kind:'html',media_type:'text/html',data_base64:''}},{revision:1,tasks:[task()]})
+ const page=()=><ArtifactsPage c={c} api={{personal:{artifactThumbnail:async()=>image}}}/>,v=render(page())
+ await waitFor(()=>assert.equal(v.container.querySelector('.artifact-cover img')?.getAttribute('src'),image))
+ c.snapshot={...c.snapshot,revision:2};v.rerender(page());await new Promise(resolve=>setTimeout(resolve,700));assert.equal(lists,1)
+ c.snapshot={...c.snapshot,revision:3,tasks:[task({artifact_refs:['workspace-file:index.html']})]};v.rerender(page());await waitFor(()=>assert.equal(lists,2),{timeout:2000})
+})
+
+test('artifact starters only prefill a draft and the empty state explains itself', async () => {
+ const drafts:string[]=[],calls:string[]=[]
+ const c=controller(async(method:string)=>{calls.push(method);return {items:[]}})
+ const v=render(<ArtifactsPage c={c} run={(f:any)=>f()} compose={(text:string)=>drafts.push(text)}/>)
+ await waitFor(()=>v.getByText('Nova 做好的网页和文档会出现在这里'))
+ fireEvent.click(v.getByText('网页'));await waitFor(()=>assert.deepEqual(drafts,['做一个网页：']));assert.deepEqual(calls,['artifacts.list'])
+})
+
+test('artifact gallery explains a missing file and a failed load', async () => {
+ let fail=true,lists=0
+ const c=controller(async(method:string)=>{if(method==='artifacts.list'){lists++;if(fail)throw Error('internal_error');return {items:[artifact({id:'gone',type:'document',name:'a.pdf'})]}}throw Object.assign(Error('操作未完成，请刷新后重试'),{refusal_code:'artifact_unavailable'})})
+ const v=render(<ArtifactsPage c={c}/>)
+ await waitFor(()=>v.getByText('无法读取作品，请重试'));fail=false;fireEvent.click(v.getByText('重试'))
+ await waitFor(()=>v.getByText('landing'));fireEvent.click(v.getByText('landing'));await waitFor(()=>v.getByText('文件已移动或删除'))
+ // The list refreshes because of it; the explanation stays.
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,800))});assert.equal(lists,3);assert.ok(v.getByText('文件已移动或删除'))
+})
+
+test('task detail opens only refs that are finished artifacts of this task', async () => {
+ const calls:any[]=[]
+ const c=controller(async(method:string,params:any)=>{calls.push([method,params]);return method==='artifacts.list'?{items:[artifact(),artifact({id:'other',source:{kind:'task',task_id:'else',conversation_id:'x',title:'',ref:'workspace-file:app.ts'}})]}:method==='artifacts.open'?{}:task({artifact_refs:['workspace-file:index.html','workspace-file:app.ts']})},{capabilities:{artifacts:true}})
+ const v=render(<TaskDetail id="t" c={c} run={(f:any)=>f()} onClose={()=>{}}/>)
+ await waitFor(()=>assert.equal(v.container.querySelectorAll('.artifact-ref').length,1))
+ fireEvent.click(v.container.querySelector('.artifact-ref')!);await waitFor(()=>assert.deepEqual(calls.at(-1),['artifacts.open',{id:'a1'}]))
 })

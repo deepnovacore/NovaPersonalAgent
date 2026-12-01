@@ -1,5 +1,6 @@
 import {NATIVE_VOICE_PROVIDERS} from '../renderer/native-voice.mjs'
-import {isEndpointSecret, COMPATIBLE_STAGES} from '../renderer/compatible-providers.mjs'
+import {isClearableSecret, COMPATIBLE_STAGES} from '../renderer/compatible-providers.mjs'
+import {ttsSecretName} from '../renderer/voice-preset.mjs'
 import { createServer } from 'node:net'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -26,6 +27,7 @@ export const SECRET_ENV_MAP = Object.freeze({
   selfHostedLlmApiKey: 'SELF_HOSTED_LLM_API_KEY',
   selfHostedTtsApiKey: 'SELF_HOSTED_TTS_API_KEY',
   composioApiKey: 'COMPOSIO_API_KEY',
+  githubToken: 'NOVA_GITHUB_TOKEN',
   dashscopeApiKey: 'DASHSCOPE_API_KEY',
   stepfunApiKey: 'STEPFUN_API_KEY',
   openaiApiKey: 'OPENAI_API_KEY',
@@ -42,10 +44,10 @@ export const SECRET_ENV_MAP = Object.freeze({
 export function resolveSecretConfiguration(saved = {}, environment = {}, developmentEnv = {}) {
   const secrets = {}, secretsPresent = {}, secretSources = {}
   for (const [key, name] of Object.entries(SECRET_ENV_MAP)) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && saved[key] === '') { secrets[key]=''; secretsPresent[key]=false; secretSources[key]='cleared'; continue }
+    if (isClearableSecret(key) && saved[key] === '') { secrets[key]=''; secretsPresent[key]=false; secretSources[key]='cleared'; continue }
     const fromFile = developmentEnv[name]
     const fromEnvironment = environment[name]
-    const candidates = key === 'composioApiKey' || isEndpointSecret(key)
+    const candidates = isClearableSecret(key)
       ? [['settings', saved[key]], ['dotenv', fromFile], ['environment', fromEnvironment]]
       : [['dotenv', fromFile], ['settings', saved[key]], ['environment', fromEnvironment]]
     const selected = candidates.find(([, value]) => typeof value === 'string' && value.trim() && !CONTROL_CHARACTERS.test(value))
@@ -58,9 +60,32 @@ export function resolveSecretConfiguration(saved = {}, environment = {}, develop
   return {secrets, secretsPresent, secretSources}
 }
 
+/**
+ * A TTS key inherited from the environment belongs to the address configured beside it there. When the desktop setting names
+ * another address, the key is cleared instead of being sent to it. Every source (shell, dotenv) that names an address must agree,
+ * because the key may come from either.
+ */
+export function withoutForeignTtsKeys(resolved, settings, ...environments) {
+  const secrets = {...resolved.secrets}
+  for (const key of foreignTtsKeys(resolved.secretSources, settings, ...environments)) secrets[key] = ''
+  return secrets
+}
+/** The names `withoutForeignTtsKeys` clears; the settings page shows them as absent without reading any value. */
+export function foreignTtsKeys(secretSources, settings, ...environments) {
+  // Compatible requests drop every trailing slash of the base; a self-hosted address is posted to as written, one slash aside.
+  return [['compatibleTtsApiKey', 'COMPATIBLE_TTS_BASE_URL', settings?.compatibleTtsBaseUrl ?? SETTINGS_DEFAULTS.compatibleTtsBaseUrl, /\/+$/u], ['selfHostedTtsApiKey', 'SELF_HOSTED_TTS_URL', settings?.selfHostedTtsUrl ?? '', /\/$/u]]
+    .filter(([key, name, url, slashes]) => ['dotenv', 'environment'].includes(secretSources[key])
+      && environments.some(environment => environment[name]?.trim() && !sameAddress(environment[name], url, slashes)))
+    .map(([key]) => key)
+}
+function sameAddress(left, right, slashes) {
+  try { return new URL(left.trim()).toString().replace(slashes, '') === new URL(right).toString().replace(slashes, '') } catch { return false }
+}
+
 const ALWAYS_ACTIVE_SECRET_KEYS = Object.freeze([
   'openrouterApiKey',
   'composioApiKey',
+  'githubToken',
   'tavilyApiKey',
   'codexApiKey',
 ])
@@ -283,6 +308,7 @@ export function backendLaunchSpec({
   // The generic cross-provider model overrides are retired; never forward them to the runtime.
   for (const name of ['MODEL_BASE_URL', 'MODEL_API_KEY']) delete env[name]
   Object.assign(env, textModelEnvironment(settings))
+  Object.assign(env, ttsEnvironment(settings))
   if (pipelineMode === 'cascaded') {
     Object.assign(env, {
       DOUBAO_ASR_VOICEPRINT_ENABLED: String(settings?.voiceprintEnabled === true && Boolean(settings?.voiceprintUploadUrl)),
@@ -293,22 +319,11 @@ export function backendLaunchSpec({
         ?? SETTINGS_DEFAULTS.cascadedEndpointingProvider,
       COMPATIBLE_ASR_BASE_URL: settings?.compatibleAsrBaseUrl ?? SETTINGS_DEFAULTS.compatibleAsrBaseUrl,
       COMPATIBLE_ASR_MODEL: settings?.compatibleAsrModel ?? SETTINGS_DEFAULTS.compatibleAsrModel,
-      COMPATIBLE_TTS_BASE_URL: settings?.compatibleTtsBaseUrl ?? SETTINGS_DEFAULTS.compatibleTtsBaseUrl,
-      COMPATIBLE_TTS_MODEL: settings?.compatibleTtsModel ?? SETTINGS_DEFAULTS.compatibleTtsModel,
-      COMPATIBLE_TTS_VOICE: settings?.compatibleTtsVoice ?? SETTINGS_DEFAULTS.compatibleTtsVoice,
       COMPATIBLE_ASR_OMIT_RESPONSE_FORMAT: String(settings?.compatibleAsrOmitResponseFormat ?? false),
-      COMPATIBLE_TTS_SEND_SAMPLE_RATE: String(settings?.compatibleTtsSendSampleRate ?? false),
       SELF_HOSTED_ASR_URL: settings?.selfHostedAsrUrl ?? '',
-      SELF_HOSTED_TTS_URL: settings?.selfHostedTtsUrl ?? '',
       GEMINI_ASR_MODEL: settings?.geminiAsrModel ?? SETTINGS_DEFAULTS.geminiAsrModel,
-      GEMINI_TTS_MODEL: settings?.geminiTtsModel ?? SETTINGS_DEFAULTS.geminiTtsModel,
-      GEMINI_TTS_VOICE: settings?.geminiTtsVoice ?? SETTINGS_DEFAULTS.geminiTtsVoice,
       CASCADE_ASR_PROVIDER: settings?.cascadedAsrProvider
         ?? SETTINGS_DEFAULTS.cascadedAsrProvider,
-      CASCADE_TTS_PROVIDER: settings?.cascadedTtsProvider
-        ?? SETTINGS_DEFAULTS.cascadedTtsProvider,
-      DOUBAO_TTS_VOICE: settings?.cascadedTtsVoice
-        ?? SETTINGS_DEFAULTS.cascadedTtsVoice,
     })
   } else {
     const provider = settings?.integratedProvider ?? SETTINGS_DEFAULTS.integratedProvider
@@ -667,6 +682,26 @@ export function textModelEnvironment(settings) {
   }
 }
 
+/** The selected TTS service's settings, shared by cascaded calls and voice messages in either pipeline mode. */
+export function ttsEnvironment(settings) {
+  return {
+    CASCADE_TTS_PROVIDER: settings?.cascadedTtsProvider ?? SETTINGS_DEFAULTS.cascadedTtsProvider,
+    DOUBAO_TTS_VOICE: settings?.cascadedTtsVoice ?? SETTINGS_DEFAULTS.cascadedTtsVoice,
+    COMPATIBLE_TTS_BASE_URL: settings?.compatibleTtsBaseUrl ?? SETTINGS_DEFAULTS.compatibleTtsBaseUrl,
+    COMPATIBLE_TTS_MODEL: settings?.compatibleTtsModel ?? SETTINGS_DEFAULTS.compatibleTtsModel,
+    COMPATIBLE_TTS_VOICE: settings?.compatibleTtsVoice ?? SETTINGS_DEFAULTS.compatibleTtsVoice,
+    COMPATIBLE_TTS_SEND_SAMPLE_RATE: String(settings?.compatibleTtsSendSampleRate ?? false),
+    SELF_HOSTED_TTS_URL: settings?.selfHostedTtsUrl ?? '',
+    GEMINI_TTS_MODEL: settings?.geminiTtsModel ?? SETTINGS_DEFAULTS.geminiTtsModel,
+    GEMINI_TTS_VOICE: settings?.geminiTtsVoice ?? SETTINGS_DEFAULTS.geminiTtsVoice,
+  }
+}
+
+/** The saved-secret name the selected TTS service authenticates with. */
+export function ttsSecretKey(settings) {
+  return ttsSecretName(settings?.cascadedTtsProvider ?? SETTINGS_DEFAULTS.cascadedTtsProvider)
+}
+
 /** Shared by registry validation and the actual child launch. */
 export function capabilityEnvironment(settings, decryptedSecrets, parentEnv = {}, document) {
   const env = {...parentEnv}
@@ -678,8 +713,9 @@ export function capabilityEnvironment(settings, decryptedSecrets, parentEnv = {}
     const activeSecretKeys = new Set([...ALWAYS_ACTIVE_SECRET_KEYS, ...routeSecretKeys(settings)])
     const llmProvider = selectedTextLlmProvider(settings, resolveSecretConfiguration(decryptedSecrets, parentEnv).secretsPresent)
     activeSecretKeys.add(llmProvider === 'openai-compatible' ? 'openaiCompatibleApiKey' : llmProvider === 'self-hosted' ? 'selfHostedLlmApiKey' : llmProvider === 'qwen' ? 'dashscopeApiKey' : `${llmProvider}ApiKey`)
+    // Voice messages use the selected TTS in either pipeline mode.
+    activeSecretKeys.add(ttsSecretKey(settings))
     if (pipelineMode === 'cascaded') {
-      activeSecretKeys.add(settings?.cascadedTtsProvider === 'openai-compatible' ? 'compatibleTtsApiKey' : settings?.cascadedTtsProvider === 'self-hosted' ? 'selfHostedTtsApiKey' : (settings?.cascadedTtsProvider ?? 'volcengine') === 'gemini' ? 'geminiApiKey' : 'doubaoBigmodelApiKey')
       activeSecretKeys.add(settings?.cascadedAsrProvider === 'openai-compatible' ? 'compatibleAsrApiKey' : settings?.cascadedAsrProvider === 'self-hosted' ? 'selfHostedAsrApiKey' : (settings?.cascadedAsrProvider ?? 'volcengine') === 'gemini' ? 'geminiApiKey' : 'doubaoBigmodelApiKey')
     } else {
       const integrated = settings?.integratedProvider ?? 'qwen'
@@ -708,7 +744,7 @@ export function capabilityEnvironment(settings, decryptedSecrets, parentEnv = {}
     for (const [secretKey, envName] of Object.entries(SECRET_ENV_MAP)) {
       if (!activeSecretKeys.has(secretKey)) continue
       const value = decryptedSecrets[secretKey]
-      if ((secretKey === 'composioApiKey' || isEndpointSecret(secretKey)) && value === '') { env[envName]=''; continue }
+      if (isClearableSecret(secretKey) && value === '') { env[envName]=''; continue }
       if (typeof value !== 'string') continue
       if (CONTROL_CHARACTERS.test(value)) continue
       const trimmed = value.trim()

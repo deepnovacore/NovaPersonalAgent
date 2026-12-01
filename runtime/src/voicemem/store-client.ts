@@ -1,7 +1,7 @@
 import {z} from 'zod'
 import {MemoryEntrySchema, MemoryObservationSchema, type MemoryObservation, MemoryPageSchema, MemorySourceRefSchema, MemoryListOptionsSchema, MemoryVersionSchema, type MemoryEntry, type MemoryListOptions, type MemorySourceRef, type MemoryVersion} from '../memory/entry.js'
 import {memoryInspectionSchema, memoryInspectionQuerySchema, type MemoryInspectionQuery} from '../memory/personal-memory-inspection.js'
-import {Worker, type WorkerOptions} from 'node:worker_threads'
+import type {WorkerOptions} from 'node:worker_threads'
 
 import {PersonalMemoryError, type PersonalMemoryRecallScope, type PersonalMemoryRecallResult, type PersonalMemoryRecallHit, type PersonalMemoryAdmissionReceipt, type PersonalMemoryRememberTurn, type PersonalMemoryResource, type PersonalMemoryResponseAdaptation} from '../memory/personal-memory.js'
 import {hasOnlyKeys, isRecord} from '../core/guards.js'
@@ -26,8 +26,8 @@ export interface PersonalMemoryStoreClientOptions {
   readonly supportsForget?: boolean
   /** Host-configured model destinations, snapshotted by the mem0 worker at admission. */
   readonly conversationProviders?: readonly string[]
-  /** Test seam. Production uses a Node Worker. */
-  readonly workerFactory?: (url: URL, options: WorkerOptions) => PersonalMemoryStoreWorker
+  /** Spawns the store Worker; the mem0 resource supplies its own entry. */
+  readonly workerFactory: (options: WorkerOptions) => PersonalMemoryStoreWorker
 }
 
 export interface VoiceMemRecallHit {
@@ -149,7 +149,7 @@ const MAX_REPLY_PREFERENCE_TEXT_CHARS = 1_000
 export class PersonalMemoryStoreClient implements PersonalMemoryResource {
   readonly maxRecallLimit = MAX_LIMIT
   readonly recallEngine = 'voicemem' as const
-  readonly #workerFactory: (url: URL, options: WorkerOptions) => PersonalMemoryStoreWorker
+  readonly #workerFactory: (options: WorkerOptions) => PersonalMemoryStoreWorker
   readonly #workerOptions: WorkerOptions
   declare readonly remember?: (turn: PersonalMemoryRememberTurn) => Promise<PersonalMemoryAdmissionReceipt>
   declare readonly forget?: (sourceId: string) => Promise<PersonalMemoryAdmissionReceipt>
@@ -186,9 +186,9 @@ export class PersonalMemoryStoreClient implements PersonalMemoryResource {
       ...(options.extraction === undefined ? {} : {extraction: {...options.extraction}}),
       ...(options.extractionModel === undefined ? {} : {extractionModel: options.extractionModel}),
     }}
-    this.#workerFactory = options.workerFactory ?? ((url, configured) => new Worker(url, configured))
+    this.#workerFactory = options.workerFactory
     if (options.extractionModel !== undefined) this.remember = turn => this.#remember(turn)
-    if (options.workerFactory === undefined || options.supportsForget === true) this.forget = sourceId => this.#forget(sourceId)
+    if (options.supportsForget === true) this.forget = sourceId => this.#forget(sourceId)
   }
 
   readonly capabilities = () => ({list:true,get:true,correct:true,forgetEntry:true,forgetSource:true,observeSource:true})
@@ -460,7 +460,7 @@ export class PersonalMemoryStoreClient implements PersonalMemoryResource {
 
   #ensureWorker(): void {
     if (this.#worker !== undefined) return
-    const worker = this.#workerFactory(new URL('./store-worker.js', import.meta.url), this.#workerOptions)
+    const worker = this.#workerFactory(this.#workerOptions)
     this.#worker = worker
     worker.on('message', message => { if (this.#worker === worker) this.#handleMessage(message) })
     worker.on('error', () => { if (this.#worker === worker) this.#recoverWorker('WORKER_ERROR') })

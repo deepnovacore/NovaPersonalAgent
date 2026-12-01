@@ -6,13 +6,12 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createWelcomeStore} from '../src/main/welcome-store.mjs'
 import {readDesktopPermissions, requestDesktopPermission} from '../src/main/desktop-permissions.mjs'
-import {welcomePhase} from '../src/renderer/welcome-flow.mjs'
 
 test('welcome profile survives restart and concurrent independent edits; invalid images cannot become URLs',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nova-welcome-')),path=join(root,'welcome.json')
  try{
   const store=createWelcomeStore(path)
-  assert.equal((await store.get()).assistantName,'nova')
+  assert.equal((await store.get()).assistantName,'Nova')
   await Promise.all([store.update({assistantName:'  小星  '}),store.update({userName:'小林'})])
   await store.update({permissionsSeen:true,introduced:true})
   const restored=await createWelcomeStore(path).get()
@@ -22,7 +21,7 @@ test('welcome profile survives restart and concurrent independent edits; invalid
   await assert.rejects(store.update({avatar:'data:image/svg+xml,<svg/>'}))
   await assert.rejects(store.update({surprise:true}))
   assert.equal(JSON.parse(await readFile(path,'utf8')).assistantName,'小星')
-  await store.update({assistantName:' '});assert.equal((await store.get()).assistantName,'nova')
+  await store.update({assistantName:' '});assert.equal((await store.get()).assistantName,'Nova')
  }finally{await rm(root,{recursive:true,force:true})}
 })
 test('unreadable or corrupt existing profile is reported, not overwritten with defaults',async()=>{
@@ -49,13 +48,6 @@ test('granted permissions still open their system settings pane',async()=>{
  const opened=[],deps={platform:'darwin',systemPreferences:{isTrustedAccessibilityClient:()=>true,getMediaAccessStatus:()=> 'granted'},shell:{openExternal:async url=>opened.push(url)},desktopCapturer:{getSources:async()=>{throw Error('already granted: no capture needed')}}}
  for(const kind of ['microphone','screen','accessibility'])await requestDesktopPermission(kind,deps)
  assert.deepEqual(opened,['Privacy_Microphone','Privacy_ScreenCapture','Privacy_Accessibility'].map(pane=>'x-apple.systempreferences:com.apple.preference.security?'+pane))
-})
-test('first-run order is real startup, permissions, then chat; reconnect never reopens onboarding',()=>{
- assert.equal(welcomePhase({startup:{stage:'backend'},profile:{permissionsSeen:false},entered:false}),'loading')
- assert.equal(welcomePhase({startup:{stage:'ready'},profile:{permissionsSeen:false},entered:false}),'permissions')
- assert.equal(welcomePhase({startup:{stage:'ready'},profile:{permissionsSeen:true},entered:false}),'chat')
- assert.equal(welcomePhase({startup:{stage:'failed'},profile:{permissionsSeen:false},entered:false}),'failed')
- assert.equal(welcomePhase({startup:{stage:'reconnecting'},profile:{permissionsSeen:false},entered:true}),'chat')
 })
 
 test('welcome IPC rejects foreign frames, preserves canceled selections and stores only decoded avatar bytes',async()=>{

@@ -5,11 +5,75 @@ import 'package:flutter/foundation.dart';
 import '../space/space_storage.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/background_execution.dart';
+import '../agent_core/model_client.dart';
+import '../agent_core/model_settings.dart';
 import '../agent_core/tool_registry.dart';
 import '../agent_core/tool_owner.dart';
+import '../local_models/local_model_client.dart';
 import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
 import '../ui/reason_copy.dart';
+
+/// The model a delegated task runs on: the conversation model unless it is the on-device one,
+/// which only chats and never runs task work; then the support route, which never follows the
+/// conversation onto the device. Null when no cloud model can run the task.
+Future<ModelConfiguration?> taskModelRoute(ModelSettings settings) async {
+  final conversation = await settings.read();
+  if (conversation == null || !conversation.isLocal) return conversation;
+  final support = await settings.readForPurpose(ModelPurpose.support);
+  return support == null || support.isLocal ? null : support;
+}
+
+/// Which configured model a dispatched task runs on, decided once before it is announced.
+enum _TaskRoute { conversation, support, experience }
+
+/// Experience failures that mean "no experience model here" rather than a passing fault.
+const _experienceMissing = {
+  'experience_enrollment_required',
+  'experience_enrollment_inactive',
+  'experience_invalid_installation',
+};
+
+/// The cloud model in [route]'s slot of [settings], read afresh (so OAuth refresh and the
+/// account-change checks run); null when that slot holds no cloud model now.
+Future<ModelConfiguration?> _readRoute(
+  ModelSettings settings,
+  _TaskRoute route,
+) async {
+  final config = switch (route) {
+    _TaskRoute.conversation => await settings.read(),
+    _TaskRoute.support => await settings.readForPurpose(ModelPurpose.support),
+    _TaskRoute.experience => null,
+  };
+  return config == null || config.isLocal ? null : config;
+}
+
+/// What the task lane's host reads as "the selected model": [taskModelRoute] of [base], or, during
+/// a dispatch, the slot the dispatch chose ([pinned]), so the task runs on the route its receipt
+/// was written for and never on one picked later.
+class _TaskModelSettings extends ModelSettings {
+  _TaskModelSettings(this.base)
+    : super(
+        storage: base.storage,
+        native: base.native,
+        headless: base.headless,
+      );
+  final ModelSettings base;
+  _TaskRoute? pinned;
+
+  @override
+  Future<ModelConfiguration?> read() async {
+    final route = pinned;
+    if (route == null) return taskModelRoute(base);
+    // The experience model is the host's own fallback for "nothing selected".
+    if (route == _TaskRoute.experience) return null;
+    final config = await _readRoute(base, route);
+    // The chosen slot changed since the dispatch (for example to the on-device model): fail
+    // instead of falling back to another route or to the experience model.
+    if (config == null) throw const AgentFailure('model_settings_required');
+    return config;
+  }
+}
 
 class VoiceDelegateUpdate {
   const VoiceDelegateUpdate(
@@ -54,26 +118,31 @@ class VoiceDelegateBridge extends ChangeNotifier {
   AgentCoreHost hostForConversation(String conversation) =>
       ownsConversation(conversation) ? worker : primary;
 
+  /// The task lane for [primary]: it reads [taskModelRoute] instead of the conversation
+  /// selection and its clients cannot run the on-device model.
+  @visibleForTesting
+  static AgentCoreHost workerFor(AgentCoreHost primary) => AgentCoreHost(
+    store: primary.store,
+    settings: _TaskModelSettings(primary.settings),
+    tools: primary.tools,
+    experienceModel: primary.experienceModel,
+    profileAccessChanged: primary.profileAccessChanged,
+    experiencePersona: primary.experiencePersona,
+    additionalContext: primary.additionalContext,
+    backgroundExecution: primary.backgroundExecution == null
+        ? null
+        : BackgroundExecution(),
+    clientFactory: LocalModelClient.withoutLocal(primary.clientFactory),
+    allowLocalMemory: false,
+    // Recall only: a delegated request can never authorize a save.
+    memoryReadOnly: true,
+    owner: '${ToolOwner.voice}:delegate',
+  );
+
   static Future<VoiceDelegateBridge> open(AgentCoreHost primary) async {
     final bridge = VoiceDelegateBridge(
       primary: primary,
-      worker: AgentCoreHost(
-        store: primary.store,
-        settings: primary.settings,
-        tools: primary.tools,
-        experienceModel: primary.experienceModel,
-        profileAccessChanged: primary.profileAccessChanged,
-        experiencePersona: primary.experiencePersona,
-        additionalContext: primary.additionalContext,
-        backgroundExecution: primary.backgroundExecution == null
-            ? null
-            : BackgroundExecution(),
-        clientFactory: primary.clientFactory,
-        allowLocalMemory: false,
-        // Recall only: a delegated request can never authorize a save.
-        memoryReadOnly: true,
-        owner: '${ToolOwner.voice}:delegate',
-      ),
+      worker: workerFor(primary),
     );
     try {
       await bridge._importLegacy();
@@ -368,6 +437,13 @@ class VoiceDelegateBridge extends ChangeNotifier {
     if (request.trim().isEmpty || request.length > 8000) {
       throw ArgumentError('invalid_delegate');
     }
+    // Decided once, before anything is recorded or announced, and pinned for the run: with only
+    // the on-device model selected (and no usable support or experience route) the task is
+    // refused instead of dispatched. A settings failure other than "no model" keeps its code.
+    final route = await _chooseRoute(userAuthored);
+    if (_disposed || busy || worker.busy || primary.busy) {
+      throw StateError('delegate_busy');
+    }
     final history = primary.store.conversation(origin)['messages'] as List;
     if (history.any((m) => m['voice_delegate_call'] == callId)) {
       throw StateError('delegate_already_dispatched');
@@ -411,6 +487,7 @@ class VoiceDelegateBridge extends ChangeNotifier {
         child,
         request,
         taskLanguage,
+        route: route,
         approve: approve,
         userAuthored: userAuthored,
         updateConversation: updateConversation,
@@ -439,6 +516,34 @@ class VoiceDelegateBridge extends ChangeNotifier {
     }
   }
 
+  /// The route a dispatch runs on, matching what the worker's host will be able to use: the
+  /// conversation model unless it is on-device, else the support route, else (for the user's own
+  /// words) the experience model, which is asked for once here so an unenrolled Space is refused
+  /// now rather than after the receipt. Throws `StateError('model_settings_required')` when none
+  /// is usable and the [AgentFailure] itself for any other settings failure.
+  Future<_TaskRoute> _chooseRoute(bool userAuthored) async {
+    final settings = worker.settings;
+    final base = settings is _TaskModelSettings ? settings.base : settings;
+    // As [taskModelRoute]: the support route stands in only for on-device chat.
+    final conversation = await base.read();
+    if (conversation != null) {
+      if (!conversation.isLocal) return _TaskRoute.conversation;
+      if (await _readRoute(base, _TaskRoute.support) != null) {
+        return _TaskRoute.support;
+      }
+    }
+    final experience = worker.experienceModel;
+    if (userAuthored && experience != null) {
+      try {
+        await experience();
+        return _TaskRoute.experience;
+      } on AgentFailure catch (error) {
+        if (!_experienceMissing.contains(error.code)) rethrow;
+      }
+    }
+    throw StateError('model_settings_required');
+  }
+
   String _summary(String text, String language) {
     final characters = text.runes;
     if (characters.length <= 600) {
@@ -453,11 +558,14 @@ class VoiceDelegateBridge extends ChangeNotifier {
     String context,
     String request,
     String language, {
+    required _TaskRoute route,
     ToolApproval? approve,
     required bool userAuthored,
     required String updateConversation,
   }) async {
     String t(String zh, String en) => language == 'zh' ? zh : en;
+    final settings = worker.settings;
+    if (settings is _TaskModelSettings) settings.pinned = route;
     var result = t(
       '任务结果保存失败，请核对现有操作；不会自动重试。',
       'The task result could not be saved. Check the existing action; it will not be retried automatically.',
@@ -474,8 +582,10 @@ class VoiceDelegateBridge extends ChangeNotifier {
           language: language,
           approve:
               approve ??
-              (ApprovalOffer _) async =>
-                  worker.tools?.registry.automaticExecution == true,
+              // Nobody sees a dialog here. With automatic execution only a
+              // write that must always be confirmed (GitHub, Notion) asks,
+              // so whatever asks is refused rather than run unasked.
+              (ApprovalOffer _) async => false,
         );
       }
       final messages = worker.store.conversation(context)['messages'] as List;
@@ -513,7 +623,9 @@ class VoiceDelegateBridge extends ChangeNotifier {
                 '任务已停止，没有完成。已经做过的修改会保留，未做完的部分没有继续。',
                 'The task was stopped and did not finish. Changes already made are kept; the rest was not done.',
               );
-      } else if (worker.error != null) {
+      } else if (worker.error != null && worker.error != 'empty_response') {
+        // An empty final reply has no reason to give: the fallback below
+        // says there is no confirmed result.
         final detail = worker.errorDetail;
         final reason = reasonCopy(
           detail != null && hasReasonCopy(detail) ? detail : worker.error,
@@ -555,6 +667,7 @@ class VoiceDelegateBridge extends ChangeNotifier {
         'The task result could not be saved. Check the existing action; it will not be retried automatically.',
       );
     } finally {
+      if (settings is _TaskModelSettings) settings.pinned = null;
       id = null;
       conversationId = null;
       _taskConversationId = null;

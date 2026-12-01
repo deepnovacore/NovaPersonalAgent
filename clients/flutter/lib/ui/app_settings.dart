@@ -1,0 +1,372 @@
+part of 'app.dart';
+
+/// Settings sections of the standalone shell and where each row leads.
+extension _SettingsRoutes on _WorkbenchShellState {
+  Future<void> _settings() async {
+    if (!mounted) return;
+    await showSettingsPage(
+      context,
+      language: () => language,
+      sections: _settingsSections,
+      onOpen: _openSetting,
+      changes: Listenable.merge([?agentCore, ?callController]),
+    );
+  }
+
+  List<SettingsSection> _settingsSections() {
+    final busy = agentCore?.busy == true;
+    final locked = {
+      if (busy) ...{'chat_model', 'experience_code', 'credentials'},
+    };
+    return [
+      if (_canUseExperience)
+        SettingsSection(_t('体验与额度', 'Trial access'), [
+          ('experience_code', _t('体验码', 'Experience code'), LucideIcons.ticket),
+        ], disabled: locked),
+      // The conversation model is the first row of 模型服务; one place only.
+      SettingsSection(_t('模型与密钥', 'Models and keys'), [
+        ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
+        ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+        ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
+      ], disabled: locked),
+      SettingsSection(_t('对话', 'Conversation'), [
+        (
+          'message_display',
+          _t('消息显示', 'Message display'),
+          LucideIcons.messageSquareText,
+        ),
+        if (_diary != null)
+          ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
+        ('language', _t('语言', 'Language'), LucideIcons.globe),
+      ]),
+      SettingsSection(
+        appearanceSectionTitle(language),
+        appearanceSettingsRows(language, browser: browser != null),
+      ),
+      SettingsSection(_t('手机与设备', 'Phone and devices'), [
+        ...phoneControlSettingsRows(language, available: phoneChannel != null),
+        if (browser != null)
+          (
+            'browser_logins',
+            _t('网站登录', 'Website sign-ins'),
+            LucideIcons.keyRound,
+          ),
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)
+          (
+            'quick_entry',
+            _t('分享到 NearSide', 'Share to NearSide'),
+            LucideIcons.share,
+          ),
+        ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
+      ]),
+      SettingsSection(_t('数据', 'Data'), [
+        ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
+      ]),
+      // Experience Spaces leave out most of the tools these cases check.
+      if (devToolsEnabled && agentCore != null && !_experience)
+        SettingsSection(
+          _t('开发者', 'Developer'),
+          [
+            (
+              'dev_tests',
+              _t('开发者测试', 'Developer tests'),
+              LucideIcons.flaskConical,
+            ),
+          ],
+          disabled: {if (busy) 'dev_tests'},
+        ),
+    ];
+  }
+
+  /// Opens one Settings or drawer destination by its row id.
+  Future<void> _openSetting(String choice) async {
+    if (!mounted) return;
+    switch (choice) {
+      case 'local_schedules':
+        final runner = localSchedules;
+        if (runner == null) {
+          NovaFloatingNotice.show(
+            context,
+            title: _t(
+              '定时任务还没准备好，稍等一下再来。',
+              'Schedules aren’t ready yet. Try again in a moment.',
+            ),
+            tone: NovaNoticeTone.warning,
+          );
+        } else {
+          final navigator = Navigator.of(context);
+          final home = ModalRoute.of(context);
+          await navigator.push<void>(
+            MaterialPageRoute(
+              builder: (_) => LocalSchedulesPage(
+                runner: runner,
+                language: language,
+                // Back to the home, with the example waiting in a new chat's
+                // composer; the same hand-off as the Tasks tab.
+                onAsk: (text) {
+                  navigator.popUntil((route) => route == home);
+                  unawaited(_newChat(draft: text));
+                },
+              ),
+            ),
+          );
+        }
+      case 'connectors':
+        await _openConnectors();
+      case 'browser_logins':
+        final port = browser?.port;
+        if (port != null) {
+          await Navigator.of(context).push<void>(
+            CupertinoPageRoute(
+              builder: (_) => BrowserLoginsPage(port: port, language: language),
+            ),
+          );
+        }
+      case 'credentials':
+        final settings = agentCore?.settings ?? ModelSettings();
+        await showProviderCredentials(
+          context,
+          settings.credentials,
+          modelSettings: settings,
+          language: language,
+          onChanged: settings.refreshApiKeyProjection,
+        );
+        unawaited(_mcp.reload());
+        if (mounted) _update(() => _modelRevision++);
+      case 'dev_tests':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => DevTestCasesPage(
+              language: language,
+              seeds: DemoSeedScope.read(context),
+              onRun: (prompt) {
+                Navigator.of(context).popUntil((route) => route.isFirst);
+                unawaited(_newChat(send: prompt));
+              },
+            ),
+          ),
+        );
+      case 'quick_entry':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => QuickEntryPage(language: language),
+          ),
+        );
+      case 'experience_code':
+        await _openExperienceCode();
+      case 'chat_model':
+        await _chooseConversationModel();
+      case 'model_services':
+        await _modelServices();
+      case 'devices':
+        await _devices();
+      case 'phone_control':
+        final channel = phoneChannel;
+        if (channel != null && mounted) {
+          await openPhoneControlPage(context, channel, language: language);
+        }
+      case 'diary':
+        await _diarySettings();
+      case 'message_display':
+        await _messageDisplaySettings();
+      case 'language':
+        await _languageSettings();
+      case 'calls':
+        final calls = callController;
+        if (calls != null) await _openCalls(calls);
+      case 'tasks':
+        if (!mounted) return;
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) =>
+                LocalTasksPage(life: lifeHost.repo, language: language),
+          ),
+        );
+        if (mounted) _update(() => _modelRevision++);
+      case 'sync':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => Scaffold(
+              backgroundColor: Nova.sheet,
+              appBar: AppBar(title: Text(_t('本机事项', 'Local data'))),
+              body: SingleChildScrollView(
+                child: LifeControls(host: lifeHost, language: language),
+              ),
+            ),
+          ),
+        );
+      default:
+        await openAppearanceSetting(
+          context,
+          choice,
+          language: language,
+          preferences: preferences,
+        );
+    }
+  }
+
+  /// 「定制你的伙伴」, from the card in 我的 and the pet in the chat header.
+  Future<void> _openNova() async {
+    if (!mounted) return;
+    final settings = agentCore?.settings;
+    await openPersonaPage(
+      context,
+      avatar: petAvatarStore,
+      persona: _ownPersona,
+      name: _assistantName,
+      language: language,
+      model: settings == null ? null : settingsDiaryModel(settings),
+      onModelServices: () => unawaited(_modelServices()),
+      onSamples: SpaceSamplesScope.read(context),
+    );
+  }
+
+  Future<void> _openExperienceCode() async {
+    if (!_canUseExperience || agentCore?.busy == true) return;
+    final redeemed = await showExperienceCodeDialog(
+      context,
+      session: _experienceSession,
+      language: language,
+    );
+    if (mounted && redeemed) {
+      _update(() {
+        if (agentCore?.error?.startsWith('experience_') == true) {
+          agentCore?.error = null;
+        }
+      });
+      NovaFloatingNotice.show(
+        context,
+        title: _t(
+          '已兑换，这台设备上的空间都可以使用。',
+          'Code redeemed for all Spaces on this device.',
+        ),
+        tone: NovaNoticeTone.success,
+      );
+    }
+  }
+
+  Future<void> _devices() => Navigator.of(context).push<void>(
+    CupertinoPageRoute(
+      builder: (_) => DevicesPage(host: lifeHost, language: language),
+    ),
+  );
+
+  Future<void> _messageDisplaySettings() async {
+    final selected = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 16),
+            _settingGroup(
+              context,
+              _t('消息显示', 'Message display'),
+              [
+                (
+                  'full',
+                  _t('连同思考和步骤', 'With thinking and steps'),
+                  LucideIcons.listChecks,
+                ),
+                (
+                  'concise',
+                  _t('只看回复', 'Replies only'),
+                  LucideIcons.messageSquareText,
+                ),
+              ],
+              selected: showProcess ? 'full' : 'concise',
+              onSelected: (choice) => Navigator.pop(context, choice == 'full'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || selected == showProcess) return;
+    try {
+      final saved =
+          preferences ?? Preferences(await SharedPreferences.getInstance());
+      await saved.saveShowProcess(selected);
+      if (mounted) _update(() => showProcess = selected);
+    } catch (_) {
+      if (mounted) {
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法保存消息显示设置，请重试。',
+            'Could not save message display settings. Please retry.',
+          ),
+          tone: NovaNoticeTone.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _languageSettings() async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 16),
+            NovaSection(
+              surface: Nova.sheetCell,
+              children: [
+                for (final entry in [('zh', '简体中文'), ('en', 'English')])
+                  NovaTile(
+                    surface: Nova.sheetCell,
+                    title: entry.$2,
+                    trailing: language == entry.$1
+                        ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
+                        : null,
+                    onTap: () => Navigator.pop(context, entry.$1),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null) return;
+    try {
+      final saved =
+          preferences ?? Preferences(await SharedPreferences.getInstance());
+      await saved.saveLanguage(selected);
+      if (mounted) {
+        _update(() => language = selected);
+        NovaAppearance.setLanguage(selected);
+        announceAssistantName(_assistantName);
+      }
+    } catch (_) {
+      if (mounted) {
+        NovaFloatingNotice.show(
+          context,
+          title: _t('无法保存语言设置，请重试。', 'Could not save language. Please retry.'),
+          tone: NovaNoticeTone.error,
+        );
+      }
+    }
+  }
+
+  Widget _settingGroup(
+    BuildContext context,
+    String title,
+    List<(String, String, IconData)> rows, {
+    Map<String, String> subtitles = const {},
+    ValueChanged<String>? onSelected,
+    String? selected,
+  }) => SettingsGroup(
+    title: title,
+    rows: rows,
+    subtitles: subtitles,
+    selected: selected,
+    onSelected: onSelected,
+    disabled: {
+      if (_chatModelBlock != null) 'chat_model',
+      if (agentCore?.busy == true) ...{'experience_code', 'credentials'},
+    },
+  );
+}

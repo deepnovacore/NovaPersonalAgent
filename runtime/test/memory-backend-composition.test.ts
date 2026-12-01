@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {ConfigurationError, loadSettings, resolveMemoryComposition} from '../src/config/config.js'
-import {legacyMemoryComposition, personalMemoryFactory} from '../src/memory/factory.js'
+import {personalMemoryFactory} from '../src/memory/factory.js'
 import {FULL_MEMORY_TOOLS, planMemoryToolCapabilities} from '../src/memory/tool-capabilities.js'
 
 const credentials = {DASHSCOPE_API_KEY: 'fixture', CASCADE_LLM_PROVIDER: 'qwen'}
@@ -13,7 +13,6 @@ test('default and legacy voicemem resolve to identical ledger plus migration', (
   assert.equal(defaults.engine, 'ledger')
   assert.deepEqual(defaults.extractors, ['ledger'])
   assert.deepEqual(defaults.migrateLegacy, {path: defaults.local.path, userId: defaults.local.userId})
-  assert.deepEqual(legacyMemoryComposition(Object.assign(() => undefined, {localMemoryConfig: defaults.local})), defaults)
 })
 test('legacy use emits one content-free deprecation warning, never during pure resolution', t => {
   const warning = t.mock.method(process, 'emitWarning', () => { /* Capture warning without writing to stderr. */ })
@@ -59,19 +58,6 @@ test('conflicts and remote overrides fail at configuration time', () => {
   for (const engine of ['voicemem', 'mem0']) {
     const composition=resolveMemoryComposition(loadSettings({...credentials,MEMORY_RECALL_ENGINE:engine,MEMORY_EXTRACTORS:'ledger,voicemem'}))
     assert.equal(composition.kind,'ledger');if(composition.kind==='ledger'){assert.equal(composition.engine,engine);assert.deepEqual(composition.extractors,['ledger','voicemem'])}
-  }
-})
-
-
-test('legacyMemoryComposition rejects malformed tags without narrowing injected tools', () => {
-  const settings = loadSettings(credentials)
-  const composition = resolveMemoryComposition(settings)
-  assert.equal(composition.kind, 'ledger')
-  if (composition.kind !== 'ledger') return
-  for (const localMemoryConfig of [{}, true, {path: 'fixture'}, {...composition.local, embedding: null}, {...composition.local, userId: ''}]) {
-    const factory = Object.assign(() => undefined, {localMemoryConfig})
-    assert.equal(legacyMemoryComposition(factory), undefined)
-    assert.deepEqual(planMemoryToolCapabilities({settings, createPersonalMemory: factory, knowledge: false}), FULL_MEMORY_TOOLS)
   }
 })
 

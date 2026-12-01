@@ -41,7 +41,7 @@ function relativeRendererRoute(from, specifier) {
   if (!route.startsWith('/') || route.includes('/../')) {
     throw new Error('renderer asset graph escapes its root')
   }
-  if (!/\.(?:css|html|mjs|mp4)$/u.test(route)) {
+  if (!/\.(?:css|html|mjs|mp4|webp)$/u.test(route)) {
     throw new Error('renderer asset graph contains an unsupported file type')
   }
   return route
@@ -80,7 +80,7 @@ export async function buildRendererAssetGraph(
     const route = pending.shift()
     if (visited.has(route)) continue
     visited.add(route)
-    if(route.endsWith('.mp4'))continue
+    if(/\.(?:mp4|webp)$/u.test(route))continue
     const source = await readText(resolve(rendererRoot, route.slice(1)))
     for (const dependency of staticDependencies(route, source)) {
       if (!visited.has(dependency)) pending.push(dependency)

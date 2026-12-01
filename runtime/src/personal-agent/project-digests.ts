@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {FOREGROUND_RETRY_MS,type JobPort} from './background-job.js'
 import {basename} from 'node:path'
 import {z} from 'zod'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
@@ -25,7 +26,7 @@ export interface ProjectInput {
 /** `authorize` runs right before the request leaves the process, after any queueing, and throws if consent moved. */
 export type DigestGenerator=(projects:readonly ProjectInput[],signal:AbortSignal,authorize?:()=>void)=>Promise<{digests:unknown[]}>
 export interface DigestOutcome {outcome:'ok'|'timeout'|'aborted'|'schema'|'consent'|'provider';projects:number;digests:number;latency_ms:number}
-export interface ProjectDigestOptions {report?:(outcome:DigestOutcome)=>void;idleMs?:number;batch?:number;hourlyProjects?:number;timeoutMs?:number;now?:()=>number}
+export interface ProjectDigestOptions extends JobPort {report?:(outcome:DigestOutcome)=>void;idleMs?:number;batch?:number;hourlyProjects?:number;timeoutMs?:number;now?:()=>number}
 interface Project {input:ProjectInput;key:string;changedAt:number;priority:number;recent:number}
 const DOCUMENTS=4,MAX_PROJECTS=24,EXCERPT=1200,KEEP=64,DAY=86_400_000
 // `inputs` lists every document the digest read, cited or not: withdrawing any of them retires the digest.
@@ -118,7 +119,9 @@ export class ProjectDigests{
   const now=this.#now();this.#spent=this.#spent.filter(at=>now-at<3_600_000)
   let at=Math.min(...due.map(item=>item.at))
   if(this.#spent.length>=this.#hourly)at=Math.max(at,this.#spent[this.#spent.length-this.#hourly]!+3_600_000)
-  this.#timer=setTimeout(()=>{this.#timer=undefined;void this.refresh()},Math.max(0,at-now));this.#timer.unref()
+  // A scheduled batch never starts while the user is in a conversation.
+  const fire=()=>{this.#timer=undefined;if(this.options.foregroundBusy?.()){if(this.#opened&&this.#due().length){this.#timer=setTimeout(fire,this.options.foregroundRetryMs??FOREGROUND_RETRY_MS);this.#timer.unref()}return}void this.refresh()}
+  this.#timer=setTimeout(fire,Math.max(0,at-now));this.#timer.unref()
  }
  refresh():Promise<void>{
   clearTimeout(this.#timer);this.#timer=undefined
@@ -133,6 +136,8 @@ export class ProjectDigests{
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(this.#timeoutMs)]),inputs=structuredClone(batch.map(p=>p.input))
   const outcome:DigestOutcome={outcome:'ok',projects:batch.length,digests:0,latency_ms:0}
   const run=(async()=>{
+   // The record opens beside the work, not before it: the generator is called in the same step as without a job.
+   const record=this.options.job?.().begin(batch.map(p=>p.input.project_key).join(',').slice(0,200))
    try{
     const raw=await this.generate!(inputs,signal);signal.throwIfAborted()
     const byKey=new Map(batch.map(p=>[p.input.project_key,p]))
@@ -153,7 +158,7 @@ export class ProjectDigests{
     // A consent rejection is not the provider's fault and nothing was sent: refund the budget and wait for the inputs to move.
     if(outcome.outcome==='consent'){for(const project of batch)this.#blocked.set(project.input.project_key,project.key);this.#spent.splice(-batch.length,batch.length)}
     else if(outcome.outcome!=='aborted')for(const project of batch){const failed=this.#failures.get(project.input.project_key);this.#failures.set(project.input.project_key,{key:project.key,count:failed?.key===project.key?failed.count+1:1,at:now})}
-   }finally{outcome.latency_ms=this.#now()-now}
+   }finally{outcome.latency_ms=this.#now()-now;if(record)await (await record)(outcome.outcome!=='ok'?outcome.outcome==='aborted'||outcome.outcome==='consent'?'cancelled':'failed':outcome.digests?'completed':'failed',1)}
   })()
   this.#run=run
   void run.finally(()=>{

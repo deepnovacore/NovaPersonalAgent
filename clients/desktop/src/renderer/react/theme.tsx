@@ -7,7 +7,7 @@ export function DesktopTheme({children,transparent=false}:{children:ReactNode,tr
  useEffect(()=>{document.documentElement.lang=currentLanguage()},[])
  const [dark,setDark]=useState(()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches??false)
  useEffect(()=>{const query=globalThis.matchMedia?.('(prefers-color-scheme: dark)');if(!query)return;const update=()=>setDark(query.matches);query.addEventListener('change',update);return()=>query.removeEventListener('change',update)},[])
- return <Theme appearance={dark?'dark':'light'} accentColor="iris" grayColor="slate" radius="large" scaling="95%" hasBackground={!transparent} className={transparent?'nova-theme nova-transparent':'nova-theme'}>{children}</Theme>
+ return <Theme appearance={dark?'dark':'light'} accentColor="blue" grayColor="slate" radius="large" scaling="95%" hasBackground={!transparent} className={transparent?'nova-theme nova-transparent':'nova-theme'}>{children}</Theme>
 }
 export class ErrorBoundary extends Component<{children:ReactNode},{error:Error|null}>{
  state={error:null as Error|null}

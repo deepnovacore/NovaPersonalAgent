@@ -59,6 +59,9 @@ class ProfileGenerationCoordinator extends ChangeNotifier
     this.progress,
     this.retryBase = const Duration(seconds: 30),
     this.roundDelay = const Duration(seconds: 3),
+    this.onExplicitRetry,
+    this.yieldTo,
+    this.yieldPoll = const Duration(seconds: 5),
   }) : now = now ?? DateTime.now,
        processedRecords = processedRecords ?? (() => 0);
   final LifePersistence persistence;
@@ -82,6 +85,19 @@ class ProfileGenerationCoordinator extends ChangeNotifier
   final List<Listenable> inputs;
   final Listenable? progress;
   final Duration retryBase, roundDelay;
+
+  /// Called when the user explicitly retries, before the next run starts.
+  final VoidCallback? onExplicitRetry;
+
+  /// True while something with priority (a reply streaming to the user) is
+  /// using the model: no new round starts, and the check comes back after
+  /// [yieldPoll].
+  final bool Function()? yieldTo;
+  final Duration yieldPoll;
+
+  /// Whether the app left the foreground at any point of the round under
+  /// way. A failure of such a round is the system's doing, not the model's.
+  bool _backgrounded = false;
   Map<String, dynamic> _record = {};
   Timer? _timer, _heartbeat;
   bool _opened = false,
@@ -135,10 +151,15 @@ class ProfileGenerationCoordinator extends ChangeNotifier
       }
       if (_record['status'] == 'running') {
         _record['stage'] = 'saved';
-        _record['retry_count'] = (_record['retry_count'] as int? ?? 0) + 1;
-        if ((_record['retry_count'] as int) >= 3) {
-          _record['terminal_code'] = 'profile_interrupted';
+        // A round the system ended while the app was in the background is
+        // not a failed attempt: it never counts toward the terminal state.
+        if (_record['backgrounded'] != true) {
+          _record['retry_count'] = (_record['retry_count'] as int? ?? 0) + 1;
+          if ((_record['retry_count'] as int) >= 3) {
+            _record['terminal_code'] = 'profile_interrupted';
+          }
         }
+        _record.remove('backgrounded');
         _record['status'] = 'interrupted';
         await _save();
       }
@@ -203,6 +224,11 @@ class ProfileGenerationCoordinator extends ChangeNotifier
       _notify();
       return;
     }
+    if (yieldTo?.call() ?? false) {
+      _timer?.cancel();
+      if (autoSchedule) _timer = Timer(yieldPoll, () => unawaited(poll()));
+      return;
+    }
     _checking = true;
     try {
       final snapshot = await inspect();
@@ -250,11 +276,20 @@ class ProfileGenerationCoordinator extends ChangeNotifier
       final savedOnly = _record['stage'] == 'saved';
       final before = _record['last_covered'] as int? ?? 0;
       _record['status'] = 'running';
+      _record.remove('backgrounded');
+      _backgrounded = false;
       // A process killed during a request cannot immediately replay on restart.
       _record['next_at'] = now()
           .add(const Duration(minutes: 2))
           .millisecondsSinceEpoch;
       await _save();
+      if (!_disposed && !_foreground) {
+        // Left during the save: not a failed attempt, and no 2-minute wait.
+        _backgrounded = true;
+        _record['backgrounded'] = true;
+        _record.remove('next_at');
+        await _save();
+      }
       if (_disposed || !_foreground || manuallyPaused) return;
       phase = ProfileGenerationPhase.working;
       code = null;
@@ -332,6 +367,16 @@ class ProfileGenerationCoordinator extends ChangeNotifier
           phase = manuallyPaused
               ? ProfileGenerationPhase.paused
               : ProfileGenerationPhase.continuing;
+        } else if (!explicitRetry &&
+            _backgrounded &&
+            _backgroundInterruption.contains(code)) {
+          // The app was not in the foreground: a dropped connection, a
+          // timeout or an expired lease is expected there. Saved stages
+          // stay; the next round picks up without counting this one.
+          _record['stage'] = 'saved';
+          _record.remove('error_code');
+          code = null;
+          phase = ProfileGenerationPhase.continuing;
         } else {
           if (code != 'profile_no_progress') _record['stage'] = 'saved';
           final count = (_record['retry_count'] as int? ?? 0) + 1;
@@ -356,7 +401,6 @@ class ProfileGenerationCoordinator extends ChangeNotifier
                 'profile_timeline_checkpoint_invalid',
                 'profile_timeline_invalid',
                 'profile_timeline_partial',
-                'profile_timeline_deferred',
                 'profile_result_capacity',
                 'profile_context_too_large',
               }.contains(code) ||
@@ -418,6 +462,7 @@ class ProfileGenerationCoordinator extends ChangeNotifier
   }
 
   Future<void> retry() async {
+    onExplicitRetry?.call();
     _record.remove('manual_pause');
     _record.remove('terminal_code');
     _record.remove('requires_explicit_retry');
@@ -436,9 +481,27 @@ class ProfileGenerationCoordinator extends ChangeNotifier
     _notify();
   }
 
+  /// What leaving the foreground does to a request: the connection drops,
+  /// the reply is cut short or the time runs out. Only these are forgiven;
+  /// any other failure means the same wherever the app is.
+  static const _backgroundInterruption = {
+    'cancelled',
+    'profile_cancelled',
+    'profile_deadline',
+    'model_request_failed',
+    'model_response_failed',
+    'model_timeout',
+    'model_stream_interrupted',
+  };
+
   void setForeground(bool value) {
     _foreground = value;
     if (!value) {
+      if (working || _record['status'] == 'running') {
+        _backgrounded = true;
+        _record['backgrounded'] = true;
+        unawaited(_save().catchError((Object _) {}));
+      }
       _timer?.cancel();
       // Stop new rounds, but let an already paid bounded round finish and save.
     } else {

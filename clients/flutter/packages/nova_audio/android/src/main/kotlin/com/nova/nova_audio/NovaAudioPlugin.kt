@@ -198,6 +198,9 @@ class NovaAudioPlugin:FlutterPlugin,MethodChannel.MethodCallHandler,ActivityAwar
   try {
    when(call.method){
     "capabilities"->{result.success(mapOf("relay" to true,"aoq" to AoqAudio.available,"aec_available" to AcousticEchoCanceler.isAvailable()));return}
+    // iOS only: Android has no app-visible microphone mode picker.
+    "microphoneMode"->{result.success(null);return}
+    "showMicrophoneModes"->{result.success(false);return}
     "requestMicrophone"->{
      val host=activity
      if(host==null){result.success(false);return}

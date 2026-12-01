@@ -1,6 +1,6 @@
 {
   "name": "@nova-personal-agent/runtime",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -42,7 +42,7 @@
     "scripts/install-opencode-recovery.mjs"
   ],
   "scripts": {
-    "build": "npm run clean && tsc -p tsconfig.json",
+    "build": "node scripts/build-dist.mjs",
     "postbuild": "node scripts/prepare-voicemem-sdk.mjs",
     "server": "node dist/src/server-entry.js",
     "server:pair": "node scripts/pair-device.mjs",
@@ -55,14 +55,18 @@
     "smoke:qwen": "npm run build && node scripts/live-smoke.mjs --target=qwen",
     "smoke:cascaded": "npm run build && node scripts/live-smoke.mjs --target=cascaded",
     "smoke:qwen:surrogate": "npm run build && node scripts/live-smoke.mjs --target=qwen-surrogate",
-    "test": "npm run build && node --test dist/test/*.test.js",
-    "test:win": "npm run build && node scripts/test-windows.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && npm run test:run",
+    "test:run": "node scripts/run-tests.mjs",
+    "test:win": "npm run build && npm run test:win:run",
+    "test:win:run": "node scripts/test-windows.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit --incremental false",
     "smoke:search:mcp": "npm run build && node scripts/live-smoke.mjs --target=search-mcp",
     "smoke:knowledge": "npm run build && node scripts/live-smoke.mjs --target=knowledge",
     "test:live": "npm run build && node scripts/live-smoke.mjs",
+    "eval:persona": "npm run build && node scripts/persona-eval.mjs",
     "test:live:contract": "npm run build && node --test scripts/live/*contract.test.mjs",
-    "test:win:platform": "npm run build && node scripts/test-windows.mjs --platform-only",
+    "test:win:platform": "npm run build && npm run test:win:platform:run",
+    "test:win:platform:run": "node scripts/test-windows.mjs --platform-only",
     "prebuild": "npm run build --workspace @nova-personal-agent/relay"
   },
   "dependencies": {
@@ -89,7 +93,7 @@
     "voicemem": "0.0.1",
     "ws": "8.21.3",
     "zod": "4.4.3",
-    "@nova-personal-agent/relay": "1.0.2",
+    "@nova-personal-agent/relay": "1.1.0",
     "jose": "6.2.10"
   },
   "devDependencies": {

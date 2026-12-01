@@ -57,7 +57,7 @@ test('English IM section translates its developer-owned HTML heading and instruc
 
 test('English Visor translates static UI and dynamic status without translating model names', async context => {
  setLanguage('en');context.after(()=>setLanguage('zh-CN'))
- const files=['settings.html','visor.html','visor-controls.html']
+ const files=['settings.html']
  for(const file of files){
   let html=await readFile(new URL(`../src/renderer/${file}`,import.meta.url),'utf8')
   if(file==='settings.html')html=html.match(/<section[^>]*id="visor-section"[^>]*>(.*?)<\/section>/s)[1]

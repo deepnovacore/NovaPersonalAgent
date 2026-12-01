@@ -34,7 +34,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                         else {
                             val current = owner.get()
                             if (current == null) reply.error("activity_unavailable", null, null)
-                            else { permissionReply = reply; current.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permissionCode) }
+                            else { permissionReply = reply; NovaPermissions.markAsked(current, "notifications"); current.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permissionCode) }
                         }
                     } else reply.success(app.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
                 }
@@ -125,7 +125,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
             intent.data = android.net.Uri.parse("nova-push://open/" + android.net.Uri.encode(handle) + "/" + android.net.Uri.encode(id))
             val pending = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val builder = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(context, channel) else android.app.Notification.Builder(context)
-            try { manager.notify("$handle:$id", 0, builder.setSmallIcon(com.nova.nova_mobile.R.mipmap.ic_launcher).setContentTitle(decoded.first).setContentText(decoded.second).setContentIntent(pending).setAutoCancel(true).build()) } catch (_: SecurityException) { }
+            try { manager.notify("$handle:$id", 0, builder.setSmallIcon(com.nova.nova_mobile.R.drawable.ic_stat_nova).setContentTitle(decoded.first).setContentText(decoded.second).setContentIntent(pending).setAutoCancel(true).build()) } catch (_: SecurityException) { }
         }
     }
 }

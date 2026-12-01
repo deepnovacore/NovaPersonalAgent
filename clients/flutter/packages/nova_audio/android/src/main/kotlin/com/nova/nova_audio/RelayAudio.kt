@@ -163,7 +163,8 @@ class RelayAudio(private val context:Context, private val emit:(String,Map<Strin
       val values=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();var sum=0.0
       while(values.hasRemaining()){val n=values.get()/32768.0;sum+=n*n}
       val rms=sqrt(sum/(data.size/2));val duration=data.size/32.0
-      if(rms>=threshold){silence=0.0;if(!speaking){attack+=duration;if(attack>=50){speaking=true;attack=0.0;clearCurrent("playback.stopped");control(mapOf("type" to "speech.onset","speech_id" to java.util.UUID.randomUUID().toString(),"t_render_ms" to renderMS()))}}}
+      // A threshold of 1 turns barge-in off: the cascaded call judges speech with a voice model.
+      if(threshold<1.0 && rms>=threshold){silence=0.0;if(!speaking){attack+=duration;if(attack>=50){speaking=true;attack=0.0;clearCurrent("playback.stopped");control(mapOf("type" to "speech.onset","speech_id" to java.util.UUID.randomUUID().toString(),"t_render_ms" to renderMS()))}}}
       else{attack=0.0;silence+=duration;if(silence>=180)speaking=false}
       emit("level",mapOf("level" to minOf(1.0,rms*8)))
      }

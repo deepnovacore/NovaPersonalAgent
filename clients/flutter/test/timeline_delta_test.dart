@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/context/profile_observation_checkpoint.dart';
 import 'package:nova_mobile/context/timeline_pipeline.dart';
-import 'timeline_pipeline_test.dart' show fixture, normalComplete;
+import 'timeline_pipeline_test.dart' show fixture, normalComplete, written;
 
 void main() {
   for (final priorId in ['timeline_existing', 'timeline_foreign']) {
@@ -299,7 +299,7 @@ void main() {
   }
 
   test(
-    'prior summaries are bounded and cannot supply factual quotes',
+    'prior summaries are bounded and a quote taken from them is dropped',
     () async {
       final data = fixture(1);
       final prior = List.generate(
@@ -330,17 +330,22 @@ void main() {
           return response;
         },
       );
-      await expectLater(
-        pipeline.generate(
-          data.observations,
-          data.records,
-          historyComplete: true,
-          now: DateTime(2026, 10, 30),
-          priorCards: prior,
-          newInputIds: ['e0'],
-        ),
-        throwsA(isA<TimelinePipelineValidationFailure>()),
+      final result = await pipeline.generate(
+        data.observations,
+        data.records,
+        historyComplete: true,
+        now: DateTime(2026, 10, 30),
+        priorCards: prior,
+        newInputIds: ['e0'],
       );
+      // The summary text is not evidence: the quote is removed, the fact
+      // grounded in the original stays.
+      expect(result.entries, isNot(contains('旧事项0')));
+      final fact =
+          (jsonDecode(result.entries) as List).single['brief']['facts'][0]
+              as Map;
+      expect(fact.containsKey('quote'), isFalse);
+      expect(fact['ref'], isNotEmpty);
     },
   );
 
@@ -370,7 +375,8 @@ void main() {
       authorize: () async {},
       complete: (stage, instructions, input) async {
         final response = await normalComplete(stage, instructions, input);
-        response['timeline'][1]['brief']['facts'][0]['quote'] = '没有此原文';
+        // A fact citing evidence absent from this input still fails the card.
+        response['timeline'][1]['brief']['facts'][0]['ref'] = 'e_missing';
         return response;
       },
     );
@@ -416,7 +422,7 @@ void main() {
           if ((input['messages'] as List).any(
             (r) => r['evidence_id'] == 'e2',
           )) {
-            response['timeline'][0]['brief']['facts'][0]['quote'] = '缺少原文';
+            response['timeline'][0]['brief']['facts'][0]['ref'] = 'e_missing';
           }
           return response;
         },
@@ -506,7 +512,7 @@ void main() {
   });
 
   for (final kind in ['background', 'outside_window']) {
-    test('counts reviewed $kind cards once', () async {
+    test('counts reviewed $kind cards once when dropped', () async {
       final data = fixture(1);
       if (kind == 'outside_window') {
         data.records.single['text'] = '2026-09-01 完成核验';
@@ -539,12 +545,147 @@ void main() {
             historyComplete: true,
             now: DateTime(2026, 10, 30),
           );
-      expect(jsonDecode(result.entries), isEmpty);
-      expect(result.coverage['timeline_dropped_cards'], 1);
-      expect(result.coverage['timeline_dropped_${kind}_cards'], 1);
+      if (kind == 'outside_window') {
+        // An old occurrence reported inside the window is kept: a card is
+        // outside only when its report day also precedes the window.
+        expect(jsonDecode(result.entries), hasLength(1));
+        expect(result.coverage['timeline_dropped_cards'] ?? 0, 0);
+      } else {
+        expect(jsonDecode(result.entries), isEmpty);
+        expect(result.coverage['timeline_dropped_cards'], 1);
+        expect(result.coverage['timeline_dropped_${kind}_cards'], 1);
+      }
       expect(result.partial, false);
     });
   }
+
+  group('inheritance is decided for the whole round', () {
+    Map<String, dynamic> prior(List<String> refs) => {
+      'key': 'timeline_old',
+      'policy_revision': 3,
+      'brief': {'title': '旧事项', 'why_now': '原有依据'},
+      'time': {'anchor_date': '2026-10-19'},
+      'evidence_ids': refs,
+    };
+
+    test(
+      'two writing batches claiming one prior card both get their own key',
+      () async {
+        final data = fixture(4);
+        final published = <String>[];
+        final result =
+            await TimelinePipeline(
+              cacheScope: 'cross-batch-claim',
+              maxWritingRecords: 2,
+              authorize: () async {},
+              onPublish: (result) async => published.add(result.entries),
+              complete: (stage, instructions, input) async {
+                if (stage == 'timeline_compose') {
+                  // One writing batch per topic.
+                  expect(input['timeline_topics'], hasLength(1));
+                }
+                return normalComplete(stage, instructions, input);
+              },
+            ).generate(
+              data.observations,
+              data.records,
+              now: DateTime(2026, 10, 30),
+              // The old card cites one message of each topic.
+              priorCards: [
+                prior(['e1', 'e3']),
+              ],
+            );
+        final keys = [
+          for (final entry in jsonDecode(result.entries) as List) entry['key'],
+        ];
+        expect(keys, hasLength(2));
+        expect(keys.toSet(), hasLength(2));
+        expect(keys, isNot(contains('timeline_old')));
+        // No intermediate publication handed the old key to either card.
+        for (final entries in published) {
+          expect(entries, isNot(contains('timeline_old')));
+        }
+      },
+    );
+
+    test(
+      'a card sharing only a background message with the old card keeps it apart',
+      () async {
+        final data = fixture(3);
+        final result =
+            await TimelinePipeline(
+              cacheScope: 'background-claim',
+              maxWritingRecords: 2,
+              authorize: () async {},
+              complete: (stage, instructions, input) async {
+                if (stage == 'timeline_select') {
+                  // e1 is context for both topics.
+                  return {
+                    'topics': [
+                      {
+                        'title': '甲交付核验',
+                        'observation_indices': [0, 1],
+                      },
+                      {
+                        'title': '乙交付核验',
+                        'observation_indices': [1, 2],
+                      },
+                    ],
+                  };
+                }
+                if (stage == 'timeline_compose' || stage == 'timeline_review') {
+                  final topic = (input['timeline_topics'] as List).single;
+                  final response = written(input);
+                  // Each card cites the shared message next to its own.
+                  final card = response['timeline'][0] as Map;
+                  final own = (topic['evidence_ids'] as List).firstWhere(
+                    (ref) => ref != 'e1',
+                  );
+                  card['evidence_ids'] = [own, 'e1'];
+                  card['time_ref'] = own;
+                  return response;
+                }
+                return normalComplete(stage, instructions, input);
+              },
+            ).generate(
+              data.observations,
+              data.records,
+              now: DateTime(2026, 10, 30),
+              priorCards: [
+                prior(['e1']),
+              ],
+            );
+        final keys = [
+          for (final entry in jsonDecode(result.entries) as List) entry['key'],
+        ];
+        expect(keys, hasLength(2));
+        expect(keys, isNot(contains('timeline_old')));
+      },
+    );
+
+    test('a single claimant through its own message still inherits', () async {
+      final data = fixture(4);
+      final result =
+          await TimelinePipeline(
+            cacheScope: 'single-claim',
+            maxWritingRecords: 2,
+            authorize: () async {},
+            complete: normalComplete,
+          ).generate(
+            data.observations,
+            data.records,
+            now: DateTime(2026, 10, 30),
+            priorCards: [
+              prior(['e1']),
+            ],
+          );
+      final keys = [
+        for (final entry in jsonDecode(result.entries) as List) entry['key'],
+      ];
+      expect(keys, contains('timeline_old'));
+      expect(keys.toSet(), hasLength(2));
+    });
+  });
 }
 
 String _generatedKey(String title, List<String> refs) =>

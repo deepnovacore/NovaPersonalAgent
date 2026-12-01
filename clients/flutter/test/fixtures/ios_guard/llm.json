@@ -1,0 +1,30 @@
+{
+  "loads": {
+    "qwen3.5-0.8b": "local_model_unsupported",
+    "minicpm-v4.7-1b": "local_model_unsupported",
+    "qwen3.5-2b": "local_model_unsupported",
+    "qwen3.5-2b-mlx": {
+      "directory": "ok",
+      "contextTokens": 4096
+    },
+    "qwen3.5-0.8b-mlx": {
+      "directory": "ok",
+      "contextTokens": 4096
+    },
+    "minicpm-v4.7-1b-mlx": {
+      "directory": "ok",
+      "contextTokens": 4096
+    },
+    "gemma-4-e2b": "local_model_unsupported",
+    "qwen3.5-4b": "local_model_unsupported"
+  },
+  "channel": [
+    {
+      "method": "llm.load",
+      "arguments": {
+        "directory": "/models/x",
+        "contextTokens": 4096
+      }
+    }
+  ]
+}

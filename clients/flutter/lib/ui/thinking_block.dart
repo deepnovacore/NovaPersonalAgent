@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart' show SelectableText, Tooltip;
+import 'package:flutter/material.dart' show SelectableText;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 
 /// Last non-empty line of a thinking stream; used for one-line summaries.
@@ -51,45 +52,65 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
     final hint = expanded
         ? (zh ? '收起思考过程' : 'Hide thinking')
         : (zh ? '查看思考过程' : 'Show thinking');
+    final body = expanded
+        ? Container(
+            margin: const EdgeInsets.only(left: 8, top: 6),
+            padding: const EdgeInsets.only(left: 10),
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: Nova.separator, width: 2)),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  text,
+                  style: TextStyle(
+                    color: Nova.secondary,
+                    fontSize: 13,
+                    height: 1.45,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
+            ),
+          )
+        : const SizedBox(width: 0);
+    // A quiet pill of process, not a surface of its own: it sits just above
+    // the reply card, or alone on the ground while the reply has no words.
+    final live = widget.live;
     return Align(
       alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        decoration: BoxDecoration(
-          color: Nova.cell,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              button: true,
-              expanded: expanded,
-              tooltip: hint,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            button: true,
+            expanded: expanded,
+            tooltip: hint,
+            onTap: _toggle,
+            // No Tooltip: on a phone it would take the long press that
+            // opens the reply card's message menu.
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: _toggle,
-              child: Tooltip(
-                message: hint,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _toggle,
+              child: novaChipTarget(
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: novaProcessChip(),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        CupertinoIcons.sparkles,
-                        size: 16,
-                        color: Nova.mint,
+                      Icon(
+                        LucideIcons.sparkles,
+                        size: 14,
+                        color: live ? Nova.accent : Nova.tertiary,
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
+                      const SizedBox(width: 6),
+                      Text(title, style: novaProcessText()),
                       if (summary.isNotEmpty) ...[
                         const SizedBox(width: 8),
                         Flexible(
@@ -97,10 +118,7 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                             summary,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Nova.tertiary,
-                              fontSize: 12,
-                            ),
+                            style: novaProcessText(color: Nova.tertiary),
                           ),
                         ),
                       ],
@@ -108,17 +126,14 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                         const SizedBox(width: 12),
                         Text(
                           _duration(widget.elapsed!),
-                          style: const TextStyle(
-                            color: Nova.tertiary,
-                            fontSize: 12,
-                          ),
+                          style: novaProcessText(color: Nova.tertiary),
                         ),
                       ],
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Icon(
                         expanded
-                            ? CupertinoIcons.chevron_up
-                            : CupertinoIcons.chevron_down,
+                            ? LucideIcons.chevronUp
+                            : LucideIcons.chevronDown,
                         size: 12,
                         color: Nova.tertiary,
                       ),
@@ -127,25 +142,18 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                 ),
               ),
             ),
-            if (expanded)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 320),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      text,
-                      style: const TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 13,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+          ),
+          // A zero-length AnimatedSize asserts when its size changes, so
+          // reduced motion drops the animation instead of shortening it.
+          if (MediaQuery.disableAnimationsOf(context))
+            body
+          else
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              alignment: Alignment.topLeft,
+              child: body,
+            ),
+        ],
       ),
     );
   }

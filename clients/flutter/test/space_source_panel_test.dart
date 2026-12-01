@@ -19,7 +19,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SpaceSourcePanel(state: state, onSync: () async {}),
+            body: SpaceSourcePanel(
+              state: state,
+              onSync: () async {},
+              language: 'zh',
+            ),
           ),
         ),
       );
@@ -33,8 +37,8 @@ void main() {
         find.widgetWithText(FilledButton, '授权并发送'),
       );
       expect(button.onPressed, isNull);
-      await tester.ensureVisible(find.text('允许将这份内容发送并保存在 Host'));
-      await tester.tap(find.text('允许将这份内容发送并保存在 Host'));
+      await tester.ensureVisible(find.text('允许将这份内容发送并保存在电脑'));
+      await tester.tap(find.text('允许将这份内容发送并保存在电脑'));
       await tester.pump();
       await tester.ensureVisible(find.text('授权并发送'));
       await tester.tap(find.text('授权并发送'));
@@ -95,7 +99,11 @@ void main() {
           MaterialApp(
             home: Scaffold(
               body: SingleChildScrollView(
-                child: SpaceSourcePanel(state: state, onSync: () async {}),
+                child: SpaceSourcePanel(
+                  state: state,
+                  onSync: () async {},
+                  language: 'zh',
+                ),
               ),
             ),
           ),
@@ -104,26 +112,26 @@ void main() {
       }
 
       await showStatus('idle');
-      expect(find.textContaining('Host 已收妥'), findsOneWidget);
-      expect(find.text('等待 Host 处理'), findsOneWidget);
+      expect(find.textContaining('电脑已收妥'), findsOneWidget);
+      expect(find.text('等待电脑处理'), findsOneWidget);
       await showStatus('working');
-      expect(find.text('Host 正在处理采集内容'), findsOneWidget);
-      expect(find.text('Host 已完成处理'), findsNothing);
+      expect(find.text('电脑正在处理采集内容'), findsOneWidget);
+      expect(find.text('电脑已完成处理'), findsNothing);
       await showStatus('ready');
-      expect(find.text('Host 已完成处理'), findsOneWidget);
-      expect(find.text('Host 处理汇总'), findsOneWidget);
+      expect(find.text('电脑已完成处理'), findsOneWidget);
+      expect(find.text('电脑处理汇总'), findsOneWidget);
       await showStatus('ready', needsUpdate: true);
-      expect(find.text('Host 已完成上次处理'), findsOneWidget);
-      expect(find.text('Host 已完成处理'), findsNothing);
+      expect(find.text('电脑已完成上次处理'), findsOneWidget);
+      expect(find.text('电脑已完成处理'), findsNothing);
       expect(find.text('有新内容等待更新'), findsOneWidget);
       await showStatus('failed');
-      expect(find.text('Host 处理失败，请检查 Host'), findsOneWidget);
+      expect(find.text('电脑处理失败，请检查电脑'), findsOneWidget);
       await showStatus('future-state', needsUpdate: true);
-      expect(find.text('等待 Host 处理'), findsOneWidget);
+      expect(find.text('等待电脑处理'), findsOneWidget);
       expect(find.textContaining('有新内容等待更新'), findsOneWidget);
       await showStatus('ready', online: false);
-      expect(find.text('Host 已完成处理'), findsOneWidget);
-      expect(find.textContaining('Host 不在线，显示上次处理状态'), findsOneWidget);
+      expect(find.text('电脑已完成处理'), findsOneWidget);
+      expect(find.textContaining('电脑不在线，显示上次处理状态'), findsOneWidget);
 
       await state.apply({
         'v': 1,
@@ -133,14 +141,18 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SpaceSourcePanel(state: state, onSync: () async {}),
+            body: SpaceSourcePanel(
+              state: state,
+              onSync: () async {},
+              language: 'zh',
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('等待 Host 提供处理状态'), findsOneWidget);
-      expect(find.text('Host 不在线，等待获取处理状态'), findsOneWidget);
-      expect(find.text('Host 已完成处理'), findsNothing);
+      expect(find.text('等待电脑提供处理状态'), findsOneWidget);
+      expect(find.text('电脑不在线，等待获取处理状态'), findsOneWidget);
+      expect(find.text('电脑已完成处理'), findsNothing);
     },
   );
 }

@@ -85,7 +85,7 @@ test('preload exposes the settings bridge as invoke/invoke/removable listener', 
   const { exposed, ipcRenderer, invokes } = await loadPreload()
 
   assert.deepEqual(Object.keys(exposed.settings).sort(), [
-    'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'nativeVoiceCapabilities', 'onChanged', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'set', 'setSystemNotifications', 'spaceCreate', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
+    'cancelPreviewVoice', 'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'localModels', 'nativeVoiceCapabilities', 'onChanged', 'onLocalModelEvent', 'onSaveRequest', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'previewVoice', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'saveResult', 'set', 'setDirty', 'setSystemNotifications', 'spaceCreate', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
   ])
   assert.ok(Object.isFrozen(exposed.settings))
 
@@ -133,13 +133,6 @@ test('preload exposes the local Build directory chooser through the personal bri
   assert.equal(typeof exposed.personal.chooseBuildDirectory, 'function')
   await exposed.personal.chooseBuildDirectory()
   assert.deepEqual(invokes, [{channel: 'nova:personal:build-directory', payload: undefined}])
-})
-
-test('preload exposes the default workspace through the personal bridge', async () => {
-  const {exposed, invokes} = await loadPreload()
-
-  await exposed.personal.defaultWorkspace()
-  assert.deepEqual(invokes, [{channel: 'nova:personal:default-workspace', payload: undefined}])
 })
 
 test('preload exposes first-run setup as a fixed set of channels', async () => {

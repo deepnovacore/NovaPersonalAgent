@@ -69,7 +69,7 @@ void main() {
           complete: (stage, _, input) async {
             expect(stage, 'observations');
             if (failure == 'format') throw const ProfileResponseFormatFailure();
-            return failure == 'invalid' ? {'facts': 'invalid'} : {'facts': []};
+            return failure == 'invalid' ? {'facts': 'invalid'} : {'work': []};
           },
           timelinePipeline: TimelinePipeline(
             complete: (stage, _, input) async {
@@ -85,15 +85,11 @@ void main() {
           throwsA(same(reachedTimeline)),
         );
         expect(timelineCalled, true);
-        expect(
-          writer.profileFailureCode,
-          failure == 'format'
-              ? 'invalid_profile_json'
-              : failure == 'invalid'
-              ? 'invalid_profile_observations'
-              : 'insufficient_profile_evidence',
-        );
-        expect(writer.coverage['profile_pending'], 1);
+        // No candidate is not a profile failure: nothing new is appended and
+        // a malformed batch is only counted incomplete.
+        expect(writer.profileFailureCode, isNull);
+        expect(writer.coverage['profile_pending'], 0);
+        expect(writer.incompleteBatches, failure == 'empty' ? 0 : 1);
       },
     );
   }

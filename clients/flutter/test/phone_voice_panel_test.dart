@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/persona/persona.dart' show CallClips;
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/phone_voice_panel.dart';
 import 'package:nova_mobile/voice/phone_voice_session.dart';
@@ -106,12 +107,14 @@ Widget panelHost(
   VoidCallback? onEnd,
   ThemeData? theme,
   PetAvatarStore? petAvatar,
+  CallClips? clips,
+  bool onDevice = false,
 }) => MaterialApp(
   theme: theme ?? novaTheme(),
   home: RepaintBoundary(
     key: const ValueKey('call-preview'),
     child: Scaffold(
-      backgroundColor: Nova.ink,
+      backgroundColor: Nova.page,
       body: MediaQuery(
         data: MediaQueryData(
           size: size,
@@ -127,6 +130,8 @@ Widget panelHost(
           onMinimize: onMinimize,
           onExpand: onExpand,
           onEnd: onEnd,
+          callClips: clips == null ? null : () async => clips,
+          onDevice: onDevice,
         ),
       ),
     ),
@@ -178,18 +183,18 @@ void main() {
       );
       expect(avatar.customPath, custom.path);
       for (final entry in {
-        'connecting': const Color(0xffb8a7ff),
-        'thinking': const Color(0xffb8a7ff),
-        'listening': const Color(0xff86e5ff),
-        'speaking': const Color(0xffffb46b),
-        'error': const Color(0xffff7b83),
-        'muted': const Color(0xffcdd0da),
+        'connecting': Nova.voice,
+        'thinking': Nova.voice,
+        'listening': Nova.voice,
+        'speaking': Nova.accent,
+        'error': Nova.red,
+        'muted': Nova.tertiary,
       }.entries) {
         session.phase = entry.key;
         session.notifyListeners();
         await tester.pump();
         final aura = tester.widget<DecoratedBox>(
-          find.byKey(ValueKey('voice-pet-${entry.key}')),
+          find.byKey(const ValueKey('voice-pet-aura')),
         );
         final decoration = aura.decoration as BoxDecoration;
         expect((decoration.border as Border).top.color, entry.value);
@@ -203,7 +208,7 @@ void main() {
       await tester.pump();
       final provider = tester.widget<Image>(find.byType(Image)).image;
       final asset = provider is ResizeImage ? provider.imageProvider : provider;
-      expect((asset as AssetImage).assetName, petAvatarAsset);
+      expect((asset as AssetImage).assetName, petAvatarAnimatedAsset);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -379,9 +384,10 @@ void main() {
         await tester.pump();
         expect(find.byKey(const ValueKey('voice-captions')), findsOneWidget);
         expect(find.text(session.caption), findsOneWidget);
-        expect(find.text('你'), findsOneWidget);
+        // The caption carries no speaker label.
+        expect(find.text('你'), findsNothing);
         expect(
-          tester.getBottomRight(find.byTooltip('结束通话')).dy,
+          tester.getBottomRight(find.byTooltip('挂断')).dy,
           lessThanOrEqualTo(layout.size.height),
         );
         expect(tester.takeException(), isNull);
@@ -456,7 +462,7 @@ void main() {
       await tester.tap(find.byTooltip('返回通话'));
       expect(expansions, 1);
       expect(session.active, isTrue);
-      await tester.tap(find.byTooltip('结束通话'));
+      await tester.tap(find.byTooltip('挂断'));
       await tester.pump();
       expect(session.endings, 1);
       expect(session.active, isFalse);
@@ -466,44 +472,159 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
-  testWidgets(
-    'controls separate playback interruption and task cancellation; end dismisses before cleanup',
-    (tester) async {
-      final session = PanelSession()..playing = true;
-      addTearDown(session.dispose);
-      var minimized = 0;
-      var ended = 0;
-      await tester.pumpWidget(
-        panelHost(
-          session,
-          reduced: true,
-          onMinimize: () => minimized++,
-          onEnd: () => ended++,
-        ),
-      );
-      await tester.tap(find.byTooltip('静音'));
-      await tester.pump();
-      expect(session.muted, isTrue);
-      await tester.tap(find.byTooltip('扬声器'));
-      await tester.pump();
-      expect(session.speaker, isTrue);
-      await tester.tap(find.text('打断播放'));
-      await tester.pump();
-      expect(session.interruptions, 1);
-      expect(session.taskCancellations, 0);
-      session.finishStop = Completer<void>();
-      await tester.tap(find.byTooltip('结束通话'));
-      await tester.pump();
-      expect(minimized, 0);
-      expect(ended, 1);
-      expect(session.active, isTrue);
-      session.finishStop!.complete();
-      await tester.pump();
-      expect(minimized, 0);
-      expect(ended, 1);
-      expect(session.endings, 1);
-    },
-  );
+  testWidgets('controls: no interrupt button; end dismisses before cleanup', (
+    tester,
+  ) async {
+    final session = PanelSession()..playing = true;
+    addTearDown(session.dispose);
+    var minimized = 0;
+    var ended = 0;
+    await tester.pumpWidget(
+      panelHost(
+        session,
+        reduced: true,
+        onMinimize: () => minimized++,
+        onEnd: () => ended++,
+      ),
+    );
+    await tester.tap(find.byTooltip('静音'));
+    await tester.pump();
+    expect(session.muted, isTrue);
+    await tester.tap(find.byTooltip('扬声器'));
+    await tester.pump();
+    expect(session.speaker, isTrue);
+    // Speaking interrupts Nova; the call screen has no button for it.
+    expect(find.text('打断播放'), findsNothing);
+    session.finishStop = Completer<void>();
+    await tester.tap(find.byTooltip('挂断'));
+    await tester.pump();
+    expect(minimized, 0);
+    expect(ended, 1);
+    expect(session.active, isTrue);
+    session.finishStop!.complete();
+    await tester.pump();
+    expect(minimized, 0);
+    expect(ended, 1);
+    expect(session.endings, 1);
+  });
+
+  test('captions keep only the latest sentence', () {
+    expect(lastSentence(''), '');
+    expect(lastSentence('周末想留一点时间，读书和散步。'), '周末想留一点时间，读书和散步。');
+    expect(lastSentence('好的。明天 15:00 提醒你取快递。'), '明天 15:00 提醒你取快递。');
+    expect(lastSentence('Sure. I set it for 3 pm'), 'I set it for 3 pm');
+    expect(lastSentence('真的吗？\n'), '真的吗？');
+    expect(lastSentence('好。真的吗？！'), '真的吗？！');
+    expect(lastSentence('她说：“明天见。”'), '她说：“明天见。”');
+    expect(lastSentence('Version 1.2 is out'), 'Version 1.2 is out');
+  });
+
+  testWidgets('a live call shows a timer and no labelled empty caption', (
+    tester,
+  ) async {
+    final session = PanelSession()..caption = '';
+    addTearDown(session.dispose);
+    await tester.pumpWidget(panelHost(session, reduced: true));
+    String status() =>
+        tester.widget<Text>(find.byKey(const ValueKey('voice-status'))).data!;
+    String clock() =>
+        tester.widget<Text>(find.byKey(const ValueKey('voice-clock'))).data!;
+    expect(status(), '我在听');
+    expect(clock(), '00:00 · ');
+    // The clock reads wall time, so only its shape is checked here.
+    await tester.pump(const Duration(seconds: 2));
+    expect(clock(), matches(RegExp(r'^\d\d:\d\d · $')));
+    // Minimizing and expanding keeps the call's start.
+    final since = session.liveSince;
+    expect(since, isNotNull);
+    await tester.pumpWidget(panelHost(session, reduced: true, compact: true));
+    await tester.pumpWidget(panelHost(session, reduced: true));
+    expect(session.liveSince, since);
+    expect(find.text('实时字幕'), findsNothing);
+    expect(find.textContaining('文字会显示在这里'), findsNothing);
+    // Voice settings cannot change a running call.
+    expect(find.byTooltip('语音设置'), findsNothing);
+    await tester.tap(find.byTooltip('挂断'));
+    await tester.pump();
+    // The timer goes with the call.
+    expect(find.byKey(const ValueKey('voice-clock')), findsNothing);
+    expect(session.liveSince, isNull);
+    expect(find.byTooltip('语音设置'), findsOneWidget);
+  });
+
+  testWidgets('the pet is bigger and plays who is speaking', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final session = PanelSession();
+    addTearDown(session.dispose);
+    const clips = (
+      listening: 'assets/personas/mallow.webp',
+      speaking: 'assets/personas/pip.webp',
+    );
+    await tester.pumpWidget(panelHost(session, clips: clips, onDevice: true));
+    await tester.pump(const Duration(milliseconds: 300));
+    // As painted, after the stage fits portrait and aura in.
+    expect(
+      tester.getRect(find.byType(PetAvatar).first).width,
+      greaterThanOrEqualTo(200),
+    );
+    expect(find.byKey(const ValueKey('voice-clip-idle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home.onDevice')), findsOneWidget);
+    expect(find.text('诺诺'), findsOneWidget);
+    session
+      ..userSpeaking = true
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.byKey(ValueKey('voice-clip:${clips.listening}')),
+      findsOneWidget,
+    );
+    session
+      ..userSpeaking = false
+      ..playing = true
+      ..phase = 'speaking'
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.byKey(ValueKey('voice-clip:${clips.speaking}')),
+      findsOneWidget,
+    );
+    // Reduced motion keeps the still portrait.
+    await tester.pumpWidget(panelHost(session, clips: clips, reduced: true));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(ValueKey('voice-clip:${clips.speaking}')), findsNothing);
+    expect(find.byKey(const ValueKey('home.onDevice')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('waves follow your voice and the glow follows Nova', (
+    tester,
+  ) async {
+    final session = PanelSession();
+    addTearDown(session.dispose);
+    await tester.pumpWidget(panelHost(session));
+    await tester.pump(const Duration(milliseconds: 100));
+    dynamic aura() => tester
+        .widget<CustomPaint>(find.byKey(const ValueKey('voice-pet-rings')))
+        .painter;
+    expect(aura().waves, isNull);
+    expect(aura().glow, isNull);
+    session
+      ..userSpeaking = true
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(aura().waves, isNotNull);
+    session
+      ..userSpeaking = false
+      ..playing = true
+      ..phase = 'speaking'
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(aura().waves, isNull);
+    expect(aura().glow, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('real levels reach visual and reduced motion stops ticker', (
     tester,

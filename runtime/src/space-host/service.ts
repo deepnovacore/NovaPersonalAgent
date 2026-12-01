@@ -11,11 +11,12 @@ import {loadWindowsSpaceSecretKey} from './windows-secret-key.js';
 import {BoundedJsonStore} from '../storage/bounded-json.js';
 import type {PersonalAgentHost} from '../personal-agent/host.js';
 import {canonicalJson} from '../text/canonical-json.js';
-import {displaySnapshot,displayText,pendingApprovals,visibleChatRequests} from './projection.js';
+import {displayDiaries,displaySnapshot,displayText,pendingApprovals,visibleChatRequests} from './projection.js';
 import {type HostSecretStore,connectorFeishuSchema,credentialsView,feishuMethod,feishuView,secretClearSchema,secretPutSchema,settingsPatchSchema,settingsView} from './host-admin.js';
 import type {HostModelRoutesStore} from './model-settings.js';
 import {APPROVAL_TTL_SECONDS} from '../core/approval-port.js';
-import {approvalResolveSchema,intentSchema,mobileActionSchema,type BusinessMessage,type DisplayApproval,type SpaceIntent} from './contracts.js';
+import {executeScheduleCommand} from '../personal-agent/schedule-api.js';
+import {approvalResolveSchema,intentSchema,mobileActionSchema,scheduleAdoptResultSchema,scheduleMutateSchema,type BusinessMessage,type DisplayApproval,type SpaceIntent} from './contracts.js';
 import {voiceStopSchema,type SpaceVoiceCall,type SpaceVoiceController,type VoiceAccept} from './voice.js';
 export interface SpaceHostTransport {
  clients():string[];
@@ -60,7 +61,7 @@ const DEPENDENCY_WAIT_MS=7*86_400_000;
 const CLOCK_SKEW_MS=86_400_000;
 /** An op no replay or later op can still change: it has a final receipt, its chat is finished and its notification is published. */
 const settled=(op:JournalOp)=>op.receipt!==null&&op.receipt.status!=='pending'&&op.chat_status!=='admitted'&&!op.notification_pending;
-const ADMIN_KINDS=new Set(['settings.patch','secret.put','secret.clear','connector.feishu','device.revoke','approval.resolve']);
+const ADMIN_KINDS=new Set(['settings.patch','secret.put','secret.clear','connector.feishu','device.revoke','approval.resolve','schedule.mutate','schedule.adopt_result']);
 /** Kinds whose journaled intent is redacted; an HMAC tag over the full intent lets replays detect a changed value without storing it. */
 const SECRET_KINDS=new Set<SpaceIntent['kind']>(['secret.put','secret.clear','source.input','push.register']);
 const fingerprint=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -102,9 +103,8 @@ export class SpaceHost {
   * - A first delivery that arrives after newer ops of the same device were pruned is refused as `op_expired`, for example an op held
   *   back by its client while more than `retainedReceipts` newer ops settled. It fails visibly and never runs twice.
   * - A chat turn that leaves the snapshot window can be pruned; if the window later shows it again, it appears without its turn id.
-  * Pre-existing limits, not addressed here: `remaps` and completed mobile `actions` still grow without bound; a version_conflict
-  * receipt carries a full snapshot in one message and can exceed the relay message limit; the Flutter controller does not enqueue a
-  * new snapshot.request after a terminal rejection of its pending one.
+  * Pre-existing limits, not addressed here: `remaps` and completed mobile `actions` still grow without bound; the Flutter controller
+  * does not enqueue a new snapshot.request after a terminal rejection of its pending one.
   */
  #prune(){
   const now=this.#now(),ops=this.#state.ops,tombstones=this.#replay.pruned_receipts,limit=this.options.retainedReceipts??RETAINED_RECEIPTS;
@@ -231,7 +231,9 @@ export class SpaceHost {
   const next=Math.min(...rows.flatMap(row=>row.expires_at===null?[]:[row.expires_at]));if(this.#approvalTimer){clearTimeout(this.#approvalTimer);this.#approvalTimer=undefined}
   if(this.#opened&&Number.isFinite(next)){this.#approvalTimer=setTimeout(()=>{this.#approvalTimer=undefined;this.#scheduleSnapshot()},Math.max(0,next-now)+50);this.#approvalTimer.unref()}
   return rows}
- snapshot(to?:string){const owner=to!==undefined&&this.#hostAdmin(to),turns=new Map(Object.entries(this.#state.ops).filter(([,op])=>op.intent.kind==='chat.send').map(([key,op])=>['space:'+key,op.intent.op_id]));return {...displaySnapshot(this.options.host,turns,owner?this.#approvals():[]),revision:++this.#state.projection_revision,owner,...(this.options.voice&&to!==undefined?{host_capabilities:this.options.voice.available(to)?['voice.v1']:[]}:{}),...(owner?{host_settings:{devices:this.options.transport.clients(),...settingsView(this.options.host),...(this.options.models?{models:this.options.models.view()}:{})},host_credentials:credentialsView(this.options.secrets,this.options.environment??process.env),host_feishu:this.#feishuProjection()}:{})}}
+ /** What this device may ask for; it only shows or hides UI, and every intent is checked again when it runs. */
+ #capabilities(to:string){const memory=this.options.host.options.memory();return [...(this.options.voice?.available(to)?['voice.v1']:[]),...(this.options.host.sourceProcessingAgent.enabled?['profile.edit.v1']:[]),...(memory?.forgetEntry?['memory.forget.v1']:[])]}
+ snapshot(to?:string){const owner=to!==undefined&&this.#hostAdmin(to),turns=new Map(Object.entries(this.#state.ops).filter(([,op])=>op.intent.kind==='chat.send').map(([key,op])=>['space:'+key,op.intent.op_id]));return {...displaySnapshot(this.options.host,turns,owner?this.#approvals():[],owner),revision:++this.#state.projection_revision,owner,...(to!==undefined?{host_capabilities:this.#capabilities(to)}:{}),...(owner?{diaries:displayDiaries(this.options.host),host_settings:{devices:this.options.transport.clients(),...settingsView(this.options.host),...(this.options.models?{models:this.options.models.view()}:{})},host_credentials:credentialsView(this.options.secrets,this.options.environment??process.env),host_feishu:this.#feishuProjection()}:{})}}
  #setupUrl:string|undefined;
  #feishuProjection(){const raw=this.options.host.snapshot().feishu,view=feishuView(raw);return this.#setupUrl&&view.app_setup?.state==='waiting'?{...view,app_setup:{...view.app_setup,verification_url:this.#setupUrl}}:view}
  async publishSnapshot(to?:string){await this.#publishSnapshot(to)}
@@ -249,8 +251,8 @@ export class SpaceHost {
     // A record written before tags existed keeps the legacy in-memory comparison; its raw fingerprint must never be compared against an HMAC tag.
     const seen=old.tag??this.#raw.get(key),next=old.tag===undefined?raw:tag;
     if(old.hash!==hash||(seen!==undefined&&seen!==next)){this.#enqueue(sender,{v:1,type:'receipt',op_id:intent.op_id,status:'rejected',error:'op_id_conflict'},'conflict-'+randomUUID());await this.#save();return}if(old.receipt&&old.receipt.status!=='pending'){
-     // A stored conflict receipt omits its snapshot to keep the journal small; a replay carries the current one.
-     this.#enqueue(sender,old.receipt.status==='conflict'?{...old.receipt,snapshot:this.snapshot(sender)}:old.receipt,'receipt-'+key);await this.#save();return}}else{
+     if(old.receipt.status==='conflict')this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+randomUUID());
+     this.#enqueue(sender,old.receipt,'receipt-'+key);await this.#save();if(old.receipt.status==='conflict')await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id));return}}else{
     // An unknown op that may be a pruned one is answered without journaling it (see #prune): the answer depends only on the op and on
     // tombstones and the replay floor, which never move back. Its queue id is deterministic so repeated replays dedupe in the outbox.
     const refuse=async(error:string)=>{this.#enqueue(sender,{v:1,type:'receipt',op_id:intent.op_id,status:'rejected',error},'refused-'+key+'-'+error);await this.#save()};
@@ -295,10 +297,16 @@ export class SpaceHost {
     else if(intent.kind==='push.unregister'){await this.options.push?.revoke(sender);await this.#record(sender,intent,hash,{status:'accepted'})}
     // Identity edits carry one field; merging at execution keeps queued offline edits from reverting each other.
     // soul.set reports a version mismatch as 'stale'; the Client offers a retry only for conflict receipts.
-    else if(intent.kind==='settings.patch'){const p=settingsPatchSchema.parse(intent.input);if(p.method==='models.configure'){if(!this.options.models)throw Error('models_unconfigured');const result=await this.options.models.configure(p.params,'space:'+key);authorityCommitted=true;await this.#record(sender,intent,hash,{status:'accepted',...result})}else{const params=p.method==='identity.configure'?{...this.options.host.identity(),...p.params}:p.params,result=await this.options.host.command({type:'personal.command',request_id:'space:'+key,method:p.method,params},{client_id:'space:'+sender}) as {ok:boolean;error?:string};if(!result.ok)throw Error(result.error==='stale'?'version_conflict':result.error??'unavailable');authorityCommitted=true;await this.#record(sender,intent,hash,{status:'accepted'})}}
+    else if(intent.kind==='settings.patch'){const p=settingsPatchSchema.parse(intent.input);if(p.method==='models.configure'){if(!this.options.models)throw Error('models_unconfigured');const result=await this.options.models.configure(p.params,'space:'+key);authorityCommitted=true;await this.#record(sender,intent,hash,{status:'accepted',...result})}else{const params=p.params,result=await this.options.host.command({type:'personal.command',request_id:'space:'+key,method:p.method,params},{client_id:'space:'+sender}) as {ok:boolean;error?:string};if(!result.ok)throw Error(result.error==='stale'?'version_conflict':result.error??'unavailable');authorityCommitted=true;await this.#record(sender,intent,hash,{status:'accepted'})}}
     else if(intent.kind==='approval.resolve'){const p=approvalResolveSchema.parse(intent.input);if(p.scope==='session')throw Error('scope_unsupported');const raw=(this.options.host.snapshot().pending_approvals??[]).find(row=>row.approval_id===p.approval_id&&row.conversation_id===p.conversation_id);if(raw&&!this.#approvals().some(row=>row.id===p.approval_id))throw Error('approval_expired');/* No pending-state pre-check otherwise: a redelivery after the Host decided but before this receipt was saved must reach the Host's own idempotent receipt for the same client and request id; an id the Host does not own comes back as approval_not_owned. */const result=await this.options.host.command({type:'personal.command',request_id:'space:'+key,method:'conversations.approve',params:{id:p.conversation_id,approval_id:p.approval_id,approved:p.approved}},{client_id:'space:'+sender}) as {ok:boolean;error?:string};if(!result.ok)throw Error(result.error==='approval_not_owned'?'approval_not_found':result.error??'unavailable');authorityCommitted=true;await this.#record(sender,intent,hash,{status:'accepted'})}
     else if(intent.kind==='secret.put'||intent.kind==='secret.clear'){if(!this.options.secrets)throw Error('secrets_unconfigured');const env=this.options.environment??process.env,p=intent.kind==='secret.put'?secretPutSchema.parse(intent.input):secretClearSchema.parse(intent.input);const value=(p as {value?:string}).value;if(value!==undefined)await this.options.secrets.put(p.name,value);else await this.options.secrets.clear(p.name);authorityCommitted=true;await this.#record(sender,intent,hash,{status:'accepted',applies:'restart',shadowed_by_environment:!!env[p.name]?.trim()})}
     else if(intent.kind==='device.revoke'){const p=z.object({device:z.string().min(1).max(256)}).strict().parse(intent.input);if(p.device===sender)throw Error('cannot_revoke_self');if(!this.options.revokeDevice)throw Error('device_revoke_unavailable');if(this.options.transport.clients().includes(p.device)){this.#state.ops[key]={...this.#state.ops[key]!,revoke_started:true};await this.#record(sender,intent,hash,{status:'pending'});revokeTarget=p.device}else await this.#record(sender,intent,hash,{status:'accepted'})}
+    // Profile edits are open to every paired device: they change only what Nova shows and remembers about this user.
+    else if(intent.kind==='profile.suppress'||intent.kind==='profile.about'||intent.kind==='memory.forget'){
+     const params=intent.kind==='profile.suppress'?z.object({section:z.enum(['about','work','interests','keywords']),names:z.array(z.string().trim().min(1).max(5000)).min(1).max(20)}).strict().parse(intent.input):intent.kind==='profile.about'?{about:z.object({about:z.string().max(5000)}).strict().parse(intent.input).about,expected_version:intent.base_version??0}:z.object({id:z.string().min(1).max(256),expected_version:z.union([z.number().int().positive(),z.string().min(1).max(256)])}).strict().parse(intent.input)
+     const result=await this.options.host.command({type:'personal.command',request_id:'space:'+key,method:intent.kind,params},{client_id:'space:'+sender}) as {ok:boolean;error?:string;data?:unknown};if(!result.ok)throw Error(result.error??'unavailable');authorityCommitted=true
+     await this.#record(sender,intent,hash,{status:'accepted',...(intent.kind==='profile.about'&&result.data&&typeof result.data==='object'&&'version' in result.data&&typeof result.data.version==='number'?{result:{id:'profile',version:result.data.version}}:{})})
+    }
     else if(intent.kind==='connector.feishu'){const p=connectorFeishuSchema.parse(intent.input),result=await this.options.host.command({type:'personal.command',request_id:'space:'+key,method:feishuMethod(p.action),params:{}},{client_id:'space:'+sender}) as {ok:boolean;error?:string;data?:unknown};if(!result.ok)throw Error(result.error??'unavailable');authorityCommitted=true;const view=feishuView(result.data);this.#setupUrl=(view.app_setup as {verification_url?:string}|undefined)?.verification_url;pollSetup=view.app_setup?.state==='waiting'&&!this.#setupUrl;await this.#record(sender,intent,hash,{status:'accepted',result:view})}
     else if(intent.kind==='voice.start'){
      // Stream-only (relay-transport) and journaled by (sender, op_id): a replay returns this same receipt, never a second call.
@@ -309,11 +317,26 @@ export class SpaceHost {
      catch(error){await started.call.end(started.call.endReason.value??'host_error');throw error}
      voiceCall=started.call;voiceAccept=started.accept;
     }
+    // Rule changes run the same `schedules.*` commands as the desktop UI. The receipt carries only ids: the snapshot queued with it has the rule.
+    else if(intent.kind==='schedule.mutate'){
+     const parsed=scheduleMutateSchema.safeParse(intent.input);if(!parsed.success)throw Error('invalid_params');
+     const {op,...params}=parsed.data,host=this.options.host;
+     const done=await executeScheduleCommand(host,'schedules.'+op,params,'space:'+key,{user_scope:host.options.userScope,source:'ui',origin_ref:'space:'+key,source_refs:[]}) as {id?:string;revision?:number;run_id?:string;schedule_id?:string};authorityCommitted=true;
+     await this.#record(sender,intent,hash,{status:'accepted',result:op==='run_now'?{id:done.schedule_id,run_id:done.run_id}:{id:done.id,revision:done.revision}});
+    }
+    else if(intent.kind==='schedule.adopt_result'){
+     const parsed=scheduleAdoptResultSchema.safeParse(intent.input);if(!parsed.success)throw Error('invalid_params');
+     const {goal_id,goal_version,...rest}=parsed.data,maps=this.#state.remaps[sender]??{},goal=typeof goal_id==='string'&&Object.hasOwn(maps,goal_id)?maps[goal_id]!:goal_id;
+     const result=await this.options.host.adoptScheduledResult('space:'+key,{...rest,...(goal!==undefined?{goal_id:goal}:{}),...(goal_version!==undefined?{goal_version}:{})});authorityCommitted=true;
+     await this.#record(sender,intent,hash,{status:'accepted',result});
+    }
     else if(intent.kind==='voice.stop'){const p=voiceStopSchema.parse(intent.input);await this.options.voice?.stop(sender,p.op_id);await this.#record(sender,intent,hash,{status:'accepted'})}
     else if(intent.kind==='mobile.result'){
      const p=z.object({action_id:z.string(),status:z.enum(['completed','denied','failed','unknown']),result:record.optional(),error:z.string().max(500).optional()}).parse(intent.input),action=this.#state.actions[p.action_id];if(action?.device!==sender)throw Error('action_not_found');if(action.result&&fingerprint(action.result)!==fingerprint(p))throw Error('action_result_conflict');action.result=p;await this.#record(sender,intent,hash,{status:'accepted'});
     }
-   }catch(error){if(authorityCommitted)throw error;const code=error instanceof Error?error.message:'invalid_intent';await this.#record(sender,intent,hash,{status:code==='version_conflict'?'conflict':'rejected',error:code.slice(0,128),...(code==='version_conflict'?{snapshot:this.snapshot(sender)}:{})})}
+   }catch(error){if(authorityCommitted)throw error;const code=error instanceof Error?error.message:'invalid_intent';
+    // A rule edited from a stale revision is a conflict too: the phone needs the current rules to retry.
+    await this.#record(sender,intent,hash,{status:code==='version_conflict'||code==='stale_schedule'?'conflict':'rejected',error:code.slice(0,128)})}
   });
   if(pollSetup)this.#startFeishuPoll(sender);
   if(voiceCall&&voiceAccept){void this.options.transport.stream(sender,{v:1,...voiceAccept},'voice-accept-'+key).catch(()=>{ /* the durable receipt carries the same accept */ });}
@@ -352,10 +375,12 @@ export class SpaceHost {
    if(url){this.#setupUrl=url;if(this.#hostAdmin(owner)&&this.#opened&&!signal.aborted)await this.publishSnapshot(owner);return}
   }
  }
- async #record(sender:string,intent:SpaceIntent,hash:string,value:BusinessMessage,id?:string){const receipt={v:1,type:'receipt',op_id:intent.op_id,...value};const key=this.#key(sender,intent.op_id),tag=SECRET_KINDS.has(intent.kind)?this.#secretTag(key,fingerprint(intent)):undefined,projection=value.status==='accepted'&&['life.mutate','card.dismiss','source.input','snapshot.request','settings.patch','secret.put','secret.clear','connector.feishu','approval.resolve'].includes(intent.kind)?this.snapshot(sender):undefined;this.#enqueue(sender,receipt,id??'receipt-'+key);if(projection)this.#queueSnapshot(sender,projection,'snapshot-'+key);
+ async #record(sender:string,intent:SpaceIntent,hash:string,value:BusinessMessage,id?:string){const receipt={v:1,type:'receipt',op_id:intent.op_id,...value};const key=this.#key(sender,intent.op_id),tag=SECRET_KINDS.has(intent.kind)?this.#secretTag(key,fingerprint(intent)):undefined,projection=value.status==='accepted'&&['life.mutate','card.dismiss','source.input','snapshot.request','settings.patch','secret.put','secret.clear','connector.feishu','approval.resolve','schedule.mutate','schedule.adopt_result'].includes(intent.kind)?this.snapshot(sender):undefined;
+  // A conflict is resolved against the current state, so that goes first, and in chunks: it can exceed one relay message.
+  const current=value.status==='conflict';if(current)this.#queueSnapshot(sender,this.snapshot(sender),'snapshot-'+randomUUID());
+  this.#enqueue(sender,receipt,id??'receipt-'+key);if(projection)this.#queueSnapshot(sender,projection,'snapshot-'+key);
   // Every path that records a secret op stores its salted tag, including the early pending and dependency records, so a retry stays idempotent across a restart.
-  const {snapshot:_snapshot,...stored}=receipt as BusinessMessage;
-  this.#state.ops[key]={...this.#state.ops[key]!,hash,...(tag?{tag}:{}),intent:this.#journalIntent(intent),sender,receipt:stored,recorded_at:this.#state.ops[key]?.recorded_at??this.#now()};await this.#save();if(projection)await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id))}
+  this.#state.ops[key]={...this.#state.ops[key]!,hash,...(tag?{tag}:{}),intent:this.#journalIntent(intent),sender,receipt,recorded_at:this.#state.ops[key]?.recorded_at??this.#now()};await this.#save();if(projection||current)await this.options.transport.recoverPending?.(this.#state.outbox.map(row=>row.id))}
  async #runChat(key:string){const op=this.#state.ops[key]!;const conversation=displayText(op.intent.input.conversation_id,'chat:main');let sequence=0;
   const unsubscribe=this.options.host.subscribeSpaceFrames(frame=>{if(frame.conversation_id!==conversation||typeof frame.text!=='string'||frame.role!=='assistant')return;void this.options.transport.stream(op.sender,{v:1,type:'chat.delta',op_id:op.intent.op_id,conversation_id:conversation,text:typeof frame.full_text==='string'?frame.full_text:frame.text,sequence:++sequence},'delta-'+randomUUID()).catch(()=>{/* previews are intentionally disposable */})});
   try{this.#requireChat(conversation);await this.options.host.submitConversationText(conversation,String(op.intent.input.text),'space:'+key);await this.options.host.waitConversation(conversation);await this.#serial(()=>this.#finishChat(key,this.options.host.spaceChatResult('space:'+key,conversation)??{text:'',status:'failed',message_id:'turn-'+key}))}
@@ -363,7 +388,7 @@ export class SpaceHost {
   await this.dispatchNotifications();await this.flush();
  }
  async #finishChat(key:string,result:{text:string;status:string;message_id:string;error?:ChatFailure}){const op={...this.#state.ops[key]!,chat_status:'completed' as const,final:result,...(result.status==='completed'&&result.text?{notification_pending:true}:{})};this.#state.ops[key]=op;this.#enqueue(op.sender,{v:1,type:'chat.final',op_id:op.intent.op_id,conversation_id:displayText(op.intent.input.conversation_id,'chat:main'),...result},'final-'+key);await this.#save()}
- async dispatchNotifications(){for(const [key,op]of Object.entries(this.#state.ops)){if(!op.notification_pending||!op.final)continue;const now=this.#now();await this.options.host.publishNotification({event_key:'space-chat:'+key,revision:'1',occurrence:'initial',kind:'alert',title:'Nova',body:String(op.final.text),source:{type:'space_chat',id:key},created_at:now,expires_at:null,not_before:0,priority:100,coalesce_key:null,feedback:[]});await this.#serial(async()=>{const current=this.#state.ops[key];if(current)this.#state.ops[key]={...current,notification_pending:false};await this.#save()})}}
+ async dispatchNotifications(){for(const [key,op]of Object.entries(this.#state.ops)){if(!op.notification_pending||!op.final)continue;const now=this.#now();await this.options.host.publishNotification({event_key:'space-chat:'+key,revision:'1',occurrence:'initial',kind:'alert',title:this.options.host.identity().assistant_name,body:String(op.final.text),source:{type:'space_chat',id:key},created_at:now,expires_at:null,not_before:0,priority:100,coalesce_key:null,feedback:[]});await this.#serial(async()=>{const current=this.#state.ops[key];if(current)this.#state.ops[key]={...current,notification_pending:false};await this.#save()})}}
  async waitForChats(){await Promise.all([...this.#chats.values()])}
  async notify(notification:BusinessMessage,id:string,validity?:NotificationInput){await this.#serial(async()=>{for(const to of this.options.transport.clients()){this.#enqueue(to,{v:1,type:'notification',...notification,id},'notification-'+fingerprint([id,to]));if(this.options.push&&!this.#state.push_outbox.some(row=>row.id===id&&row.to===to))this.#state.push_outbox.push({to,id,title:displayText(notification.title),body:displayText(notification.body),expires_at:Math.min(typeof notification.expires_at==='number'?notification.expires_at:Infinity,(typeof notification.created_at==='number'?notification.created_at:this.#now())+86400000),...(validity?{notification:structuredClone(validity)}:{})})}await this.#save()});await this.flush()}
  async #flushPush(){if(!this.options.push)return;for(const next of [...this.#state.push_outbox]){

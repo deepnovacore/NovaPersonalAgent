@@ -19,14 +19,29 @@ const life={ideas:[{id:'i1',kind:'idea',title:'Existing',note:'Original',status:
 test('idea edits carry expected version and survive failed save',async()=>{
  const p=await mount('ideas',{life},async()=>{throw Error('version_conflict')});await p.click('编辑');await p.input('想法标题','My retained edit');await p.click('保存修改');assert.equal((p.host.querySelector('[aria-label="想法标题"]') as HTMLInputElement).value,'My retained edit');assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'idea',id:'i1',expected_version:4,title:'My retained edit',note:'Original',importance:'normal',goal_id:null}]);await p.close()
 })
+test('editing one idea or hiding the form never replaces what is being written',async()=>{
+ const two={...life,ideas:[...life.ideas,{id:'i2',kind:'idea',title:'Second',note:'',status:'active',version:1}]}
+ const p=await mount('ideas',{life:two}),title=()=>(p.host.querySelector('[aria-label="想法标题"]') as HTMLInputElement).value,card=(id:string)=>p.host.querySelector(`[data-life-id="${id}"]`)!
+ await p.click('添加想法');await p.input('想法标题','Half written');await p.click('收起表单');await p.click('添加想法');assert.equal(title(),'Half written')
+ await p.click('编辑',card('i1'));assert.equal(title(),'Existing');await p.input('想法标题','Existing, edited')
+ await p.click('编辑',card('i2'));assert.equal(title(),'Second');await p.click('编辑',card('i1'));assert.equal(title(),'Existing, edited')
+ await p.click('取消编辑');assert.equal(title(),'Half written');await p.click('编辑',card('i1'));assert.equal(title(),'Existing','取消编辑 drops only that edit')
+ await p.click('添加想法');await p.click('保存');assert.equal(p.calls[0][1].op,'create');assert.equal(p.calls[0][1].title,'Half written');await p.close()
+})
+test('cancelling a todo can be undone at once and restored later',async()=>{
+ const todo={id:'t1',title:'Ship',status:'doing',version:7,due:'2026-10-29',importance:'normal'},p=await mount('timeline',{life:{...life,todos:[todo]}})
+ assert.equal([...p.host.querySelectorAll('.timeline-status-select option')].some(o=>(o as HTMLOptionElement).value==='cancelled'),false)
+ assert.equal(p.host.querySelector('.timeline-cancelled'),null)
+ await p.click('取消待办');assert.deepEqual(p.calls[0][1],{op:'update',kind:'todo',id:'t1',expected_version:7,status:'cancelled'})
+ p.c.snapshot={life:{...life,todos:[{...todo,status:'cancelled',version:8}]}};await p.render()
+ assert.match(p.host.querySelector('.timeline-undo')!.textContent!,/已取消「Ship」/);await p.click('撤销');assert.deepEqual(p.calls[1][1],{op:'update',kind:'todo',id:'t1',expected_version:8,status:'doing'})
+ assert.equal(p.host.querySelector('.timeline-undo'),null);await p.click('显示已取消（1）');await p.click('恢复');assert.equal(p.calls[2][1].status,'open');await p.close()
+})
 test('timeline mutations are versioned and planning starts a referenced conversation',async()=>{
  const p=await mount('timeline',{life:{...life,todos:[{id:'t1',title:'Ship',status:'open',version:7,due:'2026-10-29',importance:'normal'}]}});await p.click('标记完成');assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'todo',id:'t1',expected_version:7,status:'done'}]);await p.click('拆成行动步骤');assert.deepEqual(p.calls[1][1].references,[{kind:'todo',id:'t1',version:7}]);await p.close()
 })
 test('news conversion draft survives conflict and retains article content hash',async()=>{
  const p=await mount('feeds',{life,news:{enabled:true,items:[{id:'a1',title:'Article',content_hash:'hash1',source_id:'s',summary:'Summary'}],saved:[],interests:[],sources:[]}},async()=>{throw Error('version_conflict')});await p.click('转为个人事项');await p.input('个人事项标题','My idea');await p.click('保存个人事项');assert.equal((p.host.querySelector('[aria-label="个人事项标题"]') as HTMLInputElement).value,'My idea');assert.equal(p.calls[0][1].content_hash,'hash1');await p.close()
-})
-test('profile and soul edits retain original versions when snapshot changes',async()=>{
- const p=await mount('profile',{life,soul:{available:true,role:'Helpful',version:3,assistant_name:'Nova'},news:{enabled:false,interests:[],profile_version:1}},async()=>{throw Error('stale')});await p.click('编辑介绍');await p.input('关于我','Revised bio');await p.click('保存介绍');assert.equal((p.host.querySelector('[aria-label="关于我"]') as HTMLTextAreaElement).value,'Revised bio');assert.equal(p.calls[0][1].expected_version,2);await p.close()
 })
 test('pending idea mutations stay single flight and unlock after rejection',async()=>{
  let reject:any;const wait=new Promise((_,r)=>{reject=r});const p=await mount('ideas',{life},async()=>wait);await p.click('编辑');await p.click('保存修改');const save=[...p.host.querySelectorAll('button')].find(b=>b.textContent==='保存修改')!;assert.equal(save.disabled,true);await act(async()=>save.click());assert.equal(p.calls.length,1);await act(async()=>reject(Error('version_conflict')));assert.equal(save.disabled,false);await p.close()
@@ -70,6 +85,13 @@ test('reading articles records read state only after successful opening',async()
 test('goal reminder cadence and deletion use the current record version',async()=>{
  const p=await mount('goals',{life:{...life,goals:[{id:'g1',title:'Learn',status:'active',version:3,progress:{total:0,done:0}}]}});const select=p.host.querySelector('[aria-label="Learn的提醒节奏"]') as HTMLSelectElement;await act(async()=>{select.value='daily';select.dispatchEvent(new dom.window.Event('change',{bubbles:true}))});assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'goal',id:'g1',expected_version:3,cadence:'daily'}]);const previous=globalThis.confirm;globalThis.confirm=()=>true;try{await p.click('删除');assert.deepEqual(p.calls[1],['life.mutate',{op:'delete',kind:'goal',id:'g1',expected_version:3}])}finally{globalThis.confirm=previous;await p.close()}
 })
+test('the diary is visible outside the collapsed memory section and explains why it is empty',async()=>{
+ const p=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[],diary_status:{day:'2026-10-27',state:'fact_mismatch'}}})
+ const section=p.host.querySelector('.diary-section')!;assert.equal(section.closest('.memory-section'),null);assert.match(section.textContent!,/对不上/);await p.close()
+ const q=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4},{id:'d0',day:'2026-10-26',text:'Older',version:1}]}})
+ assert.deepEqual([...q.host.querySelectorAll('.diary-section details')].map(node=>(node as HTMLDetailsElement).open),[true,false]);await q.close()
+ const r=await mount('profile',{life,capabilities:{},memory:{}});assert.equal(r.host.querySelector('.diary-section'),null);await r.close()
+})
 test('diary actions use versioned forgetting and retain pagination commands',async()=>{
  const p=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4}],diary_before:'2026-10-27'}});await p.click('删除日记');assert.deepEqual(p.calls[0],['memory.forget',{id:'d1',expected_version:4}]);await p.click('最新日记');assert.deepEqual(p.calls[1],['memory.diaries',{}]);await p.close()
 })
@@ -102,15 +124,17 @@ test('saved full profile remains readable without a current recipe draft and nev
   assert.equal(saved.textContent!.includes('只读'),false)
   assert.equal(saved.textContent!.includes('资料'),false)
   assert.equal(saved.querySelector('input,textarea,select'),null)
-  await p.click('补充介绍');assert.equal((p.host.querySelector('[aria-label="关于我"]') as HTMLTextAreaElement).value,'')
+  assert.equal([...p.host.querySelectorAll("button")].some(b=>["补充介绍","编辑介绍","介绍一下自己"].includes(b.textContent??"")),false,"no hand-written introduction editor")
   assert.equal(p.calls.length,0)
  }finally{await p.close()}
 })
-test('current and manually cleared profiles do not fall back to archived prose',async()=>{
+test('a legacy hand-written introduction never hides the generated portrait and is shown only before one exists',async()=>{
  for(const profile of [{version:0,about:''},{version:2,about:''},{version:3,about:'Manual biography'}]){
-  const p=await mount('profile',{life:{...life,profile},profile_preparation:{status:'ready',draft:profile.version===0?{about:{text:'Current portrait',refs:[]},work:[],interests:[]}:null,last_success:savedPortrait}})
-  try{assert.equal(p.host.querySelector('.profile-about')?.textContent??'',profile.version===0?'Current portrait':profile.about);assert.equal(p.host.textContent!.includes(savedPortrait.draft.about.text),false)}finally{await p.close()}
+  const p=await mount('profile',{life:{...life,profile},profile_preparation:{status:'ready',draft:{about:{text:'Current portrait',refs:[]},work:[],interests:[]},last_success:savedPortrait}})
+  try{assert.equal(p.host.querySelector('.profile-about')?.textContent??'','Current portrait');assert.equal(p.host.querySelector('textarea'),null)}finally{await p.close()}
  }
+ const p=await mount('profile',{life:{...life,profile:{version:3,about:'Manual biography'}},profile_preparation:{status:'idle',draft:null,last_success:null}})
+ try{assert.equal(p.host.querySelector('.profile-about')?.textContent??'','Manual biography')}finally{await p.close()}
 })
 test('manual daily suggestions refresh forces another run for unchanged inputs on ideas and goals',async()=>{
  for(const page of ['ideas','goals']){
@@ -124,14 +148,22 @@ test('personal profile contains neither assistant personality nor news preferenc
  assert.equal(p.host.querySelector('.soul-card'),null);assert.equal(p.host.querySelector('[aria-label="资讯兴趣"]'),null);assert.ok(p.host.querySelector('.profile-main'));await p.close()
 })
 
-test('assistant rename uses the existing local identity store and preserves a failed draft',async()=>{
- const p=await mount('assistant',{life,soul:{available:true,role:'Helpful',assistant_name:'Nova'}});const writes:any[]=[];let fail=true;
- (p.api as any).welcome={save:async(value:any)=>{writes.push(value);if(fail)throw Error('write_failed');return {profile:{assistantName:value.assistantName}}}};await p.render();
- await p.click('改名字');await p.input('助手名字','小星');await p.click('保存名字');assert.equal((p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement).value,'小星');fail=false;await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null);assert.deepEqual(writes,[{assistantName:'小星'},{assistantName:'小星'}]);assert.equal(p.calls.length,0);await p.close()
+test('both names save through the runtime, keep a failed draft and let the user name be cleared',async()=>{
+ let fail=true;const p=await mount('assistant',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}},async()=>{if(fail)throw Error('write_failed')})
+ await p.click('改名字');await p.input('助手名字','小星');await p.click('保存名字');assert.equal((p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement).value,'小星')
+ assert.equal(p.host.querySelector('[role="alert"].soul-error')?.textContent,'保存失败：write_failed');await p.input('助手名字','小星 ');assert.equal(p.host.querySelector('[role="alert"].soul-error'),null,'editing clears the error')
+ fail=false;await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null)
+ assert.deepEqual(p.calls,[['identity.configure',{assistant_name:'小星'}],['identity.configure',{assistant_name:'小星'}]],'one name never carries the other')
+ await p.click('改称呼');await p.input('你的称呼','');await p.click('保存称呼');assert.deepEqual(p.calls.at(-1),['identity.configure',{user_name:''}])
+ await p.close()
 })
 
-test('assistant display follows the real saved identity envelope while runtime soul metadata lags',async()=>{
- const p=await mount('assistant',{life,soul:{available:true,role:'Helpful',assistant_name:'Old name'}});p.props.identity={profile:{assistantName:'小星'}};await p.render();assert.ok(p.host.querySelector('.soul-intro')?.textContent?.includes('我叫小星。'),'intro uses saved local identity');assert.equal(p.host.querySelector('.soul-row p')?.textContent,'小星');await p.close()
+test('assistant page shows runtime names over the desktop copy, and stays read-only outside the ordinary Space',async()=>{
+ const p=await mount('assistant',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});p.props.identity={profile:{assistantName:'Old copy'}};p.props.c.ordinarySpace=false;await p.render()
+ assert.ok(p.host.querySelector('.soul-intro')?.textContent?.includes('我叫小星。'));assert.equal(p.host.textContent?.includes('Old copy'),false);assert.ok(p.host.textContent?.includes('你还没告诉我该怎么称呼你'))
+ for(const text of ['改名字','改称呼'])assert.equal([...p.host.querySelectorAll('button')].find(button=>button.textContent===text)!.disabled,true)
+ assert.equal(p.host.textContent?.includes('语音对话里不会生效'),false);p.props.c.snapshot={...p.props.c.snapshot,capabilities:{native_full_duplex:true}};await p.render();assert.ok(p.host.textContent?.includes('语音对话里不会生效'))
+ await p.close()
 })
 
 

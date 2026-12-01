@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/voice_settings_sheet.dart';
 
@@ -18,8 +20,8 @@ const _keyKey = ValueKey('integrated.key');
 const _asrProviderKey = ValueKey('asr.provider');
 const _ttsProviderKey = ValueKey('tts.provider');
 const _fastLlmProtocolKey = ValueKey('fastLlm.protocol');
-const _zhIntegratedTab = '端到端';
-const _zhCascadedTab = '级联';
+const _zhIntegratedTab = '实时';
+const _zhCascadedTab = '分步';
 
 VoiceServiceConfiguration _builtIn(
   IntegratedVoiceService provider, {
@@ -44,8 +46,9 @@ VoiceConfiguration _validCascaded({
   const defaults = VoiceConfiguration();
   return defaults.copyWith(
     pipeline: pipeline,
-    asr: defaults.asr.copyWith(key: 'asr-key'),
-    tts: defaults.tts.copyWith(key: 'tts-key'),
+    // Recognition and synthesis default to one provider, which has one key.
+    asr: defaults.asr.copyWith(key: 'speech-key'),
+    tts: defaults.tts.copyWith(key: 'speech-key'),
     fastLlm: const VoiceServiceConfiguration(
       endpoint: 'https://example.com/v1/chat/completions',
       model: 'fast-model',
@@ -60,6 +63,7 @@ Future<void> _openSettings(
   String language = 'zh',
   Size surfaceSize = const Size(1000, 1800),
   Map<String, String> storageValues = const {},
+  bool speechOnly = false,
 }) async {
   tester.view.physicalSize = surfaceSize;
   tester.view.devicePixelRatio = 1;
@@ -71,6 +75,9 @@ Future<void> _openSettings(
   });
   await tester.pumpWidget(
     MaterialApp(
+      theme: novaTheme(),
+      darkTheme: novaTheme(Brightness.dark),
+      builder: (_, child) => NovaBrightness(child: child!),
       home: Scaffold(
         body: Builder(
           builder: (context) => Center(
@@ -80,6 +87,7 @@ Future<void> _openSettings(
                 context,
                 VoiceSettings(),
                 language: language,
+                speechOnly: speechOnly,
               ),
               child: const Text('Open'),
             ),
@@ -94,6 +102,14 @@ Future<void> _openSettings(
 
 Future<void> _switchTab(WidgetTester tester, Key tab) async {
   await tester.tap(find.byKey(tab));
+  await tester.pumpAndSettle();
+}
+
+/// Known services keep the model and address behind 「高级」.
+Future<void> _openAdvanced(WidgetTester tester, String slot) async {
+  final tile = find.byKey(ValueKey('$slot.advanced'));
+  await tester.ensureVisible(tile);
+  await tester.tap(tile);
   await tester.pumpAndSettle();
 }
 
@@ -124,11 +140,10 @@ Future<void> _configure(WidgetTester tester, String slot, String secret) async {
   await tester.ensureVisible(button);
   await tester.tap(button);
   await tester.pumpAndSettle();
-  expect(find.text('配置服务密钥'), findsOneWidget);
-  await tester.enterText(
-    find.byKey(const ValueKey('credential.secret')),
-    secret,
-  );
+  final field = find.byKey(const ValueKey('credential.secret'));
+  expect(field, findsOneWidget);
+  await tester.enterText(field, secret);
+  await tester.pump();
   await tester.tap(find.text('保存').last);
   await tester.pumpAndSettle();
 }
@@ -153,12 +168,11 @@ void main() {
     expect(find.byKey(const ValueKey('pipeline.tabs')), findsOneWidget);
     expect(find.byKey(_tabIntegrated), findsOneWidget);
     expect(find.byKey(_tabCascaded), findsOneWidget);
-    expect(find.byType(ExpansionTile), findsNothing);
     expect(find.text('高级：分步处理'), findsNothing);
     expect(find.text('语音模式'), findsNothing);
-    // Default integrated pipeline: tab 1 fields only.
+    // Default realtime: service, voice and key; the model waits behind 高级.
     expect(find.byKey(_providerKey), findsOneWidget);
-    expect(find.byKey(_modelKey), findsOneWidget);
+    expect(find.byKey(_modelKey), findsNothing);
     expect(find.byKey(_voiceKey), findsOneWidget);
     expect(find.byKey(_keyKey), findsNothing);
     expect(find.byKey(_asrProviderKey), findsNothing);
@@ -169,6 +183,7 @@ void main() {
     expect(find.text('实时模型'), findsNothing);
     expect(find.text('实时语音'), findsNothing);
     expect(find.text('当前使用分步处理'), findsNothing);
+    await _openAdvanced(tester, 'integrated');
     // Model and voice are closed dropdowns, not free-text fields.
     expect(
       find.byWidgetPredicate(
@@ -187,14 +202,17 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Qwen'), findsOneWidget);
-    expect(find.text(IntegratedVoiceCatalog.qwenDefaultModel), findsOneWidget);
+    // In the dropdown and in the 模型与地址 summary.
+    expect(find.text(IntegratedVoiceCatalog.qwenDefaultModel), findsWidgets);
     expect(find.text(IntegratedVoiceCatalog.qwenDefaultVoice), findsOneWidget);
 
     // Switching tabs swaps the fields entirely.
     await _switchTab(tester, _tabCascaded);
     expect(find.byKey(_asrProviderKey), findsOneWidget);
     expect(find.byKey(_fastLlmProtocolKey), findsOneWidget);
-    expect(find.byKey(_ttsProviderKey), findsOneWidget);
+    // Speaking uses the reading voice, set on its own page.
+    expect(find.byKey(_ttsProviderKey), findsNothing);
+    expect(find.byKey(const ValueKey('call.readingVoice')), findsOneWidget);
     expect(find.byKey(_providerKey), findsNothing);
     expect(find.byKey(_modelKey), findsNothing);
     expect(find.byKey(_keyKey), findsNothing);
@@ -204,10 +222,43 @@ void main() {
     expect(find.byKey(_keyKey), findsNothing);
     expect(find.byKey(_asrProviderKey), findsNothing);
     expect(find.byKey(_ttsProviderKey), findsNothing);
+    // Realtime no longer carries a 「语音消息」 block of its own.
+    expect(find.byKey(const ValueKey('call.readingVoice')), findsNothing);
+  });
+
+  testWidgets('switching away and back keeps a custom Volcengine setup', (
+    tester,
+  ) async {
+    const custom = 'wss://volc.example/tts';
+    await _openSettings(
+      tester,
+      initial: const VoiceConfiguration().copyWith(
+        pipeline: VoicePipeline.cascaded,
+        ttsProvider: SpeechProvider.volcengine,
+        tts: const VoiceServiceConfiguration(
+          endpoint: custom,
+          voice: 'my_voice',
+          resourceId: 'my-resource',
+        ),
+      ),
+      speechOnly: true,
+    );
+    await _selectDropdown(tester, _ttsProviderKey, 'Gemini');
+    await _selectDropdown(tester, _ttsProviderKey, '火山语音');
+    final advanced = find.byKey(const ValueKey('TTS.advanced'));
+    await tester.ensureVisible(advanced);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
+    final endpoint = tester.widget<TextField>(
+      find.byKey(const ValueKey('TTS.endpoint')),
+    );
+    expect(endpoint.controller!.text, custom);
+    expect(find.text('my_voice'), findsOneWidget);
   });
 
   testWidgets('Qwen catalog drives per-model default voices', (tester) async {
     await _openSettings(tester);
+    await _openAdvanced(tester, 'integrated');
     await _openDropdown(tester, _modelKey);
     for (final model in IntegratedVoiceCatalog.models(
       IntegratedVoiceService.qwen,
@@ -250,11 +301,12 @@ void main() {
     (tester) async {
       await _openSettings(tester);
       expect(find.byType(TextField), findsNothing);
+      await _openAdvanced(tester, 'integrated');
 
       await _selectDropdown(tester, _providerKey, 'OpenAI');
       expect(
         find.text(IntegratedVoiceCatalog.openaiDefaultModel),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(
         find.text(IntegratedVoiceCatalog.openaiDefaultVoice),
@@ -265,7 +317,7 @@ void main() {
       await _selectDropdown(tester, _providerKey, 'Gemini Live');
       expect(
         find.text(IntegratedVoiceCatalog.geminiDefaultModel),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(
         find.text(IntegratedVoiceCatalog.geminiDefaultVoice),
@@ -275,7 +327,7 @@ void main() {
       await _selectDropdown(tester, _providerKey, 'StepFun');
       expect(
         find.text(IntegratedVoiceCatalog.stepfunDefaultModel),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(
         find.text(IntegratedVoiceCatalog.stepfunDefaultVoice),
@@ -325,7 +377,8 @@ void main() {
       ),
     );
     await _openSettings(tester, initial: initial);
-    expect(find.text(savedModel), findsOneWidget);
+    await _openAdvanced(tester, 'integrated');
+    expect(find.text(savedModel), findsWidgets);
     expect(find.text(savedVoice), findsOneWidget);
 
     await _openDropdown(tester, _modelKey);
@@ -395,7 +448,7 @@ void main() {
     );
     await _openSettings(tester, initial: initial);
     expect(find.text('WSS 服务地址'), findsNothing);
-    expect(find.textContaining('已切换为官方地址'), findsOneWidget);
+    expect(find.textContaining('已改用官方地址'), findsOneWidget);
     // The key saved for the custom address is not silently reused.
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -419,14 +472,14 @@ void main() {
     // Saved cascaded pipeline starts on tab 2 and hides the integrated fields.
     expect(find.byKey(_asrProviderKey), findsOneWidget);
     expect(find.byKey(_fastLlmProtocolKey), findsOneWidget);
-    expect(find.byKey(_ttsProviderKey), findsOneWidget);
+    expect(find.byKey(const ValueKey('call.readingVoice')), findsOneWidget);
     expect(find.byKey(_providerKey), findsNothing);
     expect(find.byKey(_modelKey), findsNothing);
     expect(find.byKey(_keyKey), findsNothing);
     // No duplicate mode dropdown, status card or advanced heading.
     expect(find.text('语音模式'), findsNothing);
     expect(find.text('当前使用分步处理'), findsNothing);
-    expect(find.byType(ExpansionTile), findsNothing);
+    expect(find.text('高级：分步处理'), findsNothing);
 
     await _switchTab(tester, _tabIntegrated);
     expect(find.byKey(_providerKey), findsOneWidget);
@@ -449,8 +502,8 @@ void main() {
     expect(find.byType(VoiceSettingsSheet), findsNothing);
     var saved = (await VoiceSettings().read())!;
     expect(saved.pipeline, VoicePipeline.cascaded);
-    expect(saved.asr.key, 'asr-key');
-    expect(saved.tts.key, 'tts-key');
+    expect(saved.asr.key, 'speech-key');
+    expect(saved.tts.key, 'speech-key');
     expect(saved.fastLlmConfiguration.key, 'llm-key');
 
     // The saved cascaded pipeline opens on tab 2; switching back to tab 1 and
@@ -472,14 +525,15 @@ void main() {
   ) async {
     await _openSettings(tester, language: 'en');
     // Tabs and integrated fields are bilingual; no hidden Chinese copy.
-    expect(find.text('End-to-end'), findsOneWidget);
-    expect(find.text('Cascaded'), findsOneWidget);
-    expect(find.text('Realtime service'), findsOneWidget);
-    expect(find.text('Model'), findsOneWidget);
+    expect(find.text('Realtime'), findsOneWidget);
+    expect(find.text('Step by step'), findsOneWidget);
+    expect(find.text('Service'), findsOneWidget);
+    expect(find.text('Model'), findsNothing);
+    expect(find.text('Model and address'), findsOneWidget);
     expect(find.text('Voice'), findsOneWidget);
     expect(find.text('API key'), findsNothing);
-    expect(find.text('Configure keys'), findsOneWidget);
-    expect(find.text('Standalone voice'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
+    expect(find.text('Calls'), findsOneWidget);
     expect(find.text('WSS endpoint'), findsNothing);
     expect(find.text('高级：分步处理'), findsNothing);
     expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(_visibleText(tester)), isFalse);
@@ -487,10 +541,10 @@ void main() {
 
   testWidgets('English labels cover the step-by-step tab', (tester) async {
     await _openSettings(tester, initial: _validCascaded(), language: 'en');
-    expect(find.text('Speech recognition service'), findsOneWidget);
-    expect(find.text('Speech synthesis service'), findsOneWidget);
+    expect(find.text('Service'), findsOneWidget);
+    expect(find.text('The reading voice'), findsOneWidget);
     expect(find.text('API protocol'), findsOneWidget);
-    expect(find.text('Forebrain'), findsOneWidget);
+    expect(find.text('Conversation model'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(_visibleText(tester)), isFalse);
   });
@@ -522,10 +576,10 @@ void main() {
           }),
         },
       );
-      expect(find.text('语音识别服务'), findsOneWidget);
+      expect(find.text('服务'), findsOneWidget);
       expect(find.text('ASR'), findsNothing);
-      expect(find.byKey(const ValueKey('ASR.endpoint')), findsOneWidget);
-      expect(find.text('前脑'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ASR.endpoint')), findsNothing);
+      expect(find.text('对话模型'), findsOneWidget);
       expect(find.text('快速前脑模型'), findsNothing);
       expect(
         _textField(tester, const ValueKey('fastLlm.endpoint')).controller!.text,
@@ -559,6 +613,29 @@ void main() {
     },
   );
 
+  testWidgets('an open voice page follows a brightness change', (tester) async {
+    addTearDown(() => Nova.dark = false);
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    await _openSettings(tester);
+    ThemeData theme() => Theme.of(tester.element(find.byKey(_tabIntegrated)));
+    Color? sheet() => tester
+        .widget<Scaffold>(
+          find.ancestor(
+            of: find.byKey(_tabIntegrated),
+            matching: find.byType(Scaffold),
+          ),
+        )
+        .backgroundColor;
+    expect(theme().brightness, Brightness.light);
+    final light = sheet();
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pumpAndSettle();
+    expect(theme().brightness, Brightness.dark);
+    expect(sheet(), isNot(light));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('tabs and fields fit a narrow phone width', (tester) async {
     // The real phone dialog is about 310 logical pixels wide.
     await _openSettings(tester, surfaceSize: const Size(390, 844));
@@ -567,6 +644,7 @@ void main() {
     expect(find.text(_zhIntegratedTab), findsOneWidget);
     expect(find.text(_zhCascadedTab), findsOneWidget);
     // Long Qwen model ids must ellipsize instead of overflowing the row.
+    await _openAdvanced(tester, 'integrated');
     await _openDropdown(tester, _modelKey);
     await tester.tap(find.text(IntegratedVoiceCatalog.qwenV31Model).last);
     await tester.pumpAndSettle();
@@ -577,5 +655,53 @@ void main() {
     expect(find.byKey(_fastLlmProtocolKey), findsOneWidget);
     await _switchTab(tester, _tabIntegrated);
     expect(find.byKey(_providerKey), findsOneWidget);
+  });
+
+  testWidgets('ElevenLabs is never offered for recognition', (tester) async {
+    await _openSettings(tester, initial: _validCascaded());
+    await _switchTab(tester, _tabCascaded);
+    await _openDropdown(tester, _asrProviderKey);
+    expect(find.text('ElevenLabs'), findsNothing);
+    await _closeDropdown(tester);
+  });
+
+  testWidgets('ElevenLabs reading voice saves its preset voice and key', (
+    tester,
+  ) async {
+    await _openSettings(tester, initial: _validCascaded(), speechOnly: true);
+    await _selectDropdown(tester, _ttsProviderKey, 'ElevenLabs');
+    expect(find.text('Talia · 女声 · 温柔'), findsOneWidget);
+    await _selectDropdown(
+      tester,
+      const ValueKey('TTS.voicePreset'),
+      'Eldrin · 男声 · 沉稳',
+    );
+    await _openAdvanced(tester, 'TTS');
+    expect(
+      _textField(tester, const ValueKey('TTS.endpoint')).controller!.text,
+      ElevenLabsCatalog.endpoint,
+    );
+    expect(
+      _textField(tester, const ValueKey('TTS.model')).controller!.text,
+      ElevenLabsCatalog.defaultModel,
+    );
+    await _configure(tester, 'TTS', 'xi-test-key');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final saved = (await VoiceSettings().read())!;
+    expect(saved.ttsProvider, SpeechProvider.elevenLabs);
+    expect(saved.tts.voice, '6WwXjDDEMyNmFG95zycZ');
+    expect(saved.tts.key, 'xi-test-key');
+  });
+
+  test('ElevenLabs refuses a voice id that is not a plain id', () {
+    final config = _validCascaded().copyWith(
+      ttsProvider: SpeechProvider.elevenLabs,
+      tts: VoiceConfiguration.speechDefaults(
+        SpeechProvider.elevenLabs,
+        asr: false,
+      ).copyWith(key: 'k', voice: '../voices'),
+    );
+    expect(config.validateTts, throwsA(isA<AgentFailure>()));
   });
 }

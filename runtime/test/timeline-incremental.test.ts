@@ -110,7 +110,7 @@ test('a changed input version invalidates the whole topic that screened it',asyn
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 
-test('a withdrawn member only shrinks its topic instead of invalidating it',async()=>{
+test('a withdrawn member sends the rest of its topic back to screening, and only that topic',async()=>{
  const dir=await directory('timeline-incremental-withdrawn-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
@@ -118,9 +118,10 @@ test('a withdrawn member only shrinks its topic instead of invalidating it',asyn
   await writer.generateTimeline(inputs,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   const withdrawn=inputs.filter(entry=>entry.id!=='m0'),before=gateway.count('select')
   const withdrawnRun=await writer.generateTimeline(withdrawn,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
-  assert.equal(gateway.count('select'),before,'a shrunken topic needs no new screening')
-  assert.equal(withdrawnRun.diagnostics?.cache_reused_topics,6)
-  assert.equal(withdrawnRun.diagnostics?.cache_reused_inputs,1199)
+  // The topic's title was written from all its members, the withdrawn one included, so it is not reused.
+  assert.equal(gateway.count('select'),before+1,'only the withdrawn member\'s topic is screened again')
+  assert.equal(withdrawnRun.diagnostics?.cache_reused_topics,5)
+  assert.equal(withdrawnRun.diagnostics?.cache_reused_inputs,1000)
   assert.equal(withdrawnRun.cards.length,1199)
   assert.ok(!withdrawnRun.cards.some(card=>card.refs.includes('m0')))
  }finally{await rm(dir,{recursive:true,force:true})}

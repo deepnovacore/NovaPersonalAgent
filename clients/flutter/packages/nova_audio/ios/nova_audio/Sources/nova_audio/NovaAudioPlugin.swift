@@ -83,6 +83,18 @@ import UIKit
     }
     private func handleCompanion(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         let args = call.arguments as? [String: Any] ?? [:]
+        if call.method == "setAvatar" {
+            // The selected persona's portrait for the picture-in-picture view;
+            // decoded here (ImageIO reads PNG and the first WebP frame).
+            var image: UIImage?
+            if let bytes = args["pngBytes"] as? FlutterStandardTypedData {
+                image = UIImage(data: bytes.data)
+            } else if let path = args["filePath"] as? String {
+                image = UIImage(contentsOfFile: path)
+            }
+            pip.setAvatar(image)
+            result(nil); return
+        }
         guard let id = args["callId"] as? String, !id.isEmpty, id.count <= 128 else {
             result(FlutterError(code: "invalid_call", message: "Missing call identity", details: nil)); return
         }
@@ -97,7 +109,8 @@ import UIKit
         case "update":
             pip.update(id, muted: args["muted"] as? Bool ?? false,
                        phase: args["status"] as? String ?? "listening",
-                       language: args["language"] as? String ?? "zh")
+                       language: args["language"] as? String ?? "zh",
+                       dark: args["dark"] as? Bool ?? false)
             result(nil)
         case "minimize": pip.minimize(id) { result($0) }
         case "stop":
@@ -135,6 +148,20 @@ import UIKit
     }
     private func handleOnMain(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         if call.method == "capabilities" { result(["relay": true, "aoq": AOQAudio.available, "aec": "apple_voice_processing"]); return }
+        // The system microphone mode (Standard / Voice Isolation / Wide Spectrum) applies to the
+        // voice-processing input a call uses. Apps can show its picker but never set it.
+        if call.method == "microphoneMode" {
+            func name(_ mode: AVCaptureDevice.MicrophoneMode) -> String {
+                switch mode {
+                case .voiceIsolation: return "voiceIsolation"
+                case .wideSpectrum: return "wideSpectrum"
+                default: return "standard"
+                }
+            }
+            result(["active": name(AVCaptureDevice.activeMicrophoneMode), "preferred": name(AVCaptureDevice.preferredMicrophoneMode)])
+            return
+        }
+        if call.method == "showMicrophoneModes" { AVCaptureDevice.showSystemUserInterface(.microphoneModes); result(true); return }
         if call.method == "requestMicrophone" {
             AVAudioApplication.requestRecordPermission { granted in DispatchQueue.main.async { result(granted) } }; return
         }

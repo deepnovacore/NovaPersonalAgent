@@ -1,279 +1,267 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'components.dart';
+import 'diary_page.dart';
+import 'theme.dart';
+import '../persona/user_name.dart' show aboutUserTitle;
 
+/// The 「我的」 tab: Nova itself, what it knows about you, what it wrote in its
+/// diary about your days together, then feeds and personal settings.
 class MyOverview extends StatelessWidget {
   const MyOverview({
     super.key,
-    required this.life,
-    required this.draft,
+    this.diary,
+    this.diaryHint,
+    this.onDiary,
     required this.onOpen,
-    this.generatedProfile,
+    this.profile,
+    this.avatar,
+    this.onExperienceCode,
+    this.onNova,
+    this.onSettings,
     this.language = 'zh',
+    this.assistantName = 'Nova',
+    this.personaSummary,
+    this.onEditName,
   });
-  final Map<String, dynamic> life, draft;
+
+  /// Changes what Nova calls the user, from the pencil beside 「关于小雨」.
+  final VoidCallback? onEditName;
   final void Function(int) onOpen;
-  final Widget? generatedProfile;
+
+  /// What Nova knows, in a few lines (usually a `ProfileSummary`).
+  final Widget? profile;
+
+  /// The newest diary entry, and what to say while there is none.
+  final DiaryEntry? diary;
+  final String? diaryHint;
+  final VoidCallback? onDiary;
+
+  /// Nova's portrait on the card that opens 「定制你的伙伴」.
+  final Widget? avatar;
+  final VoidCallback? onExperienceCode, onNova, onSettings;
   final String language;
+  final String assistantName;
+
+  /// How Nova comes across, in one line; null where this device doesn't
+  /// own the persona.
+  final String? personaSummary;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
   Widget build(BuildContext context) {
-    final profile = life['profile'] as Map? ?? {};
-    final confirmed = profile['about'] as String? ?? '';
-    final edited = (profile['version'] as int? ?? 0) > 0;
-    final about = confirmed.isNotEmpty
-        ? confirmed
-        : edited
-        ? ''
-        : draft['about'] as String? ?? '';
-    List<Map> rows(String key) =>
-        (life[key] as List? ?? [])
-            .whereType<Map>()
-            .where((r) => r['status'] == 'active')
-            .toList()
-          ..sort(
-            (a, b) => '${b['updated_at'] ?? ''}'.compareTo(
-              '${a['updated_at'] ?? ''}',
-            ),
-          );
-    final goals = rows('goals'), ideas = rows('ideas');
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-      ),
+    final links = [
+      (LucideIcons.newspaper, t('资讯', 'News'), () => onOpen(1)),
+      if (onExperienceCode != null)
+        (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
+      if (onSettings != null)
+        (LucideIcons.settings2, t('设置', 'Settings'), onSettings!),
+    ];
+    return ColoredBox(
+      color: Nova.page,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          14,
+          16,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
-          Container(
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 3,
-                      height: 17,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextButton(
-                        style: TextButton.styleFrom(
-                          alignment: Alignment.centerLeft,
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.onSurface,
-                          padding: EdgeInsets.zero,
-                        ),
-                        onPressed: () => onOpen(5),
-                        child: Text(
-                          t('个人资料', 'Profile'),
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+          if (onNova != null) ...[_nova(), const SizedBox(height: 14)],
+          _knowledge(context),
+          const SizedBox(height: 14),
+          if (onDiary != null) ...[_diary(), const SizedBox(height: 18)],
+          NovaSection(
+            margin: EdgeInsets.zero,
+            children: [
+              for (final (icon, label, onTap) in links)
+                NovaTile(
+                  leading: NovaIconTile(icon),
+                  title: label,
+                  trailing: const CupertinoListTileChevron(),
+                  onTap: onTap,
                 ),
-                const Divider(height: 12),
-                const SizedBox(height: 10),
-                if (about.isNotEmpty) ...[
-                  Text(
-                    about,
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, height: 1.7),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    confirmed.isNotEmpty
-                        ? t('由你填写', 'Written by you')
-                        : t('Nova 整理 · 待确认', 'Drafted by Nova · For review'),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ] else if (!edited && generatedProfile != null)
-                  generatedProfile!
-                else
-                  Text(
-                    t('还没有个人介绍', 'No introduction yet'),
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                InkWell(
-                  onTap: () => onOpen(5),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            t('查看与编辑', 'View and edit'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          CupertinoIcons.arrow_right,
-                          size: 15,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-            child: Column(
-              children: [
-                _section(
-                  context,
-                  t('目标', 'Goals'),
-                  t('暂无进行中的目标', 'No active goals'),
-                  4,
-                  goals,
-                  CupertinoIcons.flag,
-                  Theme.of(context).colorScheme.primary,
-                ),
-                const Divider(height: 1),
-                _section(
-                  context,
-                  t('想法', 'Ideas'),
-                  t('暂无记录', 'Nothing saved yet'),
-                  3,
-                  ideas,
-                  CupertinoIcons.lightbulb,
-                  Theme.of(context).colorScheme.tertiary,
-                ),
-                const Divider(height: 1),
-                _section(
-                  context,
-                  t('资讯', 'Feeds'),
-                  t('简报与推荐', 'Briefs and recommendations'),
-                  1,
-                  const [],
-                  CupertinoIcons.news,
-                  Theme.of(context).colorScheme.primary,
-                ),
-                const Divider(height: 1),
-                _section(
-                  context,
-                  t('全部待办', 'To-dos'),
-                  t('查看全部', 'View all'),
-                  2,
-                  const [],
-                  CupertinoIcons.check_mark_circled,
-                  Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ],
-            ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _section(
-    BuildContext context,
-    String label,
-    String empty,
-    int destination,
-    List<Map> rows,
-    IconData icon,
-    Color accent,
-  ) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      InkWell(
-        onTap: () => onOpen(destination),
+  /// Nova itself: the one way into its portrait, name and personality.
+  Widget _nova() => Semantics(
+    button: true,
+    child: Material(
+      color: Nova.wash,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('my-overview-nova'),
+        onTap: onNova,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
+          padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(icon, color: accent, size: 19),
-              const SizedBox(width: 10),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 14),
+              if (avatar != null) ...[
+                SizedBox.square(dimension: 64, child: avatar),
+                const SizedBox(width: 14),
+              ],
               Expanded(
-                child: Text(
-                  rows.isEmpty
-                      ? empty
-                      : t('${rows.length} 项', '${rows.length} items'),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      assistantName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: NovaText.heading,
+                    ),
+                    if (personaSummary case final summary?) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.secondary,
+                          fontSize: 13,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Icon(
-                CupertinoIcons.chevron_right,
-                size: 12,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+              Icon(LucideIcons.chevronRight, size: 18, color: Nova.secondary),
             ],
           ),
         ),
       ),
-      for (final row in rows.take(2))
-        InkWell(
-          onTap: () => onOpen(destination),
-          child: Padding(
-            padding: const EdgeInsets.only(left: 29, bottom: 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${row['title'] ?? ''}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14, height: 1.55),
-                ),
-                if ('${row['note'] ?? ''}'.trim().isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    '${row['note']}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
+  );
+
+  /// The whole card is one button into 「关于你」.
+  Widget _knowledge(BuildContext context) => Semantics(
+    button: true,
+    child: Material(
+      color: Nova.cell,
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('my-overview-profile'),
+        onTap: () => onOpen(5),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      // Same name as the drawer entry that opens it.
+                      aboutUserTitle(language),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: NovaText.heading,
                     ),
                   ),
+                  if (onEditName != null)
+                    IconButton(
+                      key: const ValueKey('my-overview-name'),
+                      tooltip: t('改称呼', 'Change your name'),
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        LucideIcons.pencil,
+                        size: 16,
+                        color: Nova.secondary,
+                      ),
+                      onPressed: onEditName,
+                    ),
+                  Icon(
+                    LucideIcons.chevronRight,
+                    size: 18,
+                    color: Nova.tertiary,
+                  ),
                 ],
-              ],
-            ),
+              ),
+              const SizedBox(height: 12),
+              profile ??
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      t(
+                        '还在认识你，多聊几次就有了',
+                        'Still getting to know you. Chat a bit more.',
+                      ),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        color: Nova.secondary,
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+            ],
           ),
         ),
-    ],
+      ),
+    ),
+  );
+
+  Widget _diary() => Material(
+    color: Nova.cell,
+    borderRadius: BorderRadius.circular(NovaRadius.panel),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onDiary,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(LucideIcons.notebookPen, size: 17, color: Nova.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    t('$assistantName 的日记', '$assistantName’s diary'),
+                    style: NovaText.heading,
+                  ),
+                ),
+                if (diary case final entry?)
+                  Text(
+                    diaryDate(entry.day, language),
+                    style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                  ),
+                const SizedBox(width: 2),
+                Icon(LucideIcons.chevronRight, size: 15, color: Nova.tertiary),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              // The preview runs on; paragraphs belong to the full entry.
+              diary?.text.replaceAll(RegExp(r'\s*\n\s*'), ' ') ??
+                  diaryHint ??
+                  t(
+                    '日记本还是新的。今天跟我聊聊，明天我把这一天写下来。',
+                    'The diary is still blank. Chat with me today and I’ll write the day down tomorrow.',
+                  ),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: diary == null ? Nova.secondary : Nova.text,
+                fontSize: diary == null ? 14 : 15,
+                height: 1.6,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
   );
 }

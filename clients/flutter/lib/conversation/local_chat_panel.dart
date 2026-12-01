@@ -1,58 +1,101 @@
+import '../ui/connector_approval.dart';
+import 'message_files.dart';
+import '../persona/persona.dart' show named;
+import '../persona/user_name.dart'
+    show UserNameStore, askedForUserName, userNameFrom;
+import '../persona/user_name_editor.dart';
 import '../voice/audio_owner.dart';
+import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
 import '../ui/shared_idea_suggestions.dart';
 import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/cupertino.dart';
+import '../agent_core/image_attachments.dart';
+import 'package:image_picker/image_picker.dart';
+import '../agent_core/model_client.dart' show ModelConfiguration;
+import '../agent_core/vision_support.dart';
+import 'message_images.dart';
+import '../ui/components.dart';
+import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
 import '../ui/theme.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
 import '../ui/phone_tool_steps.dart';
 import '../ui/tool_step.dart';
 import '../ui/reason_copy.dart';
+import '../ui/browser_confirm_strip.dart';
 import '../ui/tool_timeline.dart';
 import '../agent/phone_run.dart';
+import '../call/call_card.dart';
+import '../call/call_controller.dart';
+import 'composer_drafts.dart';
+import 'dictation_composer.dart';
 import 'phone_dictation.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
+import '../ui/reply_bubble.dart';
+import '../ui/open_artifact.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
+import '../agent_core/schedule_wake.dart';
+import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
-import '../ui/chatgpt_settings.dart';
+import '../agent_core/chatgpt_accounts.dart';
+import '../ui/account_login_panel.dart';
+import '../agent_core/openrouter_account.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
+import '../local_models/local_model_catalog.dart';
+import '../local_models/local_runtime.dart';
 import '../agent_core/tool_registry.dart';
 import 'dart:convert';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../services/preferences.dart';
+import '../voice/auto_read.dart';
+import '../voice/speech_player.dart';
+import '../voice/tts_failure_copy.dart';
+import '../ui/nova_notice.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
   BuildContext context,
   ModelSettings settings, {
-  String language = 'zh',
+  String language = 'en',
   bool support = false,
   bool experienceDefault = false,
 }) async {
   final clearSelection =
       !support && experienceDefault && await settings.hasConversationSelection()
-      ? settings.clearConversationSelection
+      ? () => clearConversationSelectionWithUndo(settings)
       : null;
-  if (!support && await settings.chatGpt.active() != null) {
-    if (context.mounted) {
-      await showChatGptSettings(
-        context,
-        settings,
-        onClearSelection: clearSelection,
-      );
-    }
-    return;
-  }
+  final openRouter = OpenRouterAccount(settings);
+  // Made once: the panel rebuilds while busy, and a cancel must reach the
+  // very instance whose sign-in is running.
+  final services = <LoginService>[
+    ChatGptLogin(settings),
+    OpenRouterLogin(openRouter),
+  ];
+  final AccountRoute? accountInUse = support
+      ? null
+      : await settings.chatGpt.active() != null
+      ? AccountRoute.chatGpt
+      : await openRouter.modelInUse() != null
+      ? AccountRoute.openRouter
+      : null;
+  // Null off iOS and Android; background work never runs on device, so only
+  // the conversation lane offers it. Android's manager has no chat model, so
+  // the editor offers none there.
+  final localModels = support ? null : await LocalRuntime.instance.manager();
   if (!context.mounted) return;
   await showModelSettingsEditor(
     context,
@@ -68,24 +111,40 @@ Future<void> showLocalModelSettings(
         onChanged: settings.refreshApiKeyProjection,
       );
     },
-    onChatGpt: support
+    accounts: support
         ? null
-        : (context) async {
-            await showChatGptSettings(context, settings);
-            return await settings.chatGpt.active() != null;
-          },
+        : (context, onInUse) => AccountLoginPanel(
+            services: services,
+            language: language,
+            onInUse: onInUse,
+          ),
+    accountInUse: accountInUse,
+    localModels: localModels,
   );
 }
 
+/// Clears the conversation selection and returns what puts back exactly the
+/// selection that was in use, in the Space it was cleared in: the stored API
+/// record verbatim and which ChatGPT account was active (its current tokens
+/// are kept, never an older copy), with the account restored
+/// first so an Undo never moves a subscription user onto API billing, not even
+/// briefly. A failed Undo leaves the trial model in place. Null when nothing
+/// was selected. The snapshot is taken before the clear; if it cannot be read,
+/// nothing is cleared.
+Future<Future<void> Function()?> clearConversationSelectionWithUndo(
+  ModelSettings settings,
+) async {
+  final snapshot = await settings.snapshotConversationSelection();
+  await settings.clearConversationSelection();
+  if (snapshot == null) return null;
+  // Undo never overwrites a model picked after the clear.
+  return () =>
+      settings.restoreConversationSelection(snapshot, onlyIfCleared: true);
+}
+
 class _TurnActions {
-  const _TurnActions({
-    required this.copy,
-    required this.feedback,
-    required this.regenerate,
-  });
+  const _TurnActions({required this.copy, required this.regenerate});
   final String copy;
-  // The message whose stored feedback the turn shows and toggles.
-  final Map feedback;
   final bool regenerate;
 }
 
@@ -96,11 +155,11 @@ class LocalChatPanel extends StatefulWidget {
     required this.conversationId,
     this.language = 'zh',
     this.showProcess = true,
-    this.onVoice,
     this.voiceBusy = false,
     this.active = true,
     this.onModelSettings,
     this.onChooseModel,
+    this.onLocalModels,
     this.onExperienceCode,
     this.modelRevision = 0,
     this.audioOwner,
@@ -108,6 +167,8 @@ class LocalChatPanel extends StatefulWidget {
     this.requestMicrophone,
     this.voiceSettings,
     this.onVoiceText,
+    this.onUserName,
+    this.headerCollapsed,
     this.onTaskText,
     this.onOpenTask,
     this.externalTaskBusy = false,
@@ -115,7 +176,43 @@ class LocalChatPanel extends StatefulWidget {
     this.header,
     this.phoneRun,
     this.floating,
+    this.bottomReserve,
+    this.calls,
+    this.onOpenCall,
+    this.onCallSettings,
+    this.speech,
+    this.onConnectWeather,
+    this.notionPageTitle,
+    this.scheduleRule,
   });
+
+  /// Notion's own title for a page a write will go to, for the confirm card.
+  final Future<String?> Function(String page)? notionPageTitle;
+
+  /// The saved schedule an id names, for the confirm card of a delete or a
+  /// resume; null when there is none.
+  final Map<String, dynamic>? Function(String id)? scheduleRule;
+
+  /// The phone call being placed for this conversation, shown as a card.
+  final CallController? calls;
+
+  /// Brings the call sheet back while a call runs.
+  final VoidCallback? onOpenCall;
+
+  /// Opens the calls settings page for a call failure only the owner can fix.
+  final VoidCallback? onCallSettings;
+
+  /// Reads finished replies aloud while [AutoRead] is on.
+  final SpeechPlayer? speech;
+
+  /// Connects the Weather connector from under a reply that needed it;
+  /// answers whether weather can be read now. Null while it is connected
+  /// or where this phone has no Weather connector.
+  final Future<bool> Function()? onConnectWeather;
+
+  /// Extra room below the last message while something drawn over the list
+  /// (the browser's question strip) would otherwise cover it.
+  final ValueListenable<double>? bottomReserve;
 
   /// Steps of phone tasks (`nova/phone/events`). A task's steps replace its
   /// single `device_run_task` result and join the group it sits in.
@@ -132,13 +229,28 @@ class LocalChatPanel extends StatefulWidget {
   final Future<bool> Function()? requestMicrophone;
   final VoiceSettings? voiceSettings;
   final Future<void> Function(String)? onVoiceText;
+
+  /// A name the user just gave in a message (我叫小雨), found by
+  /// [userNameFrom] before the turn starts, so the reply already uses it,
+  /// with the on-device model too, which has no tools.
+  final Future<void> Function(String name)? onUserName;
+
+  /// Set when the shell's header floats over this chat (the Scaffold extends
+  /// the body behind it and says how tall it is in MediaQuery's top padding).
+  /// The messages then start below the header, fade out under it as they
+  /// scroll up, and this says whether they have, so the header can fold its
+  /// pet into a small pill.
+  final ValueNotifier<bool>? headerCollapsed;
   final Future<void> Function(String, ToolApproval)? onTaskText;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
   final VoidCallback? onCancelExternalTask;
   final String conversationId;
   final String language;
-  final VoidCallback? onModelSettings, onVoice, onChooseModel;
+  final VoidCallback? onModelSettings, onChooseModel;
+
+  /// Opens the on-device chat models, offered when no model is set up.
+  final VoidCallback? onLocalModels;
   final int modelRevision;
   final bool voiceBusy, active, showProcess;
   @override
@@ -146,29 +258,87 @@ class LocalChatPanel extends StatefulWidget {
 }
 
 class LocalChatPanelState extends State<LocalChatPanel> {
+  /// Opens an outside page (Apple Weather's attribution); swapped in tests.
+  @visibleForTesting
+  static Future<bool> Function(Uri) openExternal = (url) =>
+      launchUrl(url, mode: LaunchMode.externalApplication);
+
+  bool _connectingWeather = false;
   final input = TextEditingController();
   final scroll = ScrollController();
-  final drafts = <String, String>{};
+  late final ComposerDrafts drafts;
+  late final Map<String, String> _savedDrafts;
+  Timer? _draftTimer;
   final attachmentDrafts = <String, List<Map<String, dynamic>>>{};
   bool pickingAttachment = false;
   List<Map<String, dynamic>> get attachments =>
       attachmentDrafts.putIfAbsent(widget.conversationId, () => []);
+  List<Map<String, dynamic>> get _draftImages =>
+      attachments.where((a) => a['kind'] == 'image').toList();
+  List<Map<String, dynamic>> get _draftFiles =>
+      attachments.where((a) => a['kind'] != 'image').toList();
+  static const _maxImages = 4, _maxFiles = 4;
+  final _picker = ImagePicker();
+  final _unknownVisionShown = <String>{};
   bool? hasCustomModel;
+  StreamSubscription<void>? _modelSub, _accountSub;
+  int _readSeq = 0;
   bool get _experienceDefault =>
       widget.host.experienceModel != null && hasCustomModel == false;
   PhoneDictation? dictation;
   String _dictationBase = '';
-  bool _showDictationHint = false;
+  final _inputFocus = FocusNode();
+  late final _mode = DictationMode(input)..addListener(_dictationChanged);
   late final VoiceSettings _voiceSettings =
       widget.voiceSettings ?? VoiceSettings();
+
+  /// Unknown (null) until read; the text field stands in meanwhile so the pad
+  /// never appears and is taken away again.
+  bool? _preferVoice, _dictationReady;
+  Preferences? _preferences;
+  int _readyCheck = 0;
+  AppLifecycleListener? _lifecycle;
+  String? _spokenPending;
   bool atBottom = true;
-  String? _copiedKey;
-  Timer? _copyTimer;
   Map<String, _TurnActions> _actions = const {};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  /// The on-device model is reading this turn's pictures before it answers.
+  String _readingImageLabel(({int index, int count, String model}) reading) =>
+      reading.count > 1
+      ? t(
+          '正在看图 · 第 ${reading.index}/${reading.count} 张',
+          'Reading picture ${reading.index} of ${reading.count}',
+        )
+      : t('正在看图', 'Reading the picture');
+  SharedIdeas? _ideas;
+  bool _openingChat = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ideas = SharedIdeasScope.of(context);
+    if (identical(_ideas, ideas)) return;
+    _ideas = ideas;
+    _loadIdeas();
+  }
+
   @override
   void initState() {
     super.initState();
+    _savedDrafts = {
+      for (final row in widget.host.store.conversations)
+        if (row['draft'] case final String text) row['id'] as String: text,
+    };
+    drafts = ComposerDrafts(
+      input,
+      widget.conversationId,
+      kept: Map.of(_savedDrafts),
+    );
+    input.addListener(_draftChanged);
+    input.addListener(_draftEmptied);
+    _inputFocus.addListener(_settleComposer);
+    widget.bottomReserve?.addListener(_reserveChanged);
     if (widget.dictationAudio != null &&
         widget.requestMicrophone != null &&
         widget.audioOwner != null) {
@@ -178,43 +348,210 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         requestMicrophone: widget.requestMicrophone!,
         readConfiguration: _voiceSettings.readForDictation,
         onText: (text) {
-          input.text = _dictationBase.isEmpty ? text : '$_dictationBase\n$text';
+          _mode.transcribed();
+          // Sent once capture has wound down, in the same frame, so the
+          // words never flash up in the text field first.
+          if (_sendsOnRelease(_dictationBase)) {
+            _spokenPending = text;
+            scheduleMicrotask(_sendSpoken);
+          } else {
+            input.text = _dictationBase.isEmpty
+                ? text
+                : '$_dictationBase\n$text';
+          }
         },
       )..addListener(_dictationChanged);
+      _lifecycle = AppLifecycleListener(onResume: _checkDictation);
+      VoiceSettings.saved.addListener(_checkDictation);
+      _checkDictation();
+      unawaited(_readPreference());
     }
     widget.host.addListener(_changed);
     widget.host.store.addListener(_changed);
+    widget.host.addListener(_autoRead);
+    AutoRead.enabled.addListener(_autoReadSwitched);
+    _syncRunning();
+    unawaited(AutoRead.load());
     scroll.addListener(() {
       atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
+      widget.headerCollapsed?.value =
+          scroll.hasClients && scroll.position.pixels > 8;
     });
+    _watchModel();
     _readModel();
     _changed();
   }
 
+  // Selection changes made outside the settings sheet (an Undo after it
+  // closed) must reach the composer too.
+  void _watchModel() {
+    _modelSub?.cancel();
+    _modelSub = widget.host.settings.changes.listen((_) => _readModel());
+    _accountSub ??= ChatGptAccounts.changes.stream.listen((_) => _readModel());
+  }
+
+  /// Voice comes back once the text is gone (cleared or sent).
+  void _draftEmptied() {
+    if (input.text.isEmpty) _settleComposer();
+  }
+
+  void _draftChanged() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 800), _saveDrafts);
+  }
+
+  void _saveDrafts() {
+    _draftTimer?.cancel();
+    final now = drafts.all, store = widget.host.store;
+    for (final id in {...now.keys, ..._savedDrafts.keys}) {
+      final text = now[id] ?? '';
+      if (text == (_savedDrafts[id] ?? '')) continue;
+      unawaited(
+        store.saveDraft(id, text).then((_) {
+          // Only a stored text counts as saved; a failed one is tried again
+          // with the next edit and when the panel closes.
+          if (text.isEmpty) {
+            _savedDrafts.remove(id);
+          } else {
+            _savedDrafts[id] = text;
+          }
+        }, onError: (Object _) {}),
+      );
+    }
+  }
+
   void _dictationChanged() {
+    _sendSpoken();
     if (mounted) setState(() {});
+  }
+
+  void _sendSpoken() {
+    final spoken = _spokenPending;
+    if (spoken == null || dictation?.busy == true || !mounted) return;
+    _spokenPending = null;
+    input.text = spoken;
+    // Unless something else took the lane while the words were recognized.
+    if (_sendsOnRelease('')) unawaited(_send());
+  }
+
+  /// Releasing the pad sends straight away only when nothing else is in the
+  /// composer and the words go to this chat's own lane. Otherwise they wait
+  /// in the text field, as typed text.
+  bool _sendsOnRelease(String base) =>
+      mounted &&
+      base.isEmpty &&
+      attachments.isEmpty &&
+      !pickingAttachment &&
+      widget.onVoiceText == null &&
+      widget.onTaskText == null &&
+      widget.active &&
+      !widget.voiceBusy &&
+      !widget.externalTaskBusy &&
+      !widget.host.busy;
+
+  Future<void> _readPreference() async {
+    try {
+      final preferences = Preferences(await SharedPreferences.getInstance());
+      if (!mounted) return;
+      _preferences = preferences;
+      if (_preferVoice case final chosen?) {
+        // Chosen with the key before the stored choice could be read.
+        _choose(chosen);
+        return;
+      }
+      _preferVoice = preferences.composerVoice;
+      _settleComposer();
+    } catch (_) {
+      // Unreadable: typing stays, which always works.
+    }
+  }
+
+  void _choose(bool voice) {
+    _preferVoice = voice;
+    unawaited(_preferences?.saveComposerVoice(voice).catchError((Object _) {}));
+  }
+
+  /// Dictation is offered by default only once the speech service is known
+  /// to be set up.
+  void _checkDictation() {
+    if (dictation == null) return;
+    final check = ++_readyCheck;
+    unawaited(
+      _voiceSettings
+          .readForDictation()
+          .then((config) => config != null, onError: (Object _) => false)
+          .then((ready) {
+            if (!mounted || check != _readyCheck) return;
+            final was = _dictationReady;
+            _dictationReady = ready;
+            if (ready && was != true) _settleComposer();
+          }),
+    );
+  }
+
+  /// Shows the pad when the user's choice is voice and nothing needs the
+  /// text field: no draft or attachment to see, no call, no keyboard in use.
+  /// Only ever opens it; leaving it is the user's or a draft's doing.
+  void _settleComposer() {
+    if (!mounted ||
+        _mode.pad ||
+        dictation == null ||
+        widget.onVoiceText != null ||
+        _preferVoice != true ||
+        _dictationReady != true ||
+        input.text.isNotEmpty ||
+        attachments.isNotEmpty ||
+        pickingAttachment ||
+        _inputFocus.hasFocus) {
+      return;
+    }
+    _mode.open();
   }
 
   void _beginDictation() {
     if (widget.voiceBusy || !widget.active || widget.host.busy) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _showDictationHint = false);
     _dictationBase = input.text;
     unawaited(dictation?.begin(widget.language));
   }
 
+  Future<void> _dictationSettings() async {
+    try {
+      await showVoiceSettings(
+        context,
+        _voiceSettings,
+        dictationOnly: true,
+        language: widget.language,
+      );
+      _checkDictation();
+    } catch (_) {
+      if (!mounted) return;
+      NovaFloatingNotice.show(
+        context,
+        title: t(
+          '语音设置暂时读不到，过一会儿再试试。',
+          'I can’t read the speech settings right now. Try again in a moment.',
+        ),
+        tone: NovaNoticeTone.error,
+      );
+    }
+  }
+
+  /// Leaves [text], offered by another page, after the unsent draft.
   void appendDraft(String text, {required String conversationId}) {
     final current = conversationId == widget.conversationId;
-    final previous = current ? input.text : drafts[conversationId] ?? '';
-    final next = [
-      previous,
-      text,
-    ].where((part) => part.trim().isNotEmpty).join('\n\n');
-    if (current) {
-      prefill(next);
-    } else {
-      drafts[conversationId] = next;
-    }
+    if (current) unawaited(dictation?.cancel());
+    drafts.append(conversationId, text, offered: true);
+    _draftChanged();
+    if (current && mounted) setState(() {});
+  }
+
+  /// Unsent text or attachments the user would lose sight of if this
+  /// conversation were reused. [prefilled] text was never theirs.
+  bool hasDraft(String conversationId, {String? prefilled}) {
+    final text = drafts.text(conversationId);
+    return (text.trim().isNotEmpty && text != prefilled) ||
+        (attachmentDrafts[conversationId]?.isNotEmpty ?? false);
   }
 
   void prefillIfEmpty(String text) {
@@ -227,12 +564,38 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (mounted) setState(() {});
   }
 
+  /// Whether the conversation model is the on-device one; null until read or
+  /// when unreadable. The local-model hint shows only while it is.
+  bool? _onLocalModel;
+
+  /// Whether the one-time local-model hint is on screen; sending past it
+  /// records it as seen.
+  bool _localHintShown = false;
+
+  /// The on-device model of this conversation, kept loaded while the chat is on screen so the
+  /// first message does not wait for the weights (see [LocalRuntime.keepWarm]).
+  String? _localModelId, _warmModelId;
+  void Function()? _releaseWarm;
+
+  void _syncWarm() {
+    final id = widget.active ? _localModelId : null;
+    if (id == _warmModelId) return;
+    _releaseWarm?.call();
+    _releaseWarm = null;
+    _warmModelId = id;
+    if (id != null) _releaseWarm = LocalRuntime.instance.keepWarm(id);
+  }
+
   Future<void> _readModel() async {
     final host = widget.host;
-    bool? selected;
+    final seq = ++_readSeq;
+    bool? selected, onLocal;
+    String? localModel;
     try {
       final value = await host.settings.read();
       selected = value != null;
+      onLocal = value?.isLocal;
+      if (value != null && value.isLocal) localModel = value.model;
     } catch (_) {
       if (host.experienceModel != null) {
         try {
@@ -242,16 +605,176 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         }
       }
     }
-    if (mounted && identical(widget.host, host)) {
+    if (mounted && identical(widget.host, host) && seq == _readSeq) {
       setState(() {
         hasCustomModel = selected;
+        _onLocalModel = onLocal;
       });
+      _localModelId = localModel;
+      _syncWarm();
+    }
+  }
+
+  void _watchReserve(LocalChatPanel old) {
+    if (old.bottomReserve == widget.bottomReserve) return;
+    old.bottomReserve?.removeListener(_reserveChanged);
+    widget.bottomReserve?.addListener(_reserveChanged);
+  }
+
+  void _reserveChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _changed();
+  }
+
+  bool _followQueued = false;
+
+  bool _runningHere = false;
+  int _autoReadSeq = 0;
+
+  /// What the conversation held when the running turn began, so only a reply
+  /// that turn added is ever read.
+  int _turnStartMessages = 0;
+  Object? _turnStartLast;
+
+  bool get _isRunningHere =>
+      widget.host.busy &&
+      widget.host.activeConversationId == widget.conversationId;
+
+  List get _messages {
+    try {
+      return widget.host.store.conversation(widget.conversationId)['messages']
+          as List;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Takes the turn state as it is now (the panel, its host or its
+  /// conversation just changed): a turn already running counts as started now.
+  void _syncRunning() {
+    _runningHere = _isRunningHere;
+    if (_runningHere) _markTurnStart();
+  }
+
+  /// A reply replacing another (regenerate) keeps the count, so the last
+  /// message's identity counts too.
+  void _markTurnStart() {
+    final messages = _messages;
+    _turnStartMessages = messages.length;
+    _turnStartLast = messages.isEmpty ? null : _identity(messages.last);
+  }
+
+  static Object? _identity(Object? message) =>
+      message is Map ? message['time'] ?? message : message;
+
+  /// Turning the switch off silences what is being read at once.
+  void _autoReadSwitched() {
+    if (!AutoRead.enabled.value) _stopAutoRead();
+  }
+
+  /// A reply starting stops the last one being read; a reply finishing
+  /// cleanly is read aloud when [AutoRead] is on.
+  void _autoRead() {
+    final was = _runningHere, now = _runningHere = _isRunningHere;
+    if (was == now) return;
+    if (now) {
+      _markTurnStart();
+      _stopAutoRead();
+      return;
+    }
+    final speech = widget.speech;
+    if (speech == null ||
+        !AutoRead.enabled.value ||
+        !widget.active ||
+        widget.voiceBusy ||
+        dictating ||
+        !widget.host.lastTurnCompleted) {
+      return;
+    }
+    final messages = _messages;
+    // A turn that failed before anything was stored added nothing: the last
+    // reply is an old one, already read.
+    if (messages.isEmpty ||
+        (messages.length <= _turnStartMessages &&
+            _identity(messages.last) == _turnStartLast)) {
+      return;
+    }
+    final last = messages.last;
+    if (last is! Map ||
+        last['role'] != 'assistant' ||
+        last['error'] != null ||
+        last['nova_welcome'] == true ||
+        (last['tool_calls'] as List? ?? const []).isNotEmpty) {
+      return;
+    }
+    final pieces = AutoRead.pieces(
+      AutoRead.spoken(last['content'] as String? ?? ''),
+    );
+    if (pieces.isEmpty) return;
+    unawaited(_readAloud(speech, pieces, last['time']?.toString() ?? ''));
+  }
+
+  Future<void> _readAloud(
+    SpeechPlayer speech,
+    List<String> pieces,
+    String id,
+  ) async {
+    final seq = ++_autoReadSeq;
+    for (final (i, piece) in pieces.indexed) {
+      if (seq != _autoReadSeq || !AutoRead.enabled.value) return;
+      final result = await speech.speak(
+        AutoRead.tag,
+        piece,
+        id: '$id#$i',
+        // Switched off, or left for another conversation, while this clip
+        // waited behind another: it never starts.
+        proceed: () => seq == _autoReadSeq && AutoRead.enabled.value,
+      );
+      if (result.outcome == SpeechOutcome.completed) continue;
+      // Stopped by the user or busy with a call: the rest stays unread,
+      // quietly. Anything else is a failure nobody should have to guess at.
+      if (result.outcome == SpeechOutcome.unavailable ||
+          result.outcome == SpeechOutcome.failed) {
+        _autoReadFailed(result);
+      }
+      return;
+    }
+  }
+
+  void _autoReadFailed(SpeechResult result) {
+    debugPrint(
+      '[NovaSpeech] auto-read ${result.outcome.name}'
+      '${result.code == null ? '' : ' (${result.code})'}',
+    );
+    if (AutoRead.failureNoticed || !mounted) return;
+    AutoRead.failureNoticed = true;
+    NovaFloatingNotice.show(
+      context,
+      title:
+          ttsFailureText(result.code, t) ??
+          t(
+            '这条回复没能朗读出来，请在语音设置里检查朗读声音。',
+            'Couldn’t read that reply aloud. Check the read-aloud voice in voice settings.',
+          ),
+      tone: NovaNoticeTone.error,
+    );
+  }
+
+  void _stopAutoRead() {
+    _autoReadSeq++;
+    final speech = widget.speech;
+    if (speech != null && speech.tag == AutoRead.tag) {
+      unawaited(speech.stop());
     }
   }
 
   void _changed() {
-    if (mounted && atBottom) {
+    // Several notices can land in one frame; one jump follows them all.
+    if (mounted && atBottom && !_followQueued) {
+      _followQueued = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        _followQueued = false;
         if (mounted && scroll.hasClients) {
           scroll.jumpTo(scroll.position.maxScrollExtent);
         }
@@ -262,66 +785,456 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   @override
   void didUpdateWidget(covariant LocalChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
+    _watchReserve(oldWidget);
+    if (!widget.active && oldWidget.active) {
+      unawaited(dictation?.cancel());
+      _stopAutoRead();
+    }
+    if (widget.active && !oldWidget.active) _checkDictation();
+    if (widget.language != oldWidget.language ||
+        widget.active && !oldWidget.active) {
+      _loadIdeas();
+    }
     if (oldWidget.host != widget.host) {
       unawaited(dictation?.cancel());
       oldWidget.host.removeListener(_changed);
       oldWidget.host.store.removeListener(_changed);
+      oldWidget.host.removeListener(_autoRead);
+      widget.host.addListener(_autoRead);
+      _stopAutoRead();
+      _syncRunning();
       widget.host.addListener(_changed);
       widget.host.store.addListener(_changed);
+      _watchModel();
     }
     if (oldWidget.conversationId != widget.conversationId) {
+      // Another conversation: what was being read is not this one's.
+      _stopAutoRead();
+      _syncRunning();
       unawaited(dictation?.cancel());
-      drafts[oldWidget.conversationId] = input.text;
-      input.text = drafts[widget.conversationId] ?? '';
+      _mode.reset();
+      drafts.show(widget.conversationId);
+      _settleComposer();
+      atBottom = true;
+      _changed();
+    } else if (oldWidget.onVoiceText != null && widget.onVoiceText == null) {
+      // The call that owned the composer has ended.
+      _settleComposer();
+      // Back from a call: open on what was just said, not where the list was left.
+      atBottom = true;
+      _changed();
+    } else if (widget.active && !oldWidget.active) {
+      // Back on the chat: show the latest message.
       atBottom = true;
       _changed();
     }
+    if (widget.active != oldWidget.active) _syncWarm();
     if (oldWidget.host != widget.host ||
         oldWidget.modelRevision != widget.modelRevision) {
+      // Another host's model is unknown until read: no hint meanwhile.
+      if (oldWidget.host != widget.host) _onLocalModel = null;
       _readModel();
     }
   }
 
   @override
   void dispose() {
-    _copyTimer?.cancel();
+    _releaseWarm?.call();
+    _saveDrafts();
+    widget.bottomReserve?.removeListener(_reserveChanged);
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
+    widget.host.removeListener(_autoRead);
+    AutoRead.enabled.removeListener(_autoReadSwitched);
+    _stopAutoRead();
+    _modelSub?.cancel();
+    _accountSub?.cancel();
+    _lifecycle?.dispose();
+    VoiceSettings.saved.removeListener(_checkDictation);
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
+    _mode.dispose();
+    _inputFocus.removeListener(_settleComposer);
+    input.removeListener(_draftEmptied);
+    _inputFocus.dispose();
     input.dispose();
     scroll.dispose();
     super.dispose();
   }
 
+  /// The one approval path of this composer: typed, spoken and shared
+  /// messages all reach tools through it, so a misheard utterance can change
+  /// nothing on its own that a typed one could not.
   Future<bool> _approve(ApprovalOffer offer) async {
     if (!mounted) return false;
-    return await showLocalDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('允许 ${offer.tool}？'),
-            content: SingleChildScrollView(
-              child: Text(
-                '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n批准仅对此次参数有效，两分钟后过期。',
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('拒绝'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('允许一次'),
+    // The dialog waits in the app; outside it nobody would see the request.
+    String? noticeId;
+    if (!appInForeground()) {
+      final notice = TaskOutcomeNotifier.approvalNotice(
+        widget.host.activeConversationId ?? 'approval',
+        offer.tool,
+        widget.language,
+      );
+      unawaited(ScheduleWake.notify(notice.id, notice.title, notice.body));
+      noticeId = notice.id;
+    }
+    final action = toolLabel(offer.tool, language: widget.language);
+    final args = offer.arguments;
+    final target = switch (offer.tool) {
+      'notion.append' => args['page'],
+      'notion.create_page' => args['parent'],
+      _ => null,
+    };
+    final pageTitle = target is String && target.trim().isNotEmpty
+        ? await widget.notionPageTitle?.call(target)
+        : null;
+    if (!mounted) return false;
+    final described = connectorApproval(
+      offer.tool,
+      args,
+      widget.language,
+      pageTitle: pageTitle,
+      priorUnknown: offer.priorUnknown,
+      schedule: args['id'] is String && offer.tool.startsWith('schedule.')
+          ? widget.scheduleRule?.call(args['id'] as String)
+          : null,
+    );
+    // A delete or resume the phone cannot show the rule for is not asked
+    // about: the user could not tell what they would be allowing.
+    if (described == null && offer.tool.startsWith('schedule.')) {
+      if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
+      return false;
+    }
+    try {
+      return await showLocalDialog<bool>(
+            context: context,
+            builder: (context) => described != null
+                ? AlertDialog(
+                    title: Text(described.title),
+                    content: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            t('只对这一次有效', 'This time only'),
+                            textAlign: TextAlign.center,
+                          ),
+                          if (described.warning != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              described.warning!,
+                              key: const ValueKey('approval.prior_unknown'),
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ],
+                          if (described.preview.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: ConnectorPreviewText(
+                                card: described,
+                                language: widget.language,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        key: const ValueKey('approval.deny'),
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(t('不允许', 'Don’t allow')),
+                      ),
+                      FilledButton(
+                        key: const ValueKey('approval.allow'),
+                        onPressed: () => Navigator.pop(context, true),
+                        child: Text(described.verb),
+                      ),
+                    ],
+                  )
+                : AlertDialog(
+                    title: Text(t('允许「$action」？', 'Allow “$action”?')),
+                    content: SingleChildScrollView(
+                      child: Text(
+                        '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n${t('批准仅对此次参数有效，两分钟后过期。', 'This approval covers these details only and expires in two minutes.')}',
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(t('拒绝', 'Deny')),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: Text(t('允许一次', 'Allow once')),
+                      ),
+                    ],
+                  ),
+          ) ??
+          false;
+    } finally {
+      // Answered, expired or cancelled: the request no longer waits.
+      if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
+    }
+  }
+
+  bool get dictating => dictation?.busy == true;
+  Future<void> cancelDictation() async => dictation?.cancel();
+
+  /// Photos are offered only where the reply runs on this phone's model.
+  bool get _imagesOffered => widget.onTaskText == null;
+
+  Future<void> _openAttachMenu() async {
+    final images = _imagesOffered;
+    final imageRoom = _draftImages.length < _maxImages;
+    final fileRoom = _draftFiles.length < _maxFiles;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (images) ...[
+                ListTile(
+                  key: const ValueKey('attach-camera'),
+                  enabled: imageRoom,
+                  leading: const Icon(LucideIcons.camera),
+                  title: Text(t('拍照', 'Take photo')),
+                  onTap: () => Navigator.pop(context, 'camera'),
+                ),
+                ListTile(
+                  key: const ValueKey('attach-photos'),
+                  enabled: imageRoom,
+                  leading: const Icon(LucideIcons.image),
+                  title: Text(t('相册', 'Photos')),
+                  subtitle: Text(
+                    t('每条最多 $_maxImages 张', 'Up to $_maxImages per message'),
+                  ),
+                  onTap: () => Navigator.pop(context, 'photos'),
+                ),
+              ],
+              ListTile(
+                key: const ValueKey('attach-file'),
+                enabled: fileRoom,
+                leading: const Icon(LucideIcons.fileText),
+                title: Text(t('文件', 'File')),
+                subtitle: Text(
+                  t(
+                    'PDF、表格、文本，每个不超过 25 MiB',
+                    'PDF, sheets or text, up to 25 MiB each',
+                  ),
+                ),
+                onTap: () => Navigator.pop(context, 'file'),
               ),
             ],
           ),
-        ) ??
-        false;
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'camera':
+        await _pickImages(ImageSource.camera);
+      case 'photos':
+        await _pickImages(ImageSource.gallery);
+      case 'file':
+        await _pickAttachment();
+    }
   }
 
-  Future<void> cancelDictation() async => dictation?.cancel();
+  /// Whether the chosen model can take photos. A clear no stops here with a
+  /// way to change models; an unknown model is let through with one notice.
+  Future<bool> _visionAllowed() async {
+    ModelConfiguration? config;
+    try {
+      config = await widget.host.settings.read();
+    } catch (_) {}
+    final support = await visionSupportFor(config);
+    if (!mounted) return false;
+    if (support == VisionSupport.supported) return true;
+    final model = config?.model;
+    if (support == VisionSupport.unknown && model != null) {
+      if (_unknownVisionShown.add(model)) {
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '还不确定「$model」能不能看图',
+            'I’m not sure “$model” can read images',
+          ),
+          detail: t(
+            '如果回复和图片对不上，换一个支持看图的模型',
+            'If the reply misses the picture, switch to a model with vision',
+          ),
+          tone: NovaNoticeTone.warning,
+        );
+      }
+      return true;
+    }
+    final change = await showLocalDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('vision-unsupported'),
+        title: Text(t('当前模型看不了图片', 'This model can’t read images')),
+        content: Text(
+          model == null
+              ? t(
+                  '现在用的是体验服务，只支持文字。配置一个支持「看图」的模型后就能发图片了。',
+                  'The trial service is text only. Set up a model with vision to send images.',
+                )
+              : t(
+                  '「$model」不支持识别图片。换一个支持「看图」的模型就能发图片了。',
+                  '“$model” can’t read images. Switch to a model with vision to send them.',
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(t('知道了', 'OK')),
+          ),
+          if (widget.onChooseModel != null)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(t('换模型', 'Change model')),
+            ),
+        ],
+      ),
+    );
+    if (change == true && mounted) widget.onChooseModel?.call();
+    return false;
+  }
+
+  Future<void> _pickImages(ImageSource source) async {
+    final workspace = widget.host.tools?.registry.workspace;
+    if (workspace == null || pickingAttachment) return;
+    if (!await _visionAllowed() || !mounted) return;
+    final origin = widget.conversationId;
+    final room = _maxImages - _draftImages.length;
+    if (room <= 0) return;
+    setState(() => pickingAttachment = true);
+    var failed = false;
+    try {
+      // The system picker resizes and re-encodes, which also turns HEIC into
+      // JPEG; 1280 px keeps a few photos well within one request.
+      const side = 1280.0, quality = 75;
+      final picked = source == ImageSource.camera || room == 1
+          ? [
+              ?await _picker.pickImage(
+                source: source,
+                maxWidth: side,
+                maxHeight: side,
+                imageQuality: quality,
+                requestFullMetadata: false,
+              ),
+            ]
+          : await _picker.pickMultiImage(
+              maxWidth: side,
+              maxHeight: side,
+              imageQuality: quality,
+              limit: room,
+              requestFullMetadata: false,
+            );
+      // Pictures of one message share one request: new ones get what the
+      // pictures already attached leave, split evenly.
+      var held = 0;
+      for (final image in _draftImages) {
+        try {
+          held += (await workspace.documentSnapshot(
+            image['path'] as String,
+          )).length;
+        } catch (_) {}
+      }
+      final adding = picked.take(room).length;
+      final left = (requestImageBytes - held) ~/ (adding < 1 ? 1 : adding);
+      final share = left < sendableImageBytesFor(adding)
+          ? (left < 32 * 1024 ? 32 * 1024 : left)
+          : sendableImageBytesFor(adding);
+      for (final file in picked.take(room)) {
+        try {
+          final saved = await workspace.importImage(
+            await sendableImage(await file.readAsBytes(), maxBytes: share),
+          );
+          attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
+        } catch (_) {
+          failed = true;
+        }
+      }
+    } catch (_) {
+      failed = true;
+    } finally {
+      if (mounted) setState(() => pickingAttachment = false);
+      _showAttachments();
+    }
+    if (failed && mounted) {
+      NovaFloatingNotice.show(
+        context,
+        title: t('有图片没能读取', 'Some images couldn’t be read'),
+        detail: t(
+          '可以发 JPG、PNG、WebP、GIF，每张不超过 10 MiB',
+          'Send JPG, PNG, WebP or GIF, up to 10 MiB each',
+        ),
+        tone: NovaNoticeTone.error,
+      );
+    }
+  }
+
+  /// Attachments are seen and sent from the text field, not the pad.
+  void _showAttachments() {
+    if (mounted && attachments.isNotEmpty) _mode.close();
+  }
+
+  Future<Uint8List> _loadImage(String path) {
+    final workspace = widget.host.tools?.registry.workspace;
+    return workspace == null
+        ? Future.error(StateError('no workspace'))
+        : workspace.documentSnapshot(path);
+  }
+
+  /// Puts something shared from outside the app into this conversation and
+  /// sends it. While Nova is busy it waits in the composer as a draft the
+  /// user can see. Returns false, changing nothing, when the composer already
+  /// holds a draft of its own.
+  /// Whether [acceptShared] would take something now.
+  bool get canAcceptShared =>
+      mounted &&
+      !pickingAttachment &&
+      input.text.trim().isEmpty &&
+      attachments.isEmpty;
+
+  Future<bool> acceptShared(
+    String text,
+    List<Map<String, dynamic>> files,
+  ) async {
+    if (!canAcceptShared) return false;
+    // What came from outside is shown, never hidden behind the pad.
+    _mode.close();
+    setState(() {
+      input.text = text;
+      attachments
+        ..addAll(files.where((f) => f['kind'] == 'image').take(_maxImages))
+        ..addAll(files.where((f) => f['kind'] != 'image').take(4));
+    });
+    if (!widget.host.busy &&
+        !widget.voiceBusy &&
+        !widget.externalTaskBusy &&
+        widget.onVoiceText == null &&
+        dictation?.busy != true) {
+      unawaited(_send());
+    }
+    return true;
+  }
 
   Future<void> _pickAttachment() async {
     final workspace = widget.host.tools?.registry.workspace;
@@ -341,19 +1254,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       attachmentDrafts.putIfAbsent(origin, () => []).add(saved);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                '无法导入文件。仅支持 PDF、XLSX、CSV、TXT、MD、JSON，每个不超过 25 MiB；不接受符号链接。',
-                'Could not import. Use PDF, XLSX, CSV, TXT, MD or JSON, at most 25 MiB each; no symlinks.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t('这个文件我打不开', 'I can’t open that file'),
+          detail: t(
+            '可以发 PDF、XLSX、CSV、TXT、MD、JSON，每个不超过 25 MiB',
+            'Send PDF, XLSX, CSV, TXT, MD or JSON, up to 25 MiB each',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
       if (mounted) setState(() => pickingAttachment = false);
+      _showAttachments();
     }
   }
 
@@ -369,10 +1282,83 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       !pickingAttachment &&
       dictation?.busy != true;
 
+  /// Nova opens an empty main chat itself instead of waiting to be asked.
+  void _openChat() {
+    final ideas = _ideas;
+    if (ideas == null || _openingChat || !canSendSharedIdea) return;
+    final topics = ideas.topics(widget.language);
+    if (topics.isEmpty) return;
+    _openingChat = true;
+    final store = widget.host.store;
+    unawaited(
+      store
+          .writeOpening(
+            NovaOpening.compose(
+              topics,
+              language: widget.language,
+              now: DateTime.now(),
+            ),
+          )
+          .then<void>(
+            (_) {},
+            onError: (Object _) {
+              // The empty chat stays usable; a later visit tries again.
+            },
+          )
+          .whenComplete(() => _openingChat = false),
+    );
+  }
+
+  /// The opening can still be answered: nothing has followed it.
+  bool get _openingOnly => emptyIdeaOpening(
+    widget.host.store.conversation(widget.conversationId)['messages'] as List,
+  );
+
+  void _loadIdeas() {
+    final ideas = _ideas;
+    if (ideas != null && widget.active) unawaited(ideas.load(widget.language));
+  }
+
   Future<void> sendSharedIdea(String text) async {
     if (!canSendSharedIdea) return;
     atBottom = true;
-    await widget.host.send(ConversationStore.mainId, text, approve: _approve);
+    await widget.host.send(
+      ConversationStore.mainId,
+      text,
+      approve: _approve,
+      language: widget.language,
+    );
+  }
+
+  /// Sends [text] into this chat as the user, with the usual approvals; for
+  /// the developer test cases.
+  Future<void> sendPreset(String text) async {
+    if (!mounted) return;
+    void tell(String zh, String en) => NovaFloatingNotice.show(
+      context,
+      title: t(zh, en),
+      tone: NovaNoticeTone.info,
+    );
+    if (widget.host.busy) {
+      tell(
+        '另一项任务正在处理，等它结束再试。',
+        'Another task is running. Try again when it finishes.',
+      );
+      return;
+    }
+    atBottom = true;
+    try {
+      await widget.host.send(
+        widget.conversationId,
+        text,
+        approve: _approve,
+        language: widget.language,
+      );
+    } catch (_) {
+      if (mounted) {
+        tell('这条没发出去，等一下再试试。', 'That didn’t send. Try again in a moment.');
+      }
+    }
   }
 
   Future<void> _send() async {
@@ -384,29 +1370,28 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (pickingAttachment) return;
     final origin = widget.conversationId;
     if (dictation?.busy == true) return;
+    // Only a message actually sent puts the one-time hint away.
+    final hintShown = _localHintShown;
     if (widget.onVoiceText != null) {
       final text = input.text.trim();
       if (text.isNotEmpty) {
         try {
           await widget.onVoiceText!(text);
+          if (hintShown) unawaited(host.store.markLocalHintSeen());
           if (mounted) {
-            if (widget.conversationId == origin) {
-              if (input.text.trim() == text) input.clear();
-            } else if (drafts[origin]?.trim() == text) {
-              drafts[origin] = '';
-            }
+            final kept = drafts.text(origin);
+            if (kept.trim() == text) drafts.sent(origin, kept);
           }
         } catch (_) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  t(
-                    '暂未发送，语音回复仍在结束中。草稿已保留，请稍后重试。',
-                    'Not sent. Wait for the voice response to finish, then retry. Your draft is preserved.',
-                  ),
-                ),
+            NovaFloatingNotice.show(
+              context,
+              title: t(
+                '我还在说上一句，等我说完再发',
+                'I’m still finishing my last sentence',
               ),
+              detail: t('草稿给你留着', 'Send it once I’m done; your draft is kept'),
+              tone: NovaNoticeTone.warning,
             );
           }
         }
@@ -414,53 +1399,85 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       return;
     }
     if (host.busy) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            t(
-              '另一项任务正在处理，草稿已保留，请稍后发送。',
-              'Another task is running. Your draft is kept; send it when that task finishes.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: t(
+          '另一项任务正在处理，草稿已保留，请稍后发送。',
+          'Another task is running. Your draft is kept; send it when that task finishes.',
         ),
+        tone: NovaNoticeTone.warning,
       );
       return;
     }
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    if (hintShown) unawaited(host.store.markLocalHintSeen());
+    // A receipt belongs to the message that set the name.
+    if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
+    final given = widget.onUserName == null || draft.isEmpty
+        ? null
+        : userNameFrom(draft, askedName: _askedName(origin));
+    if (given != null) {
+      try {
+        await widget.onUserName!(given);
+      } catch (_) {
+        // Not saved; the model can still ask or save it itself.
+      }
+      if (!mounted) return;
+    }
+    final images = files.where((file) => file['kind'] == 'image').toList();
+    final documents = files.where((file) => file['kind'] != 'image').toList();
+    // The model may have changed since the photos were picked.
+    if (images.isNotEmpty && !await _visionAllowed()) return;
+    if (!mounted) return;
     final text = [
       if (draft.isNotEmpty) draft,
-      if (files.isNotEmpty)
-        '$localAttachmentHeader${files.map((file) => file['path']).join('\n')}',
+      if (documents.isNotEmpty)
+        '$localAttachmentHeader${documents.map((file) => file['path']).join('\n')}',
     ].join('\n\n');
     atBottom = true;
     final before = (host.store.conversation(origin)['messages'] as List).length;
     input.clear();
+    _mode.sent();
+    // Like the text, attachments leave the composer the moment they are sent
+    // and come back only if the message never reached the conversation.
+    attachmentDrafts[origin]?.removeWhere(files.contains);
+    _settleComposer();
+    setState(() {});
+    void restoreAttachments() {
+      final kept = attachmentDrafts.putIfAbsent(origin, () => []);
+      for (final file in files) {
+        if (!kept.contains(file)) kept.add(file);
+      }
+      if (mounted) setState(() {});
+    }
+
     try {
       final sendTask = widget.onTaskText;
       if (sendTask == null) {
-        await host.send(origin, text, approve: _approve);
+        await host.send(
+          origin,
+          text,
+          approve: _approve,
+          images: images,
+          language: widget.language,
+        );
       } else {
         await sendTask(text, _approve);
       }
     } catch (_) {
+      restoreAttachments();
       if (!mounted) return;
-      if (widget.conversationId == origin) {
-        if (input.text.isEmpty) input.text = draft;
-      } else if ((drafts[origin] ?? '').isEmpty) {
-        drafts[origin] = draft;
-      }
+      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                '暂未发送，草稿已保留，请稍后重试。',
-                'Not sent. Your draft is preserved; try again shortly.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '这条没发出去，草稿还在，等一下再试试。',
+            'That didn’t send. Your draft is still here; try again in a moment.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
       return;
@@ -470,16 +1487,62 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final stored = messages
         .skip(before)
         .any((m) => m['role'] == 'user' && m['content'] == text);
-    if (stored) {
-      attachmentDrafts[origin]?.removeWhere(files.contains);
-      if (mounted) setState(() {});
-    } else if (mounted && host.error != null) {
-      if (widget.conversationId == origin) {
-        if (input.text.isEmpty) input.text = draft;
-      } else if ((drafts[origin] ?? '').isEmpty) {
-        drafts[origin] = draft;
-      }
+    if (!stored) restoreAttachments();
+    if (!stored && mounted && host.error != null) {
+      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
     }
+  }
+
+  /// 「以后叫你小雨 · 改」 under the message that set the name: the change is
+  /// done, and one tap changes or undoes it.
+  Widget _nameReceipt(String name) => Center(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('chat.nameReceipt'),
+          onTap: () => unawaited(
+            editUserName(
+              context,
+              store: UserNameStore.shared,
+              language: widget.language,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: Text.rich(
+              TextSpan(
+                text: t('以后叫你$name · ', 'I’ll call you $name · '),
+                children: [
+                  TextSpan(
+                    text: t('改', 'Change'),
+                    style: TextStyle(
+                      color: Nova.accentInk,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              style: TextStyle(color: Nova.secondary, fontSize: 12.5),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// Whether the message just before this one is a reply asking what to
+  /// call the user, so a bare 我是小雨 answers it. A question the user has
+  /// already answered or talked past does not count.
+  bool _askedName(String conversationId) {
+    final messages =
+        widget.host.store.conversation(conversationId)['messages'] as List;
+    final last = messages.isEmpty ? null : messages.last;
+    if (last is! Map || last['role'] != 'assistant') return false;
+    return askedForUserName('${last['content'] ?? ''}');
   }
 
   bool _experienceCodeError(String code) => const {
@@ -498,12 +1561,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         'model_http_403',
         'experience_attachments_unsupported',
         'experience_quota_exceeded',
+        'model_vision_unsupported',
+        'local_model_missing',
+        'local_model_unsupported',
       }.contains(code);
+
+  /// Nothing to chat with yet: no experience code and no model of one's own.
+  bool _noModelError(String code) =>
+      code == 'experience_enrollment_required' ||
+      code == 'model_settings_required';
 
   String _error(String code) => switch (code) {
     'experience_enrollment_required' => t(
-      '兑换体验码或配置自己的模型，即可开始对话。',
-      'Redeem an experience code or set up your own model to start chatting.',
+      '还没有可用的模型哦！',
+      'No model to chat with yet!',
     ),
     'experience_enrollment_inactive' || 'experience_invalid_token' => t(
       '体验资格已失效，可以重新兑换或配置自己的模型。',
@@ -512,6 +1583,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     'experience_attachments_unsupported' => t(
       '体验服务仅支持文字。请移除附件，或配置自己的模型。',
       'Experience chat is text only. Remove attachments or set up your own model.',
+    ),
+    'model_vision_unsupported' => t(
+      '这个模型看不了图片。换一个支持「看图」的模型再发。',
+      'This model can’t read images. Switch to a model with vision and send again.',
+    ),
+    'images_too_large' => t(
+      '这条的图片太大了，少选几张再发。',
+      'These images are too large together. Send fewer at a time.',
     ),
     'experience_quota_exceeded' => t(
       '体验额度已用完。',
@@ -522,43 +1601,44 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'Shorten the message and try again.',
     ),
     'experience_text_busy' => t(
-      '体验服务正在处理另一条消息，请稍后重试。',
-      'The experience service is processing another message. Try again shortly.',
+      '我还在回上一条，稍等一下再发。',
+      'I’m still answering the last one. Send this in a moment.',
     ),
     'experience_text_upstream_unavailable' ||
     'experience_gateway_unavailable' ||
     'experience_unavailable' => t(
-      '体验服务暂时不可用，请稍后重试。',
-      'The experience service is temporarily unavailable. Try again shortly.',
+      '体验服务这会儿有点挤，稍等一下再发。',
+      'The trial service is busy right now. Try again in a moment.',
     ),
     'experience_rate_limited' => t(
-      '体验服务暂时受限，请稍后重试。',
-      'The experience service is temporarily rate limited. Try again shortly.',
+      '体验额度暂时用得差不多了，晚点再来，或者换成自己的模型服务。',
+      'The trial allowance is nearly used up for now. Come back later, or switch to your own model service.',
     ),
     'provider_credential_missing' || 'invalid_model_settings' => t(
       '自配模型缺少有效密钥，请检查模型设置。',
       'Your model needs a valid key. Check the model settings.',
     ),
-    'model_settings_required' => t(
-      '先选择一个模型，就可以开始对话。',
-      'Choose a model to start chatting.',
-    ),
+    'model_settings_required' => t('还没有可用的模型哦！', 'No model to chat with yet!'),
     'background_expired' => t(
       '系统已结束后台执行，已保存进度。回到这里可继续。',
       'iOS ended background execution. Progress was saved; continue here.',
     ),
     'process_interrupted' => t(
-      '上次运行被系统中断，进度已恢复。已执行的操作不会自动重复。',
-      'The previous run was interrupted. Saved progress was restored without replaying actions.',
+      '上次被系统打断了，进度已经找回来。做过的操作不会再做一遍。',
+      'Last time I was interrupted. Progress is back, and nothing already done will be repeated.',
     ),
     'tool_execution_incomplete' => t(
       '操作未完成，请查看操作结果。',
       'The operation did not complete. See its result.',
     ),
     'cancelled' => t('已停止生成', 'Response stopped'),
+    'empty_response' => t(
+      '模型这次没有写出文字回复。',
+      'The model didn’t write a text reply this time.',
+    ),
     'model_timeout' => t(
-      '模型长时间没有新输出，本次已中断。可以继续让 Nova 完成。',
-      'The model stopped sending output. You can ask Nova to continue.',
+      '模型半天没回应，我先停下了。说「继续」我接着做。',
+      'The model went quiet, so I stopped. Say “continue” and I’ll pick it up.',
     ),
     'model_settings_unavailable' => t(
       '暂时无法读取模型设置。',
@@ -573,24 +1653,26 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'The network is unavailable. Progress was saved.',
     ),
     'model_http_401' || 'model_http_403' => t(
-      '模型服务拒绝访问，请检查密钥与服务权限。',
-      'The model provider refused access. Check its key and permissions.',
+      '模型服务不认这把钥匙。去「设置 › 模型服务」看看密钥对不对。',
+      'The model service didn’t accept the key. Check it in Settings › Model services.',
     ),
     'model_http_429' => t(
-      '模型服务暂时限流或额度不足，请稍后重试。',
-      'The model provider is rate limited or out of quota. Try later.',
+      '模型服务那边有点忙，或者额度用完了。过一会儿再试，或者换个服务。',
+      'The model service is busy or out of quota. Try again later, or switch services.',
     ),
     'invalid_model_response' => t(
-      '模型服务返回了无法处理的结果，未执行其中的操作。',
-      'The model provider returned an invalid result. No actions from it were executed.',
+      '模型服务回了一段我看不懂的内容，我没有照着做。',
+      'The model service sent back something I couldn’t read, so I didn’t act on it.',
     ),
     'model_request_failed' => t(
-      '模型服务连接中断，本次未完成。',
-      'The model provider connection was interrupted.',
+      '刚才和模型服务断线了，这次没做完。说「继续」我接着来。',
+      'I lost the connection to the model service before finishing. Say “continue” and I’ll pick it up.',
     ),
     'model_output_limit' => t(
-      '这次生成达到模型输出上限，请让 Nova 分步完成。',
-      'This generation reached the model output limit. Ask Nova to build it in steps.',
+      named('这次生成达到模型输出上限，请让 Nova 分步完成。'),
+      named(
+        'This generation reached the model output limit. Ask Nova to build it in steps.',
+      ),
     ),
     'tool_denied' => t(
       '你拒绝了一步操作，这次就停在这里。要换种方式可以告诉我。',
@@ -601,8 +1683,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'The task stopped partway through. Dispatched steps are accounted for; check them in the app before running again.',
     ),
     'tool_outcome_unknown' => t(
-      '这一步的结果没有确认，我没有重试。可以看下面的步骤核对。',
-      'The result of this step was not confirmed, and I did not retry. Check the steps below.',
+      '这一步做没做成我拿不准，就没有重试。你可以看看下面的步骤。',
+      'I’m not sure this step went through, so I didn’t retry it. Have a look at the steps below.',
     ),
     'tool_failed' => t(
       '这一步没有完成，原因在下面的步骤里。',
@@ -624,33 +1706,26 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       '已达到本轮操作上限，可以继续对话。',
       'This turn reached its action limit. You can continue chatting.',
     ),
+    _ when code.startsWith('local_model_') && hasReasonCopy(code) => reasonCopy(
+      code,
+      language: widget.language,
+    ),
     _ => t(
-      '这次执行未完成，已保留当前进度。',
-      'This run did not complete. Its progress was saved.',
+      '这次没做完，进度都留着。说「继续」我接着来。',
+      'I didn’t finish this time, but the progress is saved. Say “continue” and I’ll pick it up.',
     ),
   };
 
-  Future<void> _openArtifact(String pathOrId) async {
-    try {
-      await widget.host.tools!.registry.workspace!.openFile(pathOrId);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t('暂时无法打开作品，请重试', 'Could not open this artifact. Try again.'),
-            ),
-          ),
-        );
-      }
-    }
-  }
+  Future<void> _openArtifact(String pathOrId) => openArtifact(
+    context,
+    widget.host.tools?.registry.workspace,
+    pathOrId,
+    widget.language,
+  );
 
-  /// A tool result as a timeline step, plus the card that opens the page or
-  /// artifact it saved (shown after the run, never inside it).
-  ({ToolStep step, Widget? card, String? taskId}) _toolResult(
+  /// A tool result as a timeline step, plus the page or artifact it saved.
+  ({ToolStep step, ReplyFile? file, String? taskId}) _toolResult(
     Map message, {
-    Set<String>? seenPreviews,
     ToolTarget? target,
   }) {
     String status = '';
@@ -699,40 +1774,65 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       targetKey: target?.key,
       data: stepData,
     );
-    if (status != 'completed' ||
-        preview == null ||
-        widget.host.tools?.registry.workspace == null ||
-        (seenPreviews != null && !seenPreviews.add(previewKey!))) {
-      return (step: step, card: null, taskId: taskId);
+    final file =
+        status != 'completed' ||
+            preview == null ||
+            widget.host.tools?.registry.workspace == null
+        ? null
+        : (
+            key: previewKey!,
+            target: preview,
+            name: title ?? t('打开页面', 'Open page'),
+          );
+    return (step: step, file: file, taskId: taskId);
+  }
+
+  /// A stored `phone_call` result as a card; null for a refused or broken one,
+  /// which stays a plain step.
+  CallCardState? _callResult(Map message, List messages) {
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'];
+      if (result['status'] != 'completed' || data is! Map) return null;
+      return CallCardState.fromResult(
+        data,
+        t,
+        callee: _calledParty(messages, message['tool_call_id']),
+      );
+    } catch (_) {
+      return null;
     }
-    final openTarget = preview;
-    return (
-      step: step,
-      taskId: taskId,
-      card: Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Material(
-          color: Nova.cell,
-          borderRadius: BorderRadius.circular(18),
-          child: ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            leading: const Icon(CupertinoIcons.doc_richtext, color: Nova.mint),
-            title: Text(
-              title ?? t('打开页面', 'Open page'),
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(t('已保存 · 点此打开', 'Saved · Tap to open')),
-            trailing: const Icon(
-              CupertinoIcons.arrow_up_right_square,
-              size: 20,
-            ),
-            onTap: () => _openArtifact(openTarget),
-          ),
-        ),
-      ),
-    );
+  }
+
+  /// Who the model asked to call, for results stored without a callee.
+  static String _calledParty(List messages, Object? callId) {
+    for (final m in messages) {
+      final calls = m is Map ? m['tool_calls'] : null;
+      if (calls is! List) continue;
+      for (final call in calls) {
+        if (call is! Map || call['id'] != callId) continue;
+        final raw = (call['function'] as Map?)?['arguments'];
+        try {
+          final args = raw is String ? jsonDecode(raw) : raw;
+          if (args is! Map) return '';
+          for (final key in ['callee', 'number']) {
+            final value = args[key];
+            if (value is String && value.trim().isNotEmpty) return value.trim();
+          }
+        } catch (_) {}
+        return '';
+      }
+    }
+    return '';
+  }
+
+  static String _calleeArgument(String arguments) {
+    try {
+      final callee = (jsonDecode(arguments) as Map)['callee'];
+      return callee is String ? callee.trim() : '';
+    } catch (_) {
+      return '';
+    }
   }
 
   bool get _lastTaskStopped {
@@ -781,6 +1881,171 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         reply > user &&
         messages[reply]['time'] == message['time'];
   }
+
+  /// Why the latest turn could not read the weather, when connecting Weather
+  /// would fix it: `weather_not_connected` or `location_off`.
+  String? _weatherBlocked(List messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message is! Map || message['role'] == 'user') return null;
+      if (message['tool_name'] != 'weather_now') continue;
+      try {
+        final result = jsonDecode(message['content'] as String) as Map;
+        final data = result['data'] is Map ? result['data'] as Map : result;
+        final reason = data['reason'];
+        if (data['available'] == false &&
+            (reason == 'weather_not_connected' || reason == 'location_off')) {
+          return reason as String;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// The final reply of each turn that read the weather, with where Apple
+  /// Weather's legal attribution lives. WeatherKit data is shown with it.
+  Map<int, Map> _weatherReplies(List messages) {
+    final replies = <int, Map>{};
+    Map? legal;
+    int? reply;
+    void close() {
+      if (legal != null && reply != null) replies[reply!] = legal!;
+      legal = null;
+      reply = null;
+    }
+
+    for (var i = 0; i < messages.length; i++) {
+      final m = messages[i];
+      if (m is! Map) continue;
+      if (m['role'] == 'user') {
+        close();
+      } else if (m['tool_name'] == 'weather_now') {
+        try {
+          final result = jsonDecode(m['content'] as String) as Map;
+          final data = result['data'] is Map ? result['data'] as Map : result;
+          if (data['available'] == true) legal = data;
+        } catch (_) {}
+      } else if (m['role'] == 'assistant' &&
+          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['tool_calls'] as List? ?? []).isEmpty) {
+        reply = i;
+      }
+    }
+    close();
+    return replies;
+  }
+
+  Widget _weatherAttribution(Map data) {
+    Uri? https(Object? value) => switch (value) {
+      final String text when Uri.tryParse(text)?.scheme == 'https' => Uri.parse(
+        text,
+      ),
+      _ => null,
+    };
+    final legal =
+        https(data['legal_url']) ??
+        Uri.parse('https://weatherkit.apple.com/legal-attribution.html');
+    final mark = https(data[Nova.dark ? 'mark_dark_url' : 'mark_light_url']);
+    final style = TextStyle(color: Nova.tertiary, fontSize: 12);
+    // Android's forecast comes from Open-Meteo and carries no artwork.
+    final fallback = data['source'] == 'Open-Meteo'
+        ? 'Open-Meteo'
+        : '\uF8FF Weather';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: GestureDetector(
+          key: const ValueKey('chat.weather.attribution'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => unawaited(openExternal(legal)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Apple's artwork of the mark; its name in text until it loads
+              // or where it cannot.
+              if (mark == null)
+                Text(fallback, style: style)
+              else
+                Image.network(
+                  mark.toString(),
+                  height: 12,
+                  semanticLabel: 'Apple Weather',
+                  errorBuilder: (_, _, _) => Text(fallback, style: style),
+                ),
+              Text(' · ${t('数据来源', 'Data sources')}', style: style),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Connects Weather, then answers the question that needed it again.
+  Future<void> _connectWeather() async {
+    final connect = widget.onConnectWeather;
+    if (connect == null || _connectingWeather) return;
+    // The reply under the button, fixed before the permission dialog: only
+    // it is answered again, and only if it is still the latest here.
+    final id = widget.conversationId;
+    final messages = widget.host.store.conversation(id)['messages'] as List;
+    final reply = messages.cast<Map>().lastWhere(
+      (m) =>
+          m['role'] == 'assistant' &&
+          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['tool_calls'] as List? ?? []).isEmpty,
+      orElse: () => const {},
+    );
+    setState(() => _connectingWeather = true);
+    try {
+      if (!await connect() || !mounted) return;
+      if (reply.isNotEmpty &&
+          id == widget.conversationId &&
+          _weatherBlocked(
+                widget.host.store.conversation(id)['messages'] as List,
+              ) !=
+              null &&
+          _latestReply(reply)) {
+        await _regenerate(reply);
+      }
+    } finally {
+      if (mounted) setState(() => _connectingWeather = false);
+    }
+  }
+
+  Widget _weatherConnect(String reason) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: CupertinoButton(
+        key: const ValueKey('chat.weather.connect'),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 14, 8),
+        minimumSize: const Size(44, 44),
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        onPressed: _connectingWeather
+            ? null
+            : () => unawaited(_connectWeather()),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppIconTile.weather(size: 24),
+            const SizedBox(width: 8),
+            Text(
+              reason == 'location_off'
+                  ? t('开启定位', 'Turn on location')
+                  : t('连接天气', 'Connect Weather'),
+              style: TextStyle(
+                color: Nova.accent,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _regenerate(Map message) async {
     if (!_canRegenerate) return;
@@ -853,34 +2118,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     );
   }
 
-  Widget _action(
-    IconData icon,
-    String tooltip,
-    VoidCallback? pressed, {
-    bool selected = false,
-  }) => SizedBox(
-    width: 32,
-    height: 32,
-    child: IconButton(
-      tooltip: tooltip,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-      iconSize: 17,
-      color: selected ? Nova.mint : Nova.tertiary,
-      icon: Icon(icon),
-      onPressed: pressed,
-    ),
-  );
-
-  Future<void> _feedback(Map message, String value) async {
-    await widget.host.store.setFeedback(
-      widget.conversationId,
-      message['time'] as String,
-      message['feedback'] == value ? null : value,
-    );
-    if (mounted) setState(() {});
-  }
-
   // One action row per turn, keyed by the time of the turn's last finished
   // assistant text. A late delegate result joins the turn that dispatched it.
   Map<String, _TurnActions> _turnActions(List messages, bool runningHere) {
@@ -902,6 +2139,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
       if (m['role'] == 'assistant' &&
           m['time'] is String &&
+          m['nova_welcome'] != true &&
           (m['content'] as String? ?? '').trim().isNotEmpty &&
           (m['tool_calls'] as List? ?? []).isEmpty) {
         turns[turn].add(m);
@@ -915,10 +2153,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             copy: widget.showProcess
                 ? turns[i].map((m) => m['content'] as String).join('\n\n')
                 : turns[i].last['content'] as String,
-            feedback: turns[i].lastWhere(
-              (m) => m['feedback'] is String,
-              orElse: () => turns[i].last,
-            ),
             regenerate:
                 widget.onTaskText == null &&
                 i == latest &&
@@ -928,7 +2162,148 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     };
   }
 
-  Widget _message(Map message) {
+  /// The composer's leading key: files and images, while a workspace is
+  /// there to put them in. It sits left, where the thumb starts.
+  Widget? _attachKey() {
+    final host = widget.host;
+    if ((_experienceDefault && !host.experiencePersona) ||
+        host.tools?.registry.workspace == null) {
+      return null;
+    }
+    return DictationCollapse(
+      collapsed: _mode.holding,
+      child: widget.onVoiceText != null
+          // Text typed during a call goes to the call,
+          // which carries no files: say so on tap.
+          ? IconButton(
+              key: const ValueKey('attach-in-call'),
+              tooltip: t(
+                '通话中暂不支持附件',
+                'Attachments are unavailable during a call',
+              ),
+              onPressed: () => NovaFloatingNotice.show(
+                context,
+                title: t(
+                  '通话中暂不支持附件，挂断后可上传。',
+                  'Attachments are unavailable during a call. Hang up to attach files.',
+                ),
+                tone: NovaNoticeTone.warning,
+              ),
+              icon: Icon(LucideIcons.plus, size: 22, color: Nova.secondary),
+            )
+          : IconButton(
+              key: const ValueKey('attach-menu'),
+              tooltip: t('添加图片或文件', 'Add images or files'),
+              onPressed:
+                  pickingAttachment ||
+                      host.busy ||
+                      (_draftFiles.length >= _maxFiles &&
+                          (!_imagesOffered ||
+                              _draftImages.length >= _maxImages))
+                  ? null
+                  : _openAttachMenu,
+              color: Nova.secondary,
+              icon: const Icon(LucideIcons.plus, size: 22),
+            ),
+    );
+  }
+
+  /// Once, while the on-device model answers: it runs on this phone, keeps
+  /// the chat here, and a cloud model does the rest. It floats over the
+  /// composer and leaves on either key or the first message sent.
+  Widget _localHint() {
+    final store = widget.host.store;
+    return Padding(
+      key: const ValueKey('chat.localHint'),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: DecoratedBox(
+        decoration: novaFloating(context, radius: 20),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Nova.wash,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  LucideIcons.smartphone,
+                  size: 15,
+                  color: Nova.accentInk,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t('对话就在这台手机上运行', 'This chat runs on this phone'),
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      t(
+                        '聊天内容不出设备。查资料、记日程这类事，换成云端模型就能做。',
+                        'What you say stays on the device. To look things up or add to your calendar, switch to a cloud model.',
+                      ),
+                      style: TextStyle(
+                        color: Nova.secondary,
+                        fontSize: 13.5,
+                        height: 1.45,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        LinkAction(
+                          t('换成云端', 'Use cloud'),
+                          key: const ValueKey('chat.localHint.cloud'),
+                          onPressed: () => unawaited(_switchToCloud()),
+                        ),
+                        LinkAction(
+                          t('知道了', 'Got it'),
+                          key: const ValueKey('chat.localHint.dismiss'),
+                          muted: true,
+                          onPressed: () => unawaited(store.markLocalHintSeen()),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Back to the cloud model used before the on-device one; with none to go
+  /// back to, the conversation model page.
+  Future<void> _switchToCloud() async {
+    // Captured first: the panel may show another conversation or Space by the
+    // time a write returns.
+    final host = widget.host, id = widget.conversationId;
+    bool same() =>
+        mounted && identical(widget.host, host) && widget.conversationId == id;
+    await host.store.markLocalHintSeen();
+    if (!same()) return;
+    final switched = await host.settings.useLastCloud();
+    if (!switched && same()) widget.onChooseModel?.call();
+  }
+
+  /// [steps] is the run that led to this reply; it goes on top of the reply
+  /// card.
+  Widget _message(Map message, {Widget? steps}) {
     final reasoning =
         widget.showProcess &&
             message['role'] == 'assistant' &&
@@ -944,10 +2319,21 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 is String
         ? delegateRequestLabel(rawText)
         : rawText;
-    if (text.isEmpty && reasoning.isEmpty && message['interrupted'] != true) {
+    final user = message['role'] == 'user';
+    final photos = user
+        ? [for (final image in storedImages(message)) image['path'] as String]
+        : const <String>[];
+    // What the user sees of their own message: the model's markers for
+    // attached files and shared text become cards.
+    final parts = user
+        ? splitUserMessage(text)
+        : (text: text, files: const <String>[], quote: '');
+    if (text.isEmpty &&
+        reasoning.isEmpty &&
+        photos.isEmpty &&
+        message['interrupted'] != true) {
       return const SizedBox.shrink();
     }
-    final user = message['role'] == 'user';
     final process =
         !user &&
         message['interrupted'] != true &&
@@ -963,177 +2349,255 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         ? (message['time'] is String
               ? text.split(localAttachmentHeader).first.trimRight()
               : '')
-        : actions?.copy ?? '';
-    final feedback = actions?.feedback['feedback'];
-    final copyKey = '${message['time']}:${message['role']}';
-    final copied = _copiedKey == copyKey;
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: process
-            ? 8
-            : copyText.isEmpty
-            ? 24
-            : 0,
-      ),
-      child: Column(
-        crossAxisAlignment: user
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.stretch,
-        children: [
-          _messageBody(message, text, reasoning, user, process),
-          if (copyText.isNotEmpty)
-            Row(
-              mainAxisSize: user ? MainAxisSize.min : MainAxisSize.max,
-              children: [
-                if (actions != null) ...[
-                  if (actions.regenerate)
-                    _action(
-                      CupertinoIcons.arrow_clockwise,
-                      t('重新生成', 'Regenerate'),
-                      _canRegenerate
-                          ? () => unawaited(_regenerate(message))
-                          : null,
-                    ),
-                  _action(
-                    feedback == 'like'
-                        ? CupertinoIcons.hand_thumbsup_fill
-                        : CupertinoIcons.hand_thumbsup,
-                    t('赞', 'Like'),
-                    () => unawaited(_feedback(actions.feedback, 'like')),
-                    selected: feedback == 'like',
-                  ),
-                  _action(
-                    feedback == 'dislike'
-                        ? CupertinoIcons.hand_thumbsdown_fill
-                        : CupertinoIcons.hand_thumbsdown,
-                    t('踩', 'Dislike'),
-                    () => unawaited(_feedback(actions.feedback, 'dislike')),
-                    selected: feedback == 'dislike',
-                  ),
-                ],
-                SizedBox(
-                  width: 32,
-                  height: 32,
-                  child: IconButton(
-                    key: ValueKey('copy:$copyKey'),
-                    tooltip: copied ? t('已复制', 'Copied') : t('复制', 'Copy'),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 32,
-                    ),
-                    iconSize: 17,
-                    color: Nova.tertiary,
-                    icon: Icon(
-                      copied
-                          ? CupertinoIcons.checkmark_alt
-                          : CupertinoIcons.doc_on_doc,
-                      color: copied ? Nova.mint : Nova.tertiary,
-                    ),
-                    onPressed: () => unawaited(_copyMessage(copyKey, copyText)),
+        : actions?.copy ?? (process || message['time'] is! String ? '' : text);
+    final regenerate = actions?.regenerate == true && _canRegenerate;
+    final shown = parts.text;
+    final bubble = _messageBody(
+      message,
+      shown,
+      reasoning,
+      user,
+      quote: parts.quote,
+      steps: steps,
+    );
+    final body = photos.isEmpty && parts.files.isEmpty
+        ? bubble
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (photos.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: MessageImages(
+                    paths: photos,
+                    load: _loadImage,
+                    language: widget.language,
                   ),
                 ),
+              if (photos.isNotEmpty && parts.files.isNotEmpty)
+                const SizedBox(height: 6),
+              if (parts.files.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: MessageFiles(
+                    paths: parts.files,
+                    onOpen: (path) => unawaited(_openArtifact(path)),
+                    language: widget.language,
+                  ),
+                ),
+              if (shown.isNotEmpty ||
+                  parts.quote.isNotEmpty ||
+                  message['interrupted'] == true) ...[
+                const SizedBox(height: 6),
+                bubble,
               ],
+            ],
+          );
+    return Padding(
+      padding: EdgeInsets.only(bottom: process ? 8 : 16),
+      // No row of keys under each message: holding it offers copy, and
+      // regenerate on the latest reply.
+      child: copyText.isEmpty
+          ? body
+          : MessageHold(
+              key: ValueKey('message:${message['time']}:${message['role']}'),
+              copy: copyText,
+              language: widget.language,
+              onRegenerate: regenerate
+                  ? () => unawaited(_regenerate(message))
+                  : null,
+              child: body,
+            ),
+    );
+  }
+
+  /// Both sides of the conversation read at the same size and rhythm.
+  static const _chatWords = TextStyle(
+    fontSize: 16,
+    height: 1.45,
+    letterSpacing: 0,
+  );
+
+  Widget _messageBody(
+    Map message,
+    String text,
+    String reasoning,
+    bool user, {
+    String quote = '',
+    Widget? steps,
+  }) {
+    final opening = message['nova_welcome'] == true
+        ? NovaOpening.from(message)
+        : null;
+    final words = text.isEmpty
+        ? null
+        : user
+        ? Text(text, style: _chatWords)
+        : opening != null
+        ? NovaOpeningMessage(
+            opening: opening,
+            language: widget.language,
+            onSend: canSendSharedIdea && _openingOnly
+                ? (text) => unawaited(sendSharedIdea(text))
+                : null,
+            onNext: () => unawaited(
+              widget.host.store
+                  .setOpeningIndex(opening.next.index)
+                  // A failed write keeps the topic.
+                  .catchError((Object _) => false),
+            ),
+          )
+        : DefaultTextStyle.merge(
+            style: _chatWords,
+            child: AssistantText(
+              text,
+              onArtifactLink: _openArtifact,
+              showFileLinks: false,
+            ),
+          );
+    final extras = <Widget>[
+      if (quote.isNotEmpty)
+        Padding(
+          padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
+          child: SharedQuote(text: quote, language: widget.language),
+        ),
+      if (user &&
+          (message['voice_transcript_final'] == false ||
+              message['voice_input_origin_verified'] == false))
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            t('转写未确认', 'Transcript unconfirmed'),
+            style: TextStyle(color: Nova.secondary, fontSize: 12),
+          ),
+        ),
+    ];
+    if (user) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 300),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: novaUserBubble(context),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [?words, ...extras],
+          ),
+        ),
+      );
+    }
+    final thinking = reasoning.isEmpty
+        ? null
+        : ThinkingBlock(
+            key: ValueKey('thinking:${message['time']}'),
+            text: reasoning,
+            language: widget.language,
+          );
+    // One card per reply: how it got there sits just above it as pills.
+    final inCard = words != null && opening == null;
+    final header = !inCard || (steps == null && thinking == null)
+        ? null
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [?steps, ?thinking],
+          );
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!inCard) ?steps,
+          if (!inCard && thinking != null)
+            Padding(
+              padding: EdgeInsets.only(bottom: text.isEmpty ? 0 : 6),
+              child: thinking,
+            ),
+          // The opening draws its own bubbles.
+          if (words != null)
+            opening != null ? words : ReplyBubble(header: header, child: words),
+          ...extras,
+          if (message['interrupted'] == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                message['error'] is String
+                    ? _error(message['error'] as String)
+                    : t('这条回复没说完', 'This reply was cut short'),
+                style: TextStyle(color: Nova.secondary, fontSize: 12),
+              ),
             ),
         ],
       ),
     );
   }
 
-  Future<void> _copyMessage(String key, String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) return;
-    _copyTimer?.cancel();
-    setState(() => _copiedKey = key);
-    _copyTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) setState(() => _copiedKey = null);
-    });
-  }
+  bool get _floatingHeader => widget.headerCollapsed != null;
 
-  Widget _messageBody(
-    Map message,
-    String text,
-    String reasoning,
-    bool user,
-    bool process,
-  ) {
-    return Align(
-      alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: user ? const BoxConstraints(maxWidth: 300) : null,
-        padding: user
-            ? const EdgeInsets.symmetric(horizontal: 17, vertical: 13)
-            : EdgeInsets.zero,
-        decoration: user
-            ? BoxDecoration(
-                color: Nova.cell,
-                borderRadius: BorderRadius.circular(22),
-              )
-            : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (reasoning.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(
-                  bottom: text.isEmpty
-                      ? 0
-                      : process
-                      ? 8
-                      : 10,
-                ),
-                child: ThinkingBlock(
-                  key: ValueKey('thinking:${message['time']}'),
-                  text: reasoning,
-                  language: widget.language,
-                ),
-              ),
-            if (text.isNotEmpty)
-              user
-                  ? SelectableText(
-                      text,
-                      style: const TextStyle(fontSize: 16, height: 1.5),
-                    )
-                  : DefaultTextStyle.merge(
-                      style: const TextStyle(fontSize: 16, height: 1.6),
-                      child: AssistantText(text, onArtifactLink: _openArtifact),
-                    ),
-            if (user &&
-                (message['voice_transcript_final'] == false ||
-                    message['voice_input_origin_verified'] == false))
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  t('转写未确认', 'Transcript unconfirmed'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 12),
-                ),
-              ),
-            if (message['interrupted'] == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  message['error'] is String
-                      ? _error(message['error'] as String)
-                      : t('回复已中断', 'Response interrupted'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 12),
-                ),
-              ),
-          ],
+  Widget _floatOver(Widget? floating, Widget child) {
+    final over = floating == null
+        ? child
+        : Stack(
+            fit: StackFit.expand,
+            children: [
+              child,
+              Positioned.fill(child: floating),
+            ],
+          );
+    if (!_floatingHeader) return over;
+    // Messages fade out just under the folded header instead of being
+    // covered by a block of colour (no blur: iOS keeps stale samples
+    // behind a BackdropFilter). At rest the list starts below the full
+    // header, so nothing is faded.
+    final start =
+        MediaQuery.viewPaddingOf(context).top + novaHomeHeaderCollapsedHeight;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ShaderMask(
+          key: const ValueKey('chat.fade'),
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) {
+            final height = rect.height <= 0 ? 1.0 : rect.height;
+            final from = (start / height).clamp(0.0, 1.0);
+            final to = ((start + 40) / height).clamp(from, 1.0);
+            return LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: const [
+                Color(0x00000000),
+                Color(0x00000000),
+                Color(0xFF000000),
+              ],
+              stops: [0, from, to],
+            ).createShader(rect);
+          },
+          child: over,
         ),
-      ),
+        // What would sit above the list (a phone task strip) floats just
+        // under the folded header instead.
+        if (widget.header != null || widget.phoneRun != null)
+          Positioned(
+            top: start,
+            left: 0,
+            right: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ?widget.header,
+                if (widget.phoneRun != null)
+                  PhoneHandoverStrip(
+                    tracker: widget.phoneRun!,
+                    language: widget.language,
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
-
-  static Widget _floatOver(Widget? floating, Widget child) => floating == null
-      ? child
-      : Stack(
-          fit: StackFit.expand,
-          children: [
-            child,
-            Positioned.fill(child: floating),
-          ],
-        );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1141,16 +2605,27 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       widget.host,
       widget.host.store,
       ?widget.phoneRun,
+      ?widget.calls,
+      if (widget.onUserName != null) UserNameStore.shared.receipt,
     ]),
     builder: (context, _) {
       final host = widget.host;
       final runningHere =
           host.busy && host.activeConversationId == widget.conversationId;
+      // Nothing to dictate into while a call owns the composer.
+      final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
       final messages = conversation['messages'] as List;
+      final weatherReplies = _weatherReplies(messages);
+      final localHint = _localHintShown =
+          _onLocalModel == true && !host.store.localHintSeen;
+      if (messages.isEmpty && canSendSharedIdea) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openChat());
+      }
       _actions = _turnActions(messages, runningHere);
       final messageWidgets = <Widget>[];
-      final seenPreviews = <String>{};
+      // What the turn being walked made, newest first, by path or artifact.
+      final turnFiles = <String, ReplyFile>{};
       final toolSteps = <ToolStep>[];
       final targets = widget.showProcess
           ? toolTargetsByCallId(messages)
@@ -1166,6 +2641,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       var finalReplyShown = false;
       // Widgets stored after the newest group that belong to the same run.
       var runInternalWidgets = 0;
+      // The reply added last, while nothing has been added after it: the
+      // steps flushed next led to it and join its card.
+      Map? replyMessage;
+      var replyAt = -1;
       void flushTools() {
         if (toolSteps.isEmpty) return;
         final ordered = toolSteps.reversed.toList();
@@ -1188,20 +2667,27 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   : [...phoneSteps, ordered[i]];
             })(),
         ];
-        messageWidgets.add(
-          ToolStepGroup(
-            key: ValueKey('tools:$firstToolIndex'),
-            steps: steps,
-            // While the run goes on, only its own plan messages follow it.
-            running: runningHere && messageWidgets.length == runInternalWidgets,
-            canConfirmChecked: (id) =>
-                widget.host.tools?.journal.awaitsConfirmation(id) ?? false,
-            onConfirmChecked: (id) async {
-              await widget.host.tools?.journal.confirmDeviceTaskChecked(id);
-              if (mounted) setState(() {});
-            },
-          ),
+        final onCard =
+            replyMessage != null && replyAt == messageWidgets.length - 1;
+        final group = ToolStepGroup(
+          key: ValueKey('tools:$firstToolIndex'),
+          steps: steps,
+          onCard: onCard,
+          // While the run goes on, only its own plan messages follow it.
+          running: runningHere && messageWidgets.length == runInternalWidgets,
+          canConfirmChecked: (id) =>
+              widget.host.tools?.journal.awaitsConfirmation(id) ?? false,
+          onConfirmChecked: (id) async {
+            await widget.host.tools?.journal.confirmDeviceTaskChecked(id);
+            if (mounted) setState(() {});
+          },
         );
+        if (onCard) {
+          messageWidgets[replyAt] = _message(replyMessage!, steps: group);
+        } else {
+          messageWidgets.add(group);
+        }
+        replyMessage = null;
         toolSteps.clear();
         toolStepCallIds.clear();
         toolStepTaskIds.clear();
@@ -1235,11 +2721,68 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         runInternalWidgets++;
       }
 
-      // Walk backwards so each user turn keeps its last successful preview.
+      // The call being confirmed or held has no stored result yet; it closes
+      // the turn as one card, like a running phone task.
+      final calls = widget.calls;
+      if (runningHere && host.activeTool == 'phone_call' && calls != null) {
+        final call = CallCardState.fromController(
+          calls,
+          t,
+          callee: _calleeArgument(host.activeToolArguments),
+        );
+        if (call != null) {
+          messageWidgets.add(
+            CallCard(
+              key: const ValueKey('call:live'),
+              state: call,
+              language: widget.language,
+              onOpen: widget.onOpenCall,
+              onHangUp: () => unawaited(calls.session?.hangup()),
+            ),
+          );
+          runInternalWidgets++;
+        }
+      }
+
+      // Under the reply that could not read the weather: connect it here.
+      if (!runningHere && widget.onConnectWeather != null) {
+        if (_weatherBlocked(messages) case final reason?) {
+          messageWidgets.add(_weatherConnect(reason));
+        }
+      }
+
+      // The files of a turn close it, under its last reply.
+      var turnEnd = messageWidgets.length;
+      var newTurn = false;
+      void flushFiles() {
+        if (turnFiles.isEmpty) return;
+        final files = turnFiles.values.toList().reversed.toList();
+        messageWidgets.insert(
+          turnEnd,
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: ReplyFiles(
+              key: ValueKey('files:${files.first.key}'),
+              files: files,
+              onOpen: (target) => unawaited(_openArtifact(target)),
+              language: widget.language,
+            ),
+          ),
+        );
+        turnFiles.clear();
+      }
+
+      // Walk backwards so each file keeps its newest version in the turn.
       for (var index = messages.length - 1; index >= 0; index--) {
         var message = messages[index] as Map;
+        if (newTurn) {
+          turnEnd = messageWidgets.length;
+          newTurn = false;
+        }
         if (message['role'] == 'user') {
-          seenPreviews.clear();
+          flushTools();
+          flushFiles();
+          newTurn = true;
           finalReplyShown = false;
         }
         final child = message['delegate_context'];
@@ -1257,16 +2800,31 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     'delegate.open:${message['delegate_id']}:${message['delegate_status']}',
                   ),
                   onPressed: () => widget.onOpenTask!(child),
-                  icon: const Icon(
-                    CupertinoIcons.arrow_up_right_square,
-                    size: 17,
-                  ),
+                  icon: const Icon(LucideIcons.squareArrowOutUpRight, size: 17),
                   label: Text(t('查看任务', 'View task')),
                 ),
               ],
             ),
           );
           continue;
+        }
+        // A finished call is part of the conversation, not of the process.
+        if (message['role'] == 'tool' && message['tool_name'] == 'phone_call') {
+          final call = _callResult(message, messages);
+          if (call != null) {
+            flushTools();
+            final internal = messageWidgets.length == runInternalWidgets;
+            messageWidgets.add(
+              CallCard(
+                key: ValueKey('call:${message['tool_call_id']}'),
+                state: call,
+                language: widget.language,
+                onSetUp: widget.onCallSettings,
+              ),
+            );
+            if (internal) runInternalWidgets++;
+            continue;
+          }
         }
         if (!widget.showProcess) {
           if (message['role'] == 'tool') continue;
@@ -1336,16 +2894,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           final callId = message['tool_call_id'];
           final result = _toolResult(
             message,
-            seenPreviews: seenPreviews,
             target: callId is String ? targets[callId] : null,
           );
           toolSteps.add(result.step);
           toolStepCallIds.add(callId is String ? callId : null);
           toolStepTaskIds.add(result.taskId);
           firstToolIndex = index;
-          if (result.card != null) {
-            runInternalWidgets++;
-            messageWidgets.add(result.card!);
+          if (result.file case final file?) {
+            turnFiles.putIfAbsent(file.key, () => file);
           }
         } else {
           flushTools();
@@ -1357,17 +2913,55 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   (message['content'] as String? ?? '').isEmpty)) {
             runInternalWidgets++;
           }
+          // Newest first: the attribution goes in before (under) its reply.
+          if (weatherReplies[index] case final legal?) {
+            messageWidgets.add(_weatherAttribution(legal));
+          }
+          // Links to files in the reply get a card too.
+          if (message['role'] == 'assistant' &&
+              widget.host.tools?.registry.workspace != null) {
+            final content = message['content'] as String? ?? '';
+            for (final uri in AssistantText(
+              content,
+            ).fileLinks.toList().reversed) {
+              final path = Uri.decodeComponent(uri.path);
+              turnFiles.putIfAbsent(
+                path,
+                () => (
+                  key: path,
+                  target: uri.toString(),
+                  name: uri.pathSegments.last,
+                ),
+              );
+            }
+          }
           messageWidgets.add(_message(message));
+          final content = (message['content'] as String? ?? '').trim();
+          if (message['role'] == 'assistant' &&
+              content.isNotEmpty &&
+              message['nova_welcome'] != true) {
+            replyMessage = message;
+            replyAt = messageWidgets.length - 1;
+          } else {
+            replyMessage = null;
+          }
         }
       }
       flushTools();
+      flushFiles();
       final liveReasoning = host.reasoning.trim();
       return LayoutBuilder(
         builder: (context, constraints) {
           final compact = constraints.maxHeight < 260;
+          final attach = _attachKey();
           return Column(
             children: [
-              ?widget.header,
+              if (!_floatingHeader) ?widget.header,
+              if (widget.phoneRun != null && !_floatingHeader)
+                PhoneHandoverStrip(
+                  tracker: widget.phoneRun!,
+                  language: widget.language,
+                ),
               ...[
                 Expanded(
                   child: _floatOver(
@@ -1378,7 +2972,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                               padding: const EdgeInsets.all(30),
                               child: Text(
                                 t('从这里开始。', 'Start here.'),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 22,
                                   color: Nova.tertiary,
                                   fontWeight: FontWeight.w400,
@@ -1390,7 +2984,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                             controller: scroll,
                             keyboardDismissBehavior:
                                 ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: const EdgeInsets.fromLTRB(24, 20, 24, 10),
+                            padding: EdgeInsets.fromLTRB(
+                              24,
+                              20 +
+                                  (_floatingHeader
+                                      ? MediaQuery.paddingOf(context).top
+                                      : 0),
+                              24,
+                              10 + (widget.bottomReserve?.value ?? 0),
+                            ),
                             children: [
                               ...messageWidgets.reversed,
                               if (host.pendingUserText.isNotEmpty &&
@@ -1400,6 +3002,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   'role': 'user',
                                   'content': host.pendingUserText,
                                 }),
+                              if (widget.onUserName != null &&
+                                  (UserNameStore.shared.receiptConversation ==
+                                          null ||
+                                      UserNameStore
+                                              .shared
+                                              .receiptConversation ==
+                                          widget.conversationId))
+                                if (UserNameStore.shared.receipt.value
+                                    case final name?)
+                                  _nameReceipt(name),
                               if (widget.showProcess &&
                                   host.draft.isNotEmpty &&
                                   host.activeConversationId ==
@@ -1412,7 +3024,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   host.activeConversationId ==
                                       widget.conversationId)
                                 ChatActivity(
-                                  label: !widget.showProcess
+                                  label: host.localModelWaking
+                                      ? t(
+                                          '正在唤醒本地模型',
+                                          'Waking the on-device model',
+                                        )
+                                      : host.localReadingImage != null
+                                      ? _readingImageLabel(
+                                          host.localReadingImage!,
+                                        )
+                                      : !widget.showProcess
                                       ? t('正在回复', 'Waiting for reply')
                                       : switch (host.activeTool) {
                                           'file_write' || 'file_edit' => t(
@@ -1435,10 +3056,25 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                             '正在读取提醒事项',
                                             'Reading Reminders',
                                           ),
+                                          'weather_now' => t(
+                                            '正在看天气',
+                                            'Checking the weather',
+                                          ),
                                           'device_run_task' => t(
                                             '正在执行手机任务',
                                             'Working on your phone',
                                           ),
+                                          final String name
+                                              when name.startsWith(
+                                                'browser_',
+                                              ) =>
+                                            t('正在浏览网页', 'Browsing the web'),
+                                          final String name
+                                              when name.startsWith('mcp_') =>
+                                            t(
+                                              '正在查询外部服务',
+                                              'Asking an online service',
+                                            ),
                                           null =>
                                             host.draft.isEmpty
                                                 ? t('正在思考', 'Thinking')
@@ -1455,6 +3091,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   startedAt:
                                       host.turnStartedAt ?? DateTime.now(),
                                   language: widget.language,
+                                  // Only a model known to read slowly says so,
+                                  // and only once it has kept the reader waiting.
+                                  note:
+                                      androidSlowPictureLlmIds.contains(
+                                        host.localReadingImage?.model,
+                                      )
+                                      ? t(
+                                          '这个模型看图较慢，可随时停止。',
+                                          'This model reads pictures slowly; you can stop it any time.',
+                                        )
+                                      : null,
+                                  noteDelay: const Duration(seconds: 5),
                                   details: !widget.showProcess
                                       ? null
                                       : Column(
@@ -1474,7 +3122,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                   child: SingleChildScrollView(
                                                     child: SelectableText(
                                                       liveReasoning,
-                                                      style: const TextStyle(
+                                                      style: TextStyle(
                                                         color: Nova.secondary,
                                                         fontSize: 13,
                                                         height: 1.5,
@@ -1486,7 +3134,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                             if (host.activeTool != null)
                                               Text(
                                                 host.activeTool!,
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   color: Nova.secondary,
                                                   fontSize: 12,
                                                 ),
@@ -1512,7 +3160,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                               )
                                             else if (liveReasoning.isEmpty)
                                               Text(
-                                                host.draft.isEmpty
+                                                host.localModelWaking
+                                                    ? t(
+                                                        '正在把模型读进内存，第一次要多等一会儿。',
+                                                        'Loading the model into memory; the first reply takes a little longer.',
+                                                      )
+                                                    : host.draft.isEmpty
                                                     ? t(
                                                         '正在等待模型输出；收到内容后会显示在这里。',
                                                         'Waiting for model output; received content will appear here.',
@@ -1521,7 +3174,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                         '正在接收回复…',
                                                         'Receiving the reply…',
                                                       ),
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   color: Nova.secondary,
                                                   fontSize: 13,
                                                 ),
@@ -1544,140 +3197,95 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       horizontal: 24,
                       vertical: 8,
                     ),
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
+                          key: const ValueKey('chat.error.text'),
                           _error(
                             host.error == 'tool_rejected' &&
                                     host.errorDetail == 'invalid_tool_arguments'
                                 ? host.errorDetail!
                                 : host.error!,
                           ),
-                          style: const TextStyle(color: Nova.red, fontSize: 13),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Nova.red, fontSize: 13),
                         ),
-                        if (_experienceCodeError(host.error!) &&
-                            widget.onExperienceCode != null)
-                          TextButton(
-                            onPressed: widget.onExperienceCode,
-                            child: Text(t('兑换体验码', 'Redeem experience code')),
-                          ),
-                        if (widget.onChooseModel != null &&
-                            _modelSetupError(host.error!))
-                          TextButton(
-                            onPressed: widget.onChooseModel,
-                            child: Text(
-                              host.experienceModel != null
-                                  ? t('配置自己的模型', 'Set up your own model')
-                                  : t('选择模型', 'Choose model'),
+                        // The ways out sit together on the line below.
+                        TextButtonTheme(
+                          data: TextButtonThemeData(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
                             ),
                           ),
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            children: [
+                              if (_experienceCodeError(host.error!) &&
+                                  widget.onExperienceCode != null)
+                                TextButton(
+                                  onPressed: widget.onExperienceCode,
+                                  child: Text(
+                                    t('兑换体验码', 'Redeem experience code'),
+                                  ),
+                                ),
+                              if (widget.onChooseModel != null &&
+                                  _modelSetupError(host.error!))
+                                TextButton(
+                                  onPressed: widget.onChooseModel,
+                                  child: Text(
+                                    _noModelError(host.error!)
+                                        ? t('配置密钥', 'Add an API key')
+                                        : host.experienceModel != null
+                                        ? t('配置自己的模型', 'Set up your own model')
+                                        : t('选择模型', 'Choose model'),
+                                  ),
+                                ),
+                              if (widget.onLocalModels != null &&
+                                  _noModelError(host.error!))
+                                TextButton(
+                                  key: const ValueKey('chat.error.localModels'),
+                                  onPressed: widget.onLocalModels,
+                                  child: Text(t('用本地模型', 'Use a local model')),
+                                ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                if (dictation?.busy == true ||
-                    dictation?.notice.isNotEmpty == true)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 6,
-                    ),
-                    child: Row(
+                if (_draftImages.isNotEmpty)
+                  Container(
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        Expanded(
-                          child: Text(
-                            dictation!.partial.isNotEmpty
-                                ? dictation!.partial
-                                : dictation!.notice.isNotEmpty
-                                ? switch (dictation!.notice) {
-                                    'microphone_denied' => t(
-                                      '请在系统设置中允许麦克风访问',
-                                      'Allow microphone access in Settings',
-                                    ),
-                                    'dictation_settings_required' => t(
-                                      '请先配置语音识别服务',
-                                      'Configure a speech recognition service first',
-                                    ),
-                                    'dictation_empty' => t(
-                                      '没有识别到内容，草稿已保留',
-                                      'No speech recognized. Draft preserved.',
-                                    ),
-                                    _ => t(
-                                      '暂时无法识别语音，草稿已保留',
-                                      'Speech recognition unavailable. Draft preserved.',
-                                    ),
-                                  }
-                                : dictation!.transcribing
-                                ? t('正在识别…', 'Transcribing…')
-                                : t('松开后转为文字', 'Release to transcribe'),
-                            style: const TextStyle(
-                              color: Nova.secondary,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        if (dictation!.notice == 'dictation_settings_required')
-                          TextButton(
-                            onPressed: () async {
-                              try {
-                                await showVoiceSettings(
-                                  context,
-                                  _voiceSettings,
-                                  dictationOnly: true,
-                                  language: widget.language,
-                                );
-                              } catch (_) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        t(
-                                          '无法读取语音设置，请稍后重试',
-                                          'Unable to read speech settings. Try again later.',
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
-                            child: Text(t('设置', 'Settings')),
-                          ),
-                        if (dictation!.busy)
-                          TextButton(
-                            onPressed: dictation!.cancel,
-                            child: Text(t('取消', 'Cancel')),
+                        for (final image in _draftImages)
+                          _DraftImage(
+                            key: ValueKey('draft-image:${image['path']}'),
+                            path: image['path'] as String,
+                            load: _loadImage,
+                            removeLabel: t('移除图片', 'Remove image'),
+                            onRemove: () =>
+                                setState(() => attachments.remove(image)),
                           ),
                       ],
                     ),
                   ),
-                if (_showDictationHint && dictation?.busy != true)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      t(
-                        '按住麦克风说话，松开后转成文字',
-                        'Hold the microphone, then release to transcribe',
-                      ),
-                      style: const TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                if (attachments.isNotEmpty)
+                if (_draftFiles.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Wrap(
                       spacing: 8,
                       children: [
-                        for (final file in attachments)
+                        for (final file in _draftFiles)
                           InputChip(
-                            avatar: const Icon(Icons.attach_file, size: 16),
+                            avatar: const Icon(LucideIcons.paperclip, size: 16),
                             label: Text(
                               pathBaseName(file['path'] as String) ?? 'File',
                             ),
@@ -1687,200 +3295,162 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       ],
                     ),
                   ),
-                if (canSendSharedIdea &&
-                    attachments.isEmpty &&
-                    emptyIdeaOpening(messages))
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: input,
-                    builder: (_, value, _) => value.text.isEmpty
-                        ? SharedIdeaSuggestions(
-                            language: widget.language,
-                            compact: true,
-                            onSend: (text) => unawaited(sendSharedIdea(text)),
-                          )
-                        : const SizedBox.shrink(),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.bottomCenter,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: localHint ? _localHint() : const SizedBox.shrink(),
+                  ),
+                ),
+                if (voiceInput)
+                  DictationStatus(
+                    dictation: dictation!,
+                    mode: _mode,
+                    language: widget.language,
+                    onSettings: () => unawaited(_dictationSettings()),
+                    sends: _sendsOnRelease(
+                      dictation!.busy ? _dictationBase : input.text,
+                    ),
                   ),
                 SafeArea(
                   top: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
                     child: Container(
-                      decoration: BoxDecoration(
-                        color: Nova.cell,
-                        borderRadius: BorderRadius.circular(26),
+                      decoration: novaFloating(context, radius: 28),
+                      padding: EdgeInsets.fromLTRB(
+                        attach != null ? 6 : 18,
+                        6,
+                        6,
+                        6,
                       ),
-                      padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if ((!_experienceDefault || host.experiencePersona) &&
-                              host.tools?.registry.workspace != null)
-                            widget.onVoiceText != null
-                                // Text typed during a call goes to the call,
-                                // which carries no files: say so on tap.
-                                ? IconButton(
-                                    key: const ValueKey('attach-in-call'),
-                                    tooltip: t(
-                                      '通话中暂不支持附件',
-                                      'Attachments are unavailable during a call',
-                                    ),
-                                    onPressed: () =>
-                                        ScaffoldMessenger.maybeOf(
-                                          context,
-                                        )?.showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              t(
-                                                '通话中暂不支持附件，挂断后可上传。',
-                                                'Attachments are unavailable during a call. Hang up to attach files.',
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                    icon: const Icon(
-                                      Icons.attach_file,
-                                      size: 22,
-                                      color: Nova.tertiary,
-                                    ),
-                                  )
-                                : IconButton(
-                                    tooltip: t(
-                                      '添加文件（最多 25 MiB）',
-                                      'Attach file (up to 25 MiB)',
-                                    ),
-                                    onPressed:
-                                        pickingAttachment ||
-                                            host.busy ||
-                                            attachments.length >= 4
-                                        ? null
-                                        : _pickAttachment,
-                                    icon: const Icon(
-                                      Icons.attach_file,
-                                      size: 22,
-                                    ),
-                                  ),
+                          ?attach,
                           Expanded(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight: compact
-                                    ? (constraints.maxHeight * .45)
-                                          .clamp(36, 90)
-                                          .toDouble()
-                                    : 150,
-                              ),
-                              child: TextField(
-                                controller: input,
-                                enabled: dictation?.busy != true,
-                                onTapOutside: (_) => FocusManager
-                                    .instance
-                                    .primaryFocus
-                                    ?.unfocus(),
-                                minLines: 1,
-                                maxLines: 5,
-                                textCapitalization:
-                                    TextCapitalization.sentences,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  height: 1.4,
-                                ),
-                                decoration: InputDecoration(
-                                  hintText: t('发消息给 Nova', 'Message Nova'),
-                                  filled: false,
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    vertical: 13,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (dictation != null && widget.onVoiceText == null)
-                            Tooltip(
-                              message: t('按住说话', 'Hold to speak'),
-                              triggerMode: TooltipTriggerMode.manual,
-                              child: GestureDetector(
-                                onTap: () =>
-                                    setState(() => _showDictationHint = true),
-                                onLongPressStart: widget.voiceBusy
-                                    ? null
-                                    : (_) => _beginDictation(),
-                                onLongPressEnd: (_) => dictation!.finish(),
-                                onLongPressCancel: () => dictation!.cancel(),
-                                child: Semantics(
-                                  button: true,
-                                  label: t('按住说话', 'Hold to speak'),
-                                  child: SizedBox(
-                                    width: 42,
-                                    height: 48,
-                                    child: Icon(
-                                      CupertinoIcons.mic_fill,
-                                      size: 22,
-                                      color: dictation!.recording
-                                          ? Nova.red
-                                          : Nova.secondary,
+                            child: voiceInput && _mode.pad
+                                ? DictationPad(
+                                    dictation: dictation!,
+                                    mode: _mode,
+                                    language: widget.language,
+                                    enabled:
+                                        widget.active &&
+                                        !widget.voiceBusy &&
+                                        !host.busy,
+                                    hasDraft: input.text.isNotEmpty,
+                                    onBegin: _beginDictation,
+                                  )
+                                : ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxHeight: compact
+                                          ? (constraints.maxHeight * .45)
+                                                .clamp(36, 90)
+                                                .toDouble()
+                                          : 150,
+                                    ),
+                                    child: TextField(
+                                      controller: input,
+                                      focusNode: _inputFocus,
+                                      enabled: dictation?.busy != true,
+                                      onTapOutside: (_) => FocusManager
+                                          .instance
+                                          .primaryFocus
+                                          ?.unfocus(),
+                                      minLines: 1,
+                                      maxLines: 5,
+                                      textCapitalization:
+                                          TextCapitalization.sentences,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        height: 1.4,
+                                      ),
+                                      decoration: InputDecoration(
+                                        hintMaxLines: 1,
+                                        hintText: t(
+                                          '想聊点什么？',
+                                          'What’s on your mind?',
+                                        ),
+                                        filled: false,
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              vertical: 13,
+                                            ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
+                          ),
+                          if (voiceInput)
+                            DictationToggle(
+                              dictation: dictation!,
+                              mode: _mode,
+                              language: widget.language,
+                              focus: _inputFocus,
+                              enabled: !widget.voiceBusy,
+                              onChoose: _choose,
                             ),
-                          // In a call the call bar already holds the voice
-                          // controls; keep the row to attach and send.
-                          if (widget.onVoice != null &&
-                              widget.onVoiceText == null)
-                            IconButton(
-                              tooltip: t('实时语音', 'Live voice'),
-                              onPressed: () async {
-                                await dictation?.cancel();
-                                if (mounted) widget.onVoice?.call();
-                              },
-                              icon: const Icon(
-                                CupertinoIcons.waveform,
-                                size: 22,
-                                color: Nova.secondary,
-                              ),
+                          DictationCollapse(
+                            collapsed: _mode.holding,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: input,
+                                  builder: (context, value, _) {
+                                    final empty =
+                                        value.text.trim().isEmpty &&
+                                        attachments.isEmpty;
+                                    // A running delegated task shares this key: it
+                                    // stops the task while there is nothing to send.
+                                    final stopTask =
+                                        !runningHere &&
+                                        widget.externalTaskBusy &&
+                                        widget.onCancelExternalTask != null &&
+                                        empty;
+                                    final stop = runningHere || stopTask;
+                                    // Live voice starts from the header's
+                                    // call key, so this key only sends or
+                                    // stops.
+                                    return ComposerSendKey(
+                                      visible: stop || !empty,
+                                      child: IconButton.filled(
+                                        tooltip: runningHere
+                                            ? t('停止', 'Stop')
+                                            : stopTask
+                                            ? t('停止任务', 'Stop task')
+                                            : t('发送', 'Send'),
+                                        style: IconButton.styleFrom(
+                                          backgroundColor: Nova.accent,
+                                          foregroundColor: Nova.onAccent,
+                                          disabledBackgroundColor:
+                                              Nova.separator,
+                                          disabledForegroundColor:
+                                              Nova.tertiary,
+                                        ),
+                                        onPressed: stopTask
+                                            ? widget.onCancelExternalTask
+                                            : dictation?.busy == true ||
+                                                  pickingAttachment ||
+                                                  (!runningHere && empty)
+                                            ? null
+                                            : _send,
+                                        icon: Icon(
+                                          stop
+                                              ? LucideIcons.square
+                                              : LucideIcons.arrowUp,
+                                          size: 22,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
-                          ValueListenableBuilder<TextEditingValue>(
-                            valueListenable: input,
-                            builder: (context, value, _) {
-                              // A running delegated task shares this key: it
-                              // stops the task while there is nothing to send.
-                              final stopTask =
-                                  !runningHere &&
-                                  widget.externalTaskBusy &&
-                                  widget.onCancelExternalTask != null &&
-                                  value.text.trim().isEmpty &&
-                                  attachments.isEmpty;
-                              return IconButton.filled(
-                                tooltip: runningHere
-                                    ? t('停止', 'Stop')
-                                    : stopTask
-                                    ? t('停止任务', 'Stop task')
-                                    : t('发送', 'Send'),
-                                style: IconButton.styleFrom(
-                                  backgroundColor: Nova.mint,
-                                  foregroundColor: Colors.white,
-                                  disabledBackgroundColor: Nova.separator,
-                                  disabledForegroundColor: Nova.tertiary,
-                                ),
-                                onPressed: stopTask
-                                    ? widget.onCancelExternalTask
-                                    : dictation?.busy == true ||
-                                          pickingAttachment ||
-                                          (!runningHere &&
-                                              value.text.trim().isEmpty &&
-                                              attachments.isEmpty)
-                                    ? null
-                                    : _send,
-                                icon: Icon(
-                                  runningHere || stopTask
-                                      ? CupertinoIcons.stop_fill
-                                      : CupertinoIcons.arrow_up,
-                                  size: 22,
-                                ),
-                              );
-                            },
                           ),
                         ],
                       ),
@@ -1893,5 +3463,62 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         },
       );
     },
+  );
+}
+
+/// A picked photo waiting in the composer, with a corner key to drop it.
+class _DraftImage extends StatelessWidget {
+  const _DraftImage({
+    super.key,
+    required this.path,
+    required this.load,
+    required this.onRemove,
+    required this.removeLabel,
+  });
+  final String path;
+  final ImageLoader load;
+  final VoidCallback onRemove;
+  final String removeLabel;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 68,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          top: 4,
+          right: 4,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: WorkspaceImage(
+              path: path,
+              load: load,
+              cacheWidth: (64 * MediaQuery.devicePixelRatioOf(context)).round(),
+            ),
+          ),
+        ),
+        Positioned(
+          top: -6,
+          right: -6,
+          child: IconButton(
+            tooltip: removeLabel,
+            onPressed: onRemove,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            icon: Container(
+              width: 20,
+              height: 20,
+              decoration: const BoxDecoration(
+                color: Colors.black87,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(LucideIcons.x, size: 12, color: Colors.white),
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }

@@ -1,5 +1,9 @@
-String tr(String language, String text) =>
-    language == 'zh' ? (_zh[text] ?? _en[text] ?? text) : (_en[text] ?? text);
+import '../persona/persona.dart' show named;
+
+/// [text] in [language]; copy that names the assistant follows its current name.
+String tr(String language, String text) => named(
+  language == 'zh' ? (_zh[text] ?? _en[text] ?? text) : (_en[text] ?? text),
+);
 
 /// English labels for host enum keys (`kind:fact`, `phase:running`, ...).
 const _en = <String, String>{
@@ -37,9 +41,14 @@ const _en = <String, String>{
   'origin:inferred': 'Inferred',
 };
 const _zh = <String, String>{
-  'Interests': '关注方向',
+  'Interests': '关注词',
   'Add interest': '添加关注词',
   'Remove interest': '移除关注',
+  'What do you want to follow?': '关注什么？',
+  'Related stories come first. Up to 8.': '相关的会排在前面，最多 8 个。',
+  'Add a word or phrase': '输入一个词或短语',
+  'Worth a look': '可以试试',
+  'Stop following': '不再关注',
   'Add your introduction here. Information from connected sources appears below.':
       '这里可以补充个人介绍，连接器整理的信息会显示在下方。',
   "This schedule changed. Load its latest version before saving.":
@@ -147,6 +156,33 @@ const _zh = <String, String>{
   "Review today's priorities, risks and next steps using current items, goals and authorized sources.":
       "从当前事项、目标和授权资料整理今天的优先级、风险与下一步。",
   "This schedule changed. Load its latest version.": "规则已更新，请载入最新版本。",
+  "Ran once · finished": "单次任务 · 已执行",
+  "Too long to show in full. Open your computer to read or edit it.":
+      "内容较长，这里只显示开头；请在电脑上查看或编辑完整内容。",
+  "Showing the latest runs. Earlier ones are on your computer.":
+      "这里显示最近几次运行，更早的记录请在电脑上查看。",
+  "This schedule no longer exists.": "这条规则已不存在。",
+  "Only the owner phone can change schedules.": "只有主设备可以管理定时任务。",
+  "This run is no longer available.": "这次运行记录已不可用。",
+  "Too many schedules. Delete one first.": "定时任务数量已达上限，请先删除一条。",
+  "Too long to send from your phone. Edit it on your computer.":
+      "内容过长，无法从手机发送，请在电脑上编辑。",
+  "Do this on your computer.": "请在电脑上完成这项操作。",
+  "Not sent: your computer could not be reached. Nothing was changed; try again.":
+      "未发送：暂时连不上电脑，没有任何改动，请稍后重试。",
+  "Sent, but your computer has not confirmed it yet. It will finish once your computer is online; retrying will not repeat it.":
+      "已发送，但电脑尚未确认。电脑在线后会完成；重试不会重复执行。",
+  "Your computer did not confirm this in time. Refresh to see the current state, then try again.":
+      "电脑没有及时确认这次请求，请刷新查看当前状态后再试。",
+  "Waiting for your computer…": "正在等待电脑同步…",
+  "This request is too old to confirm. Refresh to see the current state.":
+      "这次请求已过期，无法确认结果，请刷新查看当前状态。",
+  "This request changed while it was being retried. Try again.":
+      "重试期间请求内容发生了变化，请重新操作。",
+  "This schedule asks for data it is not allowed to use.": "这条规则请求了未获授权的数据范围。",
+  "This item changed on another device. Refresh and try again.":
+      "该内容已在其他设备上修改，请刷新后重试。",
+  "Your computer is busy. Try again shortly.": "电脑正忙，请稍后重试。",
   "Choose a future time.": "请选择未来的执行时间。",
   "Check the task details and time.": "请检查任务内容与执行时间。",
   "The previous run is still active.": "上次任务仍在进行。",
@@ -255,8 +291,20 @@ const _zh = <String, String>{
   'Goals you set yourself live here; the directions below are not added automatically.':
       '你自己定下的目标会放在这里；下面的方向不会自动加进来。',
   'No open todos': '没有未完成的待办',
-  'No ideas yet': '还没有想法',
-  'No goals yet': '还没有目标',
+  'No ideas yet': '灵感还空着',
+  'No goals yet': '还没定目标呢',
+  'All clear': '手上的事都清空啦',
+  'Anything to remember, hand it to me and I’ll remind you when it’s time.':
+      '有要记的随手丢给我，到点我提醒你。',
+  'Park passing thoughts here. When you want to dig into one, we’ll talk it through.':
+      '冒出来的念头先放这儿，\n哪天想展开了，我们一起聊。',
+  'What’s one thing you’d like to get done lately? I’ll break it into small steps.':
+      '说说最近想做成的一件事？\n我帮你拆成一步步的小事。',
+  'Talk it over with Nova': '和 Nova 聊聊',
+  'I want to set a goal: ': '我想定个目标：',
+  'Note a to-do': '记一件事',
+  'Note an idea': '记个想法',
+  'Write one myself': '自己写一个',
   'Recently busy': '最近在忙',
   'Pick up next': '可以接着做',
   'Directions to set': '可以定下的方向',
@@ -313,6 +361,8 @@ const _zh = <String, String>{
   'Drafted by Nova from your recent work. Edit any time.': '我照你最近的工作写的，随时可以改。',
   'Nova will draft one after reading your sources, or write your own.':
       '看完你的资料我会先写一版，你也可以自己写一段。',
+  'Drafted by Nova from your recent work.': '我照你最近的工作写的。',
+  'Nova will draft one after reading your sources.': '看完你的资料我会先写一版。',
   'Write': '写一段',
   'Edit': '编辑',
   'Tell Nova about yourself': '向 Nova 介绍一下你自己',
@@ -342,6 +392,15 @@ const _zh = <String, String>{
   'No active reminders': '暂时没有提醒',
   'Reminders': '提醒',
   'Feeds': '资讯',
+  'All': '全部',
+  'Retry': '重试',
+  'Sources are unreachable right now. Showing saved news.': '来源暂时都打不开，先看已缓存的',
+  'Nothing new under this topic yet': '这个关注词下暂时没有新内容',
+  'Sources are unreachable right now. Try again in a moment.':
+      '来源暂时都打不开，过一会儿再试',
+  'Add a topic and Nova picks a few stories each day.': '加一个关注词，Nova 每天替你挑几条。',
+  'What would you like to read?': '想看点什么？',
+  'Add a topic': '加个关注词',
   'Todos': '待办',
   'Ideas': '想法',
   'Goals': '目标',

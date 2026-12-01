@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Tooltip;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 
 /// Activity is driven by real stream/tool events; elapsed time is not a percent.
@@ -12,10 +13,17 @@ class ChatActivity extends StatefulWidget {
     required this.language,
     this.summary,
     this.details,
+    this.note,
+    this.noteDelay = Duration.zero,
   });
   final String label, language;
   final String? summary;
   final Widget? details;
+
+  /// A line under the label, always visible, once [note] has been set for
+  /// [noteDelay]; an activity that ends sooner never shows it.
+  final String? note;
+  final Duration noteDelay;
   final DateTime startedAt;
   @override
   State<ChatActivity> createState() => _ChatActivityState();
@@ -29,12 +37,37 @@ class _ChatActivityState extends State<ChatActivity>
   );
   Timer? timer;
   bool expanded = false;
+
+  /// Runs while the current [ChatActivity.note] waits out its delay.
+  Timer? noteTimer;
+  bool noteShown = false;
   @override
   void initState() {
     super.initState();
+    _scheduleNote();
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  void _scheduleNote() {
+    noteTimer?.cancel();
+    noteTimer = null;
+    noteShown = false;
+    if (widget.note == null) return;
+    if (widget.noteDelay <= Duration.zero) {
+      noteShown = true;
+      return;
+    }
+    noteTimer = Timer(widget.noteDelay, () {
+      if (mounted) setState(() => noteShown = true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(ChatActivity oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.note != oldWidget.note) _scheduleNote();
   }
 
   @override
@@ -50,6 +83,7 @@ class _ChatActivityState extends State<ChatActivity>
   @override
   void dispose() {
     timer?.cancel();
+    noteTimer?.cancel();
     shimmer.dispose();
     super.dispose();
   }
@@ -64,24 +98,35 @@ class _ChatActivityState extends State<ChatActivity>
         ? '${seconds}s'
         : '${seconds ~/ 60}m ${seconds % 60}s';
     final summary = widget.summary?.trim();
+    final note = widget.note;
+    final showNote = note != null && noteShown;
     final label = Text(
       widget.label,
-      style: const TextStyle(
-        color: Nova.secondary,
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-      ),
+      style: TextStyle(color: Nova.secondary, fontSize: 13),
     );
     final animate = !MediaQuery.disableAnimationsOf(context);
+    final details = expanded && widget.details != null
+        ? Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: widget.details,
+          )
+        : const SizedBox(width: 0);
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        // The reply card before it has words: same surface, a working line.
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: Nova.cell,
-            borderRadius: BorderRadius.circular(20),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: novaSurface(
+            context,
+            level: NovaLevel.resting,
+            radius: const BorderRadius.only(
+              topLeft: Radius.circular(NovaRadius.bubble),
+              topRight: Radius.circular(NovaRadius.bubble),
+              bottomRight: Radius.circular(NovaRadius.bubble),
+              bottomLeft: Radius.circular(6),
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -101,31 +146,34 @@ class _ChatActivityState extends State<ChatActivity>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        CupertinoIcons.sparkles,
-                        size: 16,
-                        color: Nova.mint,
-                      ),
-                      const SizedBox(width: 8),
+                      Icon(LucideIcons.sparkles, size: 14, color: Nova.accent),
+                      const SizedBox(width: 6),
                       Flexible(
+                        // The shimmer runs every frame; keep its repaint
+                        // to the label.
                         child: animate
-                            ? AnimatedBuilder(
-                                animation: shimmer,
-                                builder: (context, child) => ShaderMask(
-                                  blendMode: BlendMode.srcIn,
-                                  shaderCallback: (rect) => LinearGradient(
-                                    begin: Alignment(-3 + 6 * shimmer.value, 0),
-                                    end: Alignment(-1 + 6 * shimmer.value, 0),
-                                    colors: const [
-                                      Nova.secondary,
-                                      Nova.mint,
-                                      Nova.secondary,
-                                    ],
-                                    stops: const [0, .5, 1],
-                                  ).createShader(rect),
-                                  child: child,
+                            ? RepaintBoundary(
+                                child: AnimatedBuilder(
+                                  animation: shimmer,
+                                  builder: (context, child) => ShaderMask(
+                                    blendMode: BlendMode.srcIn,
+                                    shaderCallback: (rect) => LinearGradient(
+                                      begin: Alignment(
+                                        -3 + 6 * shimmer.value,
+                                        0,
+                                      ),
+                                      end: Alignment(-1 + 6 * shimmer.value, 0),
+                                      colors: [
+                                        Nova.secondary,
+                                        Nova.accent,
+                                        Nova.secondary,
+                                      ],
+                                      stops: const [0, .5, 1],
+                                    ).createShader(rect),
+                                    child: child,
+                                  ),
+                                  child: label,
                                 ),
-                                child: label,
                               )
                             : label,
                       ),
@@ -136,7 +184,7 @@ class _ChatActivityState extends State<ChatActivity>
                             summary,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Nova.tertiary,
                               fontSize: 12,
                             ),
@@ -144,10 +192,12 @@ class _ChatActivityState extends State<ChatActivity>
                         ),
                       ],
                       if (widget.details != null)
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.only(left: 8),
                           child: Icon(
-                            CupertinoIcons.chevron_down,
+                            expanded
+                                ? LucideIcons.chevronUp
+                                : LucideIcons.chevronDown,
                             size: 12,
                             color: Nova.tertiary,
                           ),
@@ -155,20 +205,34 @@ class _ChatActivityState extends State<ChatActivity>
                       const SizedBox(width: 12),
                       Text(
                         elapsed,
-                        style: const TextStyle(
-                          color: Nova.tertiary,
-                          fontSize: 12,
-                        ),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 12),
                       ),
                     ],
                   ),
                 ),
               ),
-              if (expanded && widget.details != null)
+              if (showNote)
                 Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: widget.details,
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    note,
+                    style: TextStyle(
+                      color: Nova.tertiary,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
                 ),
+              // A zero-length AnimatedSize asserts when its size changes, so
+              // reduced motion drops the animation instead of shortening it.
+              if (animate)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  alignment: Alignment.topLeft,
+                  child: details,
+                )
+              else
+                details,
             ],
           ),
         ),

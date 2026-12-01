@@ -33,7 +33,8 @@ async function generate(options:SpeechOptions,body:unknown,signal:AbortSignal) {
     if(requestSignal.aborted)throw failure('aborted')
     // Never leak upstream text, keys or audio in errors.
     if(error instanceof Error && /^Gemini speech http_\d+$/.test(error.message))throw error
-    throw failure('invalid_response')
+    // undici reports an unreachable server as `fetch failed` and a dropped body as `terminated`.
+    throw failure(error instanceof TypeError&&/^(?:fetch failed|terminated)$/u.test(error.message)?'network':'invalid_response')
   }
 }
 

@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:nova_mobile/context/profile_corrections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/context/source_store.dart';
 import 'package:nova_mobile/context/profile_repository.dart';
@@ -32,50 +31,7 @@ void main() {
     },
   );
   test(
-    'explicit corrections survive regeneration and restart, scoped by account and model',
-    () async {
-      final disk = MemoryLifePersistence(),
-          corrections = ProfileCorrections(persistence: disk);
-      await corrections.correct(
-        's|account',
-        'about',
-        'I design software',
-        'provider',
-      );
-      final restored = ProfileCorrections(persistence: disk);
-      await restored.open();
-      expect(
-        restored.context('s|account', 'provider'),
-        contains('I design software'),
-      );
-      expect(restored.context('s|other', 'provider'), '');
-      expect(restored.context('s|account', 'other-provider'), '');
-      final merged = restored.merged('s|account', 'provider', {
-        'work': 'Shared work',
-      }, {});
-      expect(merged, {'about': 'I design software', 'work': 'Shared work'});
-      expect(
-        restored.merged(
-          's|account',
-          'provider',
-          {'about': 'New shared statement'},
-          {'about': '2999-01-01T00:00:00Z'},
-        )['about'],
-        'New shared statement',
-      );
-      expect(
-        restored.merged(
-          's|account',
-          'provider',
-          {'about': 'Old shared statement'},
-          {'about': '2000-01-01T00:00:00Z'},
-        )['about'],
-        'I design software',
-      );
-    },
-  );
-  test(
-    'reopening unchanged source data preserves its published profile',
+    'reopening unchanged source data preserves its profile and clears legacy corrections',
     () async {
       final disk = MemoryLifePersistence(), now = DateTime.utc(2026, 10, 17);
       final sources = SourceStore(disk, now: () => now);
@@ -99,14 +55,19 @@ void main() {
       await sources.grantProcessing('p', 'profile', true);
       final publication = LocalPublicationContext(MemoryLifePersistence());
       await publication.open();
-      final correctionDisk = MemoryLifePersistence(),
-          corrections = ProfileCorrections(persistence: correctionDisk);
+      // Removed manual corrections: whatever an older build stored is
+      // cleared on open and never shown.
+      final correctionDisk = MemoryLifePersistence()
+        ..value = jsonEncode({
+          'v': 1,
+          'values': {'about': 'Legacy manual text'},
+        });
       final projectionDisk = MemoryLifePersistence(),
           profile = ProfileRepository(
             projectionDisk,
             publication,
             sources,
-            corrections: corrections,
+            legacyCorrections: correctionDisk,
           );
       await profile.open();
       await profile.publish(
@@ -123,31 +84,21 @@ void main() {
         provider: 'p',
         incompleteBatches: 2,
       );
-      await corrections.correct(
-        profile.correctionScope,
-        'about',
-        'I prefer detailed replies',
-        'p',
-      );
-      expect(
-        profile.value!['entries'].single['text'],
-        'I prefer detailed replies',
-      );
+      expect(correctionDisk.value, 'null');
+      expect(profile.value!['entries'].single['text'], 'Concise replies');
       final reopened = SourceStore(disk, now: () => now);
       await reopened.open();
       final restored = ProfileRepository(
         projectionDisk,
         publication,
         reopened,
-        corrections: ProfileCorrections(persistence: correctionDisk),
+        legacyCorrections: correctionDisk,
       );
       await restored.open();
       expect(restored.value, isNotNull);
       expect(restored.value!['incomplete_batches'], 2);
-      expect(
-        restored.value!['entries'].single['text'],
-        'I prefer detailed replies',
-      );
+      expect(restored.value!['entries'].single['text'], 'Concise replies');
+      expect(jsonEncode(restored.value), isNot(contains('Legacy manual')));
     },
   );
   test(

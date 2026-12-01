@@ -43,7 +43,7 @@ void main() {
                 final root =
                     (const NovaApp().build(context) as MaterialApp).home!
                         as SpaceRoot;
-                return root.standalonePageBuilder!(space, () {});
+                return root.standalonePageBuilder(space, () {});
               },
             ),
           ),
@@ -53,7 +53,16 @@ void main() {
         await tester.tap(find.text('Me'));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
-        await tester.tap(find.byTooltip('Settings'));
+        await tester.tap(find.byKey(const ValueKey('home.menu')));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        for (final label in ['Connectors', 'Phone schedules']) {
+          expect(find.text(label), findsOneWidget, reason: 'persona: $persona');
+        }
+        await tester.tap(find.byKey(const ValueKey('drawer.settings')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         entries.add(
@@ -62,22 +71,21 @@ void main() {
               .expand((group) => group.rows.map((row) => row.$1))
               .toSet(),
         );
-        for (final key in [
-          'model_services',
-          'devices',
-          'pet_avatar',
-          'connectors',
-          'local_schedules',
-        ]) {
+        for (final key in ['model_services', 'devices', 'connectors']) {
           expect(entries.last, contains(key), reason: 'persona: $persona');
         }
+        // The portrait and persona live on the Nova card in 我的 alone.
+        expect(entries.last, isNot(contains('pet_avatar')));
+        // Connectors replaced the separate online-tools page.
+        expect(entries.last, isNot(contains('mcp')));
         await tester.tap(find.text('Model services'));
         await tester.pump();
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         expect(find.text('Conversation model'), findsOneWidget);
-        expect(find.text('Information processing'), findsOneWidget);
-        await tester.tap(find.text('Voice services'));
+        expect(find.text('Memory writing'), findsNothing);
+        expect(find.text('Speech to text'), findsOneWidget);
+        await tester.tap(find.text('Calls'));
         await tester.pump();
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));

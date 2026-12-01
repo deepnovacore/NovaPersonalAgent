@@ -37,7 +37,20 @@ ModelRequestFailure responseFailure(Map<String, dynamic> event) {
   );
 }
 
-enum ModelProtocol { chatCompletions, responses, chatgptResponses }
+/// [local] runs the on-device model (see `LocalModelClient`): no endpoint, key or tools.
+enum ModelProtocol { chatCompletions, responses, chatgptResponses, local }
+
+/// The fixed endpoint of every [ModelProtocol.local] configuration; never a network address.
+const localModelEndpoint = 'local://on-device';
+
+/// Delta key the on-device route sets (to true) while it reads the model into memory before it can
+/// generate; any later delta of the turn means the model is ready.
+const localWakingDelta = '_nova_local_waking';
+
+/// Delta key the on-device route sets to `[index, count]` when the engine starts reading picture
+/// `index` (1-based) of the `count` this turn carries (Android); any later delta without it means
+/// the pictures are read.
+const localReadingImageDelta = '_nova_local_reading_image';
 
 class ModelConfiguration {
   ModelConfiguration({
@@ -46,6 +59,17 @@ class ModelConfiguration {
     required this.key,
     this.protocol = ModelProtocol.chatCompletions,
   }) {
+    if (protocol == ModelProtocol.local || endpoint == localModelEndpoint) {
+      // `model` is a catalog id; there is no URL or key to validate.
+      if (protocol != ModelProtocol.local ||
+          endpoint != localModelEndpoint ||
+          key.isNotEmpty ||
+          model.trim().isEmpty ||
+          model.length > 200) {
+        throw const AgentFailure('invalid_model_settings');
+      }
+      return;
+    }
     if (protocol == ModelProtocol.chatgptResponses &&
         endpoint != chatGptResource) {
       throw const AgentFailure('invalid_chatgpt_endpoint');
@@ -72,12 +96,17 @@ class ModelConfiguration {
   }
   final String endpoint, model, key;
   final ModelProtocol protocol;
-  Uri get requestUri => compatibleEndpoint(
-    endpoint,
-    protocol != ModelProtocol.chatCompletions
-        ? 'responses'
-        : 'chat/completions',
-  );
+  bool get isLocal => protocol == ModelProtocol.local;
+
+  /// Throws for [ModelProtocol.local]: nothing may address the network with it.
+  Uri get requestUri => isLocal
+      ? throw const AgentFailure('local_model_unsupported')
+      : compatibleEndpoint(
+          endpoint,
+          protocol != ModelProtocol.chatCompletions
+              ? 'responses'
+              : 'chat/completions',
+        );
   Map<String, dynamic> toJson() => {
     'endpoint': endpoint,
     'model': model,
@@ -86,7 +115,8 @@ class ModelConfiguration {
   };
 
   /// Header name the provider requires for a conversation session id, if any.
-  String? get sessionHeader => ModelPreset.forEndpoint(endpoint)?.sessionHeader;
+  String? get sessionHeader =>
+      isLocal ? null : ModelPreset.forEndpoint(endpoint)?.sessionHeader;
   bool get isOfficialDeepSeekFlash =>
       protocol == ModelProtocol.chatCompletions &&
       model == 'deepseek-flash' &&
@@ -148,6 +178,9 @@ class ModelClient {
     List<Map<String, dynamic>> tools = const [],
   }) async* {
     if (_cancelled) throw const AgentFailure('cancelled');
+    if (configuration.isLocal) {
+      throw const AgentFailure('local_model_unsupported');
+    }
     completedUsage = null;
     final usage =
         collectUsage && configuration.protocol == ModelProtocol.chatCompletions
@@ -431,7 +464,10 @@ Map<String, dynamic> _chatMessage(
   final deepseek = config.requestUri.host == 'api.deepseek.com';
   final value = Map<String, dynamic>.from(message)
     ..remove('_nova_response_items')
+    ..remove('_nova_images')
     ..remove('reasoning');
+  final images = imageContentParts(message, ModelProtocol.chatCompletions);
+  if (images != null) value['content'] = images;
   if (!deepseek) {
     value.remove('reasoning_content');
   } else if (value['role'] == 'assistant' &&
@@ -440,6 +476,42 @@ Map<String, dynamic> _chatMessage(
     value['reasoning_content'] = '';
   }
   return value;
+}
+
+/// A user turn's photos as content parts, or null when it has none. Each
+/// image is preceded by a label so the model can tell several apart, as the
+/// runtime's model gateway does.
+List<Map<String, dynamic>>? imageContentParts(
+  Map<String, dynamic> message,
+  ModelProtocol protocol,
+) {
+  final images = message['_nova_images'];
+  if (message['role'] != 'user' || images is! List || images.isEmpty) {
+    return null;
+  }
+  final chat = protocol == ModelProtocol.chatCompletions;
+  final text = message['content'] is String ? message['content'] as String : '';
+  Map<String, dynamic> label(String value) => chat
+      ? {'type': 'text', 'text': value}
+      : {'type': 'input_text', 'text': value};
+  return [
+    if (text.trim().isNotEmpty) label(text),
+    for (final (index, image) in images.indexed) ...[
+      if (images.length > 1) label('[image ${index + 1}]'),
+      if (chat)
+        {
+          'type': 'image_url',
+          'image_url': {
+            'url': 'data:${image['media_type']};base64,${image['data']}',
+          },
+        }
+      else
+        {
+          'type': 'input_image',
+          'image_url': 'data:${image['media_type']};base64,${image['data']}',
+        },
+    ],
+  ];
 }
 
 Map<String, dynamic> modelRequestBody(
@@ -497,14 +569,15 @@ Map<String, dynamic> modelRequestBody(
         ),
       );
     } else {
-      if (m['content'] != null && m['content'] != '') {
+      final images = imageContentParts(m, config.protocol);
+      if (images != null || (m['content'] != null && m['content'] != '')) {
         input.add({
           'role':
               config.protocol == ModelProtocol.chatgptResponses &&
                   m['role'] == 'system'
               ? 'developer'
               : m['role'],
-          'content': m['content'],
+          'content': images ?? m['content'],
         });
       }
       for (final c in m['tool_calls'] as List? ?? []) {
@@ -635,9 +708,22 @@ class CompletedModelUsage {
     required this.model,
     required this.promptTokens,
     required this.completionTokens,
+    this.cachedPromptTokens,
   });
   final String responseId, model;
   final int promptTokens, completionTokens;
+
+  /// Prompt tokens the provider served from its prefix cache, when it says.
+  final int? cachedPromptTokens;
+}
+
+/// OpenAI-style `prompt_tokens_details.cached_tokens`, or DeepSeek's
+/// `prompt_cache_hit_tokens`. Optional: anything unusable is just unknown.
+int? _cachedPromptTokens(Map usage, int input) {
+  int? valid(Object? v) => v is int && v >= 0 && v <= input ? v : null;
+  final details = usage['prompt_tokens_details'];
+  return valid(details is Map ? details['cached_tokens'] : null) ??
+      valid(usage['prompt_cache_hit_tokens']);
 }
 
 class ChatCompletionUsage {
@@ -718,6 +804,7 @@ class ChatCompletionUsage {
       model: model,
       promptTokens: input,
       completionTokens: output,
+      cachedPromptTokens: _cachedPromptTokens(usage, input),
     );
   }
 

@@ -16,4 +16,5 @@ class SecureContextPersistence implements LifePersistence {
   Future<String?> read() => storage.read(key: key);
   @override
   Future<void> write(String value) => storage.write(key: key, value: value);
+  Future<void> delete() => storage.delete(key: key);
 }

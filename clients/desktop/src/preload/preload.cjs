@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     get:()=>ipcRenderer.invoke('nova:welcome:get'),
     save:patch=>ipcRenderer.invoke('nova:welcome:save',patch),
     avatar:(reset=false)=>ipcRenderer.invoke('nova:welcome:avatar',reset),
+    adoptAvatar:image=>ipcRenderer.invoke('nova:welcome:adopt-avatar',image),
     permission:kind=>ipcRenderer.invoke('nova:welcome:permission',kind),
     onChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('nova:welcome:changed',listener);return()=>ipcRenderer.removeListener('nova:welcome:changed',listener)},
   }),
@@ -32,9 +33,9 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
   }),
   personal: Object.freeze({
     sharedIdeas:language=>ipcRenderer.invoke('nova:personal:shared-ideas',language),
+    artifactThumbnail: preview => ipcRenderer.invoke('nova:artifact:thumbnail', preview),
     openArticle: url => ipcRenderer.invoke('nova:personal:article', url),
     chooseBuildDirectory: () => ipcRenderer.invoke('nova:personal:build-directory'),
-    defaultWorkspace: () => ipcRenderer.invoke('nova:personal:default-workspace'),
     setUnread: value => ipcRenderer.invoke('nova:personal:unread', value),
     notify: payload => ipcRenderer.invoke('nova:personal:notify', payload),
     wake: () => ipcRenderer.invoke('nova:personal:wake'),
@@ -266,7 +267,18 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     // The payload may carry plaintext key values on their way *into* main; the
     // reply never carries any back out.
     testKey: (key, value) => ipcRenderer.invoke('nova:settings:test-key', key, value),
+    previewVoice: (draft, text) => ipcRenderer.invoke('nova:settings:preview-voice', draft, text),
+    cancelPreviewVoice: () => ipcRenderer.invoke('nova:settings:cancel-preview-voice'),
     set: commit => ipcRenderer.invoke('nova:settings:set', commit),
+    // Only whether something is unsaved leaves the page, never what it is.
+    setDirty: value => ipcRenderer.send('nova:settings:dirty', value === true),
+    saveResult: (id, value) => ipcRenderer.send('nova:settings:save-result', id, value === true),
+    onSaveRequest: callback => {
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event, id) => callback(id)
+      ipcRenderer.on('nova:settings:save-request', listener)
+      return () => ipcRenderer.removeListener('nova:settings:save-request', listener)
+    },
     restart: () => ipcRenderer.invoke('nova:settings:set', {settingsPatch: {}}, true),
     probeCapabilities: payload => ipcRenderer.invoke('nova:capabilities:probe', payload),
     feishuCommand: (method, params = {}) => ipcRenderer.invoke('nova:settings:feishu', {method, params}),
@@ -276,6 +288,13 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     openFeishuVerification: url => ipcRenderer.invoke('nova:personal:feishu-verification', url),
     knowledgeAction: payload => ipcRenderer.invoke('nova:knowledge:action', payload),
     spaceCreate: request => ipcRenderer.invoke('nova:space:create', request),
+    localModels: (command, id) => ipcRenderer.invoke('nova:local-models:command', command, id),
+    onLocalModelEvent: callback => {
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event, value) => callback(value)
+      ipcRenderer.on('nova:local-models:event', listener)
+      return () => ipcRenderer.removeListener('nova:local-models:event', listener)
+    },
     onChanged: callback => {
       if (typeof callback !== 'function') return () => {}
       const listener = (_event, value) => callback(value)

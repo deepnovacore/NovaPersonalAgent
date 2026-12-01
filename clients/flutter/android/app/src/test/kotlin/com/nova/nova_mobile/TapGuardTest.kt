@@ -6,8 +6,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TapGuardTest {
-    private fun element(name: String = "Control 12", left: Int = 100) = JSONObject()
-        .put("ref", "@e1").put("name", name).put("class", "Button").put("resource_id", "app:id/control")
+    /** A like control by default: its second activation would undo the first. */
+    private fun element(name: String = "Like 12", left: Int = 100, id: String = "app:id/like") = JSONObject()
+        .put("ref", "@e1").put("name", name).put("class", "Button").put("resource_id", id)
         .put("clickable", true).put("checked", false).put("bounds", JSONArray(listOf(left, 100, left + 100, 200)))
     private fun screen(vararg elements: JSONObject) = JSONObject().put("package", "test.app")
         .put("snapshot_id", "ph-1").put("elements", JSONArray(elements.toList()))
@@ -21,11 +22,11 @@ class TapGuardTest {
         val target = guard.target(tap(), screen(element()))
         guard.check(target)
         guard.dispatched(tap(), target)
-        val after = screen(element("Control 13"))
+        val after = screen(element("Like 13"))
         guard.observe(after)
         refused(guard, guard.target(tap(), after))
         assertTrue(after.getJSONObject("last_tap_effect").getBoolean("changed"))
-        assertEquals("Control 12", after.getJSONObject("last_tap_effect").getJSONObject("before").getString("name"))
+        assertEquals("Like 12", after.getJSONObject("last_tap_effect").getJSONObject("before").getString("name"))
     }
 
     @Test fun differentItemMissingElementAndNavigationAllowTaps() {
@@ -44,7 +45,30 @@ class TapGuardTest {
         guard.check(guard.target(tap(), original))
     }
 
-    private fun results() = screen(element("First note"), element("Second note", left = 400).put("ref", "@e2"))
+    @Test fun anOrdinaryElementMayBeTappedAgainAndStillReportsItsTapEffect() {
+        val guard = TapGuard()
+        val row = { screen(element("First result", id = "app:id/row")) }
+        val target = guard.target(tap(), row())
+        guard.check(target)
+        guard.dispatched(tap(), target)
+        val after = row()
+        guard.observe(after)
+        // Nothing happened: tapping the row again is the model's call, judged by its effect, not refused here.
+        guard.check(guard.target(tap(), after))
+        assertFalse(after.getJSONObject("last_tap_effect").getBoolean("changed"))
+    }
+
+    @Test fun reopeningAnOrdinaryItemAfterBackIsNotRefused() {
+        val guard = TapGuard()
+        val list = { screen(element("First result", id = "app:id/row")) }
+        guard.dispatched(tap(), guard.target(tap(), list()))
+        guard.observe(screen(element("Details", left = 700, id = "app:id/title")))
+        guard.dispatched(back(), null)
+        guard.observe(list())
+        guard.check(guard.target(tap(), list()))
+    }
+
+    private fun results() = screen(element("Follow"), element("Follow", left = 400).put("ref", "@e2"))
     private fun back() = JSONObject().put("type", "back")
     private fun openFirstNote(guard: TapGuard) {
         guard.dispatched(tap(), guard.target(tap(), results()))
@@ -82,7 +106,7 @@ class TapGuardTest {
         guard.dispatched(back(), null)
         guard.observe(screen(element("Like", left = 700)))
         guard.dispatched(back(), null)
-        val changed = screen(element("First note"), element("Another note", left = 400))
+        val changed = screen(element("Follow"), element("Send", left = 400))
         guard.observe(changed)
         guard.check(guard.target(tap(), changed))
         guard.dispatched(back(), null)
@@ -96,7 +120,7 @@ class TapGuardTest {
         val observation = screen(parent, element())
         val point = JSONObject("""{"type":"tap","x":0.15,"y":0.15}""")
         val target = guard.target(point, observation)
-        assertEquals("Control 12", target!!.element.getString("name"))
+        assertEquals("Like 12", target!!.element.getString("name"))
         guard.dispatched(point, target)
         refused(guard, guard.target(tap(), screen(element())))
         assertNull(guard.target(point, screen()))

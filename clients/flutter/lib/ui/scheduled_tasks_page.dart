@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'theme.dart';
+import '../agent_core/schedule_time.dart';
 import '../personal/personal_store.dart';
+import '../space/schedule_contract.dart';
 import '../protocol/request_id.dart';
 import 'schedule_editor.dart';
 import 'strings.dart';
@@ -28,8 +31,10 @@ class ScheduledTasksPage extends StatefulWidget {
     this.initialId,
     this.onOpenTask,
     this.onOpenConversation,
+    this.clock,
   });
   final PersonalStore store;
+  final ScheduleClock? clock;
   final String language;
   final bool embedded;
   final String? initialId;
@@ -40,22 +45,33 @@ class ScheduledTasksPage extends StatefulWidget {
 }
 
 class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
-  List<Map<String, dynamic>> presets = [];
-  Map<String, dynamic>? detail, history;
   String? selected, error, notice;
-  bool busy = false, loaded = false;
+
+  /// A rule just saved, shown as loading until its snapshot arrives.
+  String? _expected;
+  bool busy = false;
   final requests = <String, Map<String, dynamic>>{};
   String t(String value) => tr(widget.language, value);
   List<Map<String, dynamic>> rows(Object? value) => (value as List? ?? [])
       .whereType<Map>()
       .map((row) => Map<String, dynamic>.from(row))
       .toList();
+
+  // Lists, details, history and presets all come from the Host snapshot the
+  // store already holds, so they stay readable while the computer is away.
+  Map<String, dynamic> get _schedules =>
+      widget.store.snapshot?.object('schedules') ?? {};
+  Map<String, dynamic>? get detail => rows(
+    _schedules['items'],
+  ).where((row) => row['id'] == selected).firstOrNull;
+  List<Map<String, dynamic>> get _runs =>
+      rows((_schedules['runs'] as Map?)?[selected]);
+
   @override
   void initState() {
     super.initState();
     widget.store.addListener(_changed);
     selected = widget.initialId;
-    scheduleMicrotask(() => selected == null ? _presets() : _load(selected!));
   }
 
   @override
@@ -66,20 +82,6 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
 
   void _changed() {
     if (mounted) setState(() {});
-    if (!loaded && widget.store.connected && selected == null) {
-      unawaited(_presets());
-    }
-  }
-
-  Future<void> _presets() async {
-    if (loaded || !widget.store.connected) return;
-    loaded = true;
-    try {
-      final result = await widget.store.command('schedules.presets');
-      if (mounted) setState(() => presets = rows(result['items']));
-    } catch (e) {
-      if (mounted) setState(() => error = t(scheduleErrorText(e)));
-    }
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -115,14 +117,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
       requests.remove(key);
       return result;
     } catch (e) {
-      if (e is PersonalCommandError &&
-          [
-            'stale_schedule',
-            'schedule_running',
-            'invalid_params',
-            'context_authorization_changed',
-            'version_conflict',
-          ].contains(e.code)) {
+      if (e is PersonalCommandError && scheduleFinalErrors.contains(e.code)) {
         requests.remove(key);
       } else {
         widget.store.refresh(force: true);
@@ -131,21 +126,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
     }
   }
 
-  Future<void> _load(String id) async {
-    if (!widget.store.connected) return;
-    selected = id;
-    try {
-      final value = await widget.store.command('schedules.get', {'id': id}),
-          runs = await widget.store.command('schedules.history', {'id': id});
-      if (mounted && selected == id) {
-        setState(() {
-          detail = Map<String, dynamic>.from(value);
-          history = Map<String, dynamic>.from(runs);
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = t(scheduleErrorText(e)));
-    }
+  void _load(String id) {
+    if (mounted) setState(() => selected = id);
   }
 
   Future<void> _editor([Map<String, dynamic>? value]) async {
@@ -159,31 +141,17 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
           store: widget.store,
           value: value ?? {},
           language: widget.language,
+          clock: widget.clock,
+          // The receipt carries the id; the rule itself arrives with the
+          // snapshot the Host sends right after it.
           onSaved: (saved) {
             Navigator.pop(sheet);
-            unawaited(_load(saved['id'] as String));
+            _expected = saved['id'] as String;
+            _load(_expected!);
           },
         ),
       ),
     );
-  }
-
-  Future<void> _history({bool more = false}) async {
-    final result = await widget.store.command('schedules.history', {
-      'id': selected,
-      if (more) 'cursor': history?['next_cursor'],
-    });
-    if (mounted) {
-      setState(
-        () => history = {
-          ...Map<String, dynamic>.from(result),
-          'items': [
-            if (more) ...rows(history?['items']),
-            ...rows(result['items']),
-          ],
-        },
-      );
-    }
   }
 
   Widget _button(
@@ -197,7 +165,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
         busy || (requiresConnection && !widget.store.connected) || !enabled
         ? null
         : () => _run(action),
-    icon: Icon(icon ?? CupertinoIcons.chevron_right, size: 18),
+    icon: Icon(icon ?? LucideIcons.chevronRight, size: 18),
     label: Text(t(text)),
   );
   Widget _card(Widget child, {Color? accent}) {
@@ -226,7 +194,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
 
   Widget _list() {
     final colors = Theme.of(context).colorScheme,
-        items = rows(widget.store.snapshot?.object('schedules')['items']);
+        items = rows(_schedules['items']),
+        presets = rows(_schedules['presets']);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -244,7 +213,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
         const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: widget.store.connected ? () => _editor() : null,
-          icon: const Icon(CupertinoIcons.add),
+          icon: const Icon(LucideIcons.plus),
           label: Text(t('Create schedule')),
         ),
         const SizedBox(height: 22),
@@ -252,7 +221,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
           _card(
             Column(
               children: [
-                Icon(CupertinoIcons.clock, size: 34, color: colors.primary),
+                Icon(LucideIcons.clock, size: 34, color: colors.primary),
                 const SizedBox(height: 12),
                 Text(
                   t('Choose a suggested task, or create your own schedule.'),
@@ -268,7 +237,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 Row(
                   children: [
                     Icon(
-                      CupertinoIcons.clock,
+                      LucideIcons.clock,
                       color: item['enabled'] == true
                           ? colors.primary
                           : colors.onSurfaceVariant,
@@ -295,11 +264,13 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  item['enabled'] == true
+                  item['spent'] == true
+                      ? t('Ran once · finished')
+                      : item['enabled'] == true
                       ? '${t('Next run')}: ${item['next_slot']?['local_date'] ?? '—'} ${item['next_slot']?['local_time'] ?? ''}'
                       : t('Paused'),
                 ),
-                _button('View', () => _load(item['id'] as String)),
+                _button('View', () async => _load(item['id'] as String)),
               ],
             ),
           ),
@@ -315,10 +286,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  index == 0
-                      ? CupertinoIcons.list_bullet
-                      : CupertinoIcons.rectangle_split_3x1,
-                  color: index == 0 ? colors.primary : const Color(0xffad99dd),
+                  index == 0 ? LucideIcons.listChecks : LucideIcons.columns3,
+                  color: index == 0 ? colors.primary : Nova.voice,
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -349,11 +318,11 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 _button(
                   'Set up task',
                   () => _editor(Map<String, dynamic>.from(preset['input'])),
-                  icon: CupertinoIcons.add,
+                  icon: LucideIcons.plus,
                 ),
               ],
             ),
-            accent: index == 0 ? colors.primary : const Color(0xffad99dd),
+            accent: index == 0 ? colors.primary : Nova.voice,
           ),
         Text(
           t('Runs while your computer is on. Your phone can be closed.'),
@@ -370,30 +339,39 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
   Widget _detail() {
     final item = detail;
     if (item == null) {
+      // A rule saved a moment ago appears with the next snapshot; any other
+      // missing rule was deleted, here or on another device.
+      final waiting = selected == _expected;
       return Column(
         children: [
           _button('All schedules', () async {
             setState(() => selected = null);
-            if (widget.store.connected) await _presets();
           }, requiresConnection: false),
-          if (error == null) const CircularProgressIndicator(),
+          const SizedBox(height: 12),
+          if (waiting && error == null) const CircularProgressIndicator(),
+          const SizedBox(height: 12),
+          Text(
+            t(
+              waiting
+                  ? 'Waiting for your computer…'
+                  : 'This schedule no longer exists.',
+            ),
+          ),
+          if (waiting)
+            _button('Refresh history', () async {
+              widget.store.refresh(force: true);
+            }, icon: LucideIcons.rotateCw),
         ],
       );
     }
+    if (_expected == selected) _expected = null;
     final snapshot = widget.store.snapshot,
-        colors = Theme.of(context).colorScheme;
-    final current =
-        rows(
-          snapshot?.object('schedules')['items'],
-        ).where((row) => row['id'] == selected).firstOrNull ??
-        item;
-    final run = rows(
-      snapshot?.object('schedules')['active_runs'],
-    ).where((row) => row['schedule_id'] == selected).firstOrNull;
-    final task = snapshot
-        ?.rows('tasks')
-        .where((row) => row['id'] == run?['task_id'])
-        .firstOrNull;
+        colors = Theme.of(context).colorScheme,
+        current = item,
+        history = _runs;
+    final run = history.where((row) => row['stage'] != 'terminal').firstOrNull;
+    final tasks = snapshot?.rows('tasks') ?? const <Map<String, dynamic>>[];
+    final task = tasks.where((row) => row['id'] == run?['task_id']).firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -404,13 +382,10 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
             () async {
               setState(() {
                 selected = null;
-                detail = null;
-                history = null;
                 notice = null;
               });
-              if (widget.store.connected) await _presets();
             },
-            icon: CupertinoIcons.chevron_back,
+            icon: LucideIcons.chevronLeft,
             requiresConnection: false,
           ),
         ),
@@ -431,19 +406,28 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
         Text(item['goal'] as String, style: const TextStyle(height: 1.7)),
         const SizedBox(height: 14),
         Text(
-          current['enabled'] == true
+          current['spent'] == true
+              ? t('Ran once · finished')
+              : current['enabled'] == true
               ? '${t('Next run')}: ${current['next_slot']?['local_date'] ?? '—'} ${current['next_slot']?['local_time'] ?? ''}'
               : t('Paused · Active runs continue'),
         ),
+        if (item['partial'] == true)
+          Text(
+            t(
+              'Too long to show in full. Open your computer to read or edit it.',
+            ),
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
         Wrap(
           spacing: 8,
           children: [
-            _button('Edit', () async {
-              final fresh = await widget.store.command('schedules.get', {
-                'id': selected,
-              });
-              await _editor(Map<String, dynamic>.from(fresh));
-            }, icon: CupertinoIcons.pencil),
+            _button(
+              'Edit',
+              () => _editor(Map<String, dynamic>.from(item)),
+              enabled: item['partial'] != true,
+              icon: LucideIcons.pencil,
+            ),
             _button(
               current['enabled'] == true ? 'Pause schedule' : 'Resume schedule',
               () async {
@@ -451,11 +435,10 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                   current['enabled'] == true ? 'pause' : 'resume',
                   {'id': selected, 'expected_revision': current['revision']},
                 );
-                await _load(selected!);
               },
               icon: current['enabled'] == true
-                  ? CupertinoIcons.pause_fill
-                  : CupertinoIcons.play_fill,
+                  ? LucideIcons.pause
+                  : LucideIcons.play,
             ),
             _button(
               'Run now',
@@ -464,14 +447,20 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                   'id': selected,
                   'expected_revision': current['revision'],
                 });
-                await _history();
+                if (mounted) {
+                  setState(
+                    () => notice =
+                        'Nova is working. The result will appear here when ready.',
+                  );
+                }
               },
               enabled: run == null,
-              icon: CupertinoIcons.play_circle,
+              icon: LucideIcons.circlePlay,
             ),
-            if (run?['task_id'] != null)
+            // Task pages need the task record; a Space snapshot has none.
+            if (task != null)
               _button('View active task', () async {
-                await widget.onOpenTask?.call(run!['task_id']);
+                await widget.onOpenTask?.call(task['id'] as String);
               }),
             if (task != null)
               _button('Stop active task', () async {
@@ -480,7 +469,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                   'control_revision': task['control_revision'],
                   'goal_revision': task['goal_revision'],
                 });
-              }, icon: CupertinoIcons.stop_circle),
+              }, icon: LucideIcons.circleStop),
           ],
         ),
         ExpansionTile(
@@ -503,12 +492,12 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               tooltip: t('Refresh history'),
               onPressed: busy || !widget.store.connected
                   ? null
-                  : () => _run(_history),
-              icon: const Icon(CupertinoIcons.arrow_clockwise),
+                  : () => widget.store.refresh(force: true),
+              icon: const Icon(LucideIcons.rotateCw),
             ),
           ],
         ),
-        if (rows(history?['items']).isEmpty)
+        if (history.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 20),
             child: Text(
@@ -516,7 +505,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               style: TextStyle(color: colors.onSurfaceVariant),
             ),
           ),
-        for (final entry in rows(history?['items']))
+        for (final entry in history)
           _card(
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -530,33 +519,30 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 ),
                 const SizedBox(height: 10),
                 SelectableText(
-                  entry['summary']?['text'] as String? ??
-                      t('Preparing result…'),
+                  entry['summary'] == null
+                      ? t('Preparing result…')
+                      : '${entry['summary']['text']}${entry['summary']['truncated'] == true ? '…' : ''}',
                   style: const TextStyle(height: 1.7),
                 ),
                 Wrap(
                   spacing: 8,
                   children: [
-                    if (entry['task_id'] != null)
+                    if (tasks.any((row) => row['id'] == entry['task_id']))
                       _button('View task', () async {
                         await widget.onOpenTask?.call(entry['task_id']);
                       }),
-                    if (entry['summary']?['outcome'] == 'completed') ...[
-                      _button('Discuss result', () async {
-                        await widget.store.command('schedules.open_result', {
-                          'run_id': entry['run_id'],
-                        });
-                        widget.onOpenConversation?.call();
-                      }),
+                    if (entry['summary']?['outcome'] == 'completed')
                       _button('Save as an item', () => _adopt(entry)),
-                    ],
                   ],
                 ),
               ],
             ),
           ),
-        if (history?['next_cursor'] != null)
-          _button('More runs', () => _history(more: true)),
+        if (history.length >= scheduleSnapshotRuns)
+          Text(
+            t('Showing the latest runs. Earlier ones are on your computer.'),
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
         if (notice != null)
           Semantics(liveRegion: true, child: Text(t(notice!))),
         const SizedBox(height: 20),
@@ -573,7 +559,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 'expected_revision': current['revision'],
               });
               if (mounted) setState(() => selected = null);
-            }, icon: CupertinoIcons.trash),
+            }, icon: LucideIcons.trash2),
           ],
         ),
       ],
@@ -613,6 +599,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               ),
               const SizedBox(height: 18),
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
+                dropdownColor: Nova.inset,
                 initialValue: kind,
                 items: [
                   DropdownMenuItem(value: 'todo', child: Text(t('Todo'))),
@@ -637,6 +625,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 decoration: InputDecoration(labelText: t('Note')),
               ),
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
+                dropdownColor: Nova.inset,
                 initialValue: goal,
                 items: [
                   DropdownMenuItem(

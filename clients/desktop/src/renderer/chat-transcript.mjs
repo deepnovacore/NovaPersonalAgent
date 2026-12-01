@@ -9,6 +9,18 @@ export function homeTranscript(conversations){
  const rows=[...(conversations?.messages??[]).filter(message=>message.conversation_id==='chat:main'),...(conversations?.home_messages??[])];
  return [...new Map(rows.map(message=>[message.id,message])).values()].sort((a,b)=>(a.created_at??'').localeCompare(b.created_at??''))
 }
+const reached=feed=>['presented_at','notified_at','spoken_at','im_sent_at'].some(key=>Boolean(feed?.delivery?.[key]))
+/** A suggestion that no longer holds and the user has not acted on. The app never announces this; it only stops offering. */
+export function staleFeed(feed,now=Date.now()){
+ if(!feed||feed.task_ref)return false
+ const expires=Date.parse(feed.expires_at??'')
+ return feed.lifecycle==='invalidated'||(feed.lifecycle!=='resolved'&&Number.isFinite(expires)&&expires<=now)
+}
+/** Drops suggestions that went stale before they ever reached the user. One the user has seen stays as what Nova said. */
+export function withoutUnseenStaleFeeds(messages,feeds,now=Date.now()){
+ const hidden=new Set((feeds??[]).filter(feed=>staleFeed(feed,now)&&!reached(feed)).map(feed=>feed.id))
+ return hidden.size?messages.filter(message=>!(typeof message.id==='string'&&message.id.startsWith('feed:')&&hidden.has(message.id.split(':')[1]))):messages
+}
 export function emptyIdeaOpening(messages){
  const first=messages[0]
  return !first||(messages.length===1&&first.role==='assistant'&&first.origin==='proactive')

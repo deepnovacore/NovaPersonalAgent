@@ -9,9 +9,11 @@ import 'package:nova_mobile/voice/audio_owner.dart';
 import 'space_call_controller_test.dart'
     show FakeMedia, FakeSignals, RecordingAudio;
 import 'space_client_ui_test.dart' show ScriptedDictation;
+import 'support/mobile_navigation.dart';
 import 'support/space_client_fixture.dart';
 
-const _start = ValueKey('space.call.start');
+// The call key sits at the header's top right.
+const _start = ValueKey('home.call');
 const _panel = ValueKey('space.call.panel');
 const _retry = ValueKey('space.call.retry');
 
@@ -94,7 +96,12 @@ void main() {
       await pumpCall(tester, state);
       await snapshot(tester, state, binding: 'host|2|relay');
       expect(find.byKey(_start), findsNothing);
-      expect(find.byKey(const ValueKey('space.dictation.mic')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('space.dictation.toggle')),
+        findsOneWidget,
+      );
+      // The send key waits for text.
+      expect(find.byTooltip('发送'), findsNothing);
       expect(find.byType(TextField), findsOneWidget);
     },
   );
@@ -145,7 +152,17 @@ void main() {
       capabilities: ['voice.v1'],
       online: false,
     );
-    expect(tester.widget<IconButton>(find.byKey(_start)).onPressed, isNull);
+    expect(
+      tester
+          .widget<InkWell>(
+            find.descendant(
+              of: find.byKey(_start),
+              matching: find.byType(InkWell),
+            ),
+          )
+          .onTap,
+      isNull,
+    );
   });
 
   testWidgets(
@@ -157,7 +174,7 @@ void main() {
       await tester.tap(find.byKey(_start));
       await settle(tester);
       expect(find.byKey(_panel), findsOneWidget);
-      expect(find.text('正在呼叫 Host…'), findsOneWidget);
+      expect(find.text('正在呼叫电脑…'), findsOneWidget);
       expect(rig.signals.intents.single['kind'], 'voice.start');
       // Called in the test zone: the call's futures were created there.
       unawaited(
@@ -170,7 +187,7 @@ void main() {
         }),
       );
       await settle(tester);
-      expect(find.text('Host 上已有其他语音通话'), findsOneWidget);
+      expect(find.text('电脑上已有其他语音通话'), findsOneWidget);
       expect(
         tester.widget<TextButton>(find.byKey(_retry)).onPressed,
         isNotNull,
@@ -200,6 +217,22 @@ void main() {
       expect(find.byKey(_panel), findsNothing);
     },
   );
+
+  testWidgets('a call from the drawer on another tab shows on the chat', (
+    tester,
+  ) async {
+    final state = seededState();
+    await pumpCall(tester, state);
+    await snapshot(tester, state, binding: 'b', capabilities: ['voice.v1']);
+    await tester.tap(homeTab('任务'));
+    await tester.pump();
+    await openDrawer(tester);
+    await tester.tap(find.byKey(const ValueKey('drawer.call')));
+    await settle(tester);
+    // The panel, and its hang-up key, are in view rather than on a hidden tab.
+    expect(find.byKey(_panel), findsOneWidget);
+    expect(find.byKey(_start), findsOneWidget);
+  });
 
   testWidgets(
     'microphone denied fails locally before voice.start and shows the permission hint',

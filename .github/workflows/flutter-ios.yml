@@ -35,7 +35,8 @@ jobs:
           retention-days: 1
   runner-and-notification-service:
     needs: bake-documents
-    runs-on: macos-15
+    # mlx-swift needs Swift tools 6.3 (Xcode 26.4 or later).
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
@@ -45,6 +46,8 @@ jobs:
       - name: Verify ARM64 and Xcode
         run: |
           test "$(uname -m)" = arm64
+          latest="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+          if test -n "$latest"; then sudo xcode-select -s "$latest/Contents/Developer"; fi
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           build_root="$RUNNER_TEMP/nova-flutter-ios-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

@@ -1,12 +1,17 @@
+import 'dart:async';
 import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/model_client.dart';
+import '../agent_core/model_presets.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/provider_credentials.dart';
+import '../local_models/local_model_catalog.dart';
+import '../local_models/local_runtime.dart';
 
 enum VoicePipeline { integrated, cascaded }
 
@@ -25,9 +30,24 @@ enum SpeechProvider {
   together,
   togetherKokoro,
   mistral,
+
+  /// On-device sherpa-onnx: no endpoint or key; `model` is the catalog id and a TTS `voice`, if
+  /// any, is the speaker id.
+  local,
+
+  /// Text-to-speech only; never offered for speech recognition.
+  elevenLabs,
 }
 
-enum FastLlmProtocol { chatCompletions, arkResponses, responses }
+enum FastLlmProtocol {
+  chatCompletions,
+  arkResponses,
+  responses,
+
+  /// The on-device model answers in calls: `fastLlm.model` is its catalog id,
+  /// with no endpoint or key.
+  local,
+}
 
 /// Official realtime endpoints and built-in model/voice catalog for the
 /// integrated (realtime) voice service. The phone app only connects to these
@@ -142,6 +162,33 @@ class IntegratedVoiceCatalog {
       };
 }
 
+/// Official ElevenLabs text-to-speech defaults.
+class ElevenLabsCatalog {
+  const ElevenLabsCatalog._();
+
+  static const endpoint = ProviderCredentials.elevenLabsEndpoint;
+  static const defaultModel = 'eleven_flash_v2_5';
+
+  /// Infinity voices (id, Chinese label, English label), available to every
+  /// account; the older default voices are missing from accounts made since
+  /// March 2026 and retire on 2026-12-31. Verified live with a
+  /// Text-to-Speech-only key on 2026-11-27; the live acceptance test
+  /// synthesizes with every id here. Any other voice id stays editable.
+  static const voices = [
+    ('OZ0L6eISlOejga3XjDFt', 'Talia · 女声 · 温柔', 'Talia · female, warm'),
+    ('6WwXjDDEMyNmFG95zycZ', 'Eldrin · 男声 · 沉稳', 'Eldrin · male, baritone'),
+    ('BFd5oBc2DDna33pSi4Gf', 'Alicia · 女声 · 播报', 'Alicia · female, anchor'),
+    ('ktkP7Nsj67dw2zcplQYt', 'Lawrence · 男声 · 明亮', 'Lawrence · male, bright'),
+    ('WQP7cQUF5aAS6Axh5yaa', 'Elara · 女声 · 清晰', 'Elara · female, crisp'),
+    ('jSuBIjxMKhqIfb0wCK1F', 'Baxter · 男声 · 轻松', 'Baxter · male, calm'),
+  ];
+  static String get defaultVoice => voices.first.$1;
+
+  /// Voice ids are URL path segments; only these are accepted.
+  static bool isValidVoiceId(String id) =>
+      RegExp(r'^[A-Za-z0-9]{1,64}$').hasMatch(id);
+}
+
 /// Drafts may have empty credentials. Validate the selected pipeline before use.
 class VoiceServiceConfiguration {
   const VoiceServiceConfiguration({
@@ -192,6 +239,18 @@ class VoiceServiceConfiguration {
         resourceId: value['resourceId'] as String? ?? '',
         credentialId: value['credentialId'] as String?,
       );
+
+  void validateLocal() {
+    if (endpoint.isNotEmpty ||
+        key.isNotEmpty ||
+        resourceId.isNotEmpty ||
+        model.trim().isEmpty ||
+        model.length > 200 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch('$model$voice') ||
+        (voice.isNotEmpty && int.tryParse(voice) == null)) {
+      throw const AgentFailure('invalid_voice_settings');
+    }
+  }
 
   void validate({
     required bool websocket,
@@ -329,28 +388,127 @@ class VoiceConfiguration {
     ),
     SpeechProvider.gemini =>
       asr ? const VoiceConfiguration().asr : const VoiceConfiguration().tts,
+    // Doubao big-model speech: one key for recognition and synthesis.
+    SpeechProvider.volcengine =>
+      asr
+          ? const VoiceServiceConfiguration(
+              endpoint: volcengineAsrEndpoint,
+              resourceId: 'volc.seedasr.sauc.duration',
+            )
+          : const VoiceServiceConfiguration(
+              endpoint: volcengineTtsEndpoint,
+              resourceId: 'seed-tts-2.0',
+              voice: 'zh_female_vv_uranus_bigtts',
+            ),
+    SpeechProvider.local => VoiceServiceConfiguration(
+      model: asr ? iosDefaultAsrId : iosDefaultTtsId,
+    ),
+    SpeechProvider.elevenLabs when !asr => VoiceServiceConfiguration(
+      endpoint: ElevenLabsCatalog.endpoint,
+      model: ElevenLabsCatalog.defaultModel,
+      voice: ElevenLabsCatalog.defaultVoice,
+    ),
     _ => const VoiceServiceConfiguration(),
   };
 
-  ModelConfiguration get fastLlmConfiguration => ModelConfiguration(
-    endpoint: fastLlm.endpoint,
-    model: fastLlm.model,
-    key: fastLlm.key,
-    protocol: fastLlmProtocol == FastLlmProtocol.responses
-        ? ModelProtocol.responses
-        : ModelProtocol.chatCompletions,
+  /// Stock synthesis resources: Doubao 2.0 (`*_uranus_*` voices) and 1.0.
+  static const volcengineTtsResources = {'seed-tts-2.0', 'seed-tts-1.0'};
+
+  /// The stock resource a Doubao voice id needs, by its generation suffix
+  /// (the same rule as the runtime): 2.0 for `*_uranus_bigtts` and
+  /// `saturn_*`, 1.0 for `*_mars_bigtts` and `*_moon_bigtts`, otherwise null
+  /// (cloned or unknown voices keep their configured resource).
+  static String? volcengineVoiceResource(String voice) {
+    final name = voice.trim();
+    if (name.endsWith('_uranus_bigtts') || name.startsWith('saturn_')) {
+      return 'seed-tts-2.0';
+    }
+    if (name.endsWith('_mars_bigtts') || name.endsWith('_moon_bigtts')) {
+      return 'seed-tts-1.0';
+    }
+    return null;
+  }
+
+  /// Doubao voices offered on desktop too; any other id stays editable.
+  static const volcengineVoices = [
+    ('zh_female_vv_uranus_bigtts', 'Vivi 2.0（默认）', 'Vivi 2.0 (default)'),
+    ('zh_female_tianmeitaozi_mars_bigtts', '甜美桃子', 'Tianmei Taozi'),
+    ('zh_male_wenrouxiaoge_mars_bigtts', '温柔小哥', 'Wenrou Xiaoge'),
+    ('en_female_amanda_mars_bigtts', 'Amanda（英语）', 'Amanda (English)'),
+    ('en_male_jackson_mars_bigtts', 'Jackson（英语）', 'Jackson (English)'),
+  ];
+
+  static const volcengineAsrEndpoint =
+      'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
+  static const volcengineTtsEndpoint =
+      'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
+
+  ModelConfiguration get fastLlmConfiguration =>
+      fastLlmProtocol == FastLlmProtocol.local
+      ? ModelConfiguration(
+          endpoint: localModelEndpoint,
+          model: fastLlm.model,
+          key: '',
+          protocol: ModelProtocol.local,
+        )
+      : ModelConfiguration(
+          endpoint: fastLlm.endpoint,
+          model: fastLlm.model,
+          key: fastLlm.key,
+          protocol: fastLlmProtocol == FastLlmProtocol.responses
+              ? ModelProtocol.responses
+              : ModelProtocol.chatCompletions,
+        );
+
+  /// Whether calls are answered by the on-device model.
+  bool get localFastLlm => fastLlmProtocol == FastLlmProtocol.local;
+
+  /// The record saved for answering on the phone. Its model id only marks the
+  /// choice: [VoiceSettings.read] names the model that answers.
+  static const localFastLlmService = VoiceServiceConfiguration(
+    model: iosLocalLlmId,
   );
 
-  void validateAsr() => asr.validate(
-    websocket:
-        asrProvider == SpeechProvider.selfHosted ||
-        asrProvider == SpeechProvider.volcengine,
-    requireKey: asrProvider != SpeechProvider.selfHosted,
-    requireResourceId: asrProvider == SpeechProvider.volcengine,
-    requireModel:
-        asrProvider != SpeechProvider.selfHosted &&
-        asrProvider != SpeechProvider.volcengine,
-  );
+  /// An on-device voice model carries nothing but its catalog id.
+  void validateFastLlmLocal() {
+    if (fastLlm.voice.isNotEmpty) {
+      throw const AgentFailure('invalid_voice_settings');
+    }
+    fastLlm.validateLocal();
+  }
+
+  void validateAsr() => asrProvider == SpeechProvider.elevenLabs
+      ? throw const AgentFailure('invalid_voice_settings')
+      : asrProvider == SpeechProvider.local
+      ? asr.validateLocal()
+      : asr.validate(
+          websocket:
+              asrProvider == SpeechProvider.selfHosted ||
+              asrProvider == SpeechProvider.volcengine,
+          requireKey: asrProvider != SpeechProvider.selfHosted,
+          requireResourceId: asrProvider == SpeechProvider.volcengine,
+          requireModel:
+              asrProvider != SpeechProvider.selfHosted &&
+              asrProvider != SpeechProvider.volcengine,
+        );
+
+  void validateTts() {
+    if (ttsProvider == SpeechProvider.elevenLabs &&
+        !ElevenLabsCatalog.isValidVoiceId(tts.voice)) {
+      throw const AgentFailure('invalid_voice_settings');
+    }
+    ttsProvider == SpeechProvider.local
+        ? tts.validateLocal()
+        : tts.validate(
+            websocket: ttsProvider == SpeechProvider.volcengine,
+            requireKey: ttsProvider != SpeechProvider.selfHosted,
+            requireResourceId: ttsProvider == SpeechProvider.volcengine,
+            requireModel:
+                ttsProvider != SpeechProvider.selfHosted &&
+                ttsProvider != SpeechProvider.volcengine,
+            requireVoice: ttsProvider != SpeechProvider.selfHosted,
+          );
+  }
 
   void validate() {
     if (pipeline == VoicePipeline.integrated) {
@@ -360,16 +518,12 @@ class VoiceConfiguration {
       );
     } else {
       validateAsr();
-      tts.validate(
-        websocket: ttsProvider == SpeechProvider.volcengine,
-        requireKey: ttsProvider != SpeechProvider.selfHosted,
-        requireResourceId: ttsProvider == SpeechProvider.volcengine,
-        requireModel:
-            ttsProvider != SpeechProvider.selfHosted &&
-            ttsProvider != SpeechProvider.volcengine,
-        requireVoice: ttsProvider != SpeechProvider.selfHosted,
-      );
-      fastLlm.validate(websocket: false);
+      validateTts();
+      if (localFastLlm) {
+        validateFastLlmLocal();
+      } else {
+        fastLlm.validate(websocket: false);
+      }
       fastLlmConfiguration;
     }
   }
@@ -442,48 +596,227 @@ class VoiceConfiguration {
   }
 }
 
+enum LocalVoiceAdoptionOutcome {
+  /// Recognition and synthesis now run on the phone (and, when that model is
+  /// installed and no cloud voice model works, so does the call's thinking).
+  adopted,
+
+  /// A cloud voice the user set up works; it was left as it is.
+  ownCloud,
+
+  /// Already on the phone, or the settings could not be read.
+  unchanged,
+}
+
+/// What [VoiceSettings.adoptLocalVoice] did, and what undoing it puts back.
+class LocalVoiceAdoption {
+  const LocalVoiceAdoption._(this.outcome, {this.previous, this.adopted});
+  final LocalVoiceAdoptionOutcome outcome;
+
+  /// The saved record before; null when nothing had been saved.
+  final VoiceConfiguration? previous;
+
+  /// The record written, so an undo can tell whether it is still in place.
+  final VoiceConfiguration? adopted;
+}
+
 /// Independent of text settings and never projected to a other Spaces.
 class VoiceSettings {
-  VoiceSettings({this.storage = const FlutterSecureStorage()})
-    : modelSettings = ModelSettings(storage: storage);
+  /// [localInstalled] tells whether an offline model is on the phone (tests
+  /// replace it); by default the shared local runtime answers.
+  VoiceSettings({
+    this.storage = const FlutterSecureStorage(),
+    Future<bool> Function(String id)? localInstalled,
+  }) : modelSettings = ModelSettings(storage: storage),
+       _localInstalled =
+           localInstalled ?? ((id) => LocalRuntime.instance.installed(id));
   final FlutterSecureStorage storage;
+  final Future<bool> Function(String id) _localInstalled;
   final ModelSettings modelSettings;
   ProviderCredentials get credentials => modelSettings.credentials;
   final String _scopedKey = SpaceStorage.secureKey(storageKey);
   static const storageKey = 'nova.voice.v1';
 
+  /// Bumped after every save, so composers re-check whether they can dictate.
+  static final saved = ValueNotifier<int>(0);
+
+  /// Every write of the record for one Space, through any instance, runs
+  /// one at a time: a read-check-write never loses a save made meanwhile.
+  static final _writers = <String, Future<void>>{};
+
+  Future<T> _exclusive<T>(Future<T> Function() body) {
+    final key = _scopedKey;
+    final result = (_writers[key] ?? Future<void>.value()).then((_) => body());
+    final done = result.then<void>((_) {}, onError: (Object _) {});
+    _writers[key] = done;
+    unawaited(
+      done.whenComplete(() {
+        if (identical(_writers[key], done)) _writers.remove(key);
+      }),
+    );
+    return result;
+  }
+
   Future<VoiceConfiguration?> read() async {
     try {
       final draft = await readDraft();
-      final config = draft == null ? null : await _resolve(draft);
+      var config = draft == null ? null : await _resolve(draft);
       config?.validate();
+      if (config != null && config.localFastLlm) {
+        // With none installed the saved id stands, and the reply says so.
+        final model = await callLlm();
+        if (model != null) {
+          config = config.copyWith(
+            fastLlm: VoiceServiceConfiguration(model: model),
+          );
+        }
+      }
       return config;
     } catch (_) {
       throw const AgentFailure('voice_settings_unavailable');
     }
   }
 
+  /// The on-device model conversations run on now; null for a cloud one,
+  /// including a ChatGPT account in front of a stored on-device record.
+  Future<String?> chatLocalLlm() async {
+    try {
+      final record = await modelSettings.readConversationDraft();
+      final id = record?['model'];
+      return record?['protocol'] == ModelProtocol.local.name &&
+              iosLocalLlmIds.contains(id) &&
+              await modelSettings.chatGpt.active() == null
+          ? id as String
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The on-device model a call answers with, as things are now (see
+  /// [callLlmOrder]); null when none outside [without] is installed.
+  Future<String?> callLlm({Set<String> without = const {}}) async {
+    for (final id in callLlmOrder(await chatLocalLlm())) {
+      if (!without.contains(id) && await _localInstalled(id)) return id;
+    }
+    return null;
+  }
+
+  /// Whether deleting [ids] leaves offline calls no on-device model.
+  Future<bool> deletingEndsLocalCalls(Set<String> ids) async =>
+      ids.any(iosLocalLlmIds.contains) && await callLlm(without: ids) == null;
+
   /// Dictation needs only ASR, independent of conversation/LLM/TTS settings.
   Future<VoiceConfiguration?> readForDictation() async {
+    final VoiceConfiguration? draft;
     try {
-      final draft = await readDraft();
-      if (draft == null) return null;
-      final config = draft.copyWith(
-        asr: await _resolveService(
-          draft.asr,
-          useDefault: draft.asrProvider != SpeechProvider.selfHosted,
-        ),
-      );
-      config.validateAsr();
-      return config;
+      draft = await readDraft();
     } catch (_) {
       throw const AgentFailure('dictation_settings_required');
     }
+    if (draft != null) {
+      try {
+        final config = draft.copyWith(
+          asr: await _resolveService(
+            draft.asr,
+            useDefault: draft.asrProvider != SpeechProvider.selfHosted,
+          ),
+        );
+        config.validateAsr();
+        // A saved offline recognizer whose files are gone cannot listen.
+        if (config.asrProvider != SpeechProvider.local ||
+            await _localInstalled(config.asr.model)) {
+          return config;
+        }
+      } catch (_) {
+        // Falls through to the offline recognizer, if there is one.
+      }
+    }
+    // Like speech: the installed offline pack is enough, nothing to save.
+    if (await _localInstalled(iosDefaultAsrId)) {
+      return (draft ?? const VoiceConfiguration()).copyWith(
+        asrProvider: SpeechProvider.local,
+        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      );
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('dictation_settings_required');
+  }
+
+  /// Speech output needs only TTS, whatever the call pipeline is. When the
+  /// saved cloud voice cannot speak (no key, or it fails validation) and the
+  /// offline voice is on the phone, that speaks instead: nobody has to find a
+  /// setting for what the system can decide. Null when nothing is saved and
+  /// nothing offline exists; throws `speech_settings_required` when the saved
+  /// voice is unusable and there is no offline one.
+  Future<VoiceConfiguration?> readForSpeech() async {
+    final VoiceConfiguration? draft;
+    try {
+      draft = await readDraft();
+    } catch (_) {
+      throw const AgentFailure('speech_settings_required');
+    }
+    if (draft != null) {
+      try {
+        final config = draft.copyWith(
+          tts: await _resolveService(
+            draft.tts,
+            useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+          ),
+        );
+        config.validateTts();
+        // A saved offline voice whose files are gone cannot speak either.
+        if (config.ttsProvider != SpeechProvider.local ||
+            await _localInstalled(config.tts.model)) {
+          return config;
+        }
+      } catch (_) {
+        // Falls through to the offline voice, if there is one.
+      }
+    }
+    if (await _localInstalled(iosDefaultTtsId)) {
+      return (draft ?? const VoiceConfiguration()).copyWith(
+        ttsProvider: SpeechProvider.local,
+        tts: VoiceConfiguration.speechDefaults(
+          SpeechProvider.local,
+          asr: false,
+        ),
+      );
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('speech_settings_required');
+  }
+
+  /// A form draft made speakable without saving it. Its key comes only from the
+  /// credential saved for the draft's own address (or the one the draft picked,
+  /// if that covers the address); a key saved for another address is never used.
+  Future<VoiceConfiguration> resolveSpeechDraft(
+    VoiceConfiguration draft,
+  ) async {
+    final saved = await readDraft();
+    // Merged exactly as saving would, so the preview speaks what gets saved.
+    final tts = _withDefaultResource(
+      _mergeService(
+        draft.tts,
+        saved?.tts,
+        draft.ttsProvider == saved?.ttsProvider,
+      ),
+      draft.ttsProvider,
+      asr: false,
+    );
+    final config = draft.copyWith(
+      tts: await _resolveService(
+        tts,
+        useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+      ),
+    );
+    config.validateTts();
+    return config;
   }
 
   Future<VoiceConfiguration?> readDraft() async {
     try {
-      await credentials.list();
+      await credentials.ensureMigrated();
       final raw = await storage.read(key: _scopedKey);
       if (raw == null) return null;
       final value = VoiceConfiguration.fromJson(
@@ -503,53 +836,106 @@ class VoiceSettings {
     }
   }
 
-  Future<VoiceConfiguration> save(VoiceConfiguration draft) async {
-    final value = await _prepare(_mergeDraft(draft, await readDraft()));
-    final resolved = await _resolve(value);
-    resolved.validate();
+  /// On-device stages are checked before any credential is saved or resolved: a local stage
+  /// carrying a leftover endpoint or key from a cloud draft is refused without side effects.
+  static void _validateLocalStages(
+    VoiceConfiguration value, {
+    bool asr = true,
+    bool tts = true,
+  }) {
+    if (asr && value.asrProvider == SpeechProvider.local) {
+      value.asr.validateLocal();
+    }
+    if (tts && value.ttsProvider == SpeechProvider.local) {
+      value.tts.validateLocal();
+    }
+    if (asr && tts && value.localFastLlm) value.validateFastLlmLocal();
+  }
+
+  Future<VoiceConfiguration> save(VoiceConfiguration draft) =>
+      _exclusive(() => _save(draft));
+
+  Future<VoiceConfiguration> _save(VoiceConfiguration draft) async {
+    final merged = _mergeDraft(draft, await readDraft());
+    _validateLocalStages(merged);
+    return _stage((tx) async {
+      final value = _prepare(tx, merged);
+      final resolved = await _resolve(value, tx);
+      resolved.validate();
+      return (value, resolved);
+    });
+  }
+
+  /// Keys are device-wide, so a save stages every key it types, validates the
+  /// draft against the staged keys, and only then stores the keys (one write)
+  /// and the voice record. If the record cannot be written, the keys are put
+  /// back as they were.
+  Future<VoiceConfiguration> _stage(
+    Future<(VoiceConfiguration, VoiceConfiguration)> Function(
+      CredentialTransaction tx,
+    )
+    prepare,
+  ) => credentials.transaction((tx) async {
+    final (value, resolved) = await prepare(tx);
+    await tx.commit();
     await _write(value);
     return resolved;
-  }
+  });
 
   Future<VoiceServiceConfiguration> _resolveService(
     VoiceServiceConfiguration service, {
     bool useDefault = true,
+    CredentialTransaction? tx,
   }) async {
     if (service.endpoint.isEmpty ||
         service.key.isNotEmpty ||
         (!useDefault && service.credentialId == null)) {
       return service;
     }
-    final credential = await credentials.resolve(
-      service.endpoint,
-      credentialId: service.credentialId,
-    );
+    final credential = tx != null
+        ? tx.resolve(service.endpoint, credentialId: service.credentialId)
+        : await credentials.resolve(
+            service.endpoint,
+            credentialId: service.credentialId,
+          );
+    // Unresolved keeps the original choice (copyWith would anyway), so the
+    // empty key fails closed instead of falling to another credential.
     return service.copyWith(
       key: credential?.key ?? '',
-      credentialId: credential?.id,
+      credentialId: credential?.id ?? service.credentialId,
     );
   }
 
-  Future<VoiceConfiguration> _resolve(VoiceConfiguration value) async {
+  Future<VoiceConfiguration> _resolve(
+    VoiceConfiguration value, [
+    CredentialTransaction? tx,
+  ]) async {
     if (value.pipeline == VoicePipeline.integrated) {
       return value.copyWith(
-        integrated: await _resolveService(value.integrated),
+        integrated: await _resolveService(value.integrated, tx: tx),
       );
     }
     return value.copyWith(
       asr: await _resolveService(
         value.asr,
         useDefault: value.asrProvider != SpeechProvider.selfHosted,
+        tx: tx,
       ),
       tts: await _resolveService(
         value.tts,
         useDefault: value.ttsProvider != SpeechProvider.selfHosted,
+        tx: tx,
       ),
-      fastLlm: await _resolveService(value.fastLlm),
+      fastLlm: await _resolveService(value.fastLlm, tx: tx),
     );
   }
 
   Future<VoiceConfiguration> saveAsr({
+    required SpeechProvider provider,
+    required VoiceServiceConfiguration asr,
+  }) => _exclusive(() => _saveAsr(provider: provider, asr: asr));
+
+  Future<VoiceConfiguration> _saveAsr({
     required SpeechProvider provider,
     required VoiceServiceConfiguration asr,
   }) async {
@@ -558,67 +944,376 @@ class VoiceSettings {
       asrProvider: provider,
       asr: asr,
     );
-    final value = await _prepare(_mergeDraft(draft, old), asrOnly: true);
-    final resolved = value.copyWith(
-      asr: await _resolveService(
-        value.asr,
-        useDefault: provider != SpeechProvider.selfHosted,
-      ),
-    );
-    resolved.validateAsr();
-    await _write(value);
-    return resolved;
+    final merged = _mergeDraft(draft, old, asrOnly: true);
+    _validateLocalStages(merged, tts: false);
+    return _stage((tx) async {
+      final value = _prepare(tx, merged, asrOnly: true);
+      final resolved = value.copyWith(
+        asr: await _resolveService(
+          value.asr,
+          useDefault: provider != SpeechProvider.selfHosted,
+          tx: tx,
+        ),
+      );
+      resolved.validateAsr();
+      return (value, resolved);
+    });
   }
 
-  Future<VoiceConfiguration> _prepare(
-    VoiceConfiguration value, {
-    bool asrOnly = false,
+  /// Saves speech output alone; calls and dictation keep their own setup.
+  Future<VoiceConfiguration> saveTts({
+    required SpeechProvider provider,
+    required VoiceServiceConfiguration tts,
+  }) => _exclusive(() => _saveTts(provider: provider, tts: tts));
+
+  Future<VoiceConfiguration> _saveTts({
+    required SpeechProvider provider,
+    required VoiceServiceConfiguration tts,
   }) async {
-    Future<VoiceServiceConfiguration> prepare(
-      VoiceServiceConfiguration service,
-      bool useDefault,
-      bool active,
-    ) async {
-      if (service.endpoint.isEmpty) return service;
-      ProviderCredential? credential;
-      if (service.key.isNotEmpty) {
-        final referenced = service.credentialId == null
-            ? null
-            : await credentials.resolve(
-                service.endpoint,
-                credentialId: service.credentialId,
-              );
-        credential = await credentials.save(
-          id: referenced?.id,
-          endpoint: service.endpoint,
-          key: service.key,
-        );
-      } else if (active && (service.credentialId != null || useDefault)) {
-        credential = await credentials.resolve(
-          service.endpoint,
-          credentialId: service.credentialId,
+    final old = await readDraft();
+    final merged = _mergeDraft(
+      (old ?? const VoiceConfiguration()).copyWith(
+        ttsProvider: provider,
+        tts: tts,
+      ),
+      old,
+    );
+    _validateLocalStages(merged, asr: false);
+    return _stage((tx) async {
+      final value = (old ?? const VoiceConfiguration()).copyWith(
+        ttsProvider: provider,
+        tts: _prepareService(
+          tx,
+          merged.tts,
+          provider != SpeechProvider.selfHosted,
+          true,
+        ),
+      );
+      final resolved = value.copyWith(
+        tts: await _resolveService(
+          value.tts,
+          useDefault: provider != SpeechProvider.selfHosted,
+          tx: tx,
+        ),
+      );
+      resolved.validateTts();
+      return (value, resolved);
+    });
+  }
+
+  /// Puts every on-device stage that runs one of [ids] (the call's voice model
+  /// once no on-device model is left for it) back to the stock cloud default, the same as a slot never saved: it works again only once a
+  /// key for that service is saved. Other stages are left as they are.
+  Future<void> forgetLocalModels(Set<String> ids) =>
+      _exclusive(() => _forgetLocalModels(ids));
+
+  Future<void> _forgetLocalModels(Set<String> ids) async {
+    final old = await readDraft();
+    if (old == null) return;
+    const stock = VoiceConfiguration();
+    var next = old;
+    if (old.asrProvider == SpeechProvider.local &&
+        ids.contains(old.asr.model)) {
+      next = next.copyWith(asrProvider: stock.asrProvider, asr: stock.asr);
+    }
+    if (old.ttsProvider == SpeechProvider.local &&
+        ids.contains(old.tts.model)) {
+      next = next.copyWith(ttsProvider: stock.ttsProvider, tts: stock.tts);
+    }
+    if (old.localFastLlm && await deletingEndsLocalCalls(ids)) {
+      next = next.copyWith(
+        fastLlmProtocol: stock.fastLlmProtocol,
+        fastLlm: stock.fastLlm,
+      );
+    }
+    if (!identical(next, old)) await _write(next);
+  }
+
+  /// The offline voice pack has just been installed: when no cloud voice the
+  /// user set up works, recognition and synthesis both move to it (and the
+  /// call pipeline to cascaded, the one that runs them). With the on-device
+  /// model installed and no working cloud voice model, calls think on the
+  /// phone as well (also when the model arrives after the pack). Every other
+  /// field is kept. A cloud voice that works is never touched. Never throws; anything
+  /// it cannot read leaves the settings as they are.
+  Future<LocalVoiceAdoption> adoptLocalVoice() => _exclusive(_adoptLocalVoice);
+
+  Future<LocalVoiceAdoption> _adoptLocalVoice() async {
+    try {
+      final old = await readDraft();
+      // A stage already on the phone keeps its own settings (a chosen speaker, say).
+      var next = (old ?? const VoiceConfiguration()).copyWith(
+        pipeline: VoicePipeline.cascaded,
+        asrProvider: SpeechProvider.local,
+        asr: old?.asrProvider == SpeechProvider.local
+            ? old!.asr
+            : VoiceConfiguration.speechDefaults(
+                SpeechProvider.local,
+                asr: true,
+              ),
+        ttsProvider: SpeechProvider.local,
+        tts: old?.ttsProvider == SpeechProvider.local
+            ? old!.tts
+            : VoiceConfiguration.speechDefaults(
+                SpeechProvider.local,
+                asr: false,
+              ),
+      );
+      if (old != null && await _ownCloudVoice(old)) {
+        return const LocalVoiceAdoption._(LocalVoiceAdoptionOutcome.ownCloud);
+      }
+      // The on-device model answers calls too once it is on the phone, unless
+      // a cloud voice model the user set up works.
+      final thinkLocally =
+          old?.localFastLlm != true &&
+          await callLlm() != null &&
+          !(old != null && await cloudFastLlmWorks(old));
+      if (thinkLocally) {
+        next = next.copyWith(
+          fastLlmProtocol: FastLlmProtocol.local,
+          fastLlm: VoiceConfiguration.localFastLlmService,
         );
       }
-      return service.copyWith(key: '', credentialId: credential?.id);
+      // Both stages may already be on the phone, set one at a time, with the
+      // call pipeline left on a realtime service that has no key: calls
+      // still move to cascaded then.
+      if (old != null &&
+          !thinkLocally &&
+          old.pipeline == VoicePipeline.cascaded &&
+          old.asrProvider == SpeechProvider.local &&
+          old.ttsProvider == SpeechProvider.local) {
+        return const LocalVoiceAdoption._(LocalVoiceAdoptionOutcome.unchanged);
+      }
+      await _write(next);
+      return LocalVoiceAdoption._(
+        LocalVoiceAdoptionOutcome.adopted,
+        previous: old,
+        adopted: next,
+      );
+    } catch (_) {
+      return const LocalVoiceAdoption._(LocalVoiceAdoptionOutcome.unchanged);
+    }
+  }
+
+  /// Puts back what [adoption] replaced, unless the settings were changed
+  /// since: a later choice of the user's is never overwritten. True when the
+  /// earlier settings are back.
+  Future<bool> undoLocalVoice(LocalVoiceAdoption adoption) =>
+      _exclusive(() => _undoLocalVoice(adoption));
+
+  Future<bool> _undoLocalVoice(LocalVoiceAdoption adoption) async {
+    final adopted = adoption.adopted;
+    if (adoption.outcome != LocalVoiceAdoptionOutcome.adopted ||
+        adopted == null) {
+      return false;
+    }
+    try {
+      final current = await readDraft();
+      if (current == null ||
+          jsonEncode(current.toJson()) != jsonEncode(adopted.toJson())) {
+        return false;
+      }
+      final previous = adoption.previous;
+      if (previous != null) {
+        await _write(previous);
+      } else {
+        await storage.delete(key: _scopedKey);
+        saved.value++;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The cloud model a call thinks with when none was chosen for it, so a
+  /// key the user already saved is used without asking again: the chat's own
+  /// cloud model, else the cloud model the chat used before switching to the
+  /// phone, else the first saved key of a known provider with its
+  /// recommended model. Null when no saved key fits.
+  Future<(FastLlmProtocol, VoiceServiceConfiguration)?>
+  suggestedFastLlm() async {
+    FastLlmProtocol? protocolOf(Object? name) => switch (name) {
+      'responses' => FastLlmProtocol.responses,
+      'chatCompletions' || null => FastLlmProtocol.chatCompletions,
+      _ => null,
+    };
+    Future<(FastLlmProtocol, VoiceServiceConfiguration)?> fromRecord(
+      Map<String, dynamic>? record,
+    ) async {
+      if (record == null) return null;
+      final protocol = protocolOf(record['protocol']);
+      final endpoint = '${record['endpoint'] ?? ''}'.trim();
+      final model = '${record['model'] ?? ''}'.trim();
+      if (protocol == null || endpoint.isEmpty || model.isEmpty) return null;
+      final credentialId = record['credentialId'] as String?;
+      final credential = await credentials.resolve(
+        endpoint,
+        credentialId: credentialId,
+      );
+      if (credential == null || credential.key.isEmpty) return null;
+      return (
+        protocol,
+        VoiceServiceConfiguration(
+          endpoint: endpoint,
+          model: model,
+          credentialId: credentialId,
+        ),
+      );
     }
 
+    try {
+      // With a ChatGPT account in use the stored API record is dormant, so
+      // it is not the chat model to follow.
+      final account = await modelSettings.chatGpt.active() != null;
+      final chat =
+          (account
+              ? null
+              : await fromRecord(
+                  await modelSettings.readConversationDraft(),
+                )) ??
+          (account
+              ? null
+              : await fromRecord(await modelSettings.readLastCloudRecord()));
+      if (chat != null) return chat;
+      for (final credential in await credentials.list()) {
+        final preset = ModelPreset.forEndpoint(credential.endpoint);
+        final model = preset?.recommendedModels.firstOrNull;
+        final protocol = protocolOf(preset?.protocol.name);
+        if (credential.key.isEmpty || model == null || protocol == null) {
+          continue;
+        }
+        return (
+          protocol,
+          VoiceServiceConfiguration(
+            endpoint: credential.endpoint,
+            model: model,
+            credentialId: credential.id,
+          ),
+        );
+      }
+    } catch (_) {
+      // Keys that cannot be read suggest nothing; the fields stay empty.
+    }
+    return null;
+  }
+
+  /// Whether the call's cloud voice model works as saved: its key resolves
+  /// and the settings are valid. Throws when the keys cannot be read.
+  Future<bool> cloudFastLlmWorks(VoiceConfiguration draft) async {
+    if (draft.localFastLlm) return false;
+    final value = draft.copyWith(fastLlm: await _resolveService(draft.fastLlm));
+    try {
+      value.fastLlm.validate(websocket: false);
+      value.fastLlmConfiguration;
+      return true;
+    } on AgentFailure {
+      return false;
+    }
+  }
+
+  /// Whether a cloud stage the user set up works as saved: the realtime
+  /// service of the integrated pipeline, or a cloud recogniser or synthesiser
+  /// whose key resolves. Throws when the keys cannot be read.
+  Future<bool> _ownCloudVoice(VoiceConfiguration draft) async {
+    bool valid(void Function() check) {
+      try {
+        check();
+        return true;
+      } on AgentFailure {
+        return false;
+      }
+    }
+
+    if (draft.pipeline == VoicePipeline.integrated) {
+      final value = draft.copyWith(
+        integrated: await _resolveService(draft.integrated),
+      );
+      if (valid(value.validate)) return true;
+    }
+    if (draft.asrProvider != SpeechProvider.local) {
+      final value = draft.copyWith(
+        asr: await _resolveService(
+          draft.asr,
+          useDefault: draft.asrProvider != SpeechProvider.selfHosted,
+        ),
+      );
+      if (valid(value.validateAsr)) return true;
+    }
+    if (draft.ttsProvider != SpeechProvider.local) {
+      final value = draft.copyWith(
+        tts: await _resolveService(
+          draft.tts,
+          useDefault: draft.ttsProvider != SpeechProvider.selfHosted,
+        ),
+      );
+      if (valid(value.validateTts)) return true;
+    }
+    return false;
+  }
+
+  /// Stages [service]'s typed key in [tx] and replaces it with a reference.
+  static VoiceServiceConfiguration _prepareService(
+    CredentialTransaction tx,
+    VoiceServiceConfiguration service,
+    bool useDefault,
+    bool active, {
+    String? kept,
+  }) {
+    if (service.endpoint.isEmpty) return service;
+    ProviderCredential? credential;
+    if (service.key.isNotEmpty) {
+      final referenced = service.credentialId == null
+          ? null
+          : tx.resolve(service.endpoint, credentialId: service.credentialId);
+      credential = tx.save(
+        id: referenced?.id,
+        endpoint: service.endpoint,
+        key: service.key,
+      );
+    } else if (active && (service.credentialId != null || useDefault)) {
+      credential = tx.resolve(
+        service.endpoint,
+        credentialId: service.credentialId,
+      );
+    }
+    return service.copyWith(
+      key: '',
+      // Unresolved keeps the original choice; see _resolveService.
+      credentialId:
+          credential?.id ?? (active ? null : kept) ?? service.credentialId,
+    );
+  }
+
+  static VoiceConfiguration _prepare(
+    CredentialTransaction tx,
+    VoiceConfiguration value, {
+    bool asrOnly = false,
+  }) {
     return value.copyWith(
-      integrated: await prepare(
+      integrated: _prepareService(
+        tx,
         value.integrated,
         true,
         !asrOnly && value.pipeline == VoicePipeline.integrated,
       ),
-      asr: await prepare(
+      asr: _prepareService(
+        tx,
         value.asr,
         value.asrProvider != SpeechProvider.selfHosted,
         asrOnly || value.pipeline == VoicePipeline.cascaded,
       ),
-      tts: await prepare(
+      tts: _prepareService(
+        tx,
         value.tts,
         value.ttsProvider != SpeechProvider.selfHosted,
         !asrOnly && value.pipeline == VoicePipeline.cascaded,
+        // Voice messages speak in either pipeline; the key is still matched to
+        // this address when it is used.
+        kept: value.tts.credentialId,
       ),
-      fastLlm: await prepare(
+      fastLlm: _prepareService(
+        tx,
         value.fastLlm,
         true,
         !asrOnly && value.pipeline == VoicePipeline.cascaded,
@@ -626,32 +1321,34 @@ class VoiceSettings {
     );
   }
 
+  static VoiceServiceConfiguration _mergeService(
+    VoiceServiceConfiguration next,
+    VoiceServiceConfiguration? previous,
+    bool sameProvider,
+  ) {
+    final sameEndpoint = next.endpoint.trim() == previous?.endpoint;
+    return VoiceServiceConfiguration(
+      endpoint: next.endpoint.trim(),
+      model: next.model.trim(),
+      voice: next.voice.trim(),
+      resourceId: next.resourceId.isEmpty && sameProvider && sameEndpoint
+          ? previous!.resourceId
+          : next.resourceId.trim(),
+      key: next.key,
+      credentialId: sameProvider && sameEndpoint
+          ? next.credentialId ?? previous?.credentialId
+          : next.credentialId == previous?.credentialId
+          ? null
+          : next.credentialId,
+    );
+  }
+
   VoiceConfiguration _mergeDraft(
     VoiceConfiguration draft,
-    VoiceConfiguration? old,
-  ) {
-    VoiceServiceConfiguration merge(
-      VoiceServiceConfiguration next,
-      VoiceServiceConfiguration? previous,
-      bool sameProvider,
-    ) {
-      final sameEndpoint = next.endpoint.trim() == previous?.endpoint;
-      return VoiceServiceConfiguration(
-        endpoint: next.endpoint.trim(),
-        model: next.model.trim(),
-        voice: next.voice.trim(),
-        resourceId: next.resourceId.isEmpty && sameProvider && sameEndpoint
-            ? previous!.resourceId
-            : next.resourceId.trim(),
-        key: next.key,
-        credentialId: sameProvider && sameEndpoint
-            ? next.credentialId ?? previous?.credentialId
-            : next.credentialId == previous?.credentialId
-            ? null
-            : next.credentialId,
-      );
-    }
-
+    VoiceConfiguration? old, {
+    bool asrOnly = false,
+  }) {
+    const merge = _mergeService;
     if (old != null &&
         draft.integratedProfile != old.integratedProfile &&
         draft.integrated.endpoint.trim() == old.integrated.endpoint &&
@@ -664,10 +1361,48 @@ class VoiceSettings {
         old?.integrated,
         draft.integratedProfile == old?.integratedProfile,
       ),
-      asr: merge(draft.asr, old?.asr, draft.asrProvider == old?.asrProvider),
-      tts: merge(draft.tts, old?.tts, draft.ttsProvider == old?.ttsProvider),
+      asr: _withDefaultResource(
+        merge(draft.asr, old?.asr, draft.asrProvider == old?.asrProvider),
+        draft.asrProvider,
+        asr: true,
+      ),
+      // Saving dictation alone leaves the stored synthesis setup untouched.
+      tts: asrOnly
+          ? merge(draft.tts, old?.tts, true)
+          : _withDefaultResource(
+              merge(draft.tts, old?.tts, draft.ttsProvider == old?.ttsProvider),
+              draft.ttsProvider,
+              asr: false,
+            ),
       fastLlm: merge(draft.fastLlm, old?.fastLlm, true),
     );
+  }
+
+  /// A blank Resource ID on the official Volcengine endpoint means the
+  /// public default, as on desktop; custom endpoints still need their own.
+  /// A preset synthesis voice also needs the model generation it belongs to,
+  /// so a stock Resource ID follows the chosen preset; any other ID is kept.
+  static VoiceServiceConfiguration _withDefaultResource(
+    VoiceServiceConfiguration value,
+    SpeechProvider provider, {
+    required bool asr,
+  }) {
+    if (provider != SpeechProvider.volcengine) return value;
+    final defaults = VoiceConfiguration.speechDefaults(provider, asr: asr);
+    if (value.endpoint != defaults.endpoint) return value;
+    final preset = asr
+        ? null
+        : VoiceConfiguration.volcengineVoiceResource(value.voice);
+    if (preset != null &&
+        (value.resourceId.isEmpty ||
+            VoiceConfiguration.volcengineTtsResources.contains(
+              value.resourceId,
+            ))) {
+      return value.copyWith(resourceId: preset);
+    }
+    return value.resourceId.isEmpty
+        ? value.copyWith(resourceId: defaults.resourceId)
+        : value;
   }
 
   Future<void> _write(VoiceConfiguration value) async {
@@ -680,5 +1415,6 @@ class VoiceSettings {
     } catch (_) {
       throw const AgentFailure('voice_settings_save_failed');
     }
+    saved.value++;
   }
 }

@@ -1,6 +1,5 @@
 import {FULL_MEMORY_TOOLS, type MemoryToolCapabilities} from '../memory/tool-capabilities.js'
 import {SPACE_MOBILE_TOOL_SPEC} from '../space-host/mobile-tools.js'
-import {SOURCE_PROCESSING_TOOL_SPEC} from './source-processing-tools.js'
 import {explicitMemoryArguments,explicitMemoryLookup} from '../memory/explicit-memory.js'
 /**
  * Compile executor manifests into provider-safe function schemas.
@@ -65,7 +64,7 @@ export function compileToolSchema(
   options: {readonly memory?: MemoryToolCapabilities; readonly includeSpaceMobile?:boolean;
   /** @deprecated Use memory capabilities. */
   readonly includeExplicitMemory?:boolean;
-  readonly includeSchedules?:boolean; readonly includeSourceProcessing?: boolean
+  readonly includeSchedules?:boolean
   readonly includeAppContext?:boolean; readonly includeTasks?: boolean;
   /** @deprecated Use memory capabilities. */
   readonly includeMemoryRecall?: boolean; readonly agentDescriptors?: readonly AgentDescriptor[]} = {},
@@ -92,7 +91,7 @@ export function compileToolSchema(
     const wireName = 'memory__recall'
     schemas.push(functionSchema(
       wireName,
-      '查找与你相关的事实、事项和资料' + (memory.sourceFilter ? '，包括已同步的飞书 IM 原文，无需先生成 profile。query 用简短主题、发送人姓名或渠道名；按来源或日期查原文用 source_filter（飞书为 kind=im, provider=feishu），此时只返回匹配原文，不以项目文件或推断记忆替代。最近 N 天用 last_days=N（由运行时计算当前时间）；明确日期用 since/before 的 ISO 时间，scope=any。' : '。query 用简短主题。') + '只回想当前对话用 source=session。空结果不证明没有平台权限；依据工具状态说明。' + (!memory.evidence && (memory.engine === 'mem0' || memory.engine === 'remote') ? '仅返回简短记忆片段，无原文引用。' : ''),
+      '查找与你相关的事实、事项和资料' + (memory.sourceFilter ? '，包括已同步的飞书 IM 与 GitHub 原文，无需先生成 profile。query 用简短主题、发送人姓名或渠道名；按来源或日期查原文用 source_filter（飞书为 kind=im, provider=feishu；GitHub issue 与 PR 为 kind=im, provider=github），此时只返回匹配原文，不以项目文件或推断记忆替代。最近 N 天用 last_days=N（由运行时计算当前时间）；明确日期用 since/before 的 ISO 时间，scope=any。' : '。query 用简短主题。') + '只回想当前对话用 source=session。空结果不证明没有平台权限；依据工具状态说明。' + (!memory.evidence && (memory.engine === 'mem0' || memory.engine === 'remote') ? '仅返回简短记忆片段，无原文引用。' : ''),
       {
         type: 'object',
         properties: {
@@ -142,7 +141,6 @@ export function compileToolSchema(
   }
 
   if(options.includeSpaceMobile){schemas.push(compileHostTool(SPACE_MOBILE_TOOL_SPEC));bindings.set('mobile__action',toolBindingSchema.parse({kind:'host',logical_name:'mobile.action'}))}
-  if(options.includeSourceProcessing){schemas.push(compileHostTool(SOURCE_PROCESSING_TOOL_SPEC));bindings.set('source__process',toolBindingSchema.parse({kind:'query',logical_name:'source.process'}))}
   if(options.includeAppContext){schemas.push(compileHostTool(APP_CONTEXT_TOOL_SPEC));bindings.set('app__context',toolBindingSchema.parse({kind:'query',logical_name:'app.context'}))}
   const seen = new Set<string>()
   const hidden = new Set<string>()

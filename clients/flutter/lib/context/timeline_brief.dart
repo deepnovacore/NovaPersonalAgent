@@ -16,9 +16,10 @@ const timelineSelectionInstructions = '''$timelinePerspectiveRules
 从全部已验证观察建立的索引中选出有个人价值的事项，并在一次输出内跨日期全局归并。观察只是检索线索，不是证据；正文阶段会回取所选观察引用的完整原文再核对。每个主题包含解释前后变化和最新状态所需的所有相关观察，包括完成、取消、恢复，不能只挑旧计划。索引没有原文时不能补造事实。topics按对本人的实际影响和证据清晰程度排序。只返回 {"topics":[{"observation_indices":[0,1]}]}。编号必须是输入index整数，同主题内不重复；仅当不同实质事项确实共用背景或一条观察涵盖多个事项时，才可跨主题复用同一index。不能因共享观察合并不同事项。无价值事项返回空topics，不设目标数量。''';
 
 const timelineEntryInstructions =
-    '字段长度上限（字符）：title≤96、status_label≤18、facts.text≤160、quote≤600、why_now≤200、next_steps.title≤40、next_steps.detail≤120、uncertainty≤200。超过上限会整项核验失败；仅缩短措辞，不增补无据事实或改写逐字引文。\n'
-    '''Timeline只从timeline_topics内的完整原文主题生成，有效主题可零项，不设目标张数。完整JSON层级示例为 {"timeline":[{"brief":{"title":"状态或关键变化标题","status_label":"真实状态，可空","facts":[{"text":"一块具体变化事实","ref":"e1","quote":"原文连续片段"}],"why_now":"这一变化对用户的具体意义","next_steps":[],"uncertainty":"影响结论的真实缺口，可空","temporal":{"kind":"unknown","dates":[]}},"evidence_ids":["e1"],"time_ref":"e1"}]}。示例只说明结构，正文和编号必须替换为本次messages中的真实内容。timeline每项必须且仅含brief、evidence_ids、time_ref三个字段；title、facts等只能放在brief内部，不能平铺到timeline项上，不生成key、kind或text，程序从标题与事实生成text。evidence_ids必须是非空原消息编号数组，不能遗漏；time_ref必须是该数组中的一个原消息编号，绝不能填日期或时间戳。
-title简洁说明有依据的变化，facts为1至3块不同侧面事实，正文与quote都不设最低字数。quote为支持该事实的最短连续原文；逐个核对text中的主体、动作、对象、范围与状态是否由该ref原文支持，只保留有依据的部分，不能借用其他对象的状态或补充成果与效果。ref必须属于本项evidence_ids且这些引用来自同一个timeline_topics主题。why_now一句有依据的判断，不重复事实，不把因果推测当事实，不能把功能完成推断为上线或全面验证。next_steps可为空，至多1项，每项仅含title、detail，仅在原文有明确期限或本人明确承诺、涉及金钱权限安全或他人在等本人结果时填写；单次的确认、核对、检查、查看、回复、询问、行政杂务、会议日程、他人建议和告警处置步骤都不算，已完成进展或无依据时留空，不凑行动。next_steps不创建待办、不代表本人承诺、不执行或联系他人；next_steps与正文不输出文件路径、日志路径和内部标识。uncertainty无实际缺口就空，不能用“关系未知”保留无关卡。time_ref用于由程序取得来源更新日期，不代表发生日期；合并跨日事项可在事实中说明有依据的前后变化。标题、事实、意义与缺口相互一致。brief必须含temporal:{kind,dates:[{role,date,ref,quote}]}。kind为event/ongoing/deadline/scheduled/synthesis/background/unknown；role为occurred/started/deadline/scheduled，dates至多3条，date是YYYY-MM-DD且须由ref原文的逐字quote日期表达支持。相对日期按该消息local_date换算；消息时间不能充当发生日期。deadline/scheduled必须有对应日期，background不成卡。没有有价值且证据充分的事项就timeline:[]。''';
+    '字段长度上限（字符）：title≤96、category≤40、status_label≤18、facts.text≤160、quote≤600、why_now≤160、next_steps.title≤40、next_steps.detail≤100、uncertainty≤160。标题与事实超过上限会整项核验失败，其余超长部分会被截断；仅缩短措辞，不增补无据事实或改写逐字引文。\n'
+    '''Timeline只从timeline_topics内的完整原文主题生成，有效主题可零项，不设目标张数。完整JSON层级示例为 {"timeline":[{"brief":{"kind":"progress","category":"短分类","title":"状态或关键变化标题","status_label":"真实状态，可空","facts":[{"text":"一块具体变化事实","ref":"e1","quote":"原文连续片段"}],"why_now":"这一变化对用户的具体意义","next_steps":[],"uncertainty":"影响结论的真实缺口，可空","temporal":{"kind":"unknown","dates":[]}},"evidence_ids":["e1"],"time_ref":"e1"}]}。示例只说明结构，正文和编号必须替换为本次messages中的真实内容。timeline每项必须且仅含brief、evidence_ids、time_ref三个字段；title、facts等只能放在brief内部，不能平铺到timeline项上，timeline项上不生成key、kind或text，程序从标题与事实生成text。
+brief.kind必填，只能是attention（需要用户关注的风险、阻塞或异常）、deadline（有明确截止或安排日期的事项）、progress（已有实质进展或完成）、insight（其余值得知道的变化或判断）之一；brief.category必填，是2至8字的短分类（如“交付”“评审”“协作”），不写人名、编号或整句。brief.kind与temporal.kind是两件事，分别填写。evidence_ids必须是非空原消息编号数组，不能遗漏；time_ref必须是该数组中的一个原消息编号，绝不能填日期或时间戳。
+title简洁说明有依据的变化，facts为1至3块不同侧面事实，正文与quote都不设最低字数。quote可省略；填写时须为支持该事实的最短连续原文，不是逐字原文的quote会被程序删除；ref必须是本项evidence_ids中真实存在的原消息编号，否则该事实被删除；逐个核对text中的主体、动作、对象、范围与状态是否由该ref原文支持，只保留有依据的部分，不能借用其他对象的状态或补充成果与效果。ref必须属于本项evidence_ids且这些引用来自同一个timeline_topics主题。why_now一句有依据的判断，不重复事实，不把因果推测当事实，不能把功能完成推断为上线或全面验证。next_steps可为空，至多1项，每项仅含title、detail，仅在原文有明确期限或本人明确承诺、涉及金钱权限安全或他人在等本人结果时填写；单次的确认、核对、检查、查看、回复、询问、行政杂务、会议日程、他人建议和告警处置步骤都不算，已完成进展或无依据时留空，不凑行动。next_steps不创建待办、不代表本人承诺、不执行或联系他人；next_steps与正文不输出文件路径、日志路径和内部标识。uncertainty无实际缺口就空，不能用“关系未知”保留无关卡。time_ref用于由程序取得来源更新日期，不代表发生日期；合并跨日事项可在事实中说明有依据的前后变化。标题、事实、意义与缺口相互一致。brief必须含temporal:{kind,dates:[{role,date,ref,quote}]}。kind为event/ongoing/deadline/scheduled/synthesis/background/unknown；role为occurred/started/deadline/scheduled，dates至多3条，date是YYYY-MM-DD且须由ref原文的逐字quote日期表达支持。相对日期按该消息local_date换算；消息时间不能充当发生日期。deadline/scheduled必须有对应日期，background不成卡。没有有价值且证据充分的事项就timeline:[]。title、category、status_label、facts.text、why_now、next_steps和uncertainty使用原文的主要语言。''';
 
 /// Index text is never final evidence. The caller retrieves every original ref.
 List<Map<String, dynamic>> timelineObservationIndex(
@@ -250,6 +251,9 @@ Map<String, dynamic> normalizeTimelineBrief(
   List<dynamic> evidenceIds,
   Map<String, dynamic> originals, {
   String path = 'brief',
+  // A newly written card states `kind` and a non-empty `category`; only a
+  // stored legacy card reads with the `insight` / empty defaults.
+  bool strict = false,
 }) {
   Never reject(
     String reason,
@@ -269,6 +273,14 @@ Map<String, dynamic> normalizeTimelineBrief(
           'next_steps',
           'uncertainty',
           'temporal',
+          // Display-contract fields (runtime display-contract.ts). Optional
+          // here: legacy cards read as kind `insight` with an empty category.
+          'kind',
+          'category',
+          'people',
+          'actions',
+          'question',
+          'closing',
         }.contains(k),
       )) {
     reject('brief_schema', '');
@@ -287,16 +299,55 @@ Map<String, dynamic> normalizeTimelineBrief(
     return safe;
   }
 
-  final facts = value['facts'], steps = value['next_steps'];
-  if (facts is! List) {
+  // Explanatory text keeps the display-contract limit by shortening; legacy
+  // cards written under the older, longer limits still read.
+  String shortened(
+    Object? value,
+    int limit,
+    String field, {
+    bool empty = false,
+  }) {
+    if (value is String && value.length > limit) {
+      final safe = text(value, value.length, field, empty: empty);
+      return safe.length <= limit ? safe : safe.substring(0, limit);
+    }
+    return text(value, limit, field, empty: empty);
+  }
+
+  final rawFacts = value['facts'], steps = value['next_steps'];
+  if (rawFacts is! List) {
     reject('facts_type', '.facts');
   }
-  if (facts.isEmpty) {
+  if (rawFacts.isEmpty) {
     reject('facts_empty', '.facts');
   }
-  if (facts.length > 3) {
+  if (rawFacts.length > 3) {
     reject('facts_too_many', '.facts');
   }
+  // A fact must cite evidence that really is in this card's input; a fact
+  // citing anything else is dropped on its own. Only a card left without a
+  // grounded fact is rejected.
+  final facts = [
+    for (final fact in rawFacts)
+      if (fact is! Map ||
+          (fact['ref'] is String &&
+              evidenceIds.contains(fact['ref']) &&
+              originals[fact['ref']] is Map &&
+              (originals[fact['ref']] as Map)['text'] is String))
+        fact,
+  ];
+  if (facts.isEmpty) {
+    reject(
+      'fact_source_missing',
+      '.facts[0].ref',
+      code: 'ungrounded_projection',
+    );
+  }
+  final citedText = [
+    for (final ref in evidenceIds)
+      if (originals[ref] is Map && (originals[ref] as Map)['text'] is String)
+        (originals[ref] as Map)['text'] as String,
+  ];
   if (steps is! List) {
     reject('next_steps_type', '.next_steps');
   }
@@ -306,7 +357,39 @@ Map<String, dynamic> normalizeTimelineBrief(
     reject('next_steps_too_many', '.next_steps');
   }
   final kept = steps.take(1).toList();
-  return {
+  final kind = strict ? value['kind'] : value['kind'] ?? 'insight';
+  if (!timelineCardKinds.contains(kind)) {
+    reject('brief_kind', '.kind');
+  }
+  if (strict && value['category'] is! String) {
+    reject('brief_category', '.category');
+  }
+  final category = value.containsKey('category')
+      ? text(value['category'], 40, '.category', empty: true)
+      : '';
+  if (strict && category.replaceAll('[redacted]', '').trim().isEmpty) {
+    reject('brief_category', '.category');
+  }
+  final people = value['people'] ?? const [];
+  if (people is! List || people.length > 8) {
+    reject('people_type', '.people');
+  }
+  final actions = value['actions'] ?? const [];
+  if (actions is! List || actions.length > 2) {
+    reject('actions_type', '.actions');
+  }
+  final question = value['question'];
+  if (value.containsKey('question') &&
+      (question is! Map ||
+          question.keys.any((k) => !{'text', 'options'}.contains(k)) ||
+          question['options'] is! List ||
+          (question['options'] as List).length < 2 ||
+          (question['options'] as List).length > 3)) {
+    reject('question_schema', '.question');
+  }
+  final card = <String, dynamic>{
+    'kind': kind,
+    'category': category,
     if (value.containsKey('temporal')) 'temporal': value['temporal'],
     'title': text(value['title'], 96, '.title'),
     'status_label': text(
@@ -320,48 +403,40 @@ Map<String, dynamic> normalizeTimelineBrief(
         (() {
           final fact = facts[index], field = '.facts[$index]';
           if (fact is! Map ||
-              fact.keys.any((k) => !{'text', 'ref', 'quote'}.contains(k))) {
+              fact.keys.any(
+                (k) => !{'text', 'ref', 'quote', 'label', 'tone'}.contains(k),
+              )) {
             reject('fact_schema', field);
           }
-          final ref = fact['ref'], quote = fact['quote'];
-          final original = originals[ref];
-          Never ungrounded(String reason, String suffix) =>
-              reject(reason, '$field$suffix', code: 'ungrounded_projection');
-          if (ref is! String) {
-            ungrounded('fact_ref_type', '.ref');
+          final tone = fact['tone'];
+          if (fact.containsKey('tone') && !timelineFactTones.contains(tone)) {
+            reject('fact_tone', '$field.tone');
           }
-          if (!evidenceIds.contains(ref)) {
-            ungrounded('fact_ref_not_cited', '.ref');
-          }
-          if (original is! Map) {
-            ungrounded('fact_source_missing', '.ref');
-          }
-          if (original['text'] is! String) {
-            ungrounded('fact_source_text_type', '.ref');
-          }
-          if (quote is! String) {
-            ungrounded('fact_quote_type', '.quote');
-          }
-          if (quote.trim().isEmpty) {
-            ungrounded('fact_quote_empty', '.quote');
-          }
-          if (quote.length > 600) {
-            ungrounded('fact_quote_too_long', '.quote');
-          }
-          if (!(original['text'] as String).contains(quote)) {
-            ungrounded('fact_quote_not_exact', '.quote');
-          }
-          if (profileSafeText(quote) != quote) {
-            ungrounded('fact_quote_sensitive', '.quote');
-          }
+          final ref = fact['ref'] as String;
+          final original = originals[ref] as Map;
+          // The quote is display support only. One that is not an exact,
+          // non-sensitive span of the cited original is dropped; the fact
+          // stays because its ref is real.
+          final raw = fact['quote'];
+          final quote =
+              raw is String &&
+                  raw.trim().isNotEmpty &&
+                  raw.length <= 600 &&
+                  (original['text'] as String).contains(raw) &&
+                  profileSafeText(raw) == raw
+              ? raw
+              : null;
           return {
             'text': text(fact['text'], 160, '$field.text'),
+            if (fact.containsKey('label'))
+              'label': text(fact['label'], 32, '$field.label', empty: true),
+            if (fact.containsKey('tone')) 'tone': tone,
             'ref': ref,
-            'quote': quote,
+            'quote': ?quote,
           };
         })(),
     ],
-    'why_now': text(value['why_now'], 200, '.why_now'),
+    'why_now': shortened(value['why_now'], 160, '.why_now'),
     'next_steps': [
       for (var index = 0; index < kept.length; index++)
         (() {
@@ -372,13 +447,123 @@ Map<String, dynamic> normalizeTimelineBrief(
           }
           return {
             'title': text(step['title'], 40, '$field.title'),
-            'detail': text(step['detail'], 120, '$field.detail'),
+            'detail': shortened(step['detail'], 100, '$field.detail'),
           };
         })(),
     ],
-    'uncertainty': text(value['uncertainty'], 200, '.uncertainty', empty: true),
+    'uncertainty': shortened(
+      value['uncertainty'],
+      160,
+      '.uncertainty',
+      empty: true,
+    ),
+    if (value.containsKey('people'))
+      // Names are optional on the phone. Keep only a well-formed name that
+      // appears in a cited original; never accept an invented person.
+      'people': [
+        for (final person in people)
+          if (person is Map &&
+              person['name'] is String &&
+              (person['name'] as String).trim().isNotEmpty &&
+              (person['name'] as String).length <= 60 &&
+              profileSafeText(person['name'] as String) == person['name'] &&
+              citedText.any(
+                (source) => source.contains((person['name'] as String).trim()),
+              ))
+            {'name': (person['name'] as String).trim()},
+      ],
+    if (value.containsKey('actions'))
+      'actions': [
+        for (var index = 0; index < actions.length; index++)
+          (() {
+            final action = actions[index], field = '.actions[$index]';
+            if (action is! Map ||
+                action.keys.any((k) => !{'label', 'kind'}.contains(k)) ||
+                !const {'discuss', 'draft'}.contains(action['kind'])) {
+              reject('action_schema', field);
+            }
+            return {
+              'label': text(action['label'], 40, '$field.label'),
+              'kind': action['kind'],
+            };
+          })(),
+      ],
+    if (question is Map)
+      'question': {
+        'text': text(question['text'], 80, '.question.text'),
+        'options': [
+          for (final (index, option) in (question['options'] as List).indexed)
+            (() {
+              final field = '.question.options[$index]';
+              if (option is! Map || option.keys.any((k) => k != 'label')) {
+                reject('question_option_schema', field);
+              }
+              return {'label': text(option['label'], 16, '$field.label')};
+            })(),
+        ],
+      },
+    if (value.containsKey('closing'))
+      'closing': text(value['closing'], 60, '.closing'),
   };
+  // A closing line says the matter ended; it stays only when a verified
+  // quote of this card says so (the Host applies the same rule).
+  if (!(card['facts'] as List).any(
+    (fact) => fact['quote'] is String && affirmsCompletion(fact['quote']),
+  )) {
+    card.remove('closing');
+  }
+  return card;
 }
+
+final _completion = RegExp(
+  r'已?完成(?![率度])|已?结束|已?交付|已?上线|已?发布|已?关闭|已?解决|搞定|收尾|\b(?:done|complete[sd]?|finished|closed|shipped|resolved|released|wrapped up)\b',
+  caseSensitive: false,
+  unicode: true,
+);
+final _notDoneCn = RegExp(
+  '未|没|不(?![少错久])|无法|尚|还|待|将|(?<![主重])要|会(?![议话面谈场])|计划|准备|打算|预计|争取|希望|如果|若|假如|一旦|等到?|能否|是否|即将|快',
+  unicode: true,
+);
+final _notDoneEn = RegExp(
+  r"\b(?:not|never|yet|no|will|would|shall|should|could|can|may|might|plan(?:s|ned|ning)?|going|expect(?:s|ed)?|hope[sd]?|aim(?:s|ed)?|if|once|unless|until|pending|almost|nearly|to|be)\b|n't\b",
+  caseSensitive: false,
+);
+// Plans and conditions hold for the whole clause, however far before the
+// completion word they stand (如果下周五前全部完成); 计划中的… only modifies
+// a noun, but 计划中午… is a plan.
+final _plannedCn = RegExp('如果|若|假如|一旦|计划(?![中内里]?的)|准备|打算|预计|争取|希望|能否|是否|即将');
+final _clauseEnd = RegExp(r'[，。,;；!！\n]|\.(?:\s|$)');
+final _asks = RegExp(r'[?？]|吗\s*$');
+final _latin = RegExp('[a-zA-Z]');
+
+/// Whether [quote] affirms that something finished: a completion word counts
+/// only in a clause that is not a question and where no negation, plan or
+/// condition precedes it. Mirrors `affirmsCompletion` in the runtime's
+/// timeline-brief.ts.
+bool affirmsCompletion(String quote) => quote.split(_clauseEnd).any((clause) {
+  if (_asks.hasMatch(clause)) return false;
+  for (final match in _completion.allMatches(clause)) {
+    final before = clause.substring(0, match.start);
+    final head = _latin.hasMatch(match[0]!) || before.length < 6
+        ? before
+        : before.substring(before.length - 6);
+    if (!_notDoneCn.hasMatch(head) &&
+        !_notDoneEn.hasMatch(head) &&
+        !_plannedCn.hasMatch(before)) {
+      return true;
+    }
+  }
+  return false;
+});
+
+/// Revision written on new timeline cards: 3 adds `kind`/`category` and the
+/// lenient quote and date grounding. Revision 2 cards stay readable and
+/// revisable; older revisions are untrusted.
+const timelinePolicyRevision = 3;
+
+/// Timeline card kinds and fact tones of the shared display contract.
+const timelineCardKinds = {'attention', 'deadline', 'progress', 'insight'};
+const timelineFactTones = {'neutral', 'risk', 'warning', 'positive'};
 
 String timelineBriefText(Map<String, dynamic> brief) => [
   brief['title'],

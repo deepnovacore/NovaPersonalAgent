@@ -25,7 +25,7 @@ const ALL_SECRET_KEYS = Object.freeze([
   'minicpmRealtimeApiKey', 'personaplexRealtimeApiKey',
   'openaiCompatibleApiKey', 'compatibleAsrApiKey', 'compatibleTtsApiKey',
   'selfHostedAsrApiKey', 'selfHostedLlmApiKey', 'selfHostedTtsApiKey',
-  'composioApiKey',
+  'composioApiKey', 'githubToken',
   'dashscopeApiKey',
   'stepfunApiKey',
   'openaiApiKey',
@@ -82,6 +82,8 @@ test('the default settings are the documented schema', () => {
   assert.deepEqual(DEFAULT_SETTINGS, {
     version: 5,
     modelRoutes: {conversationText: null, support: null, fast: null, compressor: null, watch: null, embedding: null},
+    modelService: 'cloud',
+    localModels: {llm: '', asr: '', tts: '', stages: {task: 'local', support: 'local'}},
     skinId: 'nova', importedSkins: [],
     companionForm: 'pet',
     startupView: 'workbench',
@@ -124,6 +126,7 @@ test('the default settings are the documented schema', () => {
     systemNotifications: true,
     clarificationDepth: 'balanced',
     planReadback: 'summary',
+    githubAuth: 'token',
     generatePlan: true,
     buildReasoning: true,
     profileParticipantMessages: false,
@@ -270,6 +273,8 @@ test('normalizeSettings keeps valid fields and defaults each invalid one on its 
   assert.deepEqual(normalized, {
     version: 5,
     modelRoutes: {conversationText: null, support: null, fast: null, compressor: null, watch: null, embedding: null},
+    modelService: 'cloud',
+    localModels: {llm: '', asr: '', tts: '', stages: {task: 'local', support: 'local'}},
     skinId: 'nova', importedSkins: [],
     companionForm: 'pet',
     startupView: 'workbench',
@@ -312,6 +317,7 @@ test('normalizeSettings keeps valid fields and defaults each invalid one on its 
     systemNotifications: true,
     clarificationDepth: 'balanced',
     planReadback: 'summary',
+    githubAuth: 'token',
     generatePlan: true,
     buildReasoning: true,
     profileParticipantMessages: false,
@@ -393,6 +399,7 @@ test('normalizeSettings drops unknown keys instead of carrying them forward', ()
     'embeddingProvider',
     'geminiAsrModel', 'geminiTtsModel', 'geminiTtsVoice',
     'generatePlan',
+    'githubAuth',
     'importedSkins',
     'integratedModel',
     'integratedProvider',
@@ -400,10 +407,12 @@ test('normalizeSettings drops unknown keys instead of carrying them forward', ()
     'knowledgePath',
     'language',
     'lastPresentation',
+    'localModels',
     'localToolApproval',
     'memoryPrerecallEnabled',
     'minicpmRealtimeUrl',
     'modelRoutes',
+    'modelService',
     'monitorCameraDeviceId',
     'openaiCompatibleBaseUrl', 'openaiCompatibleProtocol',
     'palette',
@@ -460,11 +469,12 @@ test('normalizeSettings rejects rather than clamps an out-of-range heartbeat', (
 })
 
 test('normalizeSettings bounds every model and voice string and refuses control characters', () => {
-  for (const field of ['integratedModel', 'integratedVoice', 'cascadedTtsVoice']) {
+  // Every TTS voice field shares the 256 bound of the compatible-service voice; models and realtime voices keep 64.
+  for (const [field, limit] of [['integratedModel', 64], ['integratedVoice', 64], ['cascadedTtsVoice', 256], ['geminiTtsVoice', 256], ['compatibleTtsVoice', 256]]) {
     assert.equal(normalizeSettings({ [field]: '  custom-value  ' })[field], 'custom-value')
-    assert.equal(normalizeSettings({ [field]: 'x'.repeat(64) })[field], 'x'.repeat(64))
-    assert.equal(normalizeSettings({ [field]: '😀'.repeat(64) })[field], '😀'.repeat(64))
-    for (const bad of ['', '   ', 'x'.repeat(65), '😀'.repeat(65), 'bad\nvalue', 42]) {
+    assert.equal(normalizeSettings({ [field]: 'x'.repeat(limit) })[field], 'x'.repeat(limit))
+    assert.equal(normalizeSettings({ [field]: '😀'.repeat(limit) })[field], '😀'.repeat(limit))
+    for (const bad of ['', '   ', 'x'.repeat(limit + 1), '😀'.repeat(limit + 1), 'bad\nvalue', 42]) {
       assert.equal(normalizeSettings({ [field]: bad })[field], DEFAULT_SETTINGS[field])
     }
   }
@@ -617,16 +627,19 @@ test('publicSettings never carries the secrets object', () => {
     'embeddingProvider',
     'geminiAsrModel', 'geminiTtsModel', 'geminiTtsVoice',
     'generatePlan',
+    'githubAuth',
     'importedSkins',
     'integratedModel',
     'integratedProvider',
     'integratedVoice',
     'knowledgePath',
     'language',
+    'localModels',
     'localToolApproval',
     'memoryPrerecallEnabled',
     'minicpmRealtimeUrl',
     'modelRoutes',
+    'modelService',
     'monitorCameraDeviceId',
     'openaiCompatibleBaseUrl', 'openaiCompatibleProtocol',
     'palette',
@@ -670,6 +683,7 @@ test('secretsPresent reports booleans for every key and leaks no ciphertext', ()
     openaiCompatibleApiKey:false, compatibleAsrApiKey:false, compatibleTtsApiKey:false,
     selfHostedAsrApiKey: false, selfHostedLlmApiKey: false, selfHostedTtsApiKey: false,
     composioApiKey: false,
+    githubToken: false,
     dashscopeApiKey: true,
     stepfunApiKey: false,
     openaiApiKey: false,
@@ -687,6 +701,7 @@ test('secretsPresent reports booleans for every key and leaks no ciphertext', ()
     openaiCompatibleApiKey:false, compatibleAsrApiKey:false, compatibleTtsApiKey:false,
     selfHostedAsrApiKey: false, selfHostedLlmApiKey: false, selfHostedTtsApiKey: false,
     composioApiKey: false,
+    githubToken: false,
     dashscopeApiKey: false,
     stepfunApiKey: false,
     openaiApiKey: false,
@@ -716,7 +731,7 @@ test('all secret fields seal, report presence, round-trip, and clear independent
     { secrets: Object.fromEntries(ALL_SECRET_KEYS.map(key => [key, ''])) },
     codec,
   )
-  assert.deepEqual(cleared.secrets, Object.fromEntries(['minicpmRealtimeApiKey', 'personaplexRealtimeApiKey', 'openaiCompatibleApiKey', 'compatibleAsrApiKey', 'compatibleTtsApiKey', 'composioApiKey', 'selfHostedAsrApiKey', 'selfHostedLlmApiKey', 'selfHostedTtsApiKey'].map(key => [key, {enc:'cleared',data:''}])))
+  assert.deepEqual(cleared.secrets, Object.fromEntries(['minicpmRealtimeApiKey', 'personaplexRealtimeApiKey', 'openaiCompatibleApiKey', 'compatibleAsrApiKey', 'compatibleTtsApiKey', 'composioApiKey', 'githubToken', 'selfHostedAsrApiKey', 'selfHostedLlmApiKey', 'selfHostedTtsApiKey'].map(key => [key, {enc:'cleared',data:''}])))
   assert.deepEqual(secretsPresent(cleared), Object.fromEntries(ALL_SECRET_KEYS.map(key => [key, false])))
 })
 

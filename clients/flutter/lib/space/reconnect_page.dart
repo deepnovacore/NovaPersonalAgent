@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../ui/theme.dart';
 
 /// Full-page entry shown only when the relay cannot be reached at all.
@@ -29,8 +30,14 @@ class SpaceReconnectPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     key: const ValueKey('space-reconnect-page'),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 32),
+    child: SingleChildScrollView(
+      // The shell's bottom bar floats over the page.
+      padding: EdgeInsets.fromLTRB(
+        32,
+        0,
+        32,
+        MediaQuery.paddingOf(context).bottom,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -39,11 +46,7 @@ class SpaceReconnectPage extends StatelessWidget {
             height: 56,
             child: reconnecting
                 ? const CupertinoActivityIndicator(radius: 16)
-                : const Icon(
-                    CupertinoIcons.wifi_exclamationmark,
-                    size: 44,
-                    color: Nova.secondary,
-                  ),
+                : Icon(LucideIcons.wifiOff, size: 44, color: Nova.secondary),
           ),
           const SizedBox(height: 20),
           Text(
@@ -64,16 +67,12 @@ class SpaceReconnectPage extends StatelessWidget {
                     'Check your network; content catches up once connected',
                   ),
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 14,
-              height: 1.5,
-              color: Nova.secondary,
-            ),
+            style: TextStyle(fontSize: 14, height: 1.5, color: Nova.secondary),
           ),
           const SizedBox(height: 6),
           Text(
             _lastSync(),
-            style: const TextStyle(fontSize: 12, color: Nova.secondary),
+            style: TextStyle(fontSize: 12, color: Nova.secondary),
           ),
           const SizedBox(height: 24),
           FilledButton(

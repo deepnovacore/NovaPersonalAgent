@@ -5,29 +5,81 @@
 // auto-expand on takeover, reduced motion); no Mika code or assets are copied.
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
+import 'nova_notice.dart';
 
 /// Width of the small picture and of the expanded one.
 const pipCollapsedWidth = 96.0;
 const pipExpandedWidth = 220.0;
 const _controlsHeight = 48.0;
 const _pipRadius = 14.0;
-const pipWorkingColor = Nova.mint;
-const pipNeedsYouColor = Color(0xffe8913a);
+Color get pipWorkingColor => Nova.accent;
+Color get pipNeedsYouColor => Nova.star;
 
 String _takeoverPrompt(PhoneRun run, String language) {
   final zh = language == 'zh';
-  final reason = reasonCopy(
+  // The model's own words say what to do here; only a bare code is mapped.
+  final reason = humanReason(
     run.takeoverReason,
     language: language,
     fallback: zh ? '需要你处理后才能继续' : 'Your help is needed to continue',
   );
-  return '$reason${zh ? '。点“我来”接管到主屏。' : '. Tap Take over to open it on your screen.'}';
+  final said = reason.replaceFirst(RegExp(r'[。．.！!]+$'), '');
+  return '$said${zh ? '。点“我来”接管到主屏。' : '. Tap Take over to open it on your screen.'}';
 }
+
+/// The live frame; while the run waits for the user, [prompt] says why over
+/// its lower edge instead of replacing the picture.
+/// A live preview frame, decoded near the size it is shown at instead of the
+/// captured screen's own. The width is rounded up to a coarse step so growing
+/// or shrinking the window does not decode a new size on every frame.
+Widget pipFrame(
+  Uint8List frame, {
+  Key? key,
+  AlignmentGeometry alignment = Alignment.center,
+}) => LayoutBuilder(
+  builder: (context, box) {
+    final wanted = box.maxWidth * MediaQuery.devicePixelRatioOf(context);
+    return Image.memory(
+      frame,
+      key: key,
+      fit: BoxFit.cover,
+      alignment: alignment,
+      cacheWidth: wanted.isFinite && wanted > 0
+          ? (wanted / 256).ceil() * 256
+          : null,
+      gaplessPlayback: true,
+      excludeFromSemantics: true,
+    );
+  },
+);
+
+Widget _previewFrame(Uint8List frame, String? prompt) => Stack(
+  fit: StackFit.expand,
+  children: [
+    pipFrame(frame),
+    if (prompt != null)
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: ColoredBox(
+          key: const ValueKey('pip-takeover-prompt'),
+          color: const Color(0xd91d2226),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(
+              prompt,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 12),
+            ),
+          ),
+        ),
+      ),
+  ],
+);
 
 enum PipCorner { topLeft, topRight, bottomLeft, bottomRight }
 
@@ -244,8 +296,10 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
   Future<void> _command(Future<void> Function() command) async {
     await command();
     if (!mounted || !tracker.actionFailed) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(t('操作没有成功，请重试。', 'That didn’t work. Try again.'))),
+    NovaFloatingNotice.show(
+      context,
+      title: t('操作没有成功，请重试。', 'That didn’t work. Try again.'),
+      tone: NovaNoticeTone.error,
     );
   }
 
@@ -335,38 +389,43 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
             : t('点按放大虚拟屏', 'Tap to enlarge the virtual screen'),
         button: !expanded,
         onTap: expanded ? null : () => setState(() => expanded = true),
-        child: AnimatedBuilder(
-          animation: _breath,
-          builder: (context, child) {
-            final pulse = needs && !_reduced ? _breath.value : 0.0;
-            return DecoratedBox(
-              key: ValueKey(needs ? 'pip-needs-you' : 'pip-working'),
-              decoration: BoxDecoration(
-                color: Nova.ink,
-                borderRadius: BorderRadius.circular(_pipRadius),
-                border: Border.all(
-                  color: color.withValues(alpha: needs ? .55 + pulse * .45 : 1),
-                  width: needs ? 2 : 1.5,
-                ),
-                boxShadow: [
-                  BoxShadow(
+        // The breathing glow repaints alone, not the page under the window.
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _breath,
+            builder: (context, child) {
+              final pulse = needs && !_reduced ? _breath.value : 0.0;
+              return DecoratedBox(
+                key: ValueKey(needs ? 'pip-needs-you' : 'pip-working'),
+                decoration: BoxDecoration(
+                  color: Nova.page,
+                  borderRadius: BorderRadius.circular(_pipRadius),
+                  border: Border.all(
                     color: color.withValues(
-                      alpha: needs ? .25 + pulse * .35 : .22,
+                      alpha: needs ? .55 + pulse * .45 : 1,
                     ),
-                    blurRadius: needs ? 10 + pulse * 8 : 8,
+                    width: needs ? 2 : 1.5,
                   ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withValues(
+                        alpha: needs ? .25 + pulse * .35 : .22,
+                      ),
+                      blurRadius: needs ? 10 + pulse * 8 : 8,
+                    ),
+                  ],
+                ),
+                child: child,
+              );
+            },
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(_pipRadius - 1.5),
+              child: Column(
+                children: [
+                  Expanded(child: _picture(run)),
+                  if (expanded) _controls(run),
                 ],
               ),
-              child: child,
-            );
-          },
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(_pipRadius - 1.5),
-            child: Column(
-              children: [
-                Expanded(child: _picture(run)),
-                if (expanded) _controls(run),
-              ],
             ),
           ),
         ),
@@ -379,13 +438,15 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
     children: [
       ValueListenableBuilder<Uint8List?>(
         valueListenable: tracker.preview.frame,
-        builder: (context, frame, _) => frame == null || run.needsUser
+        // A requested takeover leaves the app on its virtual display: keep
+        // showing it, so the user sees what they are asked to handle.
+        builder: (context, frame, _) => frame == null || run.takeoverActive
             ? _placeholder(run)
-            : Image.memory(
+            : _previewFrame(
                 frame,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                excludeFromSemantics: true,
+                expanded && run.needsUser
+                    ? _takeoverPrompt(run, widget.language)
+                    : null,
               ),
       ),
       if (expanded)
@@ -417,7 +478,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                         width: 24,
                         height: 24,
                         child: Icon(
-                          CupertinoIcons.xmark,
+                          LucideIcons.x,
                           size: 13,
                           color: Colors.white,
                         ),
@@ -448,18 +509,14 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                 style: const TextStyle(color: Colors.white70, fontSize: 13),
               ),
             )
-          : const Icon(
-              CupertinoIcons.device_phone_portrait,
-              color: Colors.white38,
-              size: 22,
-            ),
+          : const Icon(LucideIcons.smartphone, color: Colors.white38, size: 22),
     ),
   );
 
   Widget _controls(PhoneRun run) => SizedBox(
     height: _controlsHeight,
     child: ColoredBox(
-      color: Nova.ink,
+      color: Nova.page,
       child: Row(
         children: [
           Expanded(
@@ -475,7 +532,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                     key: const ValueKey('pip-take-over'),
                     onPressed: () =>
                         _command(() => tracker.takeover(run.taskId)),
-                    style: _buttonStyle(Nova.mint),
+                    style: _buttonStyle(Nova.accent),
                     child: Text(t('我来', 'Take over')),
                   ),
           ),
@@ -489,11 +546,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
                 backgroundColor: Nova.red.withValues(alpha: 0.14),
                 shape: const CircleBorder(),
               ),
-              icon: const Icon(
-                CupertinoIcons.stop_fill,
-                size: 18,
-                color: Nova.red,
-              ),
+              icon: Icon(LucideIcons.square, size: 18, color: Nova.red),
             ),
         ],
       ),
@@ -622,7 +675,7 @@ class _VirtualScreenViewState extends State<VirtualScreenView>
                     child: ValueListenableBuilder<Uint8List?>(
                       valueListenable: tracker.preview.frame,
                       builder: (context, frame, _) =>
-                          frame == null || run.needsUser
+                          frame == null || run.takeoverActive
                           ? ColoredBox(
                               color: const Color(0xff1d2226),
                               child: Center(
@@ -647,17 +700,17 @@ class _VirtualScreenViewState extends State<VirtualScreenView>
                                         ),
                                       )
                                     : const Icon(
-                                        CupertinoIcons.device_phone_portrait,
+                                        LucideIcons.smartphone,
                                         color: Colors.white38,
                                         size: 22,
                                       ),
                               ),
                             )
-                          : Image.memory(
+                          : _previewFrame(
                               frame,
-                              fit: BoxFit.cover,
-                              gaplessPlayback: true,
-                              excludeFromSemantics: true,
+                              run.needsUser
+                                  ? _takeoverPrompt(run, widget.language)
+                                  : null,
                             ),
                     ),
                   ),

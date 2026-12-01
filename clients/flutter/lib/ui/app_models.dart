@@ -1,0 +1,401 @@
+part of 'app.dart';
+
+/// Model and model-service pages of the standalone shell.
+extension _ModelRoutes on _WorkbenchShellState {
+  /// Why the conversation model can't be changed right now, or null when it
+  /// can: no conversation host yet, or a reply under way that it would
+  /// change under.
+  String? get _chatModelBlock {
+    final host = agentCore;
+    if (host == null) {
+      return _t('正在准备，稍后再试', 'Getting ready. Try again in a moment.');
+    }
+    if (host.busy) {
+      return _t('正在回复，结束后再改', 'Replying now. Change it afterwards.');
+    }
+    return null;
+  }
+
+  Future<void> _chooseConversationModel([BuildContext? pageContext]) async {
+    final host = agentCore;
+    if (host == null || host.busy) {
+      // Said, never swallowed: a tap that does nothing reads as broken.
+      final why = _chatModelBlock;
+      if (why != null && mounted) {
+        NovaFloatingNotice.show(
+          pageContext ?? context,
+          title: why,
+          tone: NovaNoticeTone.info,
+        );
+      }
+      return;
+    }
+    try {
+      await showLocalModelSettings(
+        pageContext ?? context,
+        host.settings,
+        language: language,
+        // 「改回体验模型」 only makes sense once a code has been redeemed.
+        experienceDefault:
+            _canUseExperience && await _experienceSession.enrolled(),
+      );
+      if (mounted) {
+        _update(() => _modelRevision++);
+        profileGeneration?.wake();
+        unawaited(_diary?.check());
+      }
+    } catch (_) {
+      if (mounted) {
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '模型设置暂时读不到，再试一次？',
+            'I can’t read the model settings right now. Try again?',
+          ),
+          tone: NovaNoticeTone.error,
+        );
+      }
+    }
+  }
+
+  /// What the 「通话」, 「朗读」 and 「语音识别」 rows say they use, read from
+  /// the saved voice settings. A row not on the phone's own voice says when
+  /// that voice is ready, and 「自动朗读开」 joins the reading row when it is
+  /// on. Recognition with nothing saved falls back to the offline pack, so
+  /// it says that rather than 「未设置」 once the pack is here.
+  Future<(String, String, String)> _voiceNotes(
+    LocalModelManager? localModels,
+  ) async {
+    VoiceConfiguration? voice;
+    try {
+      voice = await voiceSettings.readDraft();
+    } catch (_) {}
+    var packReady = false;
+    try {
+      packReady =
+          localModels != null &&
+          OfflineVoiceAutoEnable.pack.every(localModels.installed);
+    } catch (_) {}
+    var (call, read) = voiceSummary(voice, language);
+    var dictation = voice == null
+        ? (packReady ? _t('本地离线', 'On-device') : _t('未设置', 'Not set up'))
+        : speechProviderLabel(voice.asrProvider, asr: true, language: language);
+    final available = _t('本地离线可用', 'on-device available');
+    if (packReady && voice != null) {
+      // A call already using part of the phone's voice needs no hint.
+      final callUsesPhone =
+          callModeOf(voice) != CallMode.realtime &&
+          (voice.asrProvider == SpeechProvider.local ||
+              voice.ttsProvider == SpeechProvider.local);
+      if (!callUsesPhone) call = '$call · $available';
+      if (voice.ttsProvider != SpeechProvider.local) {
+        read = '$read · $available';
+      }
+      if (voice.asrProvider != SpeechProvider.local) {
+        dictation = '$dictation · $available';
+      }
+    }
+    if (AutoRead.enabled.value) {
+      read = _t('$read · 自动朗读开', '$read · reads replies');
+    }
+    return (call, read, dictation);
+  }
+
+  /// The on-device chat model list, opened straight from the chat when no
+  /// model is set up. Falls back to the model services page when this phone
+  /// runs none of them.
+  Future<void> _openLocalChatModels() async {
+    final settings = agentCore?.settings;
+    final localModels = await LocalRuntime.instance.manager();
+    final fits =
+        localModels != null &&
+        localChatModelRows(localModels).any((id) {
+          final model = localModels.catalog.find(id);
+          return model != null &&
+              localModels.fit(model) != LocalModelFit.unsupported;
+        });
+    if (!mounted) return;
+    if (settings == null || !fits) return _modelServices();
+    await Navigator.of(context).push<void>(
+      CupertinoPageRoute(
+        builder: (_) => LocalChatModelsPage(
+          manager: localModels,
+          settings: settings,
+          selections: SettingsLocalModelSelections(
+            model: settings,
+            voice: voiceSettings,
+          ),
+          canDelete: () =>
+              agentCore?.busy != true &&
+              phoneVoice?.active != true &&
+              phoneVoice?.connecting != true,
+          blocked: () => _chatModelBlock,
+          language: language,
+        ),
+      ),
+    );
+    if (mounted) {
+      _update(() => _modelRevision++);
+      unawaited(_readOnDevice());
+    }
+  }
+
+  Future<void> _modelServices() async {
+    final settings = agentCore?.settings ?? ModelSettings();
+    try {
+      var support = await settings.readSupportDraft();
+      // Null off iOS and Android: the on-device group is not shown at all
+      // there. Chat rows appear where this phone runs its default chat model.
+      final localModels = await LocalRuntime.instance.manager();
+      final chatModel = localModels?.catalog.find(
+        localModels.target.defaultLlmId,
+      );
+      final localChat =
+          localModels != null &&
+          chatModel != null &&
+          localModels.runsHere(chatModel);
+      var voiceNotes = await _voiceNotes(localModels);
+      var localInUse = await localChatModelInUse(settings);
+      // One entry when the phone runs at least one model; otherwise the
+      // single row that says why not stays inline.
+      final localChatFits =
+          localModels != null &&
+          localChatModelRows(localModels).any((id) {
+            final model = localModels.catalog.find(id);
+            return model != null &&
+                localModels.fit(model) != LocalModelFit.unsupported;
+          });
+      // Deleting a model first undoes the choices that use it.
+      final selections = SettingsLocalModelSelections(
+        model: settings,
+        voice: voiceSettings,
+      );
+      bool canDelete() =>
+          agentCore?.busy != true &&
+          phoneVoice?.active != true &&
+          phoneVoice?.connecting != true;
+      // A deletion undoes the voice choices that used it; the subtitle follows.
+      void Function()? refreshVoice;
+      void voiceSaved() => refreshVoice?.call();
+      VoiceSettings.saved.addListener(voiceSaved);
+      AutoRead.enabled.addListener(voiceSaved);
+      // A pack finishing (or going) here changes the note too.
+      final packChanges = localModels?.events.listen((event) {
+        if (event is LocalModelStateEvent) voiceSaved();
+      });
+      // The conversation going busy or idle redraws the rows at once.
+      void Function()? redraw;
+      void coreChanged() => redraw?.call();
+      final core = agentCore?..addListener(coreChanged);
+      void stopWatching() {
+        VoiceSettings.saved.removeListener(voiceSaved);
+        AutoRead.enabled.removeListener(voiceSaved);
+        core?.removeListener(coreChanged);
+        unawaited(packChanges?.cancel());
+      }
+
+      if (!mounted) {
+        stopWatching();
+        return;
+      }
+      await Navigator.of(context)
+          .push<void>(
+            CupertinoPageRoute(
+              builder: (context) => StatefulBuilder(
+                builder: (context, update) {
+                  redraw = () {
+                    if (context.mounted) update(() {});
+                  };
+                  refreshVoice = () async {
+                    final notes = await _voiceNotes(localModels);
+                    if (context.mounted) update(() => voiceNotes = notes);
+                  };
+                  return Scaffold(
+                    backgroundColor: Nova.sheet,
+                    appBar: AppBar(title: Text(_t('模型服务', 'Model services'))),
+                    body: ListView(
+                      padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
+                      children: [
+                        _settingGroup(
+                          context,
+                          _t('模型与服务', 'Models and services'),
+                          [
+                            (
+                              'chat_model',
+                              _t('对话模型', 'Conversation model'),
+                              LucideIcons.messageCircle,
+                            ),
+                            // Memory and the diary follow the chat model; the
+                            // row stays only while an older separate model is
+                            // still saved, so it can be set back.
+                            if (support != null)
+                              (
+                                'support_model',
+                                _t('记忆生成', 'Memory writing'),
+                                LucideIcons.sparkles,
+                              ),
+                            ('call', _t('通话', 'Calls'), LucideIcons.phone),
+                            (
+                              'read',
+                              _t('朗读', 'Read aloud'),
+                              LucideIcons.volume2,
+                            ),
+                            (
+                              'dictation',
+                              _t('语音识别', 'Speech to text'),
+                              LucideIcons.mic,
+                            ),
+                          ],
+                          subtitles: {
+                            if (support != null)
+                              'support_model': _t(
+                                '独立配置 · ${support!['model']}',
+                                'Separate model · ${support!['model']}',
+                              ),
+                            'call': voiceNotes.$1,
+                            'read': voiceNotes.$2,
+                            'dictation': voiceNotes.$3,
+                            'chat_model': ?_chatModelBlock,
+                          },
+                          onSelected: (choice) async {
+                            try {
+                              switch (choice) {
+                                case 'chat_model':
+                                  await _chooseConversationModel(context);
+                                case 'support_model':
+                                  await showLocalModelSettings(
+                                    context,
+                                    settings,
+                                    language: language,
+                                    support: true,
+                                  );
+                                  if (mounted) _update(() => _modelRevision++);
+                                  profileGeneration?.wake();
+                                case 'call':
+                                  await _voiceSettings();
+                                case 'read':
+                                  await _readAloudSettings();
+                                case 'dictation':
+                                  await _dictationSettings();
+                              }
+                              final next = await settings.readSupportDraft();
+                              final notes = await _voiceNotes(localModels);
+                              final local = await localChatModelInUse(settings);
+                              if (context.mounted) {
+                                update(() {
+                                  support = next;
+                                  voiceNotes = notes;
+                                  localInUse = local;
+                                });
+                              }
+                            } catch (_) {
+                              if (context.mounted) {
+                                NovaFloatingNotice.show(
+                                  context,
+                                  title: _t(
+                                    '无法读取服务设置，请重试。',
+                                    'Could not read service settings. Try again.',
+                                  ),
+                                  tone: NovaNoticeTone.error,
+                                );
+                              }
+                            }
+                          },
+                        ),
+                        if (localModels != null)
+                          NovaSection(
+                            key: const ValueKey('modelServices.local'),
+                            header: localChat
+                                ? _t(
+                                    '离线语音与本地对话',
+                                    'Offline voice and on-device chat',
+                                  )
+                                : _t('离线语音', 'Offline voice'),
+                            surface: Nova.sheetCell,
+                            footer: localChat
+                                ? _t(
+                                    '本地模型只陪聊，要办的事仍用云端模型。',
+                                    'On-device models only chat; tasks still use a cloud model.',
+                                  )
+                                : null,
+                            children: [
+                              LocalModelRow.voicePack(
+                                localModels,
+                                language: language,
+                                selections: selections,
+                                canDelete: canDelete,
+                              ),
+                              if (localChat && localChatFits)
+                                NovaTile(
+                                  key: const ValueKey('localModels.chatModels'),
+                                  surface: Nova.sheetCell,
+                                  leading: NovaIconTile(LucideIcons.cpu),
+                                  title: _t('本地对话模型', 'On-device chat models'),
+                                  subtitle: Text(
+                                    localChatModelsSummary(
+                                      localModels,
+                                      localInUse,
+                                      language,
+                                    ),
+                                  ),
+                                  trailing: Icon(
+                                    LucideIcons.chevronRight,
+                                    size: 18,
+                                    color: Nova.tertiary,
+                                  ),
+                                  onTap: () async {
+                                    await Navigator.of(context).push<void>(
+                                      CupertinoPageRoute(
+                                        builder: (_) => LocalChatModelsPage(
+                                          manager: localModels,
+                                          settings: settings,
+                                          selections: selections,
+                                          canDelete: canDelete,
+                                          blocked: () => _chatModelBlock,
+                                          language: language,
+                                        ),
+                                      ),
+                                    );
+                                    final now = await localChatModelInUse(
+                                      settings,
+                                    );
+                                    if (mounted) {
+                                      _update(() => _modelRevision++);
+                                      unawaited(_readOnDevice());
+                                    }
+                                    if (context.mounted) {
+                                      update(() => localInUse = now);
+                                    }
+                                  },
+                                )
+                              else if (localChat)
+                                LocalModelRow.chat(
+                                  localModels,
+                                  language: language,
+                                  selections: selections,
+                                  canDelete: canDelete,
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          )
+          .whenComplete(stopWatching);
+    } catch (_) {
+      if (mounted) {
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法读取服务设置，请重试。',
+            'Could not read service settings. Try again.',
+          ),
+          tone: NovaNoticeTone.error,
+        );
+      }
+    }
+  }
+}

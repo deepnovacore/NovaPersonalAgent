@@ -3,6 +3,43 @@ import 'package:nova_mobile/ui/reason_copy.dart';
 import 'package:nova_mobile/ui/tool_step.dart';
 
 void main() {
+  test('permission, cancellation and on-device model codes read as copy', () {
+    for (final code in [
+      'foreground_required',
+      'permission_denied',
+      'permission_request_failed',
+      'permission_required_in_settings',
+      'cancelled',
+      'chatgpt_sign_in_required',
+      'model_request_failed',
+      'local_runtime_unavailable',
+      'version_conflict',
+      'item_not_found',
+      'stale_approval',
+      'life_tool_unavailable_or_conflict',
+      'time_limit',
+      'step_limit',
+      'local_model_missing',
+      'local_model_unavailable',
+      'local_model_background',
+      'local_model_unsupported',
+      'local_model_not_loaded',
+      'local_model_busy',
+      'local_model_load_failed',
+      'local_model_context_overflow',
+      'local_model_failed',
+    ]) {
+      expect(hasReasonCopy(code), isTrue, reason: code);
+      for (final language in ['zh', 'en']) {
+        expect(
+          toolResultCopy({'reason': code}, language: language),
+          isNot(contains('_')),
+          reason: '$code ($language)',
+        );
+      }
+    }
+  });
+
   test('repeat tap refusal is readable in tool results', () {
     for (final code in [
       'repeat_tap_same_element',

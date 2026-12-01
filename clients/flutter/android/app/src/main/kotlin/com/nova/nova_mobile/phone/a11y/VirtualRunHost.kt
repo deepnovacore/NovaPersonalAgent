@@ -1,6 +1,7 @@
 package com.nova.nova_mobile.phone.a11y
 
 import com.nova.nova_mobile.LocalToolLoop
+import com.nova.nova_mobile.PhoneLookup
 import com.nova.nova_mobile.ToolActionParser
 import com.nova.nova_mobile.ToolDecision
 import com.nova.nova_mobile.phone.PhoneAction
@@ -12,6 +13,7 @@ import com.nova.nova_mobile.phone.RunTakeover
 import com.nova.nova_mobile.phone.StepStatus
 import com.nova.nova_mobile.phone.TakeoverState
 import com.nova.nova_mobile.phone.toJson
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -66,8 +68,11 @@ fun focusThenSetText(effects: EffectAdmission, needsFocus: Boolean, focus: () ->
 /** An action resolved against the current display. [ref] is the model's ref; [label] an element name or package, never typed text. */
 open class PreparedAction(val tool: String, val ref: String?, val label: String?)
 
-/** [outcome] is a journal outcome (`dispatched`/`rejected`); [changed] whether the display's tree changed afterwards. */
-class DispatchResult(val outcome: String, val changed: Boolean?)
+/**
+ * [outcome] is a journal outcome (`dispatched`/`rejected`); [changed] whether the display's tree changed afterwards.
+ * [note] is a fixed sentence for the model about what the device did around the action (never screen content).
+ */
+class DispatchResult(val outcome: String, val changed: Boolean?, val note: String? = null)
 
 /** The run's virtual display as the loop host uses it: [VirtualScreen] on a device, a fake in JVM tests. */
 interface VirtualDevice {
@@ -89,6 +94,13 @@ interface VirtualDevice {
     fun dispatch(prepared: PreparedAction, effects: EffectAdmission): DispatchResult
     /** After a takeover every ref is stale. */
     fun forgetRefs()
+    /** The page on top of the display belongs to a task the run launched or brought back to its display. */
+    fun inRunTask(): Boolean = false
+    /**
+     * A page the run's last action opened on the main display instead of the run's display is moved here (the move is
+     * an effect, admitted through [effects]). Returns a fixed sentence for the model, or null when nothing was moved.
+     */
+    fun recover(effects: EffectAdmission): String? = null
 }
 
 /** The controller's run state for a virtual run: RunFence, ActionApproval and LocalAgentJournal with unchanged semantics. */
@@ -106,6 +118,8 @@ interface VirtualRunGate {
     fun finish(attemptId: String, action: JSONObject, outcome: String, evidence: String?)
     /** The model proposes completion on the observation [evidence]. */
     fun complete(summary: String, evidence: String)
+    /** A lookup's completion with its [found] numbers verified on [evidence]. */
+    fun completeFound(summary: String, evidence: String, found: JSONArray) = complete(summary, evidence)
     fun interrupt(reason: String)
 }
 
@@ -124,16 +138,25 @@ class VirtualRunHost(
     private val gate: VirtualRunGate,
     private val emit: ((JSONObject) -> Unit)?,
     private val newAttemptId: () -> String = { UUID.randomUUID().toString() },
+    private val defaultDialer: () -> String? = { null },
 ) : LocalToolLoop.Host {
     /** Steps reported as step events so far. */
     @Volatile var steps = 0
         private set
     private var observation: JSONObject? = null
+    private var snapshot: PhoneSnapshot? = null
     private var observedOnce = false
     /** [RunTakeover.generation] when [observation] was read: any later takeover invalidates its plan and prepared actions. */
     private var observedGeneration = 0
     private var seenReturns = 0
     private var summary: String? = null
+    private var note: String? = null
+    private var changed: Boolean? = null
+
+    override fun actionChanged(): Boolean? = changed
+
+    /** What the device did around the last dispatched action (a page moved back from the main display); read once. */
+    override fun actionNote(): String? = note.also { note = null }
 
     /** Records the model's summary as the next step label; an `observe` decision is reported as its own step. */
     fun decided(decision: ToolDecision): ToolDecision {
@@ -160,6 +183,8 @@ class VirtualRunHost(
             awaitTakeover()
             // Read before the snapshot: a takeover that starts while reading invalidates it.
             val generation = takeover.generation
+            // A page the last action opened late on the main display comes back before the display is read.
+            if (observedOnce) runCatching { device.recover(admission(generation)) }.getOrNull()?.let { note = it }
             val snapshot = try { device.snapshot() } catch (e: IllegalStateException) {
                 // A user takeover that started meanwhile moved the app to the main display on purpose.
                 if (e.message == PhoneActionErrors.DISPLAY_UNAVAILABLE && takeover.pending) return@repeat
@@ -168,12 +193,14 @@ class VirtualRunHost(
             // Activity transitions can briefly have no readable application root; retry the read, never move the app.
             // Before the first observation this is the launch grace (outside_target_app); afterwards a capture retry.
             if (snapshot.packageName == null) throw IllegalStateException(if (observedOnce) "screen_changed_during_capture" else OUTSIDE_TARGET_APP)
-            if (scope.allows(snapshot.packageName)) {
+            if (scope.allows(snapshot.packageName) || scope.allows(snapshot.packageName, runCatching { device.inRunTask() }.getOrDefault(false))) {
                 observedOnce = true
                 observedGeneration = generation
+                this.snapshot = snapshot
                 return snapshot.toJson().also { observation = it }
             }
             // The launch grace waits for the target; afterwards the user resolves the foreground app.
+            if (com.nova.nova_mobile.BuildConfig.DEBUG) runCatching { android.util.Log.i("NovaAgentStep", "out of scope: top=${snapshot.packageName} first=${!observedOnce}") }
             if (!observedOnce) throw IllegalStateException(OUTSIDE_TARGET_APP)
             if (takeover.request(byModel = true, reason = OUTSIDE_TARGET_APP) == TakeoverState.FAILED) throw IllegalStateException(OUTSIDE_TARGET_APP)
         }
@@ -198,7 +225,8 @@ class VirtualRunHost(
         if (observed.getBoolean("secure_frame") && parsed !is PhoneAction.Back && parsed !is PhoneAction.HandToUser) securePage()
         val attemptId = newAttemptId()
         if (parsed is PhoneAction.HandToUser) return handToUser(attemptId, action, parsed, evidence)
-        if (!scope.allows(device.topPackage())) throw IllegalStateException(SCREEN_CHANGED)
+        val top = device.topPackage()
+        if (!scope.allows(top) && !scope.allows(top, runCatching { device.inRunTask() }.getOrDefault(false))) throw IllegalStateException(SCREEN_CHANGED)
         val prepared = device.prepare(parsed)
         // Typing and submitting are labelled by a fixed text: field names and summaries can carry typed text.
         val label = when (parsed) {
@@ -213,6 +241,23 @@ class VirtualRunHost(
 
     override fun interrupt(reason: String) = gate.interrupt(reason)
 
+    override fun finishFound(summary: String, found: JSONArray) =
+        gate.completeFound(summary, (observation ?: throw IllegalStateException("observation_required")).getString("snapshot_id"), found)
+
+    override fun foregroundPackage(): String? = device.topPackage()
+
+    override fun defaultDialer(): String? = defaultDialer.invoke()
+
+    /** Names of the snapshot the loop observed; containers named by their descendants never count. */
+    override fun screenTexts(observation: JSONObject): List<String> =
+        snapshot?.takeIf { it.snapshotId == observation.optString("snapshot_id") }?.let(PhoneLookup::snapshotTexts) ?: emptyList()
+
+    /** One back on the run's display, journaled; a dialer in front is outside the scope, so this skips [execute]. */
+    override fun backOnce() {
+        val prepared = device.prepare(PhoneAction.Back)
+        journaled(newAttemptId(), JSONObject().put("type", "back"), null, prepared, BACK_LABEL, observedGeneration)
+    }
+
     /**
      * Nothing is dispatched on a secure page: a takeover (`secure_page`) starts and the plan is stale, so the loop
      * observes again after the hand-back. Without a takeover the run ends with `secure_page`.
@@ -224,6 +269,9 @@ class VirtualRunHost(
     }
 
     private fun handToUser(attemptId: String, action: JSONObject, parsed: PhoneAction.HandToUser, evidence: String): String {
+        // Handing over moves no element: the previous action's change and note must not be reported for it.
+        note = null
+        changed = null
         val step = startStep("hand_to_user", parsed.reason, null)
         try { gate.begin(attemptId, action, null) } catch (e: Exception) { endStep(step, "hand_to_user", parsed.reason, null, StepStatus.FAILED, null); throw e }
         if (takeover.request(byModel = true, reason = parsed.reason) !in setOf(TakeoverState.REQUESTED, TakeoverState.ACTIVE)) {
@@ -264,6 +312,8 @@ class VirtualRunHost(
             return "unknown"
         }
         gate.finish(attemptId, action, result.outcome, evidence)
+        note = result.note
+        changed = result.changed
         val status = if (result.outcome == "dispatched") StepStatus.COMPLETED else StepStatus.FAILED
         endStep(step, prepared.tool, label, prepared.ref, status, result.changed)
         return result.outcome
@@ -315,6 +365,8 @@ class VirtualRunHost(
         const val TYPE_LABEL = "输入文字"
         /** Step label of every `submit` action. */
         const val SUBMIT_LABEL = "提交"
+        /** Step label of a lookup's back out of a dialer. */
+        const val BACK_LABEL = "返回"
         /** Takeover reason and run reason when a non-allowed action meets a secure frame. */
         const val SECURE_PAGE = "secure_page"
     }

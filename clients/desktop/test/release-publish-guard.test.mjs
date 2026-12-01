@@ -24,13 +24,17 @@ test('release commands publish previews without moving stable npm or GitHub late
       assert.equal(release.includes('--prerelease'),tag==='preview')
       assert.ok(release.includes(tag==='preview'?'--latest=false':'--latest'))
       const publishes=commands.filter(args=>args[0]==='npm'&&args[1]==='publish')
-      assert.equal(publishes.length,3)
-      assert.ok(publishes.some(args=>args[2].startsWith('./legacy-package/')))
+      assert.deepEqual(publishes.map(args=>args[2]),[`./release-artifacts/nova-personal-agent-server-${version}.tgz`,'/tmp/nova-test.tgz'])
       assert.equal(release.includes('--notes-file'),version==='0.4.0')
       assert.equal(release.includes('--notes'),version!=='0.4.0')
       for(const args of publishes)assert.equal(args[args.indexOf('--tag')+1],tag)
     }
   } finally {await rm(root,{recursive:true,force:true})}
+})
+
+test('the retired nova-audio-agent npm name is no longer published', async () => {
+  const publish = await readFile(new URL('../../../.github/workflows/release-publish.yml', import.meta.url), 'utf8')
+  assert.doesNotMatch(publish, /nova-audio-agent|legacy/u)
 })
 
 test('publishing requires a candidate that is already an ancestor of main, verified before npm publish', async () => {

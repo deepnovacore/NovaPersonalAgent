@@ -4,6 +4,19 @@ import 'package:flutter/services.dart';
 /// UTC remains available to fixtures and hosts without the native bridge.
 class ScheduleClock {
   static const channel = MethodChannel('nova/schedule/v1');
+
+  /// The device's IANA zone, or UTC where the native bridge is unavailable.
+  Future<String> localTimezone() async {
+    try {
+      final zone = await channel.invokeMethod<String>('localTimezone');
+      return zone == null || zone.isEmpty ? 'UTC' : zone;
+    } on MissingPluginException {
+      return 'UTC';
+    } on PlatformException {
+      return 'UTC';
+    }
+  }
+
   Future<String> localDay(String zone, DateTime instant) async {
     if (zone == 'UTC') {
       return instant.toUtc().toIso8601String().substring(0, 10);
@@ -83,7 +96,8 @@ class ScheduleClock {
           : null;
       if (parsed == null ||
           parsed.toIso8601String().substring(0, 10) != day ||
-          (await resolve(rule['timezone'], day, rule['time'])).instant == null) {
+          (await resolve(rule['timezone'], day, rule['time'])).instant ==
+              null) {
         throw StateError('nonexistent_local_time');
       }
     }

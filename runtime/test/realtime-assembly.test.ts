@@ -3120,6 +3120,8 @@ test('a hung personal memory open is bounded, closed, and retryable', async () =
       }
     },
     onDiagnostic: line => { diagnostics.push(line) },
+    // Same bounded path as the 30 s production deadline, without waiting it out.
+    personalMemoryOpenTimeoutMs: 300,
   })
 
   await assert.rejects(

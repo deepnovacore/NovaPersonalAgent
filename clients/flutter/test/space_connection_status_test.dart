@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/space/connection_status.dart';
@@ -156,9 +156,7 @@ void main() {
     'chooser shows status icons, probes visible bindings only, and pauses in background',
     (tester) async {
       SharedPreferences.setMockInitialValues({'language': 'zh'});
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.resumed,
-      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final records = [
         client('online'),
         client('offline'),
@@ -171,7 +169,7 @@ void main() {
         mode: SpaceMode.client,
         remoteSpace: 'online',
         hostDevice: 'host',
-      hostSigningKey: const {'kty': 'OKP', 'crv': 'Ed25519', 'x': 'host'},
+        hostSigningKey: const {'kty': 'OKP', 'crv': 'Ed25519', 'x': 'host'},
         relay: 'https://relay.example',
         device: 'old',
       );
@@ -187,7 +185,7 @@ void main() {
         MaterialApp(
           home: SpaceRoot(
             catalog: catalog,
-            standaloneBuilder: (_) => const Text('Local'),
+            standalonePageBuilder: (_, _) => const Text('Local'),
             connectionProbe: (space) async {
               calls.add(space.id);
               return switch (space.id) {
@@ -201,25 +199,21 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final text in ['电脑在线', '电脑离线', '暂时无法连接', '等待电脑批准']) {
+      for (final text in ['电脑在线', '电脑离线', '暂时连不上', '等待电脑批准']) {
         expect(find.text(text), findsOneWidget);
       }
-      expect(find.byIcon(CupertinoIcons.checkmark_circle_fill), findsOneWidget);
-      expect(find.byIcon(CupertinoIcons.wifi_exclamationmark), findsOneWidget);
-      expect(find.byIcon(CupertinoIcons.lock), findsOneWidget);
+      expect(find.byIcon(LucideIcons.circleCheck), findsOneWidget);
+      expect(find.byIcon(LucideIcons.wifiOff), findsOneWidget);
+      expect(find.byIcon(LucideIcons.lock), findsOneWidget);
       expect(find.text('旧电脑'), findsNothing);
       expect(calls, records.map((s) => s.id).toList());
       await tester.pump(const Duration(seconds: 15));
       await tester.pumpAndSettle();
       expect(calls, hasLength(8));
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.paused,
-      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump(const Duration(seconds: 30));
       expect(calls, hasLength(8));
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.resumed,
-      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(calls, hasLength(12));
       await tester.pumpWidget(const SizedBox());

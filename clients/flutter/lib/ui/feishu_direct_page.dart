@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../connectors/feishu/browser.dart';
 import '../connectors/feishu/host.dart';
@@ -12,7 +13,6 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/model_client.dart';
 import '../context/local_publication.dart';
 import '../context/profile_agent.dart';
-import '../context/profile_corrections.dart';
 import 'components.dart';
 import 'local_profile_results.dart';
 import 'theme.dart';
@@ -20,7 +20,7 @@ import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
 
 /// Short display copy only; detailed agent diagnostics never become progress UI.
-String profileProgressLabel(String status, {String language = 'zh'}) {
+String profileProgressLabel(String status, {String language = 'en'}) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   final checked = RegExp(
     r'^已核对 (\d+) / (\d+) 条消息；本轮新处理 (\d+) 条，复用 (\d+) 条',
@@ -62,11 +62,15 @@ class FeishuDirectPage extends StatefulWidget {
     this.adoptTodo,
     this.profileAgent,
     this.generation,
-    this.language = 'zh',
+    this.language = 'en',
+    this.profilePage,
   });
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>, String)?
   adoptTodo;
   final String language;
+
+  /// The app's own 「关于你」 page; results open there when it is given.
+  final Widget Function()? profilePage;
   final ProfileAgent? profileAgent;
   final ProfileGenerationCoordinator? generation;
   final FeishuHost host;
@@ -145,142 +149,42 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     }
   }
 
-  Future<void> _correctProfile(String category) async {
-    await _loadProvider();
-    if (!mounted || provider == null) throw StateError('model_required');
-    final selectedProvider = provider!;
-    final value = TextEditingController(
-      text:
-          profile.corrections.values(
-            profile.repository.correctionScope,
-          )[category] ??
-          '',
-    );
-    try {
-      final accepted = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: Text(
-            t(
-              '修改${ProfileCorrections.categories[category]}',
-              'Edit personal info',
-            ),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  t(
-                    '你填写的内容会替代对应的推测，保存在手机，并允许以下模型用于后续个人信息和对话：\n\n$providerLabel',
-                    'Your text replaces the corresponding inference and is saved on this phone. You allow the following model to use it for future personal info and conversations:\n\n$providerLabel',
-                  ),
-                ),
-                TextField(controller: value, maxLines: 4, maxLength: 2600),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('保存并允许使用', 'Save and allow use')),
-            ),
-          ],
+  Future<void> _showResults() async {
+    final page = widget.profilePage;
+    if (page != null) {
+      // The same page as 「关于你」: details, forgetting with undo, export.
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          // The page brings its own title bar and back key.
+          builder: (_) => page(),
         ),
       );
-      if (accepted == true) {
-        await _requireProvider(selectedProvider);
-        await profile.corrections.correct(
-          profile.repository.correctionScope,
-          category,
-          value.text,
-          selectedProvider,
-        );
-      }
-    } finally {
-      value.dispose();
+      _changed();
+      return;
     }
-  }
-
-  Future<void> _showResults() async {
-    var editing = false;
-    String? correctionError;
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
-        builder: (routeContext) => StatefulBuilder(
-          builder: (context, refresh) => Scaffold(
-            backgroundColor: Nova.ink,
-            appBar: AppBar(
-              title: Text(t('近况与个人信息', 'Updates and personal info')),
-            ),
-            body: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                LocalProfileResults(
-                  host: host,
-                  publication: widget.publication,
-                  repository: profile.repository,
-                  generation: widget.generation,
-                  kind: 'all',
-                  language: widget.language,
-                  adoptTodo: widget.adoptTodo,
-                  revision: profile.repository.value?['revision'] as int? ?? 0,
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(t('补充或修改个人信息', 'Edit personal info')),
-                  subtitle: Text(
-                    t(
-                      '你填写的内容将替代对应的推测。',
-                      'What you enter replaces the corresponding inference.',
-                    ),
-                  ),
-                ),
-                if (provider == null) const Text('请先在设置中配置模型，再保存个人信息。'),
-                if (correctionError != null)
-                  Text(
-                    correctionError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                for (final category in ProfileCorrections.categories.entries)
-                  ListTile(
-                    title: Text(category.value),
-                    subtitle: Text(
-                      profile.corrections.values(
-                            profile.repository.correctionScope,
-                          )[category.key] ??
-                          t('未填写', 'Not provided'),
-                    ),
-                    trailing: const Icon(CupertinoIcons.pencil),
-                    onTap: editing || busy || provider == null
-                        ? null
-                        : () async {
-                            refresh(() {
-                              editing = true;
-                              correctionError = null;
-                            });
-                            try {
-                              await _correctProfile(category.key);
-                            } catch (failure) {
-                              correctionError = _message(failure);
-                            } finally {
-                              if (routeContext.mounted) {
-                                refresh(() => editing = false);
-                              }
-                              _changed();
-                            }
-                          },
-                  ),
-              ],
-            ),
+        builder: (routeContext) => Scaffold(
+          backgroundColor: Nova.page,
+          appBar: AppBar(
+            title: Text(t('近况与个人信息', 'Updates and personal info')),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              LocalProfileResults(
+                host: host,
+                publication: widget.publication,
+                repository: profile.repository,
+                generation: widget.generation,
+                kind: 'all',
+                language: widget.language,
+                adoptTodo: widget.adoptTodo,
+                revision: profile.repository.value?['revision'] as int? ?? 0,
+              ),
+            ],
           ),
         ),
       ),
@@ -556,6 +460,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     try {
       if (!processingAllowed) await _processing();
       if (processingAllowed) {
+        profile.requestCompaction();
         await profile.run(savedObservationsOnly: savedObservationsOnly);
       }
     } catch (failure) {
@@ -565,36 +470,95 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     }
   }
 
-  Future<void> _revokeProcessing() async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          t(
-            '停止使用消息并删除生成内容？',
-            'Stop using messages and delete generated content?',
-          ),
+  Future<bool> _confirm(String title, String body, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(t('取消', 'Cancel')),
+            ),
+            FilledButton(
+              key: const ValueKey('feishu.confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
+          ],
         ),
-        content: Text(
-          t(
-            '将删除这台设备上生成的近况与个人信息，已同步的消息仍保留。再次生成时需要重新同意。',
-            'Generated updates and personal info will be deleted from this device. Synced messages will remain. Generating again will require your consent.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('停止并删除', 'Stop and delete')),
-          ),
-        ],
+      ) ==
+      true;
+
+  Future<void> _removeChat(String id) async {
+    if (!await _confirm(
+      t('停止同步并删除消息？', 'Stop syncing and delete messages?'),
+      t(
+        '这个聊天已同步到手机的消息会删除。所有聊天都会停止用于生成近况，再次生成时需要重新同意。飞书里的消息不受影响。',
+        'Messages synced from this chat will be deleted from this phone. All chats stop being used for updates until you consent again. Messages in Feishu are not affected.',
       ),
-    );
-    if (accepted != true) return;
+      t('停止并删除', 'Stop and delete'),
+    )) {
+      return;
+    }
+    await _run(() => host.sources.remove(id));
+  }
+
+  void _closeSession() {
+    timer?.cancel();
+    session = null;
+    chats.clear();
+    chatPage = null;
+  }
+
+  Future<void> _disconnect() async {
+    if (!await _confirm(
+      t('断开飞书？', 'Disconnect Feishu?'),
+      t(
+        '会撤销飞书授权，并删除同步到这台手机的消息，以及由它们生成的近况与个人信息。飞书里的消息不受影响，之后可以重新授权。',
+        'This revokes Feishu access and deletes the messages synced to this phone, with the updates and personal info generated from them. Messages in Feishu are not affected, and you can authorize again later.',
+      ),
+      t('断开并删除', 'Disconnect and delete'),
+    )) {
+      return;
+    }
+    await _run(() async {
+      _closeSession();
+      await host.disconnect(revoke: true);
+    });
+  }
+
+  Future<void> _forgetApp() async {
+    if (!await _confirm(
+      t('改用其他飞书应用？', 'Use another Feishu app?'),
+      t(
+        '会移除这台手机上保存的应用凭据。要再用现在这个应用，需要重新绑定。',
+        'This removes the app credentials saved on this phone. To use the current app again you will need to bind it again.',
+      ),
+      t('移除', 'Remove'),
+    )) {
+      return;
+    }
+    await _run(() async {
+      _closeSession();
+      await host.auth.forgetApp();
+      await host.synchronizeIdentity();
+    });
+  }
+
+  Future<void> _revokeProcessing() async {
+    if (!await _confirm(
+      t('停止使用消息并删除生成内容？', 'Stop using messages and delete generated content?'),
+      t(
+        '将删除这台设备上生成的近况与个人信息，已同步的消息仍保留。再次生成时需要重新同意。',
+        'Generated updates and personal info will be deleted from this device. Synced messages will remain. Generating again will require your consent.',
+      ),
+      t('停止并删除', 'Stop and delete'),
+    )) {
+      return;
+    }
     await host.sources.grantProcessing(provider!, 'profile', false);
     await profile.repository.clear();
   }
@@ -659,7 +623,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
         Expanded(
           child: Text(
             label,
-            style: const TextStyle(color: Nova.secondary, height: 1.5),
+            style: TextStyle(color: Nova.secondary, height: 1.5),
           ),
         ),
       ],
@@ -675,7 +639,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     return Scaffold(
       // Opaque background: the page is pushed over the translucent shell, and a
       // transparent Scaffold leaves the previous tab visible mid-transition.
-      backgroundColor: Nova.ink,
+      backgroundColor: Nova.page,
       appBar: AppBar(title: Text(t('飞书', 'Feishu'))),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -693,7 +657,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               header: t('连接应用', 'CONNECT AN APP'),
               children: [
                 NovaTile(
-                  leading: const NovaIconTile(CupertinoIcons.add),
+                  leading: const NovaIconTile(LucideIcons.plus),
                   title: t('通过飞书网页绑定', 'Connect in Feishu'),
                   subtitle: Text(
                     t(
@@ -705,7 +669,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   onTap: busy || session != null ? null : () => _run(_register),
                 ),
                 NovaTile(
-                  leading: const NovaIconTile(CupertinoIcons.link),
+                  leading: const NovaIconTile(LucideIcons.link),
                   title: t('手动绑定已有应用', 'Connect an existing app manually'),
                   subtitle: Text(
                     t(
@@ -729,10 +693,12 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   '在飞书开放平台的应用详情中，找到「凭证与基础信息」。',
                   'Find these under Credentials & Basic Info in the Feishu Open Platform app details.',
                 ),
-                style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
+                dropdownColor: Nova.inset,
                 initialValue: brand,
                 decoration: InputDecoration(labelText: t('应用品牌', 'App brand')),
                 items: const [
@@ -778,7 +744,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
             ],
           ] else ...[
             _card(
-              icon: CupertinoIcons.link,
+              icon: LucideIcons.link,
               title: host.auth.authorized
                   ? t('已连接飞书', 'Connected to Feishu')
                   : t('应用已绑定', 'App connected'),
@@ -821,7 +787,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
           ],
           if (session != null)
             _card(
-              icon: CupertinoIcons.clock,
+              icon: LucideIcons.clock,
               title: registering
                   ? t('等待应用绑定', 'Waiting for app connection')
                   : t('等待飞书授权', 'Waiting for authorization'),
@@ -850,7 +816,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
             ),
           if (host.ready) ...[
             _card(
-              icon: Icons.sync_rounded,
+              icon: LucideIcons.history,
               title: t('聊天记录', 'Chat history'),
               children: [
                 Text(
@@ -884,8 +850,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                         : () => _run(_readScope),
                     icon: Icon(
                       host.collection.running
-                          ? CupertinoIcons.pause_fill
-                          : CupertinoIcons.arrow_2_circlepath,
+                          ? LucideIcons.pause
+                          : LucideIcons.refreshCw,
                     ),
                     label: Text(
                       host.collection.running
@@ -898,7 +864,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
             ),
             if (host.sources.sources.isNotEmpty) ...[
               _card(
-                icon: Icons.auto_awesome_outlined,
+                icon: LucideIcons.sparkles,
                 title: t('近况与个人信息', 'Updates and personal info'),
                 subtitle: t(
                   '根据已同步的聊天生成，可查看原文。',
@@ -1012,16 +978,13 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                         '先查看已整理的内容，剩余记录稍后继续。',
                         'See verified results now; process the remaining messages later.',
                       ),
-                      style: const TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: Nova.secondary, fontSize: 12),
                     ),
                   ],
                   if (!widget.publication.canPublish)
                     Text(
                       t(
-                        '此 Space 的个人信息由 Host 更新；已同步的消息保留在这台设备。',
+                        '此空间的个人信息由电脑更新；已同步的消息保留在这台设备。',
                         'This Space uses its Host to update personal info. Synced messages stay on this device.',
                       ),
                     ),
@@ -1035,8 +998,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                     borderRadius: BorderRadius.circular(12),
                     clipBehavior: Clip.antiAlias,
                     child: ExpansionTile(
-                      leading: const Icon(
-                        CupertinoIcons.lock_shield,
+                      leading: Icon(
+                        LucideIcons.shieldCheck,
                         color: Nova.secondary,
                       ),
                       title: Text(t('模型与隐私', 'Model and privacy')),
@@ -1101,10 +1064,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   borderRadius: BorderRadius.circular(12),
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
-                    leading: const Icon(
-                      CupertinoIcons.info_circle,
-                      color: Nova.secondary,
-                    ),
+                    leading: Icon(LucideIcons.info, color: Nova.secondary),
                     tilePadding: const EdgeInsets.symmetric(horizontal: 16),
                     title: Text(t('同步详情', 'Sync details')),
                     childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -1131,8 +1091,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   borderRadius: BorderRadius.circular(12),
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
-                    leading: const Icon(
-                      CupertinoIcons.line_horizontal_3_decrease,
+                    leading: Icon(
+                      LucideIcons.listFilter,
                       color: Nova.secondary,
                     ),
                     title: Text(t('同步范围', 'Sync scope')),
@@ -1178,7 +1138,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                                     host.sources.sources.contains(
                                       chat['chat_id'],
                                     )
-                                    ? const Icon(CupertinoIcons.checkmark)
+                                    ? const Icon(LucideIcons.check)
                                     : null,
                                 onTap: busy
                                     ? null
@@ -1253,12 +1213,13 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                                           TextButton(
                                             onPressed: busy
                                                 ? null
-                                                : () => _run(() async {
-                                                    await host.sources.remove(
-                                                      id,
-                                                    );
-                                                  }),
-                                            child: const Text('断开并删除本机消息'),
+                                                : () => _removeChat(id),
+                                            child: Text(
+                                              t(
+                                                '停止同步并删除',
+                                                'Stop syncing and delete',
+                                              ),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -1273,7 +1234,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               ],
             ),
           ],
-          if (host.auth.configured)
+          if (host.auth.configured && !host.auth.revocationPending)
             NovaSection(
               margin: const EdgeInsets.only(bottom: 12),
               children: [
@@ -1282,51 +1243,23 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   borderRadius: BorderRadius.circular(12),
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
-                    leading: const Icon(
-                      CupertinoIcons.gear,
-                      color: Nova.secondary,
-                    ),
+                    leading: Icon(LucideIcons.settings2, color: Nova.secondary),
                     title: Text(t('连接管理', 'Connection settings')),
                     children: [
-                      if (!host.auth.revocationPending)
+                      // Disconnecting keeps the app, so authorizing again is
+                      // one step; only then can the app itself be replaced.
+                      if (host.auth.identity != null)
                         TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => _run(() async {
-                                  timer?.cancel();
-                                  session = null;
-                                  chats.clear();
-                                  chatPage = null;
-                                  await host.auth.forgetApp();
-                                  await host.synchronizeIdentity();
-                                }),
-                          child: const Text('移除本机应用凭据，改绑其他应用'),
+                          key: const ValueKey('feishu.disconnect'),
+                          onPressed: busy ? null : _disconnect,
+                          child: Text(t('断开飞书', 'Disconnect Feishu')),
+                        )
+                      else
+                        TextButton(
+                          key: const ValueKey('feishu.forget'),
+                          onPressed: busy ? null : _forgetApp,
+                          child: Text(t('改用其他飞书应用', 'Use another Feishu app')),
                         ),
-                      const Divider(),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => _run(() async {
-                                timer?.cancel();
-                                session = null;
-                                chats.clear();
-                                chatPage = null;
-                                await host.disconnect();
-                              }),
-                        child: const Text('断开本机连接并清理缓存'),
-                      ),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => _run(() async {
-                                timer?.cancel();
-                                session = null;
-                                chats.clear();
-                                chatPage = null;
-                                await host.disconnect(revoke: true);
-                              }),
-                        child: const Text('断开并撤销飞书授权'),
-                      ),
                     ],
                   ),
                 ),

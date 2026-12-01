@@ -46,6 +46,15 @@ import Foundation
   assert((responseMessage["tool_calls"] as! [[String:Any]])[0]["id"] as? String == "call")
   assert(responseEvents.contains { $0["reasoning"] as? String == "先想" })
   assert(responseMessage["reasoning_content"] as? String == "先想")
+  let nullError = ModelStreamParser(responses:true) { _ in }
+  try nullError.append(Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\",\"error\":null}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"error\":null}}\n\n".utf8))
+  assert(nullError.finished)
+  let errorEvent = ModelStreamParser(responses:true) { _ in }
+  do { try errorEvent.append(Data("data: {\"type\":\"error\",\"error\":{\"code\":\"model_not_found\",\"message\":\"no\"}}\n\n".utf8)); fatalError("error event accepted") } catch let error as LocalAgentError { assert(error.code == "model_not_found") }
+  let failedEvent = ModelStreamParser(responses:true) { _ in }
+  do { try failedEvent.append(Data("data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\"}}}\n\n".utf8)); fatalError("failed event accepted") } catch let error as LocalAgentError { assert(error.code == "rate_limit_exceeded") }
+  let chatError = ModelStreamParser { _ in }
+  do { try chatError.append(Data("data: {\"error\":{\"message\":\"x\"}}\n\n".utf8)); fatalError("chat error accepted") } catch let error as LocalAgentError { assert(error.code == "model_response_failed") }
   let incompleteResponses = ModelStreamParser(responses:true) { _ in }
   do { try incompleteResponses.append(Data("data: [DONE]\n\n".utf8)); fatalError("premature done accepted") } catch { }
   print("Model stream: split UTF8, incremental text/tools, reasoning, final response and truncation passed")

@@ -174,7 +174,8 @@ void main() {
           find.text(
             language == 'zh' ? '最近记录 10月27日' : 'Last recorded 2026-10-27',
           ),
-          findsOneWidget,
+          findsNothing,
+          reason: 'at most two time labels: the deadline and its countdown',
         );
         final now = DateTime.now();
         final days = DateTime.utc(
@@ -336,7 +337,7 @@ void main() {
         expect(find.text('确认测试环境'), findsOneWidget);
         expect(find.text('兼容旧客户端的完整正文'), findsNothing);
         expect(find.text('此前保留的项目讨论'), findsOneWidget);
-        expect(find.textContaining('更新依据 ·'), findsNWidgets(3));
+        expect(find.textContaining('更新依据 ·'), findsNWidgets(2));
         final line = find.byKey(const ValueKey('brief-timeline-line'));
         final date = find.byKey(
           const ValueKey('brief-timeline-date-2026-10-19T00:00:00.000'),
@@ -369,7 +370,10 @@ void main() {
           lessThan(tester.getTopLeft(older).dy),
         );
         expect(find.textContaining('消息日期 ·'), findsNothing);
-        expect(find.text('部分内容'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('timeline-updated-info')),
+          findsOneWidget,
+        );
         expect(find.text('还有部分内容待整理，后续进展可能尚未包含。'), findsNothing);
         expect(find.textContaining('已整理 8 / 20'), findsNothing);
         await tester.ensureVisible(find.text('整理范围'));
@@ -419,8 +423,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('下一步'), findsNothing);
       expect(find.text('原始来源已不可用 · 保留此前整理内容'), findsNothing);
-      await tester.ensureVisible(find.text('查看 1 条原文 ›'));
-      await tester.tap(find.text('查看 1 条原文 ›'));
+      await tester.ensureVisible(find.text('查看原文 ›'));
+      await tester.tap(find.text('查看原文 ›'));
       await tester.pumpAndSettle();
       expect(find.text('原始来源已不可用，仍保留此前整理的内容。'), findsNothing);
       expect(find.byType(SelectableText), findsNothing);
@@ -430,6 +434,109 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       host.dispose();
       publication.dispose();
+    },
+  );
+
+  Map<String, dynamic> calendarEntry({
+    required String key,
+    required String fact,
+    required String observed,
+    String day = '2026-12-07',
+  }) => {
+    'key': key,
+    'kind': 'timeline',
+    'text': 'x',
+    'evidence_ids': ['local:calendar:event:$key:$day'],
+    'observed_at': observed,
+    'time': {
+      'anchor_date': day,
+      'anchor_basis': 'scheduled',
+      'scheduled_on': day,
+    },
+    'brief': {
+      'kind': 'deadline',
+      'category': '日程',
+      'title': '年度评审',
+      'facts': [
+        {'text': fact},
+      ],
+      'why_now': '来自你的日历。',
+    },
+  };
+
+  testWidgets('calendar cards are compact: one date line, no source-only box', (
+    tester,
+  ) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: TimelineBriefs(
+              entries: [
+                calendarEntry(
+                  key: 'allday',
+                  fact: '2026-12-07 全天',
+                  observed: '2026-12-07T00:00:00',
+                ),
+                calendarEntry(
+                  key: 'timed',
+                  fact: '2026-12-08 09:30–10:30 · 三楼会议室',
+                  observed: '2026-12-08T09:30:00',
+                  day: '2026-12-08',
+                ),
+              ],
+              sourceCaption: (_) => '来自日历与提醒',
+              onOpenSources: (_) => opened++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('00:00'), findsNothing);
+    expect(find.text('09:30'), findsNothing);
+    expect(find.text('12月7日 · 全天'), findsOneWidget);
+    expect(find.text('12月8日 · 09:30–10:30'), findsOneWidget);
+    expect(find.textContaining('安排于'), findsNothing);
+    expect(find.text('2026-12-07 全天'), findsNothing);
+    expect(find.text('三楼会议室'), findsOneWidget);
+    expect(find.text('来自你的日历。'), findsNothing);
+    expect(find.text('时间窗口'), findsNothing);
+    expect(find.textContaining('更新依据'), findsNothing);
+    expect(find.text('来自日历与提醒'), findsNWidgets(2));
+    expect(find.text('查看原文 ›'), findsNWidgets(2));
+    expect(find.byType(TextButton), findsNothing);
+    await tester.ensureVisible(find.text('查看原文 ›').first);
+    await tester.tap(find.text('查看原文 ›').first);
+    expect(opened, 1);
+  });
+
+  testWidgets(
+    'message cards keep a real why_now, a short date and a text link',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: TimelineBriefs(
+                entries: [_entry(steps: false)],
+                sourceCaption: (_) => '来自对话',
+                onOpenSources: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('环境结果决定能否安排验收。'), findsOneWidget);
+      expect(find.text('来自对话'), findsOneWidget);
+      expect(find.text('10月19日'), findsOneWidget);
+      expect(find.text('09:00'), findsOneWidget);
+      expect(find.text('查看原文 ›'), findsOneWidget);
+      expect(find.textContaining('更新依据'), findsNothing);
     },
   );
 }

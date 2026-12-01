@@ -57,6 +57,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
   assert.match(source, /bootstrap: \(\) => ipcRenderer\.invoke\('nova:bootstrap'\)/)
   const channels = [...source.matchAll(/['"](nova:[^'"]+)['"]/g)].map(match => match[1])
   assert.deepEqual([...new Set(channels)].sort(), [
+    'nova:artifact:thumbnail',
     'nova:backend-exit',
     'nova:backend-ready',
     'nova:backend-status',
@@ -83,6 +84,8 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:experience:select',
     'nova:experience:send',
     'nova:knowledge:action',
+    'nova:local-models:command',
+    'nova:local-models:event',
     'nova:memory-board:clear',
     'nova:memory-board:copy-json',
     'nova:memory-board:export',
@@ -103,7 +106,6 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:personal:build-directory',
     'nova:personal:collapsed',
     'nova:personal:connector-authorization',
-    'nova:personal:default-workspace',
     'nova:personal:directory',
     'nova:personal:feishu-verification',
     'nova:personal:local-tool-approval',
@@ -120,12 +122,17 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:personal:wake',
     'nova:projects:repair',
     'nova:release-camera:result',
+    'nova:settings:cancel-preview-voice',
     'nova:settings:changed',
+    'nova:settings:dirty',
     'nova:settings:feishu',
     'nova:settings:get',
     'nova:settings:native-voice',
     'nova:settings:open',
     'nova:settings:personal',
+    'nova:settings:preview-voice',
+    'nova:settings:save-request',
+    'nova:settings:save-result',
     'nova:settings:set',
     'nova:settings:test-key',
     'nova:settings:voice-preset',
@@ -149,6 +156,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:wake-word:retry',
     'nova:wake-word:sleep',
     'nova:wake-word:wake',
+    'nova:welcome:adopt-avatar',
     'nova:welcome:avatar',
     'nova:welcome:changed',
     'nova:welcome:get',
@@ -163,35 +171,6 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:workspaces:open-current',
   ])
   assert.doesNotMatch(source, /sendSync/)
-})
-
-test('记忆面板 copy stays in sender-validated main IPC instead of web clipboard permission', async () => {
-  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const renderer = await readFile(new URL('../src/renderer/memory-board.mjs', import.meta.url), 'utf8')
-
-  assert.match(main, /ipcMain\.handle\('nova:memory-board:copy-json', async event => \{\n\s*if \(!boardWindow \|\| event\.sender !== boardWindow\.webContents\)/u)
-  assert.match(main, /clipboard\.writeText\(formatted\.body\)/u)
-  assert.doesNotMatch(renderer, /navigator\.clipboard/u)
-})
-
-test('记忆面板 clear is zero-argument, sender-bound, single-flight, and rechecks its captured owner', async () => {
-  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const preload = await readFile(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8')
-  const renderer = await readFile(new URL('../src/renderer/memory-board.mjs', import.meta.url), 'utf8')
-  const start = main.indexOf("ipcMain.handle('nova:memory-board:clear'")
-  const handler = main.slice(start, main.indexOf("ipcMain.handle('nova:memory-board:copy-json'", start))
-
-  assert.notEqual(start, -1)
-  assert.match(handler, /async \(event, \.\.\.args\) =>/)
-  assert.match(handler, /!boardWindow \|\| event\.sender !== boardWindow\.webContents \|\| args\.length !== 0/)
-  assert.match(handler, /if \(clearingConversation\) return clearingConversation/)
-  assert.match(handler, /const owner = backendControl, generation = backendGeneration, window = boardWindow/)
-  assert.match(handler, /await dialog\.showMessageBox\(window,/)
-  assert.match(handler, /owner !== backendControl \|\| generation !== backendGeneration \|\| window !== boardWindow \|\| window\.isDestroyed\(\)/)
-  assert.match(handler, /owner\.request\('conversation\.clear', \{\}, \{timeoutMs: 60000\}\)/)
-  assert.match(handler, /if \(owner !== backendControl \|\| generation !== backendGeneration\) return \{error: 'unavailable'\}/)
-  assert.match(preload, /clear: \(\) => ipcRenderer\.invoke\('nova:memory-board:clear'\)/)
-  assert.match(renderer, /if \(clearInFlight \|\| copyInFlight \|\| exportInFlight\) return/)
 })
 
 async function extractedMemoryBoardClear(dialog, owner) {
@@ -249,39 +228,6 @@ test('only a microphone grant is cached; a denial is re-read so a fix in System 
   const body = handler.slice(0, handler.indexOf('\n  })'))
   assert.match(body, /if \(microphoneSystemStatus === 'granted'\) \{\n\s*return Object\.freeze\(\{ status: microphoneSystemStatus \}\)/)
   assert.doesNotMatch(body, /\['granted', 'denied', 'restricted'\]\.includes\(microphoneSystemStatus\)/)
-})
-
-test('microphone permission starts from the ready orb and every IPC edge is sender-bound', async () => {
-  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const preload = await readFile(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8')
-  const renderer = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  const start = main.slice(main.indexOf('async function start()'))
-  assert.doesNotMatch(start.slice(0, start.indexOf('\n}')), /resolveMicrophonePermission/)
-  assert.match(main, /ipcMain\.handle\('nova:microphone:permission', async event => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\)/)
-  assert.match(main, /resolveMicrophonePermission\(\{\s*platform: process\.platform,\s*systemPreferences,?\s*\}\)/)
-  assert.match(main, /ipcMain\.on\('nova:microphone:status', \(event, status\) => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\) return/)
-  assert.match(main, /ipcMain\.handle\('nova:microphone:retry', event => \{\n\s*if \(!settingsWindow \|\| event\.sender !== settingsWindow\.webContents\)/)
-  assert.match(preload, /requestPermission: \(\) => ipcRenderer\.invoke\('nova:microphone:permission'\)/)
-  assert.match(preload, /report: status => ipcRenderer\.send\('nova:microphone:status', status\)/)
-  assert.match(renderer, /await window\.novaPersonalAgentDesktop\.microphone\.requestPermission\(\)/)
-  assert.match(renderer, /preflightMicrophone\(\{[\s\S]*systemStatus:/)
-})
-
-test('main owns the fixed orb menu and validates every menu and board sender', async () => {
-  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-
-  assert.match(source, /ipcMain\.on\('nova:orb-menu:show', event => \{\n\s*if \(mainWindow && event\.sender === mainWindow\.webContents\)/)
-  assert.match(source, /记忆面板/)
-  assert.match(source, /退出 Nova Personal Agent/)
-  assert.match(source, /click: \(\) => app\.quit\(\)/)
-  assert.match(source, /event\.sender !== boardWindow\.webContents/)
-  assert.match(source, /event\.sender === mainWindow\.webContents/)
-
-  const renderer = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-  assert.match(renderer, /contextmenu/)
-  assert.match(renderer, /event\.preventDefault\(\)/)
-  assert.match(renderer, /orbMenu\.show\(\)/)
 })
 
 
@@ -380,7 +326,7 @@ test('the settings window is a singleton that never rebinds the shared permissio
   const body = open.slice(0, open.indexOf('\n}\n'))
 
   assert.match(source, /let settingsWindow = null/)
-  assert.match(body, /if \(settingsWindow\) \{\n\s*settingsWindow\.show\(\)\n\s*settingsWindow\.focus\(\)[\s\S]*refreshManagedWorkspaceCapabilities\(\)[\s\S]*return\n\s*\}/)
+  assert.match(body, /if \(settingsWindow\) \{\n\s*revealSettingsWindow\(\)\n[\s\S]*refreshManagedWorkspaceCapabilities\(\)[\s\S]*return\n\s*\}/)
   assert.match(body, /settingsWindowOptions\(preload, launchId, screen\.getDisplayNearestPoint/)
   assert.match(body, /setWindowOpenHandler\(apiKeyWindowOpenHandler\(url => shell\.openExternal\(url\)\)\)/)
   assert.match(body, /allowRendererNavigation\(url\)/)
@@ -631,29 +577,6 @@ test('the bootstrap answer carries the current supervised connection at invoke t
   assert.doesNotMatch(frozen.slice(0, frozen.indexOf('})')), /backendStatus/)
 })
 
-test('renderer accepts both supervised disconnect and reconnect events', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  assert.match(source, /new BackendReconnectController\(/)
-  assert.match(source, /function handleBackendExit\(\)/)
-  assert.match(source, /function connectBackend\(connection\)/)
-  assert.match(source, /backendRecovery\.socketClosed\(event\)/)
-  assert.match(source, /backendRecovery\.socketOpened\(\)/)
-  assert.match(source, /backendRecovery\.backendExited\(\)/)
-  assert.match(source, /playback\.backendExited\(\)/)
-  assert.match(source, /onBackendExit\(handleBackendExit\)/)
-  assert.match(source, /onBackendReady\(connectBackend\)/)
-  assert.match(source, /if \(bootstrap\.backend\) connectBackend\(bootstrap\.backend\)/)
-})
-
-test('a cold start with no backend yet never fires the disconnect path', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  // 'stopped' is the initial, never-started state; 'starting' is on its way up.
-  // Only a real exit (any other state) may call handleBackendExit here.
-  assert.match(source, /else if \(axes\.backendState !== 'stopped' && axes\.backendState !== 'starting'\) handleBackendExit\(\)/)
-})
-
 test('main does not raise the backend-exit banner before the backend has ever started', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
 
@@ -741,12 +664,6 @@ test('startup never moves data, and a pending migration journal stops it before 
   assert.ok(start.indexOf('if (!prepareLocalData()) return') < start.indexOf('createWindow('))
 })
 
-test('renderer threads the bootstrap platform into the orb state axes', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  assert.match(source, /axes\.platform = bootstrap\.platform/)
-})
-
 test('main starts without camera permission and exposes only an explicit sender-bound request', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
   const preload = await readFile(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8')
@@ -818,32 +735,6 @@ test('a supported native authority load failure remains present for backend reco
   assert.match(source, /hasMaintenanceAuthority: \(\) => projectNativeAuthorityPresent/u)
 })
 
-test('camera bootstrap and protocol wiring catch canonical path disclosure or renderer URL choice', async () => {
-  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const renderer = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  assert.match(main, /import \{ startWithSelectedCamera \} from '.\/camera-source\.mjs'/)
-  const bootstrapAssignment = main.slice(main.indexOf('bootstrap = Object.freeze({'))
-  const bootstrapBody = bootstrapAssignment.slice(0, bootstrapAssignment.indexOf('})'))
-  assert.match(bootstrapBody, /cameraSource/)
-  assert.doesNotMatch(
-    bootstrapBody,
-    /camera\.file|cameraPath|DESKTOP_VIDEO_FILE|file:|nova:\/\/orb\/camera-source/u,
-  )
-
-  const load = main.slice(main.indexOf('loadAppWindow(mainWindow'))
-  const loadOptions = load.slice(0, load.indexOf('}).then('))
-  assert.match(loadOptions, /cameraFile: camera\.source === 'file' \? camera\.file : undefined/)
-  assert.match(loadOptions, /fetchCameraFile: \(url, init\) => net\.fetch\(url, init\)/)
-  assert.doesNotMatch(loadOptions, /request\.url|pathname|query|decodeURI/u)
-
-  const boot = renderer.slice(renderer.indexOf('async function boot()'))
-  const mode = boot.indexOf('cameraController.setSourceMode(bootstrap.cameraSource)')
-  const socket = boot.indexOf('connectBackend(bootstrap.backend)')
-  assert.ok(mode >= 0 && socket > mode, 'immutable mode is installed before any host request can arrive')
-  assert.doesNotMatch(boot.slice(0, socket), /cameraPath|camera\.file|DESKTOP_VIDEO_FILE/u)
-})
-
 test('pins X11/XWayland and transparent visuals on linux before the app is ready', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
 
@@ -886,12 +777,6 @@ test('reads the opaque fallback from env and threads it through window creation 
   assert.match(bootstrapAssignment.slice(0, bootstrapAssignment.indexOf('})')), /opaque/)
 })
 
-test('renderer flags an opaque bootstrap on the document body', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  assert.match(source, /document\.body\.dataset\.opaque = '1'/)
-})
-
 test('opaque mode renders a rounded dark plate behind the orb', async () => {
   const source = await readFile(new URL('../src/renderer/index.css', import.meta.url), 'utf8')
 
@@ -901,77 +786,6 @@ test('opaque mode renders a rounded dark plate behind the orb', async () => {
   // fallback plate has to stay the same material as the disc it stands in for.
   assert.match(source, /rgba\(9,\s*8,\s*13,\s*\.94\)/)
   assert.match(source, /border-radius:\s*24px/)
-})
-
-test('drag and orb menu paths stay sender validated and bounded', async () => {
-  const mainSource = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const rendererSource = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  assert.match(mainSource, /event\.sender === mainWindow\.webContents/)
-  assert.match(mainSource, /validDragDelta/)
-  assert.match(mainSource, /ipcMain\.on\('nova:confirmation-mode', \(event, active\) => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\) return\n\s*if \(typeof active !== 'boolean'\) return/u)
-  assert.match(mainSource, /orbWindow\.finishDrag\(position\)/u)
-  assert.match(mainSource, /label: t\("退出 Nova Personal Agent"\)/)
-  assert.match(mainSource, /click: \(\) => app\.quit\(\)/)
-  assert.doesNotMatch(rendererSource, /orb\.addEventListener\('click'/)
-  assert.match(rendererSource, /event\.preventDefault\(\)/)
-  assert.match(rendererSource, /window\.novaPersonalAgentDesktop\.orbMenu\.show\(\)/)
-})
-
-test('renderer text startup avoids microphone and explicit voice entry requires preflight', async () => {
-  const renderer = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  const boot = renderer.slice(renderer.indexOf('async function boot()'), renderer.indexOf('personalView = mountPersonalView'))
-  assert.doesNotMatch(boot, /refreshMicrophonePermission|activateCapture/)
-  assert.match(boot, /axes\.microphone = 'not_requested'/)
-  const voiceEntry = renderer.slice(renderer.indexOf('personalView = mountPersonalView'), renderer.indexOf("orb.addEventListener('pointerdown'"))
-  assert.match(voiceEntry, /await refreshMicrophonePermission\(\) !== 'granted'/)
-  assert.ok(voiceEntry.indexOf('refreshMicrophonePermission') < voiceEntry.indexOf('activateCapture'))
-  assert.match(renderer, /async function retryMicrophonePermission\(\)/)
-  const retry=renderer.slice(renderer.indexOf('async function retryMicrophonePermission()'),renderer.indexOf('async function boot()'))
-  assert.match(retry,/await refreshMicrophonePermission\(\)/)
-  assert.doesNotMatch(retry,/activateCapture\(/)
-  assert.match(renderer, /microphone\.onRetry\(\(\) => \{\s*void retryMicrophonePermission\(\)\s*\}\)/)
-  assert.doesNotMatch(renderer, /startListeningOnLaunch/)
-  assert.doesNotMatch(renderer, /orb\.addEventListener\('click'/)
-})
-
-test('speaker output state serializes native mute and disables concurrent toggles', async () => {
-  const renderer = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  assert.match(renderer, /new OutputMuteController\(/)
-  assert.match(renderer, /apply: muted => window\.novaPersonalAgentDesktop\.nativeAudio\.setPlaybackMuted\(muted\)/)
-  assert.match(renderer, /axes\.outputMutePending = pending/)
-  assert.match(renderer, /speakerToggle\.disabled = axes\.outputMutePending/)
-  assert.match(renderer, /speakerToggle\.addEventListener\('click', \(\) => \{ void toggleOutputMuted\(\) \}\)/)
-})
-
-test('the mute toggle drops microphone input at both ingress points', async () => {
-  const renderer = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-
-  // Both PCM ingress gates consult the mute gate before anything is consumed.
-  assert.match(renderer, /if \(microphoneGated\(\) \|\| event\.data\?\.epoch !== wakeAudio\.epoch\) return/)
-  assert.match(renderer, /if \(!nativeReady \|\| microphoneGated\(\) \|\| event\.wakeEpoch !== wakeAudio\.epoch\) return/)
-  // The gate covers mute itself plus a drain window after unmute, so capture
-  // batches that straddle the unmute click (or arrive late from a stalled
-  // queue) never leak audio that was recorded while muted.
-  assert.match(renderer, /return voiceprintRecording \|\| !\['dictation', 'voice'\]\.includes\(personalView\.controller\.mode\) \|\| axes\.muted \|\| performance\.now\(\) < muteDrainUntil/)
-  assert.match(renderer, /const UNMUTE_DRAIN_MS = 120/)
-  assert.match(renderer, /muteDrainUntil = performance\.now\(\) \+ UNMUTE_DRAIN_MS/)
-  // Deactivation discards the session's mute, and the rail buttons are wired.
-  assert.match(renderer, /axes\.muted = false/)
-  assert.match(renderer, /muteToggle\.addEventListener\('click', \(\) => toggleMute\(\)\)/)
-  assert.doesNotMatch(renderer, /openSettingsButton/)
-  // Opening the orb's voice conversation keeps a sleeping orb asleep; only an explicit start wakes it.
-  assert.match(renderer, /start: async \(\{wake = true\} = \{\}\) => \{/)
-  assert.match(renderer, /if \(wake\) await window\.novaPersonalAgentDesktop\.personal\.wake\(\)/)
-  // Sleep belongs to the orb: neither the idle timer nor Ctrl+L puts the workbench to sleep.
-  assert.match(renderer, /idle: personalView\?\.controller\.presentationMode === 'orb' && canAutoSleep\(/)
-  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  assert.match(main, /function sleepOrb\(\) \{\n  if \(presentationMode === 'orb'\) wakeWord\?\.sleep\('bubble'\)/)
-  // Double-click is the orb's way back to the workbench, and a drag that ends on the orb does not count.
-  assert.match(renderer, /orb\.addEventListener\('dblclick'/)
-  assert.match(renderer, /if \(lastPointerDragged \|\| personalView\?\.controller\.presentationMode !== 'orb'\) return/)
 })
 
 for (const hasBackend of [true, false]) test(`quit drains once before normal window shutdown (backend=${hasBackend})`, async () => {
@@ -988,7 +802,8 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
       quit() { quits++; beforeQuit(event) },
       exit() { assert.fail('normal shutdown must close windows before quitting') },
     },
-    chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    localModelService: null,
     backendSupervisor: hasBackend ? {stop: () => { backendStops++; return new Promise(resolve => { releaseBackend = resolve }) }} : null, backend: null,
     managedWorkspaceMaintenance: {close: () => new Promise(() => {})}, quitDrain: null, quitDrained: false,
     wait: milliseconds => { timeout = milliseconds; return new Promise(resolve => { releaseMaintenanceDeadline = resolve }) },
@@ -1009,6 +824,64 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
   assert.equal(quits, 1)
   assert.equal(prevented, 2, 'the resumed quit must reach normal window shutdown')
   assert.equal(backendStops, Number(hasBackend))
+})
+
+test('quitting with unsaved settings asks before anything is torn down', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  for (const proceed of [false, true]) {
+    let beforeQuit, quits = 0, prevented = 0, destroyed = 0, cancelled = 0, dirty = true
+    const context = vm.createContext({
+      app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
+      settingsWindow: {isDestroyed: () => false, destroy() { destroyed++; dirty = false }},
+      settingsGuard: {blocks: () => dirty, asking: true, confirm: async () => proceed}, quitAfterSettings: null,
+      chatGptAccounts: {cancel() { cancelled++ }}, chatGptBroker: null,
+    })
+    vm.runInContext(source.slice(source.indexOf("app.on('before-quit'")), context)
+    // Pressed twice while the question, perhaps opened by closing the window, is still up.
+    for (let i = 0; i < 2; i++) beforeQuit({preventDefault() { prevented++ }})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual([prevented, quits, destroyed, cancelled, context.app.isQuitting], [2, proceed ? 1 : 0, proceed ? 1 : 0, 0, undefined])
+  }
+})
+
+test('the unsaved-settings question brings a minimized settings window back first', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  for (const minimized of [true, false]) {
+    const steps = []
+    let guard
+    const context = vm.createContext({
+      createCloseGuard: deps => (guard = deps), app: {}, sourceStartupSmoke: false, acceptance: null, releaseSmokeChannel: null, t: text => text, sendToSettings() {},
+      settingsWindow: {isMinimized: () => minimized, restore: () => steps.push('restore'), show: () => steps.push('show'), focus: () => steps.push('focus')},
+      dialog: {showMessageBox: async () => { steps.push('ask'); return {response: 1} }},
+    })
+    vm.runInContext(source.slice(source.indexOf('function revealSettingsWindow'), source.indexOf('function openSettingsWindow')), context)
+    assert.equal(await guard.ask(), 'cancel')
+    assert.deepEqual(steps, [...(minimized ? ['restore'] : []), 'show', 'focus', 'ask'])
+  }
+})
+
+test('quit kills a local engine that does not stop before its deadline', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const {default: vm} = await import('node:vm')
+  const deadline = Number(source.match(/^const ENGINE_STOP_DEADLINE_MS = (\d+)$/m)[1])
+  let beforeQuit, releaseDeadline, kills = 0, quits = 0
+  const context = vm.createContext({
+    computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}}, tailscaleRelay: {close: async () => {}},
+    app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
+    settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
+    localModelService: {stop: () => new Promise(() => {}), killNow: () => { kills++ }}, ENGINE_STOP_DEADLINE_MS: deadline,
+    backendSupervisor: null, backend: null, managedWorkspaceMaintenance: null, quitDrain: null, quitDrained: false,
+    wait: milliseconds => new Promise(resolve => { if (milliseconds === deadline) releaseDeadline = resolve }),
+  })
+  vm.runInContext(source.slice(source.indexOf("app.on('before-quit'")), context)
+  beforeQuit({preventDefault() {}})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([kills, quits], [0, 0])
+  releaseDeadline()
+  await context.quitDrain
+  assert.deepEqual([kills, quits], [1, 1])
 })
 
 test('settings IPC restarts for capability commits while wake-only updates stay local', async () => {
@@ -1320,42 +1193,6 @@ test('background entry stops detector and native mic before waiting for renderer
  new Function('mainWindow','wakeWord','nativeAudio',`let presentationMode='orb';${body};enterBackground();return presentationMode`)({hide:()=>calls.push('hide')},{stop:()=>calls.push('detector-stop'),reset:()=>calls.push('fence')},{setPlaybackMuted:value=>calls.push(value),deactivate:async()=>calls.push('mic-stop')})
  assert.deepEqual(calls,['hide','detector-stop','fence',true,'mic-stop'])
 })
-test('foreground changes native presentation before unmuting playback',async()=>{
- const source=await readFile(new URL('../src/renderer/index.mjs',import.meta.url),'utf8')
- const body=source.slice(source.indexOf('applyPresentation: async ')+19,source.indexOf('\n  taskAction:',source.indexOf('applyPresentation: async '))).replace(/,\s*$/,'')
- const calls=[],window={novaPersonalAgentDesktop:{personal:{setPresentation:async(mode,activate)=>calls.push(['presentation',mode,activate])},nativeAudio:{setPlaybackMuted:async muted=>calls.push(['muted',muted])}}}
- const apply=new Function('window','axes','requestAnimationFrame','render',`let lastReportedDormant=true;return ${body}`)(window,{outputMuted:false},()=>{},()=>{})
- await apply('workbench',{activate:false});assert.deepEqual(calls,[['presentation','workbench',false],['muted',false]])
-})
-
-test('background return reconciles unchanged renderer dormancy with native show reset',async()=>{
- const {createOrbWindowController}=await import('../src/main/window-position.mjs')
- const {orbDormant}=await import('../src/renderer/state.mjs')
- const source=await readFile(new URL('../src/renderer/index.mjs',import.meta.url),'utf8')
- const main=await readFile(new URL('../src/main/main.mjs',import.meta.url),'utf8')
- const applyBody=source.slice(source.indexOf('applyPresentation: async ')+19,source.indexOf('\n  taskAction:',source.indexOf('applyPresentation: async '))).replace(/,\s*$/,'')
- const reportBody=source.slice(source.indexOf('  const dormant = orbDormant('),source.indexOf('\n  const decisionEnabled',source.indexOf('  const dormant = orbDormant(')))
- const showBody=main.match(/mainWindow\.on\('show', (\(\) => \{[^\n]+\})\)/)[1]
- for(const surface of ['resting','bubble','task','confirmation']){
-  let bounds={x:500,y:400,width:160,height:160},visible=true
-  const controller=createOrbWindowController({getBounds:()=>bounds,setBounds:value=>{bounds=value},getZoomFactor:()=>1,getScaleFactor:()=>2,getWorkAreaForPoint:()=>({x:0,y:0,width:1440,height:900}),onConfirmationPlacement(){}})
-  const show=new Function('personalCollapsed','orbWindow',`return ${showBody}`)(true,controller)
-  const reports=[],frames=[],shell={dataset:{}},axes={wakeState:'sleeping',hovered:false,codex:'idle',outputMuted:false,playback:'idle'}
-  const window={novaPersonalAgentDesktop:{personal:{setPresentation:async mode=>{visible=mode!=='background';if(visible)show()}},nativeAudio:{clear:async()=>{},setPlaybackMuted:async()=>{}},windowLayout:{setDormant:value=>{reports.push(value);if(visible)controller.setDormant(value)}}}}
-  const fixture=new Function('window','axes','requestAnimationFrame','shell','orbDormant','seenPresentations','alertTone','playback','nativeFrames','nativeLevel',`let lastReportedDormant=null;const state={name:'idle',confirmationVisible:false};const render=()=>{${reportBody}};return {render,apply:${applyBody}}`)(window,axes,callback=>frames.push(callback),shell,orbDormant,new Set(),{stop(){}},{disconnect(){}},{clear(){}},{clear(){}})
-  fixture.render();assert.equal(bounds.width,64)
-  await fixture.apply('background');frames.shift()();assert.equal(visible,false)
-  if(surface==='bubble')controller.reserveBubbleArea(1)
-  if(surface==='task')controller.reserveBubbleArea(0,1)
-  if(surface==='confirmation')controller.setConfirmationMode(true)
-  const before=reports.length
-  await fixture.apply('orb');assert.ok(bounds.width>=160)
-  frames.shift()()
-  if(surface==='resting')assert.deepEqual([bounds.width,bounds.height],[64,64])
-  else assert.ok(bounds.width>=160&&bounds.height>=160,`${surface} must retain its larger surface`)
-  assert.equal(reports.length,before+1,`${surface}: unchanged dormancy must be resent after show`)
- }
-})
 
 test('the expanded workbench casts a native shadow and the resting orb does not',async()=>{
  const source=await readFile(new URL('../src/main/main.mjs',import.meta.url),'utf8')
@@ -1441,28 +1278,6 @@ test('a maximize that needs no write leaves no stale choice shadowing a later co
  assert.equal(fixture.frame.maximized,false,'the committed preference wins over an earlier no-op choice')
 })
 
-test('keyboard activation wakes a sleeping orb and expands an awake one', async () => {
-  const source = await readFile(new URL('../src/renderer/index.mjs', import.meta.url), 'utf8')
-  const start = source.indexOf("orb.addEventListener('keydown',")
-  const body = source.slice(start, source.indexOf('\n})', start) + 3)
-  assert.match(source, /setAttribute\(orb, 'tabindex', '0'\)/)
-  const calls = []
-  let handler
-  const orb = {addEventListener: (_name, callback) => { handler = callback }}
-  const window = {novaPersonalAgentDesktop: {wakeWord: {wake: () => calls.push('wake')}}}
-  const axes = {wakeState: 'sleeping'}
-  const personalView = {controller: {presentationMode: 'orb'}, expand: () => calls.push('expand')}
-  new Function('orb', 'axes', 'window', 'personalView', body)(orb, axes, window, personalView)
-  const press = (key, repeat = false) => { const event = {key, repeat, prevented: false, preventDefault() { this.prevented = true } }; handler(event); return event.prevented }
-  assert.equal(press('Enter'), true); assert.deepEqual(calls, ['wake'])
-  axes.wakeState = 'active'
-  assert.equal(press(' '), true); assert.deepEqual(calls, ['wake', 'expand'])
-  assert.equal(press('Enter', true), false, 'a held key must not expand repeatedly')
-  assert.equal(press('a'), false)
-  personalView.controller.presentationMode = 'workbench'; press('Enter')
-  assert.deepEqual(calls, ['wake', 'expand'])
-})
-
 test('closing the workbench stays in background and macOS activation reopens it without waking a visible orb',async()=>{
  const source=await readFile(new URL('../src/main/main.mjs',import.meta.url),'utf8')
  let close,activate,control,prevented=0,visible=true,destroyed=false
@@ -1483,4 +1298,91 @@ test('closing the workbench stays in background and macOS activation reopens it 
  activate();assert.deepEqual(requests.splice(0),['workbench'])
  destroyed=true;activate();assert.deepEqual(requests,[])
  destroyed=false;app.isQuitting=true;activate();assert.deepEqual(requests,[]);close({preventDefault(){prevented++}});assert.equal(prevented,1,'real Quit still closes the window')
+})
+
+test('记忆面板 copy stays in sender-validated main IPC instead of web clipboard permission', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(main, /ipcMain\.handle\('nova:memory-board:copy-json', async event => \{\n\s*if \(!boardWindow \|\| event\.sender !== boardWindow\.webContents\)/u)
+  assert.match(main, /clipboard\.writeText\(formatted\.body\)/u)
+})
+
+test('记忆面板 clear is zero-argument, sender-bound, single-flight, and rechecks its captured owner', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const preload = await readFile(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8')
+  const start = main.indexOf("ipcMain.handle('nova:memory-board:clear'")
+  const handler = main.slice(start, main.indexOf("ipcMain.handle('nova:memory-board:copy-json'", start))
+
+  assert.notEqual(start, -1)
+  assert.match(handler, /async \(event, \.\.\.args\) =>/)
+  assert.match(handler, /!boardWindow \|\| event\.sender !== boardWindow\.webContents \|\| args\.length !== 0/)
+  assert.match(handler, /if \(clearingConversation\) return clearingConversation/)
+  assert.match(handler, /const owner = backendControl, generation = backendGeneration, window = boardWindow/)
+  assert.match(handler, /await dialog\.showMessageBox\(window,/)
+  assert.match(handler, /owner !== backendControl \|\| generation !== backendGeneration \|\| window !== boardWindow \|\| window\.isDestroyed\(\)/)
+  assert.match(handler, /owner\.request\('conversation\.clear', \{\}, \{timeoutMs: 60000\}\)/)
+  assert.match(handler, /if \(owner !== backendControl \|\| generation !== backendGeneration\) return \{error: 'unavailable'\}/)
+  assert.match(preload, /clear: \(\) => ipcRenderer\.invoke\('nova:memory-board:clear'\)/)
+})
+
+test('microphone permission starts from the ready orb and every IPC edge is sender-bound', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const preload = await readFile(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8')
+
+  const start = main.slice(main.indexOf('async function start()'))
+  assert.doesNotMatch(start.slice(0, start.indexOf('\n}')), /resolveMicrophonePermission/)
+  assert.match(main, /ipcMain\.handle\('nova:microphone:permission', async event => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\)/)
+  assert.match(main, /resolveMicrophonePermission\(\{\s*platform: process\.platform,\s*systemPreferences,?\s*\}\)/)
+  assert.match(main, /ipcMain\.on\('nova:microphone:status', \(event, status\) => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\) return/)
+  assert.match(main, /ipcMain\.handle\('nova:microphone:retry', event => \{\n\s*if \(!settingsWindow \|\| event\.sender !== settingsWindow\.webContents\)/)
+  assert.match(preload, /requestPermission: \(\) => ipcRenderer\.invoke\('nova:microphone:permission'\)/)
+  assert.match(preload, /report: status => ipcRenderer\.send\('nova:microphone:status', status\)/)
+})
+
+test('main owns the fixed orb menu and validates every menu and board sender', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(source, /ipcMain\.on\('nova:orb-menu:show', event => \{\n\s*if \(mainWindow && event\.sender === mainWindow\.webContents\)/)
+  assert.match(source, /记忆面板/)
+  assert.match(source, /退出 Nova Personal Agent/)
+  assert.match(source, /click: \(\) => app\.quit\(\)/)
+  assert.match(source, /event\.sender !== boardWindow\.webContents/)
+  assert.match(source, /event\.sender === mainWindow\.webContents/)
+
+})
+
+test('camera bootstrap and protocol wiring catch canonical path disclosure or renderer URL choice', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(main, /import \{ startWithSelectedCamera \} from '.\/camera-source\.mjs'/)
+  const bootstrapAssignment = main.slice(main.indexOf('bootstrap = Object.freeze({'))
+  const bootstrapBody = bootstrapAssignment.slice(0, bootstrapAssignment.indexOf('})'))
+  assert.match(bootstrapBody, /cameraSource/)
+  assert.doesNotMatch(
+    bootstrapBody,
+    /camera\.file|cameraPath|DESKTOP_VIDEO_FILE|file:|nova:\/\/orb\/camera-source/u,
+  )
+
+  const load = main.slice(main.indexOf('loadAppWindow(mainWindow'))
+  const loadOptions = load.slice(0, load.indexOf('}).then('))
+  assert.match(loadOptions, /cameraFile: camera\.source === 'file' \? camera\.file : undefined/)
+  assert.match(loadOptions, /fetchCameraFile: \(url, init\) => net\.fetch\(url, init\)/)
+  assert.doesNotMatch(loadOptions, /request\.url|pathname|query|decodeURI/u)
+
+})
+
+test('drag and orb menu paths stay sender validated and bounded', async () => {
+  const mainSource = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+
+  assert.match(mainSource, /event\.sender === mainWindow\.webContents/)
+  assert.match(mainSource, /validDragDelta/)
+  assert.match(mainSource, /ipcMain\.on\('nova:confirmation-mode', \(event, active\) => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\) return\n\s*if \(typeof active !== 'boolean'\) return/u)
+  assert.match(mainSource, /orbWindow\.finishDrag\(position\)/u)
+  assert.match(mainSource, /label: t\("退出 Nova Personal Agent"\)/)
+  assert.match(mainSource, /click: \(\) => app\.quit\(\)/)
+})
+
+test('main sleeps only the orb, never the workbench', async () => {
+  const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  assert.match(main, /function sleepOrb\(\) \{\n  if \(presentationMode === 'orb'\) wakeWord\?\.sleep\('bubble'\)/)
 })

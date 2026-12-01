@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
@@ -22,6 +23,7 @@ class DocumentHost extends AgentCoreHost {
     ToolApproval? approve,
     String? language,
     bool userAuthored = true,
+    List<Map<String, dynamic>> images = const [],
   }) async {
     if (reject) {
       error = 'model_settings_required';
@@ -214,17 +216,17 @@ void main() {
       );
       await tester.pump();
       // The button stays where it always is; in a call it explains itself.
-      expect(find.byIcon(Icons.attach_file), findsOneWidget);
+      expect(find.byIcon(LucideIcons.plus), findsOneWidget);
       expect(
         find.byKey(const ValueKey('attach-in-call')),
         inCall ? findsOneWidget : findsNothing,
       );
       if (inCall) {
-        await tester.tap(find.byIcon(Icons.attach_file));
+        await tester.tap(find.byIcon(LucideIcons.plus));
         await tester.pump();
         expect(find.text('通话中暂不支持附件，挂断后可上传。'), findsOneWidget);
       } else {
-        expect(find.byTooltip('添加文件（最多 25 MiB）'), findsOneWidget);
+        expect(find.byTooltip('添加图片或文件'), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox());
       host.dispose();

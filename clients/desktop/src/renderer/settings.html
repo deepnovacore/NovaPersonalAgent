@@ -299,10 +299,12 @@
         <h2>模型</h2>
         <div class="model-subnav" role="tablist" aria-label="模型设置">
           <button type="button" id="model-tab-routes" data-model-pane="routes" role="tab" aria-selected="true">模型路由</button>
+          <button type="button" id="model-tab-local" data-model-pane="local" role="tab" aria-selected="false" tabindex="-1">本地模型</button>
           <button type="button" id="model-tab-pipeline" data-model-pane="pipeline" role="tab" aria-selected="false" tabindex="-1">语音管线</button>
         </div>
-        <p class="hint">选择每类能力实际使用的模型；下拉框只列出已配置密钥的服务商。保存后点击重启生效。</p>
+        <p id="models-hint" class="hint">选择每类能力实际使用的模型；下拉框只列出已配置密钥的服务商。保存后点击重启生效。</p>
         <div id="model-routes" data-model-pane="routes"></div>
+        <div id="local-models" data-model-pane="local"></div>
       </section>
       <section id="pipeline" class="setting-section" data-model-pane="pipeline" hidden>
         <h2>语音管线</h2>
@@ -477,8 +479,11 @@
               <input type="text" id="cascadedLlmModel" aria-label="自定义对话模型 ID" placeholder="输入模型 ID" maxlength="64" autocomplete="off" spellcheck="false" hidden>
             </div>
           </div>
-          <div class="pipeline-card">
-            <h3>3. 语音合成</h3>
+        </section>
+        <div id="tts-voice-section" class="pipeline-card">
+          <h3>语音合成与音色</h3>
+          <p class="hint">用于级联通话和主动语音消息。</p>
+          <div class="tts-row">
             <div class="field">
               <label for="cascadedTtsProvider">服务</label>
               <select id="cascadedTtsProvider">
@@ -488,44 +493,48 @@
                 <option value="gemini">Gemini TTS</option>
               </select>
             </div>
-            <div id="compatible-tts-settings" hidden>
-              <div class="field"><label for="compatible-tts-preset">服务预设</label><select id="compatible-tts-preset"><option value="">自定义</option></select></div>
-              <p class="hint">预设只填写接口参数，请确认账号可用的模型。更改地址会清除本阶段密钥。</p>
-              <div class="field field-stacked"><label for="compatibleTtsBaseUrl">API Base URL</label><input id="compatibleTtsBaseUrl" type="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1"></div>
-              <div class="field field-stacked"><label for="compatibleTtsModel">模型 ID</label><input id="compatibleTtsModel" type="text" maxlength="256" autocomplete="off" spellcheck="false"></div>
-              <div class="field field-stacked"><label for="compatibleTtsVoice">音色 ID</label><input id="compatibleTtsVoice" type="text" maxlength="256" autocomplete="off" spellcheck="false"></div>
-              <label class="toggle-row"><input type="checkbox" role="switch" id="compatibleTtsSendSampleRate">发送 24000 Hz 采样率参数</label>
-              <p class="hint">仅在服务支持时开启。</p>
-              <details class="advanced-keys custom-endpoint" data-endpoint="compatibleTtsApiKey"><summary>自定义端点密钥</summary>
-              <div class="secret" data-key="compatibleTtsApiKey">
-                <label for="compatibleTtsApiKey">本阶段 API 密钥</label>
-                <span class="badge" id="badge-compatibleTtsApiKey">未设置</span><span class="key-usage" id="usage-compatibleTtsApiKey"></span>
-                <input type="password" id="compatibleTtsApiKey" autocomplete="off" spellcheck="false" placeholder="输入新密钥">
-                <button type="button" class="clear" data-key="compatibleTtsApiKey">清除</button>
-              </div>
-              </details>
-            </div>
-            <div id="self-hosted-tts-settings" hidden>
-              <div class="field field-stacked"><label for="selfHostedTtsUrl">自托管 TTS 地址</label><input id="selfHostedTtsUrl" type="url" placeholder="https://host/tts" maxlength="2048" autocomplete="off" spellcheck="false"></div>
-              <details class="advanced-keys custom-endpoint" data-endpoint="selfHostedTtsApiKey"><summary>自定义端点密钥</summary>
-              <div class="secret" data-key="selfHostedTtsApiKey">
-                <label for="selfHostedTtsApiKey">自托管 TTS 密钥（可选）</label>
-                <span class="badge" id="badge-selfHostedTtsApiKey">未设置</span><span class="key-usage" id="usage-selfHostedTtsApiKey"></span>
-                <input type="password" id="selfHostedTtsApiKey" autocomplete="off" spellcheck="false" placeholder="输入新密钥">
-                <button type="button" class="clear" data-key="selfHostedTtsApiKey">清除</button>
-              </div>
-              </details>
-            </div>
-            <div class="field field-stacked" id="cascaded-tts-voice-settings">
-              <div id="gemini-tts-settings" hidden><label for="geminiTtsModel">Gemini TTS 模型</label><input id="geminiTtsModel" type="text" maxlength="64" autocomplete="off"><p class="hint">分段合成并播放，每段会有短暂等待。</p></div>
+            <div class="field" id="cascaded-tts-voice-settings">
               <label for="cascadedTtsVoicePreset">音色</label>
-              <div class="voice-picker">
-                <select id="cascadedTtsVoicePreset"></select>
-                <input type="text" id="cascadedTtsVoiceCustom" maxlength="64" aria-label="TTS 自定义音色 ID" hidden autocomplete="off" spellcheck="false" placeholder="输入自定义音色 ID">
-              </div>
+              <select id="cascadedTtsVoicePreset"></select>
             </div>
+            <div class="field" id="compatible-tts-voice-field" hidden>
+              <label for="compatibleTtsVoice">音色 ID</label>
+              <input id="compatibleTtsVoice" type="text" list="compatible-tts-voice-list" maxlength="256" autocomplete="off" spellcheck="false">
+              <datalist id="compatible-tts-voice-list"></datalist>
+            </div>
+            <button type="button" id="tts-preview">试听</button>
           </div>
-        </section>
+          <input type="text" id="cascadedTtsVoiceCustom" maxlength="256" aria-label="TTS 自定义音色 ID" hidden autocomplete="off" spellcheck="false" placeholder="输入自定义音色 ID">
+          <p id="tts-preview-status" class="hint" role="status" aria-live="polite"></p>
+          <div id="gemini-tts-settings" hidden><label for="geminiTtsModel">Gemini TTS 模型</label><input id="geminiTtsModel" type="text" maxlength="64" autocomplete="off"><p class="hint">分段合成并播放，每段会有短暂等待。</p></div>
+          <div id="compatible-tts-settings" hidden>
+            <div class="field"><label for="compatible-tts-preset">服务预设</label><select id="compatible-tts-preset"><option value="">自定义</option></select></div>
+            <p class="hint">预设只填写接口参数，请确认账号可用的模型。更改地址会清除本阶段密钥。</p>
+            <div class="field field-stacked"><label for="compatibleTtsBaseUrl">API Base URL</label><input id="compatibleTtsBaseUrl" type="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1"></div>
+            <div class="field field-stacked"><label for="compatibleTtsModel">模型 ID</label><input id="compatibleTtsModel" type="text" maxlength="256" autocomplete="off" spellcheck="false"></div>
+            <label class="toggle-row"><input type="checkbox" role="switch" id="compatibleTtsSendSampleRate">发送 24000 Hz 采样率参数</label>
+            <p class="hint">仅在服务支持时开启。</p>
+            <details class="advanced-keys custom-endpoint" data-endpoint="compatibleTtsApiKey"><summary>自定义端点密钥</summary>
+            <div class="secret" data-key="compatibleTtsApiKey">
+              <label for="compatibleTtsApiKey">本阶段 API 密钥</label>
+              <span class="badge" id="badge-compatibleTtsApiKey">未设置</span><span class="key-usage" id="usage-compatibleTtsApiKey"></span>
+              <input type="password" id="compatibleTtsApiKey" autocomplete="off" spellcheck="false" placeholder="输入新密钥">
+              <button type="button" class="clear" data-key="compatibleTtsApiKey">清除</button>
+            </div>
+            </details>
+          </div>
+          <div id="self-hosted-tts-settings" hidden>
+            <div class="field field-stacked"><label for="selfHostedTtsUrl">自托管 TTS 地址</label><input id="selfHostedTtsUrl" type="url" placeholder="https://host/tts" maxlength="2048" autocomplete="off" spellcheck="false"></div>
+            <details class="advanced-keys custom-endpoint" data-endpoint="selfHostedTtsApiKey"><summary>自定义端点密钥</summary>
+            <div class="secret" data-key="selfHostedTtsApiKey">
+              <label for="selfHostedTtsApiKey">自托管 TTS 密钥（可选）</label>
+              <span class="badge" id="badge-selfHostedTtsApiKey">未设置</span><span class="key-usage" id="usage-selfHostedTtsApiKey"></span>
+              <input type="password" id="selfHostedTtsApiKey" autocomplete="off" spellcheck="false" placeholder="输入新密钥">
+              <button type="button" class="clear" data-key="selfHostedTtsApiKey">清除</button>
+            </div>
+            </details>
+          </div>
+        </div>
       </section>
             <details id="chatgpt-settings">
               <summary>ChatGPT 账号（官方登录）</summary>
@@ -640,6 +649,14 @@
             <input type="password" id="composioApiKey" placeholder="输入新密钥；留空保持不变" autocomplete="off" spellcheck="false">
             <button type="button" class="clear" data-key="composioApiKey">清除并停用</button>
           </div>
+          <div class="secret" data-key="githubToken">
+            <label for="githubToken">GitHub</label>
+            <span class="badge" id="badge-githubToken">未设置</span>
+            <span class="key-usage" id="usage-githubToken">GitHub 连接与查询；建议用细粒度只读令牌</span>
+            <input type="password" id="githubToken" placeholder="输入新密钥；留空保持不变" autocomplete="off" spellcheck="false">
+            <button type="button" class="clear" data-key="githubToken">清除并停用</button>
+            <a class="key-link" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a>
+          </div>
           <div class="secret" data-key="tavilyApiKey">
             <label for="tavilyApiKey">Tavily</label>
             <span class="badge" id="badge-tavilyApiKey">未设置</span>
@@ -718,7 +735,5 @@
       <button type="button" id="settings-save" disabled>保存</button>
       <button type="button" id="settings-restart" title="使用已保存的配置重启后台服务">重启</button>
     </footer>
-    <script type="module" src="./settings.mjs"></script>
-    <script type="module" src="./visor-settings.mjs"></script>
   </body>
 </html>

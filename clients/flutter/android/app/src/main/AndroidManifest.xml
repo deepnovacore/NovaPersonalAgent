@@ -8,14 +8,24 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Phone calls: granted to Nova by its shell helper during call setup, never requested from Play. -->
+    <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
+    <uses-permission android:name="android.permission.CALL_COMPANION_APP" tools:ignore="ProtectedPermissions" />
+    <!-- Outgoing agent calls are placed with the owner's SIM after a runtime prompt. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Incoming call offers: whether a caller is a saved contact (row ids only, never names). -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <permission android:name="${applicationId}.permission.MIPUSH_RECEIVE" android:protectionLevel="signature" />
     <uses-permission android:name="${applicationId}.permission.MIPUSH_RECEIVE" />
     <application
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:label="NovaCore"
+        android:label="NearSide"
         android:name=".NovaPushApplication"
         android:icon="@mipmap/ic_launcher">
         <provider android:name="androidx.core.content.FileProvider"
@@ -28,6 +38,8 @@
             android:authorities="${applicationId}.helper" android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <receiver android:name=".phone.setup.PairingCodeInput" android:exported="false" />
+        <receiver android:name=".phone.HandoverAction" android:exported="false" />
+        <receiver android:name=".phone.HandBackAction" android:exported="false" />
         <service android:name=".phone.setup.PairingService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated wireless debugging pairing while system Settings is visible" />
@@ -53,6 +65,31 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
+        </activity>
+        <!-- 分享给 Nova lands here and is handed to MainActivity in Nova's own task (see ShareTargetActivity). -->
+        <activity
+            android:name=".ShareTargetActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:label="NearSide"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
         </activity>
         <service android:name=".NovaFirebaseMessagingService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
@@ -77,17 +114,24 @@
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/local_gui_service" />
         </service>
+        <service android:name=".calls.NovaInCallService"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <intent-filter><action android:name="android.telecom.InCallService" /></intent-filter>
+            <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="false" />
+        </service>
+        <service android:name=".calls.CallForegroundService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started phone call on the user's own SIM in which an AI assistant speaks; the user can take over or hang up from the notification" />
+        </service>
+        <service android:name=".calls.CallStandbyService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user-enabled incoming call assistant available in the background with a visible ongoing notification; no microphone or call audio while idle" />
+        </service>
+        <receiver android:name=".calls.CallOfferActions" android:exported="false" />
         <service android:name=".NovaScheduleJob"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-        <activity android:name="com.linusu.flutter_web_auth_2.CallbackActivity" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="nova-sso" />
-            </intent-filter>
-        </activity>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
@@ -100,6 +144,15 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Finds the system packages that show permission prompts and pickers over an operated app (VirtualScope). -->
+        <intent><action android:name="android.content.pm.action.REQUEST_PERMISSIONS" /></intent>
+        <intent><action android:name="android.intent.action.REVIEW_PERMISSIONS" /></intent>
+        <intent><action android:name="android.intent.action.CHOOSER" /></intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="*/*" />
         </intent>
     </queries>
 </manifest>

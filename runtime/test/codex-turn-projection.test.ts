@@ -463,6 +463,18 @@ test('public file changes retain workspace artifact refs and ignore late started
  assert.equal(events.length,1);assert.deepEqual(events[0]?.refs,['workspace-file:src/login.ts'])
 })
 
+test('a proposed, failed or declined file change names no workspace files',()=>{
+ const events:ExecutorActivity[]=[]
+ const projection=new AppServerTurnProjection({clock:new VirtualClock(),onActivity:event=>events.push(event)})
+ projection.bindThread(ephemeralThread(),{workspace:'/workspace'})
+ projection.bindTurnResponse({turn:{id:'PRIVATE-TURN'}})
+ projection.notification('turn/started',{threadId:'PRIVATE-THREAD',turn:{id:'PRIVATE-TURN'}})
+ const changes=[{path:'/workspace/report.html',kind:{type:'update'}}]
+ projection.notification('item/started',{threadId:'PRIVATE-THREAD',turnId:'PRIVATE-TURN',item:{id:'a',type:'fileChange',status:'inProgress',changes}})
+ for(const status of ['declined','failed'])item(projection,{id:status,type:'fileChange',status,changes})
+ assert.equal(events.length,3);assert.ok(events.every(event=>event.refs.length===0))
+})
+
 test('turn completion replays public items omitted from item notifications exactly once',()=>{
  const events:ExecutorActivity[]=[]
  const projection=new AppServerTurnProjection({clock:new VirtualClock(),onActivity:event=>events.push(event)})

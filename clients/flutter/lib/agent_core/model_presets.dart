@@ -108,6 +108,64 @@ class ModelPreset {
       .replaceFirst(RegExp(r'/$'), '');
 }
 
+/// Presets ordered for the active interface language: China-first when
+/// `language` starts with `zh`, Global-first otherwise.
+List<ModelPreset> orderedModelPresets(String language) {
+  const globalOrder = [
+    'openai',
+    'gemini',
+    'anthropic',
+    'openrouter',
+    'xai',
+    'groq',
+    'mistral',
+    'deepseek',
+    'qwen',
+    'moonshot-global',
+    'opencode-go',
+    'stepfun',
+    'zhipu',
+    'ark',
+    'moonshot-cn',
+    'minimax',
+    'hunyuan',
+    'qianfan',
+    'siliconflow',
+  ];
+  const chinaOrder = [
+    'qwen',
+    'deepseek',
+    'moonshot-cn',
+    'ark',
+    'zhipu',
+    'stepfun',
+    'minimax',
+    'hunyuan',
+    'qianfan',
+    'siliconflow',
+    'openai',
+    'gemini',
+    'anthropic',
+    'openrouter',
+    'xai',
+    'groq',
+    'mistral',
+    'moonshot-global',
+    'opencode-go',
+  ];
+  final order = language.toLowerCase().startsWith('zh')
+      ? chinaOrder
+      : globalOrder;
+  final rank = {for (var i = 0; i < order.length; i++) order[i]: i};
+  final index = {
+    for (var i = 0; i < modelPresets.length; i++) modelPresets[i].id: i,
+  };
+  return [...modelPresets]..sort((a, b) {
+    final cmp = (rank[a.id] ?? 999).compareTo(rank[b.id] ?? 999);
+    return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
+  });
+}
+
 const modelPresets = <ModelPreset>[
   ModelPreset(
     id: 'openai',
@@ -171,7 +229,7 @@ const modelPresets = <ModelPreset>[
     name: '阿里云百炼 (Qwen)',
     nameEn: 'Alibaba Bailian (Qwen)',
     endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    recommendedModels: ['qwen-plus', 'qwen-flash'],
+    recommendedModels: ['qwen3.7-plus', 'qwen-plus', 'qwen-flash'],
     keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
     familyTokens: ['qwen'],
   ),

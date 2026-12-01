@@ -14,6 +14,8 @@ final class NovaScheduleBridge {
   private static var workspace: NovaWorkspaceBridge?
   private static var artifactHost: ArtifactWebHost?
   private static var ownerIsHeadless = false
+  /// The task whose notification was tapped last, until Dart takes it.
+  static var openedTask: String?
   private static var ready = false
   private static var completion: ((Bool) -> Void)?
   private static var waitingOwner: (() -> Void)?
@@ -63,6 +65,7 @@ final class NovaScheduleBridge {
       let args = call.arguments as? [String: Any] ?? [:]
       do {
         switch call.method {
+        case "localTimezone": reply(TimeZone.current.identifier)
         case "localDay":
           guard let zone = args["timezone"] as? String, let instant = args["instant"] as? NSNumber else { throw Failure.invalid }
           reply(String(try NovaScheduleCalendar.format(zone).string(from: Date(timeIntervalSince1970: instant.doubleValue / 1000)).prefix(10)))
@@ -86,14 +89,32 @@ final class NovaScheduleBridge {
         case "requestNotifications":
           UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in DispatchQueue.main.async { reply(nil) } }
         case "notifyWaiting":
-          let content = UNMutableNotificationContent()
-          content.title = "Nova 定时任务需要确认"; content.body = "打开应用查看当前状态，未自动批准操作。"
-          UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "nova.schedule.waiting", content: content, trigger: nil))
+          post("nova.schedule.waiting", title: NovaInbox.named("Nova 定时任务需要确认"), body: "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
+          reply(nil)
+        case "cancelNotice":
+          guard let id = args["id"] as? String, !id.isEmpty else { throw Failure.invalid }
+          let center = UNUserNotificationCenter.current()
+          center.removeDeliveredNotifications(withIdentifiers: ["nova.task.\(id)"])
+          center.removePendingNotificationRequests(withIdentifiers: ["nova.task.\(id)"])
+          reply(nil)
+        case "takeOpened":
+          reply(openedTask); openedTask = nil
+        case "notify":
+          // Task outcomes: one notification per task id, a newer one replaces it.
+          guard let id = args["id"] as? String, !id.isEmpty, let title = args["title"] as? String, let body = args["body"] as? String else { throw Failure.invalid }
+          post("nova.task.\(id)", title: String(title.prefix(120)), body: String(body.prefix(240)), task: id)
           reply(nil)
         default: reply(FlutterMethodNotImplemented)
         }
       } catch { reply(FlutterError(code: "schedule_unavailable", message: "Schedule operation unavailable", details: nil)) }
     }
+  }
+  private static func post(_ identifier: String, title: String, body: String, task: String? = nil) {
+    let content = UNMutableNotificationContent()
+    content.title = title; content.body = body
+    content.sound = .default
+    if let task { content.userInfo = ["nova_task": task] }
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
   }
   private static func schedule() {
     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)

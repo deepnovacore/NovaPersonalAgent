@@ -25,8 +25,8 @@ void main() {
   ];
   final facts = <Map<String, dynamic>>[
     {
-      'text': '【风】核对依据',
-      'relevance': 'ongoing_work',
+      'section': 'keywords',
+      'text': '核对依据',
       'refs': ['e1'],
     },
   ];
@@ -100,8 +100,8 @@ void main() {
     expect(next.checkpointRecords([next.records.last]), stored);
     final durable = first.checkpointFacts([
       {
-        'text': '【风】依据',
-        'relevance': 'ongoing_work',
+        'section': 'keywords',
+        'text': '依据',
         'refs': ['e1'],
       },
     ]);
@@ -133,11 +133,11 @@ void main() {
                 ),
               );
               return {
-                'facts': [
+                'keywords': [
                   for (final record in material['messages'] as List)
                     {
-                      'text': '【风】核对依据',
-                      'relevance': 'ongoing_work',
+                      'section': 'keywords',
+                      'text': '核对依据',
                       'refs': [record['evidence_id']],
                     },
                 ],
@@ -202,7 +202,6 @@ void main() {
       );
       final secondSaved = Completer<void>();
       final savedOrder = <String>[], stages = <String>[];
-      final outputs = <String, String>{};
       final pipeline = <String, Map<String, dynamic>>{};
       Future<Map<String, dynamic>> complete(
         String stage,
@@ -212,10 +211,10 @@ void main() {
         stages.add(stage);
         if (stage == 'observations') {
           return {
-            'facts': [
+            'keywords': [
               {
-                'text': '【风】持续核对依据',
-                'relevance': 'ongoing_work',
+                'section': 'keywords',
+                'text': '持续核对依据',
                 'refs': [(material['messages'] as List).single['evidence_id']],
               },
             ],
@@ -238,6 +237,7 @@ void main() {
       ProfileWriter create({bool delayedSave = false}) {
         final cache = make(disk);
         return ProfileWriter(
+          now: () => reportTime.add(const Duration(minutes: 5)),
           complete: complete,
           loadReusableObservations: cache.loadReusable,
           saveValidatedBatch: (batch, valid) async {
@@ -246,10 +246,6 @@ void main() {
             await cache.save(batch, valid);
             savedOrder.add(id);
             if (delayedSave && id == 'e2') secondSaved.complete();
-          },
-          loadProfileOutput: (key) async => outputs[key],
-          saveProfileOutput: (key, value) async {
-            outputs[key] = value;
           },
           timelinePipeline: TimelinePipeline(
             cacheScope: 'same-exact-snapshot',
@@ -266,11 +262,13 @@ void main() {
       final first = await create(delayedSave: true).generate(input);
       expect(savedOrder, ['e2', 'e1']);
       expect(stages.where((stage) => stage == 'observations').length, 2);
-      expect(stages, containsAll(['timeline_compose', 'timeline_review']));
+      expect(stages, contains('timeline_compose'));
       expect(stages, isNot(contains('timeline_select')));
       stages.clear();
       expect(await create().generate(input), first);
-      expect(stages, isEmpty);
+      // Observations and every Timeline stage are reused; only the profile
+      // compaction (no prior state was passed) is asked again.
+      expect(stages.where((stage) => stage != 'profile_compact'), isEmpty);
     },
   );
   test('every changed scope invalidates without reuse', () async {
@@ -284,7 +282,6 @@ void main() {
       'authority_generation': 0,
       'source_revision': 10,
       'consent_revision': 1,
-      'corrections': 'a',
       'evidence': 'digest-a',
       'algorithm': ProfileObservationCheckpoint.algorithm,
     };
@@ -398,8 +395,8 @@ void main() {
       ];
       final otherFacts = <Map<String, dynamic>>[
         {
-          'text': '【风】另一依据',
-          'relevance': 'ongoing_work',
+          'section': 'keywords',
+          'text': '另一依据',
           'refs': ['e2'],
         },
       ];
@@ -439,8 +436,8 @@ void main() {
       await expectLater(
         cache.save(messages, [
           {
-            'text': '【风】forged',
-            'relevance': 'ongoing_work',
+            'section': 'keywords',
+            'text': 'forged',
             'refs': ['e999'],
           },
         ]),
@@ -451,8 +448,8 @@ void main() {
       final raw = jsonDecode(disk.value!) as Map;
       (raw['batches'] as Map)[ProfileObservationCheckpoint.digest(messages)] = [
         {
-          'text': '【风】forged',
-          'relevance': 'ongoing_work',
+          'section': 'keywords',
+          'text': 'forged',
           'refs': ['e999'],
         },
       ];
@@ -461,10 +458,8 @@ void main() {
       disk.value = '{broken';
       expect(await cache.load(messages), isNull);
       expect(disk.value, 'null');
-      await expectLater(
-        make(disk, maxBytes: 10).save(messages, facts),
-        throwsStateError,
-      );
+      // A batch that cannot fit is not kept; a full store is never an error.
+      await make(disk, maxBytes: 10).save(messages, facts);
       expect(disk.value, 'null');
     },
   );
@@ -495,10 +490,10 @@ void main() {
             throw StateError('cancelled');
           }
           return {
-            'facts': [
+            'keywords': [
               {
-                'text': '【风】反复核对依据',
-                'relevance': 'ongoing_work',
+                'section': 'keywords',
+                'text': '反复核对依据',
                 'refs': [id],
               },
             ],
@@ -514,10 +509,10 @@ void main() {
           if (stage == 'observations') {
             newCalls++;
             return {
-              'facts': [
+              'keywords': [
                 {
-                  'text': '【风】反复核对依据',
-                  'relevance': 'ongoing_work',
+                  'section': 'keywords',
+                  'text': '反复核对依据',
                   'refs': [(input['messages'] as List).first['evidence_id']],
                 },
               ],

@@ -13,18 +13,51 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class VirtualScopeTest {
-    private val scope = VirtualScope("com.example.shop", "com.nova.nova_mobile", "com.example.keyboard")
+    private val scope = VirtualScope("com.example.shop", "com.nova.nova_mobile", "com.example.keyboard",
+        setOf("com.android.permissioncontroller", "com.vendor.permissions", "com.android.intentresolver"))
 
     @Test fun onlyTheTargetAndSystemMediatorsAreInScope() {
         assertTrue(scope.allows("com.example.shop"))
         assertTrue(scope.allows("com.android.permissioncontroller"))
-        assertTrue(scope.allows("com.google.android.permissioncontroller"))
+        assertTrue(scope.allows("com.vendor.permissions"))
         assertTrue(scope.allows("android"))
+        assertTrue(scope.allows("com.android.systemui"))
         assertTrue(scope.allows("com.android.intentresolver"))
         assertTrue(scope.allows("com.example.keyboard"))
         assertFalse(scope.allows("com.example.other"))
         assertFalse(scope.allows("com.nova.nova_mobile"))
         assertFalse(scope.allows(null))
+    }
+
+    @Test fun withoutResolvedMediatorsOnlyThePlatformItselfIsOne() {
+        val bare = VirtualScope("com.example.shop", "com.nova.nova_mobile", null)
+        assertTrue(bare.allows("android"))
+        assertFalse(bare.allows("com.android.permissioncontroller"))
+    }
+
+    @Test fun aPageInsideTheRunsOwnTaskIsInScopeButNovaNeverIs() {
+        assertFalse(scope.allows("com.example.login.sdk"))
+        assertTrue(scope.allows("com.example.login.sdk", inRunTask = true))
+        assertFalse(scope.allows("com.nova.nova_mobile", inRunTask = true))
+        assertFalse(scope.allows(null, inRunTask = true))
+    }
+
+    @Test fun mediatorsAreTheSystemHandlersOfTheStandardIntents() {
+        val asked = mutableListOf<MediatorIntent>()
+        val found = VirtualScope.resolveMediators { intent ->
+            asked += intent
+            when (intent.action) {
+                // An OEM permission UI beside the AOSP one, and a user-installed app claiming the same intent.
+                "android.content.pm.action.REQUEST_PERMISSIONS" ->
+                    listOf("com.android.permissioncontroller" to true, "com.vendor.permissions" to true, "com.example.fake" to false)
+                "android.intent.action.CHOOSER" -> listOf("com.android.intentresolver" to true)
+                "android.intent.action.OPEN_DOCUMENT" -> throw SecurityException("not visible")
+                else -> emptyList()
+            }
+        }
+        assertEquals(setOf("com.android.permissioncontroller", "com.vendor.permissions", "com.android.intentresolver"), found)
+        assertEquals(VirtualScope.MEDIATOR_INTENTS, asked)
+        assertEquals("*/*", asked.single { it.action == "android.intent.action.OPEN_DOCUMENT" }.type)
     }
 
     @Test fun openAppAcceptsOnlyTheTarget() {

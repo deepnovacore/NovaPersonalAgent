@@ -47,7 +47,7 @@ test('temporary read failure preserves only same-account published display and c
  const {SourceProcessingAgent}=await import('../src/personal-agent/source-processing-agent.js')
  const {emptyUnderstanding}=await import('../src/personal-agent/understanding-products.js')
  let fail=false,account='first';const published={draft:{about:{text:'Last successful portrait',refs:[{entry_id:'s',version:'v'}]},work:[],interests:[]},generation_version:'understanding-v7',generated_at:'2026-10-18T00:00:00Z',read_only:true as const,unavailable_sources:0,sources:[],projects:[],suggestions:[]}
- const host={options:{memory:()=>({sourceProcessing:()=>fail?Promise.reject(Error('temporary')):Promise.resolve({...emptyUnderstanding(),last_success:published})})},snapshot:()=>({feishu:{account_id:account}}),life:{snapshot:()=>({todos:[],ideas:[],goals:[]})},schedules:{activeRuns:()=>[],terminalRuns:()=>[]}}
+ const host={options:{memory:()=>({sourceProcessing:()=>fail?Promise.reject(Error('temporary')):Promise.resolve({...emptyUnderstanding(),last_success:published})})},snapshot:()=>({feishu:{account_id:account}}),life:{snapshot:()=>({todos:[],ideas:[],goals:[]})},jobs:{job:()=>({runs:()=>[]})}}
  const agent=new SourceProcessingAgent(host as unknown as PersonalAgentHost)
  await agent.reload();assert.deepEqual(agent.profileSnapshot().last_success,published);assert.equal(agent.profileSnapshot().draft,null)
  fail=true;await agent.reload();assert.deepEqual(agent.profileSnapshot().last_success,published);assert.equal(agent.profileSnapshot().status,'failed');assert.deepEqual(agent.snapshot().suggestions,[])
@@ -60,7 +60,7 @@ test('switching accounts clears profile history before reload and after a read f
  const {emptyUnderstanding}=await import('../src/personal-agent/understanding-products.js')
  let account='first',fail=false
  const history=[{draft:{about:{text:'Private first account portrait',refs:[]},work:[],interests:[]},generation_version:'v',generated_at:'2026-10-18T00:00:00Z',read_only:true,unavailable_sources:0,sources:[]}]
- const host={options:{memory:()=>({sourceProcessing:()=>fail?Promise.reject(Error('offline')):Promise.resolve({...emptyUnderstanding(),history,refresh_pending:true})})},snapshot:()=>({feishu:{account_id:account}}),life:{snapshot:()=>({todos:[],ideas:[],goals:[]})},schedules:{activeRuns:()=>[],terminalRuns:()=>[]}}
+ const host={options:{memory:()=>({sourceProcessing:()=>fail?Promise.reject(Error('offline')):Promise.resolve({...emptyUnderstanding(),history,refresh_pending:true})})},snapshot:()=>({feishu:{account_id:account}}),life:{snapshot:()=>({todos:[],ideas:[],goals:[]})},jobs:{job:()=>({runs:()=>[]})}}
  const agent=new SourceProcessingAgent(host as unknown as PersonalAgentHost)
  await agent.reload();assert.equal(agent.profileSnapshot().history.length,1)
  account='second';agent.setPresentationAccount(account)

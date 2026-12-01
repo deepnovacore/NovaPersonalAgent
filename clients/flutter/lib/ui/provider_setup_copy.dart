@@ -19,8 +19,6 @@ class ProviderSetupCopy {
   String get keyGroup => t('填 API Key', 'Use an API key');
   String get chatGptRowSubtitle =>
       t('用 Plus / Pro 套餐的额度', 'Use your Plus / Pro plan allowance');
-  String get keyNote =>
-      t('API Key 只保存在这台手机上，加密存放。', 'API keys stay on this phone, encrypted.');
   String get inUse => t('正在使用', 'In use');
   String get manageCredentials => t('管理服务密钥', 'Manage provider credentials');
 
@@ -28,9 +26,9 @@ class ProviderSetupCopy {
   String get apiKey => t('API 密钥', 'API key');
   String get keyHint => t('粘贴服务商给的 Key', 'Paste the key from the provider');
   String get keyOptional => t('本地服务可不填', 'Optional for local services');
-  String get keySavedHint => t(
-    '已保存的密钥不会回显；留空时使用此服务已保存的密钥',
-    'Saved keys stay hidden. Leave blank to use the saved key.',
+  String get keysStayHere => t(
+    'Key 只存在这台手机，所有空间共用。',
+    'Keys stay on this phone, shared by every Space.',
   );
   String get show => t('显示', 'Show');
   String get showKey => t('显示密钥', 'Show key');
@@ -45,14 +43,14 @@ class ProviderSetupCopy {
   String get testAndSave => t('测试并保存', 'Test and save');
   String get testing => t('正在测试…', 'Testing…');
   String get testNote => t(
-    '先列出这家的模型，再让其中一个调用一次工具。测试仅用于验证密钥，不会切换当前模型。只要有模型回应过、但没有一个通过，就只保存 Key；一个模型都没有回应（连不上、Key 不对、地址不对、模型都用不了）则什么都不保存。',
-    'Lists this provider’s models, then asks one to call a tool once. Testing validates the key without switching your current model. If at least one model answered but none passed, only the key is saved. If no model answered (cannot connect, key rejected, wrong address, no usable model), nothing is saved.',
+    '会让一个模型试着调用工具来验证 Key，不会切换你正在用的模型。没有模型回应就不保存。',
+    'One model is asked to call a tool to check the key. Your current model stays the same. Nothing is saved if no model answers.',
   );
   String get manualOn => t('手动填写模型名', 'Enter a model name');
   String get manualOff => t('不填模型名', 'Don’t enter a model name');
   String get manualNote => t(
-    '填了模型名，「测试并保存」就只用它试调用：这家不提供模型列表、列表里没有它、列模型出错都不影响，试调用通了才保存。',
-    'With a model name, Test and save only tries that model. A missing list, a list without it or a listing error do not matter; it is saved only if the call works.',
+    '只用这个模型试调用，通了才保存。',
+    'Only this model is tried; it is saved if the call works.',
   );
   String get noListCustom => t(
     '这个地址列不出模型：可能这家不提供模型列表，也可能地址填错了。填一个模型名再点「测试并保存」，用它试调用一次就知道。',
@@ -237,27 +235,17 @@ class ProviderSetupCopy {
   String get listFailedShort => t('列模型失败', 'Listing failed');
   String get api => t('接口', 'API');
   String get address => t('地址', 'Address');
-  String get keySaved => t('已保存', 'Saved');
-  String get keyNone => t('没有填', 'None');
-  String get change => t('更换', 'Change');
-  String get changeKey => t('更换 API Key', 'Change API key');
   String get keyNeedsModel => t(
-    '这家没有列出可以试的模型，没法验证新 Key。填一个模型名，用它试调用一次；通了才会换掉旧 Key。',
-    'This provider lists no model to try, so the new key cannot be checked. Enter a model name to try; the old key is replaced only if it works.',
+    '这家没有列出模型，填一个模型名来验证新 Key',
+    'This provider lists no models; enter one to check the new key',
   );
   String get testModelHint => t('用来测试的模型名', 'Model to test with');
-  String get newKeyHint => t('粘贴新的 Key', 'Paste the new key');
-  String get checkingKey => t('正在验证新的 Key…', 'Checking the new key…');
   String get save => t('保存', 'Save');
   String get cancel => t('取消', 'Cancel');
   String get models => t('模型', 'Models');
   String get refresh => t('刷新', 'Refresh');
   String viewAll(int n) => t('查看全部 $n 个', 'View all $n');
   String allModelsTitle(String name) => t('$name · 全部模型', '$name · all models');
-  String get modelsNote => t(
-    '标签是服务商给的信息，只作参考；使用哪个模型请到模型设置中选择。',
-    'Tags come from the provider and are for reference. Choose a model in model settings.',
-  );
   String truncatedNote(int n) => t(
     '只显示了前 $n 个模型，这家列出的比这更多。',
     'Only the first $n models are shown; this provider lists more.',
@@ -274,7 +262,7 @@ class ProviderSetupCopy {
   );
   String deleteTitle(String name) => t('删除「$name」？', 'Delete “$name”?');
   String get deleteBody => t(
-    '这家的 API Key 会从这台手机删掉；所有 Space 中使用同一把 Key 的对话、语音等功能都会失效。',
+    '这家的 API Key 会从这台手机删掉；所有空间中使用同一把 Key 的对话、语音等功能都会失效。',
     'This provider’s API key is removed from this phone; conversations, voice and other features using this key in any Space stop working too.',
   );
   String get deleteConfirm => t('删除', 'Delete');

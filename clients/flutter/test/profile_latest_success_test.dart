@@ -132,7 +132,9 @@ void main() {
       final reading = f.profile.open();
       await Future<void>.delayed(Duration.zero);
       final writes = f.disk.writes;
-      f.disk.afterWrite = () => f.addMessage('race');
+      // A new message no longer fails a publication; withdrawn consent does.
+      f.disk.afterWrite = () =>
+          f.sources.grantProcessing('p', 'profile', false);
       final publishing = f.publish('unsuccessful attempt');
       final checked = expectLater(publishing, throwsStateError);
       await Future<void>.delayed(Duration.zero);
@@ -177,10 +179,13 @@ void main() {
     'post-write race restores last success; a later success replaces it',
     () async {
       final f = await _Fixture.create(), before = f.disk.value;
-      f.disk.afterWrite = () => f.addMessage('second');
+      f.disk.afterWrite = () =>
+          f.sources.grantProcessing('p', 'profile', false);
       await expectLater(f.publish('attempt'), throwsStateError);
       expect(f.disk.value, before);
       expect(f.profile.value!['entries'][0]['text'], 'last success');
+      f.disk.afterWrite = null;
+      await f.sources.grantProcessing('p', 'profile', true);
       f.now = f.now.add(const Duration(days: 1));
       await f.publish('new success');
       expect(f.profile.value!['entries'][0]['text'], 'new success');
@@ -255,7 +260,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('last success'), findsOneWidget);
       expect(find.text('更新暂时不可用，保留上次结果。'), findsOneWidget);
-      expect(find.textContaining('最近成功整理'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('timeline-updated-label')),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox());
       host.dispose();
       f.publication.dispose();

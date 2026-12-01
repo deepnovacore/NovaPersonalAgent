@@ -4,9 +4,11 @@ import {completeConfiguredExperience} from './experience-model.mjs'
 import {probeNativeVoice} from './native-voice-service.mjs'
 import {ChatGptAccounts} from './chatgpt-auth.mjs'
 import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
-import {isEndpointSecret} from '../renderer/compatible-providers.mjs'
+import {createGitHubAuth} from './github-cli.mjs'
+import {isClearableSecret} from '../renderer/compatible-providers.mjs'
 import {installWelcomeIpc} from './welcome-ipc.mjs'
 import {createVisor} from './visor.mjs'
+import {artifactThumbnail} from './artifact-thumbnail.mjs'
 import {createComputerOverlay} from './computer-overlay.mjs'
 import {parseVoicePreset, exportVoicePreset, MAX_PRESET_BYTES} from '../renderer/voice-preset.mjs'
 import {deleteVoiceprint, registerVoiceprint, voiceprintHealth} from './voiceprint.mjs'
@@ -28,6 +30,8 @@ import {createFrontendUsage} from './frontend-usage.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
 import {createSpaceCreateHandler} from './space-create.mjs'
 import {createTailscaleRelay} from './tailscale-relay.mjs'
+import {createLocalModelService} from './local-models/service.mjs'
+import {configureLocalEnvironment} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
 import {parseSettingsCommit, validatePreparedSettings, prepareCapabilityCommit, readCapabilityDocument, readCapabilityEditor, publicCapabilityProbe, capabilityEnvironment, assertEditorSafe, referencedCapabilitySecrets, capabilityPath, capabilityDocumentRevision, invalidCommit} from './capabilities-settings.mjs'
 import {parseCapabilityRegistry} from '@nova-personal-agent/runtime/desktop'
@@ -73,6 +77,8 @@ import { parseEnv } from 'node:util'
 import {
   backendLaunchSpec,
   resolveSecretConfiguration,
+  foreignTtsKeys,
+  withoutForeignTtsKeys,
   SECRET_ENV_MAP,
   createReadinessListener,
   nodeRuntimeEntry,
@@ -156,10 +162,12 @@ import {
   validateBootstrap,
 } from './security.mjs'
 import {probeApiKey, probeKeyForSettings, canProbeKey} from './key-probe.mjs'
+import {createVoicePreviewService} from './voice-preview.mjs'
 import {planSecretChange, rotationPayload} from './credential-hot-apply.mjs'
 import {SETUP_KEYS, setupCommit} from './setup-choice.mjs'
 import {selectedTextLlmProvider} from './settings-defaults.mjs'
 import {bindWindowShortcuts} from './window-shortcuts.mjs'
+import {createCloseGuard} from './close-guard.mjs'
 import { validReleaseCameraResult } from '../renderer/release-camera-contract.mjs'
 import { isValidCategory } from '../renderer/settings-categories.mjs'
 
@@ -188,6 +196,8 @@ const developmentEnvFile = resolve(packageRoot, '../../.env')
 const developmentEnv = !app.isPackaged && existsSync(developmentEnvFile)
   ? parseEnv(readFileSync(developmentEnvFile, 'utf8')) : {}
 // Loaded only when the settings page creates a Host Space; the relay SDK stays out of startup.
+const loadModelRuntime = () => import('@nova-personal-agent/runtime')
+const githubAuth = createGitHubAuth()
 const loadSpaceHostRuntime = () => import('@nova-personal-agent/runtime/space-host')
 const tailscaleRelay = createTailscaleRelay({directory: () => resolve(app.getPath('userData'), 'space', 'relay')})
 // Preserve paths and launch flags already normalized by the source launcher.
@@ -246,6 +256,15 @@ let windowsPresentation = null
 let boardWindow = null
 let clearingConversation = null
 let settingsWindow = null
+const voicePreview = createVoicePreviewService({
+  previewSpeech: input => import('@nova-personal-agent/runtime/desktop').then(runtime => runtime.previewSpeech(input)),
+  saved: () => currentSettings,
+  savedWithSecrets: () => accessCredentials(() => ({settings: currentSettings, secrets: decryptSecretsForSpawn(currentSettings, secretCodec)})),
+  operatorEnvironment: () => process.env,
+})
+let localModelService = null
+// Past the supervisor's own SIGTERM grace, so a normal stop is never cut short.
+const ENGINE_STOP_DEADLINE_MS = 6000
 let setupWindow = null
 let pendingSettingsCategory = null
 let wakeWord = null
@@ -340,6 +359,33 @@ function sendToWindow(window, channel, ...args) {
 
 function sendToOrb(channel, ...args) {
   sendToWindow(mainWindow, channel, ...args)
+}
+
+/** The engine crashed and could not be brought back; conversations fail until the user acts. */
+function notifyLocalEngineFailure() {
+  if (app.isQuitting || !Notification.isSupported()) return
+  const notification = new Notification({title: t('本地模型已停止'), body: t('本地模型多次意外退出，对话暂时无法回复。点击查看模型设置。')})
+  notification.on('click', () => { if (activeLaunchId !== null) openSettingsWindow(activeLaunchId, {category: 'models'}) })
+  try { notification.show() } catch { /* The settings panel shows the same state. */ }
+}
+
+function localModels() {
+  localModelService ??= createLocalModelService({
+    userData: app.getPath('userData'),
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    packageRoot,
+    // Electron's fetch follows the system proxy, which mainland users often need for model mirrors.
+    fetchImpl: (...args) => net.fetch(...args),
+    // Mirror order follows the interface language: ModelScope first for Chinese, Hugging Face for English.
+    language: () => currentLanguage(),
+    notify: event => sendToSettings('nova:local-models:event', event),
+    onEngineFailure: notifyLocalEngineFailure,
+    log: (code, detail) => console.error(`[desktop-diagnostic] ${code}`, JSON.stringify(detail ?? {})),
+  })
+  // The last line of defence for app.exit() and fatal errors, which skip the drain in before-quit.
+  process.once('exit', () => localModelService?.killNow())
+  return localModelService
 }
 
 function sendToSettings(channel, ...args) {
@@ -493,12 +539,14 @@ function settingsView() {
   const {secretsPresent: effectivePresence, secretSources} = resolveSecretConfiguration(
     {}, process.env, developmentEnv)
   for (const [key, present] of Object.entries(secretsPresent(currentSettings))) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && currentSettings.secrets?.[key]?.enc === 'cleared') { effectivePresence[key]=false; secretSources[key]='cleared'; continue }
-    if (present && (key === 'composioApiKey' || isEndpointSecret(key) || secretSources[key] !== 'dotenv')) {
+    if (isClearableSecret(key) && currentSettings.secrets?.[key]?.enc === 'cleared') { effectivePresence[key]=false; secretSources[key]='cleared'; continue }
+    if (present && (isClearableSecret(key) || secretSources[key] !== 'dotenv')) {
       effectivePresence[key] = true
       secretSources[key] = 'settings'
     }
   }
+  // Launch and preview drop these, so the page must not call them configured.
+  for (const key of foreignTtsKeys(secretSources, currentSettings, process.env, developmentEnv)) { effectivePresence[key] = false; delete secretSources[key] }
   return {
     capabilitiesDocument: capabilities.document,
     capabilitiesRevision: capabilities.revision ?? null,
@@ -556,7 +604,8 @@ async function paintStartup(stage) {
   if (!window) throw classifyBackendFailure('startup_presentation_required')
   // Routine startup may paint only progress; credential access still requires its notice.
   const selector = window === settingsWindow ? '#startup-status'
-    : ['configuration', 'backend'].includes(stage) ? '#startup-notice, #welcome-screen .welcome-spinner'
+    // The default Star Beast's idle clip replaces the spinner as the progress indicator.
+    : ['configuration', 'backend'].includes(stage) ? '#startup-notice, #welcome-screen .welcome-spinner, #welcome-screen .welcome-portrait[data-clip]'
     : '#startup-notice, #welcome-screen [data-welcome-status]'
   // Bound only the asynchronous paint fence, never the synchronous OS credential call.
   let timer
@@ -781,10 +830,30 @@ function openMemoryBoard(launchId) {
   void window.loadURL('nova://orb/memory-board.html')
 }
 
+function revealSettingsWindow() {
+  // macOS restores a minimized window on show; other platforms may not, leaving a question attached to it unseen.
+  if (settingsWindow.isMinimized()) settingsWindow.restore()
+  settingsWindow.show()
+  settingsWindow.focus()
+}
+
+// Unattended runs close windows themselves and must never wait for an answer.
+const settingsGuard = createCloseGuard({
+  enabled: () => Boolean(settingsWindow) && !app.isQuitting && !sourceStartupSmoke && !acceptance && releaseSmokeChannel === null,
+  ask: async () => {
+    revealSettingsWindow()
+    const choice = await dialog.showMessageBox(settingsWindow, {
+      type: 'question', message: t("设置还没有保存"),
+      buttons: [t("保存并关闭"), t("继续编辑"), t("放弃更改")], defaultId: 0, cancelId: 1, noLink: true,
+    })
+    return ['save', 'cancel', 'discard'][choice.response] ?? 'cancel'
+  },
+  requestSave: id => sendToSettings('nova:settings:save-request', id),
+})
+
 function openSettingsWindow(launchId, { category } = {}) {
   if (settingsWindow) {
-    settingsWindow.show()
-    settingsWindow.focus()
+    revealSettingsWindow()
     void refreshManagedWorkspaceCapabilities().then(refreshSettingsCapabilities).then(() => {
       sendToSettings('nova:settings:changed', settingsFocusView(category))
     })
@@ -800,8 +869,16 @@ function openSettingsWindow(launchId, { category } = {}) {
     if (!allowRendererNavigation(url)) event.preventDefault()
   })
   window.once('ready-to-show', () => window.show())
+  window.on('close', event => {
+    if (!settingsGuard.blocks()) return
+    event.preventDefault()
+    void settingsGuard.confirm().then(proceed => { if (proceed && !window.isDestroyed()) window.destroy() })
+  })
+  window.webContents.on('render-process-gone', () => settingsGuard.reset())
   window.on('closed', () => {
     endVoiceprintRecording()
+    voicePreview.dispose()
+    settingsGuard.reset()
     settingsWindow = null
     pendingSettingsCategory = null
   })
@@ -900,11 +977,14 @@ async function applyDesktopSettings(payload, restart = false) {
         capabilitiesChanged = commit.capabilitiesDocument !== undefined
         try { beforeSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec)) } catch { beforeSecrets = undefined }
         let afterSecrets
+        // Read before the synchronous commit, and apart from the launched token: a failed save must not change that one,
+        // and a switched gh login must show up as a change that needs a restart.
+        const auth = (commit.settingsPatch?.githubAuth ?? currentSettings.githubAuth) === 'gh' ? await githubAuth.draft({githubAuth: 'gh'}) : undefined
         const written = await accessCredentials(() => settingsWriter(commit.settingsPatch ?? {}, next => {
           validatePreparedSettings(commit.settingsPatch, publicSettings(next))
           if ([resolve(settingsFile()), resolve(`${settingsFile()}.recovery`)].includes(capabilityPath(next, process.env))) throw invalidCommit('capability_settings_path_conflict')
           const document = commit.capabilitiesDocument ?? readCapabilityDocument(next, process.env)
-          const secrets = decryptSecretsForSpawn(next, secretCodec)
+          const secrets = decryptSecretsForSpawn(next, secretCodec, auth)
           afterSecrets = secrets
           return prepareCapabilityCommit({settings: next, sourceSettings: currentSettings, document: commit.capabilitiesDocument, expectedRevision: commit.capabilitiesBaseRevision,
             environment: capabilityEnvironment(next, secrets, process.env, document), knownSecrets: Object.values(secrets),
@@ -1117,11 +1197,11 @@ function createTray() {
 // and an explicitly refreshed settings projection. Plaintext stays local to those calls;
 // the panel projection caches only examined public data for its settings generation.
 // Unreadable or invalid entries stop the attempt with a bounded, non-retrying error.
-function decryptSecretsForSpawn(settings, codec) {
+function decryptSecretsForSpawn(settings, codec, auth) {
   const present = secretsPresent(settings)
   const decrypted = {}
   for (const key of SECRET_KEYS) {
-    if ((key === 'composioApiKey' || isEndpointSecret(key)) && settings.secrets?.[key]?.enc === 'cleared') { decrypted[key]=''; continue }
+    if (isClearableSecret(key) && settings.secrets?.[key]?.enc === 'cleared') { decrypted[key]=''; continue }
     if (!present[key]) continue
     const plaintext = readSecret(settings, key, codec)
     if (typeof plaintext !== 'string' || !plaintext) {
@@ -1134,7 +1214,7 @@ function decryptSecretsForSpawn(settings, codec) {
       decrypted[key] = plaintext
     }
   }
-  return resolveSecretConfiguration(decrypted, process.env, developmentEnv).secrets
+  return (auth ?? githubAuth).apply(settings, withoutForeignTtsKeys(resolveSecretConfiguration(decrypted, process.env, developmentEnv), settings, process.env, developmentEnv))
 }
 
 let chatGptAccounts, chatGptBroker
@@ -1420,6 +1500,7 @@ async function launchBackend(smokeChannel, onExit) {
   let ready
   const diagnostic = createBackendDiagnosticCollector()
   try {
+    await githubAuth.refresh(currentSettings)
     const decryptedSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {startupAttempt: true})
     refreshCapabilityEditor(decryptedSecrets)
     const capabilitiesDocument = launchDocument
@@ -1463,6 +1544,18 @@ async function launchBackend(smokeChannel, onExit) {
         applyChatGptEnvironment(spec.env,view,chatGptBroker)
       }
     }
+    // The tool profile and engine address follow the local-model settings only, never an inherited environment.
+    delete spec.env.CONVERSATION_TOOL_PROFILE
+    delete spec.env.LOCAL_ENGINE_BASE_URL
+    if (!acceptance && currentSettings?.modelService === 'local') {
+      // A Host Space keeps its routes in its own document; local lanes are merged over them.
+      const hostRoutes = spec.env.NOVA_SPACE_HOST_CONFIG && !spec.env.MODEL_ROUTES?.trim()
+        ? await loadSpaceHostRuntime().then(runtime => runtime.readHostModelRoutes(spec.env.NOVA_SPACE_HOST_CONFIG)?.routes ?? {}).catch(() => null)
+        : undefined
+      await configureLocalEnvironment(spec.env, currentSettings, {hostRoutes, loadRuntime: loadModelRuntime,
+        // A launch that outlives the start of a quit must not load a model the quit would then wait for.
+        engine: async options => quitDrain ? null : localModels().llmEndpoint(currentSettings, options)})
+    } else if (!acceptance && !quitDrain) await localModels().llmEndpoint(currentSettings)
     computerLaunchEnvironment = spec.env
     if (codingUnavailable) spec.env.CODING_MODULE_ENABLED = 'false'
     const blocking = describeHostBlockingEnvironment(spec.env, true)
@@ -1770,6 +1863,10 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (event.sender !== mainWindow.webContents) throw new Error('article request rejected')
     await shell.openExternal(newsArticleUrl(value))
   })
+  ipcMain.handle('nova:artifact:thumbnail', async (event, preview) => {
+    if (event.sender !== mainWindow.webContents) throw new Error('thumbnail request rejected')
+    return artifactThumbnail(preview)
+  })
   ipcMain.handle('nova:personal:directory', async event => {
     if (event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) throw new Error('directory request rejected')
     const result = await dialog.showOpenDialog(event.sender === settingsWindow?.webContents ? settingsWindow : mainWindow, {title:'选择允许 Nova 读取的目录', properties:['openDirectory']})
@@ -1788,10 +1885,6 @@ async function startSelectedCamera(camera, smokeChannel) {
     })
   }
   for (const window of windowsPresentation?.windows ?? [mainWindow]) bindPresentationClose(window)
-  ipcMain.handle('nova:personal:default-workspace',event=>{
-    if(event.sender!==mainWindow.webContents)throw new Error('workspace request rejected')
-    return desktopConfig?.workspace??null
-  })
   const orbWindow = createOrbWindowController({
     getBounds: () => personalCollapsed ? mainWindow.getBounds() : initialOrbBounds,
     setBounds: bounds => { if (personalCollapsed) mainWindow.setBounds(bounds) },
@@ -2261,7 +2354,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:settings:personal', async (event, payload) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('connections request rejected')
-    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'discovery.configure', 'news.configure']
+    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'connector.github_connect', 'discovery.configure', 'news.configure']
     if (!payload || Object.getPrototypeOf(payload) !== Object.prototype || Object.keys(payload).sort().join(',') !== 'method,params'
       || !allowed.includes(payload.method) || !payload.params || Object.getPrototypeOf(payload.params) !== Object.prototype
       || JSON.stringify(payload.params).length > 16384) throw new Error('connections request rejected')
@@ -2299,7 +2392,8 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('capability probe rejected')
     try {
       if (!payload || typeof payload !== 'object' || Object.keys(payload).sort().join(',') !== 'document,server' || typeof payload.server !== 'string') throw new Error('invalid')
-      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {retry: true})
+      const auth = await githubAuth.draft(currentSettings)
+      const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec, auth), {retry: true})
       assertEditorSafe(payload.document, Object.values(secrets))
       const environment = capabilityEnvironment(currentSettings, secrets, process.env, payload.document)
       const registry = parseCapabilityRegistry(payload.document, environment)
@@ -2328,6 +2422,21 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (event.sender !== settingsWindow?.webContents) throw new Error('wake word retry rejected')
     if(!acceptance&&presentationMode!=='background')wakeWord?.start()
     return settingsView()
+  })
+  ipcMain.handle('nova:local-models:command', async (event, command, id) => {
+    if (event.sender !== settingsWindow?.webContents) throw new Error('local model command rejected')
+    const service = localModels()
+    if (command === 'view') return service.view()
+    if (typeof id !== 'string' || id.length > 64) throw new Error('invalid local model')
+    try {
+      if (command === 'download') service.download(id)
+      else if (command === 'cancel') service.cancel(id)
+      else if (command === 'remove') await service.remove(id)
+      else throw new Error('invalid local model command')
+    } catch (error) {
+      return {...await service.view(), error: error.code ?? 'failed', message: error.message}
+    }
+    return service.view()
   })
   ipcMain.handle('nova:settings:voice-preset', async (event, action, settings) => {
     if (event.sender !== settingsWindow?.webContents) throw new Error('voice preset rejected')
@@ -2378,6 +2487,21 @@ async function startSelectedCamera(camera, smokeChannel) {
     }
     return probeKeyForSettings(key, candidate)
   })
+  // Plays an unsaved voice from the settings form: one preview at a time, replies are audio or a closed code.
+  ipcMain.handle('nova:settings:preview-voice', async (event, draft, text) => {
+    if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('voice preview rejected')
+    return voicePreview.preview(draft, text)
+  })
+  ipcMain.handle('nova:settings:cancel-preview-voice', event => {
+    if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('voice preview rejected')
+    voicePreview.cancel()
+  })
+  ipcMain.on('nova:settings:dirty', (event, value) => {
+    if (settingsWindow && event.sender === settingsWindow.webContents) settingsGuard.markDirty(value)
+  })
+  ipcMain.on('nova:settings:save-result', (event, id, value) => {
+    if (settingsWindow && event.sender === settingsWindow.webContents) settingsGuard.saved(id, value)
+  })
   ipcMain.handle('nova:settings:set', async (event, payload, restart = false) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) {
       throw new Error('settings update rejected')
@@ -2387,7 +2511,8 @@ async function startSelectedCamera(camera, smokeChannel) {
   installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected'})
   installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadSpaceHostRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
-    return completeConfiguredExperience(configuration,messages,signal)
+    return completeConfiguredExperience({...configuration,loadRuntime:loadModelRuntime,
+      configureLocal:env=>configureLocalEnvironment(env,currentSettings,{loadRuntime:loadModelRuntime,engine:async({blocked})=>blocked?null:localModels().runningEndpoint(currentSettings)})},messages,signal)
   }})
   ipcMain.handle('nova:bootstrap', event => {
     // The renderer binds its backend-exit listener only after this reply lands, so a push
@@ -2766,7 +2891,21 @@ function sourceSmokeStage(stage) {
 app.on('will-quit', () => sourceSmokeStage('will_quit'))
 app.on('quit', () => sourceSmokeStage('quit'))
 
+let quitAfterSettings = null
 app.on('before-quit', event => {
+  // Asked before anything is torn down, so 继续编辑 leaves Nova exactly as it was.
+  if (!app.isQuitting && settingsGuard.blocks()) {
+    event.preventDefault()
+    const asked = settingsWindow
+    // Joins a question already open for closing the window; one quit follows it however often quit was pressed.
+    if (!quitAfterSettings) void (quitAfterSettings = settingsGuard.confirm()).then(proceed => {
+      quitAfterSettings = null
+      if (!proceed) return
+      if (asked && !asked.isDestroyed()) asked.destroy()
+      app.quit()
+    })
+    return
+  }
   chatGptAccounts?.cancel()
   chatGptBroker?.close()
   sourceSmokeStage('before_quit')
@@ -2795,7 +2934,11 @@ app.on('before-quit', event => {
     await maintenance?.close()
     sourceSmokeStage('maintenance_closed')
   }), wait(3000).then(() => sourceSmokeStage('maintenance_deadline'))])
-  const relayDrain = backendDrain.finally(() => tailscaleRelay.close())
+  // Stopping the local LLM now also abandons a model load that a pending backend launch is waiting on,
+  // which would otherwise hold the drain for the full load timeout.
+  const engine = localModelService
+  const engineStop = engine && Promise.race([Promise.resolve(engine.stop()).catch(() => {}), wait(ENGINE_STOP_DEADLINE_MS).then(() => engine.killNow())])
+  const relayDrain = backendDrain.finally(() => Promise.all([tailscaleRelay.close(), engineStop]))
   const drain = Promise.all([relayDrain, maintenanceDrain, feishuSetupOwner.release()])
   const resumeQuit = () => { quitDrained = true; sourceSmokeStage('quit_resumed'); app.quit() }
   quitDrain = drain.then(resumeQuit, resumeQuit)

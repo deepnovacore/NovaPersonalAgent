@@ -28,17 +28,16 @@ const scopeMarker=(scope:string)=>`<!-- nova-reading-copy:v1 scope=${createHash(
 export function renderReadingCopies(s:ReadingSnapshot):Record<FileName,string|null>{
  const result={} as Record<FileName,string|null>
  const wrap=(name:FileName,body:string)=>`${scopeMarker(s.scope)}\n# ${titles[name]}\n\n${notice}\n${body.trim()}\n`
- const history=s.profile.last_success,draft=history?.draft??s.profile.draft,manual=s.life.profile.version>0
+ const history=s.profile.last_success,draft=history?.draft??s.profile.draft
  let profile=''
- if(manual)profile=`你手写的介绍（版本 ${s.life.profile.version}）\n\n${text(s.life.profile.about)||'你已清空个人介绍。'}`
- else if(draft){
+ if(draft){
   profile=history?.generated_at?`生成时间：${line(history.generated_at)}\n\n`:'生成时间未记录。\n\n'
   if(draft.about)profile+=`## 关于我\n\n${text(draft.about.text)}\n\n`
   for(const work of draft.work)profile+=`## ${line(work.title)}\n\n${text(work.text)}\n\n`
   if(draft.interests.length)profile+=`## 兴趣与关注\n\n${draft.interests.map(i=>'- '+text(i.text)).join('\n')}\n\n`
   const sources=sourceLines(history?.sources??s.profile.sources);if(sources)profile+='## 来源\n\n'+sources
  }else profile='暂无已保存画像。'
- result['profile.md']=!manual&&!draft&&s.profile.status==='failed'?null:wrap('profile.md',profile)
+ result['profile.md']=!draft&&s.profile.status==='failed'?null:wrap('profile.md',profile)
  let timeline=s.timeline.updated_at?`整理时间：${line(s.timeline.updated_at)}\n\n`:''
  for(const card of s.timeline.cards){
   timeline+=`## ${line(card.title)}\n\nID：${line(card.id)} · 分类：${line(card.category)}${card.status_label?' · '+line(card.status_label):''}\n\n`

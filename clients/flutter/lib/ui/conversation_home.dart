@@ -1,11 +1,39 @@
 import 'package:flutter/cupertino.dart';
+import 'home_header.dart' show NovaSegments;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/agent_core_host.dart';
+import '../agent_core/agent_workspace.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../conversation/local_conversation_store.dart';
+import 'artifacts_page.dart';
 import 'components.dart';
 import 'local_schedules_page.dart';
 import 'theme.dart';
+
+/// The Tasks tab's sections; the phone-only ones are schedules and artifacts.
+enum HomeSegment { all, schedules, artifacts }
+
+/// The Tasks tab's sections for the page bar's centre; keys `tasks.<name>`.
+Widget homeSegments({
+  required HomeSegment segment,
+  required ValueChanged<HomeSegment> onSegment,
+  String language = 'zh',
+}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  return NovaSegments<HomeSegment>(
+    key: const ValueKey('tasks.segments'),
+    keyPrefix: 'tasks',
+    values: HomeSegment.values,
+    selected: segment,
+    onSelect: onSegment,
+    label: (value) => switch (value) {
+      HomeSegment.all => t('全部', 'All'),
+      HomeSegment.schedules => t('定时', 'Scheduled'),
+      HomeSegment.artifacts => t('作品', 'Artifacts'),
+    },
+  );
+}
 
 /// Conversation metadata is derived from saved messages; opening the home page
 /// never creates an empty conversation or changes the user's stored content.
@@ -21,10 +49,16 @@ class ConversationHome extends StatefulWidget {
     this.language = 'zh',
     this.activeConversationId,
     this.schedules,
+    this.workspace,
+    this.onCreateArtifact,
+    this.segment,
+    this.artifactSearch,
   }) : assert(host != null || (conversations != null && changes != null));
   final AgentCoreHost? host;
   final List<Map<String, dynamic>> Function()? conversations;
   final Listenable? changes;
+
+  /// Whether the phone-only segments (schedules and artifacts) are offered.
   final bool showSchedules;
   final ValueChanged<String> onOpen;
   final VoidCallback? onNew;
@@ -34,13 +68,27 @@ class ConversationHome extends StatefulWidget {
   /// The app-owned phone scheduler, shared with Settings → Phone schedules.
   /// It stays null until the agent core (and its scheduler) has opened.
   final ScheduledAgentRunner? schedules;
+
+  /// The phone agent's files; null until its tools have opened.
+  final AgentWorkspace? workspace;
+
+  /// Starts a task with a draft the user still has to send: a piece of work
+  /// from Artifacts, or a schedule said in words from Schedules.
+  final ValueChanged<String>? onCreateArtifact;
+
+  /// The section, when the shell shows [homeSegments] on its page bar;
+  /// otherwise the page shows its own control.
+  final HomeSegment? segment;
+
+  /// Whether the artifact search field is open; its key sits on the bar.
+  final ValueNotifier<bool>? artifactSearch;
   @override
   State<ConversationHome> createState() => _ConversationHomeState();
 }
 
 class _ConversationHomeState extends State<ConversationHome> {
   bool searching = false;
-  bool schedules = false;
+  HomeSegment segment = HomeSegment.all;
   String query = '';
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -94,18 +142,19 @@ class _ConversationHomeState extends State<ConversationHome> {
         : formatSessionDuration(span, widget.language);
   }
 
-  void _selectSegment(bool value) {
+  void _selectSegment(HomeSegment value) {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => schedules = value);
+    setState(() => segment = value);
   }
+
+  HomeSegment get _segment =>
+      widget.showSchedules ? (widget.segment ?? segment) : HomeSegment.all;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([
-      ?widget.host,
-      ?widget.host?.store,
-      ?widget.changes,
-    ]),
+    // The list is drawn from the store alone. Listening to the host as well
+    // rebuilt this page, hidden behind the chat, for every streamed token.
+    listenable: Listenable.merge([?widget.host?.store, ?widget.changes]),
     builder: (context, _) {
       // Opening a composer is not yet a conversation in the history.
       // Keep empty records intact, including any active in-memory draft.
@@ -133,28 +182,35 @@ class _ConversationHomeState extends State<ConversationHome> {
           .toList();
       return Column(
         children: [
-          if (widget.showSchedules)
+          if (widget.showSchedules && widget.segment == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
-              child: CupertinoSlidingSegmentedControl<bool>(
-                groupValue: schedules,
+              child: CupertinoSlidingSegmentedControl<HomeSegment>(
+                groupValue: segment,
                 backgroundColor: Nova.cell,
-                thumbColor: Nova.sheetCell,
+                // Dark sheetCell equals cell, which would hide the selection.
+                thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
                 children: {
-                  false: Text(
-                    t('全部', 'All'),
-                    style: const TextStyle(color: Nova.text, fontSize: 13),
-                  ),
-                  true: Text(
-                    t('定时', 'Scheduled'),
-                    style: const TextStyle(color: Nova.text, fontSize: 13),
-                  ),
+                  for (final (value, label) in [
+                    (HomeSegment.all, t('全部', 'All')),
+                    (HomeSegment.schedules, t('定时', 'Scheduled')),
+                    (HomeSegment.artifacts, t('作品', 'Artifacts')),
+                  ])
+                    value: Text(
+                      label,
+                      style: TextStyle(color: Nova.text, fontSize: 13),
+                    ),
                 },
-                onValueChanged: (value) => _selectSegment(value ?? false),
+                onValueChanged: (value) =>
+                    _selectSegment(value ?? HomeSegment.all),
               ),
             ),
           Expanded(
-            child: schedules ? _schedulesBody() : _tasksBody(rows, visible),
+            child: switch (_segment) {
+              HomeSegment.all => _tasksBody(rows, visible),
+              HomeSegment.schedules => _schedulesBody(),
+              HomeSegment.artifacts => _artifactsBody(),
+            },
           ),
         ],
       );
@@ -164,29 +220,57 @@ class _ConversationHomeState extends State<ConversationHome> {
   Widget _schedulesBody() {
     final runner = widget.schedules;
     if (runner == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(36),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(CupertinoIcons.clock, size: 30, color: Nova.tertiary),
-              const SizedBox(height: 10),
-              Text(
-                t('定时任务尚未就绪', 'Schedules are not ready yet'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 15, color: Nova.secondary),
-              ),
-            ],
-          ),
-        ),
+      return _notReady(
+        LucideIcons.clock,
+        t('定时任务尚未就绪', 'Schedules are not ready yet'),
       );
     }
     return SafeArea(
       top: false,
-      child: LocalSchedulesPage(runner: runner, embedded: true),
+      child: LocalSchedulesPage(
+        runner: runner,
+        embedded: true,
+        onAsk: widget.onCreateArtifact,
+        language: widget.language,
+      ),
     );
   }
+
+  Widget _artifactsBody() {
+    final workspace = widget.workspace;
+    if (workspace == null) {
+      return _notReady(
+        LucideIcons.layoutGrid,
+        t('作品尚未就绪', 'Artifacts are not ready yet'),
+      );
+    }
+    return ArtifactsPage(
+      workspace: workspace,
+      host: widget.host,
+      language: widget.language,
+      onOpenTask: widget.onOpen,
+      onCreate: widget.onCreateArtifact,
+      search: widget.artifactSearch,
+    );
+  }
+
+  Widget _notReady(IconData icon, String text) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(36),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 30, color: Nova.tertiary),
+          const SizedBox(height: 10),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15, color: Nova.secondary),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _tasksBody(
     List<Map<String, dynamic>> rows,
@@ -208,39 +292,51 @@ class _ConversationHomeState extends State<ConversationHome> {
               onChanged: (value) => setState(() => query = value),
               decoration: InputDecoration(
                 hintText: t('搜索任务', 'Search tasks'),
-                prefixIcon: const Icon(CupertinoIcons.search, size: 19),
+                prefixIcon: const Icon(LucideIcons.search, size: 19),
               ),
             ),
           ),
         Expanded(
           child: rows.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(36),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          t('独立的事，在这里处理', 'A place for focused tasks'),
-                          style: const TextStyle(
-                            fontSize: 25,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: -.5,
+              // Scrolls rather than overflows in a short landscape window.
+              ? LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: box.maxHeight),
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(36),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                t(
+                                  '想专门办的事，放这儿',
+                                  'Things to get done, one at a time',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 25,
+                                  fontWeight: FontWeight.w500,
+                                  letterSpacing: -.5,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                t(
+                                  '从待办里挑一件，或者开个新的，我陪你一步步做完。',
+                                  'Pick a to-do, or start a new one, and I’ll see it through with you.',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  color: Nova.secondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          t(
-                            '从时间线中的待办开始，或新建一个任务。',
-                            'Start from a timeline to-do, or create a task.',
-                          ),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            color: Nova.secondary,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 )
@@ -248,7 +344,7 @@ class _ConversationHomeState extends State<ConversationHome> {
               ? Center(
                   child: Text(
                     t('没有找到任务', 'No tasks found'),
-                    style: const TextStyle(color: Nova.secondary),
+                    style: TextStyle(color: Nova.secondary),
                   ),
                 )
               : ListView(
@@ -272,14 +368,12 @@ class _ConversationHomeState extends State<ConversationHome> {
                     searching = !searching;
                     query = '';
                   }),
-                  icon: Icon(
-                    searching ? CupertinoIcons.xmark : CupertinoIcons.search,
-                  ),
+                  icon: Icon(searching ? LucideIcons.x : LucideIcons.search),
                 ),
                 const Spacer(),
                 FilledButton.icon(
                   onPressed: widget.onNew,
-                  icon: const Icon(CupertinoIcons.square_pencil, size: 19),
+                  icon: const Icon(LucideIcons.squarePen, size: 19),
                   label: Text(t('新建任务', 'New task')),
                 ),
               ],
@@ -312,14 +406,10 @@ class _ConversationHomeState extends State<ConversationHome> {
         width: 38,
         height: 38,
         decoration: BoxDecoration(
-          color: Nova.mint.withValues(alpha: .08),
+          color: Nova.accent.withValues(alpha: .08),
           borderRadius: BorderRadius.circular(13),
         ),
-        child: const Icon(
-          CupertinoIcons.bubble_left,
-          color: Nova.mint,
-          size: 19,
-        ),
+        child: Icon(LucideIcons.messageSquare, color: Nova.accent, size: 19),
       ),
       trailing: row['delegate_status'] is String
           ? Text(switch (row['delegate_status']) {
@@ -328,12 +418,12 @@ class _ConversationHomeState extends State<ConversationHome> {
               'cancelled' => t('已停止', 'Stopped'),
               'process_interrupted_unknown' => t('已中断', 'Interrupted'),
               _ => t('未完成', 'Incomplete'),
-            }, style: const TextStyle(fontSize: 12, color: Nova.secondary))
+            }, style: TextStyle(fontSize: 12, color: Nova.secondary))
           : messages.isEmpty
           ? null
           : Text(
               _trailingLabel(row),
-              style: const TextStyle(fontSize: 12, color: Nova.secondary),
+              style: TextStyle(fontSize: 12, color: Nova.secondary),
             ),
       onTap: () => widget.onOpen(row['id'] as String),
     );

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_channel.dart';
 import '../agent/phone_status_watcher.dart';
 import 'components.dart';
@@ -63,7 +64,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
   }
 
   Color _color(_Tone tone) => switch (tone) {
-    _Tone.ok => Nova.mint,
+    _Tone.ok => Nova.accent,
     _Tone.bad => Nova.red,
     _Tone.warn => Nova.amber,
     _Tone.plain => Nova.secondary,
@@ -209,7 +210,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
                   widget.language == 'zh'
                       ? '手机操作只在安卓上可用。'
                       : 'Phone control is only available on Android.',
-                  style: const TextStyle(color: Nova.secondary),
+                  style: TextStyle(color: Nova.secondary),
                 ),
               ),
             )
@@ -229,10 +230,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
           ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  c.unavailable,
-                  style: const TextStyle(color: Nova.secondary),
-                ),
+                Text(c.unavailable, style: TextStyle(color: Nova.secondary)),
                 TextButton(
                   onPressed: () {
                     setState(() => watcher.unavailable = false);
@@ -264,11 +262,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
         padding: const EdgeInsets.fromLTRB(32, 4, 32, 14),
         child: Text(
           c.intro,
-          style: const TextStyle(
-            color: Nova.secondary,
-            fontSize: 13,
-            height: 1.45,
-          ),
+          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.45),
         ),
       ),
       NovaSection(
@@ -276,7 +270,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
         surface: Nova.sheetCell,
         children: [
           _row(
-            icon: CupertinoIcons.hand_raised,
+            icon: LucideIcons.hand,
             title: c.accessibility,
             subtitle: c.accessibilitySub,
             value: s.accessibility ? c.on : c.off,
@@ -286,7 +280,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
                 : () => _open(PhoneSettingsKind.accessibility),
           ),
           _row(
-            icon: CupertinoIcons.rectangle_on_rectangle,
+            icon: LucideIcons.pictureInPicture2,
             title: c.overlay,
             subtitle: c.overlaySub,
             value: s.overlay ? c.allowed : c.notAllowed,
@@ -294,7 +288,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
             onTap: s.overlay ? null : () => _open(PhoneSettingsKind.overlay),
           ),
           _row(
-            icon: CupertinoIcons.battery_charging,
+            icon: LucideIcons.batteryCharging,
             title: c.battery,
             subtitle: c.batterySub,
             value: s.batteryWhitelisted ? c.allowed : c.notAllowed,
@@ -304,7 +298,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
                 : () => _open(PhoneSettingsKind.battery),
           ),
           _row(
-            icon: CupertinoIcons.bell,
+            icon: LucideIcons.bell,
             title: c.notifications,
             subtitle: c.notificationsSub,
             value: s.notificationsAllowed ? c.on : c.off,
@@ -315,7 +309,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
           ),
           if (!tooOld) ...[
             _row(
-              icon: CupertinoIcons.link,
+              icon: LucideIcons.link,
               title: c.pairing,
               subtitle: c.setUpSub,
               value: pairingValue.$1,
@@ -323,7 +317,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
               onTap: _wizard,
             ),
             _row(
-              icon: CupertinoIcons.sparkles,
+              icon: LucideIcons.sparkles,
               title: c.helper,
               subtitle: c.helperLine(s),
               value: c.helperValue(s),
@@ -332,7 +326,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
             ),
           ],
           _row(
-            icon: CupertinoIcons.device_phone_portrait,
+            icon: LucideIcons.smartphone,
             title: c.systemVersion,
             subtitle: tooOld ? c.tooOldLine : c.versionLine(s.apiLevel),
             value: tooOld
@@ -355,7 +349,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
           padding: const EdgeInsets.fromLTRB(32, 0, 32, 10),
           child: Text(
             c.actionFailed,
-            style: const TextStyle(color: Nova.red, fontSize: 13),
+            style: TextStyle(color: Nova.red, fontSize: 13),
           ),
         ),
       if (!tooOld) ...[
@@ -365,7 +359,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
           footer: c.usageNote,
           children: [
             _row(
-              icon: CupertinoIcons.arrow_2_circlepath,
+              icon: LucideIcons.refreshCw,
               title: c.repair,
               subtitle: c.repairSub,
               value: '',
@@ -375,7 +369,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
             NovaTile(
               surface: Nova.sheetCell,
               leading: NovaIconTile(
-                CupertinoIcons.xmark_circle,
+                LucideIcons.circleX,
                 color: s.paired ? Nova.red : Nova.tertiary,
               ),
               title: c.unpair,
@@ -410,26 +404,18 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
         const SizedBox(height: 4),
         Text(
           c.experimentalBody,
-          style: const TextStyle(
-            color: Nova.secondary,
-            fontSize: 13,
-            height: 1.4,
-          ),
+          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
         ),
         const SizedBox(height: 8),
         if (s.experimentalAck)
           Row(
             children: [
-              const Icon(
-                CupertinoIcons.checkmark_alt,
-                size: 16,
-                color: Nova.mint,
-              ),
+              Icon(LucideIcons.check, size: 16, color: Nova.accent),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   c.experimentalAcked,
-                  style: const TextStyle(color: Nova.mint, fontSize: 13),
+                  style: TextStyle(color: Nova.accent, fontSize: 13),
                 ),
               ),
             ],
@@ -477,7 +463,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
               const SizedBox(height: 4),
               Text(
                 copy.body,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Nova.secondary,
                   fontSize: 13,
                   height: 1.4,
@@ -523,7 +509,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   )
-                : const NovaIconTile(CupertinoIcons.checkmark_shield),
+                : const NovaIconTile(LucideIcons.shieldCheck),
             title: selfChecking
                 ? c.selfCheckRunning
                 : results == null
@@ -535,7 +521,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
             NovaTile(
               surface: Nova.sheetCell,
               title: selfCheckError!,
-              leading: const NovaIconTile(CupertinoIcons.info),
+              leading: const NovaIconTile(LucideIcons.info),
             ),
           for (final r in rows)
             NovaTile(
@@ -548,7 +534,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
                 c.selfCheckStatus(selfCheckOutcome(r)),
                 style: TextStyle(
                   color: switch (selfCheckOutcome(r)) {
-                    SelfCheckOutcome.pass => Nova.mint,
+                    SelfCheckOutcome.pass => Nova.accent,
                     SelfCheckOutcome.partial => Nova.amber,
                     SelfCheckOutcome.fail => Nova.red,
                     SelfCheckOutcome.skipped => Nova.tertiary,
@@ -561,7 +547,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
             NovaTile(
               key: const ValueKey('phone-selfcheck-copy'),
               surface: Nova.sheetCell,
-              leading: const NovaIconTile(CupertinoIcons.doc_on_clipboard),
+              leading: const NovaIconTile(LucideIcons.clipboardCopy),
               title: reportCopied ? c.selfCheckCopied : c.selfCheckCopy,
               onTap: () => _copyReport(s, rows),
             ),

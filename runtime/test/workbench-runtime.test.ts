@@ -50,12 +50,12 @@ function scripted(reply:(request:Request,step:number)=>Reply|Promise<Reply>){
 async function until<T>(read:()=>T,predicate:(value:T)=>boolean):Promise<T>{
  for(let count=0;count<500;count++){const value=read();if(predicate(value))return value;await new Promise(resolve=>setTimeout(resolve,10))}throw Error('state wait expired')
 }
-async function fixture(reply:(request:Request,step:number)=>Reply|Promise<Reply>,approval:'ask'|'never'='ask',factory?:CascadedLlmFactory,computerSession?:Parameters<typeof createWorkbenchRuntime>[0]['computerSession'],reasoning?:boolean,telemetry?:Parameters<typeof createWorkbenchRuntime>[0]['telemetry']){
+async function fixture(reply:(request:Request,step:number)=>Reply|Promise<Reply>,approval:'ask'|'never'='ask',factory?:CascadedLlmFactory,computerSession?:Parameters<typeof createWorkbenchRuntime>[0]['computerSession'],reasoning?:boolean,telemetry?:Parameters<typeof createWorkbenchRuntime>[0]['telemetry'],localModel?:boolean){
  const root=await mkdtemp(join(await realpath(tmpdir()),'nova-loop-')),script=scripted(reply),invocations:{name:string;arguments:Record<string,JsonValue>}[]=[],frames:Record<string,unknown>[]=[]
  const host=new PersonalAgentHost({path:join(root,'personal.json'),userScope:'local-test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
  const bridge:NonNullable<ConversationRuntime['toolBridge']>={tools:[{name:'monitor',parameters:{type:'object'}},{name:'dispatch',parameters:{type:'object',properties:{executor:{enum:['codex']}}}}],readonlyNames:['monitor'],origin:()=>Promise.resolve('memory:test-user'),invoke:(_text,call,_signal,grant)=>{invocations.push(call);if(call.name!=='dispatch'||!grant)return Promise.resolve({accepted:true});const delegate_id='fixture-work-'+invocations.length;return host.tasks.bindWork(grant.fence,delegate_id).then(()=>({accepted:true,delegate_id}))}}
  const plain:ConversationRuntime={runTurn:()=>Promise.resolve({assistant:'chat'}),close:()=>Promise.resolve(),toolBridge:bridge}
- const runtime=()=>host.setConversationRuntime(async(conversation,emit,_mode,lifetime)=>conversation.kind==='build'||conversation.mode==='plan'?createWorkbenchRuntime({...(telemetry?{telemetry}:{}),conversation,host,factory:factory??script.factory,createBridge:()=>Promise.resolve(plain),emit,lifetime:lifetime??new AbortController().signal,language:'zh-CN',approval:()=>host.localToolApproval??approval,...(computerSession?{computerSession}:{}),...(reasoning===undefined?{}:{reasoning})}):plain,frame=>frames.push(frame))
+ const runtime=()=>host.setConversationRuntime(async(conversation,emit,_mode,lifetime)=>conversation.kind==='build'||conversation.mode==='plan'?createWorkbenchRuntime({...(telemetry?{telemetry}:{}),conversation,host,factory:factory??script.factory,createBridge:()=>Promise.resolve(plain),emit,lifetime:lifetime??new AbortController().signal,language:'zh-CN',approval:()=>host.localToolApproval??approval,...(computerSession?{computerSession}:{}),...(reasoning===undefined?{}:{reasoning}),...(localModel?{localModel}:{})}):plain,frame=>frames.push(frame))
  let request=0
  const raw=(method:string,params:Record<string,unknown>={},local=true)=>host.command({type:'personal.command',request_id:'r'+request++,method,params},{client_id:local?'desktop:local':'remote:test'}) as Promise<{ok:boolean;error?:string;data:unknown}>
  const command=async(method:string,params:Record<string,unknown>={})=>{const result=await raw(method,params);if(!result.ok)throw Error(result.error);return result.data}
@@ -725,6 +725,19 @@ test('Build computer observation and verification gates survive calls and preser
  }finally{await f.close()}
 })
 
+test('a local model gets only the local tool set in Build and Plan, without computer use',{skip:!supported},async()=>{
+ const f=await fixture(()=>({text:'done'}),'never',undefined,undefined,undefined,undefined,true)
+ f.host.computerUseState=()=>({enabled:true,direct:true})
+ try{
+  await f.command('conversations.mode',{id:'chat:main',mode:'plan'})
+  await f.host.submitConversationText('chat:main','先帮我想想方案',undefined,undefined,{local_desktop:true});await f.host.waitConversation('chat:main')
+  assert.deepEqual(f.script.requests.at(-1)?.tools.map(tool=>tool.name),['publish_plan'],'monitor is read-only but not in the local set')
+  const id=await f.build();await f.host.waitConversation(id)
+  assert.deepEqual(f.script.requests.at(-1)?.tools.map(tool=>tool.name).sort(),['file_edit','file_read','file_write','finish_build','shell_execute'])
+  assert.doesNotMatch(JSON.stringify(f.script.requests.at(-1)),/computer_screenshot|Computer Use/u,'no instructions for tools that were withheld')
+ }finally{await f.close()}
+})
+
 test('自动批准 (never) also approves the Build computer connection',{skip:!supported,timeout:10000},async()=>{
  let connected=false,actions=0
  const f=await fixture((_request,step)=>step===0?{call:{name:'computer_screenshot',arguments:{}}}:step===1?{call:{name:'computer_click',arguments:{observationId:'test-observation',x:0,y:0}}}:{text:'done'},
@@ -1019,6 +1032,7 @@ test('finished Build remains locked after restart',{skip:!supported},async()=>{
 test('direct Build admits one concurrent request without a plan and retains project context',{skip:!supported},async()=>{
  const f=await fixture(async request=>{await new Promise<void>(resolve=>request.signal.addEventListener('abort',()=>resolve(),{once:true}));return {text:'stopped'}})
  try{
+  assert.equal((await f.raw('identity.configure',{assistant_name:'小星'})).ok,true)
   assert.equal((await f.raw('build.begin',{text:'work',project:join(f.root,'missing')})).ok,false)
   const release=await acquireTaskResources([projectResourceKey(f.root)],new AbortController().signal)
   try{assert.equal((await f.raw('build.begin',{text:'work',project:f.root})).error,'project_busy')}finally{release()}
@@ -1029,6 +1043,7 @@ test('direct Build admits one concurrent request without a plan and retains proj
   await until(()=>f.script.requests.length,count=>count>0)
   assert.equal(buildView(f.host,id).plan_id,undefined)
   assert.deepEqual(JSON.parse(f.script.requests[0]!.workspaceContext!),{project:f.root})
+  assert.match(f.script.requests[0]!.responseAdaptation!,/"assistant_name":"小星"/u)
   assert.equal((await f.raw('build.begin',{text:'duplicate',project:f.root})).error,'build_stop_required')
   assert.notEqual((await f.raw('conversations.voice',{id,enabled:true})).error,'build_stop_required')
   const other=await f.raw('conversations.select',{id:'chat:main'})
@@ -1109,6 +1124,14 @@ test('direct Build instructions skip planning but retain approval and completion
  assert.match(direct,/Do not first produce a plan/);assert.match(direct,/missing information blocks/);assert.match(direct,/Approval is enforced by the host/);assert.match(direct,/finish_build/)
  assert.doesNotMatch(direct,/executing the user-confirmed plan/)
  assert.match(workbenchInstructions('build','en',true),/executing the user-confirmed plan/)
+})
+
+test('local-model workbench prompts say what is missing and where to switch, and only then',()=>{
+ for(const mode of ['plan','build'] as const){
+  assert.doesNotMatch(workbenchInstructions(mode,'zh-CN'),/本地模型/u)
+  assert.match(workbenchInstructions(mode,'zh-CN',true,true),/没有电脑操作、定时任务/u)
+  assert.match(workbenchInstructions(mode,'en',true,true),/Task execution and conversation/u)
+ }
 })
 
 for(const mode of ['plan','build'] as const)test(`Workbench previews grow and Build records narration before tools (${mode})`, {skip:mode==='build'&&!supported}, async () => {

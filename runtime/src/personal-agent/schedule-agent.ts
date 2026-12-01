@@ -19,6 +19,8 @@ export class ScheduleAgentController{
   if(writing&&(!refs.includes(turn.origin_ref)||sources.length!==new Set(refs).size))throw Error('invalid_source_refs')
   const {operation,...parameters}=args,params={...parameters};delete (params as {source_refs?:unknown}).source_refs
   let allowed
+  // An unknown rule is rejected before the judge is asked about it.
+  if('id'in args)this.host.schedules.get(args.id)
   if(writing){
    const schema=z.toJSONSchema(decisionSchema) as unknown as Readonly<Record<string,JsonValue>>
    const response=await this.gateway.complete({model:this.model,signal:AbortSignal.timeout(20000),jsonSchema:schema,

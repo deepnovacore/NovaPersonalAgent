@@ -40,9 +40,17 @@ internal class VoiceCallOverlay(
         android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES)
         android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar)
     private val dark get() = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-    private val surface get() = if (dark) Color.rgb(30, 39, 35) else Color.WHITE
-    private val ink get() = if (dark) Color.rgb(237, 245, 240) else INK
-    private val controlFill get() = if (dark) Color.rgb(52, 65, 58) else Color.rgb(230, 240, 234)
+    // Nova tokens (clients/flutter/lib/ui/theme.dart): surface, ink, inset, separator.
+    private val surface get() = if (dark) Color.rgb(23, 27, 33) else Color.WHITE
+    private val ink get() = if (dark) Color.rgb(230, 233, 238) else INK
+    private val controlFill get() = if (dark) Color.rgb(30, 35, 43) else Color.rgb(238, 241, 245)
+    private val line get() = if (dark) Color.rgb(42, 49, 59) else Color.rgb(221, 226, 234)
+    // Status colours follow the app's dark tokens so they keep contrast on dark fills.
+    private val liveRing get() = if (dark) Color.rgb(129, 140, 248) else LIVE_RING
+    private val ok get() = if (dark) Color.rgb(76, 194, 122) else OK
+    private val star get() = if (dark) Color.rgb(242, 169, 59) else STAR
+    private val mutedInk get() = if (dark) Color.rgb(255, 123, 114) else MUTED_RED
+    private val avatarWash get() = if (dark) Color.rgb(36, 48, 69) else Color.rgb(228, 237, 254)
     private val windows = context.getSystemService(WindowManager::class.java)
     private val density get() = context.resources.displayMetrics.density
     private fun dp(n: Int) = (n * density).toInt()
@@ -102,7 +110,7 @@ internal class VoiceCallOverlay(
         }
         bubble.addView(avatarView(), FrameLayout.LayoutParams(dp(ORB - 8), dp(ORB - 8), Gravity.CENTER))
         val progressRing = object : View(context) {
-            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(3).toFloat(); color = LIVE_RING; strokeCap = Paint.Cap.ROUND }
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(3).toFloat(); color = liveRing; strokeCap = Paint.Cap.ROUND }
             override fun onDraw(canvas: Canvas) {
                 if (task?.status == "running") {
                     val inset = dp(2).toFloat()
@@ -156,7 +164,7 @@ internal class VoiceCallOverlay(
     }
 
     private fun avatarView(): ImageView = ImageView(context).apply {
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(190, 232, 212)) }
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(avatarWash) }
         outlineProvider = ViewOutlineProvider.BACKGROUND
         clipToOutline = true
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -212,7 +220,7 @@ internal class VoiceCallOverlay(
         // IconDrawable owns its size; theme padding would shrink the glyph twice.
         setPadding(0, 0, 0, 0)
         // The circle is drawn at its visual size while the view (touch target) may be larger.
-        background = RippleDrawable(ColorStateList.valueOf(Color.argb(40, 40, 80, 60)),
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(40, 47, 98, 222)),
             fill?.let { CircleDrawable(it, visual) }, CircleDrawable(Color.WHITE, visual))
         setOnClickListener { clicked() }
     }
@@ -224,7 +232,7 @@ internal class VoiceCallOverlay(
         preview = null
         val current = task
         // Collapsed it is only the floating portrait; the capsule appears with the controls.
-        box.background = if (expanded) GradientDrawable().apply { setColor(surface); setStroke(dp(1), Color.rgb(226, 233, 229))
+        box.background = if (expanded) GradientDrawable().apply { setColor(surface); setStroke(dp(1), line)
             cornerRadius = dp(if (current != null) CARD_RADIUS else (ORB + 2 * PAD) / 2).toFloat() } else null
         box.elevation = if (expanded) dp(6).toFloat() else 0f
         if (expanded && current != null) {
@@ -297,8 +305,8 @@ internal class VoiceCallOverlay(
         } else { progressAnimator?.cancel(); progressAnimator = null; progress?.invalidate() }
         when {
             callActive && !muted -> startPulse() // Privacy indicator must survive task status changes.
-            task?.status == "needs_user" -> startPulse(Color.rgb(235, 145, 45))
-            task?.status == "done" -> orbRing?.setStroke(dp(3), LIVE_RING)
+            task?.status == "needs_user" -> startPulse(star)
+            task?.status == "done" -> orbRing?.setStroke(dp(3), ok)
             task?.status == "failed" -> orbRing?.setStroke(dp(3), END_RED)
             callActive -> orbRing?.setStroke(dp(3), MUTED_RING)
             else -> orbRing?.setStroke(0, Color.TRANSPARENT)
@@ -324,13 +332,13 @@ internal class VoiceCallOverlay(
         muteButton?.apply {
             val label = if (muted) { if (zh) "取消静音" else "Unmute" } else { if (zh) "静音" else "Mute" }
             contentDescription = label
-            setImageDrawable(IconDrawable(if (muted) Icon.MIC_OFF else Icon.MIC, if (muted) MUTED_RED else ink, dp(2).toFloat() * 0.85f, glyph = muteGlyph))
+            setImageDrawable(IconDrawable(if (muted) Icon.MIC_OFF else Icon.MIC, if (muted) mutedInk else ink, dp(2).toFloat() * 0.85f, glyph = muteGlyph))
         }
         relayout()
     }
 
     /** Live ring breathes while the microphone is open; it holds still when muted. */
-    private fun startPulse(color: Int = LIVE_RING) {
+    private fun startPulse(color: Int = liveRing) {
         val ring = orbRing ?: return
         if (pulse?.isRunning == true) return
         pulse = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -510,10 +518,13 @@ internal class VoiceCallOverlay(
         const val AVATAR_CAP = 256
         const val FRAME_CAP = 512
         const val DISPLAY_ASPECT = 1200f / 2670f
-        val INK = Color.rgb(29, 45, 39)
-        val LIVE_RING = Color.rgb(76, 175, 125)
+        val INK = Color.rgb(27, 32, 39)
+        /** Nova voice (iris): the live call ring. */
+        val LIVE_RING = Color.rgb(90, 95, 214)
+        val OK = Color.rgb(30, 122, 58)
+        val STAR = Color.rgb(242, 154, 31)
         val MUTED_RING = Color.rgb(176, 181, 186)
-        val MUTED_RED = Color.rgb(200, 84, 80)
+        val MUTED_RED = Color.rgb(180, 35, 24)
         val END_RED = Color.rgb(214, 69, 65)
     }
 }

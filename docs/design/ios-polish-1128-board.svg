@@ -1,0 +1,542 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1720 2930" width="1720" height="2930" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'SF Pro Text', sans-serif">
+<defs><filter id="sh" x="-3%" y="-3%" width="106%" height="106%"><feDropShadow dx="0" dy="3" stdDeviation="7" flood-color="#0F172A" flood-opacity="0.06"/></filter><filter id="ph" x="-8%" y="-5%" width="116%" height="112%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#0F172A" flood-opacity="0.13"/></filter><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#2F62DE"/></marker></defs>
+<rect x="0" y="0" width="1720" height="2930" rx="0" fill="#F6F7F9"/>
+<text x="48" y="64" font-size="28" fill="#1B2027" font-weight="700" text-anchor="start">iOS 体验打磨 · 11-28 实测反馈 · 设计 board</text>
+<text x="48" y="96" font-size="15" fill="#4F5863" font-weight="400" text-anchor="start">B 部分界面改动：每块左边是「现在」，右边是「改后」。啾啾只是示例人设名。配色是 dev 的 Nova token（浅色）。</text>
+<g filter="url(#sh)">
+<rect x="40" y="130" width="800" height="880" rx="18" fill="#FFFFFF" stroke="#E3E7ED" stroke-width="1"/>
+</g>
+<rect x="64" y="152" width="44" height="24" rx="12" fill="#E4EDFE"/>
+<text x="86" y="169" font-size="13" fill="#1F4FC4" font-weight="700" text-anchor="middle">B1</text>
+<text x="120" y="170" font-size="19" fill="#1B2027" font-weight="700" text-anchor="start">目标/任务：头部合成一行，作品搜索收到右上角</text>
+<g filter="url(#ph)">
+<rect x="100" y="240" width="300" height="600" rx="34" fill="#FFFFFF" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="126" y="268" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="354" y="258" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="216.0" y="210" width="68" height="22" rx="11" fill="#FDECEC"/>
+<text x="250.0" y="226" font-size="12" fill="#B42318" font-weight="600" text-anchor="middle">现在</text>
+<circle cx="134" cy="304" r="16" fill="#F3F5F8"/>
+<line x1="127" y1="299" x2="141" y2="299" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="127" y1="304" x2="141" y2="304" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="127" y1="309" x2="141" y2="309" stroke="#1B2027" stroke-width="1.6"/>
+<text x="124" y="352" font-size="17" fill="#1B2027" font-weight="700" text-anchor="start">目标</text>
+<text x="176" y="352" font-size="15" fill="#656E79" font-weight="400" text-anchor="start">待办</text>
+<text x="228" y="352" font-size="15" fill="#656E79" font-weight="400" text-anchor="start">想法</text>
+<circle cx="138" cy="364" r="2.5" fill="#2F62DE"/>
+<rect x="114" y="322" width="272" height="52" rx="10" fill="none" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="380" y="390" font-size="11" fill="#B42318" font-weight="400" text-anchor="end">两行：菜单一行，标签又一行</text>
+<circle cx="250" cy="490" r="34" fill="#F3F5F8"/>
+<text x="250" y="560" font-size="15" fill="#1B2027" font-weight="700" text-anchor="middle">还没定目标呢</text>
+<rect x="170" y="590" width="160" height="36" rx="18.0" fill="#2F62DE"/>
+<text x="250.0" y="613.0" font-size="13.5" fill="#FFFFFF" font-weight="600" text-anchor="middle">和啾啾聊聊</text>
+<rect x="114" y="770" width="272" height="50" rx="25" fill="#FFFFFF" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="133.2" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="141.2" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">时间线</text>
+<rect x="187.6" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="195.6" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">任务</text>
+<rect x="242.0" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="250.0" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">啾啾</text>
+<rect x="296.4" y="778" width="16" height="14" rx="4" fill="none" stroke="#2F62DE" stroke-width="1.6"/>
+<text x="304.4" y="808" font-size="9.5" fill="#2F62DE" font-weight="600" text-anchor="middle">目标</text>
+<rect x="350.79999999999995" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="358.79999999999995" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">我的</text>
+<g filter="url(#ph)">
+<rect x="480" y="240" width="300" height="600" rx="34" fill="#FFFFFF" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="506" y="268" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="734" y="258" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="596.0" y="210" width="68" height="22" rx="11" fill="#E7F5EC"/>
+<text x="630.0" y="226" font-size="12" fill="#1E7A3A" font-weight="600" text-anchor="middle">改后</text>
+<circle cx="514" cy="304" r="16" fill="#F3F5F8"/>
+<line x1="507" y1="299" x2="521" y2="299" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="507" y1="304" x2="521" y2="304" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="507" y1="309" x2="521" y2="309" stroke="#1B2027" stroke-width="1.6"/>
+<rect x="550" y="289" width="160" height="30" rx="9" fill="#EEF1F5"/>
+<rect x="552.0" y="291" width="49.333333333333336" height="26" rx="7" fill="#FFFFFF" stroke="#D5DBE4" stroke-width="0.8"/>
+<text x="576.6666666666666" y="308.5" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="middle">目标</text>
+<text x="630.0" y="308.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">待办</text>
+<text x="683.3333333333333" y="308.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">想法</text>
+<circle cx="630" cy="390" r="34" fill="#F3F5F8"/>
+<text x="630" y="458" font-size="15" fill="#1B2027" font-weight="700" text-anchor="middle">还没定目标呢</text>
+<text x="630" y="480" font-size="12" fill="#4F5863" font-weight="400" text-anchor="middle">说说最近想做成的一件事？</text>
+<rect x="550" y="500" width="160" height="36" rx="18.0" fill="#2F62DE"/>
+<text x="630.0" y="523.0" font-size="13.5" fill="#FFFFFF" font-weight="600" text-anchor="middle">和啾啾聊聊</text>
+<rect x="494" y="770" width="272" height="50" rx="25" fill="#FFFFFF" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="513.2" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="521.2" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">时间线</text>
+<rect x="567.6" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="575.6" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">任务</text>
+<rect x="622.0" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="630.0" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">啾啾</text>
+<rect x="676.4" y="778" width="16" height="14" rx="4" fill="none" stroke="#2F62DE" stroke-width="1.6"/>
+<text x="684.4" y="808" font-size="9.5" fill="#2F62DE" font-weight="600" text-anchor="middle">目标</text>
+<rect x="730.8" y="778" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="738.8" y="808" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">我的</text>
+<path d="M414 540 L466 540" stroke="#2F62DE" stroke-width="2" marker-end="url(#ar)" fill="none"/>
+<rect x="492" y="580" width="276" height="150" rx="14" fill="#FFFFFF" stroke="#2F62DE" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="504" y="600" font-size="11.5" fill="#1F4FC4" font-weight="600" text-anchor="start">任务页同一行（选中「作品」时）</text>
+<circle cx="518" cy="626" r="16" fill="#F3F5F8"/>
+<line x1="511" y1="621" x2="525" y2="621" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="511" y1="626" x2="525" y2="626" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="511" y1="631" x2="525" y2="631" stroke="#1B2027" stroke-width="1.6"/>
+<rect x="544" y="611" width="150" height="30" rx="9" fill="#EEF1F5"/>
+<text x="569.0" y="630.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">全部</text>
+<text x="619.0" y="630.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">定时</text>
+<rect x="646.0" y="613" width="46.0" height="26" rx="7" fill="#FFFFFF" stroke="#D5DBE4" stroke-width="0.8"/>
+<text x="669.0" y="630.5" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="middle">作品</text>
+<circle cx="742" cy="627" r="16" fill="#F3F5F8"/>
+<circle cx="740" cy="625" r="6" fill="none" stroke="#1B2027" stroke-width="1.8"/><line x1="744.5" y1="629.5" x2="749" y2="634" stroke="#1B2027" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="502" y="652" width="62" height="64" rx="12" fill="#F3F5F8"/>
+<rect x="524.0" y="662" width="18" height="16" rx="4" fill="none" stroke="#2F62DE" stroke-width="1.8"/>
+<text x="533.0" y="694" font-size="11.5" fill="#1B2027" font-weight="400" text-anchor="middle">网页</text>
+<text x="533.0" y="708" font-size="10" fill="#4F5863" font-weight="400" text-anchor="middle">2</text>
+<rect x="568" y="652" width="62" height="64" rx="12" fill="#5A5FD622" stroke="#5A5FD6" stroke-width="1.5"/>
+<rect x="590.0" y="662" width="18" height="16" rx="4" fill="none" stroke="#5A5FD6" stroke-width="1.8"/>
+<text x="599.0" y="694" font-size="11.5" fill="#1B2027" font-weight="600" text-anchor="middle">文档</text>
+<text x="599.0" y="708" font-size="10" fill="#5A5FD6" font-weight="400" text-anchor="middle">3</text>
+<rect x="634" y="652" width="62" height="64" rx="12" fill="#F3F5F8"/>
+<rect x="656.0" y="662" width="18" height="16" rx="4" fill="none" stroke="#1E7A3A" stroke-width="1.8"/>
+<text x="665.0" y="694" font-size="11.5" fill="#1B2027" font-weight="400" text-anchor="middle">表格</text>
+<text x="665.0" y="708" font-size="10" fill="#4F5863" font-weight="400" text-anchor="middle">0</text>
+<rect x="700" y="652" width="62" height="64" rx="12" fill="#F3F5F8"/>
+<rect x="722.0" y="662" width="18" height="16" rx="4" fill="none" stroke="#F29A1F" stroke-width="1.8"/>
+<text x="731.0" y="694" font-size="11.5" fill="#1B2027" font-weight="400" text-anchor="middle">图片</text>
+<text x="731.0" y="708" font-size="10" fill="#4F5863" font-weight="400" text-anchor="middle">1</text>
+<circle cx="84" cy="894" r="2.5" fill="#2F62DE"/>
+<text x="94" y="898" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">给 NovaPageBar 加一个居中位：目标页放「目标/待办/想法」，任务页放「全部/定时/作品」，样式相同。</text>
+<circle cx="84" cy="916" r="2.5" fill="#2F62DE"/>
+<text x="94" y="920" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">页面里原来那一行标签去掉，内容上移约 44pt。</text>
+<circle cx="84" cy="938" r="2.5" fill="#2F62DE"/>
+<text x="94" y="942" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">作品页：搜索改成右上角的放大镜，点开在原位展开输入框；四个类型方块就是过滤，带数量。</text>
+<circle cx="84" cy="960" r="2.5" fill="#2F62DE"/>
+<text x="94" y="964" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">选中某一类后，右上角的放大镜只在这一类里搜。</text>
+<g filter="url(#sh)">
+<rect x="880" y="130" width="800" height="880" rx="18" fill="#FFFFFF" stroke="#E3E7ED" stroke-width="1"/>
+</g>
+<rect x="904" y="152" width="44" height="24" rx="12" fill="#E4EDFE"/>
+<text x="926" y="169" font-size="13" fill="#1F4FC4" font-weight="700" text-anchor="middle">B7</text>
+<text x="960" y="170" font-size="19" fill="#1B2027" font-weight="700" text-anchor="start">资讯：关注词从「输入框」改成「挑选 + 补充」</text>
+<g filter="url(#ph)">
+<rect x="940" y="240" width="300" height="600" rx="34" fill="#FFFFFF" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="966" y="268" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="1194" y="258" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="1056.0" y="210" width="68" height="22" rx="11" fill="#FDECEC"/>
+<text x="1090.0" y="226" font-size="12" fill="#B42318" font-weight="600" text-anchor="middle">现在</text>
+<text x="960" y="316" font-size="20" fill="#1B2027" font-weight="700" text-anchor="start">资讯</text>
+<rect x="956" y="334" width="268" height="44" rx="10" fill="#F3F5F8"/>
+<text x="968" y="361" font-size="13" fill="#656E79" font-weight="400" text-anchor="start">关注方向  添加关注词</text>
+<text x="1204" y="362" font-size="18" fill="#1B2027" font-weight="400" text-anchor="middle">+</text>
+<rect x="952" y="328" width="276" height="56" rx="10" fill="none" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="1220" y="400" font-size="11" fill="#B42318" font-weight="400" text-anchor="end">一上来就要用户自己想词</text>
+<rect x="960" y="430" width="260" height="12" rx="4" fill="#EEF1F5"/>
+<rect x="960" y="450" width="210" height="10" rx="4" fill="#F3F5F8"/>
+<rect x="960" y="468" width="180" height="10" rx="4" fill="#F3F5F8"/>
+<rect x="960" y="510" width="260" height="12" rx="4" fill="#EEF1F5"/>
+<rect x="960" y="530" width="210" height="10" rx="4" fill="#F3F5F8"/>
+<rect x="960" y="548" width="180" height="10" rx="4" fill="#F3F5F8"/>
+<rect x="960" y="590" width="260" height="12" rx="4" fill="#EEF1F5"/>
+<rect x="960" y="610" width="210" height="10" rx="4" fill="#F3F5F8"/>
+<rect x="960" y="628" width="180" height="10" rx="4" fill="#F3F5F8"/>
+<rect x="960" y="670" width="260" height="12" rx="4" fill="#EEF1F5"/>
+<rect x="960" y="690" width="210" height="10" rx="4" fill="#F3F5F8"/>
+<rect x="960" y="708" width="180" height="10" rx="4" fill="#F3F5F8"/>
+<g filter="url(#ph)">
+<rect x="1320" y="240" width="300" height="600" rx="34" fill="#FFFFFF" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="1346" y="268" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="1574" y="258" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="1436.0" y="210" width="68" height="22" rx="11" fill="#E7F5EC"/>
+<text x="1470.0" y="226" font-size="12" fill="#1E7A3A" font-weight="600" text-anchor="middle">改后</text>
+<text x="1340" y="316" font-size="20" fill="#1B2027" font-weight="700" text-anchor="start">资讯</text>
+<rect x="1338" y="334" width="51.0" height="28" rx="14" fill="#1B2027"/>
+<text x="1363.5" y="352.5" font-size="12.5" fill="#FFFFFF" font-weight="400" text-anchor="middle">全部</text>
+<rect x="1397.0" y="334" width="88.5" height="28" rx="14" fill="#EEF1F5"/>
+<text x="1441.25" y="352.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">AI 硬件</text>
+<rect x="1493.5" y="334" width="63.5" height="28" rx="14" fill="#EEF1F5"/>
+<text x="1525.25" y="352.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">新能源</text>
+<circle cx="1579.0" cy="348" r="14" fill="#EEF1F5"/>
+<text x="1579.0" y="353" font-size="16" fill="#1B2027" font-weight="500" text-anchor="middle">+</text>
+<rect x="1320" y="540" width="300" height="300" rx="0" fill="#0F172A" opacity="0.18"/>
+<rect x="1320" y="490" width="300" height="350" rx="26" fill="#F3F5F8"/>
+<rect x="1320" y="806" width="300" height="34" rx="0" fill="#F3F5F8"/>
+<rect x="1452.0" y="498" width="36" height="4" rx="2" fill="#DDE2EA"/>
+<text x="1340" y="532" font-size="16" fill="#1B2027" font-weight="700" text-anchor="start">关注什么？</text>
+<text x="1340" y="552" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">相关的会排在前面，最多 8 个</text>
+<text x="1340" y="582" font-size="11.5" fill="#656E79" font-weight="600" text-anchor="start">从最近的资讯里挑</text>
+<rect x="1338" y="592" width="76.0" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1376.0" y="610.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">+ 手机</text>
+<rect x="1422.0" y="592" width="88.5" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1466.25" y="610.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">+ 大模型</text>
+<rect x="1518.5" y="592" width="76.0" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1556.5" y="610.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">+ 苹果</text>
+<rect x="1338" y="628" width="76.0" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1376.0" y="646.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">+ 航天</text>
+<rect x="1422.0" y="628" width="88.5" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1466.25" y="646.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">+ 电动车</text>
+<rect x="1518.5" y="628" width="76.0" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1556.5" y="646.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">+ 芯片</text>
+<text x="1340" y="682" font-size="11.5" fill="#656E79" font-weight="600" text-anchor="start">已关注</text>
+<rect x="1338" y="692" width="126.0" height="28" rx="14" fill="#E4EDFE"/>
+<text x="1401.0" y="710.5" font-size="12.5" fill="#1F4FC4" font-weight="400" text-anchor="middle">AI 硬件  ×</text>
+<rect x="1472.0" y="692" width="101.0" height="28" rx="14" fill="#E4EDFE"/>
+<text x="1522.5" y="710.5" font-size="12.5" fill="#1F4FC4" font-weight="400" text-anchor="middle">新能源  ×</text>
+<rect x="1338" y="740" width="264" height="40" rx="10" fill="#FFFFFF"/>
+<text x="1352" y="765" font-size="13" fill="#656E79" font-weight="400" text-anchor="start">也可以自己写一个…</text>
+<rect x="1338" y="790" width="264" height="34" rx="17.0" fill="#2F62DE"/>
+<text x="1470.0" y="812.0" font-size="13.5" fill="#FFFFFF" font-weight="600" text-anchor="middle">好</text>
+<path d="M1254 540 L1306 540" stroke="#2F62DE" stroke-width="2" marker-end="url(#ar)" fill="none"/>
+<circle cx="924" cy="894" r="2.5" fill="#2F62DE"/>
+<text x="934" y="898" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">顶部只放关注词 chip（全部 · 词… · ＋），点 chip 过滤，长按删除。</text>
+<circle cx="924" cy="916" r="2.5" fill="#2F62DE"/>
+<text x="934" y="920" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">点 ＋ 弹出底部面板：先给从最近资讯里提出来的推荐词，点一下就加；自己写一个放在下面。</text>
+<circle cx="924" cy="938" r="2.5" fill="#2F62DE"/>
+<text x="934" y="942" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">已关注的词在面板里集中展示，× 即删。来源、开关之类的设置继续放在右上角「…」菜单里。</text>
+<circle cx="924" cy="960" r="2.5" fill="#2F62DE"/>
+<text x="934" y="964" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">截图里的旧输入框 dev 上已经去掉了，这一版在 dev 的 chip 行基础上改。</text>
+<g filter="url(#sh)">
+<rect x="40" y="1050" width="800" height="940" rx="18" fill="#FFFFFF" stroke="#E3E7ED" stroke-width="1"/>
+</g>
+<rect x="64" y="1072" width="44" height="24" rx="12" fill="#E4EDFE"/>
+<text x="86" y="1089" font-size="13" fill="#1F4FC4" font-weight="700" text-anchor="middle">B2–4</text>
+<text x="120" y="1090" font-size="19" fill="#1B2027" font-weight="700" text-anchor="start">通话设置：两种模式、标准命名、去掉「高级」</text>
+<g filter="url(#ph)">
+<rect x="100" y="1160" width="300" height="600" rx="34" fill="#F3F5F8" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="126" y="1188" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="354" y="1178" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="216.0" y="1130" width="68" height="22" rx="11" fill="#FDECEC"/>
+<text x="250.0" y="1146" font-size="12" fill="#B42318" font-weight="600" text-anchor="middle">现在</text>
+<text x="250.0" y="1224" font-size="15" fill="#1B2027" font-weight="700" text-anchor="middle">通话</text>
+<rect x="116" y="1244" width="268" height="30" rx="9" fill="#EEF1F5"/>
+<text x="160.66666666666666" y="1263.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">实时</text>
+<rect x="207.33333333333331" y="1246" width="85.33333333333333" height="26" rx="7" fill="#FFFFFF" stroke="#D5DBE4" stroke-width="0.8"/>
+<text x="249.99999999999997" y="1263.5" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="middle">分步</text>
+<text x="339.3333333333333" y="1263.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">本机离线</text>
+<rect x="112" y="1240" width="276" height="38" rx="10" fill="none" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="120" y="1310" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">听</text>
+<rect x="116" y="1320" width="268" height="96" rx="12" fill="#FFFFFF"/>
+<rect x="116" y="1320" width="268" height="44" rx="0" fill="none"/>
+<text x="130" y="1347.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">服务</text>
+<text x="356" y="1346.5" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="end">Gemini</text>
+<path d="M366 1337.0 L371 1342.0 L366 1347.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="130" y1="1364" x2="384" y2="1364" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="116" y="1364" width="268" height="52" rx="0" fill="none"/>
+<text x="130" y="1385" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">高级</text>
+<text x="130" y="1403" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">模型、服务地址</text>
+<path d="M366 1385.0 L371 1390.0 L366 1395.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<text x="120" y="1444" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">想</text>
+<rect x="116" y="1454" width="268" height="184" rx="12" fill="#FFFFFF"/>
+<rect x="116" y="1454" width="268" height="44" rx="0" fill="none"/>
+<text x="130" y="1481.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">语音对话模型</text>
+<text x="356" y="1480.5" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="end">OpenAI 兼容</text>
+<path d="M366 1471.0 L371 1476.0 L366 1481.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="130" y1="1498" x2="384" y2="1498" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="116" y="1498" width="268" height="44" rx="0" fill="none"/>
+<text x="130" y="1525.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">服务地址</text>
+<line x1="130" y1="1542" x2="384" y2="1542" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="116" y="1542" width="268" height="44" rx="0" fill="none"/>
+<text x="130" y="1569.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">模型</text>
+<line x1="130" y1="1586" x2="384" y2="1586" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="116" y="1586" width="268" height="52" rx="0" fill="none"/>
+<text x="130" y="1607" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">高级</text>
+<text x="130" y="1625" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">模型、服务地址</text>
+<path d="M366 1607.0 L371 1612.0 L366 1617.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<text x="120" y="1660" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">说</text>
+<rect x="116" y="1670" width="268" height="52" rx="12" fill="#FFFFFF"/>
+<rect x="116" y="1670" width="268" height="52" rx="0" fill="none"/>
+<text x="130" y="1691" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">用「朗读」的声音</text>
+<text x="130" y="1709" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">本机离线</text>
+<path d="M366 1691.0 L371 1696.0 L366 1701.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="112" y="1362" width="276" height="56" rx="10" fill="none" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="112" y="1584" width="276" height="56" rx="10" fill="none" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="382" y="1310" font-size="11" fill="#B42318" font-weight="400" text-anchor="end">「高级」到底管哪一段？</text>
+<g filter="url(#ph)">
+<rect x="480" y="1160" width="300" height="600" rx="34" fill="#F3F5F8" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="506" y="1188" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="734" y="1178" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="596.0" y="1130" width="68" height="22" rx="11" fill="#E7F5EC"/>
+<text x="630.0" y="1146" font-size="12" fill="#1E7A3A" font-weight="600" text-anchor="middle">改后</text>
+<text x="630.0" y="1224" font-size="15" fill="#1B2027" font-weight="700" text-anchor="middle">通话</text>
+<rect x="496" y="1244" width="268" height="30" rx="9" fill="#EEF1F5"/>
+<text x="563.0" y="1263.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">实时</text>
+<rect x="632.0" y="1246" width="130.0" height="26" rx="7" fill="#FFFFFF" stroke="#D5DBE4" stroke-width="0.8"/>
+<text x="697.0" y="1263.5" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="middle">分步</text>
+<rect x="496" y="1288" width="268" height="58" rx="12" fill="#E4EDFE" stroke="#2F62DE" stroke-width="1.2"/>
+<text x="510" y="1312" font-size="13.5" fill="#1F4FC4" font-weight="700" text-anchor="start">全部在这台手机上</text>
+<text x="510" y="1332" font-size="11.5" fill="#1F4FC4" font-weight="400" text-anchor="start">不联网 · 声音和文字都不出手机</text>
+<rect x="710" y="1306" width="40" height="24" rx="12" fill="#DDE2EA"/>
+<circle cx="722" cy="1318" r="10" fill="#FFFFFF"/>
+<text x="500" y="1372" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">语音识别 · 语音转文字</text>
+<rect x="496" y="1382" width="268" height="88" rx="12" fill="#FFFFFF"/>
+<rect x="496" y="1382" width="268" height="44" rx="0" fill="none"/>
+<text x="510" y="1409.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">服务</text>
+<text x="736" y="1408.5" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="end">Gemini</text>
+<path d="M746 1399.0 L751 1404.0 L746 1409.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="510" y1="1426" x2="764" y2="1426" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="496" y="1426" width="268" height="44" rx="0" fill="none"/>
+<text x="510" y="1453.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">模型与地址</text>
+<text x="736" y="1452.5" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="end">默认</text>
+<path d="M746 1443.0 L751 1448.0 L746 1453.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<text x="500" y="1492" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">对话模型</text>
+<rect x="496" y="1502" width="268" height="132" rx="12" fill="#FFFFFF"/>
+<rect x="496" y="1502" width="268" height="44" rx="0" fill="none"/>
+<text x="510" y="1529.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">服务</text>
+<text x="736" y="1528.5" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="end">OpenAI 兼容</text>
+<path d="M746 1519.0 L751 1524.0 L746 1529.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="510" y1="1546" x2="764" y2="1546" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="496" y="1546" width="268" height="44" rx="0" fill="none"/>
+<text x="510" y="1573.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">模型与地址</text>
+<text x="736" y="1572.5" font-size="12.5" fill="#884D07" font-weight="400" text-anchor="end">未填写</text>
+<path d="M746 1563.0 L751 1568.0 L746 1573.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="510" y1="1590" x2="764" y2="1590" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="496" y="1590" width="268" height="44" rx="0" fill="none"/>
+<text x="510" y="1617.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">密钥</text>
+<text x="736" y="1616.5" font-size="12.5" fill="#2F62DE" font-weight="400" text-anchor="end">去配置</text>
+<path d="M746 1607.0 L751 1612.0 L746 1617.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<text x="500" y="1656" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">语音合成 · 文字转语音</text>
+<rect x="496" y="1666" width="268" height="44" rx="12" fill="#FFFFFF"/>
+<rect x="496" y="1666" width="268" height="44" rx="0" fill="none"/>
+<text x="510" y="1693.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">用「朗读」的声音</text>
+<text x="736" y="1692.5" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="end">本机</text>
+<path d="M746 1683.0 L751 1688.0 L746 1693.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M414 1460 L466 1460" stroke="#2F62DE" stroke-width="2" marker-end="url(#ar)" fill="none"/>
+<circle cx="84" cy="1866" r="2.5" fill="#2F62DE"/>
+<text x="94" y="1870" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">只留「实时 / 分步」。「本机离线」改成分步顶部的一张高亮开关卡，打开后三段都切到本机（对话模型可选本机或云端）。</text>
+<circle cx="84" cy="1888" r="2.5" fill="#2F62DE"/>
+<text x="94" y="1892" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">改名：听 → 语音识别（语音转文字），想 → 对话模型，说 → 语音合成（文字转语音）。</text>
+<circle cx="84" cy="1910" r="2.5" fill="#2F62DE"/>
+<text x="94" y="1914" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">不再用通用的「高级」折叠：每段自己有一行「模型与地址」，点进去的页面标题写清是哪一段的。</text>
+<circle cx="84" cy="1932" r="2.5" fill="#2F62DE"/>
+<text x="94" y="1936" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">自定义服务（OpenAI 兼容）时，这一行显示「未填写」提示；费用说明只在页面底部写一次。</text>
+<g filter="url(#sh)">
+<rect x="880" y="1050" width="800" height="940" rx="18" fill="#FFFFFF" stroke="#E3E7ED" stroke-width="1"/>
+</g>
+<rect x="904" y="1072" width="44" height="24" rx="12" fill="#E4EDFE"/>
+<text x="926" y="1089" font-size="13" fill="#1F4FC4" font-weight="700" text-anchor="middle">B5</text>
+<text x="960" y="1090" font-size="19" fill="#1B2027" font-weight="700" text-anchor="start">分享给助手：原生分享页 + 能看懂的通知</text>
+<g filter="url(#ph)">
+<rect x="940" y="1160" width="300" height="600" rx="34" fill="#E9ECF1" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="966" y="1188" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="1194" y="1178" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="1056.0" y="1130" width="68" height="22" rx="11" fill="#FDECEC"/>
+<text x="1090.0" y="1146" font-size="12" fill="#B42318" font-weight="600" text-anchor="middle">现在</text>
+<rect x="940" y="1320" width="300" height="440" rx="26" fill="#FFFFFF"/>
+<text x="960" y="1356" font-size="15" fill="#1B2027" font-weight="600" text-anchor="start">交给 Nova</text>
+<rect x="960" y="1370" width="260" height="34" rx="8" fill="none" stroke="#C9CFD8" stroke-width="1"/>
+<text x="970" y="1392" font-size="12" fill="#656E79" font-weight="400" text-anchor="start">想让 Nova 做什么？可以不填</text>
+<rect x="960" y="1416" width="260" height="36" rx="18.0" fill="#2F62DE"/>
+<text x="1090.0" y="1439.0" font-size="13.5" fill="#FFFFFF" font-weight="600" text-anchor="middle">交给 Nova</text>
+<text x="1090.0" y="1476" font-size="13" fill="#2F62DE" font-weight="400" text-anchor="middle">取消</text>
+<rect x="954" y="1220" width="272" height="52" rx="14" fill="#FFFFFFEE" stroke="#DDE2EA" stroke-width="1"/>
+<text x="970" y="1242" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="start">Nova 收到了</text>
+<text x="970" y="1260" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">点开查看。</text>
+<rect x="950" y="1216" width="280" height="60" rx="14" fill="none" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="1090.0" y="1300" font-size="11" fill="#B42318" font-weight="400" text-anchor="middle">通知和分享页都不说收到了什么</text>
+<g filter="url(#ph)">
+<rect x="1320" y="1160" width="300" height="600" rx="34" fill="#E9ECF1" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="1346" y="1188" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="1574" y="1178" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="1436.0" y="1130" width="68" height="22" rx="11" fill="#E7F5EC"/>
+<text x="1470.0" y="1146" font-size="12" fill="#1E7A3A" font-weight="600" text-anchor="middle">改后</text>
+<rect x="1334" y="1208" width="272" height="60" rx="14" fill="#FFFFFFF2" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="1344" y="1220" width="30" height="30" rx="8" fill="#E4EDFE"/>
+<text x="1359" y="1240" font-size="12" fill="#1F4FC4" font-weight="700" text-anchor="middle">啾</text>
+<text x="1384" y="1232" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="start">啾啾收到了 报销说明.pdf</text>
+<text x="1384" y="1252" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">点开，一起看看。</text>
+<rect x="1320" y="1290" width="300" height="470" rx="26" fill="#F3F5F8"/>
+<text x="1340" y="1326" font-size="14" fill="#2F62DE" font-weight="400" text-anchor="start">取消</text>
+<text x="1470.0" y="1326" font-size="15" fill="#1B2027" font-weight="700" text-anchor="middle">交给啾啾</text>
+<text x="1600" y="1326" font-size="14" fill="#2F62DE" font-weight="700" text-anchor="end">发送</text>
+<line x1="1320" y1="1344" x2="1620" y2="1344" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="1336" y="1358" width="268" height="56" rx="12" fill="#FFFFFF"/>
+<rect x="1348" y="1368" width="36" height="36" rx="9" fill="#B4231822"/>
+<text x="1366" y="1391" font-size="9.5" fill="#B42318" font-weight="700" text-anchor="middle">PDF</text>
+<text x="1394" y="1382" font-size="13.5" fill="#1B2027" font-weight="600" text-anchor="start">报销说明.pdf</text>
+<text x="1394" y="1400" font-size="11" fill="#4F5863" font-weight="400" text-anchor="start">PDF · 1.2 MB</text>
+<rect x="1336" y="1426" width="268" height="110" rx="12" fill="#FFFFFF"/>
+<text x="1350" y="1452" font-size="13" fill="#656E79" font-weight="400" text-anchor="start">想让啾啾做什么？（可不填）</text>
+<rect x="1336" y="1552" width="76.0" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1374.0" y="1570.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">总结一下</text>
+<rect x="1420.0" y="1552" width="63.5" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1451.75" y="1570.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">帮我办</text>
+<rect x="1336" y="1588" width="51.0" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1361.5" y="1606.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">翻译</text>
+<rect x="1395.0" y="1588" width="63.5" height="28" rx="14" fill="#FFFFFF"/>
+<text x="1426.75" y="1606.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">先存着</text>
+<text x="1340" y="1650" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">不填就按「帮我看看，能办的直接办」处理</text>
+<path d="M1254 1460 L1306 1460" stroke="#2F62DE" stroke-width="2" marker-end="url(#ar)" fill="none"/>
+<circle cx="924" cy="1866" r="2.5" fill="#2F62DE"/>
+<text x="934" y="1870" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">用系统导航栏：取消 · 交给{名字} · 发送；上方先预览收到的东西（图片缩略图 / 文件卡 / 链接标题）。</text>
+<circle cx="924" cy="1888" r="2.5" fill="#2F62DE"/>
+<text x="934" y="1892" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">多行输入框，配几个快捷意图 chip，点一下填进去，可以再改。</text>
+<circle cx="924" cy="1910" r="2.5" fill="#2F62DE"/>
+<text x="934" y="1914" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">通知写清收到了什么：「啾啾收到了 报销说明.pdf」或「收到了 3 张图片」；点通知直接进入对话。</text>
+<circle cx="924" cy="1932" r="2.5" fill="#2F62DE"/>
+<text x="934" y="1936" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">聊天里这条消息显示成文件卡，点开用系统预览（A4 已完成）。</text>
+<g filter="url(#sh)">
+<rect x="40" y="1990" width="1640" height="900" rx="18" fill="#FFFFFF" stroke="#E3E7ED" stroke-width="1"/>
+</g>
+<rect x="64" y="2012" width="44" height="24" rx="12" fill="#E4EDFE"/>
+<text x="86" y="2029" font-size="13" fill="#1F4FC4" font-weight="700" text-anchor="middle">B6</text>
+<text x="120" y="2030" font-size="19" fill="#1B2027" font-weight="700" text-anchor="start">定时任务：在对话里建，手动添加留一个小入口</text>
+<g filter="url(#ph)">
+<rect x="100" y="2100" width="300" height="600" rx="34" fill="#7D828A" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="126" y="2128" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="354" y="2118" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="216.0" y="2070" width="68" height="22" rx="11" fill="#FDECEC"/>
+<text x="250.0" y="2086" font-size="12" fill="#B42318" font-weight="600" text-anchor="middle">现在</text>
+<rect x="118" y="2170" width="264" height="470" rx="20" fill="#FFFFFF"/>
+<text x="134" y="2204" font-size="16" fill="#1B2027" font-weight="700" text-anchor="start">手机定时任务</text>
+<text x="140" y="2250" font-size="13" fill="#4F5863" font-weight="400" text-anchor="start">名称</text>
+<line x1="140" y1="2262" x2="360" y2="2262" stroke="#DDE2EA" stroke-width="1"/>
+<text x="140" y="2302" font-size="13" fill="#4F5863" font-weight="400" text-anchor="start">具体要做什么</text>
+<line x1="140" y1="2314" x2="360" y2="2314" stroke="#DDE2EA" stroke-width="1"/>
+<text x="140" y="2354" font-size="13" fill="#4F5863" font-weight="400" text-anchor="start">每天 ▾</text>
+<line x1="140" y1="2366" x2="360" y2="2366" stroke="#DDE2EA" stroke-width="1"/>
+<text x="140" y="2406" font-size="13" fill="#4F5863" font-weight="400" text-anchor="start">时间 HH:mm  09:00</text>
+<line x1="140" y1="2418" x2="360" y2="2418" stroke="#DDE2EA" stroke-width="1"/>
+<text x="140" y="2458" font-size="13" fill="#4F5863" font-weight="400" text-anchor="start">时区  Asia/Shanghai</text>
+<line x1="140" y1="2470" x2="360" y2="2470" stroke="#DDE2EA" stroke-width="1"/>
+<text x="140" y="2530" font-size="13" fill="#1B2027" font-weight="400" text-anchor="start">本机事项</text>
+<text x="140" y="2570" font-size="13" fill="#1B2027" font-weight="400" text-anchor="start">工作区文件与命令</text>
+<rect x="320" y="2518" width="40" height="22" rx="11" fill="#DDE2EA"/>
+<rect x="320" y="2558" width="40" height="22" rx="11" fill="#DDE2EA"/>
+<text x="200" y="2620" font-size="13.5" fill="#2F62DE" font-weight="400" text-anchor="middle">取消</text>
+<rect x="250" y="2600" width="110" height="32" rx="16.0" fill="#2F62DE"/>
+<text x="305.0" y="2621.0" font-size="13.5" fill="#FFFFFF" font-weight="600" text-anchor="middle">授权并创建</text>
+<text x="250.0" y="2670" font-size="11" fill="#FFFFFF" font-weight="400" text-anchor="middle">表单全靠手填，和「围绕对话」相反</text>
+<g filter="url(#ph)">
+<rect x="500" y="2100" width="300" height="600" rx="34" fill="#FFFFFF" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="526" y="2128" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="754" y="2118" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="616.0" y="2070" width="68" height="22" rx="11" fill="#E7F5EC"/>
+<text x="650.0" y="2086" font-size="12" fill="#1E7A3A" font-weight="600" text-anchor="middle">改后 ①</text>
+<circle cx="534" cy="2164" r="16" fill="#F3F5F8"/>
+<line x1="527" y1="2159" x2="541" y2="2159" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="527" y1="2164" x2="541" y2="2164" stroke="#1B2027" stroke-width="1.6"/>
+<line x1="527" y1="2169" x2="541" y2="2169" stroke="#1B2027" stroke-width="1.6"/>
+<rect x="570" y="2149" width="160" height="30" rx="9" fill="#EEF1F5"/>
+<text x="596.6666666666666" y="2168.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">全部</text>
+<rect x="625.3333333333334" y="2151" width="49.333333333333336" height="26" rx="7" fill="#FFFFFF" stroke="#D5DBE4" stroke-width="0.8"/>
+<text x="650.0" y="2168.5" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="middle">定时</text>
+<text x="703.3333333333333" y="2168.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">作品</text>
+<text x="520" y="2216" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="start">跟啾啾说一句就能建，比如：</text>
+<rect x="516" y="2230" width="268" height="56" rx="12" fill="#F3F5F8"/>
+<text x="530" y="2252" font-size="11.5" fill="#2F62DE" font-weight="600" text-anchor="start">每天 08:00</text>
+<text x="530" y="2272" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">跟我说今天的日程和天气</text>
+<path d="M764 2253 L769 2258 L764 2263" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="516" y="2296" width="268" height="56" rx="12" fill="#F3F5F8"/>
+<text x="530" y="2318" font-size="11.5" fill="#2F62DE" font-weight="600" text-anchor="start">每周五 17:00</text>
+<text x="530" y="2338" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">帮我整理这周做了什么</text>
+<path d="M764 2319 L769 2324 L764 2329" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="516" y="2362" width="268" height="56" rx="12" fill="#F3F5F8"/>
+<text x="530" y="2384" font-size="11.5" fill="#2F62DE" font-weight="600" text-anchor="start">明天 10:00</text>
+<text x="530" y="2404" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">提醒我交报销</text>
+<path d="M764 2385 L769 2390 L764 2395" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="516" y="2428" width="268" height="56" rx="12" fill="#F3F5F8"/>
+<text x="530" y="2450" font-size="11.5" fill="#2F62DE" font-weight="600" text-anchor="start">每天 22:30</text>
+<text x="530" y="2470" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">帮我记一下今天的日记</text>
+<path d="M764 2451 L769 2456 L764 2461" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<text x="520" y="2520" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">已有的定时任务</text>
+<rect x="516" y="2530" width="268" height="52" rx="12" fill="#FFFFFF"/>
+<rect x="516" y="2530" width="268" height="52" rx="0" fill="none"/>
+<text x="530" y="2551" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">早间简报</text>
+<text x="530" y="2569" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">每天 08:00 · 下次 明天</text>
+<path d="M766 2551.0 L771 2556.0 L766 2561.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<text x="650.0" y="2612" font-size="13" fill="#2F62DE" font-weight="400" text-anchor="middle">手动添加</text>
+<rect x="514" y="2630" width="272" height="50" rx="25" fill="#FFFFFF" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="533.2" y="2638" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="541.2" y="2668" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">时间线</text>
+<rect x="587.6" y="2638" width="16" height="14" rx="4" fill="none" stroke="#2F62DE" stroke-width="1.6"/>
+<text x="595.6" y="2668" font-size="9.5" fill="#2F62DE" font-weight="600" text-anchor="middle">任务</text>
+<rect x="642.0" y="2638" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="650.0" y="2668" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">啾啾</text>
+<rect x="696.4" y="2638" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="704.4" y="2668" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">目标</text>
+<rect x="750.8" y="2638" width="16" height="14" rx="4" fill="none" stroke="#656E79" stroke-width="1.6"/>
+<text x="758.8" y="2668" font-size="9.5" fill="#656E79" font-weight="400" text-anchor="middle">我的</text>
+<g filter="url(#ph)">
+<rect x="900" y="2100" width="300" height="600" rx="34" fill="#FFFFFF" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="926" y="2128" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="1154" y="2118" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="1016.0" y="2070" width="68" height="22" rx="11" fill="#E7F5EC"/>
+<text x="1050.0" y="2086" font-size="12" fill="#1E7A3A" font-weight="600" text-anchor="middle">改后 ②</text>
+<text x="1050.0" y="2164" font-size="14" fill="#1B2027" font-weight="700" text-anchor="middle">啾啾</text>
+<rect x="984" y="2190" width="200" height="44" rx="16" fill="#E4EDFE"/>
+<text x="1170" y="2217" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="end">每天早上 8 点跟我说日程</text>
+<text x="920" y="2266" font-size="13" fill="#1B2027" font-weight="400" text-anchor="start">好，我按这样建一个，你确认一下：</text>
+<rect x="916" y="2284" width="268" height="236" rx="14" fill="#FFFFFF" stroke="#DDE2EA" stroke-width="1"/>
+<text x="932" y="2312" font-size="11.5" fill="#4F5863" font-weight="600" text-anchor="start">定时任务</text>
+<text x="932" y="2338" font-size="16" fill="#1B2027" font-weight="700" text-anchor="start">早间简报</text>
+<text x="932" y="2372" font-size="12" fill="#4F5863" font-weight="400" text-anchor="start">什么时候</text>
+<text x="1168" y="2372" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="end">每天 08:00</text>
+<text x="932" y="2402" font-size="12" fill="#4F5863" font-weight="400" text-anchor="start">做什么</text>
+<text x="1168" y="2402" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="end">说今天的日程和天气</text>
+<text x="932" y="2432" font-size="12" fill="#4F5863" font-weight="400" text-anchor="start">会用到</text>
+<text x="1168" y="2432" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="end">日历 · 联网查天气</text>
+<rect x="932" y="2466" width="110" height="36" rx="18.0" fill="#EEF1F5"/>
+<text x="987.0" y="2489.0" font-size="13.5" fill="#1B2027" font-weight="600" text-anchor="middle">不用了</text>
+<rect x="1058" y="2466" width="110" height="36" rx="18.0" fill="#2F62DE"/>
+<text x="1113.0" y="2489.0" font-size="13.5" fill="#FFFFFF" font-weight="600" text-anchor="middle">允许</text>
+<text x="920" y="2552" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">允许后才真正建立；以后说「改到 9 点」</text>
+<text x="920" y="2572" font-size="11.5" fill="#4F5863" font-weight="400" text-anchor="start">「先停一周」也能改。</text>
+<g filter="url(#ph)">
+<rect x="1300" y="2100" width="300" height="600" rx="34" fill="#F3F5F8" stroke="#CBD2DC" stroke-width="1.5"/>
+</g>
+<text x="1326" y="2128" font-size="12" fill="#1B2027" font-weight="600" text-anchor="start">9:41</text>
+<rect x="1554" y="2118" width="22" height="11" rx="3" fill="none" stroke="#1B2027" stroke-width="1.2"/>
+<rect x="1416.0" y="2070" width="68" height="22" rx="11" fill="#E7F5EC"/>
+<text x="1450.0" y="2086" font-size="12" fill="#1E7A3A" font-weight="600" text-anchor="middle">改后 ③</text>
+<text x="1320" y="2166" font-size="14" fill="#2F62DE" font-weight="400" text-anchor="start">取消</text>
+<text x="1450.0" y="2166" font-size="15" fill="#1B2027" font-weight="700" text-anchor="middle">新建定时任务</text>
+<text x="1580" y="2166" font-size="14" fill="#2F62DE" font-weight="700" text-anchor="end">创建</text>
+<text x="1320" y="2204" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">做什么</text>
+<rect x="1316" y="2214" width="268" height="80" rx="12" fill="#FFFFFF"/>
+<text x="1330" y="2240" font-size="12.5" fill="#656E79" font-weight="400" text-anchor="start">比如：跟我说今天的日程和天气</text>
+<text x="1320" y="2322" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">什么时候</text>
+<rect x="1316" y="2332" width="268" height="44" rx="12" fill="#FFFFFF"/>
+<rect x="1326" y="2339" width="248" height="30" rx="9" fill="#EEF1F5"/>
+<text x="1367.3333333333333" y="2358.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">一次</text>
+<rect x="1410.6666666666667" y="2341" width="78.66666666666667" height="26" rx="7" fill="#FFFFFF" stroke="#D5DBE4" stroke-width="0.8"/>
+<text x="1450.0" y="2358.5" font-size="12.5" fill="#1B2027" font-weight="600" text-anchor="middle">每天</text>
+<text x="1532.6666666666665" y="2358.5" font-size="12.5" fill="#1B2027" font-weight="400" text-anchor="middle">每周</text>
+<rect x="1316" y="2382" width="268" height="44" rx="12" fill="#FFFFFF"/>
+<rect x="1316" y="2382" width="268" height="44" rx="0" fill="none"/>
+<text x="1330" y="2409.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">时间</text>
+<text x="1556" y="2408.5" font-size="12.5" fill="#4F5863" font-weight="400" text-anchor="end">08:00</text>
+<path d="M1566 2399.0 L1571 2404.0 L1566 2409.0" fill="none" stroke="#656E79" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1320" y="2452" font-size="11" fill="#656E79" font-weight="400" text-anchor="start">时区跟随这台手机（上海）</text>
+<text x="1320" y="2486" font-size="12" fill="#4F5863" font-weight="600" text-anchor="start">允许它用</text>
+<rect x="1316" y="2496" width="268" height="132" rx="12" fill="#FFFFFF"/>
+<rect x="1316" y="2496" width="268" height="44" rx="0" fill="none"/>
+<text x="1330" y="2523.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">手机上的日程和提醒</text>
+<line x1="1330" y1="2540" x2="1584" y2="2540" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="1316" y="2540" width="268" height="44" rx="0" fill="none"/>
+<text x="1330" y="2567.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">联网查资料</text>
+<line x1="1330" y1="2584" x2="1584" y2="2584" stroke="#DDE2EA" stroke-width="1"/>
+<rect x="1316" y="2584" width="268" height="44" rx="0" fill="none"/>
+<text x="1330" y="2611.0" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">工作区里的文件</text>
+<rect x="1530" y="2507" width="40" height="22" rx="11" fill="#1E7A3A"/>
+<circle cx="1559" cy="2518" r="9" fill="#FFFFFF"/>
+<rect x="1530" y="2551" width="40" height="22" rx="11" fill="#1E7A3A"/>
+<circle cx="1559" cy="2562" r="9" fill="#FFFFFF"/>
+<rect x="1530" y="2595" width="40" height="22" rx="11" fill="#DDE2EA"/>
+<circle cx="1541" cy="2606" r="9" fill="#FFFFFF"/>
+<text x="1320" y="2652" font-size="11" fill="#656E79" font-weight="400" text-anchor="start">运行时不会自动替你批准任何操作</text>
+<path d="M414 2400 L486 2400" stroke="#2F62DE" stroke-width="2" marker-end="url(#ar)" fill="none"/>
+<path d="M814 2400 L886 2400" stroke="#2F62DE" stroke-width="2" marker-end="url(#ar)" fill="none"/>
+<circle cx="84" cy="2768" r="2.5" fill="#2F62DE"/>
+<text x="94" y="2772" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">端上 agent 新增 schedule 工具（建 / 查 / 改 / 暂停 / 删）。Nova 先在对话里出一张确认卡，用户点「允许」才落库，这张卡替代原来的「授权并创建」。</text>
+<circle cx="84" cy="2790" r="2.5" fill="#2F62DE"/>
+<text x="94" y="2794" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">「定时」页去掉「+」：顶部是几条示例，点一下把这句话填进对话框（不自动发送）；已有任务照常列出，点开可以暂停、删除、改时间。</text>
+<circle cx="84" cy="2812" r="2.5" fill="#2F62DE"/>
+<text x="94" y="2816" font-size="13.5" fill="#1B2027" font-weight="400" text-anchor="start">「手动添加」留在列表底部，打开整页表单：做什么 / 什么时候（时区默认跟随手机，收起）/ 允许它用（每项一句大白话，替代原来的技术开关名）。编辑已有任务也用这一页。</text>
+</svg>

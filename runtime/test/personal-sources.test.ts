@@ -3,8 +3,6 @@ import {randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import fs from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
-import {VoiceMem} from 'voicemem'
-import {VersionedMemory} from '../src/voicemem/versioned-memory.js'
 import {mkdtemp, mkdir, writeFile, rm, realpath, symlink, rename, readFile, utimes, stat, chmod} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -15,7 +13,7 @@ import {scanDirectory} from '../src/personal-agent/source-walk.js'
 import {KnowledgeService, type KnowledgeEvidenceLedger} from '../src/knowledge/service.js'
 import {KnowledgeStoreClient} from '../src/knowledge/store-client.js'
 
-async function fixture(realMemory = false, priorityWorkspace?:()=>Promise<string|null>, directorySafetyCap?:number, contentRecheckMs?:number, observationRetryMs=100) {
+async function fixture(priorityWorkspace?:()=>Promise<string|null>, directorySafetyCap?:number, contentRecheckMs?:number, observationRetryMs=100) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'nova-directory-'))
   const folder = join(root, 'allowed'); await mkdir(folder)
   let failEmbedding = false, failInvalidation = false, failConsent=false
@@ -28,9 +26,6 @@ async function fixture(realMemory = false, priorityWorkspace?:()=>Promise<string
   const knowledge = new KnowledgeService({store,
     embedding: {id: 'test', dims: 2, embed: texts => embeddingHook().then(() => texts.map(() => new Float32Array([1, 0])))}})
   await knowledge.open()
-  const embeddings = {model:'test', embed: (texts: readonly string[]) => Promise.resolve(texts.map(() => [1,0]))}
-  const native = realMemory ? new VoiceMem({path:join(root,'memory.sqlite'), userId:'test', embeddings, model:{complete:()=> Promise.resolve('{}')}}) : undefined
-  const memory = native ? new VersionedMemory(native,'test',embeddings) : undefined
   let memoryAvailable = true
   const invalidated: string[] = []
   const observations: {content: string; source_ref: {ref: string}}[] = []
@@ -43,17 +38,16 @@ async function fixture(realMemory = false, priorityWorkspace?:()=>Promise<string
     onObserve: async (value: {content: string; source_ref: {type:'file'; ref: string; observed_at:string}; topic?:string}) => {
       await observeHook(value)
       if (!memoryAvailable) throw new Error('memory_unavailable')
-      if (memory) await memory.observeSource(value)
       observations.push(value)
     },
-    onInvalidate: (ref: string) => { if (failInvalidation) throw new Error('interrupted'); invalidated.push(ref); memory?.forgetSource(ref) }}
+    onInvalidate: (ref: string) => { if (failInvalidation) throw new Error('interrupted'); invalidated.push(ref) }}
   let sources = new LocalDirectorySources(options)
   await sources.open()
-  return {root, folder, knowledge, invalidated, observations, memory, setFailConsent(value:boolean){failConsent=value},setMemoryAvailable(value:boolean) {memoryAvailable=value}, setEmbeddingHook(hook: () => Promise<void>) {embeddingHook = hook}, setIngestHook(hook: () => Promise<void>) {ingestHook = hook}, setFail(value: boolean) {failEmbedding = value}, setFailInvalidation(value: boolean) {failInvalidation = value}, get sources() {return sources},
+  return {root, folder, knowledge, invalidated, observations, setFailConsent(value:boolean){failConsent=value},setMemoryAvailable(value:boolean) {memoryAvailable=value}, setEmbeddingHook(hook: () => Promise<void>) {embeddingHook = hook}, setIngestHook(hook: () => Promise<void>) {ingestHook = hook}, setFail(value: boolean) {failEmbedding = value}, setFailInvalidation(value: boolean) {failInvalidation = value}, get sources() {return sources},
     reopen: async () => {await sources.close(); sources = new LocalDirectorySources(options); await sources.open()},
     setObserveHook(hook:typeof observeHook){observeHook=hook},
     setChangeHook(hook:typeof changeHook){changeHook=hook},
-    close: async () => {await sources.close(); await knowledge.close(); await native?.close(); await rm(root, {recursive: true, force: true})}}
+    close: async () => {await sources.close(); await knowledge.close(); await rm(root, {recursive: true, force: true})}}
 }
 
 test('failed authority update does not publish a durable successful consent revocation',async()=>{
@@ -383,7 +377,7 @@ test('observation callback failures preserve indexed excerpts, continue, and ret
 })
 
 test('cooled-down observations do not consume the per-scan batch limit',async()=>{
- const f=await fixture(false,undefined,undefined,undefined,60_000);let calls=0
+ const f=await fixture(undefined,undefined,undefined,60_000);let calls=0
  f.setObserveHook(value=>{calls++;if(/(?:0[0-7])\.md/u.test(value.content))throw Error('retry this file later')})
  try{
   for(let i=0;i<10;i++){const path=join(f.folder,`${String(i).padStart(2,'0')}.md`);await writeFile(path,`source excerpt ${i}`);await utimes(path,new Date('2020-01-01'),new Date('2020-01-01'))}
@@ -585,17 +579,18 @@ test('local sources use explicit grants, exclude private trees and reconcile dur
   } finally {await f.close()}
 })
 
-test('metadata coverage counts 10000 files while body budget is enforced and failed roots retain index', async () => {
+// 2100 plain files: above the 2000-entry per-project cap and far past max_files, well under the 20000 visit cap.
+test('metadata coverage counts 2100 files while body budget is enforced and failed roots retain index', async () => {
   const f = await fixture()
   try {
-    for (let start = 0; start < 10000; start += 100) {
+    for (let start = 0; start < 2100; start += 100) {
       await Promise.all(Array.from({length: 100}, (_, index) => writeFile(join(f.folder, `note-${start + index}.md`), 'A short note.')))
     }
     await f.sources.command('sources.add', {path: f.folder, consent: true, max_files: 2, max_bytes: 100})
     const source = f.sources.list()[0]!
-    assert.equal(source.scanned, 10000)
+    assert.equal(source.scanned, 2100)
     assert.equal(source.read, 2)
-    assert.equal(source.reasons.body_budget, 9998)
+    assert.equal(source.reasons.body_budget, 2098)
     await rename(f.folder, `${f.folder}-offline`)
     await f.sources.command('sources.sync', {id: source.id})
     assert.equal(f.sources.list()[0]!.state, 'error')
@@ -718,7 +713,7 @@ test('exhausted transient retry retires stale owned knowledge index', async () =
 })
 
 test('same-metadata recheck read failure keeps verified evidence available', async () => {
-  const f = await fixture(false, undefined, undefined, 0)
+  const f = await fixture(undefined, undefined, 0)
   try {
     const path = join(f.folder, 'notes.md')
     await writeFile(path, 'Known good project note')
@@ -735,7 +730,7 @@ test('same-metadata recheck read failure keeps verified evidence available', asy
 })
 
 test('directory recheck retries survive reopen and retire stale evidence once exhausted', async (t) => {
-  const f = await fixture(false, undefined, undefined, 0)
+  const f = await fixture(undefined, undefined, 0)
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   try {
@@ -790,7 +785,7 @@ test('directory recheck retries survive reopen and retire stale evidence once ex
 })
 
 test('same-size same-mtime screened replacement retires prior index', async (t) => {
-  const f = await fixture(false, undefined, undefined, 0)
+  const f = await fixture(undefined, undefined, 0)
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   try {
@@ -846,7 +841,7 @@ test('persistent same-metadata read failure exhausts the computer retry budget',
 })
 
 test('bounded recheck detects same-size same-mtime replacement and invalidates old version first', async () => {
-  const f = await fixture(false, undefined, undefined, 0)
+  const f = await fixture(undefined, undefined, 0)
   try {
     const path = join(f.folder, 'notes.md'), original = 'Alpha project note', replacement = 'Bravo project note'
     await writeFile(path, original)
@@ -970,44 +965,10 @@ test('project descriptions become content memories while scan statistics stay in
   } finally {await f.close()}
 })
 
-
-test('README version replacement survives touch and A-B-A without overriding explicit forgetting', async () => {
-  const f = await fixture(true)
-  try {
-    const path=join(f.folder,'README.md'), original='# Example\n\nA voice conversation project.'
-    await writeFile(path,original)
-    await f.sources.command('sources.add',{path:f.folder,consent:true})
-    const id=f.sources.list()[0]!.id
-    assert.equal(f.memory!.list().entries.length,1)
-    const firstRef=f.memory!.list().entries[0]!.source_refs[0]!.ref
-    await utimes(path,new Date(),new Date(Date.now()+2000))
-    await f.sources.command('sources.sync',{id})
-    assert.equal(f.memory!.list().entries.length,1)
-    assert.equal(f.memory!.list().entries[0]!.source_refs[0]!.ref,firstRef)
-    await writeFile(path,'# Example\n\nA mobile evaluation project.')
-    await f.sources.command('sources.sync',{id})
-    assert.equal(f.memory!.list().entries.length,1)
-    assert.match(f.memory!.list().entries[0]!.content,/mobile evaluation/)
-    await writeFile(path,original)
-    await f.sources.command('sources.sync',{id})
-    const entry=f.memory!.list().entries[0]!
-    assert.equal(f.memory!.list().entries.length,1)
-    assert.match(entry.content,/voice conversation/)
-    f.memory!.forgetEntry(entry.id,entry.version)
-    await utimes(path,new Date(),new Date(Date.now()+4000))
-    await f.sources.command('sources.sync',{id})
-    assert.equal(f.memory!.list().entries.length,0)
-    await f.reopen()
-    assert.equal(f.memory!.list().entries.length,0)
-    await f.sources.command('sources.delete',{id})
-    assert.equal(f.memory!.list().entries.length,0)
-  } finally {await f.close()}
-})
-
 test('nested documents retain project context and unavailable observations retry after restart', async (t) => {
   let now=Date.now()
   t.mock.method(Date,'now',()=>now)
-  const f=await fixture(true)
+  const f=await fixture()
   try {
     await mkdir(join(f.folder,'Alpha'))
     await mkdir(join(f.folder,'Beta'))
@@ -1015,19 +976,17 @@ test('nested documents retain project context and unavailable observations retry
     await writeFile(join(f.folder,'Beta','README.md'),'# Beta\n\nRepeatable mobile agent evaluations.')
     f.setMemoryAvailable(false)
     await f.sources.command('sources.add',{path:f.folder,consent:true})
-    assert.equal(f.memory!.list().entries.length,0)
+    assert.equal(f.observations.length,0)
     assert.equal(f.sources.list()[0]!.state,'connected')
     assert.equal(f.sources.list()[0]!.health,'degraded')
     assert.equal(f.sources.list()[0]!.failures[0]!.stage,'observe')
     f.setMemoryAvailable(true)
     now+=110 // Expire the persisted retry delay without depending on restart speed.
     await f.reopen()
-    const entries=f.memory!.list().entries
-    assert.equal(entries.length,2)
-    assert.deepEqual(entries.map(entry=>entry.topic).sort(),['Alpha','Beta'])
-    for(const entry of entries){assert.match(entry.content,new RegExp(entry.topic+'/README.md'));assert(entry.content.length<=500)}
-    await f.sources.command('sources.delete',{id:f.sources.list()[0]!.id})
-    assert.equal(f.memory!.list().entries.length,0)
+    const observed=f.observations as readonly {content:string;topic?:string}[]
+    assert.equal(observed.length,2)
+    assert.deepEqual(observed.map(entry=>entry.topic).sort(),['Alpha','Beta'])
+    for(const entry of observed)assert.match(entry.content,new RegExp(entry.topic+'/README.md'))
   } finally {await f.close()}
 })
 
@@ -1304,7 +1263,7 @@ test('first computer batches include more than one visible project root',async()
 })
 test('current workspace reaches the first computer batches even behind a long saved queue',async()=>{
  let workspace:string|null=null
- const f=await fixture(false,()=>Promise.resolve(workspace))
+ const f=await fixture(()=>Promise.resolve(workspace))
  try{
   for(let i=0;i<80;i++){const dir=join(f.folder,`older-${String(i).padStart(2,'0')}`);await mkdir(dir);await writeFile(join(dir,'README.md'),`Older project ${i}`)}
   workspace=join(f.folder,'zz-current');await mkdir(workspace);await writeFile(join(workspace,'README.md'),'Current working project overview')
@@ -1333,7 +1292,7 @@ test('streamed directory scan reports exact cap as complete and excess as partia
 })
 
 test('computer scan exposes a safety-cap partial pass without deleting prior evidence',async()=>{
- const f=await fixture(false,undefined,3)
+ const f=await fixture(undefined,3)
  try{
   for(let i=0;i<4;i++)await writeFile(join(f.folder,`note-${i}.md`),`Note ${i}`)
   const {id}=await f.sources.command('sources.authorize_computer',{consent:true}) as {id:string}
@@ -1460,7 +1419,7 @@ test('queued ledger entry without queue recovers after restart',async()=>{
 
 test('dirty hint keeps prior directory identity before deletion reconciliation',async()=>{
  let workspace:string|null=null
- const f=await fixture(false,()=>Promise.resolve(workspace))
+ const f=await fixture(()=>Promise.resolve(workspace))
  try{
   const project=join(f.folder,'project');await mkdir(project)
   const document=join(project,'old.md');await writeFile(document,'Previously indexed note')

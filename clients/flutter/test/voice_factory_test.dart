@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/local_models/local_model_catalog.dart';
+import 'package:nova_mobile/local_models/local_model_client.dart';
+import 'package:nova_mobile/local_models/local_speech.dart';
 import 'package:nova_mobile/voice/voice_provider_factory.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/cascaded/cascaded_voice_provider.dart';
@@ -95,4 +98,28 @@ void main() {
       await provider.close();
     },
   );
+  test('a fully on-device call thinks with the local model client', () async {
+    final provider =
+        createVoiceProvider(
+              const VoiceConfiguration(
+                pipeline: VoicePipeline.cascaded,
+                asrProvider: SpeechProvider.local,
+                asr: VoiceServiceConfiguration(model: iosDefaultAsrId),
+                ttsProvider: SpeechProvider.local,
+                tts: VoiceServiceConfiguration(model: iosDefaultTtsId),
+                fastLlmProtocol: FastLlmProtocol.local,
+                fastLlm: VoiceConfiguration.localFastLlmService,
+              ),
+            )
+            as CascadedVoiceProvider;
+    expect(provider.asr, isA<LocalAsr>());
+    expect(provider.tts, isA<LocalTts>());
+    final llm = provider.llm as ChatCompletionsCascadeLlm;
+    expect(llm.configuration.isLocal, isTrue);
+    final client = llm.clientFactory();
+    expect(client, isA<LocalModelClient>());
+    expect((client as LocalModelClient).spoken, isTrue);
+    expect(client.disableThinking, isTrue);
+    await provider.close();
+  });
 }

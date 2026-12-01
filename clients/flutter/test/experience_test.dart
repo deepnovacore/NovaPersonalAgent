@@ -502,6 +502,19 @@ void main() {
     },
   );
 
+  test('enrolled says whether a code was redeemed here, offline', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    expect(await ExperienceSession().enrolled(), isFalse);
+    FlutterSecureStorage.setMockInitialValues({
+      'novacore.experience.tester.v1': 'tester_sample',
+    });
+    expect(await ExperienceSession().enrolled(), isTrue);
+    FlutterSecureStorage.setMockInitialValues({
+      'novacore.experience.tester.v1': 'bad id!',
+    });
+    expect(await ExperienceSession().enrolled(), isFalse);
+  });
+
   test('space switch rejects the atomic profile write', () async {
     final dir = await Directory.systemTemp.createTemp('experience-snapshot-');
     addTearDown(() => dir.delete(recursive: true));

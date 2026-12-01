@@ -95,6 +95,36 @@ test('error and mute remain distinct states, Retina size is retained', () => {
   assert.equal(f.visual.state, 'muted')
   f.visual.destroy()
 })
+test('a canvas that is not displayed cancels animation work until it is shown', () => {
+  const f = fixture()
+  assert.ok(f.pending.size > 0)
+  f.visual.setVisible(false)
+  assert.equal(f.pending.size, 0)
+  f.visual.setState('speaking')
+  assert.equal(f.pending.size, 0)
+  f.visual.setVisible(true)
+  assert.ok(f.pending.size > 0)
+  f.visual.destroy()
+})
+test('the skin visual pauses its renderer while the canvas does not intersect, across skin changes', async () => {
+  const {createSkinVisual} = await import('../src/renderer/orb-skin-visual.mjs')
+  let report, disconnected = false
+  class Observer { constructor(callback) { report = callback } observe() {} disconnect() { disconnected = true } }
+  const created = []
+  const factory = () => { const v = {visible: true, setPalette() {}, setAccessibility() {}, setLevel() {}, setState() {}, setVisible(value) { v.visible = value }, destroy() {}}; created.push(v); return v }
+  const visual = createSkinVisual({ownerDocument: {defaultView: {IntersectionObserver: Observer}}}, {}, {nova: factory, 'particle-core': factory})
+  report([{isIntersecting: false}])
+  assert.equal(created[0].visible, false)
+  const {importSkin} = await import('../src/renderer/orb-skins.mjs')
+  const {readFile} = await import('node:fs/promises')
+  visual.setSkin(importSkin({}, await readFile(new URL('../../../skins/jarvis.nova-skin.json', import.meta.url), 'utf8')))
+  assert.equal(created.length, 2, 'the imported skin gets its own renderer')
+  assert.equal(created[1].visible, false, 'a replacement renderer starts paused too')
+  report([{isIntersecting: true}])
+  assert.equal(created.at(-1).visible, true)
+  visual.destroy()
+  assert.equal(disconnected, true)
+})
 test('hidden and destroyed surfaces cancel animation work', () => {
   const f = fixture()
   assert.ok(f.pending.size > 0)

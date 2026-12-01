@@ -7,13 +7,35 @@ import { SystemNotificationsCard } from './system-notifications';
 
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const BRIEF_SLOTS: any[] = [['briefing_outlook', '早间简报', '早间时间', '08:30'], ['briefing_review', '晚间简报', '晚间时间', '18:30']];
+const VOICE_FREQUENCIES = [{ value: 'never', label: '从不' }, { value: 'sometimes', label: '偶尔（约 20%）' }, { value: 'often', label: '经常（约 50%）' }, { value: 'always', label: '总是' }];
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** Submits every scheduling field together, so one edited slot never clears the others. */
+export async function submitBriefing(configure: (params: any) => Promise<any>, settings: any, edited: any) {
+    const draft = { ...settings, ...edited };
+    const params: any = {
+        briefing_outlook_enabled: draft.briefing_outlook_enabled ?? false,
+        briefing_outlook_time: draft.briefing_outlook_time ?? '08:30',
+        briefing_review_enabled: draft.briefing_review_enabled ?? false,
+        briefing_review_time: draft.briefing_review_time ?? '18:30',
+        briefing_weekdays: draft.briefing_weekdays ?? [1, 2, 3, 4, 5],
+        quiet_start: draft.quiet_start ?? '22:00',
+        quiet_end: draft.quiet_end ?? '08:00'
+    };
+    if (!params.briefing_weekdays.length && (params.briefing_outlook_enabled || params.briefing_review_enabled))
+        throw Error(t('请选择至少一天'));
+    for (const key of ['briefing_outlook_time', 'briefing_review_time', 'quiet_start', 'quiet_end'])
+        if (!TIME_PATTERN.test(params[key]))
+            throw Error(t('请输入有效时间'));
+    if (briefQuietConflict(params))
+        throw Error(refusalText('brief_in_quiet_hours'));
+    await configure(params);
+}
 /**
  * Diary and briefing rows. The diary switch saves immediately; the briefing
  * card keeps an explicit draft (owned by the settings page) until 保存简报设置
  * submits every scheduling field through `discovery.configure` in one command.
  */
-export function ProactivityPanel({ api, diary = false, keyMissing = false, memory, briefingDraft, onBriefingDraftChange }: any) {
+export function ProactivityPanel({ api, diary = false, keyMissing = false, memory, briefingDraft, onBriefingDraftChange, onConfigureVoice }: any) {
     const { state, busy, error, command } = useCommand(api), s = state?.settings ?? {};
     const [localDraft, setLocalDraft] = useState<any>(null);
     const editedDraft = onBriefingDraftChange ? briefingDraft : localDraft;
@@ -27,29 +49,13 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
     const weekdays: number[] = draft.briefing_weekdays ?? [1, 2, 3, 4, 5];
     const toggleWeekday = (day: number, on: boolean) => change('briefing_weekdays', on ? [...new Set([...weekdays, day])].sort((a: number, b: number) => a - b) : weekdays.filter((value: number) => value !== day));
     async function saveBrief() {
-        const params: any = {
-            briefing_outlook_enabled: draft.briefing_outlook_enabled ?? false,
-            briefing_outlook_time: draft.briefing_outlook_time ?? '08:30',
-            briefing_review_enabled: draft.briefing_review_enabled ?? false,
-            briefing_review_time: draft.briefing_review_time ?? '18:30',
-            briefing_weekdays: weekdays,
-            quiet_start: draft.quiet_start ?? '22:00',
-            quiet_end: draft.quiet_end ?? '08:00'
-        };
-        if (!params.briefing_weekdays.length && (params.briefing_outlook_enabled || params.briefing_review_enabled))
-            throw Error(t('请选择至少一天'));
-        for (const key of ['briefing_outlook_time', 'briefing_review_time', 'quiet_start', 'quiet_end'])
-            if (!TIME_PATTERN.test(params[key]))
-                throw Error(t('请输入有效时间'));
-        if (briefQuietConflict(params))
-            throw Error(refusalText('brief_in_quiet_hours'));
-        await configure(params);
+        await submitBriefing(configure, s, editedDraft);
         setDraft((current: any) => current === editedDraft ? null : current);
     }
     return <div aria-busy={busy}>
         <p role="alert">{error}</p>
         {diary ? <>
-            <Card title="每日日记" description="根据昨天经授权的记忆写日记，只供你浏览，不作为模型记忆。">
+            <Card title="每日日记" description="Nova 根据最近几天经授权的聊天和记忆写日记，只供你浏览，不作为模型记忆。">
                 <div className="brief-slot">
                     <label className="brief-toggle">
                         <input type="checkbox" role="switch" aria-label={t('写每日日记')} checked={s.diary_enabled !== false} disabled={!connected} onChange={(event: any) => void configure({ diary_enabled: event.target.checked }).catch(() => { })}/>
@@ -95,6 +101,10 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
                     <Field label="每日主动消息上限" type="number" min={1} max={10} step={1} value={s.proactive_daily_cap ?? 5} disabled={busy || !state} onChange={(v: number) => void configure({ proactive_daily_cap: Number.isFinite(v) ? Math.min(10, Math.max(1, Math.round(v))) : 5 }).catch(() => { })}/>
                     <Action aria-label={t('增加上限')} disabled={busy || !state} action={() => configure({ proactive_daily_cap: Math.min(10, (s.proactive_daily_cap ?? 5) + 1) })}>+</Action>
                 </div>
+            </Card>
+            <Card title="主动语音消息" description="部分主动消息会以语音气泡出现，可右键转文本。消息内容会发给你配置的语音合成服务，可能产生费用。">
+                <Field label="语音消息频率" value={s.voice_message_frequency ?? 'sometimes'} options={VOICE_FREQUENCIES} disabled={busy || !state || state.capabilities?.voice_messages !== true} onChange={(voice_message_frequency: string) => void configure({ voice_message_frequency }).catch(() => { })}/>
+                {state && state.capabilities?.voice_messages !== true && <p className="personal-hint" data-tone="warning">{t('尚未配置语音合成。')} <Action id="voice-messages-configure" action={() => onConfigureVoice?.()}>{t('去配置')}</Action></p>}
             </Card>
             <SystemNotificationsCard api={api} />
             {keyMissing && <Card title="资讯相关度" description="未配置资讯评分密钥时，会用对话模型判断相关度；你的兴趣、文章标题和摘要会发给它。">

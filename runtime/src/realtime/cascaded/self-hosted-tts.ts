@@ -59,9 +59,12 @@ export class SelfHostedTtsClient implements TtsClient {
       if(!response.ok||!response.body){await response.body?.cancel();throw new Error(`TTS HTTP ${response.status}`)}
       if(response.headers.get('x-sample-rate')!=='24000'||response.headers.get('x-sample-format')!=='s16le'||!response.headers.get('content-type')?.startsWith('audio/pcm')){await response.body.cancel();throw new Error('invalid TTS audio format')}
       const reader:ReadableStreamDefaultReader<Uint8Array>=response.body.getReader();let leftover:Uint8Array=new Uint8Array(),bytes=0
+      // fetch can lose the request signal once the response is collected, so a stalled body is cancelled here.
+      const release=()=>{void reader.cancel().catch(()=>undefined)}
+      requestSignal.addEventListener('abort',release,{once:true})
       try {
         for(;;){
-          const part=await reader.read();combined.throwIfAborted();if(part.done)break
+          const part=await reader.read();combined.throwIfAborted();requestSignal.throwIfAborted();if(part.done)break
           if(bytes===0&&part.value.byteLength)this.options.telemetry?.record('cascaded.tts.http_first_audio',{duration_ms:performance.now()-requestedAt})
           bytes+=part.value.byteLength;if(bytes>24000*2*120)throw new Error('TTS audio overflow')
           const joined=new Uint8Array(leftover.length+part.value.length);joined.set(leftover);joined.set(part.value,leftover.length)
@@ -70,7 +73,7 @@ export class SelfHostedTtsClient implements TtsClient {
           leftover=joined.slice(even)
         }
         if(leftover.length||!bytes)throw new Error('incomplete TTS audio')
-      }finally{await reader.cancel().catch(()=>undefined);reader.releaseLock()}
+      }finally{requestSignal.removeEventListener('abort',release);await reader.cancel().catch(()=>undefined);reader.releaseLock()}
     }
     const enqueue=(text:string)=>{if(!text.trim())return;tail=tail.then(()=>synthesize(text));void tail.catch(fail)}
     const stop=async()=>{finished=true;controller.abort(aborted());output.end();await tail.catch(()=>undefined)}

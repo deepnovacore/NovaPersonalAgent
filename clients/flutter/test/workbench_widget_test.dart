@@ -50,6 +50,79 @@ void main() {
     expect(find.text('Saved desktop article'), findsOneWidget);
   });
 
+  testWidgets('news narrows to a topic and keeps sources in the menu', (
+    tester,
+  ) async {
+    final store = PersonalStore(send: (_) => false);
+    addTearDown(store.dispose);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'news': {
+        'interests': [
+          {'text': 'running'},
+          {'text': 'machine learning'},
+        ],
+        'sources': [
+          {'id': 'a', 'name': 'Source A', 'last_success': null},
+          {'id': 'c', 'name': 'Source C', 'error': 'source_unavailable'},
+        ],
+        'items': [
+          {'id': '1', 'title': 'Marathon running season opens'},
+          {'id': '2', 'title': 'A new riverside walk'},
+          {'id': '3', 'title': 'New approaches to learning'},
+        ],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(store: store, page: 1, onSettings: () {}),
+      ),
+    );
+    // Source health is not in the list while some sources still work.
+    expect(find.text('Source C'), findsNothing);
+    expect(find.textContaining('Some sources'), findsNothing);
+    expect(find.text('A new riverside walk'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('news.topic.running')));
+    await tester.pump();
+    expect(find.text('Marathon running season opens'), findsOneWidget);
+    expect(find.text('A new riverside walk'), findsNothing);
+    // Partial matches count, as they do for the ranking.
+    await tester.tap(find.byKey(const ValueKey('news.topic.machine learning')));
+    await tester.pump();
+    expect(find.text('New approaches to learning'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('news.menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('Source C'), findsOneWidget);
+    expect(find.text('Temporarily unavailable'), findsOneWidget);
+  });
+
+  testWidgets('news says so only when every source fails', (tester) async {
+    final store = PersonalStore(send: (_) => false);
+    addTearDown(store.dispose);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'news': {
+        'interests': [],
+        'sources': [
+          {'id': 'c', 'name': 'Source C', 'error': 'source_unavailable'},
+        ],
+        'items': [],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(store: store, page: 1, onSettings: () {}),
+      ),
+    );
+    expect(
+      find.text('Sources are unreachable right now. Try again in a moment.'),
+      findsOneWidget,
+    );
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
   testWidgets('Todos edits use the item version', (tester) async {
     final sent = <Map<String, dynamic>>[];
     final store = PersonalStore(
@@ -105,46 +178,37 @@ void main() {
     store.setConnected(false);
     await tester.pump();
   });
-  testWidgets(
-    'Feeds and Profile show offline snapshot without enabling writes',
-    (tester) async {
-      final store = PersonalStore(send: (_) => false);
-      addTearDown(store.dispose);
-      store.receive({
-        'type': 'personal.state',
-        'revision': 1,
-        'life': {
-          'todos': [],
-          'ideas': [],
-          'goals': [],
-          'profile': {'about': 'Engineer', 'version': 2},
-        },
-        'memory': {'entries': []},
-        'tasks': [],
-        'feed': [],
-      });
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: WorkbenchPage(store: store, page: 5, onSettings: () {}),
-          ),
+  testWidgets('Feeds show the offline snapshot without enabling writes', (
+    tester,
+  ) async {
+    final store = PersonalStore(send: (_) => false);
+    addTearDown(store.dispose);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'life': {
+        'todos': [],
+        'ideas': [],
+        'goals': [],
+        'profile': {'about': 'Engineer', 'version': 2},
+      },
+      'memory': {'entries': []},
+      'tasks': [],
+      'feed': [],
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkbenchPage(store: store, page: 1, onSettings: () {}),
         ),
-      );
-      expect(find.text('Engineer'), findsOneWidget);
-      expect(find.textContaining('Offline'), findsWidgets);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: WorkbenchPage(store: store, page: 1, onSettings: () {}),
-          ),
-        ),
-      );
-      expect(find.text('Feeds'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-      store.setConnected(false);
-      await tester.pump();
-    },
-  );
+      ),
+    );
+    expect(find.textContaining('Offline'), findsWidgets);
+    expect(find.text('Feeds'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    store.setConnected(false);
+    await tester.pump();
+  });
   testWidgets('Todos groups each item once and collapses completed items', (
     tester,
   ) async {
@@ -567,54 +631,6 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     store.setConnected(false);
     await tester.pump();
-  });
-
-  testWidgets('Profile shows the Nova draft and hides empty memories', (
-    tester,
-  ) async {
-    final store = PersonalStore(send: (_) => false);
-    addTearDown(store.dispose);
-    store.receive({
-      'type': 'personal.state',
-      'revision': 1,
-      'life': {
-        'profile': {'about': '', 'version': 0},
-      },
-      'profile_preparation': {
-        'status': 'ready',
-        'draft': {
-          'about': 'Builds a personal agent',
-          'work': [
-            {'title': 'Nova v0.3.0', 'text': 'Workbench acceptance'},
-          ],
-        },
-      },
-      'memory': {
-        'entries': [
-          {'id': 'blank', 'content': '', 'kind': 'profile', 'version': 1},
-          {
-            'id': 'm',
-            'content': 'Prefers short replies',
-            'kind': 'preference',
-            'origin': 'stated',
-            'version': 1,
-          },
-        ],
-      },
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: WorkbenchPage(store: store, page: 5, onSettings: () {}),
-        ),
-      ),
-    );
-    expect(find.text('Builds a personal agent'), findsOneWidget);
-    expect(find.text('Nova v0.3.0'), findsOneWidget);
-    expect(find.textContaining('Drafted by Nova'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Prefers short replies'), 100);
-    expect(find.text('Nothing remembered yet'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('text editor sheet fits a short screen with the keyboard open', (

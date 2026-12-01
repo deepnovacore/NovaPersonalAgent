@@ -19,7 +19,7 @@ export async function executeScheduleCommand(host:PersonalAgentHost,method:strin
   return {items:rows,next_cursor:offset+q.limit<items.length?rows.at(-1)!.id:null}
  }
  if(method==='schedules.get'){const q=z.object({id}).strict().parse(params);return scheduleView(service.get(q.id))}
- if(method==='schedules.history'){const q=page.extend({id}).strict().parse(params),result=service.history(q.id,q.cursor,q.limit);return {...result,items:result.items.map(scheduleRunView)}}
+ if(method==='schedules.history'){const q=page.extend({id}).strict().parse(params);const result=service.history(q.id,q.cursor,q.limit);return {...result,items:result.items.map(scheduleRunView)}}
  if(method==='schedules.open_result'){const q=z.object({run_id:id}).strict().parse(params);return host.openScheduledResult(q.run_id)}
  if(method==='schedules.adopt_result')return host.adoptScheduledResult(requestId,params as Parameters<PersonalAgentHost['adoptScheduledResult']>[1])
  if(method==='schedules.create'||method==='schedules.update'){

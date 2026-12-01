@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "source": "clients/desktop/src/renderer/react/theme.css (--nova-accent-ink, --nova-danger, --nova-star-ink, --nova-ok and their washes; dots use --nova-danger, --nova-star, --nova-ok)",
+  "kind": {
+    "insight": {
+      "semantic": "default",
+      "light": {
+        "accent": "#2251c6",
+        "wash": "#e4edfe"
+      },
+      "dark": {
+        "accent": "#9ebdfd",
+        "wash": "#1a2742"
+      }
+    },
+    "attention": {
+      "semantic": "attention",
+      "light": {
+        "accent": "#b42318",
+        "wash": "#fdecea"
+      },
+      "dark": {
+        "accent": "#ff7b72",
+        "wash": "#34181a"
+      }
+    },
+    "deadline": {
+      "semantic": "deadline",
+      "light": {
+        "accent": "#884d07",
+        "wash": "#fff1dc"
+      },
+      "dark": {
+        "accent": "#f2b54f",
+        "wash": "#2e2414"
+      }
+    },
+    "progress": {
+      "semantic": "progress",
+      "light": {
+        "accent": "#1e7a3a",
+        "wash": "#e6f4ea"
+      },
+      "dark": {
+        "accent": "#4cc27a",
+        "wash": "#13281b"
+      }
+    }
+  },
+  "tone": {
+    "neutral": {
+      "semantic": "none",
+      "light": null,
+      "dark": null
+    },
+    "risk": {
+      "semantic": "risk",
+      "light": "#b42318",
+      "dark": "#ff7b72"
+    },
+    "warning": {
+      "semantic": "warning",
+      "light": "#f29a1f",
+      "dark": "#f2a93b"
+    },
+    "positive": {
+      "semantic": "positive",
+      "light": "#1e7a3a",
+      "dark": "#4cc27a"
+    }
+  },
+  "notes": "Resolved values of the desktop Nova tokens in both schemes; workbench.css reads the tokens. Neutral facts show no dot."
+}

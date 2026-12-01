@@ -14,6 +14,7 @@ abstract interface class VoiceCompanion {
     required bool muted,
     String status = 'listening',
     String language = 'zh',
+    bool dark = false,
   });
   Future<bool> minimize();
   Future<void> stop();
@@ -286,11 +287,13 @@ class NativeVoiceCompanion implements VoiceCompanion, TaskCompanion {
     required bool muted,
     String status = 'listening',
     String language = 'zh',
+    bool dark = false,
   }) => _channel.invokeMethod<void>('update', {
     'callId': _callId,
     'muted': muted,
     'status': status,
     'language': language,
+    'dark': dark,
   });
   @override
   Future<bool> minimize() async =>

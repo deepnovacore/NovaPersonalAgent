@@ -35,10 +35,32 @@ class SpaceClientState extends ChangeNotifier {
   final List<Map<String, dynamic>> pending = [];
   final Map<String, Map<String, dynamic>> previews = {};
   final List<Map<String, dynamic>> messages = [];
+
+  /// Nova's opening of an empty main chat, kept on this phone only: the chat
+  /// itself belongs to the Host. `before` names the message it precedes once
+  /// the user has written one.
+  Map<String, dynamic>? opening;
+  Future<void> setOpening(Map<String, dynamic>? value) => transaction(() async {
+    final previous = opening;
+    opening = value;
+    try {
+      await save();
+    } catch (_) {
+      opening = previous;
+      rethrow;
+    } finally {
+      changed();
+    }
+  });
   final Map<String, Map<String, dynamic>> chatRequests = {};
   final Map<String, Map<String, dynamic>> clientSources = {};
   final Map<String, Map<String, dynamic>> effects = {};
   final Set<String> completedOperations = {};
+
+  /// Final receipts of awaited intents ([awaitedKind]) by op id, with the
+  /// Host's `result` or error code. Kept in memory for the command that waits
+  /// on one; such an intent never lingers in [pending] once it is settled.
+  final Map<String, Map<String, dynamic>> awaitedReceipts = {};
   final Map<String, Map<String, dynamic>> chunks = {};
   int cursor = 0;
   bool hostOnline = false;
@@ -104,9 +126,27 @@ class SpaceClientState extends ChangeNotifier {
       pending.addAll(
         (value['pending'] as List? ?? []).map((v) => _copy(v as Map)),
       );
+      // Manual profile corrections were removed. Every queued one goes, with
+      // its text and sealed envelope, whatever its state; one that was
+      // sealed may already have reached the Host, so only its id stays as a
+      // receipt and it is never sent again. Operations depending on a
+      // removed correction are rejected below.
+      final corrections = <String>{};
+      pending.removeWhere((p) {
+        if (!_isProfileCorrection(p['kind'], p['input'])) return false;
+        final id = p['op_id'];
+        if (id is String) {
+          corrections.add(id);
+          if (p['envelope'] != null && p['status'] != 'rejected') {
+            _legacyCorrectionReceipts.add(id);
+          }
+        }
+        return true;
+      });
       messages.addAll(
         (value['messages'] as List? ?? []).map((v) => _copy(v as Map)),
       );
+      if (value['opening'] case final Map saved) opening = _copy(saved);
       clientSources.addAll(
         (value['client_sources'] as Map? ?? {}).map(
           (k, v) => MapEntry(k as String, _copy(v as Map)),
@@ -133,9 +173,10 @@ class SpaceClientState extends ChangeNotifier {
           (k, v) => MapEntry(k as String, _copy(v as Map)),
         ),
       );
-      completedOperations.addAll(
-        (value['completed'] as List? ?? []).cast<String>(),
-      );
+      completedOperations
+        ..addAll((value['completed'] as List? ?? []).cast<String>())
+        ..addAll(_legacyCorrectionReceipts);
+      _legacyCorrectionReceipts.clear();
       cursor = value['cursor'] as int? ?? 0;
       chunks.addAll(
         (value['chunks'] as Map? ?? {}).map(
@@ -153,10 +194,26 @@ class SpaceClientState extends ChangeNotifier {
         for (final p in pending)
           if (p['status'] == 'rejected') p['op_id'] as String,
       }, 'dependency_rejected');
+      _rejectDependents(corrections, 'dependency_discarded');
       await save();
     }
     changed();
   }
+
+  final _legacyCorrectionReceipts = <String>{};
+
+  /// Intents whose caller waits for the Host's answer: schedule changes and
+  /// profile edits. Their last receipts stay readable in [awaitedReceipts].
+  static bool awaitedKind(Object? kind) =>
+      '$kind'.startsWith('schedule.') ||
+      const {
+        'profile.suppress',
+        'profile.about',
+        'memory.forget',
+      }.contains(kind);
+
+  static bool _isProfileCorrection(Object? kind, Object? input) =>
+      kind == 'source.input' && input is Map && input['kind'] == 'correction';
 
   Future<void> save() => persistence.write(
     jsonEncode({
@@ -164,6 +221,7 @@ class SpaceClientState extends ChangeNotifier {
       'snapshot': snapshot,
       'pending': pending,
       'messages': messages,
+      'opening': ?opening,
       'chat_requests': chatRequests,
       'client_sources': clientSources,
       'effects': effects,
@@ -198,9 +256,13 @@ class SpaceClientState extends ChangeNotifier {
     List<String> dependsOn = const [],
     int? baseVersion,
     String? operationId,
+    int? expiresAt,
   }) => transaction(() async {
     if (kind == 'chat.send' || kind == 'chat.cancel') {
       throw StateError('chat_is_online_only');
+    }
+    if (_isProfileCorrection(kind, input)) {
+      throw StateError('profile_corrections_removed');
     }
     final id = operationId ?? newSpaceId();
     if (completedOperations.contains(id) ||
@@ -214,6 +276,7 @@ class SpaceClientState extends ChangeNotifier {
       'kind': kind,
       'input': _copy(input),
       'created_at': DateTime.now().millisecondsSinceEpoch,
+      'expires_at': ?expiresAt,
       'temp_id': ?tempId,
       if (dependsOn.isNotEmpty) 'depends_on': dependsOn,
       'base_version': ?baseVersion,
@@ -244,6 +307,18 @@ class SpaceClientState extends ChangeNotifier {
     _rejectDependents({opId}, 'dependency_discarded');
     await save();
     changed();
+  });
+
+  /// Drops [opId] only if it was never sealed, in one step with the check, so
+  /// "not sent" is true when this returns true. The controller attaches an
+  /// envelope in a transaction too and sends only a row that is still queued.
+  Future<bool> discardUnsent(String opId) => transaction(() async {
+    final item = pending.where((p) => p['op_id'] == opId).firstOrNull;
+    if (item == null || item['envelope'] != null) return false;
+    pending.remove(item);
+    await save();
+    changed();
+    return true;
   });
   void _rejectDependents(Set<String> failed, String error) {
     var changed = true;
@@ -452,6 +527,12 @@ class SpaceClientState extends ChangeNotifier {
         if (existing < 0) {
           messages.add(item);
         } else {
+          // The script belongs to the text it was written for: a final with the
+          // same text keeps it, and an edited text drops it.
+          final voice = messages[existing]['voice'];
+          if (voice is Map && messages[existing]['text'] == item['text']) {
+            item['voice'] = voice;
+          }
           messages[existing] = item;
         }
       case 'notification':
@@ -532,11 +613,15 @@ class SpaceClientState extends ChangeNotifier {
         'ideas',
         'profile',
         'profile_presentation',
+        'profile_remark',
         'timeline_entries',
+        'timeline_opening',
         'timeline_available_evidence_ids',
         'conversations',
         'schedules',
+        'capabilities',
         'timeline',
+        'diaries',
         'feed',
         'notifications',
         'chat',
@@ -624,6 +709,17 @@ class SpaceClientState extends ChangeNotifier {
         }
       }
     }
+    if (awaitedKind(item['kind']) && event['status'] != 'pending') {
+      awaitedReceipts.remove(opId);
+      awaitedReceipts[opId as String] = {
+        'status': event['status'],
+        'result': ?event['result'],
+        'error': ?event['error'],
+      };
+      if (awaitedReceipts.length > 32) {
+        awaitedReceipts.remove(awaitedReceipts.keys.first);
+      }
+    }
     if (event['status'] == 'accepted') {
       completedOperations.add(opId as String);
       pending.remove(item);
@@ -634,6 +730,10 @@ class SpaceClientState extends ChangeNotifier {
           p['input'] = _remap(_copy(p['input'] as Map), remaps);
         }
       }
+    } else if (awaitedKind(item['kind']) &&
+        (event['status'] == 'conflict' || event['status'] == 'rejected')) {
+      // The waiting command reports the refusal; nothing is left to resolve.
+      pending.remove(item);
     } else if (event['status'] == 'conflict' || event['status'] == 'rejected') {
       item['status'] = event['status'];
       item['error'] = event['error'];

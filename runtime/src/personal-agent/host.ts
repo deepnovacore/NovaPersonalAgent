@@ -1,3 +1,4 @@
+import {GITHUB_PROJECT} from '../memory-substrate/profile-source-input.js';
 import {abortable} from '../core/camera-session.js'
 import {contextDependenciesSchema,emptyContextDependencies,mergeContextDependencies,type ContextDependencies} from './context-dependencies.js'
 import {lifestyleNewsInterests} from '../news/interests.js';
@@ -5,7 +6,7 @@ import {chatFailure,type ChatFailure} from './chat-failure.js';
 import type {JsonValue} from '../core/events.js';
 import {spaceMobileArguments} from '../space-host/mobile-tools.js';
 import {COMPUTER_VISION_REQUIRED_MESSAGE} from './computer-use/contract.js'
-import type {DiaryEntry} from '../memory-substrate/diary.js'
+import type {DiaryEntry,DiaryStatus} from '../memory-substrate/diary.js'
 import {computerUseCommandSchema,type ComputerUseState,type ComputerUseCommandResult,type ComputerPreflightItem} from './computer-use/contract.js'
 import {loadComputerDeviceConfig} from '../executors/computer-config.js'
 import {supportsVision} from '../model/vision-capability.js'
@@ -13,11 +14,17 @@ import {ReadingCopies} from './reading-copies.js'
 import {createPreferredNameSync} from './preferred-name-sync.js'
 import {WorkbenchStore,type WorkbenchPlan} from './workbench-store.js'
 import {realpath} from 'node:fs/promises'
+import {join} from 'node:path'
+import {ArtifactIndex,withinProject,type ArtifactCandidate} from './artifacts.js'
+import {workspaceFilePath} from '../executors/workspace-refs.js'
 import {canonicalProject,projectResourceKey} from './local-tools.js'
 import {taskResourcesBusy,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
 import {localShellTreeState,type LocalShellProcess} from './local-shell.js'
 import {voiceModeSchema,type Conversation,type VoiceMode} from './conversations.js'
-import {explicitMemoryTurn,type ExplicitMemoryTurn} from '../memory/explicit-memory.js'
+import {composeVoice,type VoiceDraft} from '../speech/voice-message.js'
+import {VoiceStore,voiceKey,voiceKeys} from '../speech/voice-store.js'
+import type {SpeechPort} from '../speech/port.js'
+import {explicitMemoryTurn,isPreferredNameEntry,preferredNameTextSchema,type ExplicitMemoryTurn} from '../memory/explicit-memory.js'
 import {DailyWorkbench} from './daily-workbench.js'
 import type {WorkbenchGenerator} from './workbench-evidence.js'
 import {timelineContextInputs} from './timeline-inputs.js'
@@ -25,6 +32,7 @@ import {TimelineBrief,type TimelineGenerator,type TimelineInput} from './timelin
 import {TimelineCache} from './timeline-cache.js'
 import type {StopRevoker} from '../device/port.js';
 import {SourceProcessingAgent} from './source-processing-agent.js';
+import {BackgroundJobLedger,RECORD_ONLY} from './background-job.js';
 import {notificationResultText,notificationTaskWaitingText} from '../notifications/content.js';
 import {NotificationService} from '../notifications/service.js';
 import type {SpaceHostController} from '../space-host/config.js';
@@ -80,11 +88,17 @@ import type { PersonalMemoryResource } from '../memory/personal-memory.js';
 import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
-import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
+import { DEFAULT_ASSISTANT_NAME, type PersonalIdentity } from '../composition/identity-context.js';
+import { ProfileRemark, profileText, type ProfileRemarkInput, type ProfileRemarkWriter } from '../persona/profile-remark.js';
+import { PersonaAvatarStore, personaAvatarDirectory, personaPresetIdSchema, personaStyleSchema, PERSONA_HINT_MAX, type PersonaSettings } from '../persona/persona.js';
+import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
-import {ScheduleService} from './scheduled-tasks.js';
+import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
+/** A failed timeline synthesis waits one minute, doubling up to the spacing an ordinary batch of new messages gets: one bad batch must not hold fresh messages longer than that. */
+const TIMELINE_FAILURE_BACKOFF_MAX_MS=10*60_000;
+const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
 import {ScheduledRunAuthority,type ScheduledRunGrant} from './scheduled-run-authority.js';
 import {SCHEDULE_CATCHUP_MS} from './scheduled-time.js';
 import {ScheduledAppContext,type AppContextSection} from './app-context.js';
@@ -151,6 +165,10 @@ export interface HostOptions {
     newsLanguage?: string;
     profileParticipantMessages?: boolean;
     rankNews?: NewsRanker;
+    /** Speaks eligible proactive messages; absent when no TTS is configured, which leaves every message plain text. */
+    speech?: SpeechPort;
+    /** Uniform [0,1) source for the voice-message frequency; tests inject a fixed one. */
+    random?: () => number;
     /** Ranks with the chat-side model when no dedicated ranking key exists; used only while `settings.news_rank_fallback` is not false. */
     rankNewsFallback?: NewsRanker;
     generateProfile?: ProfileGenerator;
@@ -172,6 +190,10 @@ export interface HostOptions {
     prepareGoalCheckin?: GoalCheckinWriter;
     /** Turns a reply that references a goal into its derived progress record. */
     updateGoalProgress?: GoalProgressWriter;
+    /** Expands a one-line persona idea into a style and a sample line, or only speaks a line for a given style. */
+    /** One line in the persona's voice above the neutral profile. */
+    writeProfileRemark?: ProfileRemarkWriter;
+    draftPersona?: (input:{language:'zh-CN'|'en';assistantName:string;hint?:string;style?:string},signal:AbortSignal)=>Promise<{style:string;sample:string}>;
     summarizeMemory?: (entries: readonly MemoryEntry[], signal: AbortSignal) => Promise<MemoryOverview | null>;
     evidenceRefs?: () => string[];
     onTick?: (snapshot: DiscoverySnapshot) => void;
@@ -188,6 +210,13 @@ export function countSourceGroundedContextCards(cards:readonly {tab:'ideas'|'goa
     const grounded=cards.filter(card=>card.refs.some(ref=>current.has(JSON.stringify([ref.entry_id,ref.version]))));
     return {cards:grounded.length,ideas:grounded.filter(card=>card.tab==='ideas').length,goals:grounded.filter(card=>card.tab==='goals').length};
 }
+/** Kinds that may also be spoken: proactive prose, never task output or decisions. */
+const VOICE_KINDS:readonly string[]=['brief','suggestion','news'];
+/** Rewrite plus synthesis may delay one proactive message by at most this long before it goes out as text. */
+const VOICE_BUDGET_MS=20_000;
+/** A feed item's chat message, including the repeats a snooze presents again. */
+const isFeedMessage=(id:string,feeds:ReadonlySet<string>)=>[...feeds].some(feed=>id===feed||id==='feed:'+feed||id.startsWith('feed:'+feed+':'));
+interface PreparedVoice {key:string;draft:VoiceDraft}
 export type PresentationMode = 'background' | 'workbench' | 'orb'
 export type GoalCheckinOutcome='skipped'|'waiting'|'pending'|'done'|'capped'|'none'|'empty'|'admitted'|'discarded'|'invalidated'|'failed'
 export interface PresentedDecision {approval_id?:string|undefined;conversation_id?:string|undefined;proposal_id?:string|undefined}
@@ -208,6 +237,8 @@ export function announcedGoal(goal:string):string{const line=goal.trim().split(/
 /** Upper bound on reusing a completed timeline read for discussions, a backstop for any invalidation that has no explicit epoch hook. */
 const TIMELINE_FRESH_MS=15_000
 
+/** What one persona write sets; the name travels with it only when a template or an undo sets both. */
+type PersonaChange=Omit<PersonaSettings,'version'>&{assistant_name?:string};
 export class PersonalAgentHost {
     readonly workbench:WorkbenchStore;
     readonly #localBuildAuthority=new Set<string>();
@@ -268,6 +299,9 @@ export class PersonalAgentHost {
     })}
     async #workbenchCommand(method:string,p:Record<string,unknown>):Promise<unknown>{
         this.#refreshLocalProcessFences();
+        if(method==='artifacts.list'){z.object({}).strict().parse(p);return {items:await this.artifacts.list()}}
+        if(method==='artifacts.preview'){const q=z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).strict().parse(p);return this.artifacts.preview(q.id)}
+        if(method==='artifacts.open'){const q=z.object({id:z.string().regex(/^[a-f0-9]{64}$/),reveal:z.boolean().optional()}).strict().parse(p);await this.artifacts.open(q.id,q.reveal);return {opened:true}}
         if(method==='workspaces.list'){z.object({}).strict().parse(p);if(!this.#codingTargets?.workspaces)throw Error('workspaces_unavailable');return this.#codingTargets.workspaces.list()}
         if(method==='workspaces.create'){const q=z.object({name:z.string().trim().min(1).max(80).regex(/^[\p{L}\p{N} _().-]+$/u).refine(name=>name!=='.'&&name!=='..')}).strict().parse(p);if(!this.#codingTargets?.workspaces)throw Error('workspaces_unavailable');return this.#codingTargets.workspaces.create(q.name)}
         if(method==='plans.get'){const q=z.object({plan_id:z.string(),version:z.number().int().positive(),offset:z.number().int().nonnegative().default(0)}).strict().parse(p),plan=await this.workbench.plan(q.plan_id,q.version);return {...plan,content:plan.content.slice(q.offset,q.offset+6000),next_offset:q.offset+6000<plan.content.length?q.offset+6000:null}}
@@ -471,20 +505,11 @@ export class PersonalAgentHost {
     }
     async publishScheduledResult(runId:string):Promise<void>{
         let run=this.schedules.getRun(runId)
-        if(run.processing){
-            if(!run.terminal_summary){
-                const task=run.task_id?this.tasks.get(run.task_id):null
-                if(!task||!['completed','cancelled'].includes(task.phase)||task.pending_delivery||this.tasks.hasUnresolvedExecution(task.id))throw Error('scheduled_result_not_ready')
-                // Release this run's runtime before making the shared schedule claimable again.
-                await this.#conversationPool?.clear(task.conversation_id)
-            }
-            await this.sourceProcessingAgent.finished(run);return
-        }
         if(run.terminal_summary?.published)return
         // The main-message/feed commit is the delivery receipt even if its ledger acknowledgement was interrupted.
         if(run.terminal_summary&&this.#state.feed.some(item=>item.id==='scheduled-result:'+runId)){await this.schedules.markPublished(runId);return}
         try{
-        if(run.terminal_summary&&run.terminal_summary.outcome!=='completed'){await this.schedules.markPublished(runId);return}
+        if(run.terminal_summary&&run.terminal_summary.outcome!=='completed'){await this.#stopScheduledTask(run);await this.#announceScheduledOutcome(run);await this.schedules.markPublished(runId);return}
         if(!run.task_id)throw Error('run_task_unbound')
         if(!run.terminal_summary){
             const task=this.tasks.get(run.task_id)
@@ -500,7 +525,7 @@ export class PersonalAgentHost {
         }
         // Existing summaries retain production provenance; never infer it from the retry's backend.
         const summary=run.terminal_summary!
-        if(summary.outcome!=='completed'){await this.schedules.markPublished(runId);return}
+        if(summary.outcome!=='completed'){await this.#announceScheduledOutcome(run);await this.schedules.markPublished(runId);return}
         if(!await this.appContext.validateRefs(summary.evidence_refs,summary.consumer??null,run.task_id!))throw Error('context_authorization_changed')
         await this.#serial(async()=>{
             const next=structuredClone(this.#state),key='scheduled-result:'+runId
@@ -513,7 +538,32 @@ export class PersonalAgentHost {
             await this.#commit(next)
         })
         await this.schedules.markPublished(runId)
-        }catch(error){if(error instanceof Error&&error.message==='context_authorization_changed'){await this.schedules.markWithheld(runId);return}throw error}
+        }catch(error){if(error instanceof Error&&error.message==='context_authorization_changed'){const withheld=await this.schedules.markWithheld(runId);if(!withheld.terminal_summary?.published){await this.#announceScheduledOutcome(withheld);await this.schedules.markPublished(runId)}return}throw error}
+    }
+    /**
+     * Tells the user in the main conversation that a run ended without a result. The text is fixed host copy: nothing the
+     * run read or wrote is repeated, so a withheld run leaks nothing. The message carries no schedule_ref, so later turns
+     * do not treat it as a delivered report.
+     */
+    /** A run that ended on the scheduler's decision leaves no task running or waiting behind it. */
+    async #stopScheduledTask(run:ScheduleRun):Promise<void>{
+        if(!run.task_id)return
+        let task;try{task=this.tasks.get(run.task_id)}catch{return}
+        if(task.phase!=='completed'&&task.phase!=='cancelled')await this.cancelTask('schedule-ended:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
+        try{await this.#conversationPool?.clear(task.conversation_id)}catch{/* the runtime is released again on the next tick */}
+    }
+    async #announceScheduledOutcome(run:ScheduleRun):Promise<void>{
+        const outcome=run.terminal_summary?.outcome
+        if(outcome!=='failed'&&outcome!=='missed')return
+        const text=run.definition.title+'\n'+(outcome==='missed'?SCHEDULED_MISSED_TEXT:[SCHEDULED_WITHHELD_TEXT,SCHEDULED_FAILED_TEXT].includes(run.terminal_summary!.text)?run.terminal_summary!.text:SCHEDULED_UNRESOLVED_TEXT)
+        await this.#serial(async()=>{
+            const next=structuredClone(this.#state),key='scheduled-outcome:'+run.run_id,inbox=next.conversations.items.find(item=>item.id==='chat:main')
+            if(!inbox||inbox.messages.some(item=>item.id===key))return
+            const at=this.#now().toISOString()
+            inbox.messages.push({id:key,conversation_id:inbox.id,role:'assistant',origin:'proactive',text:text.slice(0,16000),created_at:at,delivery:'completed'})
+            inbox.messages=inbox.messages.slice(-512);inbox.updated_at=at
+            await this.#commit(next)
+        })
     }
     async #scheduledProductDependencies(runId:string,refs:readonly string[],consumer?:string|null):Promise<boolean>{
         const run=this.schedules.findRun(runId),summary=run?.terminal_summary;
@@ -569,6 +619,8 @@ export class PersonalAgentHost {
         const result=await this.life.mutate({op:'create',kind:parsed.kind,title:parsed.title,note:parsed.note,...(parsed.goal_id?{goal_id:parsed.goal_id}:{})},lifeRequest)
         return this.schedules.finishAdoption(receipt.key,result)
     }
+    /** Runs, budget and backoff of the work the host starts for itself. */
+    readonly jobs:BackgroundJobLedger;
     readonly sourceProcessingAgent=new SourceProcessingAgent(this);
     sourceProjectRoots(ids:readonly string[]=[]){return this.#sources?.projectRoots?.(ids)??[]}
     sourceProcessingNow():number{return this.#now().getTime()}
@@ -580,11 +632,13 @@ export class PersonalAgentHost {
         return this.scheduledAuthority.issue(run,this.tasks.get(run.task_id),lifetime,consumer);
     }
     async #reconcileScheduledRuns():Promise<void>{
-        for(const run of this.schedules.activeRuns()){
+        for(const run of this.schedules.activeRuns())try{
             let task=this.tasks.findByRun(run.run_id)
             task??=await this.tasks.delegate('scheduled:'+run.run_id,{...run.input,execution_route:'nova'})
             if(run.task_id!==task.id)await this.schedules.bindTask(run.run_id,task.id)
-            await this.sourceProcessingAgent.bind(run,task)
+        }catch(error){
+            // One run must not stop the other runs or host startup. A run whose task record has retired can never finish.
+            if(error instanceof Error&&error.message==='task_retired')await this.schedules.markFinished(run.run_id,{outcome:'failed',text:SCHEDULED_RETIRED_TEXT,evidence_refs:[],published:true}).catch(()=>{/* retried on the next tick */})
         }
         await this.#syncScheduleConversations();
     }
@@ -613,16 +667,23 @@ export class PersonalAgentHost {
         const operation=this.#scheduledTail.then(async()=>{
             if(!this.#opened||!this.#sourceReady||this.#recovering)return
             await this.sourceProcessingAgent.tick();await this.schedules.claimDue();await this.#reconcileScheduledRuns()
-            for(const run of this.schedules.activeRuns()){
+            for(const run of this.schedules.activeRuns())try{
                 const task=run.task_id?this.tasks.get(run.task_id):null
+                // Host waits (recovery, model outage, uncertain delivery) carry a code and may still resolve within the catch-up
+                // window. A verifier wait, or the correction limit, asks for an answer nobody gives in an unattended run; an
+                // execution error (free text) will not resolve either, but it is a failure, not something the user must adjust.
+                const reason=task?.waiting_reason??'_',withheld=reason==='context_authorization_changed',unanswerable=reason==='correction_limit'||!!task&&this.tasks.verifierWaiting(task.id)
+                if(task?.phase==='waiting'&&(withheld||unanswerable||!/^[a-z0-9_]+$/.test(reason)||this.#now().getTime()-Date.parse(run.claimed_at)>SCHEDULE_CATCHUP_MS)){
+                    // The outcome is durable first; publishing it stops the task, so an interruption in between is retried.
+                    await this.schedules.markFinished(run.run_id,{outcome:'failed',text:withheld?SCHEDULED_WITHHELD_TEXT:unanswerable?SCHEDULED_UNRESOLVED_TEXT:SCHEDULED_FAILED_TEXT,evidence_refs:[],published:false});continue
+                }
                 if(task&&(task.phase==='completed'||task.phase==='cancelled')&&!task.pending_delivery&&!this.tasks.hasUnresolvedExecution(task.id)){
                     if(task.phase==='completed'){try{await this.publishScheduledResult(run.run_id)}catch{/* this run retries without blocking unrelated work or startup */}try{await this.#conversationPool?.clear(task.conversation_id)}catch{/* completed execution must not block another run */}continue}
-                    if(run.processing){await this.#conversationPool?.clear(task.conversation_id);await this.sourceProcessingAgent.finished(run);continue}
                     const text=this.tasks.evidence(task.id).filter(item=>item.kind==='delivery').at(-1)?.content??task.waiting_reason??''
                     await this.#conversationPool?.clear(task.conversation_id)
                     await this.schedules.markFinished(run.run_id,{outcome:task.phase,text:text.slice(0,16000),evidence_refs:task.evidence_refs.slice(0,128),published:false})
                 }
-            }
+            }catch{/* this run retries on the next tick without blocking the others */}
             for(const run of this.schedules.terminalRuns())if(!run.terminal_summary?.published)try{await this.publishScheduledResult(run.run_id)}catch{/* retry this delivery on the next tick */}
             let prepared=this.schedules.activeRuns().filter(run=>{if(run.stage!=='prepared'||!run.task_id)return false;const task=this.tasks.get(run.task_id);return !['completed','cancelled'].includes(task.phase)||this.tasks.hasUnresolvedExecution(task.id)}).length
             for(const run of this.schedules.activeRuns()){
@@ -630,9 +691,9 @@ export class PersonalAgentHost {
                 if(this.#now().getTime()-Date.parse(run.slot?.scheduled_at??run.claimed_at)>SCHEDULE_CATCHUP_MS){
                     const task=this.tasks.get(run.task_id)
                     await this.tasks.cancel('schedule-missed:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
-                    await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:true});continue
+                    await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:false});continue
                 }
-                if(prepared>=2||run.processing&&this.sourceProcessingForegroundBusy())continue
+                if(prepared>=2)continue
                 try{await this.prepareScheduledRun(run.run_id);prepared++;void this.wakeTask(run.task_id)}catch(error){this.#recoveryBlocked.add(run.task_id);await this.tasks.recoveryWait(run.task_id,error instanceof Error&&error.message.startsWith('task_')?error.message:'task_runtime_unavailable')}
             }
             await this.#syncScheduleConversations()
@@ -665,7 +726,7 @@ export class PersonalAgentHost {
         const feedId=feedSourceId(message);
         if(feedId!==undefined){const item=this.#state.feed.find(f=>f.id===feedId);if(!item||item.lifecycle==='invalidated'||item.user_state==='dismissed'||feedNotificationKey(this.#feedNotification(item))!==feedNotificationKey(message))return 'invalid';if((item.schedule_ref?.run_id?!await this.scheduledResultAuthorized(item.schedule_ref.run_id):!await this.#valid(item))||!this.#goalProposalEvidenceIntact(item))return 'invalid';if(item.snooze_until&&Date.parse(item.snooze_until)>this.#now().getTime())return 'defer';}
         if(message.source.type==='conversation_runtime'&&!this.#state.conversations.items.some(c=>c.id===message.source.id&&String(c.generation)===message.source.version))return 'invalid';
-        if(message.source.type==='task_waiting'&&!this.tasks.list().some(t=>t.id===message.source.id&&t.phase==='waiting'&&(!t.trigger||!this.schedules.findRun(t.trigger.run_id)?.processing)))return 'invalid';
+        if(message.source.type==='task_waiting'&&!this.tasks.list().some(t=>t.id===message.source.id&&t.phase==='waiting'))return 'invalid';
         if(message.source.type==='approval'&&!this.#pendingDecisions().pending_approvals.some(a=>a.approval_id===message.source.id))return 'invalid';
         if(message.source.type==='confirmation'&&!this.#pendingDecisions().pending_confirmations.some(a=>a.proposal_id===message.source.id))return 'invalid';
         // Any goal in the summary that is gone, not active or muted voids the whole summary; the next tick rewrites it for the rest.
@@ -688,7 +749,13 @@ export class PersonalAgentHost {
     recordGoalProgress(input:GoalProgress):Promise<void>{const row=goalProgressSchema.parse(input);return this.#serial(async()=>{const goals=this.life.snapshot().goals,goal=goals.find(g=>g.id===row.goal_id);if(!goal)throw Error('goal_not_found');if(goal.version!==row.goal_version)throw Error('version_conflict');const next=structuredClone(this.#state);next.goal_progress=[...next.goal_progress.filter(r=>r.goal_id!==row.goal_id&&goals.some(g=>g.id===r.goal_id)),row];await this.#commit(next)})}
     #pruneGoalProgress():Promise<void>{return this.#serial(async()=>{const goals=this.life.snapshot().goals;if(this.#state.goal_progress.every(r=>goals.some(g=>g.id===r.goal_id)))return;const next=structuredClone(this.#state);next.goal_progress=next.goal_progress.filter(r=>goals.some(g=>g.id===r.goal_id));await this.#commit(next)})}
     async #presentNotification(message:NotificationInput):Promise<void>{
+        const prepared=await this.#prepareVoice(message),voice=prepared==='text'?undefined:prepared;
+        try{await this.#presentMessage(message,voice,prepared!==undefined)}finally{if(voice)await this.#settleVoice(voice)}
+    }
+    async #presentMessage(message:NotificationInput,voice:PreparedVoice|undefined,attempted:boolean):Promise<void>{
         await this.#serial(async()=>{if(!this.localNotifications)throw Error('notification_route_changed');const next=structuredClone(this.#state);const feedId=feedSourceId(message),feed=feedId!==undefined?next.feed.find(f=>f.id===feedId):undefined;
+        // Speaking a message takes time whether or not it worked: what is no longer presentable by now is left to the service's retry.
+        if(attempted&&(await this.notificationValidity(message).catch(()=>'defer')!=='valid'||message.expires_at!==null&&message.expires_at<=this.#now().getTime()))throw Error('notification_deferred');
         const owner=feed?.task_ref?next.conversations.items.find(c=>c.id===next.conversations.work_owners[feed.task_ref!.work_id]):undefined;
         const durableTask=feed?.task_ref?this.tasks.list().find(t=>t.work_ids.includes(feed.task_ref!.work_id)||feed.task_ref!.work_id==='verified:'+t.id+':'+t.goal_revision):undefined;if(owner&&durableTask&&(durableTask.conversation_generation??0)!==owner.generation)return;
         const conversation=owner??next.conversations.items.find(c=>c.id==='chat:main')!;const taskTurn=feed?.kind==='task_result'&&feed.task_ref?'task:'+feed.task_ref.work_id:undefined;const id=feed?(taskTurn??'feed:'+feed.id)+(message.occurrence==='initial'?'':':'+hash(message.occurrence)):'notification:'+hash([message.event_key,message.revision,message.occurrence]);
@@ -697,18 +764,69 @@ export class PersonalAgentHost {
         // duplicate chat bubble would repeat the same request and survive after it is decided.
         const decisionNotice=message.source.type==='approval'||message.source.type==='confirmation';
         const progressDuringDecision=message.kind==='task_progress'&&this.#pendingDecisions().pending_approvals.some(row=>row.task_id!==undefined&&row.task_id===message.guard?.task_id);
-        if(previous?.text!==text&&!alreadyGenerated&&!decisionNotice&&!progressDuringDecision){if(previous)previous.text=text;else conversation.messages.push({...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,conversation_id:conversation.id,role:'assistant',origin:'proactive',text,created_at:this.#now().toISOString(),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})});conversation.messages=conversation.messages.slice(-512);conversation.updated_at=this.#now().toISOString();await this.#commit(next)}
+        if(previous?.text!==text&&!alreadyGenerated&&!decisionNotice&&!progressDuringDecision){if(previous){previous.text=text;delete previous.voice}else conversation.messages.push({...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,conversation_id:conversation.id,role:'assistant',origin:'proactive',text,...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),created_at:this.#now().toISOString(),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})});conversation.messages=conversation.messages.slice(-512);conversation.updated_at=this.#now().toISOString();await this.#commit(next)}
         if(feed&&(!feed.delivery.spoken_at||message.occurrence!=='initial'))await this.#pool(feed);
         });
     }
+    async #voiceAudio(params:Record<string,unknown>):Promise<{data:string;next_offset:number|null;sample_rate:24000}>{
+        const q=z.object({conversation_id:z.string().min(1).max(128),message_id:z.string().min(1).max(128),offset:z.number().int().nonnegative().refine(offset=>offset%2===0)}).strict().parse(params);
+        const message=this.#state.conversations.items.find(item=>item.id===q.conversation_id&&item.kind!=='build'&&item.kind!=='schedule')?.messages.find(m=>m.id===q.message_id);
+        if(!message?.voice)throw Error('voice_message_not_found');
+        return this.#voice.read(voiceKey(q.conversation_id,q.message_id),q.offset);
+    }
+    /** A live orb or voice conversation already reads a pooled suggestion aloud; a voice bubble would say it twice. */
+    #voiceLive():boolean{return this.#voiceAnnouncementsEnabled&&(this.#presentationMode==='orb'||this.#state.conversations.voice_id!==null)}
+    /**
+     * The spoken form of a proactive text message, made before the message takes the write queue so a slow provider never blocks it.
+     * Anything short of a clean result leaves plain text. Only host shutdown defers (the delivery retries), and so does a message
+     * that stopped being valid or due while it was being spoken: the notification service re-checks it on the retry and drops it.
+     */
+    async #prepareVoice(message:NotificationInput):Promise<PreparedVoice|'text'|undefined>{
+        const speech=this.options.speech;
+        if(!speech||!this.#opened||!this.localNotifications||!VOICE_KINDS.includes(message.kind)||message.priority>=100||message.source.type==='approval'||message.source.type==='confirmation')return;
+        const feedId=feedSourceId(message),feed=feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId);
+        // Goal proposals and check-ins are cards to act on; no client plays them as a voice bubble.
+        if(!feed||feed.task_ref||feed.goal_proposal||feed.goal_checkin)return;
+        const text=message.title===message.body?message.body:message.title+'\n'+message.body;
+        if([...text].length>600)return;
+        const id='feed:'+feed.id+(message.occurrence==='initial'?'':':'+hash(message.occurrence)),main=this.#state.conversations.items.find(c=>c.id==='chat:main');
+        if(!main||main.messages.some(m=>m.id===id)||this.#voiceLive())return;
+        const key=voiceKey(main.id,id);
+        if(this.#voiceBusy.has(key)||!((this.options.random??Math.random)()<VOICE_MESSAGE_PROBABILITY[this.#state.settings.voice_message_frequency??'sometimes']))return;
+        this.#voiceBusy.add(key);
+        const signal=this.#voiceAbort.signal;let kept=false,written=true;
+        try{
+            if(!await this.#productDependencies(feed,this.options.discoveryMemoryConsumer?.()??null))return;
+            const draft=await composeVoice(speech,text,AbortSignal.any([signal,this.#voiceHurry.signal,AbortSignal.timeout(VOICE_BUDGET_MS)])).catch(()=>undefined);
+            if(signal.aborted)throw Error('notification_deferred');
+            if(draft)await this.#voice.write(key,draft.pcm).catch(()=>{/* not stored: plain text */written=false});
+            if(!draft||!written)return 'text';
+            kept=true;return {key,draft};
+        }catch(error){
+            if(signal.aborted||error instanceof Error&&error.message==='notification_deferred')throw signal.aborted?Error('notification_deferred'):error;
+            return 'text';
+        }finally{
+            if(!kept){this.#voiceBusy.delete(key);await this.#voice.remove(key)}
+        }
+    }
+    async #settleVoice(voice:PreparedVoice):Promise<void>{
+        try{if(!voiceKeys(this.#state.conversations.items).has(voice.key))await this.#voice.remove(voice.key)}finally{this.#voiceBusy.delete(voice.key)}
+    }
     async #decisionNotifications():Promise<void>{
         const state=this.#pendingDecisions();const now=this.#now().getTime();
-        const rows=[...state.pending_approvals.map(x=>({type:'approval',id:x.approval_id,text:x.summary})),...state.pending_confirmations.filter(x=>!!x.proposal_id).map(x=>({type:'confirmation',id:x.proposal_id!,text:x.summary})),...this.tasks.list().filter(t=>t.phase==='waiting'&&(!t.trigger||!this.schedules.findRun(t.trigger.run_id)?.processing)).map(t=>({type:'task_waiting',id:t.id,text:notificationTaskWaitingText(t.waiting_reason)}))];
+        const rows=[...state.pending_approvals.map(x=>({type:'approval',id:x.approval_id,text:x.summary})),...state.pending_confirmations.filter(x=>!!x.proposal_id).map(x=>({type:'confirmation',id:x.proposal_id!,text:x.summary})),// An unattended run has nobody to answer its wait: the scheduler ends it and reports the outcome in fixed copy.
+            ...this.tasks.list().filter(t=>t.phase==='waiting'&&!t.trigger).map(t=>({type:'task_waiting',id:t.id,text:notificationTaskWaitingText(t.waiting_reason)}))];
         for(const row of rows)await this.notifications.publish({event_key:row.type+':'+row.id,revision:hash(row.text),occurrence:'initial',kind:'attention_required',title:'需要你处理',body:row.text+'\n请在 Nova 中查看并处理。',source:{type:row.type,id:row.id},created_at:now,expires_at:null,not_before:0,priority:60,coalesce_key:row.type+':'+row.id,feedback:[]});
     }
+    #urgentIntents():boolean{return Object.values(this.#state.notification_intents).some(m=>!VOICE_KINDS.includes(m.kind)||m.priority>=100)}
     flushNotifications():Promise<void>{
-        if(!this.#notificationReady)return Promise.resolve();if(this.#notificationRelay)return this.#notificationRelay;
-        const run=(async()=>{await this.#decisionNotifications();do{for(const [key,message]of Object.entries(this.#state.notification_intents)){await this.notifications.publish(message);await this.#serial(async()=>{const next=structuredClone(this.#state);delete next.notification_intents[key];await this.#commit(next)})}await this.notifications.dispatch()}while(this.#notificationReady&&Object.keys(this.#state.notification_intents).length>0)})();
+        if(!this.#notificationReady)return Promise.resolve();
+        if(this.#notificationRelay){
+            // Deliveries go out one at a time: anything that is never spoken must not wait for messages still to be voiced; they go as text until the pass that delivers it is over.
+            if(this.#urgentIntents())this.#voiceHurry.abort();
+            return this.#notificationRelay;
+        }
+        const run=(async()=>{await this.#decisionNotifications();do{if(this.#urgentIntents())this.#voiceHurry.abort();else this.#voiceHurry=new AbortController();for(const [key,message]of Object.entries(this.#state.notification_intents)){await this.notifications.publish(message);await this.#serial(async()=>{const next=structuredClone(this.#state);delete next.notification_intents[key];await this.#commit(next)})}await this.notifications.dispatch()}while(this.#notificationReady&&Object.keys(this.#state.notification_intents).length>0)})();
         this.#notificationRelay=run;void run.then(()=>{this.#notificationError=null},error=>{this.#notificationError=error instanceof Error?error.message:'notification_admission_failed';this.#notify()});void run.finally(()=>{if(this.#notificationRelay===run)this.#notificationRelay=undefined}).catch(()=>{/* caller owns the result */});return run;
     }
     async publishNotification(message:NotificationInput,valid?:()=>boolean):Promise<void>{if(valid){this.#runtimeNotificationGuards.set(message.event_key,valid);if(this.#runtimeNotificationGuards.size>2048)this.#runtimeNotificationGuards.delete(this.#runtimeNotificationGuards.keys().next().value!);}await this.#serial(async()=>{const next=structuredClone(this.#state);next.notification_intents[hash([message.event_key,message.revision,message.occurrence])]=message;await this.#commit(next)});await this.flushNotifications();}
@@ -752,6 +870,39 @@ export class PersonalAgentHost {
     taskCapabilities(taskId:string){try{const port=this.taskRuntime(taskId);return {detail:port.detail??'summary-only',input:port.detail!=='summary-only'&&!this.#recovering&&!this.#recoveryBlocked.has(taskId),todo_retry:this.tasks.get(taskId).todo_sync==='pending',todo_conflict:this.tasks.get(taskId).todo_sync==='conflict',...this.#todoView(taskId),reconcile:this.tasks.needsReconcile(taskId)}}catch{return {detail:'summary-only' as const,input:false,todo_retry:this.tasks.get(taskId).todo_sync==='pending',todo_conflict:this.tasks.get(taskId).todo_sync==='conflict',...this.#todoView(taskId),reconcile:this.tasks.needsReconcile(taskId)}}}
     continueTask(grant:TaskDispatchContext,instruction:string,sessionId?:string):Promise<unknown>{this.tasks.validateContinuation(grant);const task=this.tasks.get(grant.fence.task_id),inputs=this.tasks.acceptedUserInputs(task.id).map(({request_id,text})=>({request_id,text}));return this.taskRuntime(task.id).dispatch(grant,inputs.length?JSON.stringify({purpose:'continue_authorized_task',goal:task.goal,acceptance:task.acceptance,accepted_user_inputs:inputs,instruction}):instruction,sessionId)}
 
+    readonly artifacts=new ArtifactIndex(()=>this.#artifactCandidates());
+    /** Build journals can be large; one is re-read only after its log moved. */
+    readonly #writtenPaths=new Map<string,{revision:number|undefined;paths:string[]}>();
+    async #artifactCandidates():Promise<ArtifactCandidate[]>{
+        const conversations=this.#state.conversations.items,rows:{at:string;entries:ArtifactCandidate[]}[]=[];
+        for(const item of conversations){
+            if(item.kind!=='build'||!item.build)continue;
+            const key=item.id+':'+item.generation,revision=item.build.log_revision;let cached=this.#writtenPaths.get(key);
+            if(!cached||revision===undefined||cached.revision!==revision){
+                try{cached={revision,paths:await this.workbench.writtenPaths(item.id,item.generation)}}catch{continue}
+                this.#writtenPaths.set(key,cached);
+            }
+            const project=item.build.project,source={kind:'build' as const,conversation_id:item.id,title:item.title??''};
+            rows.push({at:item.updated_at??item.created_at,entries:cached.paths.map(path=>({path,root:withinProject(project,path)?project:null,source}))});
+        }
+        for(const key of this.#writtenPaths.keys())if(!conversations.some(item=>item.id+':'+item.generation===key))this.#writtenPaths.delete(key);
+        const directoryFor=this.#codingTargets?.sessionDirectory?.bind(this.#codingTargets),directories=new Map<string,Promise<string|null>>();
+        const directory=(session:string)=>{let found=directories.get(session);if(!found){found=directoryFor!(session).catch(()=>null);directories.set(session,found)}return found};
+        if(directoryFor)for(const task of this.tasks.list()){
+            const files=task.artifact_refs.flatMap(ref=>workspaceFilePath(ref)??[]);
+            if(!files.length||task.trigger&&this.schedules.findRun(task.trigger.run_id)?.processing)continue;
+            const conversation=conversations.find(item=>item.id===task.conversation_id),source={kind:'task' as const,conversation_id:task.conversation_id,task_id:task.id,title:announcedGoal(task.goal)};
+            // A later task may take over the session, but `works` keeps the one this task ran in.
+            const sessions=[...new Set([...(task.works??[]).flatMap(work=>work.session_id??[]),...task.session_ids])],roots=new Set(await Promise.all(sessions.map(directory)));
+            let entries:ArtifactCandidate[]=[];
+            const [only]=[...roots];
+            if(roots.size===1&&only){const root=only;entries=files.map(file=>({path:join(root,file),root,source:{...source,ref:'workspace-file:'+file}}))}
+            // Several workspaces, or one that is gone: only an event says which one a file belongs to.
+            else if(roots.size>1)for(const event of this.tasks.allEvents(task.id)){const root=event.session_id?await directory(event.session_id):null;if(root)for(const ref of event.refs){const file=workspaceFilePath(ref);if(file)entries.push({path:join(root,file),root,source:{...source,ref}})}}
+            rows.push({at:conversation?.updated_at??conversation?.created_at??'',entries});
+        }
+        return rows.sort((a,b)=>b.at.localeCompare(a.at)).flatMap(row=>row.entries);
+    }
     #codingTargets:CodingTargetPort|undefined;
     #workbenchExecutors:string[]=[];
     setWorkbenchExecutors(names:readonly string[]):void{this.#workbenchExecutors=[...new Set(names)]}
@@ -808,6 +959,7 @@ export class PersonalAgentHost {
     readonly understanding:PersonalUnderstanding;
     readonly news: NewsService;
     readonly profileWarmup: ProfileWarmup;
+    readonly profileRemark: ProfileRemark;
     readonly life: LifeService;
     readonly tasks:TaskService;
     #voiceTransition=false;
@@ -1253,14 +1405,23 @@ export class PersonalAgentHost {
     #pendingCommands = 0;
     #release: (() => Promise<void>) | undefined;
     readonly #store: PersonalStore;
+    readonly #voice: VoiceStore;
+    /** Message audio being produced or committed right now: never swept, and one producer per message. */
+    readonly #voiceBusy=new Set<string>();
+    #voiceAbort=new AbortController();
+    /** Aborts model reads a client is waiting on when the Host closes. */
+    #lifetime=new AbortController();
+    #voiceHurry=new AbortController();
     #state: PersonalState = initialState();
     #stateNotice: {code:'state_corrupt'|'personal_store_capacity';original_path:string;backup_path:string}|null=null;
     #includeExpired=false;
     #soul: {role:string;version:number;updated_at:string|null;reply_style:string|null}|null=null;
     #diaryBefore:string|undefined;
+    #latestDiaries:readonly DiaryEntry[]=[];
     #memory: {
         diaries?:DiaryEntry[];
         diary_before?:string;
+        diary_status?:DiaryStatus;
         include_expired?: boolean;
         entries: MemoryEntry[];
         cursor: string | null;
@@ -1297,7 +1458,11 @@ export class PersonalAgentHost {
     #overviewAbort = new AbortController();
     #overviewCache: {key:string; value:MemoryOverview} | undefined;
     #readingCopies:ReadingCopies|undefined;
-    #notify(): void { this.#readingCopies?.schedule(); this.#projectionRevision = Math.max(this.#projectionRevision, this.#state.revision) + 1; for (const listener of this.#listeners) { try { listener(); } catch { /* observer only */ } } }
+    #remarkTimer:ReturnType<typeof setTimeout>|undefined;
+    /** Profile and persona changes arrive in bursts; the remark is checked once they settle. */
+    #scheduleRemark():void{if(!this.#opened||!this.options.writeProfileRemark)return;clearTimeout(this.#remarkTimer);this.#remarkTimer=setTimeout(()=>{if(this.#opened)this.profileRemark.refresh(this.#remarkInput())},3000);this.#remarkTimer.unref?.()}
+    #remarkInput():ProfileRemarkInput|null{const draft=(this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot()).draft,profile=profileText(draft);return profile?{assistantName:this.identity().assistant_name,style:this.#persona().style,profile}:null}
+    #notify(): void { this.#scheduleRemark(); this.#readingCopies?.schedule(); this.#projectionRevision = Math.max(this.#projectionRevision, this.#state.revision) + 1; for (const listener of this.#listeners) { try { listener(); } catch { /* observer only */ } } }
     #invalidateOverview(): void {
         this.#memoryRefresh++;
         this.#overviewKey = '';
@@ -1336,20 +1501,34 @@ export class PersonalAgentHost {
         try{await this.discoverLatest()}catch(error){this.#sourceSignature='';this.#sourcePending.legacy=true;throw error}
       }});
       this.workbench=new WorkbenchStore(options.path+'.workbench-agent');
+      this.#voice=new VoiceStore(options.path+'.voice');
       if(options.readingCopiesDirectory)this.#readingCopies=new ReadingCopies(options.readingCopiesDirectory,()=>{
         const state=this.snapshot(),account=typeof state.feishu==='object'&&state.feishu!==null&&'account_id' in state.feishu&&typeof state.feishu.account_id==='string'?state.feishu.account_id:undefined;
         return {scope:options.userScope+':'+(account??'local'),life:state.life,timeline:this.timeline.snapshot(true),timelineLoadFailed:this.timeline.loadFailed,profile:state.profile_preparation};
       },code=>options.onDiagnostic?.(code));
       this.#timelineCache=new TimelineCache(options.path+'.timeline-cache.json');
       this.timeline=new TimelineBrief(options.path+'.timeline.json',options.generateTimeline?async(inputs,context,signal,progress,run)=>{
-        const authorize=async()=>{signal.throwIfAborted();const allowed=await this.#timelineInputs();signal.throwIfAborted();if(inputs.some(input=>!allowed.some(current=>current.id===input.id&&current.version===input.version))){this.#timelineInvalidated();this.timeline.invalidate();void this.#timelineCache.clear();throw Error('processing_consent_required')}}
-        await authorize();const result=await options.generateTimeline!(inputs,context,signal,async partial=>{await authorize();await progress?.(partial)},run);await authorize();return result
-      }:undefined,()=>this.#notify(),{cache:this.#timelineCache}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),spaceRelayNotificationAdapter(()=>this.#spaceHost?.service),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
+        // The cache is cleared only when a source really left: after a version that merely moved (a rescan), its entries no longer match and are never reused.
+        const authorize=async()=>{signal.throwIfAborted();const allowed=new Map((await this.#timelineInputs()).map(current=>[current.id,current.version]));signal.throwIfAborted();if(inputs.some(input=>allowed.get(input.id)!==input.version)){this.#timelineInvalidated();this.timeline.invalidate();if(inputs.some(input=>!allowed.has(input.id)))void this.#timelineCache.clear();throw Error('processing_consent_required')}}
+        // A model call may wait behind foreground work, and not every withdrawal announces itself (a paused folder, an expired
+        // retention). A call that waited is therefore always checked against what may be read now, before it is sent. One that
+        // did not wait is checked only when a source or connection event arrived since the last check.
+        // Callers share a check in flight, but a call that waited only trusts one that began after it arrived: an earlier
+        // one may have read the sources before they were withdrawn.
+        let checked=-1,begun=0,inflight:{at:number;done:Promise<void>}|undefined
+        const check=()=>{if(!inflight){const epoch=this.#timelineEpoch,current={at:++begun,done:authorize().then(()=>{checked=epoch}).finally(()=>{if(inflight===current)inflight=undefined})};inflight=current}return inflight}
+        const stillAuthorized=async(waited=false)=>{
+          if(waited){const arrived=begun;for(;;){const current=check();await current.done;if(current.at>arrived)break}}
+          while(this.#timelineEpoch!==checked)await check().done
+        }
+        await stillAuthorized();const result=await options.generateTimeline!(inputs,context,signal,async partial=>{await authorize();await progress?.(partial)},{...(run??{scope:'local',force:false}),beforeModelCall:stillAuthorized});await authorize();return result
+      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),spaceRelayNotificationAdapter(()=>this.#spaceHost?.service),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
           const authorize=async()=>{signal.throwIfAborted();const memory=this.#productMemory(),current=await this.#generationMemories(entries.map(e=>e.id));const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[]),...await memory?.profileSources?.(entries.filter(entry=>entry.source?.kind).map(entry=>entry.id))??[]],digests=new Map(profileInputsFromDigests(this.projectDigests.digests()).map(input=>[input.id,input]));if(entries.some(e=>{const digest=digests.get(e.id);return digest?digest.version!==e.version||digest.refs.some(ref=>!allowed.some(a=>a.id===ref.entry_id&&a.version===ref.version)):!allowed.some(a=>a.id===e.id&&a.version===e.version)}))throw Error('processing_consent_required');};
           await authorize();signal.throwIfAborted();appendAcceptanceCounts('profile_model',{source_entries:entries.filter(entry=>!!entry.source).length,stated_entries:entries.filter(entry=>entry.origin==='stated').length,model_calls:1});
           const result=await withModelPurpose('profile',()=>options.generateProfile!(entries,signal));
           await authorize();signal.throwIfAborted();return result;
-        }:undefined,()=>{this.#notify();this.#seedNews()},{participants:options.profileParticipantMessages===true,report:result=>appendAcceptanceCounts('profile_result',{['outcome_'+result.outcome]:1,latency_ms:result.latency_ms,items:result.items})}); this.workbenchContext=options.generateWorkbench?new DailyWorkbench({path:options.path+'.workbench-daily.json',legacyPath:options.path+'.context.json',generate:options.generateWorkbench,life:()=>this.life,changed:()=>this.#notify(),inputs:()=>this.#timelineInputs(),inputsReady:()=>this.#memoryReady,scope:()=>options.userScope+':'+this.#timelineScope(),timezone:()=>dailyBriefSettings(this.#state.settings).timezone,now:()=>this.#now(),ready:()=>this.#workbenchReady()}):new WorkbenchContext(options.path+'.context.json',!options.memory()?.sourceProcessing&&options.generateContext?async(entries,signal)=>{const refs=[...new Set(entries.flatMap(entry=>entry.refs.map(ref=>ref.entry_id)))];const current=await this.#generationMemories(refs);const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[])];const authorized=entries.filter(entry=>entry.refs.every(ref=>allowed.some(item=>item.id===ref.entry_id&&item.version===ref.version)));signal.throwIfAborted();appendAcceptanceCounts('context_model',{eligible_candidates:authorized.length,model_calls:1});return withModelPurpose('context',()=>options.generateContext!(authorized,signal))}:undefined,()=>this.#notify()); this.projectDigests=new ProjectDigests(options.path+'.project-digests.json',options.generateDigests&&!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?(projects,signal)=>{const authorize=()=>{const allowed=new Map((this.#sources?.contextEntries?.()??[]).map(entry=>[entry.id,entry.version]));if(projects.some(project=>project.documents.some(d=>allowed.get(d.entry_id)!==d.version)))throw Error('processing_consent_required')};try{authorize()}catch(error){return Promise.reject(error instanceof Error?error:Error('processing_consent_required'))}appendAcceptanceCounts('digest_model',{projects:projects.length,model_calls:1});return withModelPurpose('digest',()=>options.generateDigests!(projects,signal,authorize))}:undefined,()=>this.#digestsChanged(),{report:result=>appendAcceptanceCounts('digest_result',{['outcome_'+result.outcome]:1,projects:result.projects,digests:result.digests,latency_ms:result.latency_ms})}); this.#store = new PersonalStore(options.path); this.tasks=new TaskService(options.path+'.tasks.json',()=>this.#contextAuthorityChanged(),taskId=>{if(this.#recovering||this.#recoveryBlocked.has(taskId))throw new TaskExecutionRejected('task_recovery_blocked')}); this.schedules=new ScheduleService(options.path+'.schedules.json',()=>this.#contextAuthorityChanged(),()=>this.#now());this.scheduledAuthority=new ScheduledRunAuthority(this.schedules,this.tasks);this.life=new LifeService(options.path+'.life.json',()=>this.#notify(),()=>options.memory()?.lifeBackend?.());this.taskLoop=new TaskLoop(this.tasks,{validateEvidence:task=>{if(!task.trigger)return Promise.resolve(true);return this.taskRuntime(task.id).validateEvidence?.(task)??Promise.resolve(false)},ready:task=>{if(this.#recovering||this.#recoveryBlocked.has(task.id))return false;try{return this.taskRuntime(task.id).ready?.(task)??true}catch{return true}},evaluate:(task,signal)=>{const port=this.taskRuntime(task.id);if(!port.evaluate)throw Error('task_evaluation_unavailable');return port.evaluate(task,signal)},execute:async(task,instruction,fence)=>{if(!task.execution_route)throw new TaskExecutionRejected('execution_route_required');try{this.taskRuntime(fence.task_id)}catch{throw new TaskExecutionRejected('task_runtime_unavailable')}let grant:TaskDispatchContext;try{grant=this.tasks.continuationContext(fence);this.tasks.validateContinuation(grant)}catch{throw new TaskExecutionRejected('task_continuation_stale')}await this.continueTask(grant,instruction)},publish:task=>task.trigger?this.publishScheduledResult(task.trigger.run_id):this.taskResult('verified:'+task.id+':'+task.goal_revision,'任务已完成：'+announcedGoal(task.goal),task),syncTodo:task=>this.life.completeTaskTodo(task)}); this.news=new NewsService({path:options.path+'.news.json',...(options.newsLanguage?{language:options.newsLanguage}:{}),...(options.rankNews&&!acceptanceEnabled()?{rank:options.rankNewsFallback?(interests,articles,signal)=>(this.#state.settings.news_rank_fallback!==false?options.rankNewsFallback!:options.rankNews!)(interests,articles,signal):options.rankNews}:{}),...(acceptanceEnabled()&&!acceptanceNewsEnabled()?{firstRefreshMs:null}:{}),changed:()=>this.#notify(),ranked:()=>{void this.#pushNews()}}); this.understanding=new PersonalUnderstanding({...(options.understand&&!acceptanceEnabled()?{pipeline:options.understand}:{}),life:this.life,changed:()=>this.#notify(),resolveCandidate:(row,signal,guard)=>{const memory=options.memory();if(!memory?.lifeBackend)return Promise.resolve(undefined);if(!memory.resolveLifeCandidate)throw Error('candidate_resolution_unavailable');return memory.resolveLifeCandidate(row,signal,guard)},source:()=>this.#understandingSource()}); }
+        }:undefined,()=>{this.#notify();this.#seedNews()},{job:()=>this.jobs.job('profile-warmup',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),participants:options.profileParticipantMessages===true,report:result=>appendAcceptanceCounts('profile_result',{['outcome_'+result.outcome]:1,latency_ms:result.latency_ms,items:result.items})}); this.workbenchContext=options.generateWorkbench?new DailyWorkbench({path:options.path+'.workbench-daily.json',legacyPath:options.path+'.context.json',generate:options.generateWorkbench,life:()=>this.life,changed:()=>this.#notify(),inputs:()=>this.#timelineInputs(),inputsReady:()=>this.#memoryReady,scope:()=>options.userScope+':'+this.#timelineScope(),timezone:()=>dailyBriefSettings(this.#state.settings).timezone,now:()=>this.#now(),ready:()=>this.#workbenchReady(),job:()=>this.jobs.job('workbench',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}):new WorkbenchContext(options.path+'.context.json',!options.memory()?.sourceProcessing&&options.generateContext?async(entries,signal)=>{const refs=[...new Set(entries.flatMap(entry=>entry.refs.map(ref=>ref.entry_id)))];const current=await this.#generationMemories(refs);const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[])];const authorized=entries.filter(entry=>entry.refs.every(ref=>allowed.some(item=>item.id===ref.entry_id&&item.version===ref.version)));signal.throwIfAborted();appendAcceptanceCounts('context_model',{eligible_candidates:authorized.length,model_calls:1});return withModelPurpose('context',()=>options.generateContext!(authorized,signal))}:undefined,()=>this.#notify(),{job:()=>this.jobs.job('context-cards',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.projectDigests=new ProjectDigests(options.path+'.project-digests.json',options.generateDigests&&!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?(projects,signal)=>{const authorize=()=>{const allowed=new Map((this.#sources?.contextEntries?.()??[]).map(entry=>[entry.id,entry.version]));if(projects.some(project=>project.documents.some(d=>allowed.get(d.entry_id)!==d.version)))throw Error('processing_consent_required')};try{authorize()}catch(error){return Promise.reject(error instanceof Error?error:Error('processing_consent_required'))}appendAcceptanceCounts('digest_model',{projects:projects.length,model_calls:1});return withModelPurpose('digest',()=>options.generateDigests!(projects,signal,authorize))}:undefined,()=>this.#digestsChanged(),{job:()=>this.jobs.job('project-digests',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),report:result=>appendAcceptanceCounts('digest_result',{['outcome_'+result.outcome]:1,projects:result.projects,digests:result.digests,latency_ms:result.latency_ms})}); this.#store = new PersonalStore(options.path); this.tasks=new TaskService(options.path+'.tasks.json',()=>this.#contextAuthorityChanged(),taskId=>{if(this.#recovering||this.#recoveryBlocked.has(taskId))throw new TaskExecutionRejected('task_recovery_blocked')}); this.schedules=new ScheduleService(options.path+'.schedules.json',()=>this.#contextAuthorityChanged(),()=>this.#now()); // Only source processing shows its runs to clients (the profile status); the other jobs' records are bookkeeping.
+      this.jobs=new BackgroundJobLedger(options.path+'.jobs.json',job=>{if(job==='source-processing')this.#notify()},()=>this.#now());this.scheduledAuthority=new ScheduledRunAuthority(this.schedules,this.tasks);this.life=new LifeService(options.path+'.life.json',()=>this.#notify(),()=>options.memory()?.lifeBackend?.());this.taskLoop=new TaskLoop(this.tasks,{validateEvidence:task=>{if(!task.trigger)return Promise.resolve(true);return this.taskRuntime(task.id).validateEvidence?.(task)??Promise.resolve(false)},ready:task=>{if(this.#recovering||this.#recoveryBlocked.has(task.id))return false;try{return this.taskRuntime(task.id).ready?.(task)??true}catch{return true}},evaluate:(task,signal)=>{const port=this.taskRuntime(task.id);if(!port.evaluate)throw Error('task_evaluation_unavailable');return port.evaluate(task,signal)},execute:async(task,instruction,fence)=>{if(!task.execution_route)throw new TaskExecutionRejected('execution_route_required');try{this.taskRuntime(fence.task_id)}catch{throw new TaskExecutionRejected('task_runtime_unavailable')}let grant:TaskDispatchContext;try{grant=this.tasks.continuationContext(fence);this.tasks.validateContinuation(grant)}catch{throw new TaskExecutionRejected('task_continuation_stale')}await this.continueTask(grant,instruction)},publish:task=>task.trigger?this.publishScheduledResult(task.trigger.run_id):this.taskResult('verified:'+task.id+':'+task.goal_revision,'任务已完成：'+announcedGoal(task.goal),task),syncTodo:task=>this.life.completeTaskTodo(task)}); this.news=new NewsService({path:options.path+'.news.json',...(options.newsLanguage?{language:options.newsLanguage}:{}),...(options.rankNews&&!acceptanceEnabled()?{rank:options.rankNewsFallback?(interests,articles,signal)=>(this.#state.settings.news_rank_fallback!==false?options.rankNewsFallback!:options.rankNews!)(interests,articles,signal):options.rankNews}:{}),...(acceptanceEnabled()&&!acceptanceNewsEnabled()?{firstRefreshMs:null}:{}),changed:()=>this.#notify(),ranked:()=>{void this.#pushNews()}}); this.understanding=new PersonalUnderstanding({...(options.understand&&!acceptanceEnabled()?{pipeline:options.understand}:{}),life:this.life,changed:()=>this.#notify(),resolveCandidate:(row,signal,guard)=>{const memory=options.memory();if(!memory?.lifeBackend)return Promise.resolve(undefined);if(!memory.resolveLifeCandidate)throw Error('candidate_resolution_unavailable');return memory.resolveLifeCandidate(row,signal,guard)},source:()=>this.#understandingSource()}); }
     get path(): string { return this.options.path; }
     connectionChanged(): void { this.#timelineInvalidated();this.#contextAuthorityChanged(); }
     setConnectors(connectors: PersonalFeishu): void { this.#connectors = connectors; }
@@ -1404,12 +1583,19 @@ export class PersonalAgentHost {
             if(recovered){this.#state.revision++;await this.#store.write(this.#state);}
 
             this.#abort = new AbortController();
+            this.#voiceAbort = new AbortController();
+            // Audio left by a crash between its write and the commit, or by a quarantined state, has no message.
+            await this.#voice.sweep(new Set([...voiceKeys(this.#state.conversations.items),...this.#voiceBusy])).catch(()=>0);
             this.#loaded = true;
             this.#opened = true;
             // Cached account-scoped results must not wait for connector networking.
             await this.#feishu?.restore?.().catch(()=>{/* Connector open reports invalid state without blocking other cached results. */});
             await this.synchronizePreferredName();
             this.understanding.reopen();
+            // Before anything that runs as a job.
+            await this.jobs.open();
+            // A producer's run that an earlier process left open says nothing about the work. Source processing settles its own.
+            for(const name of ['workbench','context-cards','project-digests','profile-warmup'])await this.jobs.job(name,RECORD_ONLY).cancelActive();
             await this.workbenchContext.open({deferGeneration:true});
             await this.timeline.open();
             await this.#timelineCache.open();
@@ -1418,14 +1604,19 @@ export class PersonalAgentHost {
             await this.life.open();
             if(authorityResource!==this.options.memory())throw Error('context_authorization_changed');
             this.#authorizationResource=authorityResource;
+            // A legacy hand-written self-introduction becomes a normal profile input once; failure never blocks startup and retries next open.
+            {const legacy=this.life.snapshot().profile;if(legacy.version>0&&legacy.about.trim())await authorityResource?.migrateProfileStatement?.(legacy.about,legacy.version).catch(()=>false)}
             await this.tasks.open();
             await this.#restoreLocalProcessFences();
             await this.schedules.open();
+            await this.schedules.dropLegacyProcessing();
             await this.#reconcileScheduledRuns();
             if(!this.#state.notifications_initialized){for(const item of this.#state.feed){const message=this.#feedNotification(item),key=feedNotificationKey(message);this.#state.notification_fingerprints[item.id]=key;if(item.lifecycle==='active'&&item.user_state==='snoozed'&&item.snooze_until&&Date.parse(item.snooze_until)>this.#now().getTime())this.#state.notification_intents[hash(key)]=message;}this.#state.notification_task_baseline=this.tasks.list().filter(t=>t.phase==='completed').map(t=>'verified:'+t.id+':'+t.goal_revision);this.#state.notifications_initialized=true;await this.#store.write(this.#state)}
             await this.recoverTasks();
             await this.news.open();
             await this.profileWarmup.open({deferGeneration:true});
+            await this.profileRemark.open();
+            await this.sourceProcessingAgent.open();
             await this.sourceProcessingAgent.reload();
             // Interests guessed from a draft that is now gone leave the news store with it; ones the user confirmed stay.
             // The pending mark is on disk, so a failed cleanup (a full disk, say) is tried again on the next start instead of being forgotten.
@@ -1480,6 +1671,9 @@ export class PersonalAgentHost {
     }
     close(): Promise<void> {
         this.#opened = false;
+        this.#voiceAbort.abort();
+        this.#lifetime.abort();
+        this.profileRemark.close();clearTimeout(this.#remarkTimer);
         this.#sourceReady = false;
         this.#memoryReady = false;
         const run=this.#lifecycle.then(()=>this.#close());
@@ -1492,6 +1686,8 @@ export class PersonalAgentHost {
         this.#sourceReady = false;
         this.#memoryReady = false;
         clearInterval(this.#scheduledTimer);
+        // Stop the batch in flight before its stores close; the next start fails the run it leaves into backoff.
+        await this.sourceProcessingAgent.close();
         this.#discoveryWindow.cancel();
         this.#timelineInvalidated();
         await this.timeline.close();
@@ -1534,6 +1730,7 @@ export class PersonalAgentHost {
             await this.#discovery?.catch(() => { /* preserve primary lifecycle failure */ });
         } finally {
             // A failed resource close must not release ownership ahead of queued writes.
+            await this.jobs.close();
             await this.#sourceDrain?.catch(() => { /* caller receives the source failure */ });
             await this.#commands;
             await Promise.allSettled([...this.#readRuns]);
@@ -1558,7 +1755,7 @@ export class PersonalAgentHost {
             if(controller.signal.aborted||!this.#sourceReady||!this.#opened)return;
             const draft=(this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot()).draft;
             const cues=lifestyleNewsInterests([...memories.map(m=>m.text),...this.#goalMessages(this.#now()).map(m=>m.text)],this.options.newsLanguage);
-            const applied=await this.news.seedInterests([...cues,...(draft?.interests.map(i=>i.text)??[])]);
+            const applied=await this.news.seedInterests([...cues,...(draft?.interests.map(i=>i.label||i.text)??[])]);
             if(applied&&(!acceptanceEnabled()||acceptanceNewsEnabled()))void this.news.refreshSoon().catch(()=>{/* optional news refresh */});
         })().catch(()=>{/* news keeps its fresh timeline on unavailable evidence */});
         this.#newsSeedRun=run;void run.finally(()=>{this.#newsSeedRun=undefined});
@@ -1697,7 +1894,7 @@ export class PersonalAgentHost {
             await this.#commit(next);return 'done';
         }
         if(item?.lifecycle==='active'&&this.#checkinEligible(item.goal_checkin?.items.map(line=>line.goal_id)??[]))return 'pending';
-        const voided=next.feed.find(f=>f.id===run.feed_id);if(voided?.lifecycle==='active'){voided.lifecycle='invalidated';voided.updated_at=at}
+        const voided=next.feed.find(f=>f.id===run.feed_id);if(voided?.lifecycle==='active')this.#withdrawFeed(next,voided);
         Object.assign(settled,{status:'invalidated',attempts:0,feed_id:null});await this.#commit(next);return 'invalidated';
     })}
     async #runGoalCheckins():Promise<GoalCheckinOutcome>{
@@ -1882,14 +2079,30 @@ export class PersonalAgentHost {
     }
     /** A digest landed or left: the profile input and todo candidates move; the digest set itself is already current. */
     #digestsChanged():void{if(this.#opened){const files=this.#sources?.contextEntries?.()??[];this.#updateProfileWarmup(files);this.#updateContext(files);this.#notify()}}
+    #diarySettings(){const {assistant_name,user_name}=this.identity(),style=this.#state.settings.persona?.style;return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistant_name,userName:user_name,...(style===undefined?{}:{personaStyle:style})}}
+    #diaryRefresh=0;
+    /** After a withdrawal: only the diaries, so it cannot fail with anything else. What cannot be read is not shown. */
+    async #refreshDiaries():Promise<void>{
+        const refresh=++this.#diaryRefresh,memory=this.options.memory();let latest:readonly DiaryEntry[]=[],page:readonly DiaryEntry[]=[];
+        try{latest=await memory?.diaries?.()??[];page=this.#diaryBefore?await memory?.diaries?.(this.#diaryBefore)??[]:latest}
+        catch{latest=[];page=[]}
+        if(refresh!==this.#diaryRefresh)return;
+        this.#latestDiaries=latest;if(this.#memory.diaries)this.#memory.diaries=[...page];
+        this.#notify();
+    }
+    /** The latest entries, independent of the page the desktop is looking at. */
+    diaries():readonly DiaryEntry[]{return this.#latestDiaries}
     async refreshMemory(cursor?: string, limit = 100, includeExpired=this.#includeExpired): Promise<void> {
         await this.life.refresh();
         await this.refreshTimeline();
         await this.sourceProcessingAgent.reload();
         this.#invalidateOverview();
         const refresh = this.#memoryRefresh, memory = this.options.memory();
-        memory?.configureDiary?.({enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone});
-        const diaries=await memory?.diaries?.(this.#diaryBefore)??[];
+        memory?.configureDiary?.(this.#diarySettings());
+        const diaryRefresh=this.#diaryRefresh;
+        const latestDiaries=await memory?.diaries?.()??[];
+        const diaries=this.#diaryBefore?await memory?.diaries?.(this.#diaryBefore)??[]:latestDiaries;
+        const diaryStatus=memory?.diaryStatus?.()??null;
         const page = memory?.list ? await memory.list({ ...(cursor ? { cursor } : {}), limit,...(includeExpired?{include_expired:true}:{}) }) : {entries: [], cursor: null};
         const pending_purges=await memory?.pendingPurges?.()??[];
         const soul=await memory?.soulState?.().catch(()=>null)??null;
@@ -1931,46 +2144,77 @@ export class PersonalAgentHost {
         this.#overviewAbort.abort();
         this.#overviewKey = key;
         this.#includeExpired=includeExpired;
-        this.#memory = {...page,diaries,...(this.#diaryBefore?{diary_before:this.#diaryBefore}:{}), pending_purges, include_expired:includeExpired, overview: this.#overviewCache?.key === key ? this.#overviewCache.value : null};
+        // Diaries read before a withdrawal never replace those read after it.
+        const currentDiaries=diaryRefresh===this.#diaryRefresh,shownDiaries=currentDiaries?diaries:this.#memory.diaries??[];
+        if(currentDiaries)this.#latestDiaries=latestDiaries;
+        this.#memory = {...page,diaries:shownDiaries,...(diaryStatus?{diary_status:diaryStatus}:{}),...(this.#diaryBefore?{diary_before:this.#diaryBefore}:{}), pending_purges, include_expired:includeExpired, overview: this.#overviewCache?.key === key ? this.#overviewCache.value : null};
         this.#soul=soul;
+        if(soul)void this.#adoptSoul(soul.role).catch(()=>{ /* retried on the next refresh */ });
         this.#seedNews();
         this.#notify();
         if (this.#overviewCache?.key !== key) this.#summarize();
     }
     readonly #preferredNameSync=createPreferredNameSync({
-        readMemory:async()=>{
-            const memory=this.options.memory();if(!memory?.lookupExplicit)return undefined;
-            const consumer=this.options.explicitMemoryConsumer?.();if(!consumer)return undefined;
-            try{const page=await memory.lookupExplicit({slot:'preferred_name'},consumer);return page.entries[0]?.text??(page.forgotten===true?null:undefined)}
-            catch(error){if(error instanceof Error&&error.message==='personal_memory_disabled')return undefined;throw error}
-        },
+        readMemory:()=>this.#readPreferredName(),
         readSettings:()=>this.#state.settings.user_name??'',
-        saveSettings:name=>this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.user_name=userNameSchema.parse(name);await this.#commit(next)}),
+        saveSettings:name=>this.#saveUserName(name),
     });
+    async #readPreferredName():Promise<string|null|undefined>{
+        const memory=this.options.memory();if(!memory?.lookupExplicit)return undefined;
+        const consumer=this.options.explicitMemoryConsumer?.();if(!consumer)return undefined;
+        try{
+            const page=await memory.lookupExplicit({slot:'preferred_name'},consumer),text=page.entries[0]?.text;
+            if(text===undefined)return page.forgotten===true?null:undefined;
+            // A memory file edited by hand can hold anything; text that is no name must not stop the host or a conversation.
+            return preferredNameTextSchema.safeParse(text).success?text:undefined;
+        }catch(error){if(error instanceof Error&&error.message==='personal_memory_disabled')return undefined;throw error}
+    }
+    #saveUserName(name:string):Promise<void>{return this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.user_name=userNameSchema.parse(name);if(next.settings.user_name===''&&this.#state.settings.user_name===undefined)return;await this.#commit(next)})}
+    /** Memory-board edits bypass the explicit tool, so the settings mirror follows them here. */
+    #mirrorPreferredName<T>(id:string,write:()=>Promise<T>,name:string):Promise<T>{
+        if(!isPreferredNameEntry(id))return write();
+        return this.#preferredNameSync.exclusive(async()=>{const result=await write();await this.#mirrorMemoryName(name);return result});
+    }
+    /** A newer name may have been saved meanwhile; current memory wins when it can be read. */
+    async #mirrorMemoryName(name:string):Promise<void>{await this.#saveUserName(await this.#readPreferredName().catch(()=>undefined)??name)}
     synchronizePreferredName():Promise<void>{return this.#preferredNameSync.synchronize()}
-    async #configureIdentity(requestId:string,payload:string,q:{assistant_name:string;user_name:string}):Promise<void>{
+    async #configureIdentity(requestId:string,payload:string,patch:{assistant_name?:string|undefined;user_name?:string|undefined;if_default?:true|undefined}):Promise<void>{
         const memory=this.options.memory();
+        const saveAssistantName=()=>patch.assistant_name===undefined?Promise.resolve():this.#serial(async()=>{if(patch.if_default&&!this.#assistantNameUnset())return;if(patch.assistant_name===DEFAULT_ASSISTANT_NAME&&this.#assistantNameUnset())return;const next=structuredClone(this.#state),persona=next.settings.persona;if(next.settings.assistant_name!==patch.assistant_name){if(persona)next.settings.persona={...persona,version:persona.version+1};else next.settings.persona_base_version=(next.settings.persona_base_version??0)+1}next.settings.assistant_name=patch.assistant_name;await this.#commit(next)});
+        // An omitted name is left alone: it may have changed elsewhere since the caller last read it.
+        if(patch.user_name===undefined)return saveAssistantName();
+        const q={user_name:patch.user_name};
         if(memory?.lookupExplicit||memory?.beginExplicitTurn||memory?.writeExplicit){
             if(!memory.lookupExplicit||!memory.beginExplicitTurn||!memory.writeExplicit)throw Error('memory_unsupported');
             await this.synchronizePreferredName();
             const pending=(this.#state.receipts[requestId]?.result as {identity_pending?:boolean}|undefined)?.identity_pending;
-            if(!pending&&q.user_name===(this.#state.settings.user_name??'')){await this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.assistant_name=q.assistant_name;await this.#commit(next)});return}
+            if(!pending&&q.user_name===(this.#state.settings.user_name??''))return saveAssistantName();
             const consumer=this.options.explicitMemoryConsumer?.();if(!consumer)throw Error('memory_consumer_unavailable');
             // The existing command receipt retains the exact UI turn until its
             // memory write and settings mirror finish, including across restart.
-            let turn:ExplicitMemoryTurn;
-            await this.#serial(async()=>{
-                const prior=this.#state.receipts[requestId]?.result as {identity_pending?:boolean;turn?:unknown}|undefined;
-                if(prior?.identity_pending){turn=explicitMemoryTurn.parse(prior.turn);return}
-                turn={sourceId:'identity:'+hash({scope:this.options.userScope,requestId,payload}),text:q.user_name||'user_name: (empty)',occurredAt:this.#now().toISOString()};
-                const next=structuredClone(this.#state);next.receipts[requestId]={payload,result:{identity_pending:true,turn}};
-                for(const key of Object.keys(next.receipts).slice(0,-256))delete next.receipts[key];
-                await this.#commit(next);
-            });
             await this.#preferredNameSync.commitMemory(async()=>{
-                await memory.beginExplicitTurn!(turn!);
-                if(q.user_name)return memory.writeExplicit!(turn!,requestId,{action:'set',kind:'preference',scope:'user',slot:'preferred_name',text:q.user_name,quote:turn!.text},consumer);
-                try{return await memory.writeExplicit!(turn!,requestId,{action:'forget',slot:'preferred_name',quote:turn!.text},consumer)}
+                const receipt=this.#state.receipts[requestId],prior=receipt?.result as {identity_pending?:boolean;turn?:unknown}|undefined;
+                // The same request may have been admitted or finished while this one waited.
+                if(receipt&&receipt.payload!==payload)throw Error('request_id_conflict');
+                if(prior&&!prior.identity_pending)return undefined;
+                let turn:ExplicitMemoryTurn;
+                if(prior?.identity_pending)turn=explicitMemoryTurn.parse(prior.turn);
+                else{
+                    // The id does not change between attempts, so one whose receipt is gone is refused rather than taken for a new request.
+                    turn={sourceId:'identity:'+hash({scope:this.options.userScope,requestId,payload}),text:q.user_name||'user_name: (empty)',occurredAt:this.#now().toISOString()};
+                    // The ledger snapshot comes first: a replay reuses it and is refused once a newer name exists, where a
+                    // snapshot taken at replay time would let this older request overwrite that name.
+                    await memory.beginExplicitTurn!(turn);
+                    await this.#serial(async()=>{
+                        // A command outside the command queue may have taken this id while the snapshot was saved.
+                        if(this.#state.receipts[requestId])throw Error('request_id_conflict');
+                        const next=structuredClone(this.#state);next.receipts[requestId]={payload,result:{identity_pending:true,turn}};
+                        for(const key of Object.keys(next.receipts).slice(0,-256))delete next.receipts[key];
+                        await this.#commit(next);
+                    });
+                }
+                if(q.user_name)return memory.writeExplicit!(turn,requestId,{action:'set',kind:'preference',scope:'user',slot:'preferred_name',text:q.user_name,quote:turn.text},consumer);
+                try{return await memory.writeExplicit!(turn,requestId,{action:'forget',slot:'preferred_name',quote:turn.text},consumer)}
                 catch(error){
                     const code=error instanceof Error&&'code' in error?String(error.code):error instanceof Error?error.message:'';
                     if(code!=='STORE_NOT_FOUND')throw error;
@@ -1979,19 +2223,67 @@ export class PersonalAgentHost {
                     return undefined;
                 }
             });
-            await this.#serial(async()=>{const next=structuredClone(this.#state);next.settings.assistant_name=q.assistant_name;await this.#commit(next)});
-        }else await this.#serial(async()=>{const next=structuredClone(this.#state);Object.assign(next.settings,q);await this.#commit(next)});
+            await saveAssistantName();
+        }else{await this.#saveUserName(q.user_name);await saveAssistantName()}
     }
-    identity(){return {assistant_name:this.#state.settings.assistant_name??'nova',user_name:this.#state.settings.user_name??''}}
+    /** The old default was stored as the lowercase product name; a stored `Nova` is a choice. */
+    #assistantNameUnset():boolean{const name=this.#state.settings.assistant_name;return name===undefined||name==='nova'}
+    identity(){return {assistant_name:this.#assistantNameUnset()?DEFAULT_ASSISTANT_NAME:this.#state.settings.assistant_name!,user_name:this.#state.settings.user_name??''}}
+    /** Names for a model. A name set back to its default is told apart from one never set, so it can end an earlier name's use. */
+    modelIdentity():PersonalIdentity{const s=this.#state.settings;return {...this.identity(),...(s.assistant_name===DEFAULT_ASSISTANT_NAME?{assistant_reset:true}:{}),...(s.user_name===''?{user_reset:true}:{})}}
+    /** Names and style for a conversation with the user. Before an older role is adopted the style is absent and memory still supplies it. */
+    modelPersona():PersonalIdentity{const style=this.#state.settings.persona?.style;return {...this.modelIdentity(),...(style?{style}:{})}}
+    #persona():PersonaSettings{return this.#state.settings.persona??{style:'',version:this.#state.settings.persona_base_version??0}}
+    get #avatars(){return new PersonaAvatarStore(personaAvatarDirectory(this.options.path))}
+    /**
+     * One versioned write of the persona, with the name when a template or an undo sets both, so a stop never leaves half of it.
+     * A stale expected version is refused rather than overwriting a change made elsewhere. `adopt` writes only while no persona
+     * exists yet, checked inside the queue so a persona saved meanwhile is never replaced by an older role.
+     */
+    #savePersona(change:(current:PersonaSettings)=>Promise<PersonaChange>|PersonaChange,expected?:number,options:{adopt?:true;receipt?:{id:string;requestId:string;payload:string}}={}):Promise<PersonaSettings|undefined>{
+        return this.#serial(async()=>{
+            if(options.adopt&&this.#state.settings.persona!==undefined)return undefined;
+            const current=this.#persona();if(expected!==undefined&&expected!==current.version)throw Error('stale');
+            const {preset,avatar,style,assistant_name}=await change(current),next=structuredClone(this.#state);
+            if(assistant_name!==undefined&&!(assistant_name===DEFAULT_ASSISTANT_NAME&&this.#assistantNameUnset()))next.settings.assistant_name=assistant_name;
+            next.settings.persona={style,...(preset?{preset}:{}),...(avatar?{avatar}:{}),version:current.version+1};delete next.settings.persona_base_version;
+            // The command's receipt lands in the same write: a retry after a stop before its final receipt learns the outcome is
+            // unknown, and is never mistaken for a new request against a newer persona.
+            if(options.receipt){const {id,requestId,payload}=options.receipt;next.receipts[id]={payload,result:{type:'personal.result',request_id:requestId,ok:false,error:'outcome_unknown'}};const keys=Object.keys(next.receipts);for(const key of keys.slice(0,Math.max(0,keys.length-256)))delete next.receipts[key]}
+            await this.#commit(next);return next.settings.persona;
+        });
+    }
+    #personaChanged():void{this.options.memory()?.configureDiary?.(this.#diarySettings());void this.#mirrorSoul().catch(()=>{ /* retried on the next refresh */ });this.#notify()}
+    /** The role written before personas existed becomes the persona's style once; a persona already set is never replaced by it. */
+    async #adoptSoul(role:string):Promise<void>{
+        if(this.#state.settings.persona===undefined&&role.trim()&&await this.#savePersona(()=>({style:role.slice(0,1000)}),undefined,{adopt:true})){this.#personaChanged();return}
+        await this.#mirrorSoul();
+    }
+    /** SOUL.md is a read-only mirror of the persona's style, kept for people who read their memory repository. */
+    async #mirrorSoul():Promise<void>{
+        const memory=this.options.memory(),persona=this.#state.settings.persona;
+        if(!memory?.setSoul||!this.#soul||persona===undefined||this.#soul.role===persona.style)return;
+        this.#soul=await memory.setSoul(persona.style,undefined,'persona-mirror:'+hash({style:persona.style,version:persona.version}));
+    }
+    async #personaRead(method:string,params:Record<string,unknown>):Promise<unknown>{
+        if(method==='persona.avatar.get'){
+            z.object({}).strict().parse(params);const avatar=this.#persona().avatar;
+            return {avatar:avatar?{...avatar,image:await this.#avatars.read(avatar)}:null};
+        }
+        const q=z.object({language:z.enum(['zh-CN','en']),assistant_name:identityNameSchema.min(1),hint:z.string().trim().min(1).max(PERSONA_HINT_MAX).optional(),style:personaStyleSchema.optional()}).strict().refine(value=>(value.hint===undefined)!==(value.style===undefined),'hint_or_style').parse(params);
+        if(!this.options.draftPersona)throw Error('model_unavailable');
+        const signal=AbortSignal.any([this.#lifetime.signal,AbortSignal.timeout(45_000)]);
+        return this.options.draftPersona({language:q.language,assistantName:q.assistant_name,...(q.hint?{hint:q.hint}:{}),...(q.style!==undefined?{style:q.style}:{})},signal);
+    }
     /** A read-only join of existing sources: the name, reply_style slot and contact settings are never copied into a second store. */
-    #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s);return {available:this.options.memory()?.setSoul!==undefined&&this.#soul!==null,role:this.#soul?.role??'',version:this.#soul?.version??0,updated_at:this.#soul?.updated_at??null,assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
+    #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s),persona=this.#persona();return {available:true,role:persona.style,version:persona.version,updated_at:null,...(persona.preset?{preset:persona.preset}:{}),...(persona.avatar?{avatar:persona.avatar}:{}),assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
     async #timelineInputs(retainHistory=false):Promise<TimelineInput[]>{
         const history=[...(retainHistory?this.timeline.retainedEvidenceIds():[]),...(this.workbenchContext instanceof DailyWorkbench?this.workbenchContext.retainedEvidenceIds():[])],stated=this.#stated.map(entry=>entry.id);
         const messages=await this.#productMemory()?.timelineEvidence?.(history)??[];
         const retained=await this.#productMemory()?.profileSources?.(this.#profileExternal.map(input=>input.id))??[];
         const memories=await this.authorizedGenerationEntries((await this.#generationMemories([...new Set([...stated,...history.filter(id=>id.startsWith('memory:')).map(id=>id.slice(7))])])).filter((entry):entry is MemoryEntry=>!!entry&&memoryEligibleForDiscovery(entry)));
         const context=timelineContextInputs(this.#sources?.contextEntries?.()??[],memories,history).map(input=>input.kind==='memory'&&!stated.includes(input.id.slice(7))?{...input,history_only:true}:input);
-        return [...messages,...retained.filter(entry=>!messages.some(message=>message.id===entry.id)).map(entry=>({id:entry.id,version:String(entry.version),kind:entry.source?.kind??'memory',text:entry.content,observed_at:entry.observed_at??'',...(entry.source?.relation?{relation:entry.source.relation}:{})})),...context];
+        return [...messages,...retained.filter(entry=>entry.source?.project!==GITHUB_PROJECT&&!messages.some(message=>message.id===entry.id)).map(entry=>({id:entry.id,version:String(entry.version),kind:entry.source?.kind??'memory',text:entry.content,observed_at:entry.observed_at??'',...(entry.source?.relation?{relation:entry.source.relation}:{})})),...context];
     }
     /** Drops only cards whose cited message was really deleted; a paused or re-authorized source leaves cards untouched. */
     async #retireDeletedTimelineMessages():Promise<void>{
@@ -2050,7 +2342,7 @@ export class PersonalAgentHost {
         for(const todo of life.todos)if(todo.context_source)todo.sources=this.workbenchContext.sourcesForRefs(todo.context_source.refs);
         return {...life,goals:life.goals.map(goal=>{const row=this.goalProgress(goal.id);return row?{...goal,derived_progress:{summary:row.summary,next_step:row.next_step,last_progress_at:row.last_progress_at,stale:row.stale}}:goal})};
     }
-    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().filter(item=>!item.processing).map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count}}),active_runs:this.schedules.activeRuns().filter(run=>!run.processing).map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger||!this.schedules.findRun(task.trigger.run_id)?.processing).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { schedules:this.#conversationPool!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), profile_remark:this.profileRemark.current(this.#remarkInput()), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
     #understandingSource(){
         const selected=this.#state.conversations.items.find(c=>c.id===this.#state.conversations.selected_id);
         // This synchronous observer never consumes app-derived reports; async model paths use productConversation.
@@ -2072,7 +2364,10 @@ export class PersonalAgentHost {
         for(const item of this.#state.feed){const current=next.feed.find(f=>f.id===item.id);if(!current||current.lifecycle==='invalidated'||current.user_state==='dismissed'){for(const [key,message]of Object.entries(next.notification_intents))if(feedSourceId(message)===item.id)delete next.notification_intents[key];const source=feedNotification(item).source;await this.notifications.invalidate(source.type,source.id,false,source.version)}}
         const feedAuthority=(items:readonly FeedItem[])=>hash(items.map(item=>[item.id,item.updated_at,item.lifecycle,item.memory_origin,item.memory_refs,item.evidence_refs,item.prepared?.evidence_refs,item.schedule_ref]));
         const feedChanged=feedAuthority(next.feed)!==feedAuthority(this.#state.feed);
-        next.revision = this.#state.revision + 1; await this.#store.write(next); this.#state = next;if(feedChanged)this.#contextAuthorityGeneration++;
+        const voiceBefore=voiceKeys(this.#state.conversations.items);
+        next.revision = this.#state.revision + 1; await this.#store.write(next); this.#state = next;
+        // Audio goes only after the commit that removed its message (clear, delete, truncation, purge, replaced text) succeeded.
+        await this.#voice.discard(voiceBefore,voiceKeys(next.conversations.items));if(feedChanged)this.#contextAuthorityGeneration++;
         if(this.#opened)this.understanding.observe(isNew);this.#notify();
     }
     async #evidence(ref: string, forDiscovery=false): Promise<Evidence|null> {
@@ -2227,14 +2522,19 @@ export class PersonalAgentHost {
         }).then(async result=>{await this.flushNotifications();return result})
     }
     async #pool(item: FeedItem): Promise<void> { if(!this.localNotifications||!await this.#productDependencies(item,this.options.discoveryMemoryConsumer?.()??null))return;const suggestion = this.options.pool.add({ origin: 'surrogate', kind: item.kind === 'question' ? 'question' : 'notify', content: { summary: item.title, why_now: item.why_now, personal_feed_id: item.id }, evidence_refs: item.evidence_refs.filter(r => memoryRefSchema.safeParse(r).success), salience: 40, expires_at: item.expires_at?Date.parse(item.expires_at)/1000:this.#now().getTime()/1000+86400 }); item.suggestion_id = suggestion.id; }
+    /** Stops offering an item. One that never reached the user also stops counting as unread: the client no longer shows it. */
+    #withdrawFeed(next:PersonalState,item:FeedItem):void{
+        item.lifecycle='invalidated';item.updated_at=this.#now().toISOString();
+        if(item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);
+        if(item.task_ref||item.delivery.presented_at||item.delivery.notified_at||item.delivery.spoken_at||item.delivery.im_sent_at)return;
+        const id='feed:'+item.id;
+        for(const conversation of next.conversations.items)for(const message of conversation.messages)if(message.id===id||message.id.startsWith(id+':'))message.read=true;
+    }
     async revalidate(): Promise<void> { await this.#serial(async () => { const next = structuredClone(this.#state); let changed = false; for (const item of next.feed) {
         if (item.lifecycle !== 'active')
             continue;
         if ((item.expires_at && Date.parse(item.expires_at) <= this.#now().getTime()) || !await this.#valid(item) || !this.#goalProposalEvidenceIntact(item)) {
-            item.lifecycle = 'invalidated';
-            item.updated_at = this.#now().toISOString();
-            if (item.suggestion_id)
-                this.options.pool.withdraw(item.suggestion_id);
+            this.#withdrawFeed(next,item);
             changed = true;
         }
     } if (changed)
@@ -2242,10 +2542,7 @@ export class PersonalAgentHost {
     async invalidateEvidence(ref: string): Promise<void> { await this.invalidateEvidenceMany([ref]); }
     async invalidateEvidenceMany(refs: readonly string[]): Promise<void> { const invalidRefs = new Set(refs); if (!invalidRefs.size) return; await this.#serial(async () => { const next = structuredClone(this.#state); let changed = false; for (const item of next.feed)
         if (item.lifecycle === 'active' && item.evidence_refs.some(ref => invalidRefs.has(ref))) {
-            item.lifecycle = 'invalidated';
-            item.updated_at = this.#now().toISOString();
-            if (item.suggestion_id)
-                this.options.pool.withdraw(item.suggestion_id);
+            this.#withdrawFeed(next,item);
             changed = true;
         } if (changed) await this.#commit(next); }); }
     sourceProgressChanged():void{
@@ -2307,6 +2604,9 @@ export class PersonalAgentHost {
     }); }
     #voiceAnnouncementsEnabled=true;
     setVoiceAnnouncementsEnabled(enabled:boolean):void{this.#voiceAnnouncementsEnabled=enabled}
+    #nativeFullDuplex=false;
+    /** The configured voice model, known without a live voice session. */
+    setNativeFullDuplex(enabled:boolean):void{this.#nativeFullDuplex=enabled}
     routePersonalSuggestion(suggestion:Suggestion,reason:WakeReason):boolean{
         const feedId=suggestion.content.personal_feed_id;
         if(!this.localNotifications||!this.#voiceAnnouncementsEnabled)return true;
@@ -2379,8 +2679,8 @@ export class PersonalAgentHost {
     if(p.action!=='presented'&&p.action!=='notified'&&p.action!=='open')item.updated_at = this.#now().toISOString(); await this.#commit(next); return item; }); }
     #taskInputRuns=new Set<Promise<unknown>>();
     #readRuns=new Set<Promise<unknown>>();
-    /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. */
-    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
+    /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. The pairing poll asks the relay, so it must not hold one up either. */
+    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return command.method==='state'||command.method==='space.pairings'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='voice_messages.audio'||command.method==='persona.avatar.get'||command.method==='persona.draft'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
     command(raw: unknown, context?:PersonalCommandContext): Promise<unknown> { const parsed = personalCommandSchema.parse(raw);
         if(PersonalAgentHost.#bypassRead(parsed)){if(!this.#opened||this.#readRuns.size>=8)return Promise.resolve({ type: 'personal.result', request_id: parsed.request_id, ok: false, error: 'unavailable' });const run=this.#executeCommand(parsed,context);this.#readRuns.add(run);void run.finally(()=>this.#readRuns.delete(run)).catch(()=>{ /* caller receives rejection */ });return run}
         if (!this.#opened || this.#pendingCommands >= 8)
@@ -2388,7 +2688,18 @@ export class PersonalAgentHost {
     async #executeCommand(raw: unknown,context?:PersonalCommandContext): Promise<unknown> { const command = personalCommandSchema.parse(raw);
         if(context?.client_id!=='desktop:local'&&typeof command.params.id==='string'&&this.#state.conversations.items.some(item=>item.id===command.params.id&&item.kind==='build'))return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_workbench_required'};
         if(command.method.startsWith('space.')&&context?.client_id!=='desktop:local')return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_desktop_required'};
-        const localCommand=command.method.startsWith('workspaces.')||command.method.startsWith('build.')||command.method.startsWith('plans.')||command.method==='conversations.mode'||command.method==='settings.local_tool_approval';
+        if(command.method==='voice_messages.audio'){
+            // Audio pages are bulky reads for the desktop main conversation only: never queued behind writes, never stored as receipts.
+            if(context?.client_id!=='desktop:local')return {type:'personal.result',request_id:command.request_id,ok:false,error:'local_desktop_required'};
+            try{return {type:'personal.result',request_id:command.request_id,ok:true,data:await this.#voiceAudio(command.params)}}
+            catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof z.ZodError?'invalid_params':error instanceof Error?error.message:'unavailable'}}
+        }
+        if(command.method==='persona.avatar.get'||command.method==='persona.draft'){
+            // Reads that carry an image or wait on a model: never queued behind writes, never stored as receipts.
+            try{return {type:'personal.result',request_id:command.request_id,ok:true,data:await this.#personaRead(command.method,command.params)}}
+            catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof z.ZodError?'invalid_params':error instanceof Error?error.message:'unavailable'}}
+        }
+        const localCommand=command.method.startsWith('workspaces.')||command.method.startsWith('build.')||command.method.startsWith('plans.')||command.method.startsWith('artifacts.')||command.method==='conversations.mode'||command.method==='settings.local_tool_approval';
         // Stop must stay reachable from the computer-use overlay in orb/background; every other local
         // command still requires a visible workbench so approvals have a place to land.
         const presentationFree=command.method==='build.stop';
@@ -2400,9 +2711,9 @@ export class PersonalAgentHost {
         const client=context?.client_id;
         if((scheduleCommand||taskCommand||command.method==='conversations.approve')&&!client)return {type:'personal.result',request_id:command.request_id,ok:false,error:'unauthenticated'};
         const receiptId=scoped?hash({client:client??null,request:command.request_id}):command.request_id;
-        const taskRead=command.method==='space.models.status'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
+        const taskRead=command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='space.models.status'||command.method==='space.pairings'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
         const payload=scoped?hash(canonicalJson(command)):hash(command),prior=taskRead?undefined:this.#state.receipts[receiptId];
-        if(prior&&command.method==='identity.configure'&&prior.payload===payload&&!(prior.result as {identity_pending?:boolean})?.identity_pending){try{await this.synchronizePreferredName();return prior.result}catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof Error?error.message:'unavailable'}}}
+        if(prior&&command.method==='identity.configure'&&command.params.user_name!==undefined&&prior.payload===payload&&!(prior.result as {identity_pending?:boolean})?.identity_pending){try{await this.synchronizePreferredName();return prior.result}catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof Error?error.message:'unavailable'}}}
         if(prior&&!(command.method==='identity.configure'&&prior.payload===payload&&(prior.result as {identity_pending?:boolean})?.identity_pending))
         return prior.payload === payload ? prior.result : { type: 'personal.result', request_id: command.request_id, ok: false, error: scoped?'request_conflict':'request_id_conflict' }; let result: unknown,inputStatus:'failed'|'unknown'='failed'; try {
         let data: unknown;
@@ -2432,18 +2743,34 @@ export class PersonalAgentHost {
         if(localCommand){data=await this.#workbenchCommand(command.method,p)}
         else if(scheduleCommand){data=await executeScheduleCommand(this,command.method,p,receiptId,{user_scope:this.options.userScope,source:'ui',origin_ref:'ui:'+client+':'+command.request_id,source_refs:[]})}
         else if(command.method==='identity.configure'){
-            const q=z.object({assistant_name:identityNameSchema.min(1),user_name:userNameSchema}).strict().parse(p);
-            await this.#configureIdentity(command.request_id,payload,q);this.#notify();data=this.identity();
+            const q=z.object({assistant_name:identityNameSchema.min(1).optional(),user_name:userNameSchema.optional(),/* A migrated name yields to one chosen since: checked when written. */if_default:z.literal(true).optional()}).strict().refine(value=>value.if_default?value.assistant_name!==undefined&&value.user_name===undefined:value.assistant_name!==undefined||value.user_name!==undefined).parse(p);
+            await this.#configureIdentity(command.request_id,payload,q);m?.configureDiary?.(this.#diarySettings());this.#notify();data=this.identity();
         }
         else if(command.method==='soul.set'){
-            const q=z.object({role:z.string().max(1000),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
-            if(!m?.setSoul)throw Error('memory_unavailable');
-            const soul=await m.setSoul(q.role,q.expected_version,command.request_id);this.#soul=soul;data=soul;this.#notify();
+            const q=z.object({role:personaStyleSchema,expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
+            // Editing the text by hand leaves the template it started from.
+            await this.#savePersona(current=>({style:q.role.trim(),...(current.avatar?{avatar:current.avatar}:{})}),q.expected_version);this.#personaChanged();data=this.#soulView();
+        }
+        else if(command.method==='persona.apply'){
+            // A template or an undo sets name, style and template together, so no half-applied persona is ever visible.
+            // A file or an undo may carry its portrait too (null for the default); it is validated and written before anything is committed.
+            const q=z.object({assistant_name:identityNameSchema.min(1),style:personaStyleSchema,preset:personaPresetIdSchema.nullable(),image:z.string().max(2_010_000).nullable().optional(),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
+            await this.#savePersona(async current=>{const avatar=q.image===undefined?current.avatar:q.image===null?undefined:await this.#avatars.write(q.image);return {assistant_name:q.assistant_name,style:q.style.trim(),...(q.preset?{preset:q.preset}:{}),...(avatar?{avatar}:{})}},q.expected_version,{receipt:{id:receiptId,requestId:command.request_id,payload}});
+            if(q.image!==undefined)await this.#serial(()=>this.#avatars.prune(this.#persona().avatar).catch(()=>{ /* an unreferenced file is pruned next time */ }));
+            this.#personaChanged();data=this.#soulView();
+        }
+        else if(command.method==='persona.avatar.set'){
+            const q=z.object({image:z.string().max(2_010_000).nullable(),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
+            // The version is checked before the file is written, and writing, saving and pruning share the queue, so neither a stale
+            // upload nor a later one loses its file to a concurrent prune.
+            await this.#savePersona(async current=>{const avatar=q.image===null?undefined:await this.#avatars.write(q.image);return {style:current.style,...(current.preset?{preset:current.preset}:{}),...(avatar?{avatar}:{})}},q.expected_version,{receipt:{id:receiptId,requestId:command.request_id,payload}});
+            await this.#serial(()=>this.#avatars.prune(this.#persona().avatar).catch(()=>{ /* an unreferenced file is pruned next time */ }));
+            this.#personaChanged();data=this.#soulView();
         }
         else if(command.method.startsWith('notifications.')||command.method.startsWith('space.')){/* Handled above; never forward these commands to source connectors. */}
         else if(taskCommand){
-            if(command.method==='tasks.list'){z.object({}).strict().parse(p);data=this.tasks.list()}
-            else if(command.method==='tasks.get'){const q=z.object({task_id:z.string().min(1).max(512),after:z.number().int().nonnegative().default(0),input_request_id:z.string().min(1).max(128).optional()}).strict().parse(p);const inputKey=q.input_request_id?hash({client,request:q.input_request_id}):undefined,commandReceipt=inputKey?this.#state.receipts[inputKey]?.result as {input_status?:string;input_task_id?:string}|undefined:undefined;const receipt=inputKey?this.tasks.inputReceipts(q.task_id).find(r=>r.request_id===inputKey)??(commandReceipt?.input_status==='failed'&&commandReceipt.input_task_id===q.task_id?{status:'failed'}:undefined):undefined;data={viewer:{client_id:client,can_takeover:context?.can_takeover!==false},...(receipt?{input_receipt:{request_id:q.input_request_id,status:receipt.status}}:{}),...this.tasks.get(q.task_id),events:this.tasks.events(q.task_id,q.after),approvals:this.taskApprovals(q.task_id),input_receipts:this.tasks.inputReceipts(q.task_id),capabilities:this.taskCapabilities(q.task_id)}}
+            if(command.method==='tasks.list'){z.object({}).strict().parse(p);data=this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-'))}
+            else if(command.method==='tasks.get'){const q=z.object({task_id:z.string().min(1).max(512),after:z.number().int().nonnegative().default(0),input_request_id:z.string().min(1).max(128).optional()}).strict().parse(p);if(this.tasks.get(q.task_id).trigger?.schedule_id.startsWith('builtin-source-'))throw Error('task_not_found');const inputKey=q.input_request_id?hash({client,request:q.input_request_id}):undefined,commandReceipt=inputKey?this.#state.receipts[inputKey]?.result as {input_status?:string;input_task_id?:string}|undefined:undefined;const receipt=inputKey?this.tasks.inputReceipts(q.task_id).find(r=>r.request_id===inputKey)??(commandReceipt?.input_status==='failed'&&commandReceipt.input_task_id===q.task_id?{status:'failed'}:undefined):undefined;data={viewer:{client_id:client,can_takeover:context?.can_takeover!==false},...(receipt?{input_receipt:{request_id:q.input_request_id,status:receipt.status}}:{}),...this.tasks.get(q.task_id),events:this.tasks.events(q.task_id,q.after),approvals:this.taskApprovals(q.task_id),input_receipts:this.tasks.inputReceipts(q.task_id),capabilities:this.taskCapabilities(q.task_id)}}
             else if(command.method==='tasks.delegate'){const {todo_ref,...q}=taskInputSchema.parse(p);if(!this.#state.conversations.items.some(item=>item.id===q.conversation_id&&item.kind!=='schedule'))throw Error('conversation_not_found');data=await this.tasks.delegate(receiptId,{...q,conversation_generation:this.#state.conversations.items.find(item=>item.id===q.conversation_id)!.generation,...(todo_ref?{todo_ref}:{})});const task=data as TaskRecord;if(!q.execution_route)data=await this.tasks.wait({task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision},'execution_route_required');else{let port:TaskRuntimePort|undefined;try{port=this.taskRuntime(task.id)}catch{/* original runtime unavailable */}if(!port?.routes?.().includes(q.execution_route)){data=await this.tasks.wait({task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision},'task_executor_unavailable')}else void this.wakeTask(task.id);}}
             else if(command.method==='tasks.control'){
                 const q=taskFenceSchema.extend({action:z.enum(['takeover','return'])}).strict().parse(p);
@@ -2549,6 +2876,8 @@ export class PersonalAgentHost {
         }
         else if(command.method==='context.dismiss'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);await this.workbenchContext.dismiss(q.id);data={ok:true}}
         else if(command.method==='profile.refresh'){z.object({}).strict().parse(p);if(this.sourceProcessingAgent.enabled)await this.sourceProcessingAgent.refresh();else void this.profileWarmup.refresh(true);data={ok:true};}
+        else if(command.method==='profile.suppress'){const q=z.object({section:z.enum(['about','work','interests','keywords']),names:z.array(z.string().trim().min(1).max(5000)).min(1).max(20)}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');await this.sourceProcessingAgent.suppressProfile(q.section,q.names);data={ok:true};}
+        else if(command.method==='profile.about'){const q=z.object({about:z.string().max(5000),expected_version:z.number().int().nonnegative()}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');data=await this.sourceProcessingAgent.writeAbout(q.about,q.expected_version);}
         else if(command.method==='profile.history'){const q=z.object({limit:z.number().int().min(1).max(20).optional()}).strict().parse(p);data=this.sourceProcessingAgent.enabled?await this.sourceProcessingAgent.profileHistory(q.limit):{items:[]};}
         else if(command.method==='understanding.start'){this.understanding.start();data=this.understanding.snapshot();}
         else if(command.method==='understanding.action')data=await this.understanding.action(p);
@@ -2565,7 +2894,7 @@ export class PersonalAgentHost {
         else if (command.method.startsWith('connector.')) {
             if (!this.#connectors) throw Error('unsupported');
             data = await this.#connectors.command(command.method, p);
-            if(['connector.consent','connector.configure','connector.pause','connector.disconnect','connector.delete'].includes(command.method))await this.#refreshExternalProfile();
+            if(['connector.consent','connector.configure','connector.pause','connector.disconnect','connector.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
             this.connectionChanged();
         }
         else if (command.method.startsWith('feishu.')) {
@@ -2573,7 +2902,7 @@ export class PersonalAgentHost {
             data = await this.#feishu.command(command.method, p);
             // Ingestion/deletion callbacks refresh evidence. Connection controls must
             // remain usable when the unrelated discovery model is unavailable.
-            if(['feishu.consent','feishu.configure','feishu.disconnect','feishu.delete'].includes(command.method))await this.#refreshExternalProfile();
+            if(['feishu.consent','feishu.configure','feishu.disconnect','feishu.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
             this.connectionChanged();
         }
         else if (command.method === 'memory.evidence') {
@@ -2608,7 +2937,14 @@ export class PersonalAgentHost {
             await this.profileWarmup.clear();
             await this.projectDigests.clear();
             await this.understanding.close();this.understanding.reopen();
-            let purged=await m.purgeEntry(q.id,q.expected_version,command.request_id);
+            const purgeEntry=m.purgeEntry.bind(m);
+            // The ledger deletion is final, so a settings write that fails is repeated with the cleanup below instead of skipping it.
+            let clearName=false;
+            let purged=await this.#preferredNameSync.exclusive(async()=>{
+                const value=await purgeEntry(q.id,q.expected_version,command.request_id);
+                if([q.id,...(value.removed_entry_ids??[])].some(isPreferredNameEntry))await this.#mirrorMemoryName('').catch(()=>{clearName=true});
+                return value;
+            });
             if(purged.index_evidence_ids?.length&&m.completePurgeIndex){
                 try{
                     if(!this.#retrieval)throw Error('knowledge_purge_unavailable');
@@ -2619,21 +2955,25 @@ export class PersonalAgentHost {
             data=purged;
             const removedEvidence=new Set(purged.removed_evidence_ids??[]),removedEntries=new Set([q.id,...(purged.removed_entry_ids??[])]);
             const removedFeeds=new Set(this.#state.feed.filter(item=>item.memory_refs.some(ref=>removedEntries.has(ref.entry_id))||[...item.evidence_refs,...(item.prepared?.evidence_refs??[])].some(ref=>removedEvidence.has(ref))).map(item=>item.id));
-            const affectedConversations=new Set(this.#state.conversations.items.filter(item=>item.feed_ids.some(id=>removedFeeds.has(id))||(item.prepared?.evidence_refs.some(ref=>removedEvidence.has(ref))??false)||item.messages.some(message=>removedFeeds.has(message.id.replace(/^feed:/u,''))||message.references?.some(ref=>ref.kind==='feed'&&removedFeeds.has(ref.id)))).map(item=>item.id));
+            const affectedConversations=new Set(this.#state.conversations.items.filter(item=>item.feed_ids.some(id=>removedFeeds.has(id))||(item.prepared?.evidence_refs.some(ref=>removedEvidence.has(ref))??false)||item.messages.some(message=>isFeedMessage(message.id,removedFeeds)||message.references?.some(ref=>ref.kind==='feed'&&removedFeeds.has(ref.id)))).map(item=>item.id));
             for(const id of affectedConversations)await this.#conversationPool?.clear(id);
             // Host-owned cached suggestions and command receipts must not retain the selected memory.
             await this.#serial(async()=>{
                 const next=structuredClone(this.#state);
                 const removed=removedFeeds;
+                if(clearName)next.settings.user_name='';
                 for(const item of next.feed)if(removed.has(item.id)&&item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);
                 next.feed=next.feed.filter(item=>!removed.has(item.id));
-                for(const conversation of next.conversations.items){if(affectedConversations.has(conversation.id)){conversation.prepared=null;conversation.generation++;if(next.conversations.voice_id===conversation.id)next.conversations.voice_id=null;}const selectedTurns=new Set(conversation.messages.filter(message=>message.references?.some(ref=>ref.kind==='feed'&&removed.has(ref.id))).map(message=>message.id));const firstAffected=conversation.messages.findIndex(message=>selectedTurns.has(message.id));conversation.messages=conversation.messages.filter((message,index)=>!removed.has(message.id.replace(/^feed:/u,''))&&!selectedTurns.has(message.id)&&!(firstAffected>=0&&index>=firstAffected&&message.role==='assistant'));conversation.feed_ids=conversation.feed_ids.filter(id=>!removed.has(id));}
+                for(const conversation of next.conversations.items){if(affectedConversations.has(conversation.id)){conversation.prepared=null;conversation.generation++;if(next.conversations.voice_id===conversation.id)next.conversations.voice_id=null;}const selectedTurns=new Set(conversation.messages.filter(message=>message.references?.some(ref=>ref.kind==='feed'&&removed.has(ref.id))).map(message=>message.id));const firstAffected=conversation.messages.findIndex(message=>selectedTurns.has(message.id));conversation.messages=conversation.messages.filter((message,index)=>!isFeedMessage(message.id,removed)&&!selectedTurns.has(message.id)&&!(firstAffected>=0&&index>=firstAffected&&message.role==='assistant'));conversation.feed_ids=conversation.feed_ids.filter(id=>!removed.has(id));}
                 const references=(value:unknown):boolean=>{if(Array.isArray(value))return value.some(references);if(value&&typeof value==='object'){const record=value as Record<string,unknown>;return (typeof record.id==='string'&&removedEntries.has(record.id))||(typeof record.entry_id==='string'&&removedEntries.has(record.entry_id))||Object.values(record).some(references)}return false};
                 for(const [id,receipt] of Object.entries(next.receipts))if(references(receipt.result))delete next.receipts[id];
                 await this.#commit(next);
             });
             await this.notifications.invalidateByEvidence(removedEvidence,false);
             this.#memory.entries=this.#memory.entries.filter(entry=>!removedEntries.has(entry.id));
+            // Both diary projections: Space snapshots read the latest one before any refresh.
+            this.#latestDiaries=this.#latestDiaries.filter(entry=>!removedEntries.has(entry.id));
+            if(this.#memory.diaries)this.#memory.diaries=this.#memory.diaries.filter(entry=>!removedEntries.has(entry.id));
             this.#memory.pending_purges=purged.status==='incomplete'?[{entry_id:q.id,expected_revision:Number(q.expected_version),operation_id:purged.operation_id}]:[];
             this.#notify();
             try{await this.revalidate();await this.refreshMemory()}catch(error){if(purged.status==='complete')throw error}
@@ -2647,24 +2987,26 @@ export class PersonalAgentHost {
             if (command.method === 'memory.correct') {
                 if (!m?.correct || !q.content)
                     throw Error('unsupported');
-                data = await m.correct(q.id, q.expected_version, q.content, { type: 'conversation', ref: 'personal-command:' + command.request_id, observed_at: this.#now().toISOString() });
+                const content=q.content,correct=m.correct.bind(m);
+                data = await this.#mirrorPreferredName(q.id,()=>correct(q.id, q.expected_version, content, { type: 'conversation', ref: 'personal-command:' + command.request_id, observed_at: this.#now().toISOString() }),content);
             }
             else {
                 if (!m?.forgetEntry)
                     throw Error('unsupported');
-                data = await m.forgetEntry(q.id, q.expected_version);
+                const forgetEntry=m.forgetEntry.bind(m);
+                data = await this.#mirrorPreferredName(q.id,()=>forgetEntry(q.id, q.expected_version),'');
             }
             await this.revalidate();
             await this.refreshMemory();
         }
         else if (command.method === 'discovery.configure') {
-            const q = personalSettingsSchema.omit({assistant_name:true,user_name:true}).partial().extend({ enabled: z.boolean().optional(), interval_minutes: z.number().int().min(5).max(1440).optional(), proactive_daily_cap: z.number().int().min(1).max(10).optional(), news_rank_fallback: z.boolean().optional() }).strict().parse(p);
+            const q = personalSettingsSchema.omit({assistant_name:true,user_name:true,persona:true}).partial().extend({ enabled: z.boolean().optional(), interval_minutes: z.number().int().min(5).max(1440).optional(), proactive_daily_cap: z.number().int().min(1).max(10).optional(), news_rank_fallback: z.boolean().optional() }).strict().parse(p);
             await this.#serial(async () => { const next = structuredClone(this.#state);const settings={...q};delete settings.enabled;delete settings.interval_minutes;Object.assign(next.settings,settings);
                 // A brief scheduled inside quiet hours is skipped for good. Only a save that touches those fields is checked, so an old conflict never locks the user out of unrelated settings.
                 if(Object.keys(q).some(key=>key.startsWith('briefing_')||key==='quiet_start'||key==='quiet_end')&&briefQuietConflicts(next.settings).length>0)throw Error('brief_in_quiet_hours'); if (q.enabled !== undefined)
                 next.settings.discovery_enabled = q.enabled; if (q.interval_minutes !== undefined)
                 next.settings.discovery_interval_minutes = q.interval_minutes; await this.#commit(next); });
-            this.options.memory()?.configureDiary?.({enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone});
+            this.options.memory()?.configureDiary?.(this.#diarySettings());
             this.#abort.abort();this.#abort=new AbortController();
             this.#schedule();
         }

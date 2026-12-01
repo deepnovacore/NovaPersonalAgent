@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
 import 'theme.dart';
 
@@ -7,17 +8,13 @@ List<(String, String, IconData)> conversationSettingsRows(String language) => [
   (
     'model_services',
     language == 'zh' ? '模型服务' : 'Model services',
-    CupertinoIcons.sparkles,
+    LucideIcons.server,
   ),
-  (
-    'devices',
-    language == 'zh' ? '设备' : 'Devices',
-    CupertinoIcons.desktopcomputer,
-  ),
+  ('devices', language == 'zh' ? '设备' : 'Devices', LucideIcons.monitor),
   (
     'pet_avatar',
-    language == 'zh' ? '宠物头像' : 'Pet avatar',
-    CupertinoIcons.person_crop_circle,
+    language == 'zh' ? '头像' : 'Avatar',
+    LucideIcons.circleUserRound,
   ),
 ];
 
@@ -31,7 +28,7 @@ List<(String, String, IconData)> phoneControlSettingsRows(
         (
           'phone_control',
           language == 'zh' ? '手机操作' : 'Phone control',
-          CupertinoIcons.hand_raised,
+          LucideIcons.hand,
         ),
       ]
     : const [];
@@ -78,7 +75,7 @@ class SettingsGroup extends StatelessWidget {
     this.onSelected,
     this.disabled = const {},
   });
-  final String title;
+  final String? title;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
   final String? selected;
@@ -98,7 +95,7 @@ class SettingsGroup extends StatelessWidget {
           trailing: selected == null
               ? const CupertinoListTileChevron()
               : selected == row.$1
-              ? const Icon(CupertinoIcons.checkmark, size: 18, color: Nova.mint)
+              ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
               : null,
           onTap: disabled.contains(row.$1)
               ? null

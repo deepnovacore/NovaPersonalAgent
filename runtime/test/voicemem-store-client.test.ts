@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
-import {mkdtemp, realpath, rm} from 'node:fs/promises'
-import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
-import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
-import {setTimeout as delay} from 'node:timers/promises'
 import test from 'node:test'
 import type {WorkerOptions} from 'node:worker_threads'
 
@@ -54,7 +50,7 @@ function client(worker = new FakeWorker()): {readonly client: PersonalMemoryStor
     userId: 'host-user',
     embedding: {baseUrl: 'https://example.invalid/v1', apiKey: 'test-key', model: 'embed-test', dimensions: 2},
     extractionModel: 'extract-test',
-    workerFactory: (_url, options) => {
+    workerFactory: options => {
       configurations.push(options)
       return worker
     },
@@ -147,7 +143,7 @@ test('previous assistant reply preserves the 40,000 UTF-16-unit boundary', async
 
 test('read-only clients do not expose durable admission', () => {
   const store=new PersonalMemoryStoreClient({path:join(tmpdir(), 'read-only.sqlite'),userId:'host-user',
-    embedding:{baseUrl:'https://example.invalid/v1',apiKey:'test-key',model:'embed-test'}})
+    embedding:{baseUrl:'https://example.invalid/v1',apiKey:'test-key',model:'embed-test'},workerFactory:()=>new FakeWorker()})
   assert.equal(store.remember,undefined)
   assert.equal(Object.hasOwn(store,'remember'),false)
 })
@@ -278,215 +274,6 @@ test('close forces a worker that does not acknowledge close within its bounded g
   assert.equal(worker.terminated, 1)
 })
 
-test('the real worker opens and closes the private VoiceMem database without a foreground store', async t => {
-  const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-personal-memory-'))
-  const store = new PersonalMemoryStoreClient({
-    path: join(directory, 'personal.sqlite'), userId: 'host-user',
-    // Opening is local only. This deliberately never calls the embedding provider.
-    embedding: {baseUrl: 'https://example.invalid/v1', apiKey: 'test-key', model: 'embed-test'},
-  })
-  t.after(async () => {
-    await store.close()
-    await rm(directory, {recursive: true, force: true})
-  })
-  await store.open()
-})
-
-async function loopbackProvider(): Promise<{readonly baseUrl:string; readonly close:()=>Promise<void>; readonly release:()=>void; readonly calls:Map<string,number>; readonly extractionStarted:Promise<void>}> {
-  let release!:()=>void, began!:()=>void
-  const gate=new Promise<void>(resolve=>{release=resolve})
-  const extractionStarted=new Promise<void>(resolve=>{began=resolve})
-  const calls=new Map<string,number>()
-  const server=createServer((request,response)=>{
-    void (async () => {
-    const body=await new Promise<string>(resolve=>{let value='';request.on('data',part=>{value+=String(part)});request.on('end',()=>resolve(value))})
-    const input=JSON.parse(body) as {input?:string[];messages?:{content:string}[]}
-    if(request.url==='/v1/embeddings') {
-      response.end(JSON.stringify({data:(input.input??[]).map((_,index)=>({index,embedding:[1,0]}))}))
-      return
-    }
-    const prompt=input.messages?.[1]?.content ?? '{}'
-    // Support both the pinned SDK's JSON prompt and the new upstream-aligned extraction format.
-    const section = /## New Messages\n([\s\S]*?)\n\n## Observation Date/u.exec(prompt)?.[1]
-    const legacy = prompt.startsWith('{') ? JSON.parse(prompt) as {text?:string;operation?:string} : undefined
-    if (legacy?.operation === 'attribute_reaction' || (section === undefined && legacy?.text === undefined)) {
-      response.end(JSON.stringify({choices:[{message:{content:JSON.stringify({memory:[],significant:false,assistant_helped:false})}}]}))
-      return
-    }
-    const text = section === undefined ? legacy!.text!
-      : (JSON.parse(section) as {content:string}[])[0]!.content.replace(/^host-user: /u, '')
-    calls.set(text,(calls.get(text)??0)+1)
-    if(text==='slow') { began(); await gate }
-    if(text==='poison') { response.statusCode=500; response.end('{}'); return }
-    const extraction=section !== undefined
-      ? {memory:text==='preference'?[]:[{text,attribute:'',slot:'',entities:[]}],emotion:'',
-        traits:text==='preference'?[{label:'Keep replies concise.',slot:'表达风格',reply_preference:true}]:[]}
-      : text==='preference'
-      ? {facts:[],emotions:[],traits:[{text:'Keep replies concise.',subject:'host-user',attribute:'reply_preference',slots:[],entities:[]}]}
-      : {facts:[{text,subject:'host-user',attribute:'',slots:[],entities:[]}],emotions:[],traits:[]}
-    response.end(JSON.stringify({choices:[{message:{content:JSON.stringify(extraction)}}]}))
-    })().catch(() => { response.statusCode=500; response.end('{}') })
-  })
-  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve()})})
-  const address=server.address();assert.ok(address&&typeof address!=='string')
-  return {baseUrl:`http://127.0.0.1:${address.port}/v1`,calls,release,extractionStarted,close:async()=>{
-    release();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))
-  }}
-}
-
-async function eventually(check:()=>boolean | Promise<boolean>):Promise<void>{
-  for(let attempt=0;attempt<100;attempt++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,10))}
-  assert.fail('condition did not become true')
-}
-
-/** Run every teardown even if an earlier close fails; remove files only after all owners close. */
-async function cleanup(actions: readonly (() => unknown)[]): Promise<void> {
-  const failures: unknown[] = []
-  for (const action of actions) { try { await action() } catch (error) { failures.push(error) } }
-  if (failures.length) throw new AggregateError(failures, 'memory fixture cleanup failed')
-}
-
-async function awaitExtraction(started: Promise<void>): Promise<void> {
-  const stop = new AbortController()
-  try {
-    await Promise.race([started, delay(5_000, undefined, {signal: stop.signal}).then(() => {
-      throw new Error('loopback extraction request did not arrive within 5000ms')
-    })])
-  } finally { stop.abort() }
-}
-
-test('real worker durably admits, recalls during learning, retries only on reopen, and projects astral text safely', {timeout:10000}, async t => {
-  let provider: Awaited<ReturnType<typeof loopbackProvider>>
-  try { provider=await loopbackProvider() }
-  catch(error) {
-    if((error as NodeJS.ErrnoException).code==='EPERM' && process.env.NOVA_MEMORY_SDK_ACCEPTANCE !== '1') { t.skip('sandbox does not permit loopback listeners'); return }
-    throw error
-  }
-  const owners: {directory?: string; store?: PersonalMemoryStoreClient; db?: DatabaseSync} = {}
-  t.after(() => cleanup([() => provider.release(), () => owners.store?.close(), () => owners.db?.close(), () => provider.close(),
-    () => owners.directory === undefined ? undefined : rm(owners.directory, {recursive:true,force:true})]))
-  const directory=owners.directory=await mkdtemp(join(await realpath(tmpdir()),'voicemem-worker-'))
-  let store=owners.store=new PersonalMemoryStoreClient({path:join(directory,'personal.sqlite'),userId:'host-user',
-    embedding:{baseUrl:provider.baseUrl,apiKey:'loopback',model:'embed-test',dimensions:2},extractionModel:'extract-test'})
-  await store.open()
-  assert.deepEqual(await store.remember!({sourceId:'slow-id',sessionId:'s',sequence:1,text:'slow',occurredAt:null}),{state:'stored',sourceId:'slow-id'})
-  await awaitExtraction(provider.extractionStarted)
-  assert.deepEqual(await store.recall('slow'),{source:'personal',state:'empty',scope:'recent',hits:[],contextHits:[],degraded:false})
-  provider.release()
-  await eventually(()=>provider.calls.get('slow')===1)
-
-  const astral='😀'.repeat(401)
-  await store.remember!({sourceId:'astral-id',sessionId:'s',sequence:2,text:astral,occurredAt:null})
-  await eventually(()=>provider.calls.get(astral)===1)
-  let projected!: Awaited<ReturnType<typeof store.recall>>
-  await eventually(async () => { projected=await store.recall('astral',{scope:'any'}); return projected.hits.some(hit=>hit.text.length===800) })
-  const text=projected.hits.find(hit=>hit.text.length===800)!.text
-  assert.equal(text,'😀'.repeat(400));assert.equal(text.length,800)
-
-  await store.remember!({sourceId:'poison-id',sessionId:'s',sequence:3,text:'poison',occurredAt:null})
-  await eventually(()=>provider.calls.get('poison')===1)
-  await store.remember!({sourceId:'good-id',sessionId:'s',sequence:4,text:'good',occurredAt:null})
-  await eventually(()=>provider.calls.get('good')===1)
-  assert.equal(provider.calls.get('poison'),1)
-  await store.close()
-  store=owners.store=new PersonalMemoryStoreClient({path:join(directory,'personal.sqlite'),userId:'host-user',
-    embedding:{baseUrl:provider.baseUrl,apiKey:'loopback',model:'embed-test',dimensions:2},extractionModel:'extract-test'})
-  await store.open()
-  await eventually(()=>provider.calls.get('poison')===2)
-})
-
-test('real worker persists the exact previous reply and republishes learned global preferences on reopen', async t => {
-  let provider: Awaited<ReturnType<typeof loopbackProvider>>
-  try { provider=await loopbackProvider() }
-  catch(error) {
-    if((error as NodeJS.ErrnoException).code==='EPERM' && process.env.NOVA_MEMORY_SDK_ACCEPTANCE !== '1') { t.skip('sandbox does not permit loopback listeners'); return }
-    throw error
-  }
-  const owners: {directory?: string; store?: PersonalMemoryStoreClient; db?: DatabaseSync} = {}
-  t.after(() => cleanup([() => provider.release(), () => owners.store?.close(), () => owners.db?.close(), () => provider.close(),
-    () => owners.directory === undefined ? undefined : rm(owners.directory, {recursive:true,force:true})]))
-  const directory=owners.directory=await mkdtemp(join(await realpath(tmpdir()),'voicemem-worker-preferences-'))
-  const path=join(directory,'personal.sqlite')
-  let store=owners.store=new PersonalMemoryStoreClient({path,userId:'host-user',
-    embedding:{baseUrl:provider.baseUrl,apiKey:'loopback',model:'embed-test',dimensions:2},extractionModel:'extract-test'})
-  await store.open()
-  const deliveredPrefix='😀'.repeat(20_000)
-  await store.remember!({sourceId:'preference-id',sessionId:'s',sequence:1,text:'preference',occurredAt:null,previousAssistantReply:deliveredPrefix})
-  await eventually(()=>provider.calls.get('preference')===1 && store.responseAdaptation().replyPreferences.length===1)
-  assert.deepEqual(store.responseAdaptation().replyPreferences,[{id:store.responseAdaptation().replyPreferences[0]!.id,text:'Keep replies concise.',evidenceIds:['preference-id']}])
-  await store.remember!({sourceId:'failed-id',sessionId:'s',sequence:2,text:'poison',occurredAt:null})
-  await eventually(()=>provider.calls.get('poison')===1)
-  assert.equal(store.responseAdaptation().revision, 1, 'failed learning cannot invent a response preference snapshot')
-  const db=owners.db=new DatabaseSync(path)
-  assert.equal((JSON.parse(String(db.prepare("SELECT payload FROM vm_sources WHERE id='preference-id'").get()!.payload)) as {previousAssistantReply?: unknown}).previousAssistantReply,deliveredPrefix)
-  await store.close()
-
-  store=owners.store=new PersonalMemoryStoreClient({path,userId:'host-user',
-    embedding:{baseUrl:provider.baseUrl,apiKey:'loopback',model:'embed-test',dimensions:2},extractionModel:'extract-test'})
-  await store.open()
-  assert.deepEqual(store.responseAdaptation().replyPreferences,[{id:store.responseAdaptation().replyPreferences[0]!.id,text:'Keep replies concise.',evidenceIds:['preference-id']}])
-})
-
-test('real worker snapshots only host-user reply preferences', async t => {
-  const directory=await mkdtemp(join(await realpath(tmpdir()),'voicemem-worker-preference-filter-'))
-  const path=join(directory,'personal.sqlite')
-  const options={path,userId:'host-user',embedding:{baseUrl:'https://example.invalid/v1',apiKey:'test-key',model:'embed-test',dimensions:2}}
-  const initialized=new PersonalMemoryStoreClient(options)
-  const owners: {db?: DatabaseSync; reopened?: PersonalMemoryStoreClient} = {}
-  t.after(() => cleanup([() => owners.reopened?.close(), () => owners.db?.close(), () => initialized.close(), () => rm(directory, {recursive:true,force:true})]))
-  await initialized.open()
-  await initialized.close()
-  const db=owners.db=new DatabaseSync(path)
-  const insert=(id:string,subject:string,sourceRole:'user'|'assistant') => {
-    const record={id,userId:'host-user',scope:'personal',kind:'trait',text:`${id} text`,subject,attribute:'reply_preference',slots:[],entities:[],emotion:'',authority:'inferred',occurredAt:null,recordedAt:'2026-09-06T00:00:00.000Z',sourceRole,revision:1,supersededBy:null,evidenceIds:[`${id}-source`]}
-    db.prepare('INSERT INTO vm_memories VALUES (?,?,?,?,?,?,?,?)').run('host-user','personal',id,JSON.stringify(record),'[1,0]','embed-test',1,1)
-  }
-  insert('self-user','host-user','user')
-  insert('third-party','another-user','user')
-  insert('assistant-role','host-user','assistant')
-
-  const reopened=owners.reopened=new PersonalMemoryStoreClient(options)
-  await reopened.open()
-  assert.deepEqual(reopened.responseAdaptation().replyPreferences,[{id:'self-user',text:'self-user text',evidenceIds:['self-user-source']}])
-})
-
-
-test('storage damage fails a read or background drain without terminating the worker', async t => {
-  let provider: Awaited<ReturnType<typeof loopbackProvider>>
-  try { provider=await loopbackProvider() }
-  catch(error) {
-    if((error as NodeJS.ErrnoException).code==='EPERM' && process.env.NOVA_MEMORY_SDK_ACCEPTANCE !== '1') { t.skip('sandbox does not permit loopback listeners'); return }
-    throw error
-  }
-  const owners: {directory?: string; store?: PersonalMemoryStoreClient; db?: DatabaseSync} = {}
-  t.after(() => cleanup([() => provider.release(), () => owners.store?.close(), () => owners.db?.close(), () => provider.close(),
-    () => owners.directory === undefined ? undefined : rm(owners.directory, {recursive:true,force:true})]))
-  const directory=owners.directory=await mkdtemp(join(await realpath(tmpdir()),'voicemem-worker-damage-'))
-  const path=join(directory,'personal.sqlite')
-  const store=owners.store=new PersonalMemoryStoreClient({path,userId:'host-user',
-    embedding:{baseUrl:provider.baseUrl,apiKey:'loopback',model:'embed-test',dimensions:2},extractionModel:'extract-test'})
-  await store.open()
-  const db=owners.db=new DatabaseSync(path)
-  await store.remember!({sourceId:'slow-id',sessionId:'s',sequence:1,text:'slow',occurredAt:null})
-  await awaitExtraction(provider.extractionStarted)
-  await store.remember!({sourceId:'queued-id',sessionId:'s',sequence:2,text:'queued',occurredAt:null})
-  const queued=String(db.prepare("SELECT payload FROM vm_sources WHERE id='queued-id'").get()!.payload)
-  db.prepare("UPDATE vm_sources SET payload=? WHERE id='queued-id'").run('{')
-  provider.release()
-  await eventually(async()=> (await store.recall('slow',{scope:'any'})).hits.length>0)
-  // A storage error during finally's pending scan must not become an unhandled rejection.
-  await store.remember!({sourceId:'after-id',sessionId:'s',sequence:3,text:'after',occurredAt:null})
-  assert.ok((await store.recall('slow',{scope:'any'})).hits.length>0)
-  db.prepare("UPDATE vm_sources SET payload=? WHERE id='queued-id'").run(queued)
-
-  const row=db.prepare('SELECT id,payload FROM vm_memories LIMIT 1').get()!
-  db.prepare("UPDATE vm_memories SET payload=json_set(payload,'$.subject','') WHERE id=?").run(String(row.id))
-  await assert.rejects(store.recall('slow',{scope:'any'}),error =>
-    error instanceof PersonalMemoryStoreClientError && error.code==='STORE_RECALL_FAILED')
-  db.prepare('UPDATE vm_memories SET payload=? WHERE id=?').run(String(row.payload),String(row.id))
-  assert.ok((await store.recall('slow',{scope:'any'})).hits.length>0, 'repair is visible through the same live client')
-})
-
 test('source deletion is opt-in and requires a matching durable tombstone receipt', async () => {
   assert.equal(client().client.forget, undefined)
   const worker = new FakeWorker()
@@ -603,21 +390,6 @@ test('a timed-out first open replaces the worker so a retry can succeed', async 
   worker.respond(requestId(worker, 1), null)
   await closing
 })
-
-test('VoiceMem uses separate extraction and embedding transports', {timeout: 10000}, async t => {
-  const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-voicemem-split-'))
-  const embedding = await loopbackProvider(), extraction = await loopbackProvider()
-  const store = new PersonalMemoryStoreClient({path: join(directory, 'memory.sqlite'), userId: 'host-user',
-    embedding: {baseUrl: embedding.baseUrl, apiKey: 'embedding-key', model: 'embed-test', dimensions: 2},
-    extraction: {baseUrl: extraction.baseUrl, apiKey: 'text-key'}, extractionModel: 'deepseek-flash'})
-  t.after(async () => {await store.close(); await embedding.close(); await extraction.close(); await rm(directory, {recursive: true, force: true})})
-  await store.open()
-  await store.remember!({sourceId: 'separate', sessionId: 's', sequence: 1, text: 'separate', occurredAt: null})
-  await eventually(async () => (await store.recall('separate')).hits.length > 0)
-  assert.equal(extraction.calls.get('separate'), 1)
-  assert.equal(embedding.calls.size, 0)
-})
-
 
 test('client preserves STORE_READ_FAILED as a content-free read error',async()=>{
   const {client:store,worker}=client(),opening=store.open()

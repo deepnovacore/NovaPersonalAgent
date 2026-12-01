@@ -1,10 +1,10 @@
-import type {DiaryEntry} from '../memory-substrate/diary.js'
+import type {DiaryEntry,DiaryStatus} from '../memory-substrate/diary.js'
 import type {TimelineInput} from '../personal-agent/timeline-brief.js'
 import type {ExplicitMemoryTurn,ExplicitMemoryArguments,ExplicitMemoryLookup,ExplicitMemoryReceipt,ExplicitMemoryPage} from './explicit-memory.js'
 import type {UnderstandingProducts,ProductGenerationContext} from '../personal-agent/understanding-products.js'
 import type {ProcessingRequest} from '../memory-substrate/source-processing.js'
 import type {SourceFilter,SourceRecallResult} from './source-retrieval.js'
-import type {ProfileContinuity,ProfileObservation,ProfileInput,ProfileGenerator} from '../personal-agent/profile-warmup.js'
+import type {ProfileCompactionStats,ProfileDraft,ProfileObservation,ProfileObservationResult,ProfileInput,ProfileGenerator} from '../personal-agent/profile-warmup.js'
 import type {EvaluatedCandidate} from '../understanding/candidates.js'
 import type {ResolvedLifeCandidate} from '../memory-substrate/resolution.js'
 import type {LifeBackend} from '../personal-agent/life.js'
@@ -106,6 +106,9 @@ export interface PersonalMemoryRecallPort {
 }
 
 /** Identity and personal namespace are fixed by the host at construction, never by the model. */
+/** The names only shape how the diary addresses people; they are never facts. */
+/** `personaStyle` is the Host persona's style; once present it replaces the role stored in memory everywhere. */
+export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string;personaStyle?:string}
 export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Host-configured internal style channel, independent of the factual recall engine. */
   readonly supportsResponseStyle?: boolean
@@ -119,8 +122,12 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly recallSources?: (query:string,options:{consumer:string;scope:'recent'|'any';limit:number;filter?:SourceFilter;signal?:AbortSignal})=>Promise<SourceRecallResult>
   /** Internal built-in maintenance port; identity and provider are supplied by the host. */
   readonly sourceProcessingLlm?: ()=>{baseUrl:string;apiKey:string;model:string}|undefined
-  readonly sourceProcessingObserve?: (entries:readonly ProfileInput[],signal:AbortSignal,authorize:()=>Promise<void>,modelCall?:(maxTokens:number)=>Promise<void>)=>Promise<ProfileObservation[]>
-  readonly sourceProcessingProfile?: (entries:readonly ProfileInput[],signal:AbortSignal,authorize:()=>Promise<void>,modelCall?:(maxTokens:number)=>Promise<void>,observations?:readonly ProfileObservation[],continuity?:ProfileContinuity)=>ReturnType<ProfileGenerator>
+  /** One call per batch: observations for the next compaction plus new profile entry candidates (given the existing profile). */
+  readonly sourceProcessingObserve?: (entries:readonly ProfileInput[],signal:AbortSignal,authorize:()=>Promise<void>,modelCall?:(maxTokens:number)=>Promise<void>,existing?:ProfileDraft|null)=>Promise<ProfileObservationResult>
+  /** One compaction call over the stored profile; the draft carries the compaction counts in `stats`. */
+  readonly sourceProcessingProfile?: (entries:readonly ProfileInput[],signal:AbortSignal,authorize:()=>Promise<void>,modelCall?:(maxTokens:number)=>Promise<void>,observations?:readonly ProfileObservation[],previous?:ProfileDraft|null)=>Promise<Awaited<ReturnType<ProfileGenerator>>&{stats?:ProfileCompactionStats}>
+  /** One-time move of a legacy hand-written self-introduction into an ordinary user-statement input; idempotent, true when added. */
+  readonly migrateProfileStatement?: (about:string,version:number)=>Promise<boolean>
   readonly sourceProcessingTodoContext?:()=>Promise<{todos:ProductGenerationContext['todos'];authorize:()=>Promise<void>}>
   readonly sourceProcessingProducts?: (entries:readonly ProfileInput[],context:ProductGenerationContext,signal:AbortSignal,authorize:()=>Promise<void>,modelCall?:(maxTokens:number)=>Promise<void>)=>Promise<UnderstandingProducts>
   readonly sourceProcessingConsumer?: ()=>string
@@ -157,7 +164,8 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Explicit local-user erasure only; never expose this operation as a model tool. */
   /** Role text the user wrote for the agent; the card reads it regardless of model-provider authorization. */
   readonly soulState?: ()=>Promise<{role:string;version:number;updated_at:string|null;reply_style:string|null}>
-  readonly configureDiary?: (settings:{enabled:boolean;timezone:string})=>void
+  readonly configureDiary?: (settings:DiarySettings)=>void
+  readonly diaryStatus?: ()=>DiaryStatus|null
   readonly diaries?: (before?:string)=>Promise<DiaryEntry[]>
   readonly setSoul?: (role:string,expectedVersion:number|undefined,requestId:string)=>Promise<{role:string;version:number;updated_at:string|null;reply_style:string|null}>
   readonly purgeEntry?: (id:string,version:MemoryVersion,requestId:string)=>Promise<PersonalMemoryPurgeResult>

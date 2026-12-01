@@ -9,7 +9,9 @@ void main() {
     'model key status follows the selected provider and edited endpoint',
     (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
-      final settings = ModelSettings(headless: true);
+      // The key sheet is foreground UI: a headless (scheduled-run) store is
+      // read-only and could not save the key below.
+      final settings = ModelSettings();
       await settings.credentials.save(
         endpoint: 'https://openrouter.ai/api/v1',
         key: 'saved-secret',
@@ -23,8 +25,11 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () =>
-                    showProviderCredentials(context, settings.credentials),
+                onPressed: () => showProviderCredentials(
+                  context,
+                  settings.credentials,
+                  language: 'zh',
+                ),
                 child: const Text('Open'),
               ),
             ),
@@ -36,7 +41,7 @@ void main() {
       // The provider already has a key, so its list comes first.
       await tester.tap(find.byKey(const ValueKey('provider.add')));
       await tester.pumpAndSettle();
-      const saved = '已保存的密钥不会回显；留空时使用此服务已保存的密钥';
+      const saved = '已保存 · 输入新 Key 替换';
       final secret = find.byKey(const ValueKey('provider.key'));
       expect(find.text(saved), findsOneWidget);
       expect(tester.widget<TextField>(secret).controller!.text, isEmpty);
@@ -61,4 +66,25 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('defaults to English when language is omitted', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final settings = ModelSettings();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showProviderCredentials(context, settings.credentials),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Configure keys'), findsOneWidget);
+  });
 }

@@ -5,13 +5,13 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalUnderstanding} from '../src/personal-agent/understanding.js'
 import {LifeService} from '../src/personal-agent/life.js'
-import {understandingFixture} from '../src/understanding/fixture.js'
+import {understandingFixture} from './support/understanding-fixture.js'
 test('candidate acceptance is explicit, source checked, edited and idempotent',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-candidate-'));const life=new LifeService(join(dir,'life.json'));await life.open();const rows=understandingFixture();let source=rows[0]!.source
  const u=new PersonalUnderstanding({life,source:()=>source,pipeline:()=>Promise.resolve(rows),changed:()=>{/* observer */}})
- try{u.start();await new Promise(r=>setTimeout(r,0));assert.equal(life.snapshot().ideas.length,0);assert.equal(u.snapshot().items.length,3)
+ try{u.start();await new Promise(r=>setTimeout(r,0));assert.equal(life.snapshot().ideas.length,0);assert.equal(u.snapshot().items.length,2,'a self-introduction candidate is no longer offered')
   const idea=rows.find(r=>r.candidate.kind==='idea')!;await u.action({id:idea.candidate.id,action:'accept',text:'Compare courses'});await u.action({id:idea.candidate.id,action:'accept'});assert.equal(life.snapshot().ideas.length,1);assert.equal(life.snapshot().todos.length,0)
-  const profile=rows.find(r=>r.candidate.kind==='profile')!;await u.action({id:profile.candidate.id,action:'accept',expected_profile_version:0});assert.ok(life.snapshot().profile.about.includes('听力'))
+  const profile=rows.find(r=>r.candidate.kind==='profile')!;await assert.rejects(u.action({id:profile.candidate.id,action:'accept',expected_profile_version:0}),/candidate_kind_unsupported/);assert.deepEqual(life.snapshot().profile,{about:'',version:0})
   source={...source,text:source.text+'Changed'};const goal=rows.find(r=>r.candidate.kind==='goal')!;await assert.rejects(u.action({id:goal.candidate.id,action:'accept'}),/stale_source/);assert.equal(life.snapshot().goals.length,0)
  }finally{await u.close();await life.close();await rm(dir,{recursive:true,force:true})}
 })

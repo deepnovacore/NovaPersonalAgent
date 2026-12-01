@@ -2,6 +2,9 @@ import {z} from 'zod'
 
 export const preferredNameTextSchema=z.string().trim().min(1).max(64).refine(value=>!/[\p{Cc}\p{Cf}]/u.test(value),'invalid_name')
 export const memorySlotSchema=z.enum(['preferred_name','reply_style'])
+/** Slot entries keep a recognizable id, so an edit made by id can still be told apart from an ordinary memory. */
+export const memorySlotRoot=(prefix:string,slot:string)=>prefix+'explicit:slot:'+slot
+export const isPreferredNameEntry=(id:string)=>/:explicit:slot:preferred_name(?::|$)/u.test(id)
 export const explicitMemoryArguments=z.object({
   action:z.enum(['set','forget']),
   kind:z.enum(['fact','preference']).optional(),

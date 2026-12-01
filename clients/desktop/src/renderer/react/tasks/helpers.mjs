@@ -74,21 +74,25 @@ export function taskHeadline(goal = '') {
 const errorCode=error=>error?.refusal_code??error?.message
 export const scheduleError=error=>{const code=errorCode(error);return t(({stale_schedule:'规则已更新，请载入最新版本后再保存。',schedule_in_past:'请选择未来的执行时间。',invalid_params:'请检查时间、时区和任务内容。',schedule_running:'上次任务尚未结束，请先查看执行进展。',context_authorization_changed:'相关资料已变化，请重新运行后查看结果。'})[code]??code??String(error))}
 const contextDefault={todos:true,goals:true,tasks:true,memory:false,knowledge:false,search:false}
+/** The calendar itself: key order and weekday order are not changes. */
+const ruleKey=rule=>JSON.stringify([rule.kind,rule.time,rule.timezone,rule.kind==='once'?rule.date:null,rule.kind==='weekly'?[...(rule.weekdays??[])].sort((a,b)=>a-b):null])
 export class ScheduleDraft{
- constructor(value,command){this.value=structuredClone(value??{});this.value={title:'',goal:'',acceptance:[],rule:{kind:'daily',time:'09:00',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone},context:contextDefault,...this.value};this.command=command;this.next=null;this.sequence=0;this.pending=null;this.busy=false;this.conflict=false;this.error='';this.version=0;this.listeners=new Set()}
+ constructor(value,command){this.value=structuredClone(value??{});this.value={title:'',goal:'',acceptance:[],rule:{kind:'daily',time:'09:00',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone},context:contextDefault,...this.value};this.command=command;this.savedRule=this.value.id?ruleKey(this.value.rule):null;this.next=null;this.sequence=0;this.pending=null;this.busy=false;this.conflict=false;this.error='';this.version=0;this.listeners=new Set()}
  /** Every state change goes through here; `version` is the snapshot useSyncExternalStore compares. */
  onChange=()=>{this.version++;for(const listener of [...this.listeners])listener()}
  subscribe=listener=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener)}}
  getSnapshot=()=>this.version
+ /** An existing rule whose calendar is untouched keeps its slots, so it saves without a future occurrence (a finished one-off rule). */
+ get keepsRule(){return this.savedRule!==null&&this.savedRule===ruleKey(this.value.rule)}
  set(key,value){if(this.pending||this.busy)return false;this.value[key]=structuredClone(value);this.error='';if(key==='rule'){this.sequence++;this.next=null}this.onChange();return true}
- async preview(){const sequence=++this.sequence,rule=structuredClone(this.value.rule);this.next=null;this.onChange();try{const result=await this.command('schedules.preview',{rule});if(sequence===this.sequence){this.next=result.next_slot;this.previewKey=JSON.stringify(rule);this.error=this.next?'':t('请选择未来的执行时间。')}}catch(error){if(sequence===this.sequence)this.error=scheduleError(error)}finally{if(sequence===this.sequence)this.onChange()}}
+ async preview(){const sequence=++this.sequence,rule=structuredClone(this.value.rule);this.next=null;this.onChange();try{const result=await this.command('schedules.preview',{rule});if(sequence===this.sequence){this.next=result.next_slot;this.previewKey=JSON.stringify(rule);this.error=this.next||this.keepsRule?'':t('请选择未来的执行时间。')}}catch(error){if(sequence===this.sequence)this.error=scheduleError(error)}finally{if(sequence===this.sequence)this.onChange()}}
  async save(){
   if(this.busy)return null
   if(this.conflict)throw Error('stale_schedule')
   if(!this.pending){
    const {title,goal,acceptance,rule,context,id,revision}=this.value
    if(!title.trim()||!goal.trim()||!acceptance.length||!rule.timezone?.trim()||!rule.time||rule.kind==='weekly'&&!rule.weekdays?.length||rule.kind==='once'&&!rule.date)throw Error('invalid_params')
-   if(!this.next||this.previewKey!==JSON.stringify(rule))throw Error('preview_required')
+   if(!this.keepsRule&&(!this.next||this.previewKey!==JSON.stringify(rule)))throw Error('preview_required')
    this.pending={method:id?'schedules.update':'schedules.create',params:{input:{title:title.trim(),goal:goal.trim(),acceptance,rule,context},...(id?{id,expected_revision:revision}:{})},request_id:crypto.randomUUID()}
   }
   this.busy=true;this.error='';this.onChange()
@@ -97,6 +101,8 @@ export class ScheduleDraft{
   finally{this.busy=false;this.onChange()}
  }
 }
+/** The host marks a one-off rule whose slot has passed; a rule the user paused is not finished. */
+export const scheduleSpent=item=>item?.spent===true
 export function scheduleRuleLabel(rule){const days=['周一','周二','周三','周四','周五','周六','周日'];return [rule.kind==='once'?rule.date:rule.kind==='daily'?t('每天'):(rule.weekdays??[]).map(day=>t(days[day-1])).join('、'),rule.time,rule.timezone].filter(Boolean).join(' · ')}
 export async function scheduleMutation(local,command,operation,params){
  local.requests??=new Map();const key=JSON.stringify([operation,params.id??params.run_id]);let pending=local.requests.get(key)
@@ -119,3 +125,17 @@ export function parseExecutorTaskSnapshot(frame) {
  }
  return {revision:frame.revision,active_project:frame.active_project,tasks:frame.tasks.map(task=>({...task}))}
 }
+
+/** Finished results, in the order the filter offers them. */
+export const ARTIFACT_TYPES={web:'网页',document:'文档',sheet:'表格',slides:'演示',image:'图片',audio:'音频',video:'视频'}
+// The controller replaces a host code with readable text and keeps the code beside it.
+export const artifactCode=error=>error?.refusal_code??error?.message??''
+export const artifactError=error=>t(artifactCode(error)==='artifact_unavailable'?'文件已移动或删除':'无法打开作品，请重试')
+export function relativeTime(value,now=Date.now()){
+ const seconds=Math.round((Date.parse(value)-now)/1000),format=new Intl.RelativeTimeFormat(currentLanguage(),{numeric:'auto'})
+ if(!Number.isFinite(seconds))return ''
+ for(const [unit,size] of [['year',31536000],['month',2592000],['day',86400],['hour',3600],['minute',60]])if(Math.abs(seconds)>=size)return format.format(Math.trunc(seconds/size),unit)
+ return t('刚刚')
+}
+/** Changes only when a Build or a task may have produced something new, so reading the list never triggers itself. */
+export const artifactsKey=snapshot=>JSON.stringify([(snapshot?.tasks??[]).map(task=>[task.id,task.phase,task.artifact_refs?.length??0]),(snapshot?.conversations?.items??[]).flatMap(item=>item.kind==='build'?[[item.id,item.generation,item.build?.log_revision,item.build?.status]]:[])])

@@ -86,7 +86,6 @@ void main() {
     'consent',
     'consent_deadline',
     'publication',
-    'source',
     'model_error_cancel',
     'support_route',
   ]) {
@@ -97,7 +96,6 @@ void main() {
       'deadline' => 'profile_deadline',
       'consent' || 'consent_deadline' => 'processing_consent_required',
       'publication' => 'local_host_required',
-      'source' => 'stale_inputs',
       'support_route' => 'provider_changed',
       _ => 'invalid_model_settings',
     };
@@ -208,8 +206,6 @@ void main() {
           );
         } else if (scenario == 'publication') {
           publication.dispose();
-        } else if (scenario == 'source') {
-          await sources.setAllAccessible(false);
         } else if (scenario == 'support_route') {
           final credential = await models.credentials.save(
             endpoint: models.configuration.endpoint,

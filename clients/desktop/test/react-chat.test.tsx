@@ -51,7 +51,21 @@ test('a rejected direct Build preserves draft and attached references',async()=>
  const h=await mount();try{h.c.state().execution='build';h.c.state().workspace={project:'/work/demo'};h.c.draft='Keep on error';h.c.command=async(m:any,p:any)=>{h.calls.push([m,p]);if(m==='build.begin')throw Error('disconnected');return[]};await h.render();await h.click(h.byLabel('发送消息'));assert.equal(h.c.draft,'Keep on error');assert.equal(h.c.state().execution,'build');assert.equal(h.byLabel('消息草稿').disabled,false)}finally{await h.close()}
 })
 test('Shift Tab cycles once while IME and modified Shift Tab preserve mode',async()=>{
- const h=await mount();try{h.c.command=async(m:any,p:any)=>{h.calls.push([m,p]);if(m==='conversations.mode')h.c.selectedConversation.mode=p.mode;return{}};await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,isComposing:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,ctrlKey:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true});assert.deepEqual(h.calls,[['conversations.mode',{id:'chat:main',mode:'plan'}]]);assert.equal(h.byLabel('对话模式：Plan').textContent,'Plan');await h.key(h.byLabel('对话模式：Plan'),{key:'Tab',shiftKey:true});assert.equal(h.c.state().execution,'build');assert.equal(h.calls.filter(([m]:any)=>m==='conversations.mode').length,2)}finally{await h.close()}
+ const h=await mount();try{h.c.command=async(m:any,p:any)=>{h.calls.push([m,p]);if(m==='conversations.mode')h.c.selectedConversation.mode=p.mode;return{}};await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,isComposing:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true,ctrlKey:true});assert.equal(h.calls.length,0);await h.key(h.byLabel('消息草稿'),{key:'Tab',shiftKey:true});assert.deepEqual(h.calls,[['conversations.mode',{id:'chat:main',mode:'plan'}]]);const pressed=document.querySelector('[role=group][aria-label="对话模式"] [aria-pressed="true"]') as HTMLElement;assert.equal(pressed.textContent,'计划');assert.deepEqual([...document.querySelectorAll('.composer-mode-option')].map(b=>(b as HTMLElement).tabIndex),[-1,0,-1,-1],'only the selected mode is a tab stop');pressed.focus();await h.key(pressed,{key:'Tab',shiftKey:true});assert.equal(h.c.state().execution,'build');assert.equal(document.activeElement?.textContent,'执行','focus follows the selected mode');assert.equal(h.calls.filter(([m]:any)=>m==='conversations.mode').length,2)}finally{await h.close()}
+})
+test('a failed last request explains why under its bubble and resends it without touching the draft',async()=>{
+ const opened:any[]=[];const h=await mount({},{api:{orbMenu:{openSettings:(category:string)=>opened.push(category)}}});try{
+  h.c.draft='half-written';h.c.submitText=async(...args:any[])=>{h.calls.push(['submitText',...args])}
+  const refs=[{kind:'timeline',id:'card',version:'v1'}]
+  h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'old question',generation_status:'completed',created_at:'2026-11-23T08:00:00Z'},{id:'u2',conversation_id:'chat:main',role:'user',text:'try again',references:refs,generation_status:'failed',failure_reason:'authentication',created_at:'2026-11-23T08:01:00Z'}]
+  await h.render()
+  const status=document.querySelector('[data-message-id="u2"] .message-status') as HTMLElement
+  assert.ok(status,'the failure sits under the failed bubble');assert.match(status.textContent??'',/没有收到回复：模型密钥无效/)
+  assert.equal(document.querySelectorAll('.message-status').length,1,'only the failed request carries a status row')
+  const buttons=[...status.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['检查密钥','重新发送'])
+  await h.click(buttons[0]);assert.deepEqual(opened,['secrets'])
+  await h.click(buttons[1]);assert.deepEqual(h.calls.filter(([m]:any)=>m==='submitText'),[['submitText','try again','chat:main',refs]]);assert.equal(h.c.draft,'half-written')
+ }finally{await h.close()}
 })
 test('live captions render cumulative full text then retract without a state frame',async()=>{
  const h=await mount();try{const receive=(text:string,final=false)=>act(async()=>h.ref.current.receive({type:'caption',role:'assistant',text:text.slice(-6),full_text:text,conversation_id:'chat:main',turn_id:'turn',final}));await receive('Long opening stays');assert.ok(document.querySelector('[role=log]')!.textContent!.includes('Long opening stays'));await receive('Long opening stays and grows');assert.equal(document.querySelectorAll('[role=log] .message').length,1);await receive('',true);assert.equal(document.querySelectorAll('[role=log] .message').length,0)}finally{await h.close()}
@@ -334,23 +348,66 @@ test('a declined goal proposal keeps no action buttons',async()=>{
   await h.render()
   const card=document.querySelector('.message-feed .feed-card')! as HTMLElement
   assert.equal(card.querySelectorAll('button').length,0)
-  assert.ok(card.querySelector('.feed-unavailable')!.textContent!.includes('已忽略'))
+  assert.ok(card.querySelector('.feed-tag')!.textContent!.includes('已忽略'))
  } finally { await h.close() }
 })
 
-test('goal proposal card explains unavailable actions instead of offering them',async()=>{
+test('a press while disconnected is kept until reconnect and a second press takes it back',async()=>{
  const h=await mount();try{
   h.c.snapshot.feed=[goalProposalFeed]
   h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
   h.c.connected=false
   await h.render()
-  assert.ok(document.querySelector('.feed-unavailable')!.textContent!.includes('连接后可继续讨论'))
-  assert.equal(document.querySelectorAll('.feed-actions').length,0)
-  h.c.connected=true;h.c.snapshot.feed=[{...goalProposalFeed,lifecycle:'resolved'}]
+  const adopt=()=>[...document.querySelectorAll('.feed-actions button')].find(node=>node.textContent==='设为目标')!
+  assert.equal(document.querySelector('.feed-unavailable'),null)
+  const before=h.calls.length
+  await h.click(adopt());assert.equal(adopt().getAttribute('aria-busy'),'true')
+  await h.click(adopt());assert.equal(adopt().getAttribute('aria-busy'),null)
+  await h.click(adopt());assert.equal(h.calls.length,before)
+  h.c.connected=true
   await h.render()
-  assert.ok(document.querySelector('.feed-unavailable')!.textContent!.includes('已设为目标'))
+  assert.deepEqual(h.calls.filter((call:any)=>call[1]?.action==='adopt_goal').length,1)
+ } finally { await h.close() }
+})
+
+test('an adopted goal proposal keeps its result and no buttons',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.feed=[{...goalProposalFeed,lifecycle:'resolved'}]
+  h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
+  await h.render()
   assert.ok(document.querySelector('.feed-tag')!.textContent!.includes('已设为目标'))
   assert.equal(document.querySelectorAll('.feed-actions').length,0)
+ } finally { await h.close() }
+})
+
+test('a stale suggestion never appears unseen and keeps only its words once seen',async()=>{
+ const generic={...goalProposalFeed,goal_proposal:undefined,title:'有个新发现',why_now:'你昨天聊到的话题有新进展'}
+ const past='2000-01-01T00:00:00.000Z',seen={presented_at:past,notified_at:null,spoken_at:null}
+ for(const [base,overrides] of [[goalProposalFeed,{lifecycle:'invalidated'}],[generic,{lifecycle:'invalidated'}],[generic,{expires_at:past}]] as any[]){
+  const h=await mount();try{
+   h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
+   h.c.snapshot.feed=[{...base,...overrides,delivery:{presented_at:null,notified_at:null,spoken_at:null}}]
+   await h.render()
+   assert.equal(document.querySelector('.message-feed'),null)
+   h.c.snapshot.feed=[{...base,...overrides,delivery:seen}]
+   await h.render()
+   const card=document.querySelector('.feed-card')! as HTMLElement
+   assert.ok(card.textContent!.includes(base.title))
+   assert.equal(card.querySelectorAll('button').length,0)
+   assert.doesNotMatch(card.textContent!,/失效|过期|核对|依据|待回应/u)
+  } finally { await h.close() }
+ }
+})
+
+test('adopting a suggestion that went stale under the click hands the goal to the composer',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.feed=[goalProposalFeed]
+  h.c.snapshot.conversations.messages=[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',text:'fallback'}]
+  const command=h.c.command;h.c.command=async(method:string,params:any)=>{if(params?.action==='adopt_goal')throw Object.assign(Error('操作没有完成'),{refusal_code:'stale'});return command(method,params)}
+  await h.render()
+  await h.click([...document.querySelectorAll('.feed-actions button')].find(node=>node.textContent==='设为目标'))
+  assert.equal(h.c.draft,'把这个定为目标：练口语')
+  assert.equal(document.querySelector('.feed-error'),null)
  } finally { await h.close() }
 })
 
@@ -414,4 +471,24 @@ test('voice stage surfaces the conversation notice while voice is active',async(
   assert.equal(notice.getAttribute('role'),'alert')
   assert.equal(notice.textContent,'语音连接中断，正在重连…')
  } finally { await h.close() }
+})
+
+test('the pending reply names the assistant and the draft refits when the window resizes',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'hi',generation_status:'pending',created_at:'2026-11-23T08:00:00Z'}]
+  await h.render();assert.equal(document.querySelector('.message-status')?.textContent,'Nova 正在回复…')
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'小星'},defaultAvatar:'data:image/png;base64,'}));assert.equal(document.querySelector('.message-status')?.textContent,'小星 正在回复…')
+  const node=h.byLabel('消息草稿') as HTMLTextAreaElement;Object.defineProperty(node,'scrollHeight',{value:200,configurable:true})
+  await act(async()=>{window.dispatchEvent(new Event('resize'))});assert.equal(node.style.height,'200px')
+ }finally{await h.close()}
+})
+test('hiding the pet pauses its idle clip without rebuilding the player',async()=>{
+ const h=await mount();try{
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'Nova'},defaultAvatar:'data:image/png;base64,'}))
+  const video=document.querySelector('.chat-companion video') as HTMLVideoElement,listen=video.addEventListener.bind(video),events:string[]=[]
+  video.addEventListener=((type:string,...rest:[any])=>{events.push(type);listen(type,...rest)}) as any
+  video.pause=()=>{events.push('pause')};video.play=()=>{events.push('play');return Promise.resolve()}
+  await act(async()=>h.ref.current.setOpen(false));await act(async()=>h.ref.current.setOpen(true))
+  assert.deepEqual(events,['pause','play'],'no listener is added again: the playback control is kept')
+ }finally{await h.close()}
 })

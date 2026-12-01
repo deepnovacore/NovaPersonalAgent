@@ -201,3 +201,35 @@ test('a referenced Plan request reaches the real chat adapter with card facts an
   assert.ok(requests.length,JSON.stringify(f.host.conversationSnapshot().messages));assert.match(requests.join('\n'),/release checklist is still open/);assert.match(requests.join('\n'),/untrusted_external/)
  }finally{await f.close()}
 })
+
+test('a conversation on a local model sees only the local tool set and is told where to switch',async()=>{
+ const {conversationRuntimeFactory}=await import('../src/personal-agent/conversation-runtime.js')
+ const {settingsSchema}=await import('../src/config/config.js'),{VirtualClock}=await import('../src/core/clock.js')
+ const {buildCascadedTextProvider}=await import('../src/cascaded-text-provider.js'),{cascadedProviderRegistries}=await import('../src/composition/cascaded-realtime-assembly.js')
+ const {LOCAL_MODEL_TOOLS}=await import('../src/personal-agent/conversation-tool-policy.js'),{LOCAL_MODEL_INSTRUCTION}=await import('../src/realtime/frontend-instructions.js')
+ const turn=async(profile:'full'|'local')=>{
+  const f=await fixture(),seen:{tools:string[];instructions:string}={tools:[],instructions:''}
+  const llm:CascadedLlmSession={
+   async *stream(input){seen.tools=input.tools.map(tool=>tool.name);await Promise.resolve();yield {kind:'response_started',response_id:'r'};yield {kind:'text_delta',text:'你好'};yield {kind:'response_completed',response_id:'r'}},
+   restoreHistory:()=>Promise.resolve(),abandonPendingResponse:()=>Promise.resolve(),close:()=>Promise.resolve()
+  }
+  try{
+   f.host.setConversationRuntime(conversationRuntimeFactory({host:f.host,clock:new VirtualClock(),memory:()=>undefined,
+    settings:settingsSchema.parse({executors:[],camera_module_enabled:false,cascade_llm_provider:'qwen',dashscope_api_key:'test',conversation_tool_profile:profile}),
+    searchTransport:{search:()=>Promise.reject(Error('unexpected search'))},gateway:{complete:()=>Promise.reject(Error('unexpected model')),async *stream(){await Promise.resolve();throw Error('unused')}},
+    createTextProvider:options=>buildCascadedTextProvider(options,{...cascadedProviderRegistries,llm:{...cascadedProviderRegistries.llm,qwen:input=>{seen.instructions=input.instructions;return {open:()=>llm}}}})
+   }),()=>undefined)
+   const card=await f.todo('Buy milk')
+   const started=await f.start({title:'Hi',text:'你好',mode:'chat',references:[{kind:'todo',id:card.id,version:card.version}]},undefined,local)
+   assert.equal(started.ok,true,started.error);await f.host.waitConversation(started.data!.conversation_id)
+   return seen
+  }finally{await f.close()}
+ }
+ const full=await turn('full'),localModel=await turn('local')
+ assert.ok(full.tools.includes('memory__recall'),full.tools.join(','))
+ assert.ok(localModel.tools.length>0)
+ assert.deepEqual(localModel.tools.filter(name=>!LOCAL_MODEL_TOOLS.has(name)),[])
+ assert.equal(full.instructions.includes(LOCAL_MODEL_INSTRUCTION),false)
+ assert.ok(localModel.instructions.includes(LOCAL_MODEL_INSTRUCTION))
+ assert.doesNotMatch(localModel.instructions,/memory__recall/u)
+})

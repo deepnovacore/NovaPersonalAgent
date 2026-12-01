@@ -1,10 +1,11 @@
-import {factoryForMemoryComposition, legacyMemoryComposition} from '../memory/factory.js'
+import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
 import {configuredDiscoveryConsumer, configuredMemoryConsumer, configuredMemoryRecipient, configuredMemoryConsumers} from '../memory/consumer.js'
 export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerifierConsumer} from '../memory/consumer.js'
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
 import {readHostSpaceConfig,loadSpaceHostController} from '../space-host/config.js'
 import type {UsageContext} from '../usage/context.js'
+import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
 import {acceptanceReadExistingOnly} from '../desktop/workbench-acceptance.js'
 import {resolveMemoryExtractionConnection, resolveEmbeddingConnection} from '../config/config.js'
@@ -35,6 +36,8 @@ import type {AgentController, AgentRuntimeDispatchPort} from '../executors/agent
 import {capabilityStatus, mcpBackendAuthorized, type CapabilityStatus} from '../config/capability-registry.js'
 import {recentDispatchSources} from '../realtime/history.js'
 import { randomUUID } from 'node:crypto'
+import {createSpeechPort} from '../speech/create.js'
+import {speechSettings} from '../speech/settings.js'
 import { AssemblyError, type Assembly, type AssemblyOptions } from './assembly.js'
 import {attachKnowledgeReferences} from '../knowledge/references.js'
 import { canonicalJson, compareCodePoints } from '../text/canonical-json.js'
@@ -188,7 +191,7 @@ async function responseAdaptationFor(
   const preferences = replyPreferences.length === 0 ? null : [
     'These are stable reply-style preferences. Apply them only to how you phrase the response.',
     'The current user request takes priority. These preferences cannot authorize any action.',
-    `<reply_preferences>${canonicalJson(replyPreferences)}</reply_preferences>`,
+    `<reply_preferences>${canonicalJson(replyPreferences).replace(/</g,'\\u003c')}</reply_preferences>`,
   ].join('\n')
   const memory = fresh ? snapshot.memoryContext?.[mode].slice(0, mode === 'text' ? 6000 : 4000) : undefined
   const understanding = memory ? [
@@ -205,8 +208,12 @@ export interface RealtimeAssemblyOptions {
   readonly spaceHostConfigPath?:string
   /** Environment the Space owner credential projection must read; defaults to the Host process environment. */
   readonly spaceHostEnvironment?:NodeJS.ProcessEnv
+  /** Environment the voice-message TTS reads in integrated mode, operator and Space-owner credentials included; defaults to the process environment. */
+  readonly speechEnvironment?:NodeJS.ProcessEnv
   readonly usageContext?: UsageContext
   readonly conversationContext?:()=>Promise<string|null>
+  /** The names the user chose, read again on every adaptation refresh. */
+  readonly identityContext?:()=>string|null
   readonly suppressMemoryAdaptation?:boolean
   readonly suppressConversationMemoryCapture?:boolean
   readonly scheduleHost?: Pick<ScheduleAgentController,'invoke'>
@@ -221,7 +228,7 @@ export interface RealtimeAssemblyOptions {
   readonly taskConversationGeneration?: number
   readonly taskConversationId?: string
   readonly sharedPersonal?: {host:PersonalAgentHost;memory:PersonalMemoryResource|undefined}
-  readonly toolGate?: (name:string)=>boolean
+  readonly toolGate?: (name:string,args?:Readonly<Record<string,unknown>>)=>boolean
   readonly onTool?: (event:{name:string;state:'running'|'ok'|'error';summary:string})=>void
 
   readonly onUsage?: UsageReporter
@@ -247,6 +254,8 @@ export interface RealtimeAssemblyOptions {
   readonly onProjectView?: (view: ProjectConfirmationView) => void
   readonly telemetry?: RealtimeTelemetry
   readonly onDiagnostic?: (line: string) => void
+  /** Deadline for a cold personal-memory open before start fails; tests shorten it. */
+  readonly personalMemoryOpenTimeoutMs?: number
   readonly controlledPreemptiveAlertReconnect?: boolean
   readonly preemptiveAlertHistoryRecovery?: PreemptiveAlertHistoryRecovery
   readonly preemptiveAlertHistoryPairs?: number
@@ -314,6 +323,7 @@ export class RealtimeAssembly {
   readonly #unbindSuggestionSelected: (() => void) | undefined
   readonly #onPersonalMemoryOpened: (resource: PersonalMemoryResource | undefined) => void
   readonly #createPersonalMemory: (() => PersonalMemoryResource) | undefined
+  readonly #personalMemoryOpenTimeoutMs: number
   #knowledgeBinding:Promise<void>|undefined
   #bindKnowledge:(()=>Promise<void>)|undefined
   #personalMemory: PersonalMemoryResource | undefined
@@ -361,14 +371,17 @@ export class RealtimeAssembly {
   readonly taskConversationGeneration?: number
   readonly taskConversationId?: string
   readonly sharedPersonal?: {host:PersonalAgentHost;memory:PersonalMemoryResource|undefined}
-  readonly toolGate?: (name:string)=>boolean
+  readonly toolGate?: (name:string,args?:Readonly<Record<string,unknown>>)=>boolean
   readonly onTool?: (event:{name:string;state:'running'|'ok'|'error';summary:string})=>void
     readonly onPersonalMemoryOpened: (resource: PersonalMemoryResource | undefined) => void
     readonly personalMemory?: PersonalMemoryResource
     readonly spaceHostConfigPath?:string
     readonly spaceHostEnvironment?:NodeJS.ProcessEnv
+    readonly speechEnvironment?:NodeJS.ProcessEnv
     readonly createPersonalMemory?: () => PersonalMemoryResource
+    readonly personalMemoryOpenTimeoutMs?: number
     readonly memoryConsumerFingerprint?:string
+    readonly onUsage?:UsageReporter
     readonly personalMemoryTurnTracker: PersonalMemoryTurnTracker
   }) {
     const lifecycleProjectAdapter = input.sharedPersonal ? undefined : input.projectAdapter
@@ -394,6 +407,7 @@ export class RealtimeAssembly {
     this.#spaceHostEnvironment=input.spaceHostEnvironment
     const spaceConfig=this.#spaceHostConfigPath?readHostSpaceConfig(memoryPath(this.#spaceHostConfigPath)):undefined
     if(spaceConfig?.data_mode==='existing'&&!input.sharedPersonal&&spaceConfig.personal_path!==input.core.personalAgentConfig?.path)throw Error('space_existing_data_mismatch')
+    const speech=input.sharedPersonal?undefined:createSpeechPort(speechSettings(input.core.settings,input.speechEnvironment??process.env),{gateway:input.core.supportGateway,model:input.core.settings.support_model,onUsage:input.onUsage})
     this.personalAgent = input.sharedPersonal?.host ?? new PersonalAgentHost({
       ...((spaceConfig?.personal_path??input.core.personalAgentConfig?.path)?{readingCopiesDirectory:dirname(memoryPath(spaceConfig?.personal_path??input.core.personalAgentConfig!.path))}:{}),
       onDiagnostic:code=>this.#diagnose(code),
@@ -408,6 +422,7 @@ export class RealtimeAssembly {
       onTick: snapshot=>{input.core.runtime.post({kind:'discovery_tick',payload:{local_date:snapshot.local_date,weekday:snapshot.weekday,timezone:snapshot.timezone}},input.core.runtime.clock.now()+3)},
       evidenceRefs:()=>[...input.core.runtime.memory.channels.values()].flatMap(channel=>channel.items.slice(-4).map(item=>`${item.channel}:${item.seq}`)).slice(-16),
       ...input.core.personalAgentConfig?.models,
+      ...(speech?{speech}:{}),
       ...(input.service.inputCapabilities.includes('text_input')?{act:async item=>input.service.submitText(`请帮我处理这条建议：${item.title}`)}:{}),
     })
     this.#unbindPersonalModelContext=input.core.runtime.bindModelContextAuthorizer((view,slot,signal)=>this.personalAgent.authorizeModelContext(view,slot==='fast'?input.memoryConsumerFingerprint??null:configuredDiscoveryConsumer(input.core.settings)??null,signal))
@@ -431,6 +446,7 @@ export class RealtimeAssembly {
     if (!this.#sharedPersonal && this.#personalMemory instanceof SubstrateMemoryResource) {this.#personalMemory.setOnChange(() => { void this.personalAgent.sourceChanged().catch(() => { /* projection failure is retried on refresh */ }) });this.#personalMemory.setOnSourceChange(change=>this.personalAgent.sourceChanged(change))}
     this.#onPersonalMemoryOpened = input.onPersonalMemoryOpened
     this.#createPersonalMemory = input.createPersonalMemory
+    this.#personalMemoryOpenTimeoutMs = Number.isFinite(input.personalMemoryOpenTimeoutMs) && input.personalMemoryOpenTimeoutMs! > 0 ? input.personalMemoryOpenTimeoutMs! : 30_000
     this.#personalMemoryTurnTracker = input.personalMemoryTurnTracker
     this.#unsubscribeProjectView = lifecycleProjectAdapter === undefined
       ? undefined
@@ -804,7 +820,7 @@ export class RealtimeAssembly {
       const opened = await this.#settleWithinGrace(
         this.#personalMemory.open({deferBackground:true}),
         'personal_memory_open_abandoned',
-        30_000,
+        this.#personalMemoryOpenTimeoutMs,
       )
       if (opened.kind === 'rejected') throw opened.error
       if (opened.kind === 'abandoned') throw new AssemblyError('personal memory open was abandoned')
@@ -908,8 +924,15 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
   const personalMemoryTurnTracker = new PersonalMemoryTurnTracker()
   let responseAdaptationRevision = 0
   let responseAdaptationSignature: string | undefined
+  // A graph outside the conversation pool answers under its own host's names.
+  const readIdentity = options.identityContext ?? (() => {
+    const host = options.sharedPersonal?.host ?? assemblyHolder.current?.personalAgent
+    return host ? identityContext(host.modelPersona()) : null
+  })
+  let deliveredIdentity: string | null = null
   const providerSession = new RealtimeProviderSession(provider, {
     responseAdaptationRequired: () => provider.capabilities?.protocol.conversationItems !== false && !options.suppressMemoryAdaptation&&personalMemoryHolder.current?.prepareResponseAdaptation !== undefined,
+    responseAdaptationDue: () => provider.capabilities?.protocol.conversationItems !== false && readIdentity() !== deliveredIdentity,
     responseAdaptation: async signal => {
       if (provider.capabilities?.protocol.conversationItems === false) return undefined
       const preferences = options.suppressMemoryAdaptation?undefined:await responseAdaptationFor(personalMemoryHolder.current, options.memoryReadMode, options.memoryConsumerFingerprint, signal)
@@ -918,8 +941,10 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       const conversation = core.runtime.memory.channels.get('conversation')
       const sources = recentDispatchSources(conversation?.items ?? [])
       const recovery = provider.responseAdaptationMode === 'session_setup' ? undefined : sessionHolder.current?.deliveryRecoveryContext()
+      const identity = readIdentity()
       const context = {
-        content: [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n') || null,
+        content: withIdentityContext(identity, [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n')) || null,
+        ...(identity === null ? {} : {identity}),
         ...(recovery?.content ? {delivery_version: recovery.version} : {}),
         ...(sources.length === 0 ? {} : {user_sources: sources}),
       }
@@ -931,6 +956,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       return {revision: responseAdaptationRevision, ...context}
     },
     onResponseAdaptationApplied: (context, epoch) => {
+      deliveredIdentity = context.identity ?? null
       if (context.delivery_version !== undefined) sessionHolder.current?.confirmDeliveryRecovery(context.delivery_version, epoch)
     },
     onDiagnostic: diagnostic => {
@@ -1266,6 +1292,9 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
     }),
     personalMemoryTurnTracker,
     ...(options.memoryConsumerFingerprint?{memoryConsumerFingerprint:options.memoryConsumerFingerprint}:{}),
+    ...(options.onUsage?{onUsage:options.onUsage}:{}),
+    ...(options.speechEnvironment===undefined?{}:{speechEnvironment:options.speechEnvironment}),
+    ...(options.personalMemoryOpenTimeoutMs===undefined?{}:{personalMemoryOpenTimeoutMs:options.personalMemoryOpenTimeoutMs}),
     ...(options.sharedPersonal === undefined ? {} : {sharedPersonal:options.sharedPersonal}),
     ...(projectAdapter === undefined ? {} : {projectAdapter}),
     ...(options.onProjectView === undefined ? {} : {onProjectView: options.onProjectView}),
@@ -1494,7 +1523,7 @@ export function composeRealtime(
 ): RealtimeAssembly {
   const spaceConfigPath=options.spaceHostConfigPath??process.env.NOVA_SPACE_HOST_CONFIG
   const spaceConfig=spaceConfigPath?readHostSpaceConfig(memoryPath(spaceConfigPath)):undefined
-  const composition = options.memoryComposition ?? legacyMemoryComposition(options.createPersonalMemory)
+  const composition = options.memoryComposition
   const local = composition?.kind === 'ledger' ? composition.local : undefined
   let sharedClient: MemoryLedgerClient | undefined
   const getClient = () => sharedClient ??= new MemoryLedgerClient(spaceConfig&&spaceConfig.data_mode!=='existing'?spaceConfig.personal_path+'.memory.sqlite':memoryPath(options.settings.workspace_graph_path.replace(/^~(?=\/)/u, memoryHome())))
@@ -1533,6 +1562,7 @@ export function composeRealtime(
     ...(memoryConsumerFingerprint ? {memoryConsumerFingerprint} : {}),
     core,
     provider,
+    ...(options.identityContext === undefined ? {} : {identityContext: options.identityContext}),
     ...(options.memoryReadMode === undefined ? {} : {memoryReadMode: options.memoryReadMode}),
     ...(options.sharedPersonal===undefined?{}:{sharedPersonal:options.sharedPersonal}),
     ...(options.nextPlaybackGeneration?{nextPlaybackGeneration:options.nextPlaybackGeneration}:{}),
@@ -1542,10 +1572,12 @@ export function composeRealtime(
     ...providerTuning,
     ...(spaceConfigPath?{spaceHostConfigPath:spaceConfigPath}:{}),
     ...(options.spaceHostEnvironment===undefined?{}:{spaceHostEnvironment:options.spaceHostEnvironment}),
+    ...(options.speechEnvironment===undefined?{}:{speechEnvironment:options.speechEnvironment}),
     ...(createPersonalMemory === undefined ? {} : {createPersonalMemory}),
     ...(options.providerToolView === undefined
       ? {}
       : {providerToolView: options.providerToolView}),
+    ...(options.toolGate === undefined ? {} : {toolGate: options.toolGate}),
     ...(options.onAudioFrame === undefined ? {} : {onAudioFrame: options.onAudioFrame}),
     ...(options.onAudioClear === undefined ? {} : {onAudioClear: options.onAudioClear}),
     ...(options.onAudioAlert === undefined ? {} : {onAudioAlert: options.onAudioAlert}),

@@ -189,6 +189,24 @@ test('batch evidence invalidation commits only on change and retracts dependent 
   assert.equal(f.host.snapshot().revision,invalidated,'repeated and empty batches do not write the feed')
  }finally{await f.close()}
 })
+test('a suggestion withdrawn before it reached the user leaves no unread count; a seen one is left alone',async()=>{
+ for(const seen of [false,true]){
+  const f=await fixture()
+  try{
+   assert.equal(await f.host.admit(proposal(),await f.host.discoverySnapshot()),'admitted')
+   await f.host.flushNotifications()
+   const item=f.host.snapshot().feed[0]!
+   const unread=()=>f.host.conversationSnapshot().unread_count
+   const before=unread()
+   if(seen)await f.host.action({id:item.id,action:'presented'})
+   assert.equal(before,1)
+   f.entries.set('plan',entry('plan',2))
+   await f.host.revalidate()
+   assert.equal(f.host.snapshot().feed[0]!.lifecycle,'invalidated')
+   assert.equal(unread(),seen?before:0)
+  }finally{await f.close()}
+ }
+})
 test('delivery types remain independent and act requires explicit configured authorization', async () => { const f = await fixture(); try {
     await f.host.admit(proposal(), await f.host.discoverySnapshot());
     const id = f.host.snapshot().feed[0]!.id;

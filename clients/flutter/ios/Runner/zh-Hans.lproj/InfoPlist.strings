@@ -1,0 +1,10 @@
+/* iOS 首次请求各项权限时显示。 */
+"NSCalendarsFullAccessUsageDescription" = "你在对话里问到日程时，NearSide 会读取日历；修改前会先征得你同意。";
+"NSCalendarsWriteOnlyAccessUsageDescription" = "你让 NearSide 往日历里添加日程时，会先征得你同意，再创建日程。";
+"NSCalendarsUsageDescription" = "你在对话里问到日程时，NearSide 会读取日历；修改前会先征得你同意。";
+"NSRemindersFullAccessUsageDescription" = "你在对话里问到提醒事项时，NearSide 会读取它们；修改前会先征得你同意。";
+"NSRemindersUsageDescription" = "你在对话里问到提醒事项时，NearSide 会读取它们；修改前会先征得你同意。";
+"NSMicrophoneUsageDescription" = "只在你开始通话或语音输入后使用麦克风。";
+"NSPhotoLibraryUsageDescription" = "你选的照片会用作助手头像，或随聊天消息发给你选的模型。连接相册后，NearSide 会在这台手机上为近期照片打标签（场景、日期、人数和宠物数），照片不会上传。查地名时会把坐标发给 Apple，可以关闭。";
+"NSCameraUsageDescription" = "拍照后在聊天里发送，或扫描电脑的配对码。";
+"NSLocationWhenInUseUsageDescription" = "天气用你在使用 NearSide 时的大致位置，取整到约一公里后发给 Apple 天气。";

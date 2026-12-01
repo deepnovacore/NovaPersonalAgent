@@ -22,7 +22,7 @@ test('IM capture stores original evidence and durable dedupe survives manual edi
  assert.equal(loaded.state.todos[0]!.auto_recorded,true)
  let row=run('list',{}).find((r)=>r.kind==='todo')!;assert.equal(row.origin,'inferred');assert.equal(row.written_by,'merge');assert.deepEqual(row.evidence_refs,['im-1'])
  loaded=run('life_mutate',{namespace,requestId:'edit',expectedRevision:loaded.revision,input:{op:'update',kind:'todo',id,expected_version:1,title:'Human title',status:'done'}})
- for(let n=0;n<257;n++)loaded=run('life_mutate',{namespace,requestId:'profile'+n,expectedRevision:loaded.revision,input:{op:'profile',expected_version:n,about:String(n)}})
+ for(let n=0;n<257;n++)loaded=run('life_mutate',{namespace,requestId:'profile'+n,expectedRevision:loaded.revision,input:{op:'create',kind:'idea',title:'Idea '+n}})
  loaded=run('life_capture_im',q);assert.equal(loaded.state.todos.length,1);assert.equal(loaded.state.todos[0]!.title,'Human title');assert.equal(loaded.state.todos[0]!.status,'done')
  loaded=run('life_capture_im',add('im-2'));assert.equal(loaded.state.todos[0]!.source_changed,true);assert.equal(loaded.state.todos[0]!.status,'done')
  row=run('list',{}).find((r)=>r.kind==='todo')!;assert.equal(row.written_by,'user_correction');assert.ok(row.evidence_refs.includes('im-1'))

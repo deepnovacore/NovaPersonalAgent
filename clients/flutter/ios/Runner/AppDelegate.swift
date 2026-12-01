@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import SafariServices
 import UserNotifications
+import nova_local_ai
 #if NOVA_WORKSPACE_ACCEPTANCE
 import Network
 #endif
@@ -15,6 +16,8 @@ import Network
   private var spaceTools: NovaSpaceTools?
   private var workspace: NovaWorkspaceBridge?
   private var artifactHost: ArtifactWebHost?
+  private var browserHost: BrowserWebHost?
+  private var scheduleOpened: FlutterMethodChannel?
   #if NOVA_WORKSPACE_ACCEPTANCE
   private var acceptanceNetwork: FlutterMethodChannel?
   #endif
@@ -30,6 +33,16 @@ import Network
     application.isIdleTimerDisabled = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 600) { application.isIdleTimerDisabled = false }
     #endif
+    // A device self-test (lib/voice/voice_self_test.dart) runs unattended: keep the screen on
+    // so auto-lock does not suspend it while the model loads. Debug and profile builds only
+    // (NOVA_SELFTEST), as the self-test itself never runs in release.
+    #if NOVA_SELFTEST
+    if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+       FileManager.default.fileExists(atPath: documents.appendingPathComponent("selftest/run").path) {
+      application.isIdleTimerDisabled = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 600) { application.isIdleTimerDisabled = false }
+    }
+    #endif
     NovaScheduleBridge.register()
     UNUserNotificationCenter.current().delegate = self
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
@@ -41,17 +54,27 @@ import Network
   }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
+    if let task = response.notification.request.content.userInfo["nova_task"] as? String {
+      NovaScheduleBridge.openedTask = task
+      // Already on screen: the chat opens it now rather than on the next return.
+      scheduleOpened?.invokeMethod("opened", arguments: nil)
+    }
     super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
   override func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
     if identifier == NativeModelTransfer.sessionID { NativeModelTransfer.shared.handleEvents(identifier: identifier, completion: completionHandler) }
+    // Cold wakes arrive before the Flutter engine registers plugins, so route on-device model downloads directly.
+    else if NovaLocalAiPlugin.handleBackgroundSession(identifier: identifier, completionHandler: completionHandler) {}
     else { super.application(application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler) }
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpacePush") { NovaSpacePush.shared.install(registrar.messenger()) }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaScheduleOpened") {
+      scheduleOpened = FlutterMethodChannel(name: "nova/schedule/opened", binaryMessenger: registrar.messenger())
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpaceTools") { spaceTools = NovaSpaceTools(registrar: registrar) }
     #if NOVA_WORKSPACE_ACCEPTANCE
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaAcceptanceNetwork") {
@@ -109,7 +132,12 @@ import Network
         }
         guard call.method == "open", let args = call.arguments as? [String:Any],
               let text = args["url"] as? String, let url = URL(string:text),
-              url.scheme == "https", url.host == "auth.openai.com", url.path == "/api/accounts/authorize",
+              // Only the account sign-in pages Nova starts: ChatGPT, OpenRouter
+              // and Notion's MCP consent page.
+              url.scheme == "https",
+              (url.host == "auth.openai.com" && url.path == "/api/accounts/authorize")
+                || (url.host == "openrouter.ai" && url.path == "/auth")
+                || (url.host == "mcp.notion.com" && url.path == "/authorize"),
               self.chatGptBrowser == nil,
               let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow })?.rootViewController else { reply(false); return }
         var presenter = root
@@ -122,6 +150,7 @@ import Network
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaExecution") {
       NovaScheduleBridge.install(messenger: registrar.messenger())
+      NovaInboxBridge.install(messenger: registrar.messenger())
       NovaBackgroundExecution.install(with: registrar.messenger())
       NativeModelTransfer.shared.install(messenger: registrar.messenger())
     }
@@ -130,6 +159,9 @@ import Network
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaArtifacts") {
       artifactHost = ArtifactWebHost(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaBrowser") {
+      browserHost = BrowserWebHost(registrar: registrar)
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaLocalAgent") {
       let messenger = registrar.messenger()
@@ -149,6 +181,7 @@ import Network
       scopeObserver = NotificationCenter.default.addObserver(forName: NovaSpaceScope.changed, object: nil, queue: .main) { _ in updateScope() }
       updateScope()
       NovaSpaceScope.install(messenger: messenger)
+      PhotoInsight.shared.install(messenger: messenger)
     }
   }
 }

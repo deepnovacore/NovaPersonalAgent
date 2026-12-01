@@ -84,13 +84,14 @@ for(const owned of [false,true])test(`returning to workbench ${owned?'keeps owne
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
-for(const provider of ['minicpm-o','personaplex'] as const)test(`${provider} orb reminders do not open a hidden voice session`,async()=>{
+for(const provider of ['minicpm-o','personaplex'] as const)test(`${provider} orb reminders do not open a hidden voice session, and the snapshot names the limit without one`,async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-native-announcement-')),pool=new SuggestionPool()
  const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool,evidence:()=>null})
  let starts=0
  try{
   await host.open()
   host.setConversationRuntime(conversationRuntimeFactory({host,memory:()=>undefined,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,pipeline_mode:'integrated',integrated_provider:provider}),createVoiceProvider:()=>{starts++;throw Error('unexpected_native_announcement')}}),()=>{ /* no renderer */ })
+  assert.equal(host.snapshot().capabilities.native_full_duplex,true);assert.equal(host.conversationSnapshot().voice_capabilities,undefined)
   await host.command({type:'personal.command',request_id:'orb',method:'presentation.set',params:{mode:'orb'}})
   const suggestion=pool.add({origin:'surrogate',kind:'notify',content:{summary:'Ready'},salience:40,expires_at:1e15})
   host.routePersonalSuggestion(suggestion,{kind:'suggestion_selected',priority:40,routing_class:'ambient',origin:null,selected_suggestion:suggestion.id})
@@ -151,6 +152,31 @@ for(const mode of ['plan','build'] as const)test(`${mode} voice fails closed whe
   await host.open();const conversation=createConversation(mode==='build'?'build':'chat','Unsupported');conversation.mode=mode==='plan'?'plan':'chat'
   const factory=conversationRuntimeFactory({host,memory:()=>undefined,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,pipeline_mode:'integrated',integrated_provider:'personaplex'}),createVoiceProvider:()=>provider,searchTransport:{search:()=>Promise.reject(Error('unused'))}})
   await assert.rejects(factory(conversation,()=>{ /* no renderer */ },'voice'),/voice_context_unavailable/);assert.equal(closed,true)
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})
+
+for(const [profile,pipeline_mode,narrowed] of [['local','cascaded',true],['local','integrated',false],['full','cascaded',false]] as const)test(`Delegate voice with the ${profile} profile on the ${pipeline_mode} pipeline ${narrowed?'cannot':'can'} reach computer use`,async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-local-voice-'))
+ const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ const {LOCAL_MODEL_TOOLS}=await import('../src/personal-agent/conversation-tool-policy.js')
+ let schemas:readonly unknown[]=[]
+ const provider:RealtimeProvider={connect:options=>{schemas=options.tools;return Promise.resolve({epoch:1,provider_session_id:'orb-tools'})},sendAudio:()=>Promise.resolve(),injectHostItem:()=>Promise.resolve(),createResponse:()=>Promise.resolve(),cancelResponse:()=>Promise.resolve(),close:()=>Promise.resolve(),async *events(signal){if(!signal.aborted)await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))}}
+ try{
+  await host.open()
+  const conversation=createConversation('chat','Local voice',null,'chat:main');conversation.mode='chat'
+  const names=['computer','notes'],descriptors=names.map(name=>({name,summary:name+' agent',ownedChannels:[name]}))
+  const executors=names.map(name=>{const sim=new SlowSim();return {manifest:{...sim.manifest,name,model_visibility:'hidden' as const},dispatch:sim.dispatch.bind(sim)}})
+  const base=settingsSchema.parse({executors:['fast_sim','slow_sim'],camera_module_enabled:false,cascade_llm_provider:'qwen',dashscope_api_key:'test'})
+  // The desktop passes settings layered by the assembly, which inherit most of their values.
+  const layered=Object.create({...base,executors:names,pipeline_mode,conversation_tool_profile:profile},{watch_model:{value:'vision',enumerable:true}}) as typeof base
+  const factory=conversationRuntimeFactory({host,memory:()=>undefined,memoryTools:FULL_MEMORY_TOOLS,executors,agentDescriptors:descriptors,additionalAgentControllers:()=>descriptors.map(descriptor=>({descriptor,dispatch:()=>Promise.resolve({code:'accepted' as const,accepted:true,detail:{}}),cancel:()=>Promise.resolve({code:'accepted' as const,accepted:true,detail:{}})})),settings:layered,createVoiceProvider:()=>provider,searchTransport:{search:()=>Promise.reject(Error('unused'))}})
+  const runtime=await factory(conversation,()=>undefined,'voice',undefined,undefined,undefined,{voice_mode:'delegate',chat:false})
+  try{
+   const tools=schemas.map(schema=>(schema as {function:{name:string;parameters:unknown}}).function)
+   const targets=JSON.stringify(tools.find(tool=>tool.name==='dispatch')?.parameters)
+   assert.ok(targets.includes('"notes"'));assert.equal(targets.includes('"computer"'),!narrowed)
+   assert.equal(tools.every(tool=>LOCAL_MODEL_TOOLS.has(tool.name)),narrowed)
+  }finally{await runtime.close()}
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 

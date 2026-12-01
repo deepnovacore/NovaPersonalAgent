@@ -17,6 +17,14 @@ import 'schedule_repository.dart';
 import 'schedule_time.dart';
 import 'model_client.dart';
 import 'schedule_wake.dart';
+import '../space/space_language.dart';
+import '../services/preferences.dart' show savedAppLanguage;
+
+/// Deletes one run's task conversation and tool journal from secure storage.
+Future<void> purgeScheduleRunStorage(String runId) async {
+  await SecureContextPersistence('nova.schedule.task.$runId').delete();
+  await SecureContextPersistence('nova.schedule.tools.$runId').delete();
+}
 
 /// One app-owned scheduler and writer. OS wakeups call wake(), not a second loop.
 class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
@@ -26,23 +34,32 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     this.models, {
     this.clientFactory,
     this.workspace,
-  });
+    this.headless = false,
+    ScheduleWake? nativeWake,
+    // ignore: prefer_initializing_formals
+  }) : _nativeWake = nativeWake;
   final ScheduleRepository repository;
   final LifeHost life;
   final ModelSettings models;
   final ModelClient Function()? clientFactory;
   final AgentWorkspace? workspace;
+
+  /// Answers `web.search` in runs with the web scope. The app sets its own
+  /// search so the user's key and the sources' rest periods are shared; the
+  /// background engine, which has no key store open, uses the keyless ones.
+  Future<Map<String, dynamic>> Function(String query, int count)? search;
   AgentCoreHost? _active;
   String? activeRun;
   ApprovalOffer? pendingApproval;
   Completer<bool>? _approval;
+  void Function()? _onBackground;
   Timer? _timer;
   bool _disposed = false;
   Future<void>? _wakeInFlight;
-  bool foreground = true;
+  late bool foreground = !headless;
   String? wakeError;
-  ScheduleWake? _nativeWake;
-  bool headless = false;
+  final ScheduleWake? _nativeWake;
+  final bool headless;
   bool? _configured;
   Future<String> result(String runId) async {
     repository.run(runId); // Reject arbitrary storage-key reads.
@@ -80,6 +97,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         SecureContextPersistence('nova.local.schedules.v1'),
         deviceId: life.publication.deviceId,
         clock: ScheduleClock(),
+        purgeRun: purgeScheduleRunStorage,
       );
       await repository.open();
       final sharedWorkspace =
@@ -92,9 +110,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         life,
         models,
         workspace: sharedWorkspace,
+        headless: headless,
+        nativeWake: nativeWake,
       );
-      runner._nativeWake = nativeWake;
-      runner.headless = headless;
       runner.start();
       await nativeWake.attach(runner.wake, runner.expire);
       return runner;
@@ -135,6 +153,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = !headless && state == AppLifecycleState.resumed;
+    if (!foreground) _onBackground?.call();
     if (foreground) unawaited(wake());
   }
 
@@ -148,12 +167,39 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _wake() async {
     try {
       await repository.claimDue();
-      for (final run in repository.runs.where(
-        (r) => r['status'] == 'claimed',
+      var failed = false;
+      for (final queued in repository.runs.where(
+        (r) => r['status'] == 'claimed' || r['status'] == 'deferred',
       )) {
         if (_disposed) break;
-        await _execute(run);
+        try {
+          // A rule deleted meanwhile takes its unstarted runs with it.
+          final run = repository.runs
+              .where((r) => r['run_id'] == queued['run_id'])
+              .firstOrNull;
+          if (run == null) continue;
+          if (run['status'] == 'deferred') {
+            // Parked by a background wake: start over now that the user can
+            // answer, unless the slot is past the two-hour catch-up window.
+            // Checked right before starting so a stale release cannot linger.
+            if (!foreground) continue;
+            final scheduled = DateTime.parse(run['slot']['scheduled_at']);
+            final fresh = !repository.now().isAfter(
+              scheduled.add(const Duration(hours: 2)),
+            );
+            if (fresh) await purgeScheduleRunStorage(run['run_id']);
+            await repository.releaseDeferred(run['run_id'], resume: fresh);
+            if (!fresh) continue;
+          } else if (run['status'] != 'claimed') {
+            continue;
+          }
+          await _execute(repository.run(run['run_id']));
+        } catch (_) {
+          // One unreadable run must not starve the rules queued behind it.
+          failed = true;
+        }
       }
+      if (failed) throw StateError('run_failed');
       wakeError = null;
     } catch (_) {
       wakeError = '等待下次唤醒或打开应用后继续检查。';
@@ -162,6 +208,40 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// A run that ended while Nova was not on screen; the page shows the rest.
+  Future<void> _announce(String runId, Map definition, String outcome) async {
+    if (foreground || _nativeWake == null) return;
+    final raw = definition['title'];
+    final name = raw is String && raw.trim().isNotEmpty
+        ? raw.trim()
+        : spaceText('定时任务', 'Scheduled task');
+    final (title, body) = switch (outcome) {
+      'completed' => (
+        spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
+        spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
+      ),
+      'failed' => (
+        spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
+        spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
+      ),
+      _ => (
+        spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
+        spaceText(
+          '部分操作可能已经执行，请打开 NearSide 核对',
+          'Some actions may have run. Open NearSide to check.',
+        ),
+      ),
+    };
+    try {
+      await _nativeWake.notifyResult('schedule.$runId', title, body);
+    } catch (_) {
+      // Best effort: the run row already holds the outcome.
+    }
+  }
+
+  @visibleForTesting
+  Future<void> executeForTest(Map<String, dynamic> run) => _execute(run);
+
   Future<void> _execute(Map<String, dynamic> run) async {
     final id = run['run_id'] as String,
         revision = run['control_revision'] as int,
@@ -169,124 +249,226 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     final store = ConversationStore(
       SecureContextPersistence('nova.schedule.task.$id'),
     );
-    await store.open();
     final journal = ToolJournal(
       SecureContextPersistence('nova.schedule.tools.$id'),
     );
-    await journal.open();
-    final taskId = await store.create();
-    await repository.bindTask(id, taskId);
-    final config = await models.read();
-    if (config == null ||
-        '${config.endpoint}|${config.model}' != definition['provider']) {
+    // Reserved before the first storage write so a delete cannot race it.
+    activeRun = id;
+    AgentCoreHost? agent;
+    var deferred = false, granted = false;
+    Future<void> park() async {
       await repository.checkpoint(
         id,
         revision,
-        'failed',
-        reason: 'provider_authorization_changed',
+        'deferred',
+        reason: 'approval_requires_foreground',
       );
-      return;
+      try {
+        await _nativeWake?.notifyWaiting();
+      } catch (_) {
+        // The run stays parked and is picked up on the next foreground wake.
+      }
     }
-    final scopes = definition['context'] as Map;
-    final registry = ToolRegistry(
-      snapshot: life.snapshot,
-      mutate: life.mutate,
-      hasConflict: () => life.hasConflict,
-      fetch: SafeWebFetch().fetch,
-      workspace: workspace,
-      // Each host owns cancellation; native execution coordinates the shared root.
-      shell: workspace == null ? null : WorkspaceShell(workspace!),
-      allowedNames: {
-        if (scopes['life'] == true) ...[
-          'life.list',
-          'life.get',
-          if (!headless) ...['life.create', 'life.update'],
-        ],
-        if (scopes['web'] == true) 'web.fetch',
-        if (scopes['workspace'] == true) ...[
-          'file.read',
-          'file.write',
-          'file.edit',
-          'shell.execute',
-        ],
-      },
-    );
-    final agent = AgentCoreHost(
-      store: store,
-      settings: models,
-      tools: ToolRunner(registry: registry, journal: journal),
-      backgroundExecution: BackgroundExecution(),
-      clientFactory: clientFactory,
-      beforeModel: (config) async {
-        if ('${config.endpoint}|${config.model}' != definition['provider'] ||
-            repository.run(id)['control_revision'] != revision) {
-          throw StateError('authorization_changed');
-        }
-      },
-    );
-    _active = agent;
-    activeRun = id;
-    _changed();
+
     try {
+      // Admission: a schedule bound to the on-device model, or one whose selected model is now
+      // on-device, never creates, binds or starts a task; that model only chats in the foreground.
+      final provider = definition['provider'];
+      final config = await models.read();
+      if ((provider is String && provider.startsWith('$localModelEndpoint|')) ||
+          config?.isLocal == true) {
+        await repository.checkpoint(
+          id,
+          revision,
+          'failed',
+          reason: 'local_model_unsupported',
+        );
+        return;
+      }
+      await store.open();
+      await journal.open();
+      final taskId = await store.create();
+      await repository.bindTask(id, taskId);
+      if (config == null ||
+          '${config.endpoint}|${config.model}' != definition['provider']) {
+        await repository.checkpoint(
+          id,
+          revision,
+          'failed',
+          reason: 'provider_authorization_changed',
+        );
+        return;
+      }
+      final scopes = definition['context'] as Map,
+          permission = definition['permission'] ?? 'read_only',
+              // Anything but the two known write modes is read-only.
+              writes =
+              permission == 'confirm' || permission == 'auto',
+              // The background engine holds a read-only Life store, so an
+              // unattended write there can never land; confirm parks it instead.
+              lifeWrites =
+              writes && !(headless && permission == 'auto');
+      final registry = ToolRegistry(
+        snapshot: life.snapshot,
+        mutate: life.mutate,
+        hasConflict: () => life.hasConflict,
+        fetch: SafeWebFetch().fetch,
+        guardedFetch: SafeWebFetch().fetch,
+        search: search,
+        workspace: workspace,
+        // Each host owns cancellation; native execution coordinates the shared root.
+        shell: workspace == null ? null : WorkspaceShell(workspace!),
+        allowedNames: {
+          if (scopes['life'] == true) ...[
+            'life.list',
+            'life.get',
+            if (lifeWrites) ...['life.create', 'life.update'],
+          ],
+          if (scopes['web'] == true) ...['web.search', 'web.fetch'],
+          if (scopes['workspace'] == true) ...[
+            'file.read',
+            if (writes) ...['file.write', 'file.edit', 'shell.execute'],
+          ],
+        },
+        automaticExecution: permission == 'auto',
+        requireApproval: permission == 'confirm'
+            ? (tool, _) => tool.risk != 'read'
+            : null,
+      );
+      final host = agent = AgentCoreHost(
+        store: store,
+        settings: models,
+        tools: ToolRunner(registry: registry, journal: journal),
+        backgroundExecution: BackgroundExecution(),
+        clientFactory: clientFactory,
+        beforeModel: (config) async {
+          if ('${config.endpoint}|${config.model}' != definition['provider'] ||
+              repository.run(id)['control_revision'] != revision) {
+            throw StateError('authorization_changed');
+          }
+        },
+      );
+      _active = host;
+      _changed();
       await repository.checkpoint(id, revision, 'running');
-      await agent.send(
+      final language = await savedAppLanguage();
+      await host.send(
         taskId,
+        language: language,
         'Scheduled task authorized by the user. Goal: ${definition['goal']}\nAcceptance: ${definition['acceptance']}\nReport what was actually observed or done. A denied action or unknown outcome is not success. Do not broaden the selected context or execution scope.',
         userAuthored: false,
         approve: (offer) async {
+          if (!foreground && !granted) {
+            // Nobody can answer in the background: park the run for the
+            // foreground instead of holding the short wake window open.
+            // Until something was approved only reads have run, so starting
+            // over later repeats no effect.
+            deferred = true;
+            host.cancel();
+            return false;
+          }
           await repository.checkpoint(id, revision, 'waiting_approval');
           pendingApproval = offer;
           _approval = Completer<bool>();
+          // Leaving the app before the first answer parks the run as well.
+          _onBackground = granted
+              ? null
+              : () {
+                  deferred = true;
+                  host.cancel();
+                  approve(false);
+                };
           _changed();
-          if (!foreground) await _nativeWake?.notifyWaiting();
+          if (!foreground) {
+            _onBackground == null
+                ? await _nativeWake?.notifyWaiting()
+                : _onBackground!();
+          }
           final accepted = await _approval!.future.timeout(
             const Duration(minutes: 2),
             onTimeout: () => false,
           );
           _approval = null;
+          _onBackground = null;
           pendingApproval = null;
+          if (deferred) return false;
           if (repository.run(id)['control_revision'] != revision) return false;
           await repository.checkpoint(id, revision, 'running');
           _changed();
-          return accepted && foreground && !_disposed;
+          final allowed = accepted && foreground && !_disposed;
+          granted |= allowed;
+          return allowed;
         },
       );
       if (repository.run(id)['control_revision'] != revision) return;
+      if (deferred && !journal.hasUnresolved) {
+        await park();
+        return;
+      }
+      final outcome = journal.hasUnresolved
+          ? 'outcome_unknown'
+          : host.lastTurnCompleted
+          ? 'completed'
+          : 'failed';
       await repository.checkpoint(
         id,
         revision,
-        journal.hasUnresolved
-            ? 'outcome_unknown'
-            : agent.lastTurnCompleted
-            ? 'completed'
-            : 'failed',
+        outcome,
         reason:
-            agent.error ??
-            (agent.lastTurnCompleted ? null : 'task_not_completed'),
+            host.error ??
+            (host.lastTurnCompleted ? null : 'task_not_completed'),
       );
+      await _announce(id, definition, outcome);
     } catch (_) {
-      final current = repository.run(id);
-      if (current['control_revision'] == revision &&
+      final current = repository.runs
+          .where((r) => r['run_id'] == id)
+          .firstOrNull;
+      if (current != null &&
+          current['control_revision'] == revision &&
           ![
             'completed',
             'failed',
             'outcome_unknown',
+            'deferred',
           ].contains(current['status'])) {
-        await repository.checkpoint(
-          id,
-          revision,
-          'outcome_unknown',
-          reason: 'interrupted',
-        );
+        // Nothing has run before the task starts; later the outcome is unknown.
+        final status = current['status'],
+            bound = status == 'claimed' || status == 'bound';
+        if (deferred &&
+            (status == 'running' || status == 'waiting_approval') &&
+            !journal.hasUnresolved) {
+          await park();
+        } else {
+          await repository.checkpoint(
+            id,
+            revision,
+            bound ? 'failed' : 'outcome_unknown',
+            reason: bound ? 'initialization_failed' : 'interrupted',
+          );
+          await _announce(id, definition, bound ? 'failed' : 'outcome_unknown');
+        }
       }
     } finally {
-      agent.dispose();
+      agent?.dispose();
       _active = null;
       activeRun = null;
       pendingApproval = null;
       _approval = null;
+      _onBackground = null;
       _changed();
     }
+  }
+
+  /// Refuses while that rule is executing here; cancel the run first.
+  Future<void> deleteSchedule(String id, int revision) async {
+    final active = activeRun;
+    if (active != null &&
+        repository.runs.any(
+          (r) => r['run_id'] == active && r['schedule_id'] == id,
+        )) {
+      throw StateError('schedule_running');
+    }
+    await repository.delete(id, revision);
   }
 
   void approve(bool allow) {

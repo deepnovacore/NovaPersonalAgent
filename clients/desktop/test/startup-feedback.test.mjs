@@ -1,4 +1,4 @@
-import {isEndpointSecret} from '../src/renderer/compatible-providers.mjs'
+import {isEndpointSecret, isClearableSecret} from '../src/renderer/compatible-providers.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
@@ -49,8 +49,8 @@ test('startup stage diagnostics log one safe marker per real stage change', () =
 test('the first paint fence accepts a visible same-stage spinner and requires credential prose',async()=>{
   const body=source.slice(source.indexOf('async function paintStartup('),source.indexOf('async function accessCredentials('))
   const node=(stage,visible)=>({dataset:{stage},visible,getClientRects(){return this.visible?[{}]:[]}})
-  const notice=node('configuration',false),spinner=node('configuration',true),welcome=node('configuration',false)
-  const nodes={'#startup-notice':notice,'#welcome-screen .welcome-spinner':spinner,'#welcome-screen [data-welcome-status]':welcome}
+  const notice=node('configuration',false),spinner=node('configuration',true),welcome=node('configuration',false),clip=node('configuration',false)
+  const nodes={'#startup-notice':notice,'#welcome-screen .welcome-spinner':spinner,'#welcome-screen .welcome-portrait[data-clip]':clip,'#welcome-screen [data-welcome-status]':welcome}
   let frames=0
   const renderer=vm.createContext({document:{visibilityState:'visible',querySelector:selector=>nodes[selector],querySelectorAll:selector=>selector.split(',').map(part=>nodes[part.trim()]).filter(Boolean)},requestAnimationFrame:fn=>{frames++;fn()}})
   const window={isDestroyed:()=>false,isVisible:()=>true,isMinimized:()=>false,webContents:{executeJavaScript:code=>vm.runInContext(code,renderer)}}
@@ -59,6 +59,11 @@ test('the first paint fence accepts a visible same-stage spinner and requires cr
   await context.paintStartup('configuration');assert.equal(frames,2)
   spinner.visible=false
   await assert.rejects(context.paintStartup('configuration'),error=>error.code==='startup_presentation_required')
+  // The idle clip stands in for the hidden spinner, but never for credential prose.
+  clip.visible=true;await context.paintStartup('configuration')
+  clip.dataset.stage='credentials'
+  await assert.rejects(context.paintStartup('credentials'),error=>error.code==='startup_presentation_required')
+  clip.visible=false
   spinner.visible=true;spinner.dataset.stage='backend'
   await assert.rejects(context.paintStartup('configuration'),error=>error.code==='startup_presentation_required')
   spinner.dataset.stage='credentials'
@@ -74,16 +79,19 @@ test('closing settings releases recording and clears UI ownership after phone mi
   const begin = source.indexOf("window.on('closed', () => {", open)
   const body = source.slice(begin, source.indexOf('\n  })', begin) + 5)
   const handlers = new Map()
-  let released = 0
+  let released = 0, resets = 0, previewsStopped = 0
   const context = vm.createContext({
     window: {on: (event, callback) => handlers.set(event, callback)},
     endVoiceprintRecording: () => { released++ },
-    settingsWindow: {}, pendingSettingsCategory: 'connections',
+    voicePreview: {dispose: () => { previewsStopped++ }},
+    settingsGuard: {reset() { resets++ }}, settingsWindow: {}, pendingSettingsCategory: 'connections',
   })
   vm.runInContext(body, context)
   assert.equal(typeof handlers.get('closed'), 'function')
   assert.doesNotThrow(() => handlers.get('closed')())
   assert.equal(released, 1)
+  assert.equal(previewsStopped, 1, 'a voice preview in flight ends with the window')
+  assert.equal(resets, 1, 'nothing unsaved outlives the window')
   assert.equal(context.settingsWindow, null)
   assert.equal(context.pendingSettingsCategory, null)
 })
@@ -93,7 +101,7 @@ test('settings public projection never opens the keychain or capability files', 
   const touched = () => {throw Error('keychain/file access')}
   const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, capabilityEditorCache:null, skillsCache:[], runtimeCapabilities:null, settingsWindow:{}, settingsGeneration:1, currentSettings:{},
     secretCodec:{available:touched}, capabilityDocumentRevision:touched, decryptSecretsForSpawn:touched,
-    readCapabilityDocument:touched, resolveSecretConfiguration:()=>({secretsPresent:{},secretSources:{}}),process:{env:{}},developmentEnv:{},
+    readCapabilityDocument:touched, resolveSecretConfiguration:()=>({secretsPresent:{},secretSources:{}}),foreignTtsKeys:()=>[],process:{env:{}},developmentEnv:{},
     secretsPresent:()=>({}), publicSettings:()=>({}), codexStatus:{},frontendUsage:{snapshot:()=>({})},VISION_MODELS:[],MODEL_CATALOG:{},backendStatus:{state:'stopped'},
     settingsApplyStatus:'idle',settingsRecoveryAvailable:false,managedWorkspacesView:()=>({}),microphoneStatus:'unknown',wakeWord:null,desktopConfig:null,dataRootNotice:null,
     hasPlaintextSecret:()=>false,keyringAvailable:null,startup:{stage:'configuration',code:null},
@@ -106,7 +114,7 @@ test('settings public projection never opens the keychain or capability files', 
 test('unreadable stored credentials never become silent omissions', () => {
   const body = source.slice(source.indexOf('function decryptSecretsForSpawn('), source.indexOf('async function prepareDesktopConfiguration('))
   for (const reason of ['denied','cancelled','corrupt']) {
-    const context=vm.createContext({isEndpointSecret,secretsPresent:()=>({modelApiKey:true}),SECRET_KEYS:['modelApiKey'],readSecret:()=>null,
+    const context=vm.createContext({isEndpointSecret,isClearableSecret,secretsPresent:()=>({modelApiKey:true}),SECRET_KEYS:['modelApiKey'],readSecret:()=>null,
       secretValueIsSafe:()=>true,classifyBackendFailure,resolveSecretConfiguration:()=>({secrets:{}}),process:{env:{}},developmentEnv:{},console})
     vm.runInContext(body,context)
     assert.throws(()=>context.decryptSecretsForSpawn({},{}), error=>error.code==='credential_access_failed',reason)
@@ -370,7 +378,7 @@ test('startup notice displays fixed actionable memory configuration hints, never
   }
   for (const configuration of [{code: privateDetail, variables: ['MEMORY_PROVIDER']},
     {code: 'memory_configuration_invalid', variables: [privateDetail]}]) {
-    assert.equal(startupMessage({stage: 'failed', startupConfiguration: configuration}), '后台启动失败，请打开设置检查配置后重试。')
+    assert.equal(startupMessage({stage: 'failed', startupConfiguration: configuration}), 'Nova 没能启动。到设置里检查模型密钥和工作区，再点「重启」。')
   }
 })
 

@@ -379,14 +379,17 @@ function render() {
     && axes.connected
     && !axes.pendingConfirmationBusy
     && confirmationUnexpired()
-  ui.set({orb:{...state, sleeping, setupAction, dormant,
+  const orb = {...state, sleeping, setupAction, dormant,
     statusLine:sleeping?t("已休眠 · 点击唤醒"):state.statusLine,
     label:sleeping?t("已休眠，点击唤醒"):`${state.label}；${state.accessibleCodexLabel}；${t("双击或按 Enter 展开工作台")}`,
     activated:axes.activated,muted:axes.muted,outputMuted:axes.outputMuted,outputMutePending:axes.outputMutePending,
     cameraHidden:axes.cameraSource==='file',cameraDisabled:axes.booting||axes.cameraSource!=='local'||axes.camera==='requesting',
     decisionEnabled,confirmationActionsVisible:axes.pendingConfirmation&&axes.pendingConfirmationId!==null,
     confirmHidden:false,allowSessionVisible:false,
-  }})
+  }
+  // render() runs once per microphone chunk in voice mode; an unchanged orb must not re-render the shell.
+  const previousOrb = ui.get().orb, orbKeys = Object.keys(orb)
+  if (!previousOrb || orbKeys.length !== Object.keys(previousOrb).length || orbKeys.some(key => !Object.is(orb[key], previousOrb[key]))) ui.set({orb})
   window.novaPersonalAgentDesktop?.visor?.report({state:state.name,muted:axes.muted,activated:axes.activated})
   visual.setState(state.name, { codexWorking: axes.codex === 'working' })
   idleOrb.state(state.name,{codexWorking:axes.codex==='working'})

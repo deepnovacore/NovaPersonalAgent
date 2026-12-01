@@ -6,9 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
 
+# A newer push to the same pull request or branch replaces the run in progress. Every tag run keeps its own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (startsWith(github.ref, 'refs/tags/') && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -22,10 +23,55 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node --test .github/scripts/pr-review.test.cjs
+      - run: node --test .github/scripts/pr-review.test.cjs .github/scripts/ci-evidence.test.mjs
       - run: node scripts/check-file-size.mjs
+      # The self-hosted serving launcher's tests need no models or GPU, but Python 3.11+ (Ubuntu 22.04 has 3.10).
+      - run: python3 -m unittest discover -s serving
+
+  # Skips the heavy jobs when the same code (see codeKey) already passed all of them in a run of this workflow:
+  # a merge commit whose pull request passed, or a change to documentation only. Without that proof they all run,
+  # including when this job itself fails. Tags always run in full.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      full: ${{ steps.evidence.outputs.full }}
+      key: ${{ steps.evidence.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_FULL: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: node .github/scripts/ci-evidence.mjs
+
+  # The tests that read docs/ and the root READMEs. They are part of the heavy jobs, so run them alone when those are skipped.
+  docs-contract:
+    needs: [plan]
+    if: needs.plan.outputs.full == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Documentation contracts
+        run: |
+          npm run check:env-contract
+          node --test runtime/dist/test/documentation-contract.test.js clients/desktop/test/computer-use-ui.test.mjs
 
   space-stack:
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.outputs.full != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +95,7 @@ jobs:
       - run: node push-gateway/test/native-crypto-checks.mjs --output-root "${{ runner.temp }}" --run-id "space-${{ github.run_id }}-${{ github.run_attempt }}"
       # Build-tool tests: the Space stack builder and the VoiceMem SDK preparer (which needs POSIX symlinks).
       - run: node --test scripts/build-space-stack.test.mjs
-      - run: node --test runtime/scripts/prepare-voicemem-sdk.test.mjs
+      - run: node --test runtime/scripts/prepare-voicemem-sdk.test.mjs runtime/scripts/clean-dist.test.mjs runtime/scripts/build-dist.test.mjs
         if: runner.os != 'Windows'
       - name: Verify Space tests with a symlinked temporary directory
         if: runner.os != 'Windows'
@@ -60,30 +106,30 @@ jobs:
           TMPDIR="$temp_root/alias" npm run test:space -- --output-root "$RUNNER_TEMP" --run-id "space-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
   flutter-space:
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       PUB_CACHE: ${{ github.workspace }}/.pub-cache
-      NOVA_RELAY_BUILD_ROOT: ${{ github.workspace }}/relay/dist/src
-      NOVA_GATEWAY_BUILD_ROOT: ${{ github.workspace }}/push-gateway/dist
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci --ignore-scripts --no-audit --no-fund -w relay -w push-gateway --include-workspace-root
-      - run: npm run build -w relay && npm run build -w push-gateway
       - name: Install pinned Flutter SDK
         run: |
           git clone --depth 1 --branch 3.44.6 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
           echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
-      - name: Analyze and run the full Dart suite, including the real Dart to Node Space contracts
+      # `live` suites (the only users of built relay/push-gateway output) stay excluded here, so the
+      # job needs no npm install; the tool tests below use only Node built-ins.
+      - name: Analyze and run the Dart suite
         working-directory: clients/flutter
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
-          # `live` suites need real services and `golden` PNGs are intentionally untracked (see dart_test.yaml).
-          flutter test --no-pub --exclude-tags live,golden
+          # dart_test.yaml skips the `live` (real services) and `golden` (untracked PNGs) suites.
+          flutter test --no-pub
       - name: Flutter tool tests
         run: |
           node --test clients/flutter/tool/*test.mjs
@@ -92,6 +138,8 @@ jobs:
   android-jvm:
     # Plain JVM unit tests for the Android sources. They never package the APK, so they need no Linux runtime
     # (NOVA_ANDROID_LINUX_RUNTIME is only required by the package*/bundle* tasks).
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -140,13 +188,16 @@ jobs:
           retention-days: 7
 
   electron:
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.outputs.full != 'false' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-2022]
+        # The release candidate's images, so that it can rely on these results instead of repeating them.
+        os: [macos-15, ubuntu-22.04, windows-2022]
     runs-on: ${{ matrix.os }}
     # On slower hosted Macs, runtime and desktop tests alone can take 24 minutes.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 50 || 30 }}
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 50 || 30 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -166,20 +217,24 @@ jobs:
       # coverage plus the desktop/native/installer acceptance below.
       - run: npm run test:runtime:win:platform
         if: runner.os == 'Windows'
-      # Both runtime test paths above compile runtime/dist.
+      # Both runtime test paths above compile runtime/dist (incrementally after check).
       - run: node --test scripts/live/*contract.test.mjs
         working-directory: runtime
+      - name: Install Linux desktop test dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libasound2 libgtk-3-0 libnss3 libgbm1 libsecret-1-0
+      - name: Select Linux C++20 compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y g++-12
+          echo "CXX=g++-12" >> "$GITHUB_ENV"
+          # V8 150 combines deprecated and GNU visibility attributes in an order GCC rejects.
+          echo "CXXFLAGS=-UV8_DEPRECATION_WARNINGS" >> "$GITHUB_ENV"
       - run: npm run test:server-cli
       - run: npm run test:cli
-      # The self-hosted serving launcher's tests need no models or GPU; its process checks are Linux-only.
-      - run: python3 -m unittest discover -s serving
-        if: runner.os == 'Linux'
       # npm may restore the Electron package without its platform binary from
       # cache. The pinned install script is idempotent and closes that gap.
       - run: node clients/desktop/node_modules/electron/install.js
-      - name: Configure Linux V8 header compatibility
-        if: runner.os == 'Linux'
-        run: echo "CXXFLAGS=-UV8_DEPRECATION_WARNINGS" >> "$GITHUB_ENV"
       - name: Run npm run test:desktop
         shell: pwsh
         run: |
@@ -214,7 +269,8 @@ jobs:
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "nova-capability-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-          npm run smoke:capability-status --workspace @nova-personal-agent/desktop 2>&1 | Tee-Object -FilePath "$evidence/capability-smoke.log"
+          # The desktop test step above already built the app.
+          npm run smoke:capability-status:run --workspace @nova-personal-agent/desktop 2>&1 | Tee-Object -FilePath "$evidence/capability-smoke.log"
           $code = $LASTEXITCODE
           "exit_code=$code" | Set-Content "$evidence/result.txt"
           if ($code -ne 0) {
@@ -259,6 +315,22 @@ jobs:
           tarball="$(node scripts/pack-server.mjs server-candidate)"
           npm install --prefix server-smoke "$tarball"
           node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/novapersonal-server
+
+  # Recorded only when every job above really ran and passed; plan and the release candidate look it up.
+  evidence:
+    needs: [plan, review-automation, space-stack, flutter-space, android-jvm, electron]
+    if: needs.plan.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: printf '%s\n' "$GITHUB_SHA" > ci-evidence.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-evidence-${{ needs.plan.outputs.key }}
+          path: ci-evidence.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   package:
     if: startsWith(github.ref, 'refs/tags/v')

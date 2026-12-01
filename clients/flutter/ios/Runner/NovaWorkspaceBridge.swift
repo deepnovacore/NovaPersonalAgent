@@ -11,6 +11,8 @@ final class NovaWorkspaceBridge {
   private let owner = UUID().uuidString
   private var executions = Set<String>() // owned by this Flutter engine
   private func nativeID(_ id: String) -> String { owner + "-" + id }
+  private var isChinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") ?? false }
+  private func tr(_ zh: String, _ en: String) -> String { isChinese ? zh : en }
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name:"nova/workspace/v1", binaryMessenger:messenger)
     channel.setMethodCallHandler { [weak self] call, reply in self?.handle(call, reply:reply) }
@@ -46,7 +48,7 @@ final class NovaWorkspaceBridge {
           }
         } catch { DispatchQueue.main.async {
           let restart = error.localizedDescription == "space_runtime_restart_required"
-          reply(FlutterError(code:restart ? "space_runtime_restart_required" : "runtime_initialization_failed",message:restart ? "切换空间后请完全退出并重新打开 App 以使用本地终端" : error.localizedDescription,details:nil))
+          reply(FlutterError(code:restart ? "space_runtime_restart_required" : "runtime_initialization_failed",message:restart ? self.tr("切换空间后请完全退出并重新打开 App 以使用本地终端", "Fully quit and reopen Nova after switching Spaces to use the local terminal.") : error.localizedDescription,details:nil))
         } }
       }
     case "execute":

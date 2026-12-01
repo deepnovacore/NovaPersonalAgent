@@ -13,9 +13,40 @@ function base(extra:any={}){return {language:'zh-CN',startupView:'workbench',pip
 function bridge(view=base(),set?:any){let push:any;const calls:any[]=[];let off=0;const api={get:async()=>view,onChanged:(fn:any)=>{push=fn;return()=>{off++}},personalCommand:async()=>({settings:{},capabilities:{}}),feishuCommand:async()=>({available:false,configured:false}),voiceprint:async()=>({healthy:false}),set:async(commit:any)=>{calls.push(structuredClone(commit));return set?set(commit):base({...view,...commit.settingsPatch,saved:true,restarted:false})}};return {api,bridge:{settings:api,wakeWord:{activity(){}},camera:{requestPermission:async()=>({status:'granted'}),listDevices:async()=>[]}},calls,push:(v:any)=>push(v),off:()=>off}}
 test('settings roving category navigation stages public fields and uses the existing commit envelope',async()=>{const b=bridge();const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'last'}});fireEvent.keyDown(v.getByRole('button',{name:'通用'}),{key:'End'});assert.equal(v.getByRole('button',{name:SETTINGS_CATEGORIES.at(-1).label}).getAttribute('aria-current'),'true');fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));assert.deepEqual(b.calls[0],{settingsPatch:{startupView:'last'}});v.unmount();assert.equal(b.off(),1)})
 test('the startup notice carries its stage so the main process can confirm a credential prompt was painted',async()=>{const b=bridge(base({startup:{stage:'credentials'}}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-status') as HTMLElement).dataset.stage,'credentials'));await act(async()=>b.push(base({startup:{stage:'failed'}})));await waitFor(()=>assert.equal((v.container.querySelector('#startup-status') as HTMLElement).dataset.stage,'failed'));await act(async()=>b.push(base()));await waitFor(()=>assert.equal((v.container.querySelector('#startup-status') as HTMLElement).dataset.stage,''));v.unmount()})
-test('settings secrets remain write only and newer password edits survive an older save response',async()=>{let resolve:any;const b=bridge(base(),()=>new Promise(r=>{resolve=r}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#dashscopeApiKey') as HTMLInputElement).hidden,true));fireEvent.click(v.container.querySelector('#category-secrets')!);const input=v.container.querySelector('#dashscopeApiKey') as HTMLInputElement;assert.equal(input.value,'');fireEvent.click(v.container.querySelector('button.clear[data-key="dashscopeApiKey"]')!);fireEvent.input(input,{target:{value:'first-secret'}});fireEvent.click(v.container.querySelector('#settings-save')!);assert.equal(b.calls[0].settingsPatch.secrets.dashscopeApiKey,'first-secret');assert.equal(v.container.textContent?.includes('first-secret'),false);fireEvent.input(input,{target:{value:'new-secret'}});await act(async()=>resolve(base({saved:true,restarted:false,secretsPresent:{dashscopeApiKey:true}})));assert.equal(input.value,'new-secret');assert.equal(input.hidden,false);assert.equal((v.container.querySelector('#settings-save') as HTMLButtonElement).disabled,false)})
+test('settings secrets remain write only and newer password edits survive an older save response',async()=>{let resolve:any;const b=bridge(base(),()=>new Promise(r=>{resolve=r}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#dashscopeApiKey') as HTMLInputElement).hidden,true));fireEvent.click(v.container.querySelector('#category-secrets')!);const input=v.container.querySelector('#dashscopeApiKey') as HTMLInputElement;assert.equal(input.value,'');fireEvent.click(v.container.querySelector('button.secret-replace[data-key="dashscopeApiKey"]')!);assert.equal(input.hidden,false);fireEvent.input(input,{target:{value:'first-secret'}});fireEvent.click(v.container.querySelector('#settings-save')!);assert.equal(b.calls[0].settingsPatch.secrets.dashscopeApiKey,'first-secret');assert.equal(v.container.textContent?.includes('first-secret'),false);fireEvent.input(input,{target:{value:'new-secret'}});await act(async()=>resolve(base({saved:true,restarted:false,secretsPresent:{dashscopeApiKey:true}})));assert.equal(input.value,'new-secret');assert.equal(input.hidden,false);assert.equal((v.container.querySelector('#settings-save') as HTMLButtonElement).disabled,false)})
 test('failed settings writes retain secret inputs, including additional provider keys',async()=>{const b=bridge(base(),async()=>{throw Error('offline')});const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));const input=v.container.querySelector('#stepfunApiKey') as HTMLInputElement;fireEvent.input(input,{target:{value:'step-key'}});fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(v.container.querySelector('#status')?.textContent,'保存失败'));assert.equal(input.value,'step-key');assert.equal(b.calls[0].settingsPatch.secrets.stepfunApiKey,'step-key');assert.equal((v.container.querySelector('#settings-save') as HTMLButtonElement).disabled,false)})
-test('live main pushes preserve settings drafts and .env managed keys cannot be cleared',async()=>{const b=bridge(base({secretSources:{dashscopeApiKey:'dotenv'}}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));assert.equal((v.container.querySelector('button.clear[data-key="dashscopeApiKey"]') as HTMLButtonElement).disabled,true);fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});await act(async()=>b.push(base({startupView:'last',backendStatus:'starting'})));assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'orb')})
+test('live main pushes preserve settings drafts and .env managed keys cannot be cleared',async()=>{const b=bridge(base({secretSources:{dashscopeApiKey:'dotenv'}}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));assert.equal(v.container.querySelector('button.clear[data-key="dashscopeApiKey"]'),null);assert.equal(v.container.querySelector('button.secret-replace[data-key="dashscopeApiKey"]'),null);fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});await act(async()=>b.push(base({startupView:'last',backendStatus:'starting'})));assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'orb')})
+test('replacing a key with nothing keeps the stored one; deleting it waits for save and can be undone',async()=>{
+ const b=bridge();const v=render(<SettingsApp bridge={b.bridge}/>);const query=(selector:string)=>v.container.querySelector(selector+'[data-key="dashscopeApiKey"]') as HTMLElement
+ await waitFor(()=>assert.ok(query('button.secret-replace')));const input=v.container.querySelector('#dashscopeApiKey') as HTMLInputElement,save=v.container.querySelector('#settings-save') as HTMLButtonElement
+ assert.equal(v.container.querySelector('button.clear[data-key="stepfunApiKey"]'),null,'a key that is not stored offers nothing to delete')
+ fireEvent.click(query('button.secret-replace'));fireEvent.input(input,{target:{value:'typed'}});fireEvent.input(input,{target:{value:''}})
+ assert.equal(save.disabled,true);fireEvent.click(query('button.secret-cancel'));assert.equal(input.hidden,true)
+ fireEvent.click(query('button.clear'));assert.equal(v.container.querySelector('#badge-dashscopeApiKey')?.textContent,'保存后删除');assert.equal(save.disabled,false)
+ fireEvent.click(query('button.secret-keep'));assert.equal(save.disabled,true);assert.equal(v.container.querySelector('#badge-dashscopeApiKey')?.textContent,'已设置')
+ fireEvent.click(query('button.clear'));fireEvent.click(save);await waitFor(()=>assert.equal(b.calls.length,1));assert.deepEqual(b.calls[0].settingsPatch.secrets,{dashscopeApiKey:''})
+})
+test('unsaved edits are reported as a flag only, and 保存并关闭 saves every page including the briefing',async()=>{
+ const flags:boolean[]=[],results:boolean[]=[],commands:any[]=[];let request:any;const b=bridge(base({focusCategory:'diary'}));const api:any=b.api
+ api.setDirty=(value:boolean)=>flags.push(value);api.saveResult=(id:number,value:boolean)=>{assert.equal(id,7);results.push(value)};api.onSaveRequest=(fn:any)=>{request=fn;return()=>{}}
+ let refuse=true;api.personalCommand=async(method:string,params:any)=>{commands.push([method,params]);if(method==='discovery.configure'&&refuse)return {error:'offline'};return {settings:{briefing_outlook_enabled:true,briefing_outlook_time:'08:30',briefing_weekdays:[1],quiet_start:'22:00',quiet_end:'07:00'},capabilities:{discovery:true}}}
+ const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal(v.container.querySelector<HTMLInputElement>('[aria-label="早间时间"]')?.disabled,false));assert.equal(flags.at(-1),false)
+ fireEvent.change(v.container.querySelector('[aria-label="早间时间"]')!,{target:{value:'09:15'}});assert.equal(flags.at(-1),true)
+ fireEvent.click(v.getByRole('button',{name:'通用'}));fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}})
+ await act(async()=>request(7));await waitFor(()=>assert.deepEqual(results,[false]));assert.equal(flags.at(-1),true);assert.equal(v.getByRole('button',{name:SETTINGS_CATEGORIES.find((c:any)=>c.id==='diary').label}).getAttribute('aria-current'),'true')
+ refuse=false;await act(async()=>request(7));await waitFor(()=>assert.deepEqual(results,[false,true]));assert.equal(flags.at(-1),false)
+ assert.equal(b.calls.length,1,'the settings patch is saved once');assert.equal(commands.filter(c=>c[0]==='discovery.configure').at(-1)[1].briefing_outlook_time,'09:15')
+ assert.ok(flags.every(value=>typeof value==='boolean'))
+})
+test('an edit made while 保存并关闭 is saving is saved too, never dropped',async()=>{
+ const results:boolean[]=[],times:string[]=[];let request:any,release:any;const b=bridge(base({focusCategory:'diary'}));const api:any=b.api
+ api.saveResult=(_id:number,value:boolean)=>results.push(value);api.onSaveRequest=(fn:any)=>{request=fn;return()=>{}}
+ api.personalCommand=async(method:string,params:any)=>{if(method==='discovery.configure'){times.push(params.briefing_outlook_time);if(times.length===1)await new Promise(done=>{release=done})}return {settings:{briefing_outlook_enabled:true,briefing_outlook_time:'08:30',briefing_weekdays:[1],quiet_start:'22:00',quiet_end:'07:00'},capabilities:{discovery:true}}}
+ const v=render(<SettingsApp bridge={b.bridge}/>);const time=()=>v.container.querySelector<HTMLInputElement>('[aria-label="早间时间"]')!;await waitFor(()=>assert.equal(time()?.disabled,false))
+ fireEvent.change(time(),{target:{value:'09:15'}});await act(async()=>request(1));await waitFor(()=>assert.ok(release))
+ fireEvent.change(time(),{target:{value:'10:45'}});await act(async()=>release())
+ await waitFor(()=>assert.deepEqual(results,[true]));assert.deepEqual(times,['09:15','10:45'])
+})
 test('endpoint origin changes clear only the scoped write-only key in the save payload',async()=>{const b=bridge(base({pipelineMode:'cascaded',cascadedLlmProvider:'self-hosted',selfHostedLlmBaseUrl:'https://old.example/v1',secretsPresent:{selfHostedLlmApiKey:true}}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#selfHostedLlmBaseUrl') as HTMLInputElement).value,'https://old.example/v1'));fireEvent.change(v.container.querySelector('#selfHostedLlmBaseUrl')!,{target:{value:'https://new.example/v1'}});fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));assert.deepEqual(b.calls[0].settingsPatch,{selfHostedLlmBaseUrl:'https://new.example/v1',secrets:{selfHostedLlmApiKey:''}})})
 test('setup requires only the conversation model key, tests keys, saves exact choice, and recovers from restart failure',async()=>{let push:any;const calls:any[]=[];let off=0;const api={status:async()=>({pipelineMode:'integrated',secretsPresent:{}}),onChanged:(f:any)=>{push=f;return()=>{off++}},testKey:async(key:string,value:string)=>{calls.push(['probe',key,value]);return {status:'ok'}},save:async(choice:any)=>{calls.push(['save',structuredClone(choice)]);return {saved:true,rejectedSecrets:[]}}};const v=render(<SetupApp api={api} onClose={()=>{}}/>);await waitFor(()=>assert.equal((v.container.querySelector('#start') as HTMLButtonElement).disabled,false));fireEvent.click(v.container.querySelector('#start')!);assert.ok(v.getByText('请填写 DeepSeek API Key'));fireEvent.change(v.container.querySelector('#deepseekApiKey')!,{target:{value:'setup-key'}});fireEvent.click(v.container.querySelector('[data-key="deepseekApiKey"] .key-test') as HTMLButtonElement);await waitFor(()=>assert.ok(v.getByText('密钥有效'),'key probe should become valid'));fireEvent.click(v.container.querySelector('#start')!);await waitFor(()=>assert.equal(calls.filter(c=>c[0]==='save').length,1));assert.deepEqual(calls.find(c=>c[0]==='save')[1],{pipelineMode:'integrated',cascadedLlmProvider:'deepseek',secrets:{deepseekApiKey:'setup-key'}});await act(async()=>push({backendStatus:'connected',secretsPresent:{deepseekApiKey:true}}));assert.equal((v.container.querySelector('#start') as HTMLButtonElement).disabled,true);await act(async()=>{push({backendStatus:'starting'});push({backendStatus:'authentication_failed'})});assert.ok(v.getByText('启动失败，请检查密钥后重试'));assert.equal((v.container.querySelector('#start') as HTMLButtonElement).disabled,false);v.unmount();assert.equal(off,1)})
 test('settings category panels are visible and run their exact personal and permission commands',async()=>{const calls:any[]=[];const b=bridge();b.api.personalCommand=async(method:string,params:any)=>{calls.push([method,params]);return {settings:{diary_enabled:true},capabilities:{discovery:true},sources:[],connectors:{available:false}}};const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));fireEvent.click(v.container.querySelector('#category-diary')!);await waitFor(()=>assert.ok(v.getByLabelText('写每日日记'),'diary controls should appear'));fireEvent.click(v.getByLabelText('写每日日记'));await waitFor(()=>assert.ok(calls.some(c=>c[0]==='discovery.configure'&&c[1].diary_enabled===false),'diary preference should be submitted'));fireEvent.click(v.container.querySelector('#category-connectors')!);await act(async()=>{});assert.ok(v.container.querySelector('#connectors-home'),'connectors entry page should appear');assert.ok(calls.some(c=>c[0]==='state'));fireEvent.click(v.container.querySelector('#category-privacy')!);assert.equal((v.container.querySelector('#privacy-section') as HTMLElement).hidden,false)})
@@ -85,6 +116,11 @@ test('legacy category deep links resolve and connectors, permissions and model p
  fireEvent.click(v.container.querySelector('#category-permissions')!);assert.equal((v.container.querySelector('#desktop-permissions-section') as HTMLElement).hidden,false);assert.equal((v.container.querySelector('#codex-approval-section') as HTMLElement).hidden,false);
  await act(async()=>b.push(base({focusCategory:'pipeline'})));assert.equal(v.container.querySelector('#category-models')?.getAttribute('aria-current'),'true');fireEvent.click(v.container.querySelector('#model-tab-pipeline')!);await act(async()=>{});assert.equal((v.container.querySelector('#pipeline') as HTMLElement).hidden,false);assert.equal((v.container.querySelector('#model-routes') as HTMLElement).hidden,true);
 })
+test('the model-route hint is hidden on the local models pane only',async()=>{
+ const b=bridge(base({focusCategory:'models'}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal(v.container.querySelector('#category-models')?.getAttribute('aria-current'),'true'));
+ const hint=()=>(v.container.querySelector('#models-hint') as HTMLElement).hidden;
+ for(const [pane,hidden] of [['routes',false],['local',true],['pipeline',false]] as const){fireEvent.click(v.container.querySelector(`#model-tab-${pane}`)!);await act(async()=>{});assert.equal(hint(),hidden,pane);}
+})
 test('model routes save exact custom catalog IDs, keyless local models and explicit follow without replacing other lanes',async()=>{
  const b=bridge(base({focusCategory:'models',modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true,stepfunApiKey:true,openaiApiKey:true},modelRoutes:{support:{provider:'qwen',model:'keep-support'},compressor:{provider:'qwen',model:'keep-compressor'}}}));
  const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.ok(v.container.querySelector('[data-lane-provider="conversationText"]'),'conversation model controls should appear'));
@@ -98,6 +134,43 @@ test('model routes save exact custom catalog IDs, keyless local models and expli
  const watch=v.container.querySelector('[data-lane-provider="watch"]') as HTMLSelectElement;assert.ok(![...watch.options].some(o=>o.value==='openai'));
 })
 
+test('a key typed but not yet saved replaces the keyless conversation provider with the first configured one',async()=>{
+ const b=bridge(base({modelCatalog:routeCatalog,secretsPresent:{}}));const v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.ok(v.container.querySelector('#dashscopeApiKey')));
+ fireEvent.input(v.container.querySelector('#dashscopeApiKey')!,{target:{value:'dash-key'}});
+ fireEvent.click(v.container.querySelector('#category-models')!);
+ await waitFor(()=>assert.equal((v.container.querySelector('[data-lane-provider="conversationText"]') as HTMLSelectElement).value,'qwen'));
+ assert.equal((v.container.querySelector('[data-lane-model="conversationText"]') as HTMLSelectElement).value,'catalog-model');
+ assert.match(v.container.querySelector('#model-routes .model-route-autopick')?.textContent??'',/Qwen/);
+ fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));
+ const patch=b.calls[0].settingsPatch;assert.equal(patch.secrets.dashscopeApiKey,'dash-key');assert.deepEqual(patch.modelRoutes.conversationText,{provider:'qwen',model:'catalog-model'});assert.equal(patch.cascadedLlmProvider,'qwen');
+ await waitFor(()=>assert.equal(v.container.querySelectorAll('#model-routes .model-route-autopick').length,0,'the save-to-apply note ends with the save'))
+})
+test('an automatic pick drops its note once its own route is saved, even while another edit is pending',async()=>{
+ let resolve:any;const b=bridge(base({modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true},focusCategory:'models'}),()=>new Promise(r=>{resolve=r})),v=render(<SettingsApp bridge={b.bridge}/>),notes=()=>v.container.querySelectorAll('#model-routes .model-route-autopick').length;
+ await waitFor(()=>assert.equal(notes(),1));
+ fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));assert.equal(notes(),1,'kept until the save is confirmed');
+ fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});
+ await act(async()=>resolve(base({modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true},...b.calls[0].settingsPatch,saved:true,restarted:false})));
+ assert.equal(notes(),0);assert.equal((v.container.querySelector('#settings-save') as HTMLButtonElement).disabled,false)
+})
+test('an automatic pick in a Space drops its note once the Space choice is saved or reloaded',async()=>{
+ const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:{version:1,applied_version:1,source:'space',locked:false},modelRoutes:{support:{provider:'deepseek',model:'gone'}}}),notes=(r:any)=>r.container.querySelectorAll('#model-routes .model-route-autopick').length;
+ const b=bridge(initial,()=>({...initial,saved:true})),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(notes(v),1));
+ fireEvent.click(v.getByText('重新读取模型选择'));await waitFor(()=>assert.equal(notes(v),0));
+ v.unmount();
+ const c=bridge(initial,()=>({...initial,saved:true})),w=render(<SettingsApp bridge={c.bridge}/>);
+ await waitFor(()=>assert.equal(notes(w),1));
+ fireEvent.click(w.getByText('保存模型选择'));await waitFor(()=>assert.equal(c.calls.length,1));
+ await waitFor(()=>assert.equal(notes(w),0))
+})
+test('saving an unrelated setting never carries an unseen model switch',async()=>{
+ const b=bridge(base({modelCatalog:routeCatalog}));const v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));
+ fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});fireEvent.click(v.container.querySelector('#settings-save')!);
+ await waitFor(()=>assert.equal(b.calls.length,1));assert.deepEqual(b.calls[0].settingsPatch,{startupView:'orb'})
+})
 test('Space model choices save separately from API keys and preserve the first edited Host version', async () => {
  const host={version:4,applied_version:4,source:'space',locked:false};
  const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:host,modelRoutes:{}});
@@ -116,6 +189,29 @@ test('Space model choices save separately from API keys and preserve the first e
  fireEvent.click(v.container.querySelector('#settings-save')!);
  await waitFor(()=>assert.equal(b.calls.length,2));
  assert.deepEqual(b.calls[1],{settingsPatch:{secrets:{dashscopeApiKey:'new-key'}}});
+})
+
+test('保存并关闭 with Space model choices saves them once and lets the window close',async()=>{
+ const results:boolean[]=[];let request:any;const host={version:4,applied_version:4,source:'space',locked:false};
+ const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:host,modelRoutes:{}});
+ const b=bridge(initial,async(commit:any)=>base({...initial,hostModelRoutes:{...host,version:5},modelRoutes:commit.settingsPatch.modelRoutes,saved:true,restarted:false,operationStatus:'applied',problems:[]}));
+ const api:any=b.api;api.saveResult=(_id:number,value:boolean)=>results.push(value);api.onSaveRequest=(fn:any)=>{request=fn;return()=>{}};
+ const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.ok(v.getByRole('button',{name:'保存模型选择'})));
+ fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:'qwen'}});
+ await act(async()=>request(1));await waitFor(()=>assert.equal(results.length,1));
+ assert.deepEqual(results,[true]);assert.equal(b.calls.length,1,'the routes are saved once')
+})
+// The settings page learns that the routes are saved only through a render, which may come later than the save's own answer.
+test('保存并关闭 waits for a slow render instead of reporting saved choices as unsaved',async()=>{
+ const results:boolean[]=[];let request:any;const host={version:4,applied_version:4,source:'space',locked:false};
+ const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:host,modelRoutes:{}});
+ const b=bridge(initial,async(commit:any)=>base({...initial,hostModelRoutes:{...host,version:5},modelRoutes:commit.settingsPatch.modelRoutes,saved:true,restarted:false,operationStatus:'applied',problems:[]}));
+ const api:any=b.api;api.saveResult=(_id:number,value:boolean)=>results.push(value);api.onSaveRequest=(fn:any)=>{request=fn;return()=>{}};
+ const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.ok(v.getByRole('button',{name:'保存模型选择'})));
+ fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:'qwen'}});
+ // act holds every render back until it ends.
+ await act(async()=>{request(1);await new Promise(done=>setTimeout(done,40))});
+ await waitFor(()=>assert.equal(results.length,1));assert.deepEqual(results,[true]);assert.equal(b.calls.length,1)
 })
 
 test('Space operator routes disable model editing while reload remains available',async()=>{
@@ -152,7 +248,8 @@ test('an unfinished local model blocks every settings write until fixed or expli
  const b=bridge(base({focusCategory:'models',modelCatalog:routeCatalog}));const v=render(<SettingsApp bridge={b.bridge}/>);
  await waitFor(()=>assert.ok(v.container.querySelector('[data-lane-provider="fast"]'),'local model controls should appear'));fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:'self-hosted'}});
  fireEvent.click(v.container.querySelector('#category-general')!);fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});fireEvent.click(v.container.querySelector('#settings-save')!);assert.equal(b.calls.length,0);assert.equal(v.container.querySelector('#category-models')?.getAttribute('aria-current'),'true');
- fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:''}});fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));assert.deepEqual(b.calls[0].settingsPatch,{modelRoutes:{fast:null},startupView:'orb'});
+ fireEvent.change(v.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:''}});fireEvent.click(v.container.querySelector('#settings-save')!);await waitFor(()=>assert.equal(b.calls.length,1));// The keyless conversation provider was replaced by the first configured one when the page opened.
+ assert.deepEqual(b.calls[0].settingsPatch,{cascadedLlmModels:{qwen:'catalog-model'},cascadedLlmProvider:'qwen',modelRoutes:{conversationText:{provider:'qwen',model:'catalog-model'},fast:null},startupView:'orb'});
 })
 
 test('leaving an untouched idle input does not create a settings draft',async()=>{
@@ -174,7 +271,8 @@ test('configured StepFun survives the real settings controller and is selectable
 test('all settings categories have decorative Lucide icons and permission rows share their cards',async()=>{
  const b=bridge(base({focusCategory:'permissions'}));(b.bridge as any).welcome={get:async()=>({permissions:{microphone:'granted',screen:'granted',accessibility:'granted'}}),onChanged:()=>()=>{}};
  const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal(v.container.querySelector('#category-permissions')?.getAttribute('aria-current'),'true'));
- const tabs=[...v.container.querySelectorAll('.settings-nav .nav-item')];assert.equal(tabs.length,SETTINGS_CATEGORIES.length);for(const tab of tabs)assert.ok(tab.querySelector('svg[aria-hidden="true"]'),tab.textContent??'category');
+ const tabs=[...v.container.querySelectorAll('.settings-nav .nav-item')];// 体验码 appears only when the build ships experience Spaces; this bridge has none.
+ assert.equal(tabs.length,SETTINGS_CATEGORIES.filter(c=>c.id!=='experience').length);assert.equal(v.container.querySelector('#category-experience'),null);for(const tab of tabs)assert.ok(tab.querySelector('svg[aria-hidden="true"]'),tab.textContent??'category');
  await waitFor(()=>assert.equal(v.container.querySelectorAll('.permission-icon svg').length,3));
  const permissionActions=v.container.querySelector('#desktop-permissions-section .permission-actions');assert.ok(permissionActions,'permission note and refresh share one action row');assert.ok(permissionActions!.querySelector('.permission-note'));assert.ok(within(permissionActions as HTMLElement).getByRole('button',{name:'重新检查权限'}));
  const states=[...v.container.querySelectorAll('#desktop-permissions-section .permission-state')];assert.equal(states.length,3);assert.ok(states.every(node=>node.getAttribute('data-status')));
@@ -236,4 +334,40 @@ test('display settings render one label, select and hint per row without nested 
  for(const row of rows){assert.equal(row.querySelectorAll('label').length,1);assert.equal(row.querySelectorAll('select').length,1);assert.equal(row.querySelectorAll('small').length,1)}
  assert.deepEqual(rows.map(r=>r.querySelector('label')!.textContent),['工作步骤展示','工作步骤收起时机'])
  assert.deepEqual([...section.querySelectorAll('#display-steps option')].map(o=>(o as HTMLOptionElement).value),['compact','standard','detailed'])
+})
+
+const personas=[{id:'ada',name:'Ada',occupation:'Engineer',avatar:null},{id:'ben',name:'Ben',occupation:'Writer',avatar:null}]
+function experienceBridge(overrides:any={}){const b=bridge(base({focusCategory:'experience'}));let state:any={available:true,active:null,personas},lists=0;const experience={list:async()=>{lists++;return state},onChanged:()=>()=>{},redeem:async()=>{},select:async(id:any)=>(state={...state,active:id}),...overrides};return {bridge:{...b.bridge,experience},lists:()=>lists}}
+test('experience Spaces read their state once and tell loading apart from unavailable',async()=>{
+ let resolve:any;const b=experienceBridge({list:()=>new Promise(done=>{resolve=done})}),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(v.container.querySelector('#experience-section .hint')?.textContent,'正在读取…'));
+ const tabStops=()=>[...v.container.querySelectorAll<HTMLElement>('.settings-nav .nav-item')].filter(item=>item.tabIndex===0).map(item=>item.id);
+ assert.deepEqual(tabStops(),['category-general'],'the nav keeps a tab stop while its category is hidden');
+ fireEvent.keyDown(v.container.querySelector('#category-general')!,{key:'ArrowDown'});assert.deepEqual(tabStops(),['category-diary']);
+ v.unmount();
+ const absent=experienceBridge({list:async()=>({available:false})}),w=render(<SettingsApp bridge={absent.bridge}/>);
+ await waitFor(()=>assert.match(w.container.querySelector('#experience-section .hint')?.textContent??'',/当前版本没有提供体验服务/));
+ resolve({available:false});w.unmount();
+ const broken=experienceBridge({list:async()=>{throw Error('offline')}}),x=render(<SettingsApp bridge={broken.bridge}/>);
+ await waitFor(()=>assert.match(x.container.querySelector('#experience-section .hint')?.textContent??'',/当前版本没有提供体验服务/));x.unmount();
+ const ready=experienceBridge(),y=render(<SettingsApp bridge={ready.bridge}/>);
+ await waitFor(()=>assert.equal(y.getAllByRole('radio').length,3));assert.equal(ready.lists(),1);
+})
+test('a failed Space switch reports beside the Spaces and never as a code result',async()=>{
+ const b=experienceBridge({select:async()=>{throw Error('busy')},redeem:async()=>{throw Error('bad code')}}),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(v.getAllByRole('radio').length,3));
+ const [code,spaces]=[...v.container.querySelectorAll('.experience-block')];
+ fireEvent.click(v.getByText('Ada').closest('button')!);await waitFor(()=>assert.match(spaces.querySelector('.experience-message')?.textContent??'',/切换失败/));
+ assert.equal(code.querySelector('.experience-message'),null);
+ fireEvent.change(v.container.querySelector('#experience-code')!,{target:{value:'code'}});fireEvent.click(v.getByText('验证'));
+ await waitFor(()=>assert.match(code.querySelector('.experience-message')?.textContent??'',/没有验证成功/));assert.equal(spaces.querySelector('.experience-message'),null)
+})
+test('Space radios have one tab stop and arrow keys switch with wrap-around',async()=>{
+ const b=experienceBridge(),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(v.getAllByRole('radio').length,3));
+ const radios=()=>v.getAllByRole('radio') as HTMLButtonElement[],checked=()=>radios().findIndex(radio=>radio.getAttribute('aria-checked')==='true'),stops=()=>radios().map(radio=>radio.tabIndex);
+ assert.deepEqual(stops(),[0,-1,-1]);radios()[0].focus();
+ fireEvent.keyDown(radios()[0],{key:'ArrowUp'});await waitFor(()=>assert.equal(checked(),2));assert.deepEqual(stops(),[-1,-1,0]);assert.equal(document.activeElement,radios()[2]);
+ fireEvent.keyDown(radios()[2],{key:'ArrowRight'});await waitFor(()=>assert.equal(checked(),0));assert.equal(document.activeElement,radios()[0]);
+ fireEvent.keyDown(radios()[0],{key:'ArrowDown'});await waitFor(()=>assert.equal(checked(),1))
 })

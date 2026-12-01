@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,11 +9,11 @@ import 'package:nova_mobile/context/profile_generation_coordinator.dart';
 import 'package:nova_mobile/ui/profile_generation_status.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/context/local_publication.dart';
-import 'package:nova_mobile/personal/models.dart';
-import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/local_profile_results.dart';
-import 'package:nova_mobile/ui/workbench_page.dart';
+import 'package:nova_mobile/context/profile_stage_events.dart';
+import 'package:nova_mobile/ui/nova_progress_line.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
+import 'nova_progress_line_test.dart' show coordinator;
 
 class ReadyHost extends FeishuHost {
   ReadyHost(SourceStore sources) : super(sources: sources) {
@@ -510,7 +511,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Grounded profile'), findsOneWidget);
-        expect(find.text('部分内容'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('timeline-updated-info')),
+          findsOneWidget,
+        );
         expect(find.textContaining('近况可能不完整'), findsNothing);
         expect(find.textContaining('已整理 2 / 10 条消息'), findsNothing);
         await tester.ensureVisible(find.text('整理范围'));
@@ -618,16 +622,21 @@ void main() {
                 : 'Retained profile content.';
             expect(find.text(text), findsOneWidget);
             expect(
-              find.textContaining(language == 'zh' ? '最近成功整理' : 'Updated ·'),
-              findsOneWidget,
+              tester
+                  .widget<Text>(
+                    find.byKey(const ValueKey('timeline-updated-label')),
+                  )
+                  .data,
+              contains(language == 'zh' ? '更新' : 'Updated'),
             );
+            expect(find.textContaining('最近成功整理'), findsNothing);
             expect(
               find.text(language == 'zh' ? '历史结果' : 'Saved'),
-              findsOneWidget,
+              findsNothing,
             );
             expect(
               find.text(language == 'zh' ? '部分内容' : 'Partial'),
-              findsOneWidget,
+              findsNothing,
             );
             expect(find.byType(ProfileGenerationStatus), findsOneWidget);
             expect(
@@ -699,6 +708,29 @@ void main() {
               ),
               findsOneWidget,
             );
+            await tester.ensureVisible(
+              find.byKey(const ValueKey('timeline-updated-info')),
+            );
+            await tester.tap(
+              find.byKey(const ValueKey('timeline-updated-info')),
+            );
+            await tester.pump();
+            expect(
+              find.textContaining(
+                language == 'zh'
+                    ? '之前整理的结果'
+                    : 'an earlier run',
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.textContaining(
+                language == 'zh'
+                    ? '有部分消息还没整理进来'
+                    : 'Some messages are not included yet',
+              ),
+              findsOneWidget,
+            );
             expect(find.text(text), findsOneWidget);
             expect(tester.takeException(), isNull);
             await tester.pumpWidget(const SizedBox());
@@ -740,7 +772,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(host.ready, false);
     expect(find.text('Retained timeline content.'), findsOneWidget);
-    expect(find.text('还没有近况'), findsNothing);
+    expect(find.text('这里还空空如也'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     host.dispose();
     publication.dispose();
@@ -808,12 +840,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('无法读取此前生成的资料'), findsOneWidget);
-    expect(find.text('还没有近况'), findsNothing);
+    expect(find.text('这里还空空如也'), findsNothing);
     repository.fail = false;
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
     expect(find.text('无法读取此前生成的资料'), findsNothing);
-    expect(find.text('还没有近况'), findsOneWidget);
+    expect(find.text('这里还空空如也'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     host.dispose();
     publication.dispose();
@@ -847,16 +879,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('此设备此前生成的资料无法显示'), findsOneWidget);
-      expect(find.text('还没有近况'), findsNothing);
+      expect(find.text('这里还空空如也'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       host.dispose();
       publication.dispose();
     },
   );
 
-  testWidgets('timeline empty state shows the supplied hint and action', (
-    tester,
-  ) async {
+  testWidgets('empty timeline invites connecting a source', (tester) async {
     final sources = SourceStore(MemoryLifePersistence());
     final host = RestoredHost(sources);
     final publication = LocalPublicationContext(MemoryLifePersistence());
@@ -886,22 +916,22 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Nothing here yet'), findsOneWidget);
     expect(
       find.text(
-        'Connect a source in Connectors and your updates will appear here.',
+        'Connect your calendar, and Nova will gather what you’ve been up to here.',
       ),
       findsOneWidget,
     );
-    await tester.tap(find.text('Open connectors'));
+    await tester.tap(find.text('Connect'));
     expect(opened, 1);
     await tester.pumpWidget(const SizedBox());
     host.dispose();
     publication.dispose();
   });
 
-  testWidgets('compact empty state shows the supplied hint and action', (
-    tester,
-  ) async {
+  testWidgets('with the progress line shown, an empty timeline still invites, '
+      'except while a card is being written', (tester) async {
     final sources = SourceStore(MemoryLifePersistence());
     final host = RestoredHost(sources);
     final publication = LocalPublicationContext(MemoryLifePersistence());
@@ -911,28 +941,47 @@ void main() {
       publication,
       sources,
     );
-    var opened = 0;
+    final events = StreamController<ProfileStageEvent>.broadcast();
+    final generation = coordinator();
+    final progress = ProfileProgress(events.stream, generation);
+    Future<void> phase(ProfileGenerationPhase value) async {
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      generation
+        ..phase = value
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+    }
+
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: LocalProfileResults(
-            host: host,
-            publication: publication,
-            repository: repository,
-            kind: 'profile',
-            compact: true,
-            emptyHint: '打开连接器并连接数据源，之后会自动整理到这里。',
-            onOpenConnectors: () => opened++,
+          body: SingleChildScrollView(
+            child: LocalProfileResults(
+              host: host,
+              publication: publication,
+              repository: repository,
+              generation: generation,
+              progress: progress,
+              kind: 'timeline',
+            ),
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    expect(find.text('还没有个人介绍'), findsOneWidget);
-    expect(find.text('打开连接器并连接数据源，之后会自动整理到这里。'), findsOneWidget);
-    await tester.tap(find.text('打开连接器'));
-    expect(opened, 1);
+    await phase(ProfileGenerationPhase.paused);
+    expect(find.text('这里还空空如也'), findsOneWidget);
+    expect(find.text('和 Nova 聊聊、记下日程，整理好的近况会出现在这里。'), findsOneWidget);
+    expect(find.text('去连接'), findsNothing);
+    expect(find.text('已暂停整理'), findsNothing);
+    await phase(ProfileGenerationPhase.working);
+    expect(find.text('这里还空空如也'), findsNothing);
+    await phase(ProfileGenerationPhase.ready);
+    expect(find.text('这里还空空如也'), findsOneWidget);
+    expect(find.text('暂时没有可确认的近况'), findsNothing);
     await tester.pumpWidget(const SizedBox());
+    progress.dispose();
+    generation.dispose();
+    await events.close();
     host.dispose();
     publication.dispose();
   });
@@ -971,37 +1020,5 @@ void main() {
     restored.dispose();
     unrestored.dispose();
     publication.dispose();
-  });
-
-  testWidgets('an explicitly cleared introduction suppresses inferred about', (
-    tester,
-  ) async {
-    final store = PersonalStore(send: (_) => false)
-      ..restore(
-        PersonalSnapshot({
-          'revision': 1,
-          'life': {
-            'profile': {'version': 1, 'about': ''},
-          },
-        }),
-      );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: WorkbenchPage(
-            store: store,
-            page: 5,
-            onSettings: () {},
-            localProfile: (excludeAbout) =>
-                Text(excludeAbout ? 'explicit wins' : 'inferred about'),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('explicit wins'), findsOneWidget);
-    expect(find.text('inferred about'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-    store.dispose();
   });
 }

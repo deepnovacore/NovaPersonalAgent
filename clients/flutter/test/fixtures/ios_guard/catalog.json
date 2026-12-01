@@ -1,0 +1,333 @@
+{
+  "defaults": {
+    "llm": "qwen3.5-2b-mlx",
+    "asr": "sensevoice-small-int8",
+    "tts": "kokoro-zh-en-v1.1-int8"
+  },
+  "models": [
+    {
+      "id": "qwen3.5-0.8b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "kind": null,
+      "runsOnIos": false,
+      "ios": [
+        6,
+        6
+      ],
+      "iosFiles": [
+        "model.gguf"
+      ],
+      "iosDownloadBytes": 532517120,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "recommended",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "minicpm-v4.7-1b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "kind": null,
+      "runsOnIos": false,
+      "ios": [
+        6,
+        8
+      ],
+      "iosFiles": [
+        "model.gguf"
+      ],
+      "iosDownloadBytes": 672003680,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "supported",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "qwen3.5-2b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "kind": null,
+      "runsOnIos": false,
+      "ios": [
+        8,
+        8
+      ],
+      "iosFiles": [
+        "model.gguf"
+      ],
+      "iosDownloadBytes": 1280835840,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "unsupported",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "qwen3.5-2b-mlx",
+      "stage": "llm",
+      "engine": "mlx",
+      "kind": null,
+      "runsOnIos": true,
+      "ios": [
+        6,
+        8
+      ],
+      "iosFiles": [
+        "model.safetensors",
+        "config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "iosDownloadBytes": 2212592425,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "supported",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "qwen3.5-0.8b-mlx",
+      "stage": "llm",
+      "engine": "mlx",
+      "kind": null,
+      "runsOnIos": true,
+      "ios": [
+        6,
+        6
+      ],
+      "iosFiles": [
+        "model.safetensors",
+        "config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "iosDownloadBytes": 1021178307,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "recommended",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "minicpm-v4.7-1b-mlx",
+      "stage": "llm",
+      "engine": "mlx",
+      "kind": null,
+      "runsOnIos": true,
+      "ios": [
+        6,
+        8
+      ],
+      "iosFiles": [
+        "model.safetensors",
+        "config.json",
+        "jang_config.json",
+        "generation_config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "iosDownloadBytes": 2186308690,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "supported",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "gemma-4-e2b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "kind": null,
+      "runsOnIos": false,
+      "ios": [
+        8,
+        12
+      ],
+      "iosFiles": [
+        "model.gguf"
+      ],
+      "iosDownloadBytes": 2841481184,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "unsupported",
+        "8GB": "supported",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "qwen3.5-4b",
+      "stage": "llm",
+      "engine": "llama.cpp",
+      "kind": null,
+      "runsOnIos": false,
+      "ios": [
+        8,
+        12
+      ],
+      "iosFiles": [
+        "model.gguf"
+      ],
+      "iosDownloadBytes": 2740937888,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "unsupported",
+        "8GB": "supported",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      },
+      "contextTokens": 4096
+    },
+    {
+      "id": "sensevoice-small-int8",
+      "stage": "asr",
+      "engine": "sherpa-onnx",
+      "kind": "sense-voice",
+      "runsOnIos": true,
+      "ios": [
+        4,
+        6
+      ],
+      "iosFiles": [
+        "sense-voice.tar.bz2"
+      ],
+      "iosDownloadBytes": 163002883,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "supported",
+        "6GB": "recommended",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      }
+    },
+    {
+      "id": "paraformer-zh-en-streaming-int8",
+      "stage": "asr",
+      "engine": "sherpa-onnx",
+      "kind": "paraformer-streaming",
+      "runsOnIos": false,
+      "ios": [
+        4,
+        6
+      ],
+      "iosFiles": [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "tokens.txt"
+      ],
+      "iosDownloadBytes": 237202501,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "supported",
+        "6GB": "recommended",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      }
+    },
+    {
+      "id": "qwen3-asr-0.6b-int8",
+      "stage": "asr",
+      "engine": "sherpa-onnx",
+      "kind": "qwen3-asr",
+      "runsOnIos": false,
+      "ios": [
+        8,
+        8
+      ],
+      "iosFiles": [
+        "qwen3-asr.tar.bz2"
+      ],
+      "iosDownloadBytes": 878702423,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "unsupported",
+        "6GB": "unsupported",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      }
+    },
+    {
+      "id": "kokoro-zh-en-v1.1-int8",
+      "stage": "tts",
+      "engine": "sherpa-onnx",
+      "kind": "kokoro",
+      "runsOnIos": true,
+      "ios": [
+        4,
+        6
+      ],
+      "iosFiles": [
+        "kokoro.tar.bz2"
+      ],
+      "iosDownloadBytes": 147052523,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "supported",
+        "6GB": "recommended",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      }
+    },
+    {
+      "id": "matcha-zh-en",
+      "stage": "tts",
+      "engine": "sherpa-onnx",
+      "kind": "matcha",
+      "runsOnIos": false,
+      "ios": [
+        4,
+        4
+      ],
+      "iosFiles": [
+        "matcha.tar.bz2",
+        "vocos-16khz-univ.onnx"
+      ],
+      "iosDownloadBytes": 132916686,
+      "fit": {
+        "3GB": "unsupported",
+        "4GB": "recommended",
+        "6GB": "recommended",
+        "8GB": "recommended",
+        "12GB": "recommended",
+        "16GB": "recommended"
+      }
+    }
+  ]
+}

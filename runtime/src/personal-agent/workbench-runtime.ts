@@ -1,5 +1,6 @@
 import {emptyContextDependencies,mergeContextDependencies,type ContextDependencies} from './context-dependencies.js'
 import {memoryHostToolNames} from './conversation-tool-bridge.js'
+import {localModelToolAllowed} from './conversation-tool-policy.js'
 import {abortable} from '../core/camera-session.js'
 import type {RealtimeTelemetry} from '../realtime/telemetry.js'
 import {computerApplicationSchema} from './computer-use/contract.js'
@@ -7,6 +8,7 @@ import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import type {Conversation,ConversationRuntime,ConversationTurnContext} from './conversations.js'
 import type {PersonalAgentHost} from './host.js'
+import {identityContext} from '../composition/identity-context.js'
 import {mergeTurnText,type CascadedLlmFactory,type CascadedLlmSession,type CascadedLlmTool,type CascadedLlmInput} from '../realtime/cascaded/llm.js'
 import {LOCAL_TOOLS,executeLocalTool,isLocalTool,localPathEscapesProject,localToolArguments,projectResourceKey} from './local-tools.js'
 import {acquireTaskResources,taskResourcesBusy,taskResourcesUncertain,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
@@ -31,7 +33,7 @@ function withoutPendingMemory(inputs:readonly CascadedLlmInput[]):CascadedLlmInp
  })
 }
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
-export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
+export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;/** On-device model: only the local tool set (conversation-tool-policy). */localModel?:boolean;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
  const {conversation,host}=options,build=conversation.kind==='build',store=host.workbench
  const reasoningMode:'enabled'|'disabled'=options.reasoning===true?'enabled':'disabled'
  const approvalMode=():'ask'|'never'=>typeof options.approval==='function'?options.approval():options.approval
@@ -189,8 +191,10 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       state.inputs.push({kind:'host_context',content:JSON.stringify({purpose:'denial_resume',declined,instruction:DENIED_RESUME_INSTRUCTION})})
      }
     state.status='running';state.reason=null;state.assistant='';delete state.model_failure;await save()
-    const baseTools=build?[...toolBridge.tools.filter(tool=>tool.name!=='dispatch'),...LOCAL_TOOLS,finishTool]:[...toolBridge.tools.filter(tool=>toolBridge.readonlyNames.includes(tool.name)||memoryHostToolNames.has(tool.name)),publishTool]
-    const authorizedTools=[...baseTools,...(build?computerTools(true):[])]
+    const fullTools=build?[...toolBridge.tools.filter(tool=>tool.name!=='dispatch'),...LOCAL_TOOLS,finishTool]:[...toolBridge.tools.filter(tool=>toolBridge.readonlyNames.includes(tool.name)||memoryHostToolNames.has(tool.name)),publishTool]
+    // A local model keeps only the local tool set, and no computer use, which needs a vision model.
+    const baseTools=options.localModel===true?fullTools.filter(tool=>localModelToolAllowed(tool.name)):fullTools
+    const authorizedTools=[...baseTools,...(build&&options.localModel!==true?computerTools(true):[])]
     const allowed=new Set(authorizedTools.map(tool=>tool.name));if(allowed.size!==authorizedTools.length||authorizedTools.length>128)throw Error('workbench_tool_configuration')
     let toolRounds=0,finishedReply:string|undefined,denials=0,batchDenied=false,unknownCall:WorkbenchCall|undefined,leftoverCall:WorkbenchCall|undefined
      const deniedSteps:string[]=[]
@@ -399,7 +403,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       state.pending_calls=[];await save()
      }
      if(toolRounds>=turnToolLimit){state.status='paused';state.reason='round_limit';reasonDetail=build?copy.roundLimitShort(state.calls.filter(call=>call.state==='completed').length):null;await save();return {assistant:roundLimitReply()}}
-     const enabled=computerState(),tools=[...baseTools,...(enabled.enabled?computerTools(enabled.direct):[])]
+     const enabled=computerState(),tools=[...baseTools,...(enabled.enabled&&options.localModel!==true?computerTools(enabled.direct):[])]
      try{await authorizeContext(signal)}catch(error){
       signal.throwIfAborted()
       if(!build||!(error instanceof Error)||(error.message!=='context_authorization_changed'&&error.name!=='TimeoutError'))throw error
@@ -442,7 +446,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       state.thoughts=thoughts.slice(-MAX_WORKBENCH_THOUGHTS)
      }
      try{
-      for await(const event of llm.stream({language:options.language,previewText:true,reasoning:reasoningMode,inputs,tools,workspaceContext:enabled.enabled?[workspace,computerUseSkill(enabled.direct)].filter(Boolean).join('\n'):workspace,signal})){
+      for await(const event of llm.stream({language:options.language,previewText:true,reasoning:reasoningMode,inputs,tools,workspaceContext:enabled.enabled&&options.localModel!==true?[workspace,computerUseSkill(enabled.direct)].filter(Boolean).join('\n'):workspace,responseAdaptation:identityContext(host.modelIdentity()),signal})){
        if(event.kind==='reasoning_delta'){addThinking(event.text);signal.throwIfAborted();if(version!==runVersion)throw Error('build_stale');continue}
        signal.throwIfAborted();if(version!==runVersion)throw Error('build_stale')
        if(event.kind==='text_preview'||event.kind==='text_delta'){

@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'local_dialog.dart';
 import 'strings.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// iOS inset-grouped section in Nova colours.
 class NovaSection extends StatelessWidget {
@@ -13,7 +19,7 @@ class NovaSection extends StatelessWidget {
     this.footer,
     this.trailing,
     this.onHeaderTap,
-    this.surface = Nova.cell,
+    this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
   });
   final List<Widget> children;
@@ -22,14 +28,15 @@ class NovaSection extends StatelessWidget {
   final VoidCallback? onHeaderTap;
   final EdgeInsetsGeometry margin;
 
-  /// Row background; use [Nova.sheetCell] when the section sits on [Nova.sheet].
-  final Color surface;
+  /// Row background, [Nova.cell] by default; use [Nova.sheetCell] when the
+  /// section sits on [Nova.sheet].
+  final Color? surface;
   @override
   Widget build(BuildContext context) => CupertinoListSection.insetGrouped(
     backgroundColor: Colors.transparent,
     decoration: BoxDecoration(
-      color: surface,
-      borderRadius: BorderRadius.circular(12),
+      color: surface ?? Nova.cell,
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
     ),
     separatorColor: Nova.separator,
     margin: margin,
@@ -43,7 +50,7 @@ class NovaSection extends StatelessWidget {
                 Expanded(
                   child: Text(
                     header!,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: Nova.secondary,
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -56,10 +63,7 @@ class NovaSection extends StatelessWidget {
           ),
     footer: footer == null
         ? null
-        : Text(
-            footer!,
-            style: const TextStyle(color: Nova.secondary, fontSize: 13),
-          ),
+        : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13)),
     children: children,
   );
 }
@@ -73,35 +77,36 @@ class NovaTile extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.titleLines = 3,
-    this.surface = Nova.cell,
+    this.surface,
+    this.leadingSize = 26,
   });
   final String title;
   final Widget? subtitle, leading, trailing;
   final VoidCallback? onTap;
   final int titleLines;
-  final Color surface;
+  final Color? surface;
+
+  /// The box the leading widget is fitted into; [AppIconTile] rows use its
+  /// own size.
+  final double leadingSize;
   @override
   Widget build(BuildContext context) => CupertinoListTile(
-    backgroundColor: surface,
+    backgroundColor: surface ?? Nova.cell,
     backgroundColorActivated: Nova.cellPressed,
     padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 14, 11),
-    leadingSize: 26,
+    leadingSize: leadingSize,
     leadingToTitle: 12,
     leading: leading,
     title: Text(
       title,
       maxLines: titleLines,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Nova.text, fontSize: 16, height: 1.3),
+      style: TextStyle(color: Nova.text, fontSize: 16, height: 1.3),
     ),
     subtitle: subtitle == null
         ? null
         : DefaultTextStyle.merge(
-            style: const TextStyle(
-              color: Nova.secondary,
-              fontSize: 13,
-              height: 1.35,
-            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.35),
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             child: Padding(
@@ -130,7 +135,7 @@ class MetaLine extends StatelessWidget {
             TextSpan(
               text: part,
               style: urgent.contains(part)
-                  ? const TextStyle(color: Nova.amber)
+                  ? TextStyle(color: Nova.amber)
                   : null,
             ),
           ],
@@ -162,10 +167,10 @@ class RoundCheck extends StatelessWidget {
             height: 22,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: value ? Nova.mint : Colors.transparent,
+              color: value ? Nova.accent : Colors.transparent,
               border: Border.all(
                 color: value
-                    ? Nova.mint
+                    ? Nova.accent
                     : onChanged == null
                     ? Nova.tertiary
                     : Nova.secondary,
@@ -173,11 +178,7 @@ class RoundCheck extends StatelessWidget {
               ),
             ),
             child: value
-                ? const Icon(
-                    CupertinoIcons.checkmark,
-                    size: 15,
-                    color: Nova.ink,
-                  )
+                ? Icon(LucideIcons.check, size: 15, color: Nova.onAccent)
                 : null,
           ),
         ),
@@ -222,7 +223,7 @@ class _Ring extends CustomPainter {
         -math.pi / 2,
         math.pi * 2 * value,
         false,
-        paint..color = Nova.mint,
+        paint..color = Nova.accent,
       );
     }
   }
@@ -231,27 +232,76 @@ class _Ring extends CustomPainter {
   bool shouldRepaint(_Ring old) => old.value != value;
 }
 
-/// Quiet empty state inside a grouped list.
+/// Quiet empty state inside a grouped list. With a [title] it becomes a
+/// friendlier invitation: a bigger glyph, a line in Nova's voice, and up to
+/// two [actions] (the first filled, the rest as text buttons).
 class EmptyNote extends StatelessWidget {
-  const EmptyNote(this.text, {super.key, this.icon});
+  const EmptyNote(
+    this.text, {
+    super.key,
+    this.icon,
+    this.glyph,
+    this.title,
+    this.actions = const [],
+  });
   final String text;
   final IconData? icon;
+
+  /// Drawn in place of [icon].
+  final Widget? glyph;
+  final String? title;
+  final List<({String label, VoidCallback? onPressed})> actions;
+
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 28, 32, 24),
+    padding: title == null
+        ? const EdgeInsets.fromLTRB(32, 28, 32, 24)
+        : const EdgeInsets.fromLTRB(32, 40, 32, 28),
     child: Column(
       children: [
-        if (icon != null) Icon(icon, size: 30, color: Nova.tertiary),
-        if (icon != null) const SizedBox(height: 10),
+        if (glyph case final glyph?)
+          glyph
+        else if (icon != null)
+          Icon(icon, size: 30, color: Nova.tertiary),
+        if (icon != null || glyph != null)
+          SizedBox(height: title == null ? 10 : 16),
+        if (title case final title?) ...[
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Nova.text,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
         Text(
           text,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Nova.secondary,
-            fontSize: 14,
-            height: 1.45,
-          ),
+          style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.45),
         ),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (i, action) in actions.indexed)
+                i == 0
+                    ? FilledButton(
+                        onPressed: action.onPressed,
+                        child: Text(action.label),
+                      )
+                    : TextButton(
+                        onPressed: action.onPressed,
+                        child: Text(action.label),
+                      ),
+            ],
+          ),
+        ],
       ],
     ),
   );
@@ -286,43 +336,370 @@ class NovaSwitchRow extends StatelessWidget {
     required this.onChanged,
     this.subtitle,
     this.leading,
+    this.surface,
   });
   final String title;
   final String? subtitle;
   final Widget? leading;
+  final Color? surface;
   final bool value;
   final ValueChanged<bool>? onChanged;
   @override
   Widget build(BuildContext context) => NovaTile(
     title: title,
+    surface: surface,
     subtitle: subtitle == null ? null : Text(subtitle!),
     leading: leading,
     onTap: onChanged == null ? null : () => onChanged!(!value),
     trailing: CupertinoSwitch(
       value: value,
-      activeTrackColor: Nova.mint,
+      activeTrackColor: Nova.accent,
       onChanged: onChanged,
     ),
   );
 }
 
-/// Rounded coloured tile behind a row icon, like iOS Settings.
+/// Quiet recessed well behind a row icon.
+///
+/// Icons read in body ink on [Nova.inset]; pass [color] only when the row
+/// carries a meaning (danger, warning), which tints both icon and well.
 class NovaIconTile extends StatelessWidget {
-  const NovaIconTile(this.icon, {super.key, this.color = Nova.mint});
+  const NovaIconTile(this.icon, {super.key, this.color});
   final IconData icon;
-  final Color color;
+  final Color? color;
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(7),
+      color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
+      borderRadius: BorderRadius.circular(NovaRadius.control),
     ),
     child: SizedBox(
-      width: 26,
-      height: 26,
-      child: Icon(icon, size: 16, color: Nova.ink),
+      width: 30,
+      height: 30,
+      child: Icon(icon, size: 17, color: color ?? Nova.text),
     ),
   );
+}
+
+/// An iOS-style app icon: a continuous-corner square (22.5% radius) filled
+/// with one colour, its mark taking about 55% of it. A white square gets a
+/// hairline so it holds its edge on a light row. The colours are the
+/// service's own and stay the same in the dark palette.
+class AppIconTile extends StatelessWidget {
+  const AppIconTile({
+    super.key,
+    required this.color,
+    required this.child,
+    this.size = 30,
+    this.glyph = .55,
+  });
+
+  /// Calendar: the weekday in red over today's date, as of [now].
+  factory AppIconTile.calendar({
+    Key? key,
+    DateTime? now,
+    String language = 'zh',
+    double size = 30,
+  }) {
+    final day = now ?? DateTime.now();
+    final weekday = language == 'zh'
+        ? '周${const ['一', '二', '三', '四', '五', '六', '日'][day.weekday - 1]}'
+        : const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][day.weekday -
+              1];
+    return AppIconTile(
+      key: key,
+      color: _white,
+      size: size,
+      glyph: .82,
+      child: FittedBox(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              weekday,
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                color: Color(0xffd93a3f),
+                fontSize: 12,
+                height: 1.1,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Text(
+              '${day.day}',
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                color: Color(0xff1b2027),
+                fontSize: 31,
+                height: 1,
+                fontWeight: FontWeight.w300,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Photos: six translucent petals, drawn here rather than copied.
+  factory AppIconTile.photos({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: _white,
+    size: size,
+    glyph: .72,
+    child: const CustomPaint(painter: _FlowerPainter()),
+  );
+
+  factory AppIconTile.notifications({Key? key, double size = 30}) =>
+      AppIconTile(
+        key: key,
+        color: const Color(0xffe5484d),
+        size: size,
+        child: const CustomPaint(painter: _GlyphPainter(_Glyph.bell)),
+      );
+
+  /// Weather: a yellow sun behind a white cloud on blue sky.
+  factory AppIconTile.weather({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff3d8bf2),
+    size: size,
+    glyph: 1,
+    child: const CustomPaint(painter: _WeatherPainter()),
+  );
+
+  factory AppIconTile.search({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff2f62de),
+    size: size,
+    child: const CustomPaint(painter: _GlyphPainter(_Glyph.search)),
+  );
+
+  /// Amap: its brand blue with a white location pin.
+  factory AppIconTile.amap({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff1f6fff),
+    size: size,
+    child: const CustomPaint(painter: _GlyphPainter(_Glyph.pin)),
+  );
+
+  /// A custom MCP server, or adding one: a plug on grey.
+  factory AppIconTile.mcp({Key? key, double size = 30}) => AppIconTile(
+    key: key,
+    color: const Color(0xff656e79),
+    size: size,
+    child: const CustomPaint(painter: _GlyphPainter(_Glyph.plug)),
+  );
+
+  /// A service's own logo on white, the ground it is drawn for.
+  factory AppIconTile.asset(String asset, {Key? key, double size = 30}) =>
+      AppIconTile(
+        key: key,
+        color: _white,
+        size: size,
+        glyph: .8,
+        child: Image.asset(asset, filterQuality: FilterQuality.medium),
+      );
+
+  /// Any other row: a white symbol on [color].
+  factory AppIconTile.symbol(
+    IconData icon, {
+    Key? key,
+    Color color = const Color(0xff656e79),
+    double size = 30,
+  }) => AppIconTile(
+    key: key,
+    color: color,
+    size: size,
+    child: FittedBox(child: Icon(icon, color: _white)),
+  );
+
+  static const _white = Color(0xffffffff);
+  final Color color;
+  final Widget child;
+  final double size;
+
+  /// The share of the side the mark takes.
+  final double glyph;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox.square(
+      dimension: size,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: color,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(size * .225),
+            side: color == _white
+                ? const BorderSide(
+                    color: Color(0xffdde2ea),
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  )
+                : BorderSide.none,
+          ),
+        ),
+        child: ClipRSuperellipse(
+          borderRadius: BorderRadius.circular(size * .225),
+          child: Center(
+            child: SizedBox.square(dimension: size * glyph, child: child),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+enum _Glyph { bell, search, pin, plug }
+
+/// White line marks drawn on a 24-unit grid.
+class _GlyphPainter extends CustomPainter {
+  const _GlyphPainter(this.glyph);
+  final _Glyph glyph;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    Paint stroke(double width) => Paint()
+      ..color = const Color(0xffffffff)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final fill = Paint()..color = const Color(0xffffffff);
+    switch (glyph) {
+      case _Glyph.bell:
+        final body = Path()
+          ..moveTo(6, 8)
+          ..arcToPoint(const Offset(18, 8), radius: const Radius.circular(6))
+          ..cubicTo(18, 15, 21, 17, 21, 17)
+          ..lineTo(3, 17)
+          ..cubicTo(3, 17, 6, 15, 6, 8)
+          ..close();
+        canvas
+          ..drawPath(body, fill)
+          ..drawPath(body, stroke(1.6))
+          ..drawPath(
+            Path()
+              ..moveTo(10.3, 21)
+              ..arcToPoint(
+                const Offset(13.7, 21),
+                radius: const Radius.circular(1.94),
+                clockwise: false,
+              ),
+            stroke(1.6),
+          );
+      case _Glyph.search:
+        canvas
+          ..drawCircle(const Offset(11, 11), 7, stroke(2.4))
+          ..drawLine(
+            const Offset(20, 20),
+            const Offset(16.5, 16.5),
+            stroke(2.4),
+          );
+      case _Glyph.pin:
+        final pin = Path()
+          ..fillType = PathFillType.evenOdd
+          ..moveTo(20, 10)
+          ..cubicTo(20, 16, 12, 22, 12, 22)
+          ..cubicTo(12, 22, 4, 16, 4, 10)
+          ..arcToPoint(const Offset(20, 10), radius: const Radius.circular(8))
+          ..close()
+          ..addOval(Rect.fromCircle(center: const Offset(12, 10), radius: 3));
+        canvas.drawPath(pin, fill);
+      case _Glyph.plug:
+        final line = stroke(2.2);
+        canvas
+          ..drawLine(const Offset(12, 22), const Offset(12, 17), line)
+          ..drawLine(const Offset(9, 8), const Offset(9, 2), line)
+          ..drawLine(const Offset(15, 8), const Offset(15, 2), line)
+          ..drawPath(
+            Path()
+              ..moveTo(18, 8)
+              ..lineTo(18, 13)
+              ..arcToPoint(
+                const Offset(14, 17),
+                radius: const Radius.circular(4),
+              )
+              ..lineTo(10, 17)
+              ..arcToPoint(
+                const Offset(6, 13),
+                radius: const Radius.circular(4),
+              )
+              ..lineTo(6, 8)
+              ..close(),
+            line,
+          );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GlyphPainter old) => old.glyph != glyph;
+}
+
+/// Six overlapping translucent circles, multiplied where they meet.
+class _FlowerPainter extends CustomPainter {
+  const _FlowerPainter();
+  static const _petals = [
+    (20.0, 11.0, 0xfff6b73c),
+    (27.8, 15.5, 0xff7cc864),
+    (27.8, 24.5, 0xff3fb6c0),
+    (20.0, 29.0, 0xff4b7fe0),
+    (12.2, 24.5, 0xff9b6ad8),
+    (12.2, 15.5, 0xffec6a6a),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 40, size.height / 40);
+    for (final (x, y, color) in _petals) {
+      canvas.drawCircle(
+        Offset(x, y),
+        7,
+        Paint()
+          ..color = Color(color).withValues(alpha: .9)
+          ..blendMode = BlendMode.multiply,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FlowerPainter old) => false;
+}
+
+/// The whole tile on a 64-unit grid: the sun up left, a cloud in front.
+class _WeatherPainter extends CustomPainter {
+  const _WeatherPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 64, size.height / 64);
+    canvas.drawCircle(
+      const Offset(23, 23),
+      11,
+      Paint()..color = const Color(0xffffd24a),
+    );
+    // A 24-unit cloud scaled into the box 16…58.
+    canvas
+      ..translate(16, 16)
+      ..scale(42 / 24);
+    canvas.drawPath(
+      Path()
+        ..moveTo(17, 19)
+        ..lineTo(8, 19)
+        ..arcToPoint(
+          const Offset(9, 9.1),
+          radius: const Radius.circular(5),
+          largeArc: true,
+        )
+        ..arcToPoint(const Offset(19.5, 11), radius: const Radius.circular(5.5))
+        ..arcToPoint(const Offset(17, 19), radius: const Radius.circular(4))
+        ..close(),
+      Paint()..color = const Color(0xffffffff),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_WeatherPainter old) => false;
 }
 
 enum NovaTone { neutral, active, success, warning, danger }
@@ -335,7 +712,7 @@ class NovaStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (tone) {
-      NovaTone.active || NovaTone.success => Nova.mint,
+      NovaTone.active || NovaTone.success => Nova.accent,
       NovaTone.warning => Nova.amber,
       NovaTone.danger => Nova.red,
       NovaTone.neutral => Nova.secondary,
@@ -365,6 +742,7 @@ class NovaNotice extends StatelessWidget {
   const NovaNotice(this.text, {super.key, this.tone = NovaTone.danger});
   final String text;
   final NovaTone tone;
+
   @override
   Widget build(BuildContext context) {
     final color = tone == NovaTone.warning ? Nova.amber : Nova.red;
@@ -395,9 +773,11 @@ class NovaPage extends StatelessWidget {
     required this.body,
     this.actions,
     this.floatingActionButton,
+    this.leading,
   });
   final String title;
   final Widget body;
+  final Widget? leading;
   final List<Widget>? actions;
   final Widget? floatingActionButton;
   @override
@@ -406,6 +786,7 @@ class NovaPage extends StatelessWidget {
     appBar: AppBar(
       backgroundColor: Nova.sheet,
       centerTitle: true,
+      leading: leading,
       title: Text(
         title,
         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
@@ -417,7 +798,7 @@ class NovaPage extends StatelessWidget {
   );
 }
 
-/// Plain mint text action, iOS style.
+/// Plain accent text action, iOS style.
 class LinkAction extends StatelessWidget {
   const LinkAction(this.label, {super.key, this.onPressed, this.muted = false});
   final String label;
@@ -437,7 +818,7 @@ class LinkAction extends StatelessWidget {
             ? Nova.tertiary
             : muted
             ? Nova.secondary
-            : Nova.mint,
+            : Nova.accent,
       ),
     ),
   );
@@ -512,9 +893,9 @@ Future<String?> showNovaActions(
 }) => showCupertinoModalPopup<String>(
   context: context,
   builder: (context) => CupertinoTheme(
-    data: const CupertinoThemeData(
-      brightness: Brightness.light,
-      primaryColor: Nova.mint,
+    data: CupertinoThemeData(
+      brightness: Nova.dark ? Brightness.dark : Brightness.light,
+      primaryColor: Nova.accent,
     ),
     child: CupertinoActionSheet(
       title: title == null
@@ -548,43 +929,48 @@ Future<String?> editTextSheet(
   int lines = 1,
 }) async {
   final controller = TextEditingController(text: value);
+  final dirty = editedSince([controller]);
   final result = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SheetHeader(
-            title: title,
-            cancel: tr(language, 'Cancel'),
-            done: tr(language, 'Save'),
-            onDone: () => Navigator.pop(context, controller.text.trim()),
-          ),
-          // Header stays pinned; the field scrolls when the keyboard leaves little room.
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-              child: TextField(
-                controller: controller,
-                autofocus: true,
-                maxLength: limit,
-                minLines: lines,
-                maxLines: math.max(lines, 6),
-                style: const TextStyle(fontSize: 16, height: 1.4),
-                decoration: InputDecoration(
-                  hintText: hint,
-                  counterStyle: const TextStyle(
-                    color: Nova.tertiary,
-                    fontSize: 12,
+    enableDrag: false,
+    builder: (context) => UnsavedGuard(
+      dirty: dirty,
+      language: language,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SheetHeader(
+              title: title,
+              cancel: tr(language, 'Cancel'),
+              done: tr(language, 'Save'),
+              onDone: () => Navigator.pop(context, controller.text.trim()),
+            ),
+            // Header stays pinned; the field scrolls when the keyboard leaves little room.
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                child: TextField(
+                  controller: controller,
+                  autofocus: true,
+                  maxLength: limit,
+                  minLines: lines,
+                  maxLines: math.max(lines, 6),
+                  style: const TextStyle(fontSize: 16, height: 1.4),
+                  decoration: InputDecoration(
+                    hintText: hint,
+                    counterStyle: TextStyle(color: Nova.tertiary, fontSize: 12),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -600,9 +986,13 @@ class SheetHeader extends StatelessWidget {
     required this.cancel,
     required this.done,
     this.onDone,
+    this.busy = false,
   });
   final String title, cancel, done;
   final VoidCallback? onDone;
+
+  /// While true the done action spins and cancel waits.
+  final bool busy;
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -621,10 +1011,13 @@ class SheetHeader extends StatelessWidget {
           children: [
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              onPressed: () => Navigator.pop(context),
+              onPressed: busy ? null : () => Navigator.pop(context),
               child: Text(
                 cancel,
-                style: const TextStyle(color: Nova.mint, fontSize: 17),
+                style: TextStyle(
+                  color: busy ? Nova.tertiary : Nova.accent,
+                  fontSize: 17,
+                ),
               ),
             ),
             Expanded(
@@ -640,19 +1033,153 @@ class SheetHeader extends StatelessWidget {
             ),
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              onPressed: onDone,
-              child: Text(
-                done,
-                style: TextStyle(
-                  color: onDone == null ? Nova.tertiary : Nova.mint,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              onPressed: busy ? null : onDone,
+              child: busy
+                  ? const CupertinoActivityIndicator(
+                      key: ValueKey('sheet.busy'),
+                    )
+                  : Text(
+                      done,
+                      style: TextStyle(
+                        color: onDone == null ? Nova.tertiary : Nova.accent,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
             ),
           ],
         ),
       ),
     ],
+  );
+}
+
+/// The composer's send key, shown only while there is something to send or
+/// stop: an empty composer leaves the row to typing and holding to talk.
+class ComposerSendKey extends StatelessWidget {
+  const ComposerSendKey({
+    super.key,
+    required this.visible,
+    required this.child,
+  });
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
+    // Only fades: the key is tappable from the frame it appears.
+    return AnimatedSwitcher(
+      duration: duration,
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: visible
+          ? KeyedSubtree(key: const ValueKey('send.visible'), child: child)
+          : const SizedBox.shrink(key: ValueKey('send.hidden')),
+    );
+  }
+}
+
+/// A chat message that offers copy, and regenerate where [onRegenerate] is
+/// given, when held. Messages carry no row of keys of their own.
+class MessageHold extends StatelessWidget {
+  const MessageHold({
+    super.key,
+    required this.copy,
+    required this.language,
+    required this.child,
+    this.onRegenerate,
+  });
+  final String copy;
+  final String language;
+  final VoidCallback? onRegenerate;
+  final Widget child;
+
+  String _t(String zh, String en) => language == 'zh' ? zh : en;
+
+  Future<void> _menu(BuildContext context, Offset at) async {
+    unawaited(HapticFeedback.mediumImpact());
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    Widget row(IconData icon, String label) => Row(
+      children: [
+        Icon(icon, size: 18, color: Nova.secondary),
+        const SizedBox(width: 12),
+        Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
+      ],
+    );
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        at & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      color: Nova.sheetCell,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      items: [
+        PopupMenuItem(
+          key: const ValueKey('message.copy'),
+          value: 'copy',
+          child: row(LucideIcons.copy, _t('复制', 'Copy')),
+        ),
+        if (onRegenerate != null)
+          PopupMenuItem(
+            key: const ValueKey('message.regenerate'),
+            value: 'regenerate',
+            child: row(LucideIcons.rotateCw, _t('重新生成', 'Regenerate')),
+          ),
+      ],
+    );
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: copy));
+        if (!context.mounted) return;
+        NovaFloatingNotice.show(
+          context,
+          title: _t('已复制', 'Copied'),
+          tone: NovaNoticeTone.success,
+          duration: const Duration(milliseconds: 1500),
+        );
+      case 'regenerate':
+        onRegenerate?.call();
+    }
+  }
+
+  /// The menu from the keyboard: beside the message's centre.
+  void _menuHere(BuildContext context) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    unawaited(_menu(context, box.localToGlobal(box.size.center(Offset.zero))));
+  }
+
+  @override
+  Widget build(BuildContext context) => FocusableActionDetector(
+    // Enter and Space activate by default; the menu key too.
+    shortcuts: const {
+      SingleActivator(LogicalKeyboardKey.contextMenu): ActivateIntent(),
+      SingleActivator(LogicalKeyboardKey.f10, shift: true): ActivateIntent(),
+    },
+    actions: {
+      ActivateIntent: CallbackAction<ActivateIntent>(
+        onInvoke: (_) {
+          _menuHere(context);
+          return null;
+        },
+      ),
+    },
+    child: Semantics(
+      onLongPressHint: onRegenerate == null
+          ? _t('复制', 'Copy')
+          : _t('复制或重新生成', 'Copy or regenerate'),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: (details) =>
+            unawaited(_menu(context, details.globalPosition)),
+        child: child,
+      ),
+    ),
   );
 }

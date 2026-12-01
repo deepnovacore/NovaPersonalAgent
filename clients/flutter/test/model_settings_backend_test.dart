@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/model_catalog.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/agent_core/provider_credentials.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 
@@ -104,6 +106,50 @@ void main() {
     },
   );
 
+  test(
+    'a saved key with no conversation model is proposed with its first model',
+    () async {
+      final settings = ModelSettings(native: _Native());
+      const endpoint = 'https://api.openai.com/v1';
+      final saved = await settings.credentials.save(
+        endpoint: endpoint,
+        key: 'only-key',
+      );
+      final conversation = await LocalModelSettingsBackend(settings).load();
+      expect(conversation.providerId, saved.id);
+      expect(conversation.endpoint, endpoint);
+      expect(conversation.model, 'gpt-4.1-mini');
+      // Nothing is written until the user confirms.
+      expect(await settings.readConversationDraft(), isNull);
+      // Information processing keeps following the conversation model.
+      final support = await LocalModelSettingsBackend(
+        settings,
+        support: true,
+      ).load();
+      expect(support.following, isTrue);
+      expect(support.providerId, isNull);
+    },
+  );
+
+  test(
+    'the first saved key wins over the default address and Ark gets no model',
+    () async {
+      final settings = ModelSettings(native: _Native());
+      final ark = await settings.credentials.save(
+        endpoint: 'https://ark.cn-beijing.volces.com/api/v3',
+        key: 'ark-key',
+      );
+      await settings.credentials.save(
+        endpoint: 'https://openrouter.ai/api/v1',
+        key: 'or-key',
+      );
+      final view = await LocalModelSettingsBackend(settings).load();
+      expect(view.providerId, ark.id);
+      // Ark needs the user's own model or ep- endpoint id.
+      expect(view.model, isEmpty);
+    },
+  );
+
   test('local view exposes selection and credential presence only', () async {
     final native = _Native();
     final settings = ModelSettings(native: native);
@@ -113,7 +159,8 @@ void main() {
     expect(initial.providers, isEmpty);
     expect(initial.allowKeyEntry, isFalse);
     expect(initial.customEndpoint, isFalse);
-    expect(initial.model, 'openai/gpt-4.1-mini');
+    // No key yet, so no provider's model is suggested.
+    expect(initial.model, isEmpty);
     expect(
       await backend.hasCredential(initial.providerId, initial.endpoint),
       false,
@@ -169,52 +216,52 @@ void main() {
   });
 
   test(
-    'same endpoint keys retain the selected reference in every model lane',
+    'a new key for a saved provider replaces it in every model lane',
     () async {
       final settings = ModelSettings(native: _Native());
       const endpoint = 'https://api.openai.com/v1';
-      final first = await settings.credentials.save(
-        endpoint: endpoint,
-        key: 'first',
-      );
       for (final support in [false, true]) {
-        final second = await settings.credentials.save(
+        final purpose = support
+            ? ModelPurpose.support
+            : ModelPurpose.conversationText;
+        final first = await settings.credentials.save(
           endpoint: endpoint,
-          key: 'second',
+          key: 'first',
         );
         final backend = LocalModelSettingsBackend(settings, support: support);
         await backend.load();
         await backend.save(
           ModelSettingsInput(
-            providerId: second.id,
+            providerId: first.id,
             endpoint: endpoint,
             model: 'chosen',
             protocol: ModelProtocol.chatCompletions,
           ),
         );
-        expect((await backend.load()).providerId, second.id);
-        expect(
-          (await settings.readForPurpose(
-            support ? ModelPurpose.support : ModelPurpose.conversationText,
-          ))!.key,
-          'second',
+        // Typed without naming the record: it still lands on the same one.
+        final second = await settings.credentials.save(
+          endpoint: endpoint,
+          key: 'second',
         );
+        expect(second.id, first.id);
+        expect((await backend.load()).providerId, first.id);
+        expect((await settings.readForPurpose(purpose))!.key, 'second');
         await backend.saveCredential(
-          ModelSettingsInput(
-            providerId: second.id,
+          const ModelSettingsInput(
+            providerId: null,
             endpoint: endpoint,
             model: '',
             protocol: ModelProtocol.chatCompletions,
-            newKey: 'second',
+            newKey: 'third',
           ),
         );
-        expect((await settings.credentials.get(first.id))!.key, 'first');
-        await settings.credentials.delete(second.id);
-        expect(await backend.hasCredential(second.id, endpoint), isFalse);
+        expect((await settings.credentials.list()).single.id, first.id);
+        expect((await settings.readForPurpose(purpose))!.key, 'third');
+        expect(await backend.savedProviders(), hasLength(1));
+        await settings.credentials.delete(first.id);
+        expect(await backend.hasCredential(first.id, endpoint), isFalse);
         await expectLater(
-          settings.readForPurpose(
-            support ? ModelPurpose.support : ModelPurpose.conversationText,
-          ),
+          settings.readForPurpose(purpose),
           throwsA(isA<AgentFailure>()),
         );
       }
@@ -431,6 +478,8 @@ void main() {
       expect(view.protocol, ModelProtocol.responses);
       expect(await backend.hasCredential(null, view.endpoint), true);
       await settings.credentials.delete(credential.id);
+      // A key saved for the endpoint again is a new record: the deleted
+      // reference stays unresolvable rather than binding to it.
       await settings.credentials.save(
         endpoint: credential.endpoint,
         key: 'replacement',
@@ -451,4 +500,115 @@ void main() {
       expect((await backend.load()).following, true);
     },
   );
+
+  group('saved key labels', () {
+    const qwen = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+
+    test('a provider with one key keeps its plain name', () async {
+      final settings = ModelSettings(native: _Native());
+      await settings.credentials.save(endpoint: qwen, key: 'sk-only-key-a3f9');
+      final backend = LocalModelSettingsBackend(settings);
+      final saved = (await backend.savedProviders()).single;
+      expect(saved.labelFor('zh'), '阿里云百炼 (Qwen)');
+      expect(saved.labelFor('en'), 'Alibaba Bailian (Qwen)');
+      final view = await backend.load();
+      expect(view.providers.single.label('zh'), '阿里云百炼 (Qwen)');
+    });
+
+    test('typing a new key for a saved provider keeps one row', () async {
+      final settings = ModelSettings(native: _Native());
+      await settings.credentials.save(endpoint: qwen, key: 'sk-first-key-a3f9');
+      await settings.credentials.save(
+        endpoint: qwen,
+        key: 'sk-second-key-77b2',
+      );
+      await settings.credentials.save(
+        endpoint: 'https://api.deepseek.com',
+        key: 'sk-deepseek-1234',
+      );
+      final backend = LocalModelSettingsBackend(settings);
+      expect(
+        [for (final p in await backend.savedProviders()) p.labelFor('zh')],
+        ['阿里云百炼 (Qwen)', 'DeepSeek'],
+      );
+      expect(
+        [for (final p in (await backend.load()).providers) p.label('en')],
+        ['Alibaba Bailian (Qwen)', 'DeepSeek'],
+      );
+      expect(
+        (await settings.credentials.resolve(qwen))!.key,
+        'sk-second-key-77b2',
+      );
+    });
+
+    test(
+      'a migrated role suffix is dropped; a person\'s own label stays',
+      () async {
+        const relay = 'https://relay.example/v1';
+        const other = 'https://other.example/v1';
+        FlutterSecureStorage.setMockInitialValues({
+          ProviderCredentials.storageKey: jsonEncode({
+            'version': 1,
+            'credentials': [
+              {
+                'id': 'asr',
+                'endpoint': qwen,
+                'label': '阿里云百炼 (Qwen) · 语音识别',
+                'key': 'sk-speech-key-0001',
+              },
+              {
+                'id': 'mine',
+                'endpoint': relay,
+                'label': 'Relay · 工作用',
+                'key': 'sk-relay-aaaa-1111',
+              },
+              {
+                'id': 'old',
+                'endpoint': other,
+                'label': '$other · 语音识别',
+                'key': 'sk-other-bbbb-2222',
+              },
+            ],
+          }),
+        });
+        final rows = await LocalModelSettingsBackend(
+          ModelSettings(native: _Native()),
+        ).savedProviders();
+        expect(rows.map((p) => p.labelFor('zh')), [
+          '阿里云百炼 (Qwen)',
+          'Relay · 工作用',
+          other,
+        ]);
+        expect(rows.map((p) => p.labelFor('en')), [
+          'Alibaba Bailian (Qwen)',
+          'Relay · 工作用',
+          other,
+        ]);
+      },
+    );
+  });
+
+  test('a rejected model save leaves the shared key untouched', () async {
+    const endpoint = 'https://api.openai.com/v1';
+    const storage = FlutterSecureStorage();
+    final settings = ModelSettings(native: _Native());
+    await settings.credentials.save(endpoint: endpoint, key: 'working-key');
+    final before = await storage.read(key: ProviderCredentials.storageKey);
+    final backend = LocalModelSettingsBackend(settings);
+    await backend.load();
+    await expectLater(
+      backend.save(
+        const ModelSettingsInput(
+          providerId: 'openai',
+          endpoint: endpoint,
+          model: '',
+          protocol: ModelProtocol.chatCompletions,
+          newKey: 'replacement-key',
+        ),
+      ),
+      throwsA(isA<AgentFailure>()),
+    );
+    expect(await storage.read(key: ProviderCredentials.storageKey), before);
+    expect(await storage.read(key: ModelSettings.storageKey), isNull);
+  });
 }

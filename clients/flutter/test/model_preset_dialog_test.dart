@@ -64,8 +64,17 @@ Future<void> _open(
         body: Builder(
           builder: (context) => TextButton(
             onPressed: () => support
-                ? showLocalModelSettings(context, models, support: true)
-                : showProviderCredentials(context, models.credentials),
+                ? showLocalModelSettings(
+                    context,
+                    models,
+                    support: true,
+                    language: 'zh',
+                  )
+                : showProviderCredentials(
+                    context,
+                    models.credentials,
+                    language: 'zh',
+                  ),
             child: const Text('Open'),
           ),
         ),
@@ -119,8 +128,10 @@ void main() {
         endpoint: 'https://openrouter.ai/api/v1',
         key: 'support-key',
       );
-      expect(find.text('信息整理'), findsOneWidget);
-      expect(find.byKey(const ValueKey('support.follow')), findsOneWidget);
+      expect(find.text('记忆生成'), findsOneWidget);
+      // Following hides the form; turning it off chooses a separate route.
+      await tester.tap(find.byKey(const ValueKey('support.follow')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(

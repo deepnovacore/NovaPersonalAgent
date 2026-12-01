@@ -3,28 +3,31 @@
 <plist version="1.0">
 <dict>
 	<key>NovaPushKeychainGroup</key><string>$(AppIdentifierPrefix)$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
+	<key>NovaAppGroup</key><string>group.$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array><string>com.nova.mobile.schedule.refresh</string></array>
 	<key>UIBackgroundModes</key>
 	<array><string>fetch</string><string>audio</string></array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>NovaCore reads and updates your calendar for requests you make in the conversation.</string>
+	<string>When you ask about your schedule in a conversation, NearSide reads your calendar. It asks you before changing anything.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>When you ask NearSide to add something to your calendar, it asks you first, then creates the event.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>NovaCore reads and changes calendar events for tasks you explicitly approve.</string>
+	<string>When you ask about your schedule in a conversation, NearSide reads your calendar. It asks you before changing anything.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>NovaCore reads and updates your reminders for requests you make in the conversation.</string>
+	<string>When you ask about your reminders in a conversation, NearSide reads them. It asks you before changing anything.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>NovaCore reads and changes reminders for tasks you explicitly approve.</string>
+	<string>When you ask about your reminders in a conversation, NearSide reads them. It asks you before changing anything.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>NovaCore uses your microphone after you start voice or dictation.</string>
+	<string>NearSide uses the microphone only after you start a call or dictation.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>NovaCore uses the photo you choose as your pet avatar. The image stays on this device.</string>
+	<string>Photos you pick become your assistant&apos;s avatar, or are sent with a chat message to the model you chose. If you connect Photos, NearSide also tags your recent photos on this phone (scenes, dates, people and pet counts); the photos are never uploaded. To name places, coordinates are sent to Apple; you can turn that off.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>NovaCore</string>
+	<string>$(NOVA_DISPLAY_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -32,7 +35,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>NovaCore</string>
+	<string>$(NOVA_DISPLAY_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -83,7 +86,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Weather uses your approximate location while NearSide is open. It goes to Apple Weather, rounded to about a kilometer.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a Nova host pairing code.</string>
+	<string>Take a photo to send in chat, or scan a computer&apos;s pairing code.</string>
 </dict>
 </plist>

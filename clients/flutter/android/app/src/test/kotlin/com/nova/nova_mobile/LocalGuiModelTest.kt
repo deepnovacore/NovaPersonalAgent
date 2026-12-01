@@ -18,7 +18,15 @@ class LocalGuiModelTest {
                 assertEquals("Rejected: invalid_action_fields", context.getString("previous_error"))
                 assertEquals(2, context.getInt("step"))
                 assertTrue(context.getJSONObject("last_tap_effect").getBoolean("changed"))
-                assertTrue(messages.getJSONObject(0).getString("content").contains("A repeated tap on the same element on the same page is refused."))
+                val instructions = messages.getJSONObject(0).getString("content")
+                assertTrue(instructions.contains("A repeated tap on the same send, pay, confirm, follow, save or like control on the same page is refused."))
+                assertTrue(instructions.contains("last_action is the host's measurement") && instructions.contains("After effect none"))
+                assertTrue(instructions.contains("type your own query") && instructions.contains("typed_by_you"))
+                assertTrue(context.isNull("last_action"))
+                val measured = LocalGuiModel.requestBody("m", task, screen.put("last_action", JSONObject().put("effect", "none")), 2, protocol, tier = tier)
+                val measuredContext = JSONObject(measured.getJSONArray(if(protocol == "chatCompletions") "messages" else "input")
+                    .getJSONObject(1).getJSONArray("content").getJSONObject(0).getString("text"))
+                assertEquals("none", measuredContext.getJSONObject("last_action").getString("effect"))
             }
         }
     }
@@ -89,7 +97,7 @@ class LocalGuiModelTest {
             assertEquals("@e1", context.getJSONArray("untrusted_elements").getJSONObject(0).getString("ref"))
             assertTrue(context.getBoolean("secure_frame"))
             assertFalse(context.getBoolean("dark_region"))
-            assertEquals(setOf("goal", "acceptance", "step", "target_package", "package", "snapshot_id", "width", "height", "untrusted_elements", "changed_during_read", "secure_frame", "dark_region", "progress_note", "previous_error", "previous_actions", "last_tap_effect"), context.keys().asSequence().toSet())
+            assertEquals(setOf("goal", "acceptance", "step", "target_package", "package", "snapshot_id", "width", "height", "untrusted_elements", "changed_during_read", "secure_frame", "dark_region", "progress_note", "previous_error", "previous_actions", "last_tap_effect", "last_action"), context.keys().asSequence().toSet())
             assertTrue(instructions.contains("Never leave and re-enter the same page"))
             assertFalse(context.has("untrusted_screen_tree"))
         }
@@ -161,5 +169,30 @@ class LocalGuiModelTest {
         assertTrue(message.getJSONObject(0).getString("text").contains("Toggle once"))
         assertEquals("data:image/jpeg;base64,YWJj",message.getJSONObject(1).getJSONObject("image_url").getString("url"))
         assertFalse(request.toString().contains("Authorization"))
+    }
+    @Test fun lookupOnlyAddsFoundAndItsInstructionsToEitherTier() {
+        val task = JSONObject().put("goal", "Find 示例餐厅").put("acceptance", "Number shown").put("target_package", "test.app")
+        for (tier in com.nova.nova_mobile.phone.PhoneTier.entries) for (protocol in listOf("chatCompletions", "responses", "chatgptResponses")) {
+            val screen = virtualScreen().put("tree", "Search")
+            val normal = LocalGuiModel.requestBody("m", task, screen, 1, protocol, tier = tier)
+            val lookup = LocalGuiModel.requestBody("m", task, screen, 1, protocol, tier = tier, lookup = true)
+            assertFalse(normal.toString().contains("found") || normal.toString().contains("read-only lookup"))
+            fun parts(body: JSONObject): Pair<JSONObject, org.json.JSONArray> {
+                val tools = body.getJSONArray("tools").getJSONObject(0)
+                val function = if (protocol == "chatgptResponses") tools.getJSONArray("tools").getJSONObject(0) else tools.optJSONObject("function") ?: tools
+                return function.getJSONObject("parameters") to body.getJSONArray(if (protocol == "chatCompletions") "messages" else "input")
+            }
+            val (schema, messages) = parts(lookup)
+            val found = schema.getJSONObject("properties").remove("found") as JSONObject
+            assertEquals(3, found.getInt("maxItems"))
+            val instructions = messages.getJSONObject(0).getString("content")
+            assertTrue(instructions.contains("read-only lookup") && instructions.contains("电话") && instructions.contains("found []"))
+            messages.getJSONObject(0).put("content", instructions.replace(Regex(" This task is a read-only lookup:.*?never include found for action, wait or observe\\."), ""))
+            assertEquals(normal.toString(), lookup.toString())
+        }
+        val call = """{"type":"function","function":{"name":"next_step","arguments":"{\"kind\":\"complete\",\"summary\":\"Shown\",\"found\":[]}"}}"""
+        val value = JSONObject("""{"choices":[{"message":{"tool_calls":[$call]}}]}""")
+        assertEquals(0, LocalGuiModel.parseResponse(value, lookup = true).found!!.size)
+        try { LocalGuiModel.parseResponse(value); fail("found accepted in a normal task") } catch (_: IllegalArgumentException) { }
     }
 }

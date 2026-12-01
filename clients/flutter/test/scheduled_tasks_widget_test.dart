@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent_core/schedule_time.dart';
 import 'package:nova_mobile/personal/models.dart';
 import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/schedule_editor.dart';
@@ -21,6 +22,20 @@ final sample = <String, dynamic>{
     'search': false,
   },
 };
+
+/// The first run for a non-UTC zone needs the native calendar bridge.
+class FixedClock extends ScheduleClock {
+  @override
+  Future<Map<String, dynamic>?> next(
+    Map<String, dynamic> rule,
+    DateTime after,
+  ) async => {
+    'scheduled_at': '2026-10-13T01:00:00Z',
+    'local_date': '2026-10-13',
+    'local_time': rule['time'],
+  };
+}
+
 void main() {
   test(
     'old snapshots stay compatible and schedule references reject forged metadata',
@@ -107,15 +122,7 @@ void main() {
             'type': 'personal.result',
             'request_id': frame['request_id'],
             'ok': true,
-            'data': frame['method'] == 'schedules.preview'
-                ? {
-                    'next_slot': {
-                      'scheduled_at': '2026-10-13T01:00:00Z',
-                      'local_date': '2026-10-13',
-                      'local_time': '09:00',
-                    },
-                  }
-                : {'id': 'saved', 'revision': 1},
+            'data': {'id': 'saved', 'revision': 1},
           }),
         );
         return true;
@@ -126,7 +133,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ScheduleEditor(store: store, value: sample),
+          body: ScheduleEditor(
+            store: store,
+            value: sample,
+            clock: FixedClock(),
+          ),
         ),
       ),
     );
@@ -134,6 +145,10 @@ void main() {
     await tester.ensureVisible(find.text('Save schedule'));
     await tester.tap(find.text('Save schedule'));
     await tester.pumpAndSettle();
+    // The first run is computed on the phone; only the save is a command.
+    expect(calls.map((v) => v['method']).where((m) => m != 'state'), [
+      'schedules.create',
+    ]);
     final write = calls.singleWhere((v) => v['method'] == 'schedules.create');
     expect(
       (write['params']['input']['rule'] as Map)['timezone'],
@@ -161,11 +176,7 @@ void main() {
             'type': 'personal.result',
             'request_id': frame['request_id'],
             'ok': true,
-            'data': frame['method'] == 'schedules.preview'
-                ? {
-                    'next_slot': {'scheduled_at': '2026-10-18T09:00:00Z'},
-                  }
-                : {'id': 's', 'revision': 1},
+            'data': {'id': 's', 'revision': 1},
           }),
         );
         return true;
@@ -219,11 +230,7 @@ void main() {
             'request_id': frame['request_id'],
             'ok': frame['method'] != 'schedules.update',
             'error': 'stale_schedule',
-            'data': frame['method'] == 'schedules.preview'
-                ? {
-                    'next_slot': {'scheduled_at': '2026-10-13T01:00:00Z'},
-                  }
-                : {},
+            'data': {},
           }),
         );
         return true;
@@ -237,6 +244,7 @@ void main() {
           body: ScheduleEditor(
             store: store,
             value: {...sample, 'id': 's', 'revision': 1},
+            clock: FixedClock(),
           ),
         ),
       ),
@@ -267,21 +275,7 @@ void main() {
             'type': 'personal.result',
             'request_id': frame['request_id'],
             'ok': true,
-            'data': frame['method'] == 'schedules.history'
-                ? {
-                    'items': [
-                      {
-                        'run_id': 'r',
-                        'task_id': 'task',
-                        'claimed_at': '2026-10-12T01:00:00Z',
-                        'summary': {
-                          'outcome': 'completed',
-                          'text': 'A verified result',
-                        },
-                      },
-                    ],
-                  }
-                : item,
+            'data': {'id': 's', 'revision': 2},
           }),
         );
         return true;
@@ -294,8 +288,22 @@ void main() {
       'revision': 1,
       'schedules': {
         'items': [item],
-        'active_runs': [],
+        'runs': {
+          's': [
+            {
+              'run_id': 'r',
+              'schedule_id': 's',
+              'task_id': 'task',
+              'stage': 'terminal',
+              'claimed_at': '2026-10-12T01:00:00Z',
+              'summary': {'outcome': 'completed', 'text': 'A verified result'},
+            },
+          ],
+        },
       },
+      'tasks': [
+        {'id': 'task', 'goal': 'Read current priorities', 'phase': 'completed'},
+      ],
     });
     await tester.pumpWidget(
       MaterialApp(
@@ -316,8 +324,10 @@ void main() {
     await tester.ensureVisible(find.text('Pause schedule'));
     await tester.tap(find.text('Pause schedule'));
     await tester.pumpAndSettle();
-    expect(calls.any((call) => call['method'] == 'schedules.pause'), true);
-    expect(calls.any((call) => call['method'] == 'tasks.cancel'), false);
+    // Detail and history came from the snapshot; pause is the only command.
+    expect(calls.map((call) => call['method']).where((m) => m != 'state'), [
+      'schedules.pause',
+    ]);
   });
   testWidgets('schedule navigation fits a phone at large text sizes', (
     tester,

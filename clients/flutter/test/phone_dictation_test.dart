@@ -127,6 +127,37 @@ void main() {
     },
   );
   test(
+    'the meter follows captured audio and clears when capture ends',
+    () async {
+      Uint8List tone(int ms, int amplitude) {
+        final samples = Int16List(ms * 16)..fillRange(0, ms * 16, amplitude);
+        return samples.buffer.asUint8List();
+      }
+
+      var ticks = 0;
+      input.meter.addListener(() => ticks++);
+      await input.begin('zh');
+      expect(input.meter.levels, everyElement(0));
+      // Four 20 ms chunks make one 80 ms bar.
+      for (var i = 0; i < 3; i++) {
+        audio.pcm(tone(20, 3000));
+      }
+      expect(ticks, 0);
+      audio.pcm(tone(20, 3000));
+      expect(ticks, 1);
+      expect(input.meter.levels.last, closeTo(3000 / 32768 * 8, .01));
+      expect(input.meter.captured, const Duration(milliseconds: 80));
+      // One large chunk is as many bars as it lasts, and loud input is clamped.
+      audio.pcm(tone(160, 30000));
+      expect(input.meter.levels.last, 1);
+      expect(input.meter.captured, const Duration(milliseconds: 240));
+      expect(input.meter.levels.length, DictationMeter.bars);
+      await input.cancel();
+      expect(input.meter.levels, everyElement(0));
+      expect(input.meter.captured, Duration.zero);
+    },
+  );
+  test(
     'missing ASR settings never request microphone or use system recognition',
     () async {
       input.dispose();

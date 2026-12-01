@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../space/space_storage.dart';
@@ -33,20 +35,83 @@ class ProviderCredential {
 
 /// Device-wide API keys; model selections and OAuth accounts stay Space-scoped.
 class ProviderCredentials {
-  ProviderCredentials({this.storage = const FlutterSecureStorage()});
+  ProviderCredentials({
+    this.storage = const FlutterSecureStorage(),
+    this.readOnly = false,
+  });
   final FlutterSecureStorage storage;
+
+  /// For the headless scheduled-run engine. It runs in its own isolate, so the
+  /// queue below cannot order its writes against the app's: it never writes.
+  /// Migrations are applied in memory only, with the same outcome the app's own
+  /// merge reaches, and saving or deleting a key fails. The foreground app, the
+  /// only writer, persists the migrations.
+  final bool readOnly;
   static const storageKey = 'nova.provider-credentials.v1';
+
+  /// Set when [_mergeDuplicates] folded several keys into one; cleared by
+  /// [takeMergeNotice].
+  static const mergeNoticeKey = 'nova.provider-credentials.merged.v1';
+
+  /// `{droppedId: keeperId}` for keys [_mergeDuplicates] folded away, so a
+  /// setting another instance read before the merge still finds its key. No
+  /// other unknown id resolves: a deleted key's references fail closed.
+  static const aliasKey = 'nova.provider-credentials.aliases.v1';
+
+  /// The merge aliases of the latest [_run], persisted ones plus (read-only)
+  /// those computed in memory. [_run] calls are serialised, so this is the
+  /// map for the registry the running body sees.
+  Map<String, String> _aliases = {};
   static final Map<String, Future<void>> _tails = {};
 
-  Future<T> _run<T>(Future<T> Function(List<ProviderCredential>) body) {
+  /// Fires after any key is saved or removed, wherever in the app that was.
+  static final _changes = StreamController<void>.broadcast();
+  static Stream<void> get changes => _changes.stream;
+
+  static const _volcAsr = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
+  static const _volcTts =
+      'wss://openspeech.bytedance.com/api/v3/tts/bidirection';
+  static const volcengineAsrEndpoint = _volcAsr;
+  static const volcengineTtsEndpoint = _volcTts;
+  static const elevenLabsEndpoint = 'https://api.elevenlabs.io/v1';
+
+  /// True for endpoints that only speak speech (websocket, Volcengine,
+  /// ElevenLabs): they never offer a chat model. Groq, Together and Mistral
+  /// also serve speech but are chat providers too, so they are not covered.
+  static bool isSpeechEndpoint(String endpoint) =>
+      endpoint.startsWith('ws:') ||
+      endpoint.startsWith('wss:') ||
+      endpoint == _volcAsr ||
+      endpoint == _volcTts ||
+      endpoint == elevenLabsEndpoint;
+
+  /// Official scopes whose keys also work for a partner scope. Records keep
+  /// their own endpoint (so older builds still read them); a key saved for one
+  /// side is used by the other only when that side has none of its own.
+  static const _partners = {_volcAsr: _volcTts, _volcTts: _volcAsr};
+  static bool _covers(String stored, String scope) =>
+      stored == scope || _partners[scope] == stored;
+
+  /// [body] gets the migrated registry.
+  Future<T> _run<T>(Future<T> Function(List<ProviderCredential> entries) body) {
     final old = _tails[storageKey];
     Future<T> execute() async {
       try {
-        final records = await storage.readAll();
+        // [_migrate] records its setting rewrites here, so [_mergeDuplicates]
+        // sees the same settings whether or not they were written. Sorted by
+        // key: storage gives no stable order, and the order legacy keys are
+        // imported in decides which duplicate is kept, so every reader (the
+        // headless engine included) must import them in the same order.
+        final records = SplayTreeMap.of(await storage.readAll());
         final entries = _load(records[storageKey]);
+        _aliases = _loadAliases(records[aliasKey]);
         await _migrateRegistries(entries, records);
         await _migrate(entries, records);
+        await _mergeDuplicates(entries, records);
         return await body(entries);
+      } on AgentFailure catch (failure) {
+        if (failure.code == _readOnlyFailure) rethrow;
+        throw const AgentFailure('provider_credentials_unavailable');
       } catch (_) {
         throw const AgentFailure('provider_credentials_unavailable');
       }
@@ -100,6 +165,13 @@ class ProviderCredentials {
         normalized;
   }
 
+  static const _readOnlyFailure = 'provider_credentials_read_only';
+
+  /// Completes the one-time migrations. Anything that reads a stored setting
+  /// holding a credential id awaits this first, so the id it reads is one the
+  /// migrations have already settled.
+  Future<void> ensureMigrated() => _run((_) async {});
+
   Future<List<ProviderCredential>> list() =>
       _run((entries) async => List.unmodifiable(entries));
   Future<ProviderCredential?> get(String id) =>
@@ -107,14 +179,48 @@ class ProviderCredentials {
   Future<ProviderCredential?> resolve(
     String endpoint, {
     String? credentialId,
-  }) => _run((entries) async {
+  }) => _run(
+    (entries) async => _resolveIn(entries, endpoint, credentialId, _aliases),
+  );
+
+  static ProviderCredential? _resolveIn(
+    List<ProviderCredential> entries,
+    String endpoint,
+    String? credentialId,
+    Map<String, String> aliases,
+  ) {
     final scope = scopeForEndpoint(endpoint);
     if (credentialId != null) {
-      final selected = entries.where((e) => e.id == credentialId).firstOrNull;
-      return selected != null && selected.endpoint == scope ? selected : null;
+      // An id merged away (perhaps by another instance since it was read)
+      // means its keeper; any other missing id fails closed.
+      ProviderCredential? byId(String? id) =>
+          entries.where((e) => e.id == id).firstOrNull;
+      final selected = byId(credentialId) ?? byId(aliases[credentialId]);
+      return selected != null && _covers(selected.endpoint, scope)
+          ? selected
+          : null;
     }
-    return entries.where((e) => e.endpoint == scope).firstOrNull;
-  });
+    // Doubao recognition and synthesis accept one big-model speech key.
+    return entries.where((e) => e.endpoint == scope).firstOrNull ??
+        entries.where((e) => _covers(e.endpoint, scope)).firstOrNull;
+  }
+
+  /// Unreadable aliases read as none: they only ever widen what resolves.
+  static Map<String, String> _loadAliases(String? raw) {
+    if (raw == null) return {};
+    try {
+      return {
+        for (final e in (jsonDecode(raw) as Map).entries)
+          if (e.key is String && e.value is String)
+            e.key as String: e.value as String,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _writeAliases() =>
+      storage.write(key: aliasKey, value: jsonEncode(_aliases));
 
   Future<ProviderCredential> save({
     String? id,
@@ -122,27 +228,109 @@ class ProviderCredentials {
     required String key,
     String? label,
     ModelProtocol? protocol,
-  }) => _run((entries) async {
-    final scope = scopeForEndpoint(endpoint);
-    final old = entries.where((e) => e.id == id).firstOrNull;
-    final secret = key.isEmpty && old?.endpoint == scope ? old!.key : key;
-    _validateKey(secret);
-    if (id != null && old == null) {
+  }) async {
+    // The on-device model has no endpoint or key to keep. Checked before the
+    // registry is opened, which would report any failure as unavailable.
+    if (protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
+    return _save(id, endpoint, key, label, protocol);
+  }
+
+  Future<ProviderCredential> _save(
+    String? id,
+    String endpoint,
+    String key,
+    String? label,
+    ModelProtocol? protocol,
+  ) => _run((entries) async {
+    if (readOnly) throw const AgentFailure(_readOnlyFailure);
+    final (value, changed) = _saveIn(
+      entries,
+      id: id,
+      endpoint: endpoint,
+      key: key,
+      label: label,
+      protocol: protocol,
+    );
+    if (changed) await _write(entries);
+    return value;
+  });
+
+  /// Runs [body] on a staged copy of the registry: it saves and resolves keys
+  /// in memory, then calls [CredentialTransaction.commit] to store them all in
+  /// one write. If [body] fails after committing (say, writing the setting
+  /// that uses the keys), the previous registry is written back, best effort.
+  /// What [body] throws is rethrown unchanged.
+  Future<T> transaction<T>(
+    Future<T> Function(CredentialTransaction tx) body,
+  ) async {
+    if (readOnly) throw const AgentFailure(_readOnlyFailure);
+    (Object, StackTrace)? failure;
+    late T result;
+    await _run((entries) async {
+      final tx = CredentialTransaction._(this, List.of(entries));
+      try {
+        result = await body(tx);
+      } catch (error, trace) {
+        failure = (error, trace);
+        if (tx._wrote) {
+          try {
+            await _write(entries);
+          } catch (_) {}
+        }
+      }
+    });
+    if (failure case (final error, final trace)) {
+      Error.throwWithStackTrace(error, trace);
+    }
+    return result;
+  }
+
+  /// [save] on [entries] in memory; also says whether anything changed.
+  static (ProviderCredential, bool) _saveIn(
+    List<ProviderCredential> entries, {
+    String? id,
+    required String endpoint,
+    required String key,
+    String? label,
+    ModelProtocol? protocol,
+  }) {
+    // The on-device model has no endpoint or key to keep (also guards
+    // [CredentialTransaction.save], whose failures reach the caller as is).
+    if (protocol == ModelProtocol.local) {
+      throw const AgentFailure('invalid_model_settings');
+    }
+    final requested = scopeForEndpoint(endpoint);
+    final byId = entries.where((e) => e.id == id).firstOrNull;
+    if (id != null && byId == null) {
       throw const AgentFailure('provider_credential_missing');
     }
-    final duplicate = id == null
-        ? entries
-              .where((e) => e.endpoint == scope && e.key == secret)
-              .firstOrNull
-        : null;
+    // Editing a shared key from its partner side keeps the record where it is.
+    final scope = byId != null && _covers(byId.endpoint, requested)
+        ? byId.endpoint
+        : requested;
+    // One key per provider: a key typed for a provider that already has one
+    // replaces it in place, so every setting that refers to it keeps working.
+    final existing =
+        byId ?? entries.where((e) => e.endpoint == scope).firstOrNull;
+    if (entries.any((e) => e.endpoint == scope && e != existing)) {
+      throw const AgentFailure('provider_credential_conflict');
+    }
+    final secret = key.isEmpty && existing?.endpoint == scope
+        ? existing!.key
+        : key;
+    _validateKey(secret);
     // `chatgptResponses` is the ChatGPT account route (OAuth, a fixed
     // endpoint), never an API-key endpoint, so it is not recorded; the record
     // keeps whatever API it had before.
     final chosen = protocol == ModelProtocol.chatgptResponses ? null : protocol;
-    if (duplicate != null && (chosen == null || duplicate.protocol == chosen)) {
-      return duplicate;
+    if (id == null &&
+        existing != null &&
+        existing.key == secret &&
+        (chosen == null || existing.protocol == chosen)) {
+      return (existing, false);
     }
-    final existing = old ?? duplicate;
     final value = ProviderCredential(
       id: existing?.id ?? newSpaceId(),
       endpoint: scope,
@@ -158,14 +346,43 @@ class ProviderCredentials {
     } else {
       entries.add(value);
     }
-    await _write(entries);
-    return value;
+    return (value, true);
+  }
+
+  /// True once after older duplicate keys were merged, so the person can be
+  /// told; the flag is cleared as it is read. The flag is written before the
+  /// merged registry, so it survives a crash between the two; it is only
+  /// reported once the registry really holds one key per provider.
+  Future<bool> takeMergeNotice() => _run((entries) async {
+    if (readOnly || await storage.read(key: mergeNoticeKey) == null) {
+      return false;
+    }
+    final scopes = entries.map((e) => e.endpoint).toSet();
+    if (scopes.length != entries.length) return false;
+    await storage.delete(key: mergeNoticeKey);
+    return true;
   });
 
   Future<void> delete(String id) => _run((entries) async {
+    if (readOnly) throw const AgentFailure(_readOnlyFailure);
     entries.removeWhere((e) => e.id == id);
     await _write(entries);
+    // Ids merged into the deleted key go with it.
+    final before = _aliases.length;
+    _aliases.removeWhere((_, keeper) => keeper == id);
+    if (_aliases.length != before) await _writeAliases();
   });
+
+  /// Whether [key] can be stored, so a screen can name the problem before
+  /// saving ([_run] reports every failure inside it as unavailable).
+  static bool acceptsKey(String key) {
+    try {
+      _validateKey(key);
+      return true;
+    } on AgentFailure {
+      return false;
+    }
+  }
 
   static void _validateKey(String key) {
     if (key.trim().isEmpty ||
@@ -206,13 +423,16 @@ class ProviderCredentials {
       ? ModelProtocol.responses
       : null;
 
-  Future<void> _write(List<ProviderCredential> entries) => storage.write(
-    key: storageKey,
-    value: jsonEncode({
-      'version': 1,
-      'credentials': entries.map((e) => e.toJson()).toList(),
-    }),
-  );
+  Future<void> _write(List<ProviderCredential> entries) async {
+    await storage.write(
+      key: storageKey,
+      value: jsonEncode({
+        'version': 1,
+        'credentials': entries.map((e) => e.toJson()).toList(),
+      }),
+    );
+    _changes.add(null);
+  }
 
   Future<void> _migrateRegistries(
     List<ProviderCredential> entries,
@@ -233,7 +453,8 @@ class ProviderCredentials {
         }
       }
     }
-    // Preserve IDs and different keys for the same endpoint; routes keep their references.
+    // Preserve IDs; keys sharing an endpoint are merged by [_mergeDuplicates].
+    if (readOnly) return;
     await _write(entries);
     for (final key in oldKeys) {
       await storage.delete(key: key);
@@ -278,7 +499,14 @@ class ProviderCredentials {
               .firstOrNull;
           if (credential == null) {
             credential = ProviderCredential(
-              id: newSpaceId(),
+              // Never stored when read-only, so derived: the same legacy key
+              // gets the same id on every read.
+              id: readOnly
+                  ? sha256
+                        .convert(utf8.encode('$scope\n$secret'))
+                        .toString()
+                        .substring(0, 48)
+                  : newSpaceId(),
               endpoint: scope,
               label:
                   '${ModelPreset.forEndpoint(scope)?.name ?? scope} · $label',
@@ -314,10 +542,152 @@ class ProviderCredentials {
       }
       if (changed) rewrites[configKey] = value;
     }
+    for (final record in rewrites.entries) {
+      records[record.key] = jsonEncode(record.value);
+    }
+    if (readOnly) return;
     // Never remove a legacy secret until the full registry write has succeeded.
     if (registryChanged) await _write(entries);
     for (final record in rewrites.entries) {
       await storage.write(key: record.key, value: jsonEncode(record.value));
+    }
+  }
+
+  static bool _isModelConfig(String key) =>
+      key == 'nova.dart-model.v1' ||
+      key.startsWith('nova.dart-model.v1.space.');
+  static bool _isSupportConfig(String key) =>
+      key == 'nova.model-support.v1' ||
+      key.startsWith('nova.model-support.v1.space.');
+  static bool _isVoiceConfig(String key) =>
+      key == 'nova.voice.v1' || key.startsWith('nova.voice.v1.space.');
+  static const _voiceSlots = ['integrated', 'asr', 'tts', 'fastLlm'];
+
+  /// Older builds kept several keys per endpoint; now there is one. For each
+  /// endpoint the key a conversation model uses is kept (else the newest) and
+  /// every stored setting pointing at a dropped key is pointed at the keeper.
+  /// Settings are rewritten before the registry: the keeper is in both the old
+  /// and the new registry, so a crash at any point leaves every reference
+  /// valid, and the next run computes the same plan and finishes it.
+  /// [records] holds the settings as [_migrate] left them, written or not, so
+  /// a read-only run keeps the same keys as the app's own run.
+  Future<void> _mergeDuplicates(
+    List<ProviderCredential> entries,
+    Map<String, String> records,
+  ) async {
+    final groups = <String, List<ProviderCredential>>{};
+    for (final entry in entries) {
+      groups.putIfAbsent(entry.endpoint, () => []).add(entry);
+    }
+    if (groups.values.every((group) => group.length == 1)) return;
+    final configs = <String, Map<String, dynamic>>{};
+    for (final record in records.entries) {
+      if (!_isModelConfig(record.key) &&
+          !_isSupportConfig(record.key) &&
+          !_isVoiceConfig(record.key)) {
+        continue;
+      }
+      try {
+        configs[record.key] = jsonDecode(record.value) as Map<String, dynamic>;
+      } catch (_) {
+        // Unreadable settings hold no reference this can repair.
+      }
+    }
+    final chat = {
+      for (final config in configs.entries)
+        if (_isModelConfig(config.key)) config.value['credentialId'],
+    };
+    final keeperOf = <String, String>{};
+    for (final group in groups.values) {
+      if (group.length < 2) continue;
+      final keeper = group.lastWhere(
+        (e) => chat.contains(e.id),
+        orElse: () => group.last,
+      );
+      for (final entry in group) {
+        if (entry != keeper) keeperOf[entry.id] = keeper.id;
+      }
+    }
+    // Earlier aliases follow their keeper if it is dropped now.
+    _aliases = {
+      for (final alias in _aliases.entries)
+        alias.key: keeperOf[alias.value] ?? alias.value,
+      ...keeperOf,
+    };
+    if (readOnly) {
+      // Settings still naming a dropped key resolve to the keeper by alias.
+      entries.removeWhere((e) => keeperOf.containsKey(e.id));
+      return;
+    }
+    for (final config in configs.entries) {
+      var changed = false;
+      void repoint(Object? service) {
+        if (service is! Map<String, dynamic>) return;
+        final keeper = keeperOf[service['credentialId']];
+        if (keeper == null) return;
+        service['credentialId'] = keeper;
+        changed = true;
+      }
+
+      if (_isVoiceConfig(config.key)) {
+        _voiceSlots.map((slot) => config.value[slot]).forEach(repoint);
+      } else {
+        repoint(config.value);
+      }
+      if (changed) {
+        await storage.write(key: config.key, value: jsonEncode(config.value));
+      }
+    }
+    // The aliases and notice go first: written after the registry, a crash
+    // between the two would lose them for good, since the next run finds
+    // nothing to merge.
+    await _writeAliases();
+    await storage.write(key: mergeNoticeKey, value: '1');
+    entries.removeWhere((e) => keeperOf.containsKey(e.id));
+    await _write(entries);
+  }
+}
+
+/// A staged registry handed to [ProviderCredentials.transaction].
+class CredentialTransaction {
+  CredentialTransaction._(this._owner, this._entries);
+  final ProviderCredentials _owner;
+  final List<ProviderCredential> _entries;
+  var _changed = false, _wrote = false;
+
+  /// [ProviderCredentials.resolve] against the staged keys.
+  ProviderCredential? resolve(String endpoint, {String? credentialId}) =>
+      ProviderCredentials._resolveIn(
+        _entries,
+        endpoint,
+        credentialId,
+        _owner._aliases,
+      );
+
+  /// [ProviderCredentials.save] into the staged keys; nothing is stored yet.
+  ProviderCredential save({
+    String? id,
+    required String endpoint,
+    required String key,
+  }) {
+    final (value, changed) = ProviderCredentials._saveIn(
+      _entries,
+      id: id,
+      endpoint: endpoint,
+      key: key,
+    );
+    _changed |= changed;
+    return value;
+  }
+
+  /// Stores every staged change in one write.
+  Future<void> commit() async {
+    if (!_changed || _wrote) return;
+    _wrote = true;
+    try {
+      await _owner._write(_entries);
+    } catch (_) {
+      throw const AgentFailure('provider_credentials_unavailable');
     }
   }
 }

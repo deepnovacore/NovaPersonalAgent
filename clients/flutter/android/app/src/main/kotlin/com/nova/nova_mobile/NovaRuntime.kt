@@ -26,6 +26,9 @@ internal class NovaRuntime(context: Context) {
     private var controller: LocalAgentController? = null
     private val workspace = LinuxWorkspaceHost(app, engine.dartExecutor.binaryMessenger)
     private var push: NovaSpacePush? = null
+    private val nativeWorker = Executors.newCachedThreadPool()
+    private val events = LocalEventTools(app)
+    private val weather = NovaWeather(app)
 
     fun attachPush(activity: Activity): NovaSpacePush = (push ?: NovaSpacePush(activity, engine.dartExecutor.binaryMessenger).also { push = it })
         .also { it.attach(activity) }
@@ -49,6 +52,7 @@ internal class NovaRuntime(context: Context) {
         NovaSpaceScope.listen(this, updateScope)
         updateScope()
         MethodChannel(engine.dartExecutor.binaryMessenger,"nova/local_agent/v1").setMethodCallHandler { call,result ->
+            if (nativeTool(call.method, call.arguments as? String, result)) return@setMethodCallHandler
             try {
                 NovaSpaceScope.standalone()
                 check(controller != null) { "local_runtime_unavailable" }
@@ -113,8 +117,74 @@ internal class NovaRuntime(context: Context) {
                 workspace.dispose()
                 push?.close()
                 worker.shutdown()
+                nativeWorker.shutdown()
             }
         })
+    }
+    /**
+     * Calendar, permissions and weather: the same commands and reply shapes as
+     * the iOS LocalAgentHost. Answered off the main thread (a permission
+     * dialog or a position fix may take a while); true when [method] is one.
+     */
+    private fun nativeTool(method: String, arguments: String?, result: MethodChannel.Result): Boolean {
+        if (method !in setOf("permissionStatus", "requestPermission", "query", "save", "weatherNow", "weatherClear", "openAppSettings")) return false
+        val input = try { JSONObject(arguments ?: "{}") } catch (_: Exception) { JSONObject() }
+        nativeWorker.execute {
+            val reply: Result<Any> = runCatching {
+                NovaSpaceScope.standalone()
+                when (method) {
+                    "permissionStatus" -> NovaPermissions.statuses(app)
+                    "requestPermission" -> {
+                        val name = input.optString("permission")
+                        require(name in setOf("calendar", "notifications", "location")) { "invalid_permission" }
+                        val answered = java.util.concurrent.CountDownLatch(1)
+                        NovaPermissions.request(app, name) { _ -> answered.countDown() }
+                        if (!answered.await(120, java.util.concurrent.TimeUnit.SECONDS)) throw LocalEventException("permission_request_failed")
+                        NovaPermissions.statuses(app)
+                    }
+                    "query" -> {
+                        val scope = input.optString("scope")
+                        require(scope in setOf("calendar", "reminders")) { "invalid_native_scope" }
+                        try {
+                            events.permission(scope, input.optBoolean("request_permission", false))
+                            events.observe(scope, input)
+                        } catch (error: Exception) {
+                            JSONObject().put("scope", scope).put("available", false).put("error", (error as? LocalEventException)?.code ?: "native_query_failed")
+                        }
+                    }
+                    // The calendar_save tool, after the user confirmed it in chat.
+                    "save" -> {
+                        // Never prompts and never waits: Calendar must already be allowed
+                        // (calendar_list asks), so the write cannot outlive the chat's deadline.
+                        events.requireGranted()
+                        // The Space this save was admitted in, and a deadline well inside
+                        // the chat's 65 s tool timeout: both are checked again inside the
+                        // write lock, right before the provider batch.
+                        val admitted = NovaSpaceScope.standalone()
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 45_000L
+                        events.execute(input.getJSONObject("action"), input.optString("scope", "calendar")) {
+                            if (!NovaSpaceScope.isCurrent(admitted)) throw LocalEventException("space_changed")
+                            if (android.os.SystemClock.elapsedRealtime() > deadline) throw LocalEventException("save_timed_out")
+                        }
+                    }
+                    "openAppSettings" -> {
+                        app.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${app.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        JSONObject().put("opened", true)
+                    }
+                    "weatherNow" -> weather.now()
+                    else -> { weather.clear(); JSONObject().put("cleared", true) }
+                }
+            }
+            main.post {
+                reply.fold({ result.success(it.toString()) }, { error ->
+                    val code = (error as? LocalEventException)?.code ?: error.message?.takeIf { it.matches(Regex("[a-z_]{1,80}")) } ?: "native_operation_failed"
+                    android.util.Log.w("NovaLocalAgent", "$method failed: $code")
+                    result.error(code, code, null)
+                })
+            }
+        }
+        return true
     }
     private fun closeController() {
         controller?.let { current ->

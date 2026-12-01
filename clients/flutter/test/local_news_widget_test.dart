@@ -5,12 +5,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/personal/local_news.dart';
 import 'package:nova_mobile/personal/personal_store.dart';
+import 'package:nova_mobile/ui/news_interests.dart';
 import 'package:nova_mobile/ui/workbench_page.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'local_news_test.dart' show rss, source, now;
 
 void main() {
+  test('suggested topics lead with what the articles already cover', () {
+    final articles = [
+      {'title': 'New chips ship', 'summary': ''},
+      {'title': 'Climate deal', 'summary': 'Chips too'},
+    ];
+    final topics = newsSuggestedTopics(articles, ['climate'], count: 3);
+    expect(topics.first, 'chips');
+    expect(topics, isNot(contains('climate')));
+    expect(topics, hasLength(3));
+    expect(newsSuggestedTopics([], [], language: 'zh').first, 'AI');
+  });
+
   interestWidgetTests();
   for (final brightness in Brightness.values) {
     testWidgets(
@@ -69,7 +82,8 @@ void main() {
         await tester.tap(find.text('收藏'));
         await tester.pumpAndSettle();
         checkContrast();
-        expect(find.byTooltip('刷新'), findsOneWidget);
+        // Pull to refresh; the page has no refresh button.
+        expect(find.byTooltip('刷新'), findsNothing);
       },
     );
   }
@@ -179,7 +193,7 @@ void main() {
         (news.snapshot()['sources'] as List).map((s) => s['id']),
         publicNewsSources.where((s) => s.language == 'zh-CN').map((s) => s.id),
       );
-      expect(find.text('公开资讯 · 按时间排序'), findsOneWidget);
+      expect(find.text('最新'), findsOneWidget);
     },
   );
 }
@@ -219,22 +233,45 @@ void interestWidgetTests() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Interests'), findsOneWidget);
+      // The "+" at the end of the topic chips opens the editor.
+      await tester.tap(find.byTooltip('Add interest'));
+      await tester.pumpAndSettle();
+      expect(find.text('What do you want to follow?'), findsOneWidget);
       await tester.enterText(
         find.byKey(const ValueKey('news.interest.word')),
         'Gardening',
       );
-      await tester.tap(find.byTooltip('Add interest'));
+      await tester.tap(find.byTooltip('Add interest').last);
       await tester.pumpAndSettle();
       expect(
         (news.snapshot()['interests'] as List).single['text'],
         'Gardening',
       );
       expect(find.byType(InputChip), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('news.topic.Gardening')),
+        findsOneWidget,
+      );
       await tester.tap(find.byTooltip('Remove interest'));
       await tester.pumpAndSettle();
       expect(news.snapshot()['interests'], isEmpty);
       expect(news.snapshot()['enabled'], isTrue);
+
+      // A suggested topic is one tap away.
+      await tester.tap(find.byKey(const ValueKey('news.suggest:AI')));
+      await tester.pumpAndSettle();
+      expect((news.snapshot()['interests'] as List).single['text'], 'AI');
+      expect(find.byKey(const ValueKey('news.suggest:AI')), findsNothing);
+
+      // Long-pressing a topic chip on the page offers to stop following it.
+      Navigator.of(tester.element(find.byType(NewsInterests))).pop();
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byKey(const ValueKey('news.topic.AI')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stop following'));
+      await tester.pumpAndSettle();
+      expect(news.snapshot()['interests'], isEmpty);
+      expect(find.byKey(const ValueKey('news.topic.AI')), findsNothing);
     },
   );
 }

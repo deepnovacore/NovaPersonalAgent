@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
+import 'package:nova_mobile/agent_core/agent_workspace.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/schedule_repository.dart';
 import 'package:nova_mobile/agent_core/schedule_time.dart';
@@ -10,6 +12,7 @@ import 'package:nova_mobile/agent_core/scheduled_agent_runner.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/ui/artifacts_page.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/conversation_home.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
@@ -44,6 +47,8 @@ Widget _home(
   String? activeConversationId,
   ValueChanged<String>? onOpen,
   VoidCallback? onNew,
+  AgentWorkspace? workspace,
+  ValueChanged<String>? onCreateArtifact,
 }) => MaterialApp(
   home: Scaffold(
     body: ConversationHome(
@@ -53,9 +58,17 @@ Widget _home(
       activeConversationId: activeConversationId,
       onOpen: onOpen ?? (_) {},
       onNew: onNew ?? () {},
+      workspace: workspace,
+      onCreateArtifact: onCreateArtifact,
     ),
   ),
 );
+
+class _EmptyWorkspace extends AgentWorkspace {
+  _EmptyWorkspace() : super(Directory('/unused-home-workspace'));
+  @override
+  Future<List<WorkspaceArtifact>> listArtifacts() async => const [];
+}
 
 Future<ScheduledAgentRunner> _runner() async {
   final life = LifeHost(
@@ -112,7 +125,7 @@ void main() {
       addTearDown(host.dispose);
       await tester.pumpWidget(_home(host));
       expect(find.text('新的对话'), findsNothing);
-      expect(find.text('独立的事，在这里处理'), findsOneWidget);
+      expect(find.text('想专门办的事，放这儿'), findsOneWidget);
       expect(store.conversations, hasLength(3));
       await store.append(first, {
         'role': 'user',
@@ -123,7 +136,7 @@ void main() {
       expect(find.text('Synthetic first message'), findsWidgets);
       expect(find.byType(NovaTile), findsOneWidget);
       expect(find.text('今天'), findsOneWidget);
-      expect(find.text('独立的事，在这里处理'), findsNothing);
+      expect(find.text('想专门办的事，放这儿'), findsNothing);
       expect(store.conversations, hasLength(3));
       await tester.pumpWidget(const SizedBox());
     },
@@ -230,6 +243,71 @@ void main() {
     },
   );
 
+  testWidgets('three segments switch, and artifacts wait for the workspace', (
+    tester,
+  ) async {
+    final store = await _openStore([
+      _conversation('chat:a', 'Morning plan', [
+        _message('user', 'Morning plan', DateTime.now()),
+      ]),
+    ]);
+    final host = AgentCoreHost(store: store, settings: ModelSettings());
+    addTearDown(host.dispose);
+    await tester.pumpWidget(_home(host));
+    for (final label in ['全部', '定时', '作品']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.tap(find.text('作品'));
+    await tester.pumpAndSettle();
+    expect(find.text('作品尚未就绪'), findsOneWidget);
+    expect(find.byType(NovaTile), findsNothing);
+    final drafts = <String>[];
+    await tester.pumpWidget(
+      _home(host, workspace: _EmptyWorkspace(), onCreateArtifact: drafts.add),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('作品尚未就绪'), findsNothing);
+    expect(find.byType(ArtifactsPage), findsOneWidget);
+    // A kind filters; an empty one offers to make one.
+    await tester.tap(find.text('表格'));
+    await tester.pumpAndSettle();
+    expect(drafts, isEmpty);
+    await tester.tap(find.text('让 Nova 做一个'));
+    expect(drafts, ['帮我做一个表格：']);
+    await tester.tap(find.text('定时'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtifactsPage), findsNothing);
+    expect(find.text('定时任务尚未就绪'), findsOneWidget);
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NovaTile), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a Space client still has no phone-only segments', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationHome(
+            changes: ValueNotifier(0),
+            conversations: () => [
+              {'id': 'chat:a', 'title': 'On the computer', 'preview': 'x'},
+            ],
+            showSchedules: false,
+            onNew: null,
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('On the computer'), findsOneWidget);
+    for (final label in ['全部', '定时', '作品']) {
+      expect(find.text(label), findsNothing);
+    }
+  });
+
   testWidgets('the schedules segment embeds the phone scheduler page', (
     tester,
   ) async {
@@ -249,9 +327,9 @@ void main() {
     expect(find.byType(AppBar), findsNothing);
     expect(find.text('手机定时任务'), findsNothing);
     expect(find.text('定时任务尚未就绪'), findsNothing);
-    // The list and the create action survive the embedded layout.
-    expect(find.textContaining('任务由这台手机负责执行'), findsOneWidget);
-    expect(find.byTooltip('新建定时任务'), findsOneWidget);
+    // The list and the manual entry survive the embedded layout.
+    expect(find.textContaining('到点由这台手机去做'), findsNothing);
+    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -265,7 +343,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsOneWidget);
     expect(find.text('手机定时任务'), findsOneWidget);
-    expect(find.byTooltip('新建定时任务'), findsOneWidget);
+    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

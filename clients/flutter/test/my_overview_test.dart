@@ -1,70 +1,96 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/diary_page.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
+import 'package:nova_mobile/ui/profile/profile_page.dart';
+import 'package:nova_mobile/ui/profile/profile_view.dart';
 
 void main() {
-  testWidgets(
-    'overview shows saved content, filters completed goals and routes previews',
-    (tester) async {
-      var opened = -1;
-      final life = <String, dynamic>{
-        'profile': {'about': 'I build useful tools.', 'version': 1},
-        'goals': [
-          {'title': 'Done goal', 'status': 'done'},
-          {
-            'title': 'Ship a useful prototype',
-            'status': 'active',
-            'note': 'Start with the core experience',
-          },
-        ],
-        'ideas': [
-          {
-            'title': 'Older thought',
-            'status': 'active',
-            'updated_at': '2026-01-01',
-          },
-          {
-            'title': 'Latest thought',
-            'status': 'active',
-            'updated_at': '2026-02-01',
-          },
-          {'title': 'Archived thought', 'status': 'archived'},
-        ],
-      };
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: MyOverview(
-              life: life,
-              draft: const {'about': 'Stale draft'},
-              language: 'en',
-              onOpen: (id) => opened = id,
-            ),
-          ),
-        ),
-      );
-      expect(find.text('I build useful tools.'), findsOneWidget);
-      expect(find.text('Stale draft'), findsNothing);
-      expect(find.text('Done goal'), findsNothing);
-      await tester.tap(find.text('Ship a useful prototype'));
-      expect(opened, 4);
-      await tester.scrollUntilVisible(find.text('Latest thought'), 150);
-      expect(find.text('Archived thought'), findsNothing);
-      await tester.tap(find.text('Latest thought'));
-      expect(opened, 3);
-      await tester.scrollUntilVisible(find.text('Feeds'), 150);
-      await tester.tap(find.text('Feeds'));
-      expect(opened, 1);
-      expect(find.text('Briefs and recommendations'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text('Latest thought')).dy,
-        lessThan(tester.getTopLeft(find.text('Older thought')).dy),
-      );
-    },
-  );
-  testWidgets('cleared profile stays cleared and compact large text fits', (
+  testWidgets('overview puts the impression and the diary first', (
     tester,
   ) async {
+    var opened = -1, diary = 0;
+    Future<void> pump({DiaryEntry? entry, VoidCallback? onDiary}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MyOverview(
+                profile: ProfileSummary(
+                  view: ProfileView.space(const {
+                    'source': 'empty',
+                  }, written: 'I build useful tools.'),
+                  language: 'en',
+                ),
+                language: 'en',
+                diary: entry,
+                diaryHint: 'Nothing yet',
+                onDiary: onDiary,
+                onOpen: (id) => opened = id,
+              ),
+            ),
+          ),
+        );
+    await pump(
+      entry: const DiaryEntry(
+        id: 'd',
+        day: '2026-10-27',
+        text: 'You sounded relieved today.',
+      ),
+      onDiary: () => diary++,
+    );
+    expect(find.text('I build useful tools.'), findsOneWidget);
+    // Who wrote it lives in the detail sheet, not on the card.
+    expect(find.text('Written by you'), findsNothing);
+    expect(find.text('Tue, Oct 27'), findsOneWidget);
+    await tester.tap(find.text('You sounded relieved today.'));
+    expect(diary, 1);
+    await tester.tap(find.text('News'));
+    expect(opened, 1);
+    // The whole card opens the profile, not just a link in its corner.
+    await tester.tap(find.text('I build useful tools.'));
+    expect(opened, 5);
+    // Goals, to-dos and ideas have their own tab.
+    for (final label in ['Goals', 'To-dos', 'Ideas']) {
+      expect(find.text(label), findsNothing);
+    }
+    await pump(onDiary: () => diary++);
+    expect(find.text('Nothing yet'), findsOneWidget);
+    await pump();
+    expect(find.text('Nova’s diary'), findsNothing);
+  });
+
+  testWidgets('Nova is one card on top that opens 「Nova 的样子」', (tester) async {
+    var nova = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MyOverview(
+            language: 'zh',
+            assistantName: '阿简',
+            personaSummary: '简短、务实',
+            avatar: const SizedBox.square(dimension: 64),
+            onNova: () => nova++,
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    final card = find.byKey(const ValueKey('my-overview-nova'));
+    expect(
+      tester.getTopLeft(card).dy,
+      lessThan(tester.getTopLeft(find.text('关于你')).dy),
+    );
+    expect(find.text('阿简'), findsOneWidget);
+    expect(find.text('简短、务实'), findsOneWidget);
+    // One entry only: no separate avatar row underneath.
+    for (final label in ['我的样子', '头像', '头像与人设']) {
+      expect(find.text(label), findsNothing);
+    }
+    await tester.tap(card);
+    expect(nova, 1);
+  });
+
+  testWidgets('compact large text fits', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -75,21 +101,66 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: MyOverview(
-            life: const {
-              'profile': {'about': '', 'version': 2},
-            },
-            draft: const {'about': 'Stale draft'},
-            generatedProfile: const Text('Generated profile'),
+            profile: ProfileSummary(
+              view: ProfileView.space(const {'about': 'Generated intro'}),
+            ),
             onOpen: (_) {},
           ),
         ),
       ),
     );
-    expect(find.text('Stale draft'), findsNothing);
-    expect(find.text('Generated profile'), findsNothing);
+    expect(find.text('Generated intro'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.drag(find.byType(ListView), const Offset(0, -800));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a profile without an introduction says what it holds', (
+    tester,
+  ) async {
+    Future<void> pump(Map<String, dynamic> draft) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MyOverview(
+            key: UniqueKey(),
+            profile: ProfileSummary(
+              view: ProfileView.space(draft, written: 'Old role'),
+              language: 'en',
+            ),
+            language: 'en',
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    // Before a profile exists the Host projects the typed text itself.
+    await pump(const {'about': 'Old role', 'source': 'empty'});
+    expect(find.text('Old role'), findsOneWidget);
+    // A generated profile without an introduction replaces it all the same.
+    await pump(const {
+      'about': '',
+      'source': 'current',
+      'keywords': [
+        {'id': 'k1', 'text': 'Planning'},
+      ],
+    });
+    expect(find.text('Old role'), findsNothing);
+    expect(find.text('Planning'), findsOneWidget);
+    // Interests alone are still a profile; topics are short names.
+    await pump(const {
+      'about': '',
+      'source': 'current',
+      'interest_items': [
+        {'id': 'i1', 'label': 'Running', 'detail': 'runs on weekends'},
+      ],
+      'work': [
+        {'id': 'w1', 'title': 'Orchard', 'text': 'Keeps building Orchard.'},
+      ],
+    });
+    expect(
+      find.text('Running · Orchard: Keeps building Orchard.'),
+      findsOneWidget,
+    );
   });
 }

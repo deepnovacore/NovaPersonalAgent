@@ -1,4 +1,4 @@
 <resources>
-    <string name="local_gui_description">Nova 可在你明确委托任务后读取屏幕、点击、滑动和输入。设备支持时，所选 App 会在 Nova 的私有后台屏幕上运行，你可以继续使用手机，也可随时接管。执行时可随时点悬浮的“停止任务”按钮。同步待办不会自动启动操作。</string>
-    <string name="local_task_stop">停止任务</string>
+    <string name="local_gui_description">After you explicitly delegate a task, Nova can read the screen, tap, swipe and type. Where the device supports it, the selected app runs on a private background screen, so you can keep using your phone and take over at any time. Use the floating Stop task button at any time while a task runs. Synced to-dos never start actions automatically.</string>
+    <string name="local_task_stop">Stop task</string>
 </resources>

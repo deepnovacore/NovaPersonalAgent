@@ -10,6 +10,8 @@ import {enableMemoryFiles} from '../src/memory-substrate/file-authority.js'
 import {purgeEntry} from '../src/memory-substrate/purge.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
+import {canonicalJson} from '../src/text/canonical-json.js'
+import {sha256} from '../src/memory-substrate/source-state.js'
 
 const prefix='personal:test:',provider='fixture-provider'
 interface Item {evidence_id:string;stamp:string;start:number;end:number}
@@ -112,7 +114,7 @@ test('profile publication cites raw versions, preserves a good draft on failure,
  }finally{db.close()}
 })
 
-test('a bounded scan can skip disallowed history and resume at the next page',()=>{
+test('a scan reads past disallowed history that spans more than one page',()=>{
  const {db,process,add,commit}=setup()
  try{
   for(let n=0;n<220;n++)add('blocked'+n,'not for this provider','personal:test:')
@@ -120,7 +122,8 @@ test('a bounded scan can skip disallowed history and resume at the next page',()
   add('eligible')
   let scans=0,batch:Batch|null=null
   while(process({action:'status'}).pending_changes&&!batch){batch=process({action:'claim'});scans++;assert.ok(scans<10)}
-  assert.ok(scans>1);assert.equal(batch!.items[0]!.evidence_id,prefix+'e:eligible');commit(batch!)
+  // One claim keeps reading while it finds nothing this provider may process; it used to cost a claim per page.
+  assert.equal(batch!.items[0]!.evidence_id,prefix+'e:eligible');commit(batch!)
  }finally{db.close()}
 })
 
@@ -200,8 +203,27 @@ test('deleting one input preserves unrelated profile items and queues surviving 
   process({action:'publish',...owner,expected_revision:0,draft:{about:{text:'A',refs:[{entry_id:a,version:'A'}]},work:[keep],interests:[]},refs:batch.items})
   process({action:'commit',...owner,topics:[{title:'mixed',summary:'A and B',refs:batch.items}]})
   memoryOperation(db,'delete_source',{source_id:prefix+'source:A'})
-  assert.deepEqual((process({action:'profile'}) as {draft:unknown}).draft,{about:null,work:[keep],interests:[]})
+  const draft=(process({action:'profile'}) as {draft:{about:unknown;work:{id:string}[];interests:unknown[]}}).draft
+  assert.match(draft.work[0]!.id,/^w_[0-9a-f]{12}$/,'a stored entry gets a persistent id')
+  assert.deepEqual(draft,{about:null,work:[{...keep,id:draft.work[0]!.id}],interests:[]})
   const next=process({action:'claim'})!;assert.deepEqual(next.items.map(item=>item.evidence_id),[b])
+ }finally{db.close()}
+})
+
+test('the erase trigger drops only entries of the deleted input in the append-only entry shape',()=>{
+ const {db,process,add,bind}=setup()
+ try{
+  const a=add('A'),b=add('B'),batch=process({action:'claim'})!,owner={batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id}
+  bind(batch);process({action:'read',batch_id:batch.id})
+  const gone={id:'w_gone',added_at:'2026-10-01T08:00:00+08:00',title:'A only',text:'From A',refs:[{entry_id:a,version:'A'}]}
+  const mixed={id:'i_mixed',added_at:'2026-10-02T08:00:00+08:00',label:'Mixed',detail:'A and B',text:'Mixed：A and B',refs:[{entry_id:a,version:'A'},{entry_id:b,version:'B'}]}
+  const kept={id:'k_kept',added_at:'2026-10-03T08:00:00+08:00',text:'Kept',refs:[{entry_id:b,version:'B'}]}
+  process({action:'publish',...owner,expected_revision:0,draft:{about:null,work:[gone],interests:[mixed],keywords:[kept]},refs:batch.items})
+  memoryOperation(db,'delete_source',{source_id:prefix+'source:A'})
+  const draft=(process({action:'profile'}) as {draft:{work:unknown[];interests:unknown[];keywords?:unknown[]}}).draft
+  assert.deepEqual(draft.work,[],'an entry supported only by the deleted input is erased')
+  assert.deepEqual(draft.interests,[],'an entry that cited the deleted input is erased')
+  assert.deepEqual(draft.keywords,[kept],'unrelated entries keep their id and added_at')
  }finally{db.close()}
 })
 
@@ -310,6 +332,22 @@ test('incremental publications preserve unrelated current products and erase rev
  }finally{db.close()}
 })
 
+test('a publication that says nothing about products keeps the stored ones and still drops revoked ones',()=>{
+ const {db,process,add,bind,commit}=setup()
+ const publish=(key:string,revision:number,products?:unknown)=>{const id=add(key),batch=process({action:'claim'})!;bind(batch);process({action:'read',batch_id:batch.id});const refs=[{entry_id:id,version:key}];process({action:'publish',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,expected_revision:revision,refs:batch.items,product_refs:batch.items,draft:{about:null,work:[{title:key,text:key,refs}],interests:[]},...(products?{products}:{})});commit(batch);return db.prepare('SELECT payload_json FROM processing_batches WHERE id=?').get(batch.id)!.payload_json as string}
+ const offer=(key:string)=>{const refs=[{entry_id:prefix+'e:'+key,version:key}];return {projects:[{id:'project-'+key,name:key,relation:'participating',status:'current',summary:key,as_of:null,refs}],suggestions:[{id:key,kind:'action',title:key,body:key,project_id:'project-'+key,todo_id:null,due:null,refs}]}}
+ const read=()=>{const result=process({action:'products'}) as {projects:{id:string}[];suggestions:{id:string}[];generated_at:string|null;draft:{work:unknown[]}};return {...result,ids:[result.projects.map(item=>item.id).sort(),result.suggestions.map(item=>item.id).sort()]}}
+ try{
+  publish('one',0,offer('one'));publish('two',1,offer('two'))
+  const third=publish('three',2)
+  assert.deepEqual(read().ids,[['project-one','project-two'],['one','two']]);assert.equal(read().draft.work.length,3)
+  assert.equal(read().generated_at,(JSON.parse(third) as {created_at:string}).created_at,'new prose carries its own time')
+  memoryOperation(db,'delete_source',{source_id:prefix+'source:one'});publish('four',(process({action:'products'}) as {revision:number}).revision)
+  assert.deepEqual(read().ids,[['project-two'],['two']])
+  assert.ok(!String(db.prepare('SELECT payload_json FROM processing_profiles').get()!.payload_json).includes('project-one'))
+ }finally{db.close()}
+})
+
 test('refresh requested while a batch is active survives completion and restart',()=>{
  const {db,process,add,commit}=setup()
  try{add('one');const batch=process({action:'claim'})!;process({action:'refresh'});commit(batch);initializeMemory(db);assert.ok(process({action:'claim'}))}finally{db.close()}
@@ -347,6 +385,33 @@ test('later slices of one document preserve earlier Profile parts and suggestion
  }finally{db.close()}
 })
 
+test('a parent-format profile migrates its section scopes onto entry ids, so refreshing one section keeps the other',()=>{
+ const {db,process,add,bind,commit}=setup()
+ try{const id=add('long-profile','a'.repeat(24000)),refs=[{entry_id:id,version:'long-profile'}]
+  const sections:Item[][]=[]
+  for(const [index,title] of ['First section','Later section'].entries()){const batch=process({action:'claim'})!;sections.push(batch.items);bind(batch);process({action:'read',batch_id:batch.id});process({action:'publish',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,expected_revision:index,refs:batch.items,draft:{about:null,work:[{title,text:title,refs}],interests:[]}});commit(batch)}
+  // Rewrite the stored payload into the parent commit's format: no entry ids, scopes keyed by the canonical JSON of each item.
+  const row=db.prepare('SELECT payload_json FROM processing_profiles WHERE prefix=?').get(prefix)!
+  const payload=JSON.parse(String(row.payload_json)) as {draft:{work:{id?:string;added_at?:string}[]};fact_scopes:Record<string,unknown>}
+  const scopes:Record<string,unknown>={}
+  payload.draft.work=payload.draft.work.map(item=>{const {id,added_at:_,...legacy}=item;scopes[sha256(canonicalJson(legacy))]=payload.fact_scopes[sha256(canonicalJson(['entry','work',id]))];return legacy})
+  assert.equal(Object.values(scopes).filter(Boolean).length,2,'both parent scopes were present')
+  payload.fact_scopes=scopes
+  db.prepare('UPDATE processing_profiles SET payload_json=? WHERE prefix=?').run(JSON.stringify(payload),prefix)
+  db.prepare('UPDATE processing_publications SET payload_json=? WHERE prefix=?').run(JSON.stringify(payload),prefix)
+  // Refresh only the first section of the same document.
+  db.prepare('DELETE FROM processing_receipts WHERE ref_key=?').run(sha256(canonicalJson(sections[0]![0])))
+  db.prepare('INSERT INTO processing_events(prefix,evidence_id) VALUES(?,?)').run(prefix,id)
+  const again=process({action:'claim'})!
+  assert.deepEqual(again.items,[sections[0]![0]],'only a slice of the first section is processed again')
+  const owner={batch_id:again.id,task_id:'task:'+again.id,run_id:'run:'+again.id}
+  bind(again);process({action:'read',batch_id:again.id})
+  process({action:'publish',...owner,expected_revision:2,refs:again.items,draft:{about:null,work:[{title:'First section rewritten',text:'Rewritten',refs}],interests:[]}})
+  const work=(process({action:'profile'}) as {draft:{work:{title:string}[]}}).draft.work.map(item=>item.title)
+  assert.deepEqual(work.sort(),['First section rewritten','Later section'],'the untouched section keeps its entry; the refreshed one is replaced')
+ }finally{db.close()}
+})
+
 test('user correction atomically supersedes source-derived understanding and can be processed',()=>{
  const {db,process,add,bind}=setup()
  try{const evidence=add('incorrect'),refs=[{entry_id:evidence,version:'incorrect'}],batch=process({action:'claim'})!;bind(batch);process({action:'read',batch_id:batch.id})
@@ -360,6 +425,20 @@ test('user correction atomically supersedes source-derived understanding and can
  assert.equal((process({action:'batch',batch_id:batch.id}) as {valid:boolean}).valid,false)
  process({action:'retire',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,reason:'task_terminal'})
  const next=process({action:'claim'})!;assert.ok(next.items.some(item=>item.evidence_id===correction));assert.ok(!next.items.some(item=>item.evidence_id===evidence))
+ }finally{db.close()}
+})
+
+test('a preferred name is not processed as a source, while other corrections are',()=>{
+ const {db,process}=setup()
+ try{
+  const now=new Date().toISOString()
+  for(const [key,text,slot] of [['name','老周','preferred_name'],['style','Short answers','reply_style'],['plain','Works in design',undefined]] as const){
+   const evidence=prefix+'e:'+key,source_id=prefix+'correction:'+key
+   memoryOperation(db,'append_evidence',{id:evidence,source_id,source_kind:'user_correction',locator:key,observed_at:now,recorded_at:now,raw_text:text,hash:'correction-'+key,trust:'trusted_user'})
+   memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null,conversation_providers:[]}})
+   memoryOperation(db,'merge',{entry_id:prefix+'explicit:'+key,expected_revision:0,kind:'preference',origin:'stated',written_by:'user_correction',evidence_refs:[evidence],content:{text,...(slot?{memory_slot:slot}:{})},recorded_at:now})
+  }
+  assert.deepEqual(process({action:'claim'})!.items.map(item=>item.evidence_id).sort(),[prefix+'e:plain',prefix+'e:style'])
  }finally{db.close()}
 })
 
@@ -567,6 +646,21 @@ test('published discussion profile survives logout and file drafts but never fol
  }finally{db.close()}
 })
 
+
+test('GitHub sources do not tie a published profile to an account, and a Feishu source still does',()=>{
+ const {db,process,bind}=setup(),now=new Date().toISOString(),message=(name:string,account_id:string,providerName:string)=>{
+  const id=prefix+name,source_id=prefix+'source-'+name
+  memoryOperation(db,'append_evidence',{id,source_id,source_kind:'im',locator:name,raw_text:'I work on '+name,hash:name,observed_at:now,recorded_at:now,trust:'untrusted_external',source_metadata:{sender_id:'self',recipient_id:'self',account_id,provider:providerName,mention:'direct'}})
+  memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null,conversation_providers:[]}})
+  return {entry_id:id,version:name}
+ }
+ try{
+  const refs=[message('feishu-message','feishu-account','feishu'),message('github-message','42','github')]
+  const batch=process({action:'claim'})!;bind(batch);process({action:'read',batch_id:batch.id});process({action:'publish',batch_id:batch.id,task_id:'task:'+batch.id,run_id:'run:'+batch.id,expected_revision:0,refs:batch.items,draft:{about:{text:'You work on both.',refs},work:[],interests:[]}})
+  const read=(account_scope?:string)=>(process({action:'products',presentation:true,...(account_scope?{account_scope}: {})}) as {last_success:unknown}).last_success
+  assert.ok(read('feishu-account'));assert.equal(read('other-account'),null);assert.ok(read())
+ }finally{db.close()}
+})
 
 test('published profile versions are exposed as read-only recent history while the current card stays authoritative',()=>{
  const {db,process,add,bind,commit}=setup()

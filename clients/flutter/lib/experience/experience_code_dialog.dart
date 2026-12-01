@@ -96,42 +96,49 @@ Future<bool> showExperienceCodeDialog(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            active
-                                ? t(
-                                    '这台设备的 Space 都可以使用体验服务。',
-                                    'All Spaces on this device can use the experience service.',
-                                  )
-                                : failed
-                                ? t(
-                                    '暂时无法检查体验资格，请检查网络后重试。',
-                                    'Could not check access. Check your connection and try again.',
-                                  )
-                                : t(
-                                    '兑换一次，这台设备上的 Space 都可以使用体验服务。',
-                                    'Redeem once to use the experience service in any Space on this device.',
-                                  ),
-                          ),
-                          if (canRedeem)
-                            TextField(
-                              controller: code,
-                              enabled: !saving,
-                              obscureText: true,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              maxLength: 128,
-                              decoration: InputDecoration(
-                                labelText: t('输入体验码', 'Enter experience code'),
+                          if (active)
+                            Text(t('已开通，这台设备都能用。', 'Active on this device.'))
+                          else if (failed)
+                            Text(
+                              t(
+                                '暂时无法检查体验资格，请检查网络后重试。',
+                                'Could not check access. Check your connection and try again.',
                               ),
-                              onSubmitted: (_) => redeem(),
+                            ),
+                          if (canRedeem)
+                            Text(
+                              t(
+                                '填入体验码，可免费试用部分云端模型。',
+                                'Enter a code to try some cloud models for free.',
+                              ),
+                              style: TextStyle(
+                                color: Nova.secondary,
+                                fontSize: 13,
+                              ),
+                            ),
+                          if (canRedeem)
+                            // The hint goes once text is typed; the label stays.
+                            Semantics(
+                              label: t('体验码', 'Experience code'),
+                              textField: true,
+                              child: TextField(
+                                controller: code,
+                                enabled: !saving,
+                                obscureText: true,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                maxLength: 128,
+                                decoration: InputDecoration(
+                                  hintText: t('体验码', 'Experience code'),
+                                  counterText: '',
+                                ),
+                                onSubmitted: (_) => redeem(),
+                              ),
                             ),
                           if (pending || saving)
                             const LinearProgressIndicator(),
                           if (error != null)
-                            Text(
-                              error!,
-                              style: const TextStyle(color: Nova.red),
-                            ),
+                            Text(error!, style: TextStyle(color: Nova.red)),
                         ],
                       ),
                       actions: [

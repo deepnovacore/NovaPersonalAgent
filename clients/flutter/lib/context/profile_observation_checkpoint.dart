@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../personal/local_life.dart';
+import 'profile_entries.dart';
 import 'profile_writer.dart';
 
 class ProfileObservationReuse {
@@ -23,7 +24,7 @@ class ProfileObservationCheckpoint {
   static const storageKey = 'nova.profile.observations.v1';
   // The legacy exact-snapshot cache stays untouched during this upgrade.
   static const incrementalStorageKey = 'nova.profile.observations.v2';
-  static const algorithm = 'profile-observations-v4-relevance';
+  static const algorithm = 'profile-candidates-v5';
   static Future<void> _tail = Future.value();
   final LifePersistence persistence;
   final String scope;
@@ -95,38 +96,27 @@ class ProfileObservationCheckpoint {
     }
   }
 
+  /// Cached candidates must still be valid items citing their own batch.
   static List<Map<String, dynamic>>? _validated(
     Object? value,
     List<Map<String, dynamic>> messages,
   ) {
     final allowed = messages.map((m) => m['evidence_id']).toSet();
-    if (value is! List || value.length > 24) return null;
+    if (value is! List || value.length > ProfileWriter.maxBatchCandidates) {
+      return null;
+    }
     final result = <Map<String, dynamic>>[];
     for (final fact in value) {
-      if (fact is! Map ||
-          fact.keys.any(
-            (k) => k != 'text' && k != 'refs' && k != 'relevance',
-          ) ||
-          !profileObservationRelevances.contains(fact['relevance']) ||
-          excludedProfileRelevances.contains(fact['relevance']) ||
-          fact['text'] is! String ||
-          (fact['text'] as String).trim().isEmpty ||
-          (fact['text'] as String).length > 400 ||
-          fact['refs'] is! List) {
+      if (fact is! Map || fact['section'] is! String) return null;
+      final section = fact['section'] as String;
+      final item = profileCandidate(section, fact);
+      if (item == null) return null;
+      final refs = item['refs'] as List;
+      if (refs.length > ProfileWriter.maxObservationRefs ||
+          !refs.every(allowed.contains)) {
         return null;
       }
-      final refs = fact['refs'] as List;
-      if (refs.isEmpty ||
-          refs.length > ProfileWriter.maxObservationRefs ||
-          !refs.every(allowed.contains) ||
-          fact['relevance'] == 'repeated_pattern' && refs.toSet().length < 2) {
-        return null;
-      }
-      result.add({
-        'text': fact['text'],
-        'refs': refs.toSet().toList(),
-        'relevance': fact['relevance'],
-      });
+      result.add({'section': section, ...item});
     }
     return result;
   }
@@ -173,15 +163,26 @@ class ProfileObservationCheckpoint {
       }
     }
     final key = digest(messages);
+    // Re-inserted so map order stays oldest first.
+    (data['batches'] as Map).remove(key);
+    manifests.remove(key);
     (data['batches'] as Map)[key] = valid;
     manifests[key] = [
       for (final record in messages)
         {'evidence_id': record['evidence_id'], 'digest': digest(record)},
     ];
-    final encoded = jsonEncode(data);
-    if (utf8.encode(encoded).length > maxBytes) {
-      throw StateError('profile_checkpoint_storage_full');
+    // Over the quota the oldest batches go first; a full store never stops
+    // a run.
+    var encoded = jsonEncode(data);
+    final batches = data['batches'] as Map;
+    while (utf8.encode(encoded).length > maxBytes && batches.length > 1) {
+      final oldest = batches.keys.first;
+      batches.remove(oldest);
+      manifests.remove(oldest);
+      encoded = jsonEncode(data);
     }
+    // Not even alone: what was saved before stays as it is.
+    if (utf8.encode(encoded).length > maxBytes) return;
     await _check();
     await persistence.write(encoded);
     // A source revocation during the write must erase the just-written cache.

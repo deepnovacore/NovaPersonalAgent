@@ -11,6 +11,7 @@ import {
   type Settings,
 } from './config.js'
 import {stripLikePython} from '../text/python-text.js'
+import { volcengineTtsResourceForVoice } from './volcengine-tts-resource.js'
 
 export {DASHSCOPE_COMPATIBLE_BASE_URL} from './config.js'
 
@@ -59,6 +60,8 @@ export interface VolcengineAsrConfig {
 
 export interface QwenCascadedLlmConfig {
   readonly protocol?: 'chat-completions' | 'responses'
+  /** The desktop's own llama-server, not a self-hosted deployment the user configured. */
+  readonly localEngine?: boolean
   readonly provider?: 'qwen' | 'deepseek' | 'openai' | 'gemini' | 'self-hosted' | 'openai-compatible'
   readonly baseUrl: string
   readonly apiKey: string
@@ -104,6 +107,14 @@ export function requireSelectedCascadedRealtimeConfig(
   return Object.freeze({selection, endpointing, asr, llm, tts})
 }
 
+/**
+ * The desktop launcher names its engine's exact address, so neither another server on this machine nor the
+ * endpoint a source-processing run selects is mistaken for it.
+ */
+function isLocalEngine(settings: Settings, baseUrl: string): boolean {
+  return Boolean(settings.local_engine_base_url) && new URL(baseUrl).href === new URL(settings.local_engine_base_url).href
+}
+
 /** Text sessions require only their selected LLM, independent of speech configuration. */
 export function requireSelectedCascadedLlmConfig(settings:Settings):SelectedCascadedLlmConfig {
   const selection=resolveCascadedSelection(settings)
@@ -120,6 +131,7 @@ export function requireSelectedCascadedLlmConfig(settings:Settings):SelectedCasc
         ...(selection.llmProvider === 'openai-compatible' ? {protocol: settings.openai_compatible_protocol} : {}),
         baseUrl: connection.baseUrl,
         ...(selection.llmProvider !== 'qwen' ? {provider: selection.llmProvider} : {}),
+        ...(selection.llmProvider === 'self-hosted' && isLocalEngine(settings, connection.baseUrl) ? {localEngine: true} : {}),
         apiKey: apiKey,
         model: selection.llmModel,
       }),
@@ -170,6 +182,16 @@ export function requireSelectedCascadedAsrConfig(settings:Settings):VolcengineAs
   return resolveAsrConfig(settings,key)
 }
 
+/** The selected TTS alone, independent of pipeline mode, ASR and LLM; proactive voice messages and previews resolve through it. */
+export function requireSelectedTtsConfig(settings:Settings):VolcengineTtsConfig | GeminiSpeechConfig | SelfHostedSpeechConfig | CompatibleSpeechConfig {
+  if(settings.cascade_tts_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'tts', stripLikePython(settings.compatible_tts_api_key ?? ''))
+  if(settings.cascade_tts_provider === 'self-hosted')return resolveTtsConfig(settings, stripLikePython(settings.self_hosted_tts_api_key ?? ''))
+  if(settings.cascade_tts_provider === 'gemini')return resolveGeminiSpeechConfig(settings, 'tts', stripLikePython(settings.gemini_api_key ?? ''))
+  const key=stripLikePython(settings.doubao_bigmodel_api_key ?? '')
+  if(!key)throw new ConfigurationError('缺少 DOUBAO_BIGMODEL_API_KEY')
+  return resolveTtsConfig(settings, key)
+}
+
 function resolveAsrConfig(settings: Settings, apiKey: string): VolcengineAsrConfig | GeminiSpeechConfig | SelfHostedSpeechConfig | CompatibleSpeechConfig {
   if(settings.cascade_asr_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'asr', stripLikePython(settings.compatible_asr_api_key ?? ''))
   if(settings.cascade_asr_provider === 'self-hosted')return {provider:'self-hosted', endpoint:selfHostedEndpoint(settings.self_hosted_asr_url, 'ws', 'SELF_HOSTED_ASR_URL'), apiKey}
@@ -215,7 +237,7 @@ function resolveTtsConfig(settings: Settings, apiKey: string): VolcengineTtsConf
       'DOUBAO_TTS_ENDPOINT',
     ),
     resourceId: requiredSetting(
-      settings.doubao_tts_resource_id,
+      volcengineTtsResourceForVoice(settings.doubao_tts_resource_id, settings.doubao_tts_voice),
       'DOUBAO_TTS_RESOURCE_ID',
     ),
     voice: requiredSetting(settings.doubao_tts_voice, 'DOUBAO_TTS_VOICE'),

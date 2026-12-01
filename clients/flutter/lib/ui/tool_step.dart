@@ -1,5 +1,8 @@
 import 'dart:typed_data';
+import '../persona/persona.dart' show named;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'theme.dart';
 import 'tool_timeline.dart';
 import 'reason_copy.dart';
 
@@ -95,38 +98,7 @@ class ToolStep extends StatelessWidget {
     return id is String && id.isNotEmpty ? id : null;
   }
 
-  String get label {
-    String t(String zh, String en) => language == 'zh' ? zh : en;
-    return switch (name) {
-      'memory_remember' => t('保存记忆', 'Save memory'),
-      'memory_recall' => t('召回记忆', 'Recall memory'),
-      'memory_forget' => t('忘记记忆', 'Forget memory'),
-      'profile_read' => t('读取个人资料', 'Read profile'),
-      'file_read' => t('读取文件', 'Read file'),
-      'file_write' => t('写入文件', 'Write file'),
-      'file_edit' => t('修改文件', 'Edit file'),
-      'shell_execute' => t('执行命令', 'Run command'),
-      'web_fetch' => t('读取网页', 'Read webpage'),
-      'browser' || 'browser_open' => t('检查网页', 'Check webpage'),
-      'web_search' => t('搜索网页', 'Search the web'),
-      'computer_screenshot' => t('查看屏幕', 'View screen'),
-      'computer_click' => t('点击屏幕', 'Tap screen'),
-      'computer_type' => t('输入文字', 'Type text'),
-      'computer_scroll' => t('滚动屏幕', 'Scroll screen'),
-      'computer_key' => t('按键', 'Press keys'),
-      // Phone-control steps (`nova/phone/events`).
-      'observe' => t('查看屏幕', 'View screen'),
-      'tap' => t('点击', 'Tap'),
-      'type' => t('输入文字', 'Type text'),
-      'scroll' => t('滚动', 'Scroll'),
-      'swipe' => t('滑动', 'Swipe'),
-      'open_app' => t('打开 App', 'Open app'),
-      'back' => t('返回', 'Go back'),
-      'submit' => t('提交', 'Submit'),
-      'hand_to_user' => t('请你接手', 'Hand over to you'),
-      _ => t('使用工具', 'Use tool'),
-    };
-  }
+  String get label => toolLabel(name, language: language);
 
   String get state {
     String t(String zh, String en) => language == 'zh' ? zh : en;
@@ -149,7 +121,7 @@ class ToolStep extends StatelessWidget {
       'cancelled_before_execution' => t('未执行', 'Not executed'),
       'device_busy' => t('手机正忙，未执行', 'Phone busy; not executed'),
       'denied' => t('你未允许，未执行', 'Not executed because you did not allow it'),
-      'rejected' => t('Nova 未执行', 'Nova did not execute this'),
+      'rejected' => named(t('Nova 未执行', 'Nova did not execute this')),
       'outcome_unknown' => t('无法确认结果', 'Unable to confirm the result'),
       'failed' || 'error' => t('未完成', 'Failed'),
       _ => t('未完成', 'Incomplete'),
@@ -172,9 +144,14 @@ class ToolStepGroup extends StatelessWidget {
     this.running = false,
     this.canConfirmChecked,
     this.onConfirmChecked,
+    this.onCard = false,
   });
   final List<ToolStep> steps;
   final bool running;
+
+  /// On top of a reply card the group sits tight against what follows;
+  /// alone on the ground it keeps the process gap below it.
+  final bool onCard;
 
   /// Whether a refused phone task still waits for the user's check, and the
   /// callback that confirms exactly that task.
@@ -218,44 +195,159 @@ class ToolStepGroup extends StatelessWidget {
     if (steps.isEmpty) return const SizedBox.shrink();
     if (steps.length > 1 || !steps.first.isPlain) {
       return Padding(
-        padding: const EdgeInsets.only(bottom: 8),
+        padding: EdgeInsets.only(bottom: onCard ? 0 : 8),
         child: ToolTimeline(steps: steps, running: running),
       );
     }
-    final step = steps.first;
-    String t(String zh, String en) => step.language == 'zh' ? zh : en;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-        minTileHeight: 36,
-        dense: true,
-        visualDensity: VisualDensity.compact,
-        shape: const Border(),
-        collapsedShape: const Border(),
-        leading: Icon(
-          step.completed ? Icons.check_circle_outline : Icons.info_outline,
-          size: 15,
-        ),
-        title: Text(
-          [step.label, ?step.target, step.state].join(' · '),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        subtitle: step.explanation.isEmpty ? null : Text(step.explanation),
+      padding: EdgeInsets.only(bottom: onCard ? 0 : 8),
+      child: ToolStepChip(step: steps.first),
+    );
+  }
+}
+
+/// What a tool does, in words; never its raw name. Accepts the wire name
+/// (`device_run_task`) or the registry name (`device.run_task`).
+String toolLabel(String raw, {String language = 'zh'}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final name = raw.replaceAll('.', '_');
+  if (name.startsWith('mcp_')) return t('使用外部服务', 'Use an online service');
+  return switch (name) {
+    'memory_remember' => t('保存记忆', 'Save memory'),
+    'memory_recall' => t('召回记忆', 'Recall memory'),
+    'memory_forget' => t('忘记记忆', 'Forget memory'),
+    'profile_read' => t('读取个人资料', 'Read profile'),
+    'file_read' => t('读取文件', 'Read file'),
+    'file_write' => t('写入文件', 'Write file'),
+    'file_edit' => t('修改文件', 'Edit file'),
+    'shell_execute' => t('执行命令', 'Run command'),
+    'web_fetch' => t('读取网页', 'Read webpage'),
+    'browser' || 'browser_open' => t('检查网页', 'Check webpage'),
+    'browser_navigate' => t('打开网页', 'Open webpage'),
+    'browser_observe' => t('查看网页', 'Look at page'),
+    'browser_read' => t('阅读网页', 'Read page'),
+    'browser_tap' => t('点击网页', 'Tap on page'),
+    'browser_type' => t('在网页输入', 'Type on page'),
+    'browser_scroll' => t('滚动网页', 'Scroll page'),
+    'browser_back' => t('返回上一页', 'Go back'),
+    'browser_hand_to_user' => t('请你接手网页', 'Hand page to you'),
+    'web_search' => t('搜索网页', 'Search the web'),
+    'computer_screenshot' => t('查看屏幕', 'View screen'),
+    'computer_click' => t('点击屏幕', 'Tap screen'),
+    'computer_type' => t('输入文字', 'Type text'),
+    'computer_scroll' => t('滚动屏幕', 'Scroll screen'),
+    'computer_key' => t('按键', 'Press keys'),
+    // Phone-control steps (`nova/phone/events`).
+    'observe' => t('查看屏幕', 'View screen'),
+    'tap' => t('点击', 'Tap'),
+    'type' => t('输入文字', 'Type text'),
+    'scroll' => t('滚动', 'Scroll'),
+    'swipe' => t('滑动', 'Swipe'),
+    'open_app' => t('打开 App', 'Open app'),
+    'back' => t('返回', 'Go back'),
+    'submit' => t('提交', 'Submit'),
+    'hand_to_user' => t('请你接手', 'Hand over to you'),
+    'device_run_task' => t('操作手机', 'Use your phone'),
+    'device_list_apps' => t('查看已装 App', 'List apps'),
+    'phone_call' => t('打电话', 'Make a call'),
+    'phone_find_number' => t('查电话号码', 'Look up a number'),
+    'calendar_list' => t('读取日历', 'Read calendar'),
+    'calendar_save' => t('写入日历', 'Save to calendar'),
+    'reminders_list' => t('读取提醒事项', 'Read reminders'),
+    'weather_now' => t('看天气', 'Check the weather'),
+    'schedule_list' => t('查看定时任务', 'Read scheduled tasks'),
+    'schedule_create' => t('新建定时任务', 'Add a scheduled task'),
+    'schedule_set_enabled' => t('暂停或恢复定时任务', 'Pause or resume a task'),
+    'schedule_delete' => t('删除定时任务', 'Delete a scheduled task'),
+    'life_create' => t('新建事项', 'Add an item'),
+    'life_update' => t('修改事项', 'Update an item'),
+    'life_get' || 'life_list' => t('查看事项', 'Read items'),
+    'source_read' => t('读取资料', 'Read sources'),
+    'profile_publish' => t('更新个人资料', 'Update profile'),
+    'workspace_shell' => t('执行命令', 'Run command'),
+    'github_search' => t('搜索 GitHub', 'Search GitHub'),
+    'github_read' => t('读取 GitHub', 'Read GitHub'),
+    'github_create_issue' => t('创建 GitHub issue', 'Create GitHub issue'),
+    'github_comment' => t('评论 GitHub', 'Comment on GitHub'),
+    'notion_search' => t('搜索 Notion', 'Search Notion'),
+    'notion_fetch' => t('读取 Notion 页面', 'Read Notion page'),
+    'notion_append' => t('追加到 Notion', 'Add to Notion'),
+    'notion_create_page' => t('新建 Notion 页面', 'Create Notion page'),
+    _ => t('使用工具', 'Use tool'),
+  };
+}
+
+/// A lone plain step as one quiet pill (`label · target · state`), the same
+/// shape as a folded run; its explanation, when it has one, opens under it.
+class ToolStepChip extends StatefulWidget {
+  const ToolStepChip({super.key, required this.step});
+  final ToolStep step;
+
+  @override
+  State<ToolStepChip> createState() => _ToolStepChipState();
+}
+
+class _ToolStepChipState extends State<ToolStepChip> {
+  // A step that did not finish says why up front.
+  late bool open = !widget.step.completed;
+
+  @override
+  Widget build(BuildContext context) {
+    final step = widget.step;
+    final more = step.explanation.isNotEmpty;
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: novaProcessChip(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Text(
-                '${t('工具', 'Tool')}: ${step.name}\n${t('状态', 'Status')}: ${step.state}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+          Icon(
+            step.completed ? LucideIcons.circleCheck : LucideIcons.info,
+            size: 14,
+            color: Nova.tertiary,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              [step.label, ?step.target, step.state].join(' · '),
+              style: novaProcessText(),
             ),
           ),
+          if (more) ...[
+            const SizedBox(width: 4),
+            Icon(
+              open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+              size: 12,
+              color: Nova.tertiary,
+            ),
+          ],
         ],
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        more
+            ? Semantics(
+                button: true,
+                expanded: open,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => open = !open),
+                  child: novaChipTarget(pill),
+                ),
+              )
+            : novaChipTarget(pill),
+        if (more && open)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 8, 4),
+            child: Text(
+              step.explanation,
+              style: novaProcessText(color: Nova.tertiary),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -154,7 +154,7 @@ The project owner supplied and reviewed the silver-white Eclipse artwork and aut
 
 ## Nova Personal Agent desktop Eclipse launcher icon (2026-11-08)
 
-The owner confirmed the desktop display name as Nova Personal Agent (NPA), the mobile display name as NovaCore, and the existing approved white Eclipse logo on all three platforms. Desktop icon sizes below are mechanical resizes of the approved mobile default PNG (`eb8c6a9d101491d0729f2d8e1de6895e8ed172302e8aaaf05cd2687fc8def152`), without new character artwork. Application/storage identifiers remain unchanged.
+The owner confirmed the desktop display name as Nova Personal Agent (NPA), the mobile display name as NovaCore (renamed NearSide on 2026-11-30; dev builds NearSideDev), and the existing approved white Eclipse logo on all three platforms. Desktop icon sizes below are mechanical resizes of the approved mobile default PNG (`eb8c6a9d101491d0729f2d8e1de6895e8ed172302e8aaaf05cd2687fc8def152`), without new character artwork. Application/storage identifiers remain unchanged.
 
 | File | SHA-256 |
 | --- | --- |
@@ -290,3 +290,133 @@ On 2026-11-23 the project owner reviewed and approved the desktop tray icons int
 | `clients/desktop/resources/tray/tray-22@2x.png` | `9db6c945971f84b28c2def6c2de980502f9445aae3f163b60481b13a52510d96` |
 | `clients/desktop/resources/tray/tray-32.png` | `7f7191f25c333ba99960947febf23e472ebdffed2abc7fab55033a730675fc6d` |
 | `clients/desktop/resources/tray/tray-32@2x.png` | `9a5da61f89f89a68a39ba7196d0a68438ea3c832ac5ee12532303a95492fcd6e` |
+
+## Mobile call Star Beast clips (2026-11-23)
+
+On 2026-11-23 the project owner approved two animations of the already approved default Star Beast from the launch-film work, an idle loop and the chest star lighting up, as call-screen animations in the public mobile app. The files below are derived by `scripts/derive-pet-clips.py` (every second frame of the 480×480, 30 fps transparent PNG sequences, resized to 360×360, light green despill on soft edges, animated WebP at 15 fps). The app never adds motion to a user's own avatar; a portrait the user supplies that is already an animated WebP or GIF (picked from their library or imported in a persona file) plays as it is, only on that device, and is never bundled, uploaded or synced. The approval covers these exact bytes; re-encoded, retimed or new clips need separate review.
+
+| File | Source | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/pets/anim/connecting.webp` | idle sequence, 61 frames | `e1d1179c4e261307c9b956c306e05bc4dc57ca43d3eb7b7551c15604b8c16211` |
+| `clients/flutter/assets/pets/anim/connected.webp` | chest-star sequence, 61 frames | `0c1a6bffb4a88e107196a6c546f9bea8ab7c25c6f32292217ec6f20080f131fb` |
+
+## Desktop startup Star Beast clips (2026-11-23)
+
+On 2026-11-23 the project owner asked for the default Star Beast call animation to play on the desktop startup screen: the idle sequence while the workbench starts, then the chest-star sequence as it opens. Both desktop files are byte-identical to the mobile call animation approved on 2026-11-23 (animated WebP, 360×360, 61 frames at 15 fps); no new derivative was made. Only the default avatar is animated, and reduced motion keeps the still portrait. Re-encoded, retimed or new clips need separate review.
+
+| File | Sequence | SHA-256 |
+| --- | --- | --- |
+| `clients/desktop/src/renderer/assets/pets/connecting.webp` | Idle sequence | `e1d1179c4e261307c9b956c306e05bc4dc57ca43d3eb7b7551c15604b8c16211` |
+| `clients/desktop/src/renderer/assets/pets/connected.webp` | Chest-star sequence | `0c1a6bffb4a88e107196a6c546f9bea8ab7c25c6f32292217ec6f20080f131fb` |
+
+## Persona templates (2026-11-26)
+
+The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains the characters approved on 2026-11-27 (below). Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
+
+## Redrawn Nova and persona templates (2026-11-27, Nova replaced 2026-11-28)
+
+On 2026-11-27 the project owner reviewed the generated candidates and approved them for public `v1.0.0dev` source: the three new persona templates 芽芽 (`sprig`), 棉棉 (`mallow`) and 啾啾 (`pip`), and a new animated Nova that replaces the default avatar everywhere in the mobile app, including the call screen and the iOS and Android native call views. The soft-vinyl Nova first approved that day was rejected on 2026-11-28 and replaced by version v5-1: a faithful high-resolution redraw of the approved original Nova (the 128 px `nova.png`, SHA-256 `77fce72a…`) with softer eye highlights, reframed so the whole character stays inside the circular avatar. The owner approved v5-1 on 2026-11-28; the soft-vinyl Nova is no longer in source. The names and the style texts in `clients/flutter/lib/persona/persona.dart` are part of this approval, including the English names Sprig, Mallow and Pip shown in the English interface (approved the same day). 芽芽, 棉棉 and 啾啾 are original characters; the owner's reference pictures only set their soft-vinyl and pixel-art styles.
+
+Reference portraits were made with Codex's built-in image generation (1024 px); each idle loop was made with MiniMax H3 (`fl2va`, the chosen portrait as both first and last frame, 480p, 4 s, seed 20261127), then centre-cropped, cut to 14 fps at 320×320 and saved as a looping WebP (quality 70, no audio). The Nova still is the loop's first frame at 512×512; Nova's loop uses H3 task seed 20261127 like the others. Prompts and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/pets/nova.webp` | Nova idle loop | `f50a186a89f5278a0b986bdb6ec77d7b707de3d947c1402e9c34505efecadf4f` |
+| `clients/flutter/assets/pets/nova.png` | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/assets/personas/sprig.webp`~~ | 芽芽 full-body idle loop, replaced on 2026-11-28 (see below) | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
+| `clients/flutter/assets/personas/mallow.webp` | 棉棉 idle loop | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
+| `clients/flutter/assets/personas/pip.webp` | 啾啾 idle loop | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
+
+The rejected soft-vinyl Nova stays in Git history (commit `0ec9efec`) only. It was approved for public source on 2026-11-27 and replaced on 2026-11-28 for its look, not withdrawn as confidential; on 2026-12-01 the owner chose to publish that history unchanged rather than rewrite it. These versions are not referenced by any current source:
+
+| File (historical version) | Character | SHA-256 |
+| --- | --- | --- |
+| ~~`clients/flutter/assets/pets/nova.webp`~~ | soft-vinyl Nova idle loop | `1b7f07c12839f957ff11f7e4cc9335a39fae266b9d9195874cd1852be1e8d15b` |
+| ~~`clients/flutter/assets/pets/nova.png`~~ and both ~~`nova_orb_avatar.png`~~ copies | soft-vinyl Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
+
+The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
+
+On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. On 2026-11-30 the owner renamed the app NearSide (dev builds NearSideDev); the persona names are unchanged. The stored default persona stays `Nova`, so the name follows the interface language.
+
+## Persona call clips and the big-head 芽芽 (2026-11-28)
+
+On 2026-11-28 the owner approved, for public `v1.0.0dev` source, a head close-up 芽芽 (candidate 1 of three, replacing the full-body 芽芽 idle loop of 2026-11-27, which is no longer in source) and two call-screen loops for Nova and each persona template: one played while the user speaks (listening) and one while the character speaks. The call screen plays a template's loops only while that template's own portrait is the one shown; a portrait the user picked never gets them. The owner asked to keep the files small.
+
+The 芽芽 reference portrait was made with Codex's built-in image generation and cropped to the head. Every loop was made with MiniMax H3 (`fl2va`, the character's approved portrait as both first and last frame, 480p, 4 s, seed 20261127), then centre-cropped, cut to 14 fps at 320×320 and saved as a looping WebP (quality 64, no audio). Prompts and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7` |
+| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the chest; the owner asked for no hand gesture) | `731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3` |
+| `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop (head close-up) | `ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8` |
+| `clients/flutter/assets/personas/calls/sprig-listening.webp` | 芽芽 listening | `3449bdeaa7d81a4aab1ad8a334b6aed683e12d867b46791b01e143005e30c3d7` |
+| `clients/flutter/assets/personas/calls/sprig-speaking.webp` | 芽芽 speaking | `9ddf88999e46a38a9a32a5b4b18b5a327761b5ccfe261c69b54d08cb73fb347e` |
+| `clients/flutter/assets/personas/calls/mallow-listening.webp` | 棉棉 listening | `9d7998864355e7ec3fac5f6140c51789583d00995e88ee1cab080dbdf31c7fec` |
+| `clients/flutter/assets/personas/calls/mallow-speaking.webp` | 棉棉 speaking | `a25f8e9b97383c0645d7dbd74116c425cd90f5d59183fce6ed6ea05f7d59e529` |
+| `clients/flutter/assets/personas/calls/pip-listening.webp` | 啾啾 listening | `b4317b556d179e4ada60d7b7dcfd88a2d447bc38e92d823ba87a4ac6266886ae` |
+| `clients/flutter/assets/personas/calls/pip-speaking.webp` | 啾啾 speaking | `db6a39b49895cb17ab3bde6bc7a5abe006009ccb42987a1a20ef9bb59a88a744` |
+
+Re-encoded, retimed or new derivatives need separate review.
+
+## Matted persona listening loops (2026-11-30)
+
+On 2026-11-30 the owner chose, from a design board, option B for the meet-your-assistant cover: each character stands in a disc of its own colour instead of on the cream square. The board showed these mattes, and the owner approved them for public `v1.0.0dev` source. They are derivatives of the 2026-11-28 listening loops above. Each frame's cream surround, and the ground shadow joined to it, was flood-filled from the frame edges and made transparent by `clients/flutter/tool/cutout_personas.py`. The figure, frame count and timing are unchanged, and the files are saved as looping WebP with alpha at quality 64. They are used only on the meet-your-assistant screen.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `f17d0ed71c3dace38466d4259100e0f296d2c934c31be7c634fc4ae92bfd04bb` |
+| `clients/flutter/assets/personas/cutout/sprig-listening.webp` | 芽芽 listening, matted | `1c57bc7e20ac93079441957d0b986edd7091d55fe7f01e2d1ec2a47c7e862d42` |
+| `clients/flutter/assets/personas/cutout/mallow-listening.webp` | 棉棉 listening, matted | `53fa6f4678fdb72d39b13e32f1a86f66e3a0f92d2052d67f62ddb890e599f0de` |
+| `clients/flutter/assets/personas/cutout/pip-listening.webp` | 啾啾 listening, matted | `3c26ff037f62032ea29dbfe5b7ba463bdd8580e00b1853abf917cc622f099b2c` |
+
+Re-encoded, retimed or new derivatives need separate review.
+
+## NearSide 1.1.0 README screenshots (2026-12-01)
+
+On 2026-12-01 the owner asked for these iPhone screenshots to appear in the public README (English under `en/`, Chinese under `zh/`). They were captured on the owner's iPhone 13 Pro and re-encoded to WebP at 720 px wide, quality 80. The profile, artifacts, schedules, timeline, diary and model-settings screens, and the English meet and chat screens, come from fictional demo Spaces seeded by the dev tools. The Chinese meet and chat screens were supplied by the owner the same day from a demo Space; the chat one shows an English UI with a Chinese conversation. The browser and offline call screens were recorded live by the owner and show only public web pages and the call screen. The companion portraits shown are already approved public assets: Nova (v5-1 redraw, 2026-11-28), 芽芽, 棉棉 and 啾啾 (2026-11-27). At screenshot size they count as derivatives, and their approval covers this use only.
+
+`poster.webp` in each folder lays out ten of these screenshots, rendered from a local HTML page. The screens sit in phone frames on a soft background, each with a translucent caption pill at the top. The offline call screen also has a round magnifier showing its own status bar (airplane mode, battery) at about 3×, cropped from the same capture. Output is 2080 × 1740, quality 82. It adds no new character art.
+
+The browser screens show third-party websites (BOSS 直聘, Product Hunt) as the agent saw them. In the Chinese `b1-browser.webp`, the recruiters' names are blurred. Uncropped captures, discarded frames and the poster source stay outside Git.
+
+On 2026-12-01 the Chinese `a2-chat-tools.webp` and `a5-profile.webp` were replaced with captures from a Space using the approved 芽芽 preset, taken on the build with the new chat bubbles. The Chinese poster captions 02 and 03 now read 「你的伙伴」 and 「Browser-Use」.
+
+| File | SHA-256 |
+| --- | --- |
+| `assets/gallery/launch/en/a1-meet.webp` | `f3c98d89d8f761f110f3c107bdbbc0ece232916b5c6440c45aae23ab69c37422` |
+| `assets/gallery/launch/en/a2-chat-tools.webp` | `378f77fb03a4f06d71bc856b240d60c132540bab9480d13442abd27773978d7a` |
+| `assets/gallery/launch/en/a4-offline-call.webp` | `65efa977320e98492520b57c7a88e238fe7def9e0ca3909dbe26e4218916272f` |
+| `assets/gallery/launch/en/a5-profile.webp` | `fe6b30f7c157e39a46ccd7feb396aeccb61055c55a5f70d655e457fa0886e2d1` |
+| `assets/gallery/launch/en/b1-browser.webp` | `a786b63ff0889f154e715ea885367b47ec929c057e23052a021b5610f4d1088e` |
+| `assets/gallery/launch/en/b3-artifacts.webp` | `08026234f9e22664b0bc58d574f8f8f976edafcaeb5b0f90514510c9fd5c01fe` |
+| `assets/gallery/launch/en/b4-schedules.webp` | `f8f378fc91683767d31a13ce1d9600e42fa0e62c5482e185a6be31f0fc6c2711` |
+| `assets/gallery/launch/en/b5-timeline.webp` | `a57820ae530b6d7d41c8aa30c433fd0e3ef632d65a8faf4f1e76ee4f9d791f11` |
+| `assets/gallery/launch/en/b6-diary.webp` | `edea5492a3012b73163d379a9a7a542dc0fc14ca1f6f84f5150819ede213380f` |
+| `assets/gallery/launch/en/poster.webp` | `fc5070f7420aaec6ff537e1360546c884a8ed216fb1d55f6980f76eabdf65868` |
+| `assets/gallery/launch/en/t2-models.webp` | `c62f51305ac9da5a8da89639c915344321ea43127c98e2f29a372c4e93d01b11` |
+| `assets/gallery/launch/zh/a1-meet.webp` | `eea6b01e3a715279f8b37ebf8a2a9be89b0836917847ef7dd16556a6bc5a418a` |
+| `assets/gallery/launch/zh/a2-chat-tools.webp` | `978c1d296127c847ddcb45b5043ebfc084fefc562154c202791126803fae23b1` |
+| `assets/gallery/launch/zh/a4-offline-call.webp` | `c8b0b7f272a9d3e6c06b063c4e5a1701c7a63c7635dcc55dc54e4b4f5e1f7a1d` |
+| `assets/gallery/launch/zh/a5-profile.webp` | `83105d8f639327170c23498871b93a741ed460da567aef0afe0a67e7ea17b7ed` |
+| `assets/gallery/launch/zh/b1-browser.webp` | `f50c16f5dc670eda346fbe81349d461cd738a12959ef7686b6098d375455bb9e` |
+| `assets/gallery/launch/zh/b3-artifacts.webp` | `499dbb9d78863f4035821aa4a261e6336b3dbf974b333c6a2be920365bbba671` |
+| `assets/gallery/launch/zh/b4-schedules.webp` | `8602efcf7014341923fd0a1ca54a46ec5e5f0454bb6d1a5542c93dda4d70e00b` |
+| `assets/gallery/launch/zh/b5-timeline.webp` | `b9c4b3024d75096e69bd04dc5fce7f40a77c9964984c1b1bb9c477740123f8bb` |
+| `assets/gallery/launch/zh/b6-diary.webp` | `8aaa0a5a6f0da08223989c2f9067f712a2a5c4f580581f2e662d09e1143b97be` |
+| `assets/gallery/launch/zh/poster.webp` | `6f5be022d71c41e22afe960467c0dffbf48eed6e1b79a54036667f4a69e2001d` |
+| `assets/gallery/launch/zh/t2-models.webp` | `2cec65791328bfd18110a7f03935c282f811ed62b2e9e31286d102f3e8f97502` |
+
+New captures, crops or re-encodes need separate review.
+
+## Third-party service marks
+
+Connector rows show the service's own logo so it can be recognised. These are the services' trademarks, used unmodified apart from scaling and only to identify the service; they are not Nova character media and carry no endorsement.
+
+| File | SHA-256 | Source |
+| --- | --- | --- |
+| `clients/flutter/assets/connectors/feishu.png` | `d14bdd87a95f69e5e69e36a9a6a515210c890a6cbc4bc6ee5aed9acbdef1c113` | Feishu logo supplied by the project owner on 2026-11-27; trimmed, squared on white and scaled to 192 px |
+| `clients/flutter/assets/connectors/github.png` | `1290519b51e21c8b0121847581d0f39a4cbd4686cb6c23fbd8d57de70c613692` | GitHub logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
+| `clients/flutter/assets/connectors/notion.png` | `5176e54c76ae66d2cce126991938b2eb04cc4bc730677853d80e8055f3c5f7b0` | Notion logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
+

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/experience/persona.dart';
@@ -178,7 +179,9 @@ void main() {
           () => find.byType(LocalChatPanel).evaluate().isNotEmpty,
         );
         expect(find.byType(SpaceRoot), findsOneWidget);
-        expect(find.byType(StandaloneSpaceBar), findsOneWidget);
+        // The Nova header names only Nova; the Space is in the drawer.
+        expect(find.byType(NovaHomeHeader), findsOneWidget);
+        expect(find.textContaining(space.name), findsNothing);
         expect(SpaceStorage.active?.id, space.id);
         expect(nativeCalls, contains('prepareSpaceDirectory'));
         final panel = tester.state<LocalChatPanelState>(
@@ -189,16 +192,30 @@ void main() {
         expect(panel.dictation, isNotNull);
         expect(panel.widget.host.experienceModel, isNotNull);
         expect(panel.widget.host.experiencePersona, mode == 'persona');
-        await tester.tap(find.byTooltip('Settings'));
+        await tester.tap(find.byKey(const ValueKey('home.menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('drawer.settings')));
         await tester.pumpAndSettle();
         expect(find.text('Experience code'), findsOneWidget);
         expect(find.text('Configure keys'), findsOneWidget);
-        expect(find.text('Conversation model'), findsOneWidget);
+        // The conversation model lives under Model services only.
+        expect(find.text('Conversation model'), findsNothing);
+        expect(find.text('Model services'), findsOneWidget);
         await tester.tap(find.text('Experience code'));
         await tester.pumpAndSettle();
-        expect(find.text('Enter experience code'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is TextField && w.decoration?.hintText == 'Experience code',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Enable'), findsNothing);
         await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        // Settings stays open under the dialog; back to the chat.
+        expect(find.text('Experience code'), findsOneWidget);
+        await tester.pageBack();
         await tester.pumpAndSettle();
         await typeThroughKeyboard('Main draft');
         await hideKeyboard();
@@ -215,7 +232,12 @@ void main() {
         expect(panel.widget.conversationId, isNot(ConversationStore.mainId));
         await typeThroughKeyboard('Task draft');
         await hideKeyboard();
-        await tester.tap(find.text('Nova'));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomAppBarTabs),
+            matching: find.text('Nova'),
+          ),
+        );
         await tester.pumpAndSettle(
           const Duration(milliseconds: 100),
           EnginePhase.sendSemanticsUpdate,

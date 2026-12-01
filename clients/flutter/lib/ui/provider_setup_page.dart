@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../agent_core/model_catalog.dart';
@@ -15,6 +16,7 @@ import '../agent_core/model_probe.dart';
 import '../agent_core/provider_credentials.dart';
 import '../settings/model_settings_backend.dart';
 import 'components.dart';
+import 'credential_ui.dart';
 import 'local_dialog.dart';
 import 'provider_setup_copy.dart';
 import 'theme.dart';
@@ -24,7 +26,7 @@ Future<void> showProviderSetupPage(
   BuildContext context,
   ModelSettingsBackend backend,
   ModelSettingsView view, {
-  String language = 'zh',
+  String language = 'en',
   String? title,
   Future<void> Function(BuildContext)? onManageCredentials,
   Future<bool> Function(BuildContext)? onChatGpt,
@@ -43,10 +45,12 @@ Future<void> showProviderSetupPage(
 
 const customProviderId = 'custom';
 
-/// The ChatGPT account route is not something a key provider can speak; when
-/// that account is the one in use, a key provider starts from Chat Completions.
+/// The ChatGPT account route and the on-device model are not something a key
+/// provider can speak; when one is in use, a key provider starts from Chat
+/// Completions.
 ModelProtocol _keyProtocol(ModelProtocol protocol) =>
-    protocol == ModelProtocol.chatgptResponses
+    protocol == ModelProtocol.chatgptResponses ||
+        protocol == ModelProtocol.local
     ? ModelProtocol.chatCompletions
     : protocol;
 
@@ -59,7 +63,7 @@ class ProviderSetupPage extends StatefulWidget {
     super.key,
     required this.backend,
     required this.view,
-    this.language = 'zh',
+    this.language = 'en',
     this.title,
     this.onManageCredentials,
     this.onChatGpt,
@@ -83,15 +87,23 @@ class _StaleTest implements Exception {
 
 class _ProviderSetupPageState extends State<ProviderSetupPage> {
   late ModelSettingsView _view = widget.view;
-  late final _endpoint = TextEditingController(text: widget.view.endpoint);
+  late String _presetId = widget.view.endpoint.isEmpty
+      ? (widget.view.providerId ??
+            orderedModelPresets(widget.language).first.id)
+      : (widget.view.providerId ??
+            ModelPreset.forEndpoint(widget.view.endpoint)?.id ??
+            customProviderId);
+  late final _endpoint = TextEditingController(
+    text: widget.view.endpoint.isNotEmpty
+        ? widget.view.endpoint
+        : (ModelPreset.byId(_presetId)?.endpoint ?? ''),
+  );
   final _key = TextEditingController();
   final _model = TextEditingController();
-  late String _presetId =
-      widget.view.providerId ??
-      (ModelPreset.forEndpoint(widget.view.endpoint) == null
-          ? customProviderId
-          : ModelPreset.forEndpoint(widget.view.endpoint)!.id);
-  late ModelProtocol _protocol = _keyProtocol(widget.view.protocol);
+  late ModelProtocol _protocol = widget.view.endpoint.isNotEmpty
+      ? _keyProtocol(widget.view.protocol)
+      : (ModelPreset.byId(_presetId)?.protocol ??
+            _keyProtocol(widget.view.protocol));
   late String _customEndpoint =
       ModelPreset.forEndpoint(widget.view.endpoint) == null
       ? widget.view.endpoint
@@ -103,9 +115,23 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   String? _failure, _note;
   var _saved = <SavedProvider>[];
   var _hasSavedKey = false;
+  var _merged = false;
 
   ProviderSetupCopy get _copy => ProviderSetupCopy(widget.language);
   ModelPreset? get _preset => ModelPreset.byId(_presetId);
+
+  List<ModelPreset> _orderedProviders() {
+    final ordered = orderedModelPresets(widget.language);
+    final rank = {for (var i = 0; i < ordered.length; i++) ordered[i].id: i};
+    final index = {
+      for (var i = 0; i < _view.providers.length; i++) _view.providers[i].id: i,
+    };
+    return [..._view.providers]..sort((a, b) {
+      final cmp = (rank[a.id] ?? 999).compareTo(rank[b.id] ?? 999);
+      return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
+    });
+  }
+
   bool get _isCustom => _preset == null;
   bool get _urlEditable => _isCustom;
   bool get _showModel => _noList || _manual;
@@ -123,6 +149,17 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     super.initState();
     _refreshSaved(initial: true);
     _refreshKeyStatus();
+    _showMergeNotice();
+  }
+
+  /// Said once, after older duplicate keys were folded into one per provider.
+  Future<void> _showMergeNotice() async {
+    try {
+      final merged = await widget.backend.takeMergeNotice();
+      if (merged && mounted) setState(() => _merged = true);
+    } catch (_) {
+      // Only a courtesy note.
+    }
   }
 
   @override
@@ -435,14 +472,16 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         child: ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 32),
           children: [
-            _text(
-              _view.securityText ??
-                  copy.t(
-                    '对话和任务所需内容会发送给所选模型服务。API 密钥保存在本机安全存储中，由这台设备上的所有 Space 共用；模型选择各自独立。修改密钥会影响所有使用它的 Space。',
-                    'Content needed for conversations and tasks is sent to the selected model provider. API keys stay in secure storage on this device and are shared by all Spaces; model choices remain separate. Editing a key affects every Space using it.',
-                  ),
-              pad: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-            ),
+            if (_view.securityText case final security?)
+              _text(security, pad: const EdgeInsets.fromLTRB(20, 4, 20, 14)),
+            if (_merged)
+              _text(
+                copy.t(
+                  '同一厂商的多把密钥已合并为一把。',
+                  'Several keys for one provider were merged into one.',
+                ),
+                key: const ValueKey('provider.mergeNotice'),
+              ),
             if (_saved.isNotEmpty)
               NovaSection(
                 header: copy.providers,
@@ -450,7 +489,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   for (final p in _saved)
                     NovaTile(
                       key: ValueKey('provider.saved.${p.id}'),
-                      leading: const NovaIconTile(CupertinoIcons.cloud),
+                      leading: const NovaIconTile(LucideIcons.cloud),
                       title: p.labelFor(widget.language),
                       subtitle: Text(
                         _shortUrl(p.endpoint) +
@@ -464,7 +503,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   if (!_formOpen)
                     NovaTile(
                       key: const ValueKey('provider.add'),
-                      leading: const NovaIconTile(CupertinoIcons.add),
+                      leading: const NovaIconTile(LucideIcons.plus),
                       title: copy.addProvider,
                       onTap: () => setState(() => _formOpen = true),
                     ),
@@ -478,7 +517,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   children: [
                     NovaTile(
                       key: const ValueKey('provider.chatgpt'),
-                      leading: const NovaIconTile(CupertinoIcons.person_fill),
+                      leading: const NovaIconTile(LucideIcons.userRound),
                       title: 'ChatGPT',
                       subtitle: Text(copy.chatGptRowSubtitle),
                       trailing: const CupertinoListTileChevron(),
@@ -493,7 +532,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final p in _view.providers)
+                    for (final p in _orderedProviders())
                       // Providers iOS cannot chat with stay hidden, unless it is
                       // the one already chosen.
                       if (p.availableOn(defaultTargetPlatform) ||
@@ -533,8 +572,11 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                 key: const ValueKey('provider.key'),
                 controller: _key,
                 label: copy.apiKey,
-                hint: _keyRequired ? copy.keyHint : copy.keyOptional,
-                helper: _hasSavedKey ? copy.keySavedHint : null,
+                hint: _hasSavedKey
+                    ? CredentialCopy(widget.language).replace
+                    : _keyRequired
+                    ? copy.keyHint
+                    : copy.keyOptional,
                 obscure: !_showKey,
                 onChanged: _invalidate,
                 suffix: _KeyToggle(
@@ -644,24 +686,27 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
               _text(copy.testNote),
             ],
             if (widget.onManageCredentials != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: TextButton(
+              NovaSection(
+                surface: Nova.sheetCell,
+                footer: copy.keysStayHere,
+                children: [
+                  NovaTile(
+                    surface: Nova.sheetCell,
                     key: const ValueKey('model.credentials'),
-                    onPressed: () async {
+                    title: copy.t('语音专用密钥', 'Speech-only keys'),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () async {
                       await widget.onManageCredentials!(context);
                       if (mounted) {
                         await _refreshSaved();
                         await _refreshKeyStatus();
                       }
                     },
-                    child: Text(copy.t('语音专用密钥', 'Speech-only credentials')),
                   ),
-                ),
-              ),
-            _text(copy.keyNote),
+                ],
+              )
+            else
+              _text(copy.keysStayHere),
           ],
         ),
       ),
@@ -705,7 +750,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     padding: const EdgeInsets.fromLTRB(32, 6, 20, 8),
     child: Text(
       text,
-      style: const TextStyle(
+      style: TextStyle(
         color: Nova.secondary,
         fontSize: 13,
         fontWeight: FontWeight.w500,
@@ -716,14 +761,18 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   Widget _text(
     String text, {
     Key? key,
-    Color color = Nova.secondary,
+    Color? color,
     EdgeInsets pad = const EdgeInsets.fromLTRB(20, 2, 20, 8),
   }) => Padding(
     key: key,
     padding: pad,
     child: Text(
       text,
-      style: TextStyle(color: color, fontSize: 13, height: 1.45),
+      style: TextStyle(
+        color: color ?? Nova.secondary,
+        fontSize: 13,
+        height: 1.45,
+      ),
     ),
   );
 
@@ -778,7 +827,7 @@ class ProviderDetailPage extends StatefulWidget {
     required this.backend,
     required this.provider,
     required this.view,
-    this.language = 'zh',
+    this.language = 'en',
   });
   final ModelSettingsBackend backend;
   final SavedProvider provider;
@@ -1000,101 +1049,35 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
 
   Future<void> _changeKey() async {
     final copy = _copy;
-    final key = TextEditingController();
-    final model = TextEditingController();
-    var shown = false;
-    var askModel = false;
-    try {
-      while (true) {
-        if (!mounted) return;
-        final value = await showLocalDialog<String>(
-          context: context,
-          builder: (context) => StatefulBuilder(
-            builder: (context, setDialog) => AlertDialog(
-              title: Text(copy.changeKey),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    key: const ValueKey('provider.newKey'),
-                    controller: key,
-                    obscureText: !shown,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    enableIMEPersonalizedLearning: false,
-                    decoration: InputDecoration(
-                      hintText: copy.newKeyHint,
-                      suffixIcon: _KeyToggle(
-                        key: const ValueKey('provider.newKey.toggle'),
-                        shown: shown,
-                        copy: copy,
-                        onPressed: () => setDialog(() => shown = !shown),
-                      ),
-                    ),
-                  ),
-                  if (askModel)
-                    TextField(
-                      key: const ValueKey('provider.newKey.model'),
-                      controller: model,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      enableIMEPersonalizedLearning: false,
-                      keyboardType: TextInputType.url,
-                      decoration: InputDecoration(hintText: copy.testModelHint),
-                    ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(copy.cancel),
-                ),
-                TextButton(
-                  key: const ValueKey('provider.newKey.save'),
-                  onPressed: () => Navigator.pop(context, key.text.trim()),
-                  child: Text(copy.save),
-                ),
-              ],
-            ),
-          ),
-        );
-        if (value == null || value.isEmpty || !mounted) return;
-        setState(() {
-          _busy = true;
-          _message = copy.checkingKey;
-        });
-        String? problem;
-        var needsModel = false;
-        try {
-          final check = await _checkKey(
-            value,
-            typedModel: askModel ? model.text.trim() : '',
+    final saved = await showCredentialKeySheet<bool>(
+      context,
+      language: widget.language,
+      title: widget.provider.labelFor(widget.language),
+      state: CredentialState.configured,
+      modelHint: copy.testModelHint,
+      onSave: (value, typedModel) async {
+        if (!ProviderCredentials.acceptsKey(value)) {
+          return CredentialSaveOutcome.failed(
+            CredentialCopy(widget.language).badKey,
           );
-          problem = check.problem;
-          needsModel = check.needsModel;
-          if (problem == null && !needsModel) {
-            await widget.backend.saveCredential(_input('', key: value));
+        }
+        try {
+          final check = await _checkKey(value, typedModel: typedModel);
+          if (check.needsModel) {
+            // The old key stays; ask for a model name to test with.
+            return CredentialSaveOutcome.needsModel(copy.keyNeedsModel);
           }
+          if (check.problem case final problem?) {
+            return CredentialSaveOutcome.failed(problem);
+          }
+          await widget.backend.saveCredential(_input('', key: value));
+          return const CredentialSaveOutcome.done(true);
         } catch (_) {
-          problem = copy.actionFailed;
+          return CredentialSaveOutcome.failed(copy.actionFailed);
         }
-        if (!mounted) return;
-        setState(() {
-          _busy = false;
-          _message = needsModel ? copy.keyNeedsModel : problem;
-        });
-        if (needsModel) {
-          // The old key stays; ask again with a model name to test with.
-          askModel = true;
-          continue;
-        }
-        if (problem == null) await _load();
-        return;
-      }
-    } finally {
-      key.dispose();
-      model.dispose();
-    }
+      },
+    );
+    if (saved == true && mounted) await _load();
   }
 
   Future<void> _delete() async {
@@ -1114,10 +1097,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
           TextButton(
             key: const ValueKey('provider.delete.confirm'),
             onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              copy.deleteConfirm,
-              style: const TextStyle(color: Nova.red),
-            ),
+            child: Text(copy.deleteConfirm, style: TextStyle(color: Nova.red)),
           ),
         ],
       ),
@@ -1205,9 +1185,17 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 NovaTile(
                   key: const ValueKey('provider.key.row'),
                   title: copy.apiKey,
-                  subtitle: Text('${copy.keySaved} · ${copy.change}'),
+                  // Under the title, like the status row: a chip beside a
+                  // long title has no room at large text sizes.
+                  subtitle: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: CredentialStatusChip(
+                      CredentialState.configured,
+                      language: widget.language,
+                    ),
+                  ),
                   trailing: const CupertinoListTileChevron(),
-                  onTap: _changeKey,
+                  onTap: _busy ? null : _changeKey,
                 ),
               ],
             ),
@@ -1222,7 +1210,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 onPressed: listing == null ? null : _load,
                 child: Text(
                   copy.refresh,
-                  style: const TextStyle(fontSize: 13, color: Nova.mint),
+                  style: TextStyle(fontSize: 13, color: Nova.accent),
                 ),
               ),
               children: [
@@ -1263,15 +1251,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 child: Text(
                   copy.truncatedNote(listing.models.length),
                   key: const ValueKey('provider.truncated'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 13),
-                ),
-              ),
-            if (options.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: Text(
-                  copy.modelsNote,
-                  style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
                 ),
               ),
             if (unlisted)
@@ -1280,7 +1260,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 child: Text(
                   copy.noListNote,
                   key: const ValueKey('provider.noListNote'),
-                  style: const TextStyle(color: Nova.secondary, fontSize: 13),
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
                 ),
               ),
             if (_busy) const LinearProgressIndicator(),
@@ -1290,7 +1270,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                 NovaTile(
                   key: const ValueKey('provider.delete'),
                   leading: NovaIconTile(
-                    CupertinoIcons.delete,
+                    LucideIcons.trash2,
                     color: _isCurrent ? Nova.tertiary : Nova.red,
                   ),
                   title: copy.delete,
@@ -1332,7 +1312,7 @@ class _KeyToggle extends StatelessWidget {
   );
 }
 
-const _modelIdStyle = TextStyle(
+TextStyle get _modelIdStyle => TextStyle(
   fontFamily: 'monospace',
   fontSize: 15,
   fontWeight: FontWeight.w500,

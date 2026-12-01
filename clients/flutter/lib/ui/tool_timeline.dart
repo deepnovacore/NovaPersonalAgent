@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 import 'tool_step.dart';
 
@@ -28,6 +29,8 @@ const _observeTools = {
   'web_search',
   'browser',
   'browser_open',
+  'browser_observe',
+  'browser_read',
   'observe',
   'computer_screenshot',
 };
@@ -71,7 +74,7 @@ ToolTarget? toolTarget(String name, Object? arguments) {
       return label == null || label.trim().isEmpty
           ? null
           : ToolTarget(label: label, key: path!);
-    case 'web_fetch' || 'browser' || 'browser_open':
+    case 'web_fetch' || 'browser' || 'browser_open' || 'browser_navigate':
       final url = decoded['url'];
       final host = url is String ? Uri.tryParse(url)?.host : null;
       return host == null || host.isEmpty
@@ -345,25 +348,28 @@ class _ToolTimelineState extends State<ToolTimeline> {
       onShowEarlier: () => setState(() => showAll = true),
     );
     if (widget.running) {
+      // The rail shows each step as it lands, straight on the ground.
       return Padding(
-        padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: rail,
       );
     }
     final incomplete = !widget.steps.every((step) => step.completed);
     final body = open
-        ? Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 6), child: rail)
+        ? Padding(padding: const EdgeInsets.fromLTRB(8, 8, 8, 2), child: rail)
         : const SizedBox(width: double.infinity);
-    final bodySmall = Theme.of(context).textTheme.bodySmall;
     final summary = toolTimelineSummary(
       language: language,
       steps: widget.steps,
       incomplete: incomplete,
     );
     void toggle() => setState(() => open = !open);
-    return Column(
+    // Done, it folds into one quiet line; a run that left steps unfinished
+    // or waiting on the reader says so with a red mark.
+    final stuck = Nova.red;
+    final capsule = Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           button: true,
@@ -375,25 +381,34 @@ class _ToolTimelineState extends State<ToolTimeline> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: toggle,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: _tapTargetHeight),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: novaChipTarget(
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: novaProcessChip(),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      incomplete
-                          ? Icons.info_outline
-                          : Icons.check_circle_outline,
-                      size: 15,
+                      incomplete ? LucideIcons.info : LucideIcons.circleCheck,
+                      size: 14,
+                      color: incomplete ? stuck : Nova.tertiary,
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(child: Text(summary, style: bodySmall)),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        summary,
+                        style: novaProcessText(
+                          color: incomplete ? Nova.text : Nova.secondary,
+                        ),
+                      ),
+                    ),
                     const SizedBox(width: 4),
                     Icon(
-                      open ? Icons.expand_less : Icons.expand_more,
-                      size: 16,
+                      open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+                      size: 12,
                       color: Nova.tertiary,
                     ),
                   ],
@@ -413,6 +428,17 @@ class _ToolTimelineState extends State<ToolTimeline> {
             child: body,
           ),
       ],
+    );
+    // The whole line toggles.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: toggle,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: capsule,
+      ),
     );
   }
 }
@@ -448,7 +474,7 @@ class StepRail extends StatelessWidget {
             semanticsLabel: earlierStepsLabel(language, hiddenCount),
             child: Text(
               earlierStepsLabel(language, hiddenCount),
-              style: const TextStyle(color: Nova.mint, fontSize: 13),
+              style: TextStyle(color: Nova.accent, fontSize: 13),
             ),
           ),
         for (var i = 0; i < shown.length; i++)
@@ -543,14 +569,14 @@ class _StepTileState extends State<_StepTile> {
               ].join(' · '),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Nova.tertiary),
+              style: TextStyle(fontSize: 12, color: Nova.tertiary),
             ),
           if (detail != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 detail,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   height: 1.4,
                   color: Nova.tertiary,
@@ -597,9 +623,9 @@ class _FrameButton extends StatelessWidget {
           widthFactor: 1,
           child: Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
-              color: Nova.mint,
+              color: Nova.accent,
               decoration: TextDecoration.underline,
             ),
           ),
@@ -631,7 +657,7 @@ class _FramePreview extends StatelessWidget {
         if (data == null || data.isEmpty) {
           return Text(
             language == 'zh' ? '画面已不可用' : 'Screen no longer available',
-            style: const TextStyle(fontSize: 12, color: Nova.tertiary),
+            style: TextStyle(fontSize: 12, color: Nova.tertiary),
           );
         }
         return ConstrainedBox(
@@ -748,7 +774,7 @@ class StepRailPainter extends CustomPainter {
   final bool first, last;
 
   static Color dotColor(ToolStepState state) => switch (state) {
-    ToolStepState.run => Nova.mint,
+    ToolStepState.run => Nova.accent,
     ToolStepState.wait => Nova.amber,
     ToolStepState.ok => Nova.secondary,
     ToolStepState.dim => Nova.tertiary.withValues(alpha: .5),
@@ -765,7 +791,7 @@ class StepRailPainter extends CustomPainter {
     final color = dotColor(state);
     if (state == ToolStepState.run || state == ToolStepState.wait) {
       // Cover the line first so the translucent halo stays clean.
-      canvas.drawCircle(center, 7, Paint()..color = Nova.ink);
+      canvas.drawCircle(center, 7, Paint()..color = Nova.page);
       canvas.drawCircle(
         center,
         7,

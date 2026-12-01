@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
@@ -9,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nova_mobile/space/native_scope.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/space/space_leave.dart';
 import 'package:nova_mobile/space/space_root.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/space/space_storage.dart';
@@ -19,6 +21,7 @@ import 'package:nova_mobile/space/client_state.dart';
 import 'package:nova_mobile/ui/app.dart' show BottomAppBarTabs;
 import 'experience_test.dart' show fixture;
 import 'package:nova_mobile/experience/persona.dart';
+import 'package:nova_mobile/persona/persona.dart' show PersonaStore;
 
 class SlowCatalog extends SpaceCatalog {
   SlowCatalog() : super(persistence: MemorySpacePersistence());
@@ -52,7 +55,10 @@ class PairingCatalog extends SpaceCatalog {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
-    SharedPreferences.setMockInitialValues({'language': 'zh'});
+    SharedPreferences.setMockInitialValues({
+      'language': 'zh',
+      'nova.get_started_done': true,
+    });
     SpaceNativeScope.resetForTesting();
     FlutterSecureStorage.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -71,7 +77,7 @@ void main() {
     final catalog = SpaceCatalog(persistence: disk);
     const space = SpaceRecord(
       id: 'delete-me',
-      name: '测试 Space',
+      name: '测试空间',
       mode: SpaceMode.standalone,
     );
     await catalog.open();
@@ -81,16 +87,16 @@ void main() {
       MaterialApp(
         home: SpaceRoot(
           catalog: catalog,
-          standaloneBuilder: (_) => const SizedBox(),
+          standalonePageBuilder: (_, _) => const SizedBox(),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
     Future<void> openConfirmation() async {
-      await tester.tap(find.byTooltip('管理 Space'));
+      await tester.tap(find.byTooltip('管理空间'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('删除 Space'));
+      await tester.tap(find.text('删除空间'));
       await tester.pumpAndSettle();
     }
 
@@ -103,7 +109,7 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(find.text(space.name), findsNothing);
-    expect(find.text('新建 Space'), findsOneWidget);
+    expect(find.text('新建空间'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     catalog.dispose();
 
@@ -117,27 +123,31 @@ void main() {
   testWidgets('Space chooser and creation use the selected language only', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({'language': 'en'});
+    SharedPreferences.setMockInitialValues({
+      'language': 'en',
+      'nova.get_started_done': true,
+    });
     final catalog = SpaceCatalog(persistence: MemorySpacePersistence());
     await tester.pumpWidget(
       MaterialApp(
         home: SpaceRoot(
           catalog: catalog,
-          standaloneBuilder: (_) => const Text('Local runtime'),
+          standalonePageBuilder: (_, _) => const Text('Local runtime'),
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('New Space'), findsOneWidget);
-    expect(find.text('新建 Space'), findsNothing);
+    expect(find.text('新建空间'), findsNothing);
     await tester.tap(find.text('New Space'));
     await tester.pumpAndSettle();
-    expect(find.text('Create a Space'), findsOneWidget);
-    expect(find.text('Name'), findsOneWidget);
-    expect(
-      find.text('新建 Space 不会带入旧 Space 的数据。要更换运行方式，请新建 Space。'),
-      findsNothing,
-    );
+    // A new Space on this phone starts by meeting its assistant.
+    expect(find.text('Nova'), findsWidgets);
+    expect(find.text('Start'), findsOneWidget);
+    expect(find.text('Connect a computer'), findsOneWidget);
+    // No Spaces yet: nothing to warn about carrying over.
+    expect(find.textContaining('A new Space starts'), findsNothing);
+    expect(find.text('新建空间不会带入旧空间的数据。'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   for (final failure in [
@@ -197,7 +207,7 @@ void main() {
             MaterialApp(
               home: SpaceRoot(
                 catalog: catalog,
-                standaloneBuilder: (space) {
+                standalonePageBuilder: (space, _) {
                   if (space.personaId != null) experienceStarts++;
                   return Text('Opened ${space.id}');
                 },
@@ -213,8 +223,8 @@ void main() {
           }
           expect(experienceStarts, 0);
           expect(ExperiencePersona.choices, isEmpty);
-          expect(find.text('体验 Space 暂不可用'), findsOneWidget);
-          expect(find.text('选择示例人物或兑换体验码'), findsNothing);
+          // Samples are reached from 「Nova 的样子」, never from here.
+          expect(find.textContaining('体验空间'), findsNothing);
           expect(find.text('My Space'), findsOneWidget);
           expect(catalog.spaces, hasLength(2));
           await tester.pumpWidget(const SizedBox.shrink());
@@ -223,6 +233,153 @@ void main() {
       );
     }
   }
+  testWidgets('Leaving a Space asks only while something would be cut short', (
+    tester,
+  ) async {
+    final space = SpaceRecord(
+      id: 'busy',
+      name: 'Mine',
+      mode: SpaceMode.standalone,
+    );
+    final catalog = SpaceCatalog(
+      persistence: MemorySpacePersistence()
+        ..value = jsonEncode({
+          'selected': space.id,
+          'spaces': [space.toJson()],
+        }),
+    );
+    String? loss;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, onSwitch) => Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                SpaceLeaveScope.read(context)!.add(() => loss);
+                onSwitch();
+              },
+              child: const Text('switch'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    loss = 'the call ends';
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(find.text('the call ends'), findsOneWidget);
+    await tester.tap(find.byType(CupertinoDialogAction).first);
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, space.id);
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CupertinoDialogAction).last);
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, isNull);
+    loss = null;
+    await catalog.select(space.id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    catalog.dispose();
+  });
+  testWidgets('the Space chooser reached by switching offers the way back', (
+    tester,
+  ) async {
+    final space = SpaceRecord(
+      id: 'mine',
+      name: 'Mine',
+      mode: SpaceMode.standalone,
+    );
+    final catalog = SpaceCatalog(
+      persistence: MemorySpacePersistence()
+        ..value = jsonEncode({
+          'selected': space.id,
+          'spaces': [space.toJson()],
+        }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, onSwitch) =>
+              TextButton(onPressed: onSwitch, child: const Text('switch')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    const back = ValueKey('space.chooser.back');
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, isNull);
+    expect(find.byKey(back), findsOneWidget);
+    expect(find.byTooltip('返回'), findsOneWidget);
+    await tester.tap(find.byKey(back));
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, space.id);
+    expect(find.text('switch'), findsOneWidget);
+    // The system back gesture does the same.
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(back), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(catalog.selectedId, space.id);
+    await tester.pumpWidget(const SizedBox.shrink());
+    catalog.dispose();
+  });
+  testWidgets('no back button on first launch or once the Space is gone', (
+    tester,
+  ) async {
+    final space = SpaceRecord(
+      id: 'mine',
+      name: 'Mine',
+      mode: SpaceMode.standalone,
+    );
+    final catalog = SpaceCatalog(
+      persistence: MemorySpacePersistence()
+        ..value = jsonEncode({
+          'selected': space.id,
+          'spaces': [space.toJson()],
+        }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, onSwitch) =>
+              TextButton(onPressed: onSwitch, child: const Text('switch')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('switch'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('space.chooser.back')), findsOneWidget);
+    await catalog.removeSpace(space.id);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('space.chooser.back')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    catalog.dispose();
+
+    final fresh = SpaceCatalog(persistence: MemorySpacePersistence());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: fresh,
+          standalonePageBuilder: (_, _) => const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('space.chooser.back')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    fresh.dispose();
+  });
   testWidgets(
     'Create Space page paints an opaque background over the transparent theme',
     (tester) async {
@@ -234,24 +391,104 @@ void main() {
           theme: novaTheme(),
           home: SpaceRoot(
             catalog: catalog,
-            standaloneBuilder: (_) => const Text('Local'),
+            standalonePageBuilder: (_, _) => const Text('Local'),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('新建 Space'));
+      await tester.tap(find.text('新建空间'));
       await tester.pumpAndSettle();
       final page = tester.widget<Scaffold>(
         find
-            .ancestor(
-              of: find.text('创建 Space'),
-              matching: find.byType(Scaffold),
-            )
+            .ancestor(of: find.text('开始'), matching: find.byType(Scaffold))
             .first,
       );
       expect(page.backgroundColor?.a, 1);
     },
   );
+  testWidgets('a new Space takes the assistant met on its page', (
+    tester,
+  ) async {
+    // Made in the real zone, so its write queue runs inside runAsync below.
+    final persona = (await tester.runAsync(() async => PersonaStore()))!;
+    PersonaStore.debugShared = persona;
+    addTearDown(() => PersonaStore.debugShared = null);
+    final catalog = SpaceCatalog(persistence: MemorySpacePersistence());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, _) => const Text('Local'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建空间'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('getstarted.preset.pip')));
+    await tester.pumpAndSettle();
+    expect(find.text('啾！有事直接说'), findsOneWidget);
+    // The assistant is shared, and the page says so once it is changed.
+    expect(find.text('换了助手，所有空间都会跟着换'), findsOneWidget);
+    await tester.runAsync(() async {
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '开始'))
+          .onPressed!();
+      for (var i = 0; i < 500 && persona.persona.preset != 'pip'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    // The Space that opens next may still be loading; only the writes matter.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(catalog.spaces.single.name, '我的空间');
+    expect(persona.persona.preset, 'pip');
+    expect(persona.persona.name, '啾啾');
+  });
+  testWidgets('connecting a computer reads the code from the clipboard', (
+    tester,
+  ) async {
+    String? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => call.method == 'Clipboard.getData'
+          ? clipboard == null
+                ? null
+                : {'text': clipboard}
+          : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: SpaceCatalog(persistence: MemorySpacePersistence()),
+          standalonePageBuilder: (_, _) => const Text('Local'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建空间'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('getstarted.connect')));
+    await tester.pumpAndSettle();
+    expect(find.text('电脑离线时不能聊天；数据只存在那台电脑上'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('space.paste')));
+    await tester.pumpAndSettle();
+    expect(find.text('剪贴板里没有邀请码，先在电脑上复制一下。'), findsOneWidget);
+    clipboard = 'not a code';
+    await tester.tap(find.byKey(const ValueKey('space.paste')));
+    await tester.pumpAndSettle();
+    expect(find.text('无法读取邀请码，请重新扫描或粘贴完整内容。'), findsOneWidget);
+    // Back to this phone, where the assistant page returns.
+    await tester.tap(find.byKey(const ValueKey('space.mode.standalone')));
+    await tester.pumpAndSettle();
+    expect(find.text('开始'), findsOneWidget);
+  });
   testWidgets(
     'Space creation ignores a second tap while persistence is pending',
     (tester) async {
@@ -260,19 +497,20 @@ void main() {
         MaterialApp(
           home: SpaceRoot(
             catalog: catalog,
-            standaloneBuilder: (_) => const Text('Local'),
+            standalonePageBuilder: (_, _) => const Text('Local'),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('新建 Space'));
+      await tester.tap(find.text('新建空间'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'One');
+      // No name sheet: the assistant page makes the Space directly.
       final submit = tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '创建独立 Space'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '开始'))
           .onPressed!;
       submit();
       submit();
+      await tester.pump();
       await tester.pump();
       expect(catalog.adds, 1);
       catalog.release.complete();
@@ -319,18 +557,17 @@ void main() {
         MaterialApp(
           home: SpaceRoot(
             catalog: catalog,
-            standaloneBuilder: (_) => const Text('Local'),
+            standalonePageBuilder: (_, _) => const Text('Local'),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('新建 Space'));
+      await tester.tap(find.text('新建空间'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextField, '名称'), findsOneWidget);
-      await tester.tap(find.text('连接 Host'));
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('getstarted.connect')));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextField, '名称'), findsNothing);
-      await tester.tap(find.text('扫描 Host 邀请码'));
+      await tester.tap(find.widgetWithText(FilledButton, '扫描邀请码'));
       await tester.pump();
       final detect = tester
           .widget<MobileScanner>(find.byType(MobileScanner))
@@ -340,10 +577,16 @@ void main() {
       detect(capture);
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.text('连接电脑'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('连接电脑'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text(fingerprint), findsOneWidget);
       expect(find.text('我的电脑'), findsOneWidget);
-      expect(find.text('Space 名称'), findsOneWidget);
+      expect(find.text('空间名称'), findsOneWidget);
       expect(catalog.pairingCalls, 0);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
@@ -381,7 +624,7 @@ void main() {
       expect(catalog.pairingCalls, 1);
       expect(catalog.created?.name, '书房电脑');
       expect(catalog.created?.mode, SpaceMode.client);
-      expect(find.text('暂时无法连接电脑，请检查网络后重试。'), findsOneWidget);
+      expect(find.text('连不上电脑，看看网络，或者电脑上的 Nova 是否开着。'), findsOneWidget);
       expect(find.textContaining('HandshakeException'), findsNothing);
       expect(find.textContaining('private-relay'), findsNothing);
     },
@@ -415,7 +658,7 @@ void main() {
         MaterialApp(
           home: SpaceRoot(
             catalog: catalog,
-            standaloneBuilder: (_) {
+            standalonePageBuilder: (_, _) {
               starts++;
               return const Text('Local runtime');
             },
@@ -424,7 +667,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(starts, 0);
-      expect(find.text('新建 Space'), findsOneWidget);
+      expect(find.text('新建空间'), findsOneWidget);
     },
   );
   testWidgets(
@@ -448,7 +691,7 @@ void main() {
           home: SpaceRoot(
             catalog: catalog,
             clientBuilder: (_) => const Text('Client UI'),
-            standaloneBuilder: (_) {
+            standalonePageBuilder: (_, _) {
               starts++;
               return const Text('Local runtime');
             },
@@ -504,82 +747,42 @@ void main() {
       );
     },
   );
-  testWidgets(
-    'only the standalone page removes the inset already consumed by the strip',
-    (tester) async {
-      double? standaloneTop;
-      final standalone = SpaceRecord(
-        id: 'local',
-        name: 'Local',
-        mode: SpaceMode.standalone,
-      );
-      final standaloneCatalog = SpaceCatalog(
-        persistence: MemorySpacePersistence()
-          ..value = jsonEncode({
-            'selected': standalone.id,
-            'spaces': [standalone.toJson()],
-          }),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MediaQuery(
-            data: const MediaQueryData(padding: EdgeInsets.only(top: 47)),
-            child: SpaceRoot(
-              catalog: standaloneCatalog,
-              standaloneBuilder: (_) => Builder(
-                builder: (context) {
-                  standaloneTop = MediaQuery.paddingOf(context).top;
-                  return const Text('Local runtime');
-                },
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      // The strip's SafeArea consumed the inset; the page must not add it twice.
-      expect(standaloneTop, 0);
-      expect(find.text('Local runtime'), findsOneWidget);
-      expect(find.textContaining('独立运行'), findsOneWidget);
 
-      // Unmount before switching modes: the shell keeps one catalog per state.
-      await tester.pumpWidget(const SizedBox());
-      double? clientTop;
-      final client = SpaceRecord(
-        id: 'client',
-        name: 'Remote',
-        mode: SpaceMode.client,
-        remoteSpace: 'remote',
-      );
-      final clientCatalog = SpaceCatalog(
-        persistence: MemorySpacePersistence()
-          ..value = jsonEncode({
-            'selected': client.id,
-            'spaces': [client.toJson()],
-          }),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MediaQuery(
-            data: const MediaQueryData(padding: EdgeInsets.only(top: 47)),
-            child: SpaceRoot(
-              catalog: clientCatalog,
-              standaloneBuilder: (_) => const SizedBox(),
-              clientBuilder: (_) => Builder(
-                builder: (context) {
-                  clientTop = MediaQuery.paddingOf(context).top;
-                  return const Text('Client UI');
-                },
-              ),
+  testWidgets('a Client Space page keeps the status-bar inset', (tester) async {
+    double? clientTop;
+    final client = SpaceRecord(
+      id: 'client',
+      name: 'Remote',
+      mode: SpaceMode.client,
+      remoteSpace: 'remote',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(padding: EdgeInsets.only(top: 47)),
+          child: SpaceRoot(
+            catalog: SpaceCatalog(
+              persistence: MemorySpacePersistence()
+                ..value = jsonEncode({
+                  'selected': client.id,
+                  'spaces': [client.toJson()],
+                }),
+            ),
+            standalonePageBuilder: (_, _) => const SizedBox(),
+            clientBuilder: (_) => Builder(
+              builder: (context) {
+                clientTop = MediaQuery.paddingOf(context).top;
+                return const Text('Client UI');
+              },
             ),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(clientTop, 47);
-      expect(find.text('Client UI'), findsOneWidget);
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(clientTop, 47);
+    expect(find.text('Client UI'), findsOneWidget);
+  });
 
   testWidgets('Client Space screens render no CJK text in an English locale', (
     tester,
@@ -699,7 +902,7 @@ void main() {
     }
 
     expect(find.text('Approval needed · Run a command'), findsOneWidget);
-    expect(find.text('Message Host'), findsOneWidget);
+    expect(find.text('What’s on your mind?'), findsOneWidget);
     expectNoCjk('chat');
     for (final (label, screen) in [
       ('Tasks', 'tasks'),
@@ -717,35 +920,14 @@ void main() {
       expectNoCjk(screen);
     }
     expect(find.text('Me'), findsWidgets);
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.pumpAndSettle();
+    expectNoCjk('drawer');
+    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
     await tester.pumpAndSettle();
     expectNoCjk('settings');
     await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
     expectNoCjk('devices');
-  });
-
-  testWidgets('Standalone Space bar follows the selected language', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: StandaloneSpaceBar(
-            space: const SpaceRecord(
-              id: 's',
-              name: 'Desk',
-              mode: SpaceMode.standalone,
-              device: 'd',
-            ),
-            onSwitch: () {},
-            onSettings: () {},
-            language: 'en',
-          ),
-        ),
-      ),
-    );
-    expect(find.textContaining('On this device'), findsOneWidget);
-    expect(find.byTooltip('Settings'), findsOneWidget);
   });
 }

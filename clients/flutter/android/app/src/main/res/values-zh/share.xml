@@ -1,0 +1,4 @@
+<resources>
+    <string name="nova_send_to_nova">发给 NearSide</string>
+    <string name="nova_send_to_nova_long">把复制的内容发给 NearSide</string>
+</resources>

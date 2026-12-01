@@ -1,22 +1,107 @@
 import 'dart:async';
+import '../persona/persona.dart' show named;
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter/material.dart';
 
+import 'components.dart';
+import 'home_tab_icons.dart';
+import 'theme.dart';
 import 'timeline_page.dart';
 import 'timeline_briefs.dart';
+import 'profile_tags.dart';
 import 'profile_generation_status.dart';
+import 'appear_once.dart';
+import 'nova_progress_line.dart';
 import '../context/profile_generation_coordinator.dart';
 import '../connectors/feishu/host.dart';
-import '../context/profile_corrections.dart';
+import '../context/evidence_source.dart';
 import '../context/profile_repository.dart';
 import '../context/secure_persistence.dart';
 import '../context/source_store.dart' show sourceAccessExpiry;
 import '../context/local_publication.dart';
-import '../context/timeline_time.dart';
+import '../context/profile_entries.dart';
+import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
+import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
+import 'profile/profile_view.dart' show ProfileItem;
+import 'nova_notice.dart';
+
+/// Readable source messages behind a local profile [item], oldest first.
+/// Only references the repository still vouches for are opened.
+List<ProfileSourceRow> localProfileSources(
+  FeishuHost host,
+  Map<String, dynamic>? value,
+  ProfileItem item, {
+  String language = 'zh',
+}) {
+  if (value == null || item.refs.isEmpty) return const [];
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final refs = item.refs.toSet().intersection(
+    (value['available_evidence_ids'] as List? ?? const []).toSet(),
+  );
+  final hub = EvidenceHub(host.sources);
+  final messages = hub.byIds(
+    refs,
+  )..sort((a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int));
+  return [
+    for (final m in messages)
+      if (m['text'] is String && (m['text'] as String).trim().isNotEmpty)
+        (
+          meta: [
+            hub.sourceName(m, language),
+            () {
+              final at = DateTime.fromMillisecondsSinceEpoch(
+                m['created_at'] as int,
+              );
+              return t(
+                '${at.month}月${at.day}日',
+                '${at.year}-${at.month}-${at.day}',
+              );
+            }(),
+            switch (m['relation']) {
+              'self' => t('我', 'You'),
+              'addressed' => t('直接@你', 'Mentions you'),
+              'participant' => t('其他参与者', 'Another participant'),
+              'app' => t('应用或机器人', 'App or bot'),
+              _ => t('未知', 'Unknown'),
+            },
+          ].join(' · '),
+          text: (m['text'] as String).trim(),
+        ),
+  ];
+}
+
+/// Where a card's material came from, by the sources' own names:
+/// 「来自日历」, 「来自对话 · 3 条」, or several names.
+String? timelineSourceCaption(EvidenceHub hub, Map entry, String language) {
+  final counts = <String, int>{};
+  for (final id
+      in entry['evidence_ids'] is List
+          ? (entry['evidence_ids'] as List).whereType<String>()
+          : const <String>[]) {
+    final source = isLocalEvidence(id)
+        ? id.substring(localEvidencePrefix.length).split(':').first
+        : 'feishu';
+    final name = hub.sourceName({'source': source}, language);
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+  if (counts.isEmpty) return null;
+  final zh = language == 'zh';
+  if (counts.length > 1) {
+    return zh ? '来自${counts.keys.join('、')}' : 'From ${counts.keys.join(', ')}';
+  }
+  final MapEntry(key: name, value: count) = counts.entries.single;
+  if (count == 1) return zh ? '来自$name' : 'From $name';
+  return zh ? '来自$name · $count 条' : 'From $name · $count';
+}
 
 /// Local projection; only individually confirmed candidates enter the Life path.
 class LocalProfileResults extends StatelessWidget
-    implements TimelineBriefSummary {
+    implements
+        TimelineBriefSummary,
+        TimelineOpeningSource,
+        TimelineProgressSource,
+        TimelineTodoHost {
   const LocalProfileResults({
     super.key,
     required this.host,
@@ -25,23 +110,38 @@ class LocalProfileResults extends StatelessWidget
     this.repository,
     this.generation,
     this.revision = 0,
-    this.excludeAbout = false,
-    this.compact = false,
     this.language = 'zh',
     this.onOpenConnectors,
+    this.connectHint,
     this.emptyHint,
     this.adoptTodo,
+    this.onAction,
+    this.progress,
+    this.avatar,
   });
+
+  /// What the run under way last said; with [generation] it puts Nova's
+  /// progress line under the Timeline header.
+  final ProfileProgress? progress;
+
+  /// The pet portrait beside the progress line.
+  final Widget? avatar;
+
+  /// The existing discuss path: puts a draft in the composer, never sends.
+  final void Function(String draft)? onAction;
   final ProfileGenerationCoordinator? generation;
   final FeishuHost host;
   final LocalPublicationContext publication;
   final ProfileRepository? repository;
   final String kind;
   final int revision;
-  final bool excludeAbout;
-  final bool compact;
   final String language;
   final VoidCallback? onOpenConnectors;
+
+  /// Why the empty Timeline sends the user to Connectors when the reason is
+  /// not the default one (nothing connected yet), e.g. Feishu needs
+  /// reconnecting.
+  final String? connectHint;
 
   /// The reason nothing can be shown right now, supplied by the shell so the
   /// empty state names the real cause instead of guessing.
@@ -73,9 +173,8 @@ class LocalProfileResults extends StatelessWidget
     return entries.whereType<Map>().where((entry) {
       if ((entry['kind'] ?? 'profile') != 'timeline') return false;
       if (entry['brief'] is! Map) return false;
-      final at = DateTime.tryParse(
-        '${effectiveTimelineAnchor(entry['time'] as Map?)['anchor_date'] ?? entry['observed_at'] ?? ''}',
-      )?.toLocal();
+      if (photoOnlyTimelineEntry(entry)) return false;
+      final at = timelineEntryDay(entry);
       return at != null &&
           at.year == day.year &&
           at.month == day.month &&
@@ -83,258 +182,281 @@ class LocalProfileResults extends StatelessWidget
     }).length;
   }
 
+  /// The saved timeline's opening line, when the local writer produced one.
+  @override
+  String? timelineOpening() {
+    if (!host.restored || kind != 'timeline') return null;
+    final opening = repository?.value?['opening'];
+    return opening is String && opening.trim().isNotEmpty
+        ? opening.trim()
+        : null;
+  }
+
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>, String)?
   adoptTodo;
 
   @override
-  Widget build(BuildContext context) => _ProfileScope(
+  bool get hostsTodos => kind == 'timeline';
+
+  /// Whether the Timeline page shows the progress line for this list.
+  bool get _lineShown =>
+      kind == 'timeline' && generation != null && progress != null;
+
+  @override
+  Widget? timelineProgress() => _lineShown
+      ? NovaProgressLine(
+          generation: generation!,
+          progress: progress!,
+          language: language,
+          avatar: avatar,
+          padding: const EdgeInsets.only(bottom: 18),
+        )
+      : null;
+
+  /// A round is under way and may still publish cards. Between rounds
+  /// (`continuing`) nothing is being written, so no card is promised.
+  bool get _writing => generation?.phase == ProfileGenerationPhase.working;
+
+  /// The user's todos and the skeleton of the next card, under any state
+  /// the list is in.
+  List<Widget> _timelineTail() => [
+    if (kind == 'timeline')
+      Builder(
+        builder: (context) =>
+            (TimelineTodos.maybeOf(context)?.rows ?? const []).isEmpty
+            ? const SizedBox.shrink()
+            : TimelineBriefs(entries: const [], language: language),
+      ),
+    // Under the todos, as it is under the cards once there are some.
+    if (_lineShown && _writing)
+      const Padding(
+        padding: EdgeInsets.only(left: 26, bottom: 16),
+        child: TimelineSkeletonCard(),
+      ),
+  ];
+
+  @override
+  Widget build(BuildContext context) => LocalProfileScope(
     host: host,
     publication: publication,
     repository: repository,
     revision: revision,
     changes: generation,
-    builder: (context, profile, value, loading, failed, retry) {
-      if (compact) {
-        final rows = (value?['entries'] as List? ?? [])
-            .whereType<Map>()
-            .where(
-              (e) =>
-                  (e['kind'] ?? 'profile') == 'profile' &&
-                  '${e['text'] ?? ''}'.trim().isNotEmpty,
-            )
-            .toList();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (rows.isEmpty)
-              Text(
-                t('还没有个人介绍', 'No introduction yet'),
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            if (rows.isEmpty && emptyHint != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  emptyHint!,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            if (rows.isEmpty && onOpenConnectors != null)
-              TextButton(
-                style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                onPressed: onOpenConnectors,
-                child: Text(t('打开连接器', 'Open connectors')),
-              ),
-            for (final key in ProfileCorrections.categories.keys)
-              for (final row in rows.where((e) => e['key'] == key).take(1))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        language == 'zh'
-                            ? ProfileCorrections.categories[key]!
-                            : {
-                                'about': 'About you',
-                                'work': 'Work',
-                                'interests': 'Interests',
-                              }[key]!,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        row['text'] as String,
-                        maxLines: key == 'about' ? 3 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 14, height: 1.65),
-                      ),
-                    ],
-                  ),
-                ),
-            if (rows.isNotEmpty)
-              Text(
-                t(
-                  'Nova 整理 · 来源与修正见完整资料',
-                  'Organized by Nova · Sources and corrections in Profile',
-                ),
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-          ],
-        );
+    builder: (context, profile, value, loading, failed, retry) =>
+        NovaAppearScope(
+          // Unknown only until the first read settles; a Space with nothing
+          // saved is known to be empty, so its first card is new.
+          ids: value != null
+              ? [
+                  for (final entry in value['entries'] as List)
+                    if (entry is Map) timelineCardAppearId(entry),
+                ]
+              : loading || failed || !host.restored || profile.hasStoredResult
+              ? null
+              : const <String>[],
+          live: _writing,
+          child: _results(context, profile, value, loading, failed, retry),
+        ),
+  );
+
+  Widget _results(
+    BuildContext context,
+    ProfileRepository profile,
+    Map<String, dynamic>? value,
+    bool loading,
+    bool failed,
+    VoidCallback retry,
+  ) {
+    if (value == null) {
+      // A failed local read is its own state; generation status must not hide
+      // it, because retrying the read is the only useful action.
+      if (failed) return _withTail(_readFailure(context, retry));
+      if (!host.restored) return _withTail(_loadingState(context));
+      if (profile.hasStoredResult) return _withTail(_blockedNote(context));
+      if (generation != null) {
+        return _withTail(_emptyStatus());
       }
-      if (value == null) {
-        // A failed local read is its own state; generation status must not hide
-        // it, because retrying the read is the only useful action.
-        if (failed) return _readFailure(context, retry);
-        if (!host.restored) return _loadingState(context);
-        if (profile.hasStoredResult) return _blockedNote(context);
-        if (generation != null) {
-          return ProfileGenerationStatus(
-            generation: generation!,
-            language: language,
-            empty: true,
-            emptyLabel: kind == 'profile'
-                ? t('暂时没有可确认的个人信息', 'No confirmed personal information yet')
-                : t('暂时没有可确认的近况', 'No confirmed updates yet'),
-            waitingHint: emptyHint,
-            onOpenConnectors: onOpenConnectors,
-          );
-        }
-        if (kind == 'timeline') {
-          return _timelineState(
+      if (kind == 'timeline') {
+        return _withTail(
+          _timelineState(
             context,
             loading: loading,
             failed: failed,
             retry: retry,
-            emptyHint: emptyHint,
-          );
-        }
-        return _emptyHintState(context);
+          ),
+        );
       }
-      final entries = (value['entries'] as List)
-          .cast<Map>()
-          .where(
-            (e) =>
-                (kind == 'all' || (e['kind'] ?? 'profile') == kind) &&
-                !(excludeAbout && e['key'] == 'about'),
-          )
-          .toList();
-      if (entries.isEmpty) {
-        if (generation != null) {
-          return ProfileGenerationStatus(
-            generation: generation!,
-            language: language,
-            empty: true,
-            emptyLabel: kind == 'profile'
-                ? t('暂时没有可确认的个人信息', 'No confirmed personal information yet')
-                : t('暂时没有可确认的近况', 'No confirmed updates yet'),
-            waitingHint: emptyHint,
-            onOpenConnectors: onOpenConnectors,
-          );
-        }
-        return kind == 'timeline'
-            ? _timelineState(
+      return _emptyHintState(context);
+    }
+    final entries = (value['entries'] as List)
+        .cast<Map>()
+        .where((e) => kind == 'all' || (e['kind'] ?? 'profile') == kind)
+        .where((e) => !photoOnlyTimelineEntry(e))
+        .toList();
+    if (entries.isEmpty) {
+      if (generation != null) return _withTail(_emptyStatus());
+      return kind == 'timeline'
+          ? _withTail(
+              _timelineState(
                 context,
                 loading: false,
                 failed: false,
                 retry: retry,
-                emptyHint: emptyHint,
-              )
-            : const SizedBox.shrink();
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+              ),
+            )
+          : const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _updatedLine(context, value),
+        ),
+        if ((loading || failed) &&
+            (generation == null ||
+                generation!.phase == ProfileGenerationPhase.ready))
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Text(
-                  value['generated_at'] is String
-                      ? t(
-                          '最近成功整理 · ${sourceTime(value['generated_at'])}',
-                          'Updated · ${sourceTime(value['generated_at'])}',
-                        )
-                      : t('此前成功整理的内容', 'Saved results'),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                ),
-                if (value['historical'] == true)
-                  Text(
-                    t('历史结果', 'Saved'),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 12,
-                    ),
-                  ),
-                if (value['partial'] == true ||
-                    (value['incomplete_batches'] as int? ?? 0) > 0)
-                  Text(
-                    t('部分内容', 'Partial'),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 12,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if ((loading || failed) &&
-              (generation == null ||
-                  generation!.phase == ProfileGenerationPhase.ready))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                t(
-                  loading ? '正在检查更新，先显示上次结果。' : '更新暂时不可用，保留上次结果。',
-                  loading
-                      ? 'Checking for updates. Showing the last result.'
-                      : 'Update unavailable. Showing the last result.',
-                ),
+            child: Text(
+              t(
+                loading ? '正在检查更新，先显示上次结果。' : '更新暂时不可用，保留上次结果。',
+                loading
+                    ? 'Checking for updates. Showing the last result.'
+                    : 'Update unavailable. Showing the last result.',
               ),
             ),
-          if (generation != null)
-            ProfileGenerationStatus(
-              generation: generation!,
-              language: language,
-            ),
-          for (final section in ['timeline', 'profile', 'todo_candidate'])
-            if (entries.any((e) => (e['kind'] ?? 'profile') == section)) ...[
-              if (section == 'timeline')
-                TimelineBriefs(
-                  entries: entries.where((e) => e['kind'] == section).toList(),
-                  language: language,
-                  availableEvidenceIds:
-                      value['available_evidence_ids'] as List? ?? [],
-                  onOpenSources: (entry) =>
-                      _showSources(context, profile, entry),
-                )
-              else ...[
-                ListTile(
-                  title: Text(
-                    section == 'timeline'
-                        ? t('近况', 'Updates')
-                        : section == 'todo_candidate'
-                        ? t('可能需要做的事', 'Suggested to-dos')
-                        : t('个人信息', 'About you'),
-                  ),
+          ),
+        if (generation != null)
+          ProfileGenerationStatus(
+            generation: generation!,
+            language: language,
+            progressShown: _lineShown,
+          ),
+        for (final section in ['timeline', 'profile', 'todo_candidate'])
+          if (entries.any((e) => (e['kind'] ?? 'profile') == section)) ...[
+            if (section == 'timeline') ...[
+              // Inside the Timeline page the page names this section.
+              if (kind == 'all') ListTile(title: Text(t('近况', 'Updates'))),
+              TimelineBriefs(
+                entries: entries.where((e) => e['kind'] == section).toList(),
+                language: language,
+                sourceCaption: (entry) => timelineSourceCaption(
+                  EvidenceHub(host.sources),
+                  entry,
+                  language,
                 ),
-                for (final entry
-                    in entries
-                        .where((e) => (e['kind'] ?? 'profile') == section)
-                        .toList()
-                      ..sort(
-                        (a, b) => '${a['observed_at'] ?? ''}'.compareTo(
-                          '${b['observed_at'] ?? ''}',
-                        ),
-                      ))
-                  _entry(context, profile, entry, section, value),
-              ],
+                availableEvidenceIds:
+                    value['available_evidence_ids'] as List? ?? [],
+                onOpenSources: (entry) => _showSources(context, profile, entry),
+                onAction: onAction,
+                historicalKeys: value['historical_keys'] is List
+                    ? value['historical_keys'] as List
+                    : const [],
+              ),
+              if (_lineShown && _writing)
+                const Padding(
+                  padding: EdgeInsets.only(left: 26, bottom: 16),
+                  child: TimelineSkeletonCard(),
+                ),
+            ] else ...[
+              ListTile(
+                title: Text(
+                  section == 'timeline'
+                      ? t('近况', 'Updates')
+                      : section == 'todo_candidate'
+                      ? t('可能需要做的事', 'Suggested to-dos')
+                      : t('个人信息', 'About you'),
+                ),
+              ),
+              for (final entry
+                  in entries
+                      .where(
+                        (e) =>
+                            (e['kind'] ?? 'profile') == section &&
+                            !(section == 'profile' && _tagged(e)),
+                      )
+                      .toList()
+                    ..sort(
+                      (a, b) => '${a['observed_at'] ?? ''}'.compareTo(
+                        '${b['observed_at'] ?? ''}',
+                      ),
+                    ))
+                _entry(context, profile, entry, section, value),
+              if (section == 'profile') _tags(context, profile, entries),
             ],
-          _coverage(context, value),
-        ],
-      );
-    },
+          ],
+        _coverage(context, value),
+      ],
+    );
+  }
+
+  /// With the progress line on the page, the round's state is said there, so
+  /// an empty Timeline shows its invitation instead (nothing while a card is
+  /// being written: its skeleton stands in).
+  Widget _emptyStatus() => kind == 'timeline' && _lineShown
+      ? ListenableBuilder(
+          listenable: generation!,
+          builder: (context, _) => switch (generation!.phase) {
+            ProfileGenerationPhase.working => const SizedBox.shrink(),
+            ProfileGenerationPhase.continuing ||
+            ProfileGenerationPhase.paused ||
+            ProfileGenerationPhase.failed ||
+            ProfileGenerationPhase.ready => _timelineEmpty(),
+            _ => _generationStatus(),
+          },
+        )
+      : _generationStatus();
+
+  /// The empty Timeline: an invitation, with the way to Connectors while no
+  /// source feeds it. Todos already fill the section, so it gives way to them.
+  Widget _timelineEmpty() => Builder(
+    builder: (context) =>
+        (TimelineTodos.maybeOf(context)?.rows ?? const []).isNotEmpty
+        ? const SizedBox.shrink()
+        : EmptyNote(
+            key: const ValueKey('timeline.empty'),
+            onOpenConnectors != null
+                ? connectHint ??
+                      t(
+                        named('连上日历，Nova 会把你最近在忙的事整理到这里。'),
+                        named(
+                          'Connect your calendar, and Nova will gather what you’ve been up to here.',
+                        ),
+                      )
+                : t(
+                    named('和 Nova 聊聊、记下日程，整理好的近况会出现在这里。'),
+                    named(
+                      'Chat with Nova or add events, and your recent updates will show up here.',
+                    ),
+                  ),
+            title: t('这里还空空如也', 'Nothing here yet'),
+            glyph: DayArcIcon(color: Nova.tertiary, size: 34),
+            actions: [
+              if (onOpenConnectors case final open?)
+                (label: t('去连接', 'Connect'), onPressed: open),
+            ],
+          ),
   );
+
+  Widget _generationStatus() => ProfileGenerationStatus(
+    generation: generation!,
+    language: language,
+    empty: true,
+    emptyLabel: kind == 'profile'
+        ? t('暂时没有可确认的个人信息', 'No confirmed personal information yet')
+        : t('暂时没有可确认的近况', 'No confirmed updates yet'),
+    waitingHint: emptyHint,
+    onOpenConnectors: onOpenConnectors,
+    progressShown: _lineShown,
+  );
+
+  Widget _withTail(Widget state) => kind != 'timeline'
+      ? state
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [state, ..._timelineTail()],
+        );
 
   Widget _readFailure(BuildContext context, VoidCallback retry) => Padding(
     padding: const EdgeInsets.only(bottom: 24),
@@ -375,7 +497,7 @@ class LocalProfileResults extends StatelessWidget
     padding: const EdgeInsets.only(bottom: 24),
     child: Text(
       t(
-        '此设备此前生成的资料无法显示。它们属于其他账号或设备；重新连接或切回原 Space 后可能恢复。',
+        '此设备此前生成的资料无法显示。它们属于其他账号或设备；重新连接或切回原空间后可能恢复。',
         'Saved results on this device cannot be shown here. They belong to another account or device; reconnect or switch back to the original Space to restore them.',
       ),
       style: TextStyle(
@@ -384,6 +506,64 @@ class LocalProfileResults extends StatelessWidget
       ),
     ),
   );
+
+  /// One small grey line: when the shown result was made, with an ⓘ that
+  /// explains a saved or partial result.
+  Widget _updatedLine(BuildContext context, Map value) {
+    final generated = value['generated_at'] is String
+        ? DateTime.tryParse(value['generated_at'] as String)?.toLocal()
+        : null;
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final label = generated == null
+        ? t('此前成功整理的内容', 'Saved results')
+        : generated.year == now.year &&
+              generated.month == now.month &&
+              generated.day == now.day
+        ? t(
+            '${two(generated.hour)}:${two(generated.minute)} 更新',
+            'Updated ${two(generated.hour)}:${two(generated.minute)}',
+          )
+        : t(
+            '${generated.month}月${generated.day}日 更新',
+            'Updated ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][generated.month - 1]} ${generated.day}',
+          );
+    final historical = value['historical'] == true;
+    final partial =
+        value['partial'] == true ||
+        (value['incomplete_batches'] as int? ?? 0) > 0;
+    final note = [
+      if (historical)
+        t(
+          '其中有些是之前整理的结果',
+          'Some of this comes from an earlier run',
+        ),
+      if (partial) t('有部分消息还没整理进来', 'Some messages are not included yet'),
+    ].join(t('；', '; '));
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        Flexible(
+          child: Text(
+            label,
+            key: const ValueKey('timeline-updated-label'),
+            textAlign: TextAlign.end,
+            style: TextStyle(color: Nova.tertiary, fontSize: 12),
+          ),
+        ),
+        if (note.isNotEmpty)
+          InkWell(
+            key: const ValueKey('timeline-updated-info'),
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => NovaFloatingNotice.show(context, title: note),
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Icon(LucideIcons.info, size: 13, color: Nova.tertiary),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _emptyHintState(BuildContext context) {
     if (emptyHint == null) return const SizedBox.shrink();
@@ -468,72 +648,94 @@ class LocalProfileResults extends StatelessWidget
     required bool loading,
     required bool failed,
     required VoidCallback retry,
-    String? emptyHint,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          t('近况', 'Updates'),
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
-        if (loading) ...[
-          const LinearProgressIndicator(minHeight: 2),
-          const SizedBox(height: 12),
-          Text(
-            t('正在加载近况…', 'Loading updates…'),
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ] else ...[
-          Text(
-            failed
-                ? t('暂时无法加载近况', 'Could not load updates')
-                : t('还没有近况', 'No updates yet'),
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              height: 1.5,
-            ),
-          ),
-          if (failed)
-            TextButton(onPressed: retry, child: Text(t('重试', 'Retry')))
-          else ...[
-            const SizedBox(height: 6),
-            Text(
-              t(
-                '消息同步并授权后，会自动整理到这里。',
-                'Updates appear automatically after messages sync and access is allowed.',
-              ),
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 13,
-                height: 1.5,
-              ),
-            ),
-            if (emptyHint != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                emptyHint,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontSize: 13,
-                  height: 1.5,
+  }) => !loading && !failed
+      ? _timelineEmpty()
+      : Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (loading) ...[
+                const LinearProgressIndicator(minHeight: 2),
+                const SizedBox(height: 12),
+                Text(
+                  t('正在加载近况…', 'Loading updates…'),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
+              ] else ...[
+                Text(
+                  t('暂时无法加载近况', 'Could not load updates'),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+                ),
+                TextButton(onPressed: retry, child: Text(t('重试', 'Retry'))),
+              ],
             ],
-            if (onOpenConnectors != null)
-              TextButton(
-                onPressed: onOpenConnectors,
-                child: Text(t('前往连接器', 'Open connectors')),
-              ),
-          ],
-        ],
-      ],
-    ),
-  );
+          ),
+        );
+
+  String _spaceId() {
+    try {
+      return publication.spaceId;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Keyword and interest sections with structured items render as chips.
+  static bool _tagged(Map entry) =>
+      (entry['key'] == 'keywords' || entry['key'] == 'interests') &&
+      entry['items'] is List;
+
+  Widget _tags(
+    BuildContext context,
+    ProfileRepository profile,
+    List<Map> entries,
+  ) {
+    Map? section(String key) =>
+        entries.where((e) => e['key'] == key && _tagged(e)).firstOrNull;
+    List<Map<String, dynamic>> items(String key) {
+      final entry = section(key) == null ? const [] : [section(key)!];
+      if (entry.isEmpty) return const [];
+      final raw = (entry.first['items'] as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+      return newestProfileItems(raw).take(profileDisplayCaps[key]!).toList();
+    }
+
+    final keywords = profileKeywordItems(items('keywords'));
+    final interests = profileInterestItems(items('interests'));
+    if (keywords.isEmpty && interests.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: ProfileTags(
+        // One visit time per Space and source identity.
+        scope: 'local.${_spaceId()}.${host.sources.identity ?? ''}',
+        keywords: keywords,
+        interests: interests,
+        language: language,
+        onKeywordSources: section('keywords') == null
+            ? null
+            : () => _showSources(context, profile, section('keywords')!),
+        onInterestSources: section('interests') == null
+            ? null
+            : () => _showSources(context, profile, section('interests')!),
+        // The section's own key and text keep the dialog's freshness check;
+        // the references narrow it to this interest.
+        onInterestSourcesFor: section('interests') == null
+            ? null
+            : (item) => _showSources(context, profile, {
+                ...section('interests')!,
+                'evidence_ids': item['refs'],
+              }),
+      ),
+    );
+  }
 
   Widget _entry(
     BuildContext context,
@@ -550,8 +752,7 @@ class LocalProfileResults extends StatelessWidget
       children: [
         if (section == 'profile') ...[
           Text(
-            ProfileCorrections.categories[entry['key']] ??
-                t('个人信息', 'About you'),
+            profileSectionLabels[entry['key']] ?? t('个人信息', 'About you'),
             style: Theme.of(context).textTheme.labelLarge,
           ),
           const SizedBox(height: 8),
@@ -600,12 +801,10 @@ class LocalProfileResults extends StatelessWidget
             ),
           )
         : Text(
-            entry['explicit'] == true
-                ? t('你填写的信息', 'Added by you')
-                : t(
-                    '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '你的' : ''}消息',
-                    'From ${(entry['evidence_ids'] as List).length} messages',
-                  ),
+            t(
+              '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '相关' : ''}消息',
+              'From ${(entry['evidence_ids'] as List).length} messages',
+            ),
           ),
     trailing: section == 'todo_candidate' && adoptTodo != null
         ? TextButton(
@@ -646,23 +845,21 @@ class LocalProfileResults extends StatelessWidget
                         mutate: adoptTodo!,
                       );
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(t('已加入待办', 'Added to to-dos')),
-                          ),
+                        NovaFloatingNotice.show(
+                          context,
+                          title: t('已加入待办', 'Added to to-dos'),
+                          tone: NovaNoticeTone.success,
                         );
                       }
                     } catch (_) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              t(
-                                '未能加入待办，请确认原文仍可访问后重试。',
-                                'Could not add to to-dos. Check that the source messages are still available and retry.',
-                              ),
-                            ),
+                        NovaFloatingNotice.show(
+                          context,
+                          title: t(
+                            '未能加入待办，请确认原文仍可访问后重试。',
+                            'Could not add to to-dos. Check that the source messages are still available and retry.',
                           ),
+                          tone: NovaNoticeTone.error,
                         );
                       }
                     }
@@ -670,9 +867,7 @@ class LocalProfileResults extends StatelessWidget
             child: Text(t('加入待办', 'Add to to-dos')),
           )
         : null,
-    onTap: entry['explicit'] == true
-        ? null
-        : () => _showSources(context, profile, entry),
+    onTap: () => _showSources(context, profile, entry),
   );
 
   Future<void> _showSources(
@@ -681,7 +876,7 @@ class LocalProfileResults extends StatelessWidget
     Map entry,
   ) => showDialog<void>(
     context: context,
-    builder: (_) => _ProfileScope(
+    builder: (_) => LocalProfileScope(
       host: host,
       publication: publication,
       repository: profile,
@@ -696,7 +891,7 @@ class LocalProfileResults extends StatelessWidget
           (current?['available_evidence_ids'] as List? ?? []).toSet(),
         );
         final messages = available
-            ? host.sources.messagesByEvidenceIds(refs)
+            ? EvidenceHub(host.sources).byIds(refs)
             : <Map<String, dynamic>>[];
         messages.sort(
           (a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int),
@@ -751,8 +946,11 @@ class LocalProfileResults extends StatelessWidget
   );
 }
 
-class _ProfileScope extends StatefulWidget {
-  const _ProfileScope({
+/// Opens the local profile repository and rebuilds when its owner, sources,
+/// consent or the generator change; shared by every local profile view.
+class LocalProfileScope extends StatefulWidget {
+  const LocalProfileScope({
+    super.key,
     required this.host,
     required this.publication,
     required this.builder,
@@ -775,10 +973,10 @@ class _ProfileScope extends StatefulWidget {
   )
   builder;
   @override
-  State<_ProfileScope> createState() => _ProfileScopeState();
+  State<LocalProfileScope> createState() => _LocalProfileScopeState();
 }
 
-class _ProfileScopeState extends State<_ProfileScope> {
+class _LocalProfileScopeState extends State<LocalProfileScope> {
   late ProfileRepository profile = _repository();
   ProfileRepository _repository() =>
       widget.repository ??
@@ -786,7 +984,6 @@ class _ProfileScopeState extends State<_ProfileScope> {
         SecureContextPersistence('nova.profile.local.v1'),
         widget.publication,
         widget.host.sources,
-        corrections: ProfileCorrections(),
       );
   Timer? expiry;
   bool loaded = false;
@@ -840,7 +1037,7 @@ class _ProfileScopeState extends State<_ProfileScope> {
   }
 
   @override
-  void didUpdateWidget(covariant _ProfileScope oldWidget) {
+  void didUpdateWidget(covariant LocalProfileScope oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.changes != oldWidget.changes) {
       oldWidget.changes?.removeListener(_changed);

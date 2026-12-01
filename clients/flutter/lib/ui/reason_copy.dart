@@ -75,6 +75,14 @@ const _prefixes = <String, (String, String)>{
 };
 
 const _reasons = <String, (String, String)>{
+  'model_login_wall_needs_user': (
+    '这一步需要你登录，登录好后 Nova 再继续',
+    'This step needs you to sign in; Nova continues after that',
+  ),
+  'model_observe_unchanged_screen': (
+    '屏幕一直没有变化，任务先停下了',
+    'The screen stopped changing, so the task paused',
+  ),
   'repeat_tap_same_element': (
     '同一个按钮刚点过，为避免反复切换没有再点',
     'Just tapped this same control; not tapping it again',
@@ -136,8 +144,8 @@ const _reasons = <String, (String, String)>{
     'The system accessibility service disconnected',
   ),
   'helper_unavailable': (
-    '手机助手没在运行：请打开「无线调试」，Nova 会自动重连',
-    'The phone helper isn’t running: turn on Wireless debugging and Nova reconnects',
+    '手机助手没在运行：请打开「无线调试」，NearSide 会自动重连',
+    'The phone helper isn’t running: turn on Wireless debugging and NearSide reconnects',
   ),
   'step_limit': ('步骤用完了', 'The step budget was used up'),
   'no_progress': (
@@ -209,6 +217,26 @@ const _reasons = <String, (String, String)>{
   'schedule_capacity': (
     '定时任务记录已满，请先整理旧记录',
     'Schedule storage is full; remove old records first',
+  ),
+  'schedule_running': (
+    '这条规则正在执行，请先取消当前运行再删除',
+    'This schedule is running; cancel the run before deleting it',
+  ),
+  'approval_requires_foreground': (
+    '需要你确认才能继续，回到前台后会重新开始这次任务',
+    'This needs your confirmation; it restarts when you return to the app',
+  ),
+  'foreground_confirmation_expired': (
+    '等待确认超过 2 小时，这次任务没有执行',
+    'Confirmation waited more than 2 hours; this run did not execute',
+  ),
+  'superseded_by_next_slot': (
+    '一直没有等到确认，已由下一次任务接替',
+    'Never confirmed; the next run replaced it',
+  ),
+  'initialization_failed': (
+    '任务没能启动，尚未执行任何操作',
+    'The task could not start; nothing was executed',
   ),
   'stale_schedule': (
     '任务设置已更新，请刷新后再试',
@@ -298,5 +326,74 @@ const _reasons = <String, (String, String)>{
   'user_reconciled': (
     '已核对执行结果，可以继续任务',
     'The result has been checked; the task can continue',
+  ),
+  'foreground_required': ('需要先回到 NearSide，再试一次', 'Open NearSide and try again'),
+  'permission_denied': ('没有获得允许', 'Not allowed'),
+  'permission_request_failed': (
+    '这次没能弹出权限请求，请再试一次',
+    'The permission request did not go through. Try again',
+  ),
+  'permission_required_in_settings': (
+    '需要在系统设置里允许完整访问',
+    'Allow full access in system Settings',
+  ),
+  'cancelled': ('已停止', 'Stopped'),
+  'chatgpt_sign_in_required': ('需要重新登录 ChatGPT', 'Sign in to ChatGPT again'),
+  'model_request_failed': (
+    '模型这次没有回应，请稍后再试',
+    'The model did not answer. Try again in a moment',
+  ),
+  'local_runtime_unavailable': (
+    '本机执行环境暂时不可用',
+    'The on-device runtime is unavailable right now',
+  ),
+  'version_conflict': (
+    '内容刚被改过，请刷新后再试',
+    'It just changed. Refresh and try again',
+  ),
+  'item_not_found': (
+    '没找到这一项，可能已被删除',
+    'That item was not found; it may have been deleted',
+  ),
+  'stale_approval': ('这次确认已过期，请重新确认', 'This approval expired. Confirm again'),
+  'life_tool_unavailable_or_conflict': (
+    '日程或待办暂时改不了，请稍后再试',
+    'Calendar or to-dos cannot be changed right now. Try again later',
+  ),
+  'local_model_missing': (
+    '本地模型还没下载，请先选择并下载一个模型',
+    'The on-device model is not downloaded. Choose and download one first',
+  ),
+  'local_model_unavailable': (
+    '本地模型暂时不可用',
+    'The on-device model is unavailable right now',
+  ),
+  'local_model_background': (
+    '本地模型只在 NearSide 打开时运行，回到 NearSide 后再试',
+    'The on-device model runs only while NearSide is open. Come back and try again',
+  ),
+  'local_model_unsupported': (
+    '这台设备运行不了这个本地模型，请换一个模型',
+    'This device cannot run that on-device model. Choose another one',
+  ),
+  'local_model_not_loaded': (
+    '本地模型还没加载好，请再试一次',
+    'The on-device model has not loaded yet. Try again',
+  ),
+  'local_model_busy': (
+    '本地模型正在处理别的请求，请稍后再试',
+    'The on-device model is busy. Try again in a moment',
+  ),
+  'local_model_load_failed': (
+    '本地模型加载失败，可能是内存不够',
+    'The on-device model failed to load, possibly for lack of memory',
+  ),
+  'local_model_context_overflow': (
+    '对话太长，本地模型装不下，请开个新对话',
+    'The chat is too long for the on-device model. Start a new chat',
+  ),
+  'local_model_failed': (
+    '本地模型这次出错了，请再试一次',
+    'The on-device model failed this time. Try again',
   ),
 };

@@ -6,38 +6,59 @@ import ObjectiveC
 
 @MainActor final class CallPiPView: UIView {
     var attached: ((CallPiPView) -> Void)?
+    private let backdrop = CAGradientLayer()
     private let orb = UIView()
     private let avatar = UIImageView()
+    private let halo = CAShapeLayer()
     private let ring = CAShapeLayer()
+    private let arc = CAShapeLayer()
+    private let ripples = [CAShapeLayer(), CAShapeLayer()]
     private let badge = UIImageView(image: UIImage(systemName: "mic.slash.fill"))
     private let status = UILabel()
-    private var muted = false
-    private let live = UIColor(red: 76/255, green: 175/255, blue: 125/255, alpha: 1)
+    private var muted = false, phase = "listening", dark = false
+
+    /// The call screen's palette (CallPalette in phone_voice_panel.dart): a soft
+    /// blue morning, or a night when the app is dark.
+    private var stops: [UIColor] {
+        dark ? [Self.rgb(0x23366e), Self.rgb(0x121a2b), Self.rgb(0x0b1018)]
+             : [Self.rgb(0xdce6ff), Self.rgb(0xeef2fa), Self.rgb(0xf7f8fb)]
+    }
+    private var ink: UIColor { dark ? .white : Self.rgb(0x1b2027) }
+    private var wave: UIColor { dark ? Self.rgb(0xa9c4ff) : Self.rgb(0x2f62de) }
+    private var glow: UIColor { dark ? Self.rgb(0x6b9cff) : Self.rgb(0x2f62de) }
+    private static let quiet = rgb(0xb0b5ba)
+    private static func rgb(_ hex: Int) -> UIColor {
+        UIColor(red: CGFloat(hex >> 16 & 0xff) / 255, green: CGFloat(hex >> 8 & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .white
-        layer.cornerRadius = 10
-        clipsToBounds = true
-        orb.backgroundColor = .white
-        avatar.backgroundColor = UIColor(red: 190/255, green: 232/255, blue: 212/255, alpha: 1)
+        backdrop.startPoint = CGPoint(x: 0.5, y: 0)
+        backdrop.endPoint = CGPoint(x: 0.5, y: 1)
+        backdrop.locations = [0, 0.55, 1]
+        layer.insertSublayer(backdrop, at: 0)
         #if SWIFT_PACKAGE
         let bundle = Bundle.module
         #else
         let bundle = Bundle.main
         #endif
+        avatar.backgroundColor = UIColor(red: 243/255, green: 233/255, blue: 218/255, alpha: 1)
         avatar.image = UIImage(named: "nova_orb_avatar", in: bundle, compatibleWith: nil)
         avatar.contentMode = .scaleAspectFill
         if avatar.image == nil {
             avatar.image = UIImage(systemName: "mic.fill")
             avatar.contentMode = .scaleAspectFit
         }
-        avatar.tintColor = UIColor(red: 29/255, green: 45/255, blue: 39/255, alpha: 1)
         avatar.clipsToBounds = true
-        ring.fillColor = UIColor.clear.cgColor
+        for shape in [halo, ring, arc] + ripples { shape.fillColor = UIColor.clear.cgColor }
         ring.lineWidth = 3
+        arc.lineWidth = 4
+        arc.lineCap = .round
+        arc.strokeEnd = 0.28
+        for ripple in ripples { ripple.lineWidth = 2; ripple.opacity = 0 }
+        for shape in [halo] + ripples { orb.layer.addSublayer(shape) }
         orb.addSubview(avatar)
-        orb.layer.addSublayer(ring)
+        for shape in [ring, arc] { orb.layer.addSublayer(shape) }
         badge.backgroundColor = UIColor(red: 200/255, green: 84/255, blue: 80/255, alpha: 1)
         badge.tintColor = .white
         badge.contentMode = .center
@@ -47,53 +68,70 @@ import ObjectiveC
         orb.addSubview(badge)
         addSubview(orb)
         status.font = .systemFont(ofSize: 11, weight: .medium)
-        status.textColor = avatar.tintColor
         status.textAlignment = .center
         status.adjustsFontSizeToFitWidth = true
         status.minimumScaleFactor = 0.7
         addSubview(status)
         isAccessibilityElement = true
-        NotificationCenter.default.addObserver(self, selector: #selector(updatePulse), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
-        update(muted: false, phase: "listening", language: "zh")
+        for name in [UIAccessibility.reduceMotionStatusDidChangeNotification,
+                     UIApplication.willEnterForegroundNotification,
+                     UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshMotion), name: name, object: nil)
+        }
+        update(muted: false, phase: "listening", language: "zh", dark: false)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop.frame = bounds
         let compact = bounds.height < 56
         let captionHeight: CGFloat = compact ? 0 : 18
-        let diameter = max(0, min(bounds.width - 8, bounds.height - 8 - captionHeight))
-        orb.frame = CGRect(x: (bounds.width - diameter)/2, y: (bounds.height - diameter - captionHeight)/2, width: diameter, height: diameter)
-        orb.layer.cornerRadius = diameter/2
+        // Room around the portrait for the ripples to spread into.
+        let room = max(0, min(bounds.width, bounds.height - captionHeight))
+        let diameter = compact ? max(0, room - 6) : room * 0.74
+        orb.frame = CGRect(x: (bounds.width - diameter)/2, y: (bounds.height - captionHeight - diameter)/2, width: diameter, height: diameter)
         avatar.frame = orb.bounds.insetBy(dx: 4, dy: 4)
         avatar.layer.cornerRadius = avatar.bounds.width/2
-        ring.frame = orb.bounds
-        ring.path = UIBezierPath(ovalIn: orb.bounds.insetBy(dx: 2, dy: 2)).cgPath
+        let circle = UIBezierPath(ovalIn: orb.bounds.insetBy(dx: 1.5, dy: 1.5)).cgPath
+        for shape in [ring, arc] + ripples { shape.frame = orb.bounds; shape.path = circle }
+        halo.frame = orb.bounds
+        halo.path = UIBezierPath(ovalIn: orb.bounds.insetBy(dx: -diameter * 0.06, dy: -diameter * 0.06)).cgPath
         badge.frame = CGRect(x: diameter - 20, y: diameter - 20, width: 20, height: 20)
         badge.layer.cornerRadius = 10
         status.isHidden = compact
-        status.frame = CGRect(x: 4, y: orb.frame.maxY + 2, width: max(0, bounds.width - 8), height: 16)
+        status.frame = CGRect(x: 4, y: orb.frame.maxY + (bounds.height - orb.frame.maxY - 16) / 2, width: max(0, bounds.width - 8), height: 16)
+        CATransaction.commit()
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        updatePulse()
+        refreshMotion()
         if window != nil { attached?(self) }
     }
-    @objc private func updatePulse() {
-        ring.removeAnimation(forKey: "breathing")
-        ring.strokeColor = (muted ? UIColor(red: 176/255, green: 181/255, blue: 186/255, alpha: 1) : live).cgColor
-        guard window != nil, !muted, !UIAccessibility.isReduceMotionEnabled else { return }
-        let pulse = CABasicAnimation(keyPath: "opacity")
-        pulse.fromValue = 1
-        pulse.toValue = 0.45
-        pulse.duration = 1.8
-        pulse.autoreverses = true
-        pulse.repeatCount = .infinity
-        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        ring.add(pulse, forKey: "breathing")
+
+    /// The persona's portrait; nil restores the bundled Nova orb.
+    func setAvatar(_ image: UIImage?) {
+        guard let image else {
+            #if SWIFT_PACKAGE
+            let bundle = Bundle.module
+            #else
+            let bundle = Bundle.main
+            #endif
+            avatar.image = UIImage(named: "nova_orb_avatar", in: bundle, compatibleWith: nil)
+            avatar.contentMode = .scaleAspectFill
+            return
+        }
+        avatar.image = image
+        avatar.contentMode = .scaleAspectFill
     }
-    func update(muted: Bool, phase: String, language: String) {
-        let changed = self.muted != muted
+
+    func update(muted: Bool, phase: String, language: String, dark: Bool) {
+        let changed = self.muted != muted || self.phase != phase || self.dark != dark
         self.muted = muted
+        self.phase = phase
+        self.dark = dark
         badge.isHidden = !muted
         let zh = language == "zh"
         if muted {
@@ -105,8 +143,74 @@ import ObjectiveC
             default: status.text = zh ? "我在听" : "Listening"
             }
         }
-        if changed || ring.animation(forKey: "breathing") == nil { updatePulse() }
         accessibilityLabel = "Nova · \(status.text ?? "")"
+        if changed || ring.animationKeys() == nil { refreshMotion() }
+    }
+
+    /// Colours and motion for the state shown. Rebuilt on every change and
+    /// whenever the app moves between foreground and background, which is when
+    /// the system strips running animations.
+    @objc func refreshMotion() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop.colors = stops.map(\.cgColor)
+        status.textColor = ink
+        for shape in [halo, ring, arc] + ripples { shape.removeAllAnimations() }
+        let live = !muted
+        ring.strokeColor = (live ? wave : Self.quiet).cgColor
+        arc.strokeColor = wave.cgColor
+        halo.fillColor = glow.withAlphaComponent(dark ? 0.16 : 0.09).cgColor
+        for ripple in ripples { ripple.strokeColor = wave.cgColor; ripple.opacity = 0 }
+        let thinking = live && phase == "thinking", speaking = live && phase == "speaking"
+        ring.opacity = thinking ? 0.25 : speaking ? 1 : 0.8
+        arc.isHidden = !thinking
+        halo.isHidden = !(live && phase != "thinking" && phase != "speaking")
+        CATransaction.commit()
+        guard window != nil, live, !UIAccessibility.isReduceMotionEnabled else { return }
+        func keep(_ animation: CAAnimation) -> CAAnimation {
+            animation.isRemovedOnCompletion = false
+            animation.fillMode = .both
+            return animation
+        }
+        if thinking {
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = 2 * Double.pi
+            spin.duration = 1.2
+            spin.repeatCount = .infinity
+            arc.add(keep(spin), forKey: "motion")
+        } else if speaking {
+            for (index, ripple) in ripples.enumerated() {
+                let scale = CABasicAnimation(keyPath: "transform.scale")
+                scale.fromValue = 1
+                scale.toValue = 1.3
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.55
+                fade.toValue = 0
+                let group = CAAnimationGroup()
+                group.animations = [scale, fade]
+                group.duration = 1.4
+                group.repeatCount = .infinity
+                group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                group.beginTime = CACurrentMediaTime() + Double(index) * 0.7
+                ripple.add(keep(group), forKey: "motion")
+            }
+        } else {
+            let scale = CABasicAnimation(keyPath: "transform.scale")
+            scale.fromValue = 1
+            scale.toValue = 1.04
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.85
+            fade.toValue = 0.4
+            let group = CAAnimationGroup()
+            group.animations = [scale, fade]
+            group.duration = 1.8
+            group.autoreverses = true
+            group.repeatCount = .infinity
+            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            ring.add(keep(group), forKey: "motion")
+            halo.add(keep(group.copy() as! CAAnimation), forKey: "motion")
+        }
     }
 }
 
@@ -129,12 +233,21 @@ import ObjectiveC
     private var restoreTimeout: DispatchWorkItem?
     private var restoring = false
     private var restoreSequence = 0
-    private var muted = false, phase = "listening", language = "zh"
+    private var muted = false, phase = "listening", language = "zh", dark = false
+    private var avatarImage: UIImage?
+
+    func setAvatar(_ image: UIImage?) {
+        avatarImage = image
+        source?.setAvatar(image)
+        picture.setAvatar(image)
+    }
 
     private func resetContent() {
         // AVKit presentation state belongs to one call, even after its controller stops.
         content = AVPictureInPictureVideoCallViewController()
         picture = CallPiPView(frame: .zero)
+        if let avatarImage { picture.setAvatar(avatarImage) }
+        picture.update(muted: muted, phase: phase, language: language, dark: dark)
         content.preferredContentSize = CGSize(width: 88, height: 104)
         picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         picture.frame = content.view.bounds
@@ -231,15 +344,16 @@ import ObjectiveC
     }
     func attach(_ view: CallPiPView) {
         source = view
-        view.update(muted: muted, phase: phase, language: language)
+        if let avatarImage { view.setAvatar(avatarImage) }
+        view.update(muted: muted, phase: phase, language: language, dark: dark)
         configure()
     }
-    func update(_ id: String, muted: Bool, phase: String, language: String) {
+    func update(_ id: String, muted: Bool, phase: String, language: String, dark: Bool = false) {
         guard lifetime.id == id else { return }
         lifetime.markReady(id)
-        self.muted = muted; self.phase = phase; self.language = language
-        source?.update(muted: muted, phase: phase, language: language)
-        picture.update(muted: muted, phase: phase, language: language)
+        self.muted = muted; self.phase = phase; self.language = language; self.dark = dark
+        source?.update(muted: muted, phase: phase, language: language, dark: dark)
+        picture.update(muted: muted, phase: phase, language: language, dark: dark)
         configure()
     }
     private func configure() {
@@ -332,6 +446,7 @@ import ObjectiveC
     func pictureInPictureControllerDidStartPictureInPicture(_ pip: AVPictureInPictureController) {
         guard controller === pip, let id = lifetime.id else { return }
         finishStart(true)
+        picture.refreshMotion()
         event?(id, "pipActive")
         #if PIP_SIZE_PROBE
         if let probe = contentTypeProbe {

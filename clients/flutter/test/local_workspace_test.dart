@@ -31,9 +31,7 @@ Future<void> mount(WidgetTester tester, LocalLife repo) async {
 }
 
 void main() {
-  testWidgets('profile reads and edits phone data without a computer', (
-    tester,
-  ) async {
+  testWidgets('profile reads phone data without a computer', (tester) async {
     final repo = LocalLife(MemoryLifePersistence());
     await repo.open();
     await repo.mutate({
@@ -44,20 +42,12 @@ void main() {
     await mount(tester, repo);
     await tester.tap(find.text('Me'));
     await tester.pump();
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.text('About you'));
     await tester.pumpAndSettle();
     expect(find.text('A phone-owned profile'), findsOneWidget);
     expect(find.textContaining('Reconnect to make changes'), findsNothing);
-    await tester.tap(find.text('Edit'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byType(TextField).last,
-      'Updated on this phone',
-    );
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(repo.life['profile']['about'], 'Updated on this phone');
-    expect(find.text('Updated on this phone'), findsOneWidget);
+    // The profile is generated only; there is no manual edit entry.
+    expect(find.text('Edit'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -73,12 +63,9 @@ void main() {
       });
       await mount(tester, repo);
       await openLibrary(tester, 'Todos');
-      expect(find.text('Read locally'), findsOneWidget);
+      expect(find.text('Read locally').hitTestable(), findsOneWidget);
       expect(find.byTooltip('本机空间'), findsNothing);
       expect(find.textContaining('1 项待同步'), findsNothing);
-      await tester.pageBack();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
       await openLibrary(tester, 'Goals');
       expect(find.byTooltip('New goal'), findsOneWidget);
     },
@@ -106,9 +93,6 @@ void main() {
         await openLibrary(tester, entry.key);
         expect(find.text('Local ${entry.value}').hitTestable(), findsOneWidget);
         expect(identical(host.store, store), isTrue);
-        await tester.pageBack();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
       }
       await openSettingsItem(tester, 'Local data');
       await tester.pageBack();

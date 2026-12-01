@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/phone_channel.dart';
 import 'package:nova_mobile/agent/phone_run.dart';
@@ -71,7 +71,7 @@ Future<void> _emit(
 
 final _working = find.byKey(const ValueKey('pip-working'));
 final _needsYou = find.byKey(const ValueKey('pip-needs-you'));
-final _cross = find.byIcon(CupertinoIcons.xmark);
+final _cross = find.byIcon(LucideIcons.x);
 
 void main() {
   testWidgets('takeover maps known reasons and hides future reason codes', (
@@ -143,6 +143,30 @@ void main() {
     );
     await tester.pump();
   });
+
+  testWidgets(
+    'a requested takeover keeps the picture and says why over it; an active one hides it',
+    (tester) async {
+      final h = await _pump(tester);
+      await _emit(tester, h, stepEvent());
+      h.channel.frameController.add(tinyFrame);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+      await _emit(tester, h, takeoverEvent(TakeoverState.requested));
+      // The app is still on its virtual display: the user sees what to handle.
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.byKey(const ValueKey('pip-takeover-prompt')), findsOneWidget);
+      expect(find.text('需要你处理后才能继续。点“我来”接管到主屏。'), findsOneWidget);
+      await _emit(tester, h, takeoverEvent(TakeoverState.active));
+      // Now it is on the user's own screen; no stale picture.
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('你正在手机上操作这个 App'), findsOneWidget);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    },
+  );
 
   testWidgets('finishing the task hides it and stops the frames', (
     tester,

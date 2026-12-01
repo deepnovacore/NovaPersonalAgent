@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../connectors/feishu/browser.dart';
 import '../ui/components.dart';
 import '../ui/news_interests.dart';
@@ -58,39 +59,134 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
   Future<void> _patch(String method, Map<String, dynamic> params) =>
       _send('settings.patch', {'method': method, 'params': params});
 
+  Future<bool> _confirm(String title, String action) async =>
+      await showNovaActions(
+        context,
+        language: widget.language,
+        title: title,
+        actions: [(value: 'yes', label: action, destructive: true)],
+      ) ==
+      'yes';
+
+  /// The Host's own name rules, checked before sending: it counts UTF-16 units, where an emoji is at least two,
+  /// and takes no control or format characters, the joiner inside a combined emoji included.
+  String? _nameError(String text, int? maxLength) {
+    if (maxLength == null) return null;
+    final name = text.trim();
+    if (RegExp(r'[\p{Cc}\p{Cf}]', unicode: true).hasMatch(name)) {
+      return t(
+        '不能包含换行、不可见字符或组合表情。',
+        'Line breaks, invisible characters and combined emoji are not allowed.',
+      );
+    }
+    if (name.length > maxLength) {
+      return t(
+        '太长了，请缩短一些（一个表情至少算两个字）。',
+        'Too long. Please shorten it (an emoji counts as two or more).',
+      );
+    }
+    return null;
+  }
+
   Future<String?> _ask(
     String title,
     String initial, {
     bool secret = false,
     int lines = 1,
+    int? maxLength,
+    bool allowEmpty = false,
   }) async {
     final controller = TextEditingController(text: initial);
     final value = await showSpaceDialog<String>(
       context: context,
+      language: widget.language,
+      dirty: editedSince([controller]),
       builder: (context) => AlertDialog(
         title: Text(title),
-        content: TextField(
-          controller: controller,
-          obscureText: secret,
-          autocorrect: !secret,
-          enableSuggestions: !secret,
-          minLines: lines,
-          maxLines: secret ? 1 : lines + 3,
-          autofocus: true,
+        content: ValueListenableBuilder(
+          valueListenable: controller,
+          builder: (context, value, _) => TextField(
+            controller: controller,
+            obscureText: secret,
+            autocorrect: !secret,
+            enableSuggestions: !secret,
+            minLines: lines,
+            maxLines: lines == 1 ? 1 : lines + 3,
+            maxLength: maxLength,
+            autofocus: true,
+            decoration: InputDecoration(
+              errorText: _nameError(value.text, maxLength),
+              errorMaxLines: 3,
+            ),
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(t('取消', 'Cancel')),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: Text(t('保存', 'Save')),
+          ValueListenableBuilder(
+            valueListenable: controller,
+            builder: (context, value, _) => TextButton(
+              onPressed: _nameError(value.text, maxLength) != null
+                  ? null
+                  : () => Navigator.pop(context, controller.text.trim()),
+              child: Text(t('保存', 'Save')),
+            ),
           ),
         ],
       ),
     );
-    return value == null || value.isEmpty ? null : value;
+    return value == null || (value.isEmpty && !allowEmpty) ? null : value;
+  }
+
+  static const _frequencies = ['never', 'sometimes', 'often', 'always'];
+  String _frequencyLabel(String value) => switch (value) {
+    'never' => t('从不', 'Never'),
+    'often' => t('经常（约 50%）', 'Often (about 50%)'),
+    'always' => t('总是', 'Always'),
+    _ => t('偶尔（约 20%）', 'Sometimes (about 20%)'),
+  };
+  String get _frequencyNote => t(
+    '开启后，主动消息的内容会发送给电脑配置的语音合成服务，可能产生费用。',
+    'When on, the content of proactive messages is sent to the speech service configured on the host, which may incur charges.',
+  );
+
+  Future<void> _pickFrequency(String current) async {
+    final value = await showSpaceDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('语音消息', 'Voice messages')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final option in _frequencies)
+              ListTile(
+                key: ValueKey('host.voice_message_frequency.$option'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(_frequencyLabel(option)),
+                selected: option == current,
+                trailing: option == current
+                    ? const Icon(LucideIcons.check, size: 18)
+                    : null,
+                onTap: () => Navigator.pop(context, option),
+              ),
+            const SizedBox(height: 8),
+            Text(_frequencyNote, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t('取消', 'Cancel')),
+          ),
+        ],
+      ),
+    );
+    if (value != null && value != current) {
+      await _patch('discovery.configure', {'voice_message_frequency': value});
+    }
   }
 
   String _providerLabel(String name) =>
@@ -177,9 +273,9 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
       children: [
         if (widget.section == null || widget.section == 'assistant')
           NovaSection(
-            header: t('Host 设置', 'Host settings'),
+            header: t('电脑设置', 'Host settings'),
             footer: t(
-              '修改将发送到 Host 执行，仅限本 Space 的所有者设备。',
+              '修改将发送到电脑执行，仅限本空间的所有者设备。',
               'Changes are sent to the host to apply, and only the Space owner’s device can make them.',
             ),
             children: [
@@ -190,6 +286,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   final v = await _ask(
                     t('助手名称', 'Assistant name'),
                     '${identity['assistant_name'] ?? ''}',
+                    maxLength: 40,
                   );
                   if (v != null) {
                     await _patch('identity.configure', {'assistant_name': v});
@@ -204,6 +301,8 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   final v = await _ask(
                     t('你的称呼', 'What to call you'),
                     '${identity['user_name'] ?? ''}',
+                    maxLength: 64,
+                    allowEmpty: true,
                   );
                   if (v != null) {
                     await _patch('identity.configure', {'user_name': v});
@@ -239,6 +338,32 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                       _patch('discovery.configure', {'enabled': v}),
                 ),
               ),
+              // An older Host rejects an unknown setting, so only a Host that
+              // reports it is offered the choice.
+              if (discovery['voice_message_frequency'] is String &&
+                  discovery['voice_messages_available'] == false)
+                NovaTile(
+                  key: const ValueKey('host.voice_message_frequency'),
+                  title: t('语音消息', 'Voice messages'),
+                  subtitle: Text(
+                    t(
+                      '电脑上还没配置语音合成，配好后才能发语音消息。',
+                      'The computer has no speech service yet; set one up there to send voice messages.',
+                    ),
+                    maxLines: 2,
+                  ),
+                )
+              else if (discovery['voice_message_frequency'] is String)
+                _tile(
+                  t('语音消息', 'Voice messages'),
+                  '${_frequencyLabel(_frequencies.contains(discovery['voice_message_frequency']) ? discovery['voice_message_frequency'] as String : 'sometimes')}\n$_frequencyNote',
+                  () => _pickFrequency(
+                    _frequencies.contains(discovery['voice_message_frequency'])
+                        ? discovery['voice_message_frequency'] as String
+                        : 'sometimes',
+                  ),
+                  key: const ValueKey('host.voice_message_frequency'),
+                ),
               NewsInterests(
                 key: const ValueKey('host.news'),
                 news: news,
@@ -257,11 +382,11 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
             header: t('API 密钥', 'API keys'),
             footer: credentialsDamaged
                 ? t(
-                    'Host 上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。',
+                    '电脑上保存的密钥文件已损坏，本次启动已忽略；请重新输入需要的密钥。',
                     'The key file saved on the host is damaged and was ignored at this start. Enter the keys you need again.',
                   )
                 : t(
-                    '密钥只发送给 Host，不会回显；写入后需重启 Host 生效，Host 环境变量中已设置的密钥优先。',
+                    '密钥只发送给电脑，不会回显；写入后需重启电脑生效，电脑环境变量中已设置的密钥优先。',
                     'Keys are sent only to the host and never shown again. Restart the host after saving; keys already set in the host’s environment take precedence.',
                   ),
             children: [
@@ -280,9 +405,18 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                         IconButton(
                           key: ValueKey('host.credential.clear.${c['name']}'),
                           tooltip: t('清除', 'Clear'),
-                          icon: const Icon(CupertinoIcons.delete),
-                          onPressed: () =>
-                              _send('secret.clear', {'name': c['name']}),
+                          icon: const Icon(LucideIcons.trash2),
+                          onPressed: () async {
+                            if (await _confirm(
+                              t(
+                                '清除${_providerLabel('${c['name']}')}的密钥？用到它的功能会停止，再用要重新填写。',
+                                'Clear the ${_providerLabel('${c['name']}')} key? Features that use it stop until you enter it again.',
+                              ),
+                              t('清除密钥', 'Clear key'),
+                            )) {
+                              await _send('secret.clear', {'name': c['name']});
+                            }
+                          },
                         ),
                     ],
                   ),
@@ -292,9 +426,9 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
           ),
         if (widget.section == null || widget.section == 'feishu')
           NovaSection(
-            header: t('Host 飞书', 'Host Feishu'),
+            header: t('电脑飞书', 'Host Feishu'),
             footer: t(
-              '授权在 Host 上完成，手机不保存也不转交飞书令牌。',
+              '授权在电脑上完成，手机不保存也不转交飞书令牌。',
               'Authorization happens on the host; this phone never stores or forwards Feishu tokens.',
             ),
             children: [
@@ -359,7 +493,7 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                   title: t('完成', 'Done'),
                   subtitle: Text(
                     t(
-                      '在授权页确认后点此通知 Host',
+                      '在授权页确认后点此通知电脑',
                       'Tap after confirming on the authorization page to notify the host',
                     ),
                   ),
@@ -370,7 +504,17 @@ class _SpaceHostPanelState extends State<SpaceHostPanel> {
                 NovaTile(
                   key: const ValueKey('host.feishu.logout'),
                   title: t('退出登录', 'Sign out'),
-                  onTap: () => _send('connector.feishu', {'action': 'logout'}),
+                  onTap: () async {
+                    if (await _confirm(
+                      t(
+                        '退出电脑上的飞书登录？再用要重新登录。',
+                        'Sign out of Feishu on your computer? You will need to sign in again.',
+                      ),
+                      t('退出登录', 'Sign out'),
+                    )) {
+                      await _send('connector.feishu', {'action': 'logout'});
+                    }
+                  },
                 ),
             ],
           ),

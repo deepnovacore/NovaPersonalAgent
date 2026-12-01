@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_life.dart';
 import '../space/space_storage.dart';
@@ -120,7 +121,9 @@ class ExperiencePersona {
   static String spaceDisplayName(SpaceRecord space) {
     for (final persona in choices) {
       if (space.personaId == persona.id &&
-          space.name == '${persona.name}的体验 Space') {
+          // Spaces made before the rename keep their old stored name.
+          (space.name == '${persona.name}的体验空间' ||
+              space.name == '${persona.name}的体验 Space')) {
         return persona.name;
       }
     }
@@ -158,7 +161,7 @@ class ExperiencePersona {
   static Future<String> context(String id, DateTime? anchor) async {
     final data = await _load(id);
     final day = anchor ?? localDayAnchor();
-    return '以下是当前体验 Space 的虚构示例资料。以该角色为背景协助用户，'
+    return '以下是当前体验空间的虚构示例资料。以该角色为背景协助用户，'
         '涉及人物或记录时明确是示例。\n'
         '${jsonEncode({'name': data['name'], 'occupation': data['occupation'], 'todos': _dated(data['todos'], day)})}';
   }
@@ -256,12 +259,14 @@ class ExperiencePersonaProfile extends StatefulWidget {
     this.sources,
     this.onRefresh,
     this.refreshing = false,
+    this.language = 'zh',
   });
 
   final String personaId;
   final ExperiencePersonaSources? sources;
   final VoidCallback? onRefresh;
   final bool refreshing;
+  final String language;
 
   @override
   State<ExperiencePersonaProfile> createState() =>
@@ -269,6 +274,7 @@ class ExperiencePersonaProfile extends StatefulWidget {
 }
 
 class _ExperiencePersonaProfileState extends State<ExperiencePersonaProfile> {
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   late Future<Map<String, dynamic>> _profile = ExperiencePersona._load(
     widget.personaId,
   );
@@ -287,7 +293,11 @@ class _ExperiencePersonaProfileState extends State<ExperiencePersonaProfile> {
     builder: (context, snapshot) {
       final data = snapshot.data;
       if (data == null) {
-        return Text(snapshot.hasError ? '示例资料暂不可用' : '正在打开示例资料…');
+        return Text(
+          snapshot.hasError
+              ? t('示例资料暂不可用', 'Sample data isn’t available')
+              : t('正在打开示例资料…', 'Opening sample data…'),
+        );
       }
       final persona = ExperiencePersona.byId(widget.personaId);
       return Column(
@@ -309,7 +319,10 @@ class _ExperiencePersonaProfileState extends State<ExperiencePersonaProfile> {
           Text(data['about'] as String, style: const TextStyle(height: 1.5)),
           const SizedBox(height: 8),
           Text(
-            '兴趣 · ${(data['interests'] as List).join('、')}',
+            t(
+              '兴趣 · ${(data['interests'] as List).join('、')}',
+              'Interests · ${(data['interests'] as List).join(', ')}',
+            ),
             style: TextStyle(
               fontSize: 12,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -317,14 +330,27 @@ class _ExperiencePersonaProfileState extends State<ExperiencePersonaProfile> {
           ),
           if (widget.sources case final sources?) ...[
             TextButton(
-              onPressed: () =>
-                  _showSources(context, sources, sources.records.keys),
-              child: Text('查看示例来源 · ${sources.records.length} 条'),
+              onPressed: () => _showSources(
+                context,
+                sources,
+                sources.records.keys,
+                widget.language,
+              ),
+              child: Text(
+                t(
+                  '查看示例来源 · ${sources.records.length} 条',
+                  'Sample sources · ${sources.records.length}',
+                ),
+              ),
             ),
             if (widget.onRefresh != null || widget.refreshing)
               TextButton(
                 onPressed: widget.refreshing ? null : widget.onRefresh,
-                child: Text(widget.refreshing ? '正在提取…' : '重新提取画像和时间线'),
+                child: Text(
+                  widget.refreshing
+                      ? t('正在提取…', 'Extracting…')
+                      : t('重新提取画像和时间线', 'Re-extract profile and timeline'),
+                ),
               ),
             ValueListenableBuilder(
               valueListenable: sources.snapshot,
@@ -338,9 +364,13 @@ class _ExperiencePersonaProfileState extends State<ExperiencePersonaProfile> {
                         contentPadding: EdgeInsets.zero,
                         title: Text(row['title'] as String),
                         subtitle: Text(row['text'] as String),
-                        trailing: const Icon(Icons.source_outlined),
-                        onTap: () =>
-                            _showSources(context, sources, row['refs'] as List),
+                        trailing: const Icon(LucideIcons.folderOpen),
+                        onTap: () => _showSources(
+                          context,
+                          sources,
+                          row['refs'] as List,
+                          widget.language,
+                        ),
                       ),
                   ],
                 ),
@@ -360,11 +390,18 @@ class ExperiencePersonaTimeline extends StatefulWidget
     required this.personaId,
     this.anchor,
     this.sources,
+    this.language = 'zh',
+    this.onAction,
   });
 
   final String personaId;
   final DateTime? anchor;
   final ExperiencePersonaSources? sources;
+  final String language;
+
+  /// Takes a card's action or answer as a chat draft; without it the cards
+  /// offer no buttons.
+  final void Function(String draft)? onAction;
 
   TimelineBriefs _generated(
     ExperiencePersonaSources sources,
@@ -393,10 +430,15 @@ class ExperiencePersonaTimeline extends StatefulWidget
         },
     ],
     availableEvidenceIds: sources.records.keys.toList(),
+    onAction: onAction,
     onOpenSources: context == null
         ? null
-        : (entry) =>
-              _showSources(context, sources, entry['evidence_ids'] as List),
+        : (entry) => _showSources(
+            context,
+            sources,
+            entry['evidence_ids'] as List,
+            language,
+          ),
   );
 
   @override
@@ -451,7 +493,12 @@ class _ExperiencePersonaTimelineState extends State<ExperiencePersonaTimeline> {
     builder: (context, snapshot) {
       final data = snapshot.data;
       if (data == null) {
-        return Text(snapshot.hasError ? '示例简报暂不可用' : '正在打开示例简报…');
+        final zh = widget.language == 'zh';
+        return Text(
+          snapshot.hasError
+              ? (zh ? '示例简报暂不可用' : 'Sample briefs aren’t available')
+              : (zh ? '正在打开示例简报…' : 'Opening sample briefs…'),
+        );
       }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -469,7 +516,7 @@ class _ExperiencePersonaTimelineState extends State<ExperiencePersonaTimeline> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${row['date']} · 示例简报',
+                      '${row['date']} · ${widget.language == 'zh' ? '示例简报' : 'Sample brief'}',
                       style: TextStyle(
                         fontSize: 12,
                         color: Theme.of(context).colorScheme.primary,
@@ -496,6 +543,7 @@ Future<void> _showSources(
   BuildContext context,
   ExperiencePersonaSources sources,
   Iterable refs,
+  String language,
 ) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
@@ -509,7 +557,9 @@ Future<void> _showSources(
       height: MediaQuery.sizeOf(context).height * .75,
       child: Column(
         children: [
-          const ListTile(title: Text('合成来源')),
+          ListTile(
+            title: Text(language == 'zh' ? '合成来源' : 'Synthetic sources'),
+          ),
           Expanded(
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -518,17 +568,20 @@ Future<void> _showSources(
               itemBuilder: (context, index) {
                 final row = rows[index];
                 final sender = (row['metadata'] as Map?)?['sender_name'];
-                final kind = switch (row['kind']) {
-                  'im' => '聊天',
-                  'mail' => '邮件',
-                  'file' => '文件',
-                  _ => '日历',
+                final (zh, en) = switch (row['kind']) {
+                  'im' => ('聊天', 'Chat'),
+                  'mail' => ('邮件', 'Mail'),
+                  'file' => ('文件', 'File'),
+                  _ => ('日历', 'Calendar'),
                 };
+                final kind = language == 'zh' ? zh : en;
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('$kind · ${sender ?? '示例角色'}'),
+                  title: Text(
+                    '$kind · ${sender ?? (language == 'zh' ? '示例角色' : 'Sample person')}',
+                  ),
                   subtitle: SelectableText(
-                    '${timelineSourceTime(row['observed_at'] as String, 'zh')}\n${row['text']}',
+                    '${timelineSourceTime(row['observed_at'] as String, language)}\n${row['text']}',
                   ),
                 );
               },

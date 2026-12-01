@@ -52,6 +52,16 @@ test('desktop startup admits a phone-stored provider key without changing its en
  }finally{await f.close()}
 });
 
+test('diaries reach the owner device only, bounded to the newest entries',async()=>{
+ const f=await fixture({owner:'phone'});
+ try{
+  f.host.diaries=()=>Array.from({length:20},(_,index)=>({id:'d'+index,version:1,day:'2026-10-'+String(30-index).padStart(2,'0'),text:'x'.repeat(5000)}));
+  const mine=f.space.snapshot('phone') as {diaries?:{id:string;text:string}[]};
+  assert.equal(mine.diaries?.length,14);assert.equal(mine.diaries?.[0]?.id,'d0');assert.equal(mine.diaries?.[0]?.text.length,4000);
+  assert.equal('diaries' in f.space.snapshot('other'),false);assert.equal('diaries' in f.space.snapshot(),false);
+ }finally{await f.close()}
+});
+
 test('admin intents are rejected for non-owner senders and when no owner exists',async()=>{
  for(const [owner,error] of [[undefined,'owner_unassigned'],['other','owner_required']] as const){const f=await fixture({...(owner?{owner}:{})});
   try{for(const [kind,input] of [['settings.patch',{method:'soul.set',params:{role:'x'}}],['secret.put',{name:'OPENAI_API_KEY',value:'sk-test-1'}],['secret.clear',{name:'OPENAI_API_KEY'}],['connector.feishu',{action:'status'}]] as const){const r=await f.send('phone','op-'+kind,kind,input);assert.deepEqual([r.status,r.error],['rejected',error])};
@@ -76,7 +86,7 @@ test('the writable secret list is an explicit allowlist of contract secrets',()=
  for(const name of SPACE_SECRET_NAMES){assert.ok(secretNames.includes(name),`${name} is not a contract secret`);assert.equal(secretPutSchema.safeParse({name,value:'x'}).success,true,name)}
  // A secret added to the contract later stays Host-only until someone reviews and lists it.
  for(const name of secretNames.filter(name=>!SPACE_SECRET_NAMES.includes(name)))assert.equal(secretClearSchema.safeParse({name}).success,false,name);
- for(const name of ['COMPOSIO_API_KEY','EXECUTOR_API_KEY','TAVILY_API_KEY','DESKTOP_TOKEN','MEMORY_TOKEN','SERVER_TOKEN_FILE','NATIVE_REALTIME_API_KEY'])assert.equal(SPACE_SECRET_NAMES.includes(name),false,name);
+ for(const name of ['COMPOSIO_API_KEY','NOVA_GITHUB_TOKEN','EXECUTOR_API_KEY','TAVILY_API_KEY','DESKTOP_TOKEN','MEMORY_TOKEN','SERVER_TOKEN_FILE','NATIVE_REALTIME_API_KEY'])assert.equal(SPACE_SECRET_NAMES.includes(name),false,name);
 });
 
 test('secrets: allowlist, 0600 store, env wins, snapshot has fingerprints only, journal has no secret bytes',async()=>{
@@ -107,9 +117,28 @@ test('connector.feishu routes to host commands and exposes only validated, secre
  }finally{await f.close()}
 });
 
+/** The current state precedes the conflict, so a retry already has the new version; the receipt itself stays small. */
+function assertCurrentBefore(sent:Record<string,unknown>[],receipt:Record<string,unknown>){
+ assert.equal('snapshot' in receipt,false);assert.match(String(sent[sent.lastIndexOf(receipt)-1]?.type),/^snapshot/u);
+}
+test('a conflict stays deliverable however large the owner projection is, and replays unchanged',async()=>{
+ const f=await fixture({owner:'phone'});
+ try{
+  f.host.diaries=()=>Array.from({length:14},(_,index)=>({id:'d'+index,version:1,day:'2026-10-'+String(30-index).padStart(2,'0'),text:'日'.repeat(4000)}));
+  const run=()=>f.send('phone','soul','settings.patch',{method:'soul.set',params:{role:'x',expected_version:5}});
+  const first=await run();assert.equal(first.status,'conflict');assertCurrentBefore(f.sent,first);
+  const count=f.sent.length,again=await run();
+  assert.deepEqual(again,first);assert.ok(f.sent.length>count);assertCurrentBefore(f.sent,again);
+  const chunks=f.sent.filter(row=>row.type==='snapshot.chunk');assert.ok(chunks.length>2);
+  for(const row of f.sent)assert.ok(Buffer.byteLength(typeof row.data==='string'?row.data:JSON.stringify(row))<=48*1024);
+  // Each delivery is its own snapshot: a reused id would be refused as different content.
+  const ids=[...new Set(chunks.map(row=>row.snapshot_id))];assert.equal(ids.length,2);
+ }finally{await f.close()}
+});
+
 test('a stale role edit returns a conflict receipt so the phone can retry it',async()=>{
- const f=await fixture({owner:'phone',memory:{setSoul:()=>Promise.reject(Error('stale'))}});
- try{const r=await f.send('phone','soul','settings.patch',{method:'soul.set',params:{role:'x',expected_version:0}});assert.deepEqual([r.status,r.error],['conflict','version_conflict']);assert.ok(r.snapshot)}finally{await f.close()}
+ const f=await fixture({owner:'phone'});
+ try{const r=await f.send('phone','soul','settings.patch',{method:'soul.set',params:{role:'x',expected_version:5}});assert.deepEqual([r.status,r.error],['conflict','version_conflict']);assertCurrentBefore(f.sent,r)}finally{await f.close()}
 });
 
 test('an untouched secrets file does not block the next Host start',async()=>{
@@ -448,7 +477,7 @@ test('owner model edits use current stored keys, dependency receipts and the sam
   assert.equal(snapshot.host_settings.models.version,1);assert.equal(snapshot.host_settings.models.applied_version,0);
   assert.equal(JSON.stringify(snapshot).includes('new-live-key'),false);
   const stale=await f.send('phone','stale','settings.patch',{method:'models.configure',params});
-  assert.deepEqual([stale.status,stale.error],['conflict','version_conflict']);assert.ok(stale.snapshot);
+  assert.deepEqual([stale.status,stale.error],['conflict','version_conflict']);assertCurrentBefore(f.sent,stale);
  }finally{await f.close()}
 });
 

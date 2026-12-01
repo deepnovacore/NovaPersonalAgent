@@ -1,0 +1,256 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/home_tab_bar.dart';
+import 'package:nova_mobile/ui/theme.dart';
+
+void main() {
+  for (final (language, scale, brightness) in [
+    ('zh', 1.0, Brightness.light),
+    ('en', 2.0, Brightness.dark),
+  ]) {
+    testWidgets('five keys fit a 320 pt phone ($language)', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      var tab = HomeTab.me, page = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              extendBody: true,
+              body: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => page++,
+                child: const SizedBox.expand(),
+              ),
+              bottomNavigationBar: BottomAppBarTabs(
+                tab: tab,
+                language: language,
+                onTap: (next) => setState(() => tab = next),
+              ),
+            ),
+          ),
+        ),
+      );
+      double? baseline, width;
+      for (final item in HomeTab.values) {
+        final key = find.text(item.label(language));
+        expect(key, findsOneWidget);
+        baseline ??= tester.getBottomLeft(key).dy;
+        expect(tester.getBottomLeft(key).dy, closeTo(baseline, .5));
+        await tester.tap(key);
+        await tester.pumpAndSettle();
+        expect(tab, item);
+      }
+      // Five equal keys, Nova in the middle.
+      final capsule = tester.getRect(
+        find.byKey(const ValueKey('home-capsule')),
+      );
+      for (final item in HomeTab.values) {
+        final key = find.ancestor(
+          of: find.text(item.label(language)),
+          matching: find.byType(Expanded),
+        );
+        width ??= tester.getSize(key.first).width;
+        expect(tester.getSize(key.first).width, closeTo(width, .5));
+      }
+      expect(
+        tester.getCenter(find.text(HomeTab.chat.label(language))).dx,
+        closeTo(capsule.center.dx, .5),
+      );
+      // Above the capsule is still the page.
+      await tester.tapAt(Offset(40, capsule.top - 8));
+      expect(page, 1);
+      final nova = HomeTab.chat.label(language);
+      expect(nova, language == 'zh' ? '诺诺' : 'Nova');
+      await tester.tap(find.text(nova));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(nova)),
+        matchesSemantics(
+          label: nova,
+          isButton: true,
+          isSelected: true,
+          hasSelectedState: true,
+          hasTapAction: true,
+          isFocusable: true,
+          hasFocusAction: true,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Nova is a raised disc that does not grow the bar', (
+    tester,
+  ) async {
+    for (final selected in [HomeTab.chat, HomeTab.me]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Scaffold(
+            bottomNavigationBar: BottomAppBarTabs(
+              tab: selected,
+              language: 'zh',
+              onTap: (_) {},
+            ),
+          ),
+        ),
+      );
+      final badge = find.byKey(const ValueKey('home-chat-badge'));
+      expect(badge, findsOneWidget);
+      final capsule = tester.getRect(
+        find.byKey(const ValueKey('home-capsule')),
+      );
+      expect(capsule.height, 62);
+      // The 46 pt disc (40 pt plus its ring) rises above the other glyphs.
+      final disc = tester.getRect(
+        find.descendant(of: badge, matching: find.byType(Container)).first,
+      );
+      expect(disc.size, const Size(46, 46));
+      final me = tester.getRect(find.byType(CustomPaint).last);
+      expect(disc.top, lessThan(me.top));
+      expect(
+        tester
+            .widget<Opacity>(
+              find.descendant(of: badge, matching: find.byType(Opacity)),
+            )
+            .opacity,
+        selected == HomeTab.chat ? 1 : .85,
+      );
+    }
+  });
+
+  testWidgets('a hardware keyboard reaches every key', (tester) async {
+    final opened = <HomeTab>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          bottomNavigationBar: BottomAppBarTabs(
+            tab: HomeTab.chat,
+            language: 'en',
+            onTap: opened.add,
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < HomeTab.values.length; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(
+        i.isEven ? LogicalKeyboardKey.enter : LogicalKeyboardKey.space,
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(opened.toSet(), HomeTab.values.toSet());
+  });
+
+  testWidgets('a page scrolls beneath the bar and clear of it', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          extendBody: true,
+          body: Builder(
+            builder: (context) => ListView(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                for (var i = 0; i < 40; i++)
+                  SizedBox(height: 60, child: Text('row $i')),
+              ],
+            ),
+          ),
+          bottomNavigationBar: BottomAppBarTabs(tab: HomeTab.me, onTap: (_) {}),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byType(ListView)).height, 852);
+    final bar = tester.getRect(find.byType(BottomAppBarTabs));
+    expect(bar.height, homeTabBarExtent(34));
+    await tester.fling(find.byType(ListView), const Offset(0, -4000), 8000);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.text('row 39')).bottom,
+      lessThanOrEqualTo(bar.top),
+    );
+  });
+
+  testWidgets('the capsule is opaque, and outlined harder for contrast', (
+    tester,
+  ) async {
+    Future<double> outline(bool contrast) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(800, 600),
+              highContrast: contrast,
+            ),
+            child: Scaffold(
+              bottomNavigationBar: BottomAppBarTabs(
+                tab: HomeTab.me,
+                onTap: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final box = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('home-capsule')),
+      );
+      final decoration = box.decoration as BoxDecoration;
+      expect(decoration.color!.a, 1);
+      return (decoration.border! as Border).top.color.a;
+    }
+
+    expect(await outline(false), lessThan(1));
+    expect(await outline(true), 1);
+  });
+
+  testWidgets('the keyboard hides the bar without rebuilding its owner', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    var builds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            builds++;
+            return Scaffold(
+              extendBody: true,
+              body: const TextField(),
+              bottomNavigationBar: HomeTabBarSlot(
+                tab: HomeTab.chat,
+                onTap: (_) {},
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    expect(find.byType(BottomAppBarTabs), findsOneWidget);
+    final before = builds;
+    for (final inset in [80.0, 200.0, 320.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump();
+      expect(find.byType(BottomAppBarTabs), findsNothing);
+    }
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    expect(find.byType(BottomAppBarTabs), findsOneWidget);
+    expect(builds, before);
+  });
+}

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/connectors/feishu/host.dart';
 import 'package:nova_mobile/connectors/feishu/collection.dart';
@@ -99,6 +100,10 @@ class _SyncCardCollection extends FeishuCollection {
 
 class _SyncCardHost extends FeishuHost {
   _SyncCardHost() : super(auth: _SyncCardAuth(), sources: _SyncCardSources());
+  final disconnects = <bool>[];
+  @override
+  Future<void> disconnect({bool revoke = false}) async =>
+      disconnects.add(revoke);
   @override
   bool get ready => true;
   late final sync = _SyncCardCollection(ingest)..addListener(notifyListeners);
@@ -133,6 +138,7 @@ _pumpUnconfigured(WidgetTester tester, {bool collectionRunning = false}) async {
   await tester.pumpWidget(
     MaterialApp(
       home: FeishuDirectPage(
+        language: 'zh',
         host: host,
         models: ModelSettings(),
         publication: publication,
@@ -146,7 +152,10 @@ _pumpUnconfigured(WidgetTester tester, {bool collectionRunning = false}) async {
 void main() {
   test('resumed progress distinguishes verified messages and reused work', () {
     expect(
-      profileProgressLabel('已核对 120 / 500 条消息；本轮新处理 40 条，复用 80 条。'),
+      profileProgressLabel(
+        '已核对 120 / 500 条消息；本轮新处理 40 条，复用 80 条。',
+        language: 'zh',
+      ),
       '已核对 120 / 500 条消息（复用 80 条）',
     );
     expect(
@@ -169,12 +178,18 @@ void main() {
         ),
         'Processed 240 / 1000 messages',
       );
-      expect(profileProgressLabel('正在核对第 2 / 5 批观察与原文引用…'), '正在核对原文…');
+      expect(
+        profileProgressLabel('正在核对第 2 / 5 批观察与原文引用…', language: 'zh'),
+        '正在核对原文…',
+      );
       expect(
         profileProgressLabel('正在独立核对实际主体、计划与完成状态…', language: 'en'),
         'Reviewing updates…',
       );
-      expect(profileProgressLabel('internal_unknown_state e123'), '正在生成近况…');
+      expect(
+        profileProgressLabel('internal_unknown_state e123', language: 'zh'),
+        '正在生成近况…',
+      );
     },
   );
   testWidgets(
@@ -219,6 +234,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: FeishuDirectPage(
+            language: 'zh',
             host: host,
             models: models,
             publication: publication,
@@ -228,8 +244,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('同步消息'), findsOneWidget);
       expect(find.byType(Card), findsNothing);
-      expect(find.byIcon(Icons.sync_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.auto_awesome_outlined), findsOneWidget);
+      expect(find.byIcon(LucideIcons.history), findsOneWidget);
+      expect(find.byIcon(LucideIcons.sparkles), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('近况与个人信息')).dy,
         greaterThan(tester.getTopLeft(find.text('聊天记录')).dy),
@@ -399,7 +415,8 @@ void main() {
       await tester.tap(find.text('查看近况'));
       await tester.pumpAndSettle();
       expect(find.text('示例个人记忆'), findsOneWidget);
-      expect(find.text('补充或修改个人信息'), findsOneWidget);
+      // The profile is generated only; it offers no manual edit entry.
+      expect(find.text('补充或修改个人信息'), findsNothing);
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -428,6 +445,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: FeishuDirectPage(
+          language: 'zh',
           host: host,
           models: FixtureModels(),
           publication: publication,
@@ -465,6 +483,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: FeishuDirectPage(
+            language: 'zh',
             host: host,
             models: FixtureModels(),
             publication: publication,
@@ -516,6 +535,7 @@ void main() {
             child: child!,
           ),
           home: FeishuDirectPage(
+            language: 'zh',
             host: host,
             models: FixtureModels(),
             publication: publication,
@@ -556,12 +576,56 @@ void main() {
       await tester.tap(find.text('同步范围'));
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.textContaining('原文自本次成功读取'), findsOneWidget);
-      expect(find.text('断开并撤销飞书授权'), findsNothing);
+      expect(find.text('断开飞书'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
     timeout: const Timeout(Duration(seconds: 45)),
   );
+
+  testWidgets('disconnecting says what it deletes and can be declined', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (_) async => null,
+    );
+    final host = _SyncCardHost()..sync.running = false;
+    final publication = LocalPublicationContext(MemoryLifePersistence());
+    addTearDown(host.dispose);
+    addTearDown(publication.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeishuDirectPage(
+          language: 'zh',
+          host: host,
+          models: FixtureModels(),
+          publication: publication,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('连接管理'));
+    await tester.pumpAndSettle();
+    final disconnect = find.byKey(const ValueKey('feishu.disconnect'));
+    expect(find.byKey(const ValueKey('feishu.forget')), findsNothing);
+    await tester.tap(disconnect);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('删除同步到这台手机的消息'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(host.disconnects, isEmpty);
+    await tester.tap(disconnect);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('feishu.confirm')));
+    await tester.pumpAndSettle();
+    expect(host.disconnects, [true]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'unconfigured page offers create-new and connect-existing entry paths',

@@ -44,7 +44,7 @@ export function parseSpaceAdmin(args:readonly string[]):SpaceAdminArgs{
  for(let i=1;i<args.length;i+=2){const key=args[i]!,value=args[i+1]!;if(!allowed.includes(key)||values.has(key)||!value||value.startsWith('--'))throw Error(usage);values.set(key,value)}
  const configPath=values.get('--config');if(!configPath||command==='revoke'&&!values.get('--device'))throw Error(usage);
  const seconds=values.has('--timeout-seconds')?Number(values.get('--timeout-seconds')):300;if(!Number.isInteger(seconds)||seconds<1||seconds>3600)throw Error(usage);
- return {command,configPath:resolve(configPath),timeoutSeconds:seconds,...values.has('--device')?{device:values.get('--device')!}:{},...values.has('--yes-fingerprint')?{yesFingerprint:values.get('--yes-fingerprint')!}:{}};
+ return {command,configPath:resolve(configPath),timeoutSeconds:seconds,...values.has('--device')?{device:values.get('--device')!}:{},...values.has('--yes-fingerprint')?{yesFingerprint:values.get('--yes-fingerprint')!.replace(/\s/gu,'')}:{}};
 }
 /** Same bytes the desktop encodes: the invitation JSON without any rendered image. Compact renderer plus a four-module quiet zone. */
 export async function renderInvitationQr(invitation:unknown):Promise<string>{
@@ -67,7 +67,7 @@ export async function runSpacePair(options:SpaceAdminArgs,io:SpacePairIo):Promis
   const rows=pairingRows(await spaceAdminRequest(socket,'pairings')).filter(row=>!skipped.has(row.id));
   const request=options.yesFingerprint!==undefined?rows.find(row=>row.fingerprint===options.yesFingerprint):rows[0];
   if(request){
-   io.output.write(`收到配对请求：设备 ${request.device}\n指纹：${request.fingerprint}\n`);
+   io.output.write(`收到配对请求：设备 ${request.device}\n指纹：${request.fingerprint.match(/.{1,4}/gu)!.join(' ')}\n`);
    if(options.yesFingerprint===undefined&&!await io.confirm('确认该手机指纹与手机上显示一致？[y/N] ')){skipped.add(request.id);io.output.write('已跳过该请求，继续等待…\n');continue}
    await spaceAdminRequest(socket,'confirm_pairing',{id:request.id,fingerprint:request.fingerprint});
    io.output.write(`已绑定设备 ${request.device}\n`);return 0;

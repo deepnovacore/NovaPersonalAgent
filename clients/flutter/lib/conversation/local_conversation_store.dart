@@ -1,6 +1,8 @@
 import '../memory/memory_tool_history.dart';
+import 'dart:collection';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import '../generic/nova_opening.dart';
 import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
 
@@ -27,10 +29,58 @@ class ConversationStore extends ChangeNotifier {
   Future<void> _tail = Future.value();
   bool _ready = false;
 
-  List<Map<String, dynamic>> get conversations =>
-      (jsonDecode(jsonEncode(_data['conversations'])) as List)
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+  // Reads share the current snapshot. A write replaces [_data] whole and
+  // never touches the old one, so nothing is copied per read. Callers must
+  // not modify what they get; debug builds hand out a frozen view so a stray
+  // write throws in tests instead of corrupting the store.
+  List<Map<String, dynamic>>? _rows;
+  Map<String, Map<String, dynamic>>? _byId;
+
+  List<Map<String, dynamic>> get conversations {
+    final cached = _rows;
+    if (cached != null) return cached;
+    var rows = List<Map<String, dynamic>>.unmodifiable(
+      (_data['conversations'] as List).cast<Map<String, dynamic>>(),
+    );
+    assert(() {
+      rows = List.unmodifiable(
+        rows.map((row) => _frozen(row)! as Map<String, dynamic>),
+      );
+      return true;
+    }());
+    return _rows = rows;
+  }
+
+  static Object? _frozen(Object? value) => switch (value) {
+    Map() => UnmodifiableMapView<String, dynamic>({
+      for (final entry in value.entries)
+        entry.key as String: _frozen(entry.value),
+    }),
+    List() => List<dynamic>.unmodifiable(value.map(_frozen)),
+    _ => value,
+  };
+
+  static Object? _copy(Object? value) => switch (value) {
+    Map() => <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key as String: _copy(entry.value),
+    },
+    List() => <dynamic>[for (final item in value) _copy(item)],
+    _ => value,
+  };
+
+  void _replace(Map<String, dynamic> data) {
+    _data = data;
+    _rows = null;
+    _byId = null;
+  }
+
+  /// Every stored message as `conversation:time`, without copying the history.
+  Set<String> get messageKeys => {
+    for (final item in _data['conversations'] as List)
+      for (final message in item['messages'] as List)
+        '${item['id']}:${message['time']}',
+  };
 
   Future<void> open() async {
     final raw = await persistence.read();
@@ -62,7 +112,7 @@ class ConversationStore extends ChangeNotifier {
       if (repaired || jsonEncode(data) != before) {
         await persistence.write(jsonEncode(data));
       }
-      _data = data;
+      _replace(data);
     }
     _ready = true;
   }
@@ -159,11 +209,11 @@ class ConversationStore extends ChangeNotifier {
   Future<T> _write<T>(T Function(Map<String, dynamic>) change) {
     final result = _tail.then((_) async {
       if (!_ready) throw StateError('conversation_store_not_open');
-      final next = jsonDecode(jsonEncode(_data)) as Map<String, dynamic>;
+      final next = _copy(_data)! as Map<String, dynamic>;
       final value = change(next);
       _redactMemory(next);
       await persistence.write(jsonEncode(next));
-      _data = next;
+      _replace(next);
       notifyListeners();
       return value;
     });
@@ -353,8 +403,13 @@ class ConversationStore extends ChangeNotifier {
     rows.add(row);
   });
 
-  Map<String, dynamic> conversation(String id) =>
-      conversations.firstWhere((e) => e['id'] == id);
+  Map<String, dynamic> conversation(String id) {
+    final rows = _byId ??= {
+      // The first row wins, as a scan from the front would.
+      for (final row in conversations.reversed) row['id'] as String: row,
+    };
+    return rows[id] ?? (throw StateError('No element'));
+  }
 
   Future<void> checkpointTurn(String id, Map<String, dynamic> progress) =>
       _write((data) {
@@ -374,6 +429,46 @@ class ConversationStore extends ChangeNotifier {
 
   /// Drops every message and per-conversation derived state (voice delivery
   /// records, in-flight turn checkpoint). The conversation itself is kept.
+  /// A title written for a task after its first turn. A title already set
+  /// (by the user, a to-do or a delegation) is never replaced.
+  Future<bool> setAutoTitle(String id, String title) => _write((data) {
+    final row = (data['conversations'] as List)
+        .where((row) => row['id'] == id)
+        .firstOrNull;
+    if (row == null || row['title'] is String || title.trim().isEmpty) {
+      return false;
+    }
+    row['title'] = title.trim();
+    return true;
+  });
+
+  /// Keeps unsent composer text across restarts. Unknown rows are ignored.
+  Future<void> saveDraft(String id, String text) => _write((data) {
+    final row = (data['conversations'] as List)
+        .where((row) => row['id'] == id)
+        .firstOrNull;
+    if (text.isEmpty) {
+      row?.remove('draft');
+    } else {
+      row?['draft'] = text;
+    }
+  });
+
+  /// Whether the one-time "Nova runs on this phone" hint was seen: dismissed,
+  /// acted on or written past. Once for every conversation, and it survives
+  /// [clearConversation]. A conversation that recorded the earlier
+  /// per-conversation hint counts as seen.
+  bool get localHintSeen =>
+      _data['local_hint_seen'] == true ||
+      (_data['conversations'] as List).any(
+        (row) => row is Map && row['local_hint_shown'] == true,
+      );
+
+  /// Records [localHintSeen].
+  Future<void> markLocalHintSeen() => _write((data) {
+    data['local_hint_seen'] = true;
+  });
+
   Future<void> clearConversation(String id) => _write((data) {
     final item = (data['conversations'] as List).firstWhere(
       (e) => e['id'] == id,
@@ -381,6 +476,73 @@ class ConversationStore extends ChangeNotifier {
     item['messages'] = <dynamic>[];
     item.remove('active_turn');
     item.remove('voice_deliveries');
+  });
+
+  /// Nova's first message, once, while the main chat has nothing in it.
+  Future<bool> writeOpening(NovaOpening opening) => _write((data) {
+    final item = (data['conversations'] as List)
+        .where((e) => e['id'] == mainId)
+        .firstOrNull;
+    if (item == null ||
+        (item['messages'] as List).isNotEmpty ||
+        item['active_turn'] != null) {
+      return false;
+    }
+    (item['messages'] as List).add({
+      'role': 'assistant',
+      'content': opening.text,
+      'nova_welcome': true,
+      ...opening.toJson(),
+      'time': DateTime.now().toUtc().toIso8601String(),
+    });
+    return true;
+  });
+
+  /// Nova's question that starts getting to know the user, asked from the
+  /// empty profile. Unlike the opening it is a real assistant turn, so the
+  /// model knows it asked. Not repeated while the last one is unanswered.
+  Future<bool> appendProfileOpener(String text) => _write((data) {
+    final item = (data['conversations'] as List)
+        .where((e) => e['id'] == mainId)
+        .firstOrNull;
+    if (item == null || item['active_turn'] != null) return false;
+    final messages = item['messages'] as List;
+    if (messages.isNotEmpty && messages.last['nova_profile_opener'] == true) {
+      return false;
+    }
+    messages.add({
+      'role': 'assistant',
+      'content': text,
+      'nova_profile_opener': true,
+      'time': DateTime.now().toUtc().toIso8601String(),
+    });
+    return true;
+  });
+
+  /// Swaps the topic of an opening nobody has answered yet.
+  Future<bool> setOpeningIndex(int index) => _write((data) {
+    final item = (data['conversations'] as List)
+        .where((e) => e['id'] == mainId)
+        .firstOrNull;
+    final messages = item?['messages'] as List? ?? const [];
+    if (messages.length != 1 ||
+        item['active_turn'] != null ||
+        messages.single['nova_welcome'] != true) {
+      return false;
+    }
+    final message = messages.single as Map;
+    final opening = message['opening'];
+    if (opening is! Map ||
+        index < 0 ||
+        index >= (opening['topics'] as List? ?? const []).length) {
+      return false;
+    }
+    final turned = {...opening, 'index': index};
+    final text = NovaOpening.from({'opening': turned})?.text;
+    if (text == null) return false;
+    message['opening'] = turned;
+    message['content'] = text;
+    return true;
   });
 
   Future<void> setFeedback(String id, String time, String? feedback) =>
@@ -543,6 +705,8 @@ class ConversationStore extends ChangeNotifier {
     }
     final saved = {
       ...Map<String, dynamic>.from(jsonDecode(jsonEncode(message)) as Map),
+      // Not part of whichever turn runs now.
+      if (external) 'external': true,
       'time': DateTime.now().toUtc().toIso8601String(),
     };
     messages.insert(

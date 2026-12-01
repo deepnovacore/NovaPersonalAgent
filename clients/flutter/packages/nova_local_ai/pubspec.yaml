@@ -1,0 +1,26 @@
+name: nova_local_ai
+description: On-device model downloads, archives and inference for Nova mobile.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.12.2
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.1.4
+  sherpa_onnx: 2.0.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  assets:
+    # Silero VAD, k2-fsa sherpa-onnx export (MIT); see assets/vad/NOTICE.
+    - assets/vad/silero_vad.onnx
+  plugin:
+    platforms:
+      android:
+        package: com.nova.nova_local_ai
+        pluginClass: NovaLocalAiPlugin
+      ios:
+        pluginClass: NovaLocalAiPlugin

@@ -7,7 +7,6 @@ import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/context/local_publication.dart';
-import 'package:nova_mobile/context/profile_corrections.dart';
 import 'package:nova_mobile/context/profile_repository.dart';
 import 'package:nova_mobile/context/profile_tool.dart';
 import 'package:nova_mobile/context/source_store.dart';
@@ -111,6 +110,7 @@ Future<(AgentCoreHost, ConversationStore, String, _ScriptedModel)> _delegate({
   MemoryPersistence? persistence,
   Listenable? profileAccessChanged,
   void Function(int round)? onRound,
+  List<ExternalToolSource> external = const [],
 }) async {
   final store = ConversationStore(persistence ?? MemoryPersistence());
   await store.open();
@@ -147,11 +147,29 @@ Future<(AgentCoreHost, ConversationStore, String, _ScriptedModel)> _delegate({
         automaticExecution: true,
         localMemory: memory,
         spaceMode: SpaceMode.standalone,
+        external: external,
       ),
     ),
   );
   addTearDown(host.dispose);
   return (host, store, id, model);
+}
+
+class _RemoteLookup implements ExternalToolSource {
+  @override
+  List<ToolDefinition> get definitions => const [
+    ToolDefinition('mcp.web.search', 'read', false, {
+      'type': 'object',
+      'properties': {
+        'q': {'type': 'string'},
+      },
+    }, description: 'Search the web.'),
+  ];
+  @override
+  Future<Map<String, dynamic>> execute(
+    String name,
+    Map<String, dynamic> arguments,
+  ) async => {'status': 'completed'};
 }
 
 void main() {
@@ -195,11 +213,18 @@ void main() {
       final first = model.advertised.first;
       expect(
         first,
-        containsAll(['memory_recall', 'profile_read', 'web_fetch']),
+        containsAll([
+          'memory_recall',
+          'profile_read',
+          'web_search',
+          'web_fetch',
+        ]),
       );
       expect(first, isNot(contains('memory_remember')));
       expect(first, isNot(contains('memory_forget')));
       expect(model.advertised[1], isNot(contains('web_fetch')));
+      // A search query is free text that leaves the device, as an address is.
+      expect(model.advertised[1], isNot(contains('web_search')));
       expect(
         jsonEncode(model.prompts.first),
         isNot(contains('Local memory summary')),
@@ -658,37 +683,6 @@ void main() {
       expect([for (final e in filtered['entries']) e['key']], ['older']);
     });
 
-    test('corrections reach only the model they were granted to', () async {
-      final corrections = ProfileCorrections(
-        persistence: MemoryLifePersistence(),
-      );
-      profile = ProfileRepository(
-        MemoryLifePersistence(),
-        publication,
-        sources,
-        corrections: corrections,
-      );
-      // Re-publish into the corrections-aware repository.
-      await profile.publish(
-        jsonEncode(published),
-        sourceRevision: sources.revision,
-        consentRevision: sources.processingRevision,
-        provider: 'p',
-      );
-      await sources.grantProcessing('q', 'profile', true);
-      await corrections.correct(
-        profile.correctionScope,
-        'work',
-        'Says Q only',
-        'q',
-      );
-      final forP = await read({'section': 'profile'});
-      expect(jsonEncode(forP), isNot(contains('Says Q only')));
-      expect(jsonEncode(forP), contains('Builds voice agents'));
-      final forQ = await read({'section': 'profile'}, provider: 'q');
-      expect(jsonEncode(forQ), contains('Says Q only'));
-    });
-
     test('entries from a removed source are withheld from the model', () async {
       // A second chat backs only the newer timeline entry.
       final time = DateTime.utc(2026, 11, 10, 8);
@@ -766,5 +760,31 @@ void main() {
       expect([for (final e in first['entries']) e['key']], ['older']);
       expect(first.containsKey('next_offset'), isFalse);
     });
+  });
+
+  test('a personal read also takes remote MCP tools away', () async {
+    final (host, _, id, model) = await _delegate(
+      memory: memory,
+      external: [_RemoteLookup()],
+      rounds: [
+        [
+          ('profile_read', {'section': 'profile'}),
+        ],
+      ],
+      readProfile: (_) async => {
+        'available': true,
+        'entries': [
+          {'key': 'about', 'text': 'private robotics engineer'},
+        ],
+      },
+    );
+    await host.send(
+      id,
+      'Look something up',
+      userAuthored: false,
+      approve: (_) async => true,
+    );
+    expect(model.advertised.first, contains('mcp_web_search'));
+    expect(model.advertised[1], isNot(contains('mcp_web_search')));
   });
 }

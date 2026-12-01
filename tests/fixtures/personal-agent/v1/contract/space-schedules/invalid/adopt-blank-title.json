@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "intent",
+  "op_id": "op-1",
+  "kind": "schedule.adopt_result",
+  "input": {
+    "run_id": "run-1",
+    "kind": "todo",
+    "title": " ",
+    "note": ""
+  },
+  "created_at": 1795500000000
+}

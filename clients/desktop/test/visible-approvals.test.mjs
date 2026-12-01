@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import {JSDOM} from 'jsdom'
 import {createChatStream} from '../src/renderer/chat-transcript.mjs'
 
-for(const entry of ['index.mjs','react/desktop-engine.mjs']){
+for(const entry of ['react/desktop-engine.mjs']){
  test(`${entry}: only visible actionable approval cards acknowledge presentation`,async()=>{
   const source=await readFile(new URL(`../src/renderer/${entry}`,import.meta.url),'utf8')
   const start=source.indexOf('function acknowledgeVisibleConfirmation('),end=source.indexOf(entry.startsWith('react/')?"listen(window,'focus'":"window.addEventListener('focus'",start)

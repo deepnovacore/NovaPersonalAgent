@@ -70,7 +70,8 @@ export async function runScheduledLive(output){
   const topic=await command('schedules.open_result',{run_id:run.run_id});if(topic.id!=='chat:main')throw Error('result_not_main_chat')
   const body=host.conversationSnapshot().messages.filter(row=>row.id==='scheduled-result:'+run.run_id);if(body.length!==1||!body[0].text.includes('7319'))throw Error('main_body_missing')
   await host.submitConversationText('chat:main','请解释刚才报告里蓝色风铃7319事项的阻塞，只依据刚才的报告，不要创建或修改任何任务。','main-follow-up');await host.waitConversation('chat:main')
-  const reply=host.conversationSnapshot().messages.filter(row=>row.role==='assistant'&&row.reply_to).at(-1);if(!reply?.text.includes('7319')||!reply.text.includes('资料'))throw Error('main_follow_up_missing')
+  const reply=host.conversationSnapshot().messages.filter(row=>row.role==='assistant'&&row.reply_to).at(-1);// The report's blocker is the missing 资料; a correct answer need not repeat the item's number.
+  if(!reply?.text.includes('资料'))throw Error('main_follow_up_missing')
   pass('main_chat_body_and_real_model_follow_up')
   const adoption={run_id:run.run_id,kind:'todo',title:'补齐青瓷验收资料',note:'用户主动保存的建议',goal_id:goal.id,goal_version:goal.version}
   const adopted=await command('schedules.adopt_result',adoption,'live-adopt'),adoptAgain=await command('schedules.adopt_result',adoption,'live-adopt');if(adopted.id!==adoptAgain.id)throw Error('duplicate_adoption')

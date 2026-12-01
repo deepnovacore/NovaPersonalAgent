@@ -8,6 +8,7 @@ export function createSkinVisual(canvas, options = {}, factories = {
 }) {
   let target, signature, destroyed = false, generation = 0
   let state = 'booting', stateOptions = {}, level = 0
+  let visible = true
   let palette = options.palette ?? 'ember', accessibility = {
     reducedMotion: options.reducedMotion, highContrast: options.highContrast,
   }
@@ -16,6 +17,7 @@ export function createSkinVisual(canvas, options = {}, factories = {
     target.setAccessibility(accessibility)
     target.setLevel(level)
     target.setState(state, stateOptions)
+    target.setVisible?.(visible)
   }
   function fallback() {
     if (destroyed) return
@@ -42,6 +44,15 @@ export function createSkinVisual(canvas, options = {}, factories = {
     } catch { fallback() }
   }
   setSkin()
+  // display:none never intersects, so a hidden orb (pet form, workbench up) stops animating without the engine saying so.
+  const Observer = canvas?.ownerDocument?.defaultView?.IntersectionObserver
+  const observer = Observer ? new Observer(entries => {
+    const entry = entries.at(-1)
+    if (!entry || destroyed) return
+    visible = entry.isIntersecting
+    try { target.setVisible?.(visible) } catch { fallback() }
+  }) : null
+  observer?.observe(canvas)
   return Object.freeze({
     setSkin,
     setState(name, next = {}) { state = name; stateOptions = next; invoke('setState', name, next) },
@@ -50,7 +61,7 @@ export function createSkinVisual(canvas, options = {}, factories = {
     transitionPalette(name, next) { palette = name; invoke('transitionPalette', name, next) },
     setAccessibility(next) { accessibility = {...accessibility, ...next}; invoke('setAccessibility', next) },
     interrupt() { invoke('interrupt') },
-    destroy() { if (destroyed) return; destroyed = true; target.destroy() },
+    destroy() { if (destroyed) return; destroyed = true; observer?.disconnect(); target.destroy() },
     get params() { return target.params },
     get state() { return target.state },
     get palette() { return target.palette },

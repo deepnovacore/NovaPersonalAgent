@@ -14,6 +14,7 @@ import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
+import 'support/turn_time.dart';
 
 class DelayedPersistence extends MemoryPersistence {
   Completer<void>? gate;
@@ -47,9 +48,22 @@ class FakeModel extends ModelClient {
     List<Map<String, dynamic>> tools = const [],
   }) async* {
     expect(configuration.key, 'secret');
-    expect(messages.last['content'], 'hello');
+    expect(withoutTurnTime(messages.last['content']), 'hello');
     yield {'content': 'Hello'};
     yield {'content': ' there'};
+  }
+}
+
+class BurstModel extends ModelClient {
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration configuration,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) async* {
+    for (var index = 0; index < 200; index++) {
+      yield {'content': 'a'};
+    }
   }
 }
 
@@ -130,6 +144,38 @@ class HeldAfterTool extends ModelClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('a burst of stream deltas is not one notice each', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final settings = ModelSettings(native: FakeNative());
+    await settings.save(
+      endpoint: 'https://example.com',
+      model: 'm',
+      key: 'secret',
+    );
+    final host = AgentCoreHost(
+      store: store,
+      settings: settings,
+      clientFactory: BurstModel.new,
+    );
+    addTearDown(host.dispose);
+    final id = await store.create();
+    var notices = 0, longest = 0;
+    host.addListener(() {
+      notices++;
+      if (host.draft.length > longest) longest = host.draft.length;
+    });
+    await host.send(id, 'hello');
+    // Far fewer than the 200 deltas, and the turn's end is never held back.
+    expect(notices, lessThan(40));
+    expect(host.busy, isFalse);
+    final reply = (store.conversation(id)['messages'] as List).last;
+    expect(reply['content'], 'a' * 200);
+    final settled = notices;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(notices, settled);
+  });
   test(
     'completed tools notify while the next model response is stalled',
     () async {
@@ -183,6 +229,54 @@ void main() {
       await run;
     },
   );
+  testWidgets('a name given in a message is saved before the turn', (
+    tester,
+  ) async {
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final id = await store.create();
+    await store.append(id, {'role': 'assistant', 'content': '嗨，我是诺诺。怎么称呼你？'});
+    final settings = ModelSettings(native: FakeNative());
+    await settings.save(endpoint: 'https://example.com', model: 'm', key: 's');
+    final host = AgentCoreHost(
+      store: store,
+      settings: settings,
+      clientFactory: FakeModel.new,
+    );
+    addTearDown(host.dispose);
+    final names = <String>[];
+    var sentBefore = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LocalChatPanel(
+            host: host,
+            conversationId: id,
+            onUserName: (name) async {
+              sentBefore = (store.conversation(id)['messages'] as List).any(
+                (m) => m['role'] == 'user',
+              );
+              names.add(name);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '我是小雨');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pumpAndSettle();
+    expect(names, ['小雨']);
+    expect(sentBefore, isFalse);
+    // An ordinary message names no one.
+    await tester.enterText(find.byType(TextField), '我是来问天气的');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pumpAndSettle();
+    expect(names, ['小雨']);
+  });
+
   for (final fail in [false, true]) {
     testWidgets(
       'sent message renders before persistence and restores failed draft ($fail)',
@@ -279,7 +373,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('执行结果待核实'), findsNothing);
-      expect(find.byType(ExpansionTile), findsNWidgets(2));
+      expect(find.byType(ToolStepChip), findsNWidgets(2));
       expect(
         find.text('internal tool plan', findRichText: true),
         findsOneWidget,

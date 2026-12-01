@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/assistant_text.dart';
@@ -165,7 +166,7 @@ void main() {
       ),
     );
     expect(find.widgetWithText(TextButton, 'report.pdf'), findsOneWidget);
-    expect(find.byIcon(Icons.insert_drive_file_outlined), findsNWidgets(3));
+    expect(find.byIcon(LucideIcons.file), findsNWidgets(3));
     for (final name in ['report.pdf', 'sales.xlsx', '摘要.txt']) {
       await tester.tap(find.widgetWithText(TextButton, name));
     }
@@ -220,5 +221,32 @@ void main() {
     markdown.onTapLink!('Local', '/workspace/index.html', '');
     await tester.pump();
     expect(opened.last, '/workspace/index.html');
+  });
+
+  testWidgets('Amap links become one navigation button each', (tester) async {
+    const reply =
+        '到那里开车约 25 分钟。\n'
+        '[导航](https://uri.amap.com/navigation?to=120.21,30.25,%E5%A4%96%E5%A9%86%E5%AE%B6&mode=car&callnative=1)\n'
+        'https://uri.amap.com/navigation?to=120.21,30.25,%E5%A4%96%E5%A9%86%E5%AE%B6&mode=car&callnative=1\n'
+        '也可以看 https://uri.amap.com/marker?position=120.21,30.25&name=x。 别的链接 https://example.com/navigation?to=1';
+    expect(const AssistantText(reply).mapLinks.map((e) => e.path), [
+      '/navigation',
+      '/marker',
+    ]);
+    expect(
+      const AssistantText(reply).mapLinks.first.queryParameters['to'],
+      '120.21,30.25,外婆家',
+    );
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: AssistantText(reply))),
+    );
+    expect(find.text('Navigate with Amap'), findsOneWidget);
+    expect(find.text('Open in Amap'), findsOneWidget);
+    expect(const AssistantText('没有地图链接').mapLinks, isEmpty);
+    final native = const AssistantText(
+      '点这里：amapuri://navi?sourceApplication=amap_mcp&lon=120.15&lat=30.24&dev=1&style=2。',
+    ).mapLinks.single;
+    expect(native.scheme, 'amapuri');
+    expect(native.queryParameters['style'], '2');
   });
 }

@@ -138,6 +138,13 @@ Authenticated `personal.command` methods:
   may run text concurrently. Dictation requires voice to be ended first.
 - `conversations.read {id,through_message_id}` acknowledges only the displayed
   prefix. Repeating an old acknowledgement does not read later arrivals.
+- `voice_messages.audio {conversation_id,message_id,offset}` is a desktop-only read
+  (never available to mobile or experience clients, never queued behind writes) for a
+  message that carries `voice: {script, duration_ms}`. It returns
+  `{data, next_offset, sample_rate: 24000}`: `data` is base64 of at most 192 KiB of
+  raw s16le mono PCM, `offset` is an even byte offset, and `next_offset` is `null` on
+  the last page. An unknown message answers `voice_message_not_found`. `text` stays the
+  source of truth; `voice.script` is what was spoken.
 
 `input.text`, `input.audio`, and `input.dictation` accept `conversation_id`.
 Correlated `input.text_result` acknowledges durable host admission; model completion
@@ -154,13 +161,13 @@ without falling back to the global service. Backend-instance and request-ID text
 replay rules above still apply.
 ## Conversation presentation
 
-The iOS UI starts in realtime mode. It offers text chat only when the host selects
+The mobile UI starts in realtime mode. It offers text chat only when the host selects
 cascaded media and advertises both `text_input` and `dictation`; losing that
 capability returns the UI to realtime. Switching the UI mode does not reconfigure
 the host pipeline. Entering text mode suspends live audio; leaving it cancels the
 in-progress dictation while preserving the editable text draft.
 
-The Swift client accumulates captions as an in-memory conversation list,
+The mobile client accumulates captions as an in-memory conversation list,
 using `message_id` / final text to update a message rather than rendering each
 partial caption as a new reply. This is client presentation, not a remote history
 pagination API or a guarantee of persistence across app restart. Desktop memory

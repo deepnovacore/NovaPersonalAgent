@@ -18,7 +18,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms))
 const keep=process.argv.includes('--visor-preview')
 const deadline=setTimeout(()=>{console.error('Visor smoke timeout');app.exit(1)},60000)
 async function run(){
- const partition='visor-smoke',root=resolve(import.meta.dirname,'../src/renderer'),errors=[]
+ const partition='visor-smoke',root=resolve(process.env.NOVA_DESKTOP_RENDERER_OUTPUT_ROOT??resolve(import.meta.dirname,'../build/renderer')),errors=[]
  installAppProtocol(session.fromPartition(partition).protocol,{rendererRoot:root,rendererFiles:await buildRendererAssetGraph(root),fetchFile:file=>net.fetch(pathToFileURL(file).href)})
  let ai={backend:'stopped',state:'inactive',muted:false,activated:false,model:null,usage:{requests:0,rows:[],pricedReports:0}}
  let orbClicks=0

@@ -1,6 +1,8 @@
 package com.nova.nova_mobile
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -9,6 +11,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import androidx.annotation.RequiresApi
 import com.nova.nova_mobile.phone.DoneOutcome
+import com.nova.nova_mobile.phone.HandoverNotice
 import com.nova.nova_mobile.phone.PhoneActionErrors
 import com.nova.nova_mobile.phone.PhoneDoneEvent
 import com.nova.nova_mobile.phone.PhoneEventSink
@@ -68,14 +71,14 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
     private data class Active(val id:String,val secret:String,val fence:RunFence,var observation:JSONObject?=null,
         var target:String?=null, var model:LocalGuiModel?=null, var approval:ActionApproval?=null,
         val tier:PhoneTier=PhoneTier.MAIN, val startedAt:Long=SystemClock.elapsedRealtime(), var virtual:VirtualRun?=null,
-        var lifecycle:JSONObject?=null, val serviceGeneration:Long=0, val stopCover:StopCover=StopCover(tier))
+        var lifecycle:JSONObject?=null, val serviceGeneration:Long=0, val stopCover:StopCover=StopCover(tier), val lookup:Boolean=false)
     @Volatile private var active:Active?=null
     @Volatile private var closed=false
     init { journal.recover() }
-    @Synchronized fun start(request:JSONObject):JSONObject = start(request, PhoneTier.MAIN)
+    @Synchronized fun start(request:JSONObject):JSONObject = start(request, PhoneTier.MAIN, false)
     /** A virtual run gets 15 min: 5 min of agent time plus up to 10 min of takeover. */
     private fun budgetMs(tier:PhoneTier) = if(tier==PhoneTier.VIRTUAL) 900000L else 300000L
-    @Synchronized private fun start(request:JSONObject, tier:PhoneTier):JSONObject {
+    @Synchronized private fun start(request:JSONObject, tier:PhoneTier, lookup:Boolean):JSONObject {
         check(!closed) { "space_changed" }
         val id=request.getString("id");require(id.length in 1..100)
         val prior=journal.task(id)
@@ -94,9 +97,10 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         if(todo!=null)require(todo.keys().asSequence().toSet()==setOf("id","version") && todo.getString("id").length in 1..200 && todo.get("version") is Int && todo.getInt("version")>0){"invalid_todo_reference"}
         require(goal.isNotEmpty()&&goal.length<=4000&&acceptance.isNotEmpty()&&acceptance.length<=2000){"goal_and_acceptance_required"}
         val budget=budgetMs(tier)
-        val run=Active(id,UUID.randomUUID().toString(),RunFence(id,SystemClock.elapsedRealtime()+budget,30),tier=tier,serviceGeneration=service.generation)
+        val run=Active(id,UUID.randomUUID().toString(),RunFence(id,SystemClock.elapsedRealtime()+budget,30),tier=tier,serviceGeneration=service.generation,lookup=lookup)
         val record=taskWithTier(JSONObject().put("id",id).put("goal",goal).put("acceptance",acceptance).put("phase","running").put("created_at",System.currentTimeMillis()).put("control_token",run.secret).put("actions",JSONArray()), tier)
         if(todo!=null)record.put("todo_ref",todo)
+        if(lookup)record.put("mode",PhoneLookup.MODE)
         journal.save(record);active=run
         service.onStop={stop(id)}
         service.onUnavailable={cause -> accessibilityLost(run,service,cause)}
@@ -146,7 +150,8 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         check(!closed) { "space_changed" }
         journal.task(request.getString("id"))?.let { previous ->
             require(previous.optJSONObject("todo_ref")?.toString()==request.optJSONObject("todo_ref")?.toString()){"task_id_conflict"}
-            require(previous.getString("goal")==request.getString("goal") && previous.getString("acceptance")==request.getString("acceptance") && previous.optString("target_package")==request.getString("target_package")){"task_id_conflict"}
+            require(previous.getString("goal")==request.getString("goal") && previous.getString("acceptance")==request.getString("acceptance") && previous.optString("target_package")==request.getString("target_package")
+                && (previous.optString("mode")==PhoneLookup.MODE)==PhoneLookup.enabled(request.opt("mode"))){"task_id_conflict"}
             return taskWithTier(previous)
         }
         val config=settings.read()?:throw IllegalStateException("model_settings_required")
@@ -155,7 +160,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         // The tier is chosen once here and fixed for the run. Android 12/13 need the user's experimental acknowledgement.
         val tier=phoneTierForAdmission(Build.VERSION.SDK_INT,LocalGuiService.current!=null,shells?.shell!=null,experimentalAcknowledged())
         check(tier!=PhoneTier.VIRTUAL || target!=app.packageName){PhoneActionErrors.APP_NOT_ALLOWED}
-        val record=start(request, tier)
+        val record=start(request, tier, PhoneLookup.enabled(request.opt("mode")))
         val run=active!!
         run.target=target
         run.model=LocalGuiModel(config)
@@ -194,7 +199,12 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
                     override fun execute(action:JSONObject)=this@LocalAgentController.execute(JSONObject(control.toString()).put("attempt_id",UUID.randomUUID().toString()).put("action",action)).getString("state")
                     override fun finish(summary:String) {this@LocalAgentController.finish(JSONObject(control.toString()).put("summary",summary))}
                     override fun interrupt(reason:String) {this@LocalAgentController.interrupt(run.id,reason)}
-                },{ observation,turn -> run.model!!.decide(journal.task(run.id)!!,observation,turn) },maxTurns=29,initialLaunchGrace=true) { android.util.Log.i("NovaAgentStep",it) }.run()
+                    override fun finishFound(summary:String,found:JSONArray) {this@LocalAgentController.finish(JSONObject(control.toString()).put("summary",summary),found)}
+                    override fun foregroundPackage()=LocalGuiService.current?.foregroundPackage()
+                    override fun defaultDialer()=defaultDialerPackage()
+                    override fun backOnce()=lookupBack(run)
+                },{ observation,turn -> run.model!!.decide(journal.task(run.id)!!,observation,turn,lookup=run.lookup) },maxTurns=maxTurns(run),initialLaunchGrace=true,
+                    lookup=run.lookup,calls=callGuard(run)) { android.util.Log.i("NovaAgentStep",it) }.run()
             } catch(_:Exception) {interrupt(run.id,"native_loop_failed")}
             finally { if(active===run) interrupt(run.id,"execution_interrupted") }
         }
@@ -208,18 +218,29 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         @Suppress("DEPRECATION") app.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
         val width=minOf(metrics.widthPixels,metrics.heightPixels);val height=maxOf(metrics.widthPixels,metrics.heightPixels)
         val ime=VirtualScope.imePackage(Settings.Secure.getString(app.contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD))
-        val scope=VirtualScope(target,app.packageName,ime)
+        val scope=VirtualScope(target,app.packageName,ime,systemMediators())
         // Created by the run's first open_app; the helper binder is captured then and checked on every call.
         val display=LazyAgentDisplay(width,height) {
             AgentDisplay(provider.shell?:throw IllegalStateException(PhoneActionErrors.HELPER_UNAVAILABLE),width,height,metrics.densityDpi,events)
         }
         val screen=VirtualScreen(service,provider,display,scope) { active===run && run.fence.allowsAfterClaim(run.fence.token(),SystemClock.elapsedRealtime()) }
-        val takeover=RunTakeover(run.id,screen.takeoverPort(),{ event -> events?.emit(event.toJson()) },SystemClock::elapsedRealtime,onMainLooper)
-        val host=VirtualRunHost(run.id,scope,screen,takeover,virtualGate(run),events?.let { sink -> { event:JSONObject -> sink.emit(event) } })
+        val takeover=RunTakeover(run.id,screen.takeoverPort(),{ event -> events?.emit(event.toJson()); HandoverNotice.update(app,event) },SystemClock::elapsedRealtime,onMainLooper)
+        val host=VirtualRunHost(run.id,scope,screen,takeover,virtualGate(run),events?.let { sink -> { event:JSONObject -> sink.emit(event) } },
+            defaultDialer={ defaultDialerPackage() })
         // Owned by the run before anything is acquired, so the run's end releases whatever was set up.
         val virtual=VirtualRun(screen,takeover,host)
         run.virtual=virtual
         virtual.flags=service.acquireVirtualFlags { accessibilityLost(run,service,"a11y_reconnected") }
+    }
+    /** System packages that show permission prompts and pickers on this device; resolved, since OEMs replace them. */
+    private fun systemMediators():Set<String> {
+        val packages=app.packageManager
+        return VirtualScope.resolveMediators { wanted ->
+            val intent=Intent(wanted.action)
+            wanted.category?.let(intent::addCategory)
+            wanted.type?.let { intent.type=it }
+            packages.queryIntentActivities(intent,0).map { it.activityInfo.packageName to ((it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM)!=0) }
+        }
     }
     private fun experimentalAcknowledged()=app.getSharedPreferences(PHONE_PREFERENCES,Context.MODE_PRIVATE).getBoolean(PHONE_EXPERIMENTAL_ACK,false)
     /** Self-check admission: [block] runs only while no run is active, atomically with run admission; else `run_active`. */
@@ -239,10 +260,31 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
             }
             if(outcome!="dispatched") { interrupt(run.id,"launch_outcome_$outcome"); return }
             LocalToolLoop(virtual.host,{ observation,turn ->
-                virtual.host.decided(run.model!!.decide(journal.task(run.id)!!,observation,turn,PhoneTier.VIRTUAL))
-            },maxTurns=29,initialLaunchGrace=true) { android.util.Log.i("NovaAgentStep",it) }.run()
+                virtual.host.decided(run.model!!.decide(journal.task(run.id)!!,observation,turn,PhoneTier.VIRTUAL,run.lookup))
+            },maxTurns=maxTurns(run),initialLaunchGrace=true,lookup=run.lookup,calls=callGuard(run)) { android.util.Log.i("NovaAgentStep",it) }.run()
         } catch(_:Exception) {interrupt(run.id,"native_loop_failed")}
         finally { if(active===run) interrupt(run.id,"execution_interrupted") }
+    }
+    private fun maxTurns(run:Active)=if(run.lookup) PhoneLookup.MAX_STEPS else 29
+    /** Lookups only; companion calls exist from Android 12. Calls live when the run starts are never touched. */
+    private fun callGuard(run:Active):CallGuard =
+        if(run.lookup && Build.VERSION.SDK_INT>=31) com.nova.nova_mobile.calls.UnexpectedCallGuard.start() else CallGuard.NONE
+    private fun defaultDialerPackage():String? = runCatching { app.getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage }.getOrNull()
+    /** A lookup's one back out of a dialer on the main screen: a safety step, journaled but not counted against the fence. */
+    private fun lookupBack(run:Active) {
+        val attempt="${run.id}:back:${UUID.randomUUID()}"
+        val action=JSONObject().put("type","back")
+        synchronized(this) {
+            check(active===run && run.fence.allowsAfterClaim(run.fence.token(),SystemClock.elapsedRealtime())){"stale_or_stopped_task"}
+            check(journal.beginAttempt(attempt,run.id,action)){"attempt_already_recorded"}
+        }
+        val outcome=try { LocalGuiService.current?.back()?:"rejected" } catch(_:Exception) {"unknown"}
+        journal.finishAttempt(attempt,outcome)
+        synchronized(this) {
+            val task=journal.task(run.id)!!
+            task.getJSONArray("actions").put(JSONObject().put("attempt_id",attempt).put("action",action).put("outcome",outcome).put("observation",JSONObject.NULL))
+            journal.save(task)
+        }
     }
     private fun rootCause(error:Throwable):Throwable {
         var cause=error
@@ -268,11 +310,14 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
                 journal.save(task)
             }
         }
-        override fun complete(summary:String,evidence:String) = synchronized(this@LocalAgentController) {
+        override fun complete(summary:String,evidence:String) = completeVirtual(summary,evidence,null)
+        override fun completeFound(summary:String,evidence:String,found:JSONArray) = completeVirtual(summary,evidence,found)
+        private fun completeVirtual(summary:String,evidence:String,found:JSONArray?) = synchronized(this@LocalAgentController) {
             check(this@LocalAgentController.active===run && run.fence.allows(run.fence.token(),SystemClock.elapsedRealtime())){"stale_or_stopped_task"}
             val text=summary.trim();require(text.isNotEmpty()&&text.length<=2000)
             val task=journal.task(run.id)!!
             task.put("phase","verifying").put("summary",text).put("evidence",evidence)
+            if(run.lookup && found!=null)task.put("found",found)
             journal.save(task);endRun(run,DoneOutcome.COMPLETED,null,text)
         }
         override fun interrupt(reason:String) { this@LocalAgentController.interrupt(run.id,reason) }
@@ -348,6 +393,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         LocalGuiService.current?.hideStop()
         // Release the display off the caller's thread: it may wait for a display being created.
         run.virtual?.let { virtual -> Thread { virtual.close() }.apply { isDaemon=true;start() } }
+        if(run.tier==PhoneTier.VIRTUAL) HandoverNotice.cancel(app)
         if(run.tier==PhoneTier.VIRTUAL) runCatching {
             val event=PhoneDoneEvent(run.id,outcome,reason,summary,run.virtual?.host?.steps?:0,SystemClock.elapsedRealtime()-run.startedAt).toJson()
             run.lifecycle?.let { details -> details.keys().forEach { key -> event.put(key,details.get(key)) } }
@@ -420,12 +466,14 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
         }
         return task
     }
-    @Synchronized fun finish(request:JSONObject):JSONObject {
+    /** [found] comes only from a lookup loop's verified completion, never from the debug command. */
+    @Synchronized fun finish(request:JSONObject, found:JSONArray?=null):JSONObject {
         val run=requireRun(request)
         val observation=run.observation?:throw IllegalStateException("observation_required")
         val summary=request.getString("summary").trim();require(summary.isNotEmpty()&&summary.length<=2000)
         val task=journal.task(run.id)!!
         task.put("phase","verifying").put("summary",summary).put("evidence",observation.getString("fingerprint"))
+        if(run.lookup && found!=null)task.put("found",found)
         journal.save(task);endRun(run,DoneOutcome.COMPLETED,null,summary)
         return task
     }
@@ -440,6 +488,7 @@ class LocalAgentController(context: Context, private val spaceId: String, privat
 
 internal fun interruptedSummary(reason:String,actionInFlight:Boolean=false):String = (when {
     reason=="model_repeat_tap_same_element" -> "已暂停：同一个按钮刚点过，为避免反复切换没有再点。请先在 App 里核对。"
+    reason=="model_login_wall_needs_user" -> "已暂停：这个 App 要先登录才能继续这一步。请在 App 里登录后再试。"
     reason=="no_progress" -> "已暂停：反复回到同一页面，未能继续推进。已经做过的步骤请先在 App 里核对，再决定是否继续。"
     reason=="accessibility_unavailable" || reason.startsWith("a11y_") -> "已暂停：系统的无障碍服务断开了。已经做过的步骤请先在 App 里核对，再决定要不要重新开始。"
     reason=="step_limit" -> "已暂停：这次执行的步骤用完了。请核对已完成的内容，再决定是否继续。"
