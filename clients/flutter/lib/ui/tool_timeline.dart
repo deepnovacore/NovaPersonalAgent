@@ -356,9 +356,8 @@ class _ToolTimelineState extends State<ToolTimeline> {
     }
     final incomplete = !widget.steps.every((step) => step.completed);
     final body = open
-        ? Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 6), child: rail)
+        ? Padding(padding: const EdgeInsets.fromLTRB(8, 8, 8, 2), child: rail)
         : const SizedBox(width: double.infinity);
-    final bodySmall = Theme.of(context).textTheme.bodySmall;
     final summary = toolTimelineSummary(
       language: language,
       steps: widget.steps,
@@ -382,10 +381,13 @@ class _ToolTimelineState extends State<ToolTimeline> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: toggle,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: _tapTargetHeight),
-              child: Padding(
-                padding: EdgeInsets.zero,
+            child: novaChipTarget(
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: novaProcessChip(),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -398,7 +400,7 @@ class _ToolTimelineState extends State<ToolTimeline> {
                     Flexible(
                       child: Text(
                         summary,
-                        style: bodySmall?.copyWith(
+                        style: novaProcessText(
                           color: incomplete ? Nova.text : Nova.secondary,
                         ),
                       ),

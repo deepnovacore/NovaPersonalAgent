@@ -2394,7 +2394,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             ],
           );
     return Padding(
-      padding: EdgeInsets.only(bottom: process ? 8 : 24),
+      padding: EdgeInsets.only(bottom: process ? 8 : 16),
       // No row of keys under each message: holding it offers copy, and
       // regenerate on the latest reply.
       child: copyText.isEmpty
@@ -2411,6 +2411,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     );
   }
 
+  /// Both sides of the conversation read at the same size and rhythm.
+  static const _chatWords = TextStyle(
+    fontSize: 16,
+    height: 1.45,
+    letterSpacing: 0,
+  );
+
   Widget _messageBody(
     Map message,
     String text,
@@ -2425,7 +2432,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final words = text.isEmpty
         ? null
         : user
-        ? Text(text, style: const TextStyle(fontSize: 16, height: 1.5))
+        ? Text(text, style: _chatWords)
         : opening != null
         ? NovaOpeningMessage(
             opening: opening,
@@ -2441,7 +2448,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             ),
           )
         : DefaultTextStyle.merge(
-            style: const TextStyle(fontSize: 16, height: 1.6),
+            style: _chatWords,
             child: AssistantText(
               text,
               onArtifactLink: _openArtifact,
@@ -2470,7 +2477,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         alignment: Alignment.centerRight,
         child: Container(
           constraints: const BoxConstraints(maxWidth: 300),
-          padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 13),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: novaUserBubble(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2487,7 +2494,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             text: reasoning,
             language: widget.language,
           );
-    // One card per reply: how it got there is a quiet line on top.
+    // One card per reply: how it got there sits just above it as pills.
     final inCard = words != null && opening == null;
     final header = !inCard || (steps == null && thinking == null)
         ? null
@@ -2505,7 +2512,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           if (!inCard) ?steps,
           if (!inCard && thinking != null)
             Padding(
-              padding: EdgeInsets.only(bottom: text.isEmpty ? 0 : 8),
+              padding: EdgeInsets.only(bottom: text.isEmpty ? 0 : 6),
               child: thinking,
             ),
           // The opening draws its own bubbles.
@@ -2753,7 +2760,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         messageWidgets.insert(
           turnEnd,
           Padding(
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: const EdgeInsets.only(bottom: 16),
             child: ReplyFiles(
               key: ValueKey('files:${files.first.key}'),
               files: files,

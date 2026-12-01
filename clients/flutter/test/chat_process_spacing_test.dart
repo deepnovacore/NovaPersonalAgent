@@ -8,6 +8,7 @@ import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/ui/thinking_block.dart';
+import 'package:nova_mobile/ui/tool_step.dart';
 import 'package:nova_mobile/ui/tool_timeline.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_chat_preview_test.dart' show PreviewWorkspace;
@@ -103,7 +104,7 @@ void main() {
         final thoughts = find.byType(ThinkingBlock);
         expect(thoughts, findsNWidgets(2));
         final tools = find.byWidgetPredicate(
-          (widget) => widget is ExpansionTile || widget is ToolTimeline,
+          (widget) => widget is ToolStepChip || widget is ToolTimeline,
         );
         Finder reply(String text) => find.ancestor(
           of: find.text(text, findRichText: true),
@@ -128,22 +129,22 @@ void main() {
         // ground with symmetric gaps.
         expect(gap(reply('Tool preamble'), tools.at(1)), closeTo(8, .01));
         expect(gap(tools.at(1), thoughts.at(1)), closeTo(8, .01));
-        // Messages carry no action row: every text keeps 24 px below it.
+        // Messages carry no action row: every text keeps 16 px below it.
         expect(
           gap(reply('Final paragraph one'), reply('Final paragraph two')),
-          closeTo(24, .01),
+          closeTo(16, .01),
         );
         final users = find.byWidgetPredicate(
           (widget) =>
               widget is Container && widget.constraints?.maxWidth == 300,
         );
-        expect(gap(users.first, reply('Tool preamble')), closeTo(24, .01));
+        expect(gap(users.first, reply('Tool preamble')), closeTo(16, .01));
         // The saved page's card closes the turn, under its last reply.
         final card = find.byKey(
           const ValueKey('reply.file:/workspace/page.html'),
         );
-        expect(gap(reply('Final paragraph two'), card), closeTo(24, .01));
-        expect(gap(card, users.last), closeTo(24, .01));
+        expect(gap(reply('Final paragraph two'), card), closeTo(16, .01));
+        expect(gap(card, users.last), closeTo(16, .01));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

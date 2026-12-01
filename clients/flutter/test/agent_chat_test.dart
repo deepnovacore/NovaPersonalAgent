@@ -373,7 +373,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('执行结果待核实'), findsNothing);
-      expect(find.byType(ExpansionTile), findsNWidgets(2));
+      expect(find.byType(ToolStepChip), findsNWidgets(2));
       expect(
         find.text('internal tool plan', findRichText: true),
         findsOneWidget,

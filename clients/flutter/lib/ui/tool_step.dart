@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import '../persona/persona.dart' show named;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'theme.dart';
 import 'tool_timeline.dart';
 import 'reason_copy.dart';
 
@@ -198,40 +199,9 @@ class ToolStepGroup extends StatelessWidget {
         child: ToolTimeline(steps: steps, running: running),
       );
     }
-    final step = steps.first;
-    String t(String zh, String en) => step.language == 'zh' ? zh : en;
     return Padding(
       padding: EdgeInsets.only(bottom: onCard ? 0 : 8),
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-        minTileHeight: 36,
-        dense: true,
-        visualDensity: VisualDensity.compact,
-        shape: const Border(),
-        collapsedShape: const Border(),
-        leading: Icon(
-          step.completed ? LucideIcons.circleCheck : LucideIcons.info,
-          size: 15,
-        ),
-        title: Text(
-          [step.label, ?step.target, step.state].join(' · '),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        subtitle: step.explanation.isEmpty ? null : Text(step.explanation),
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Text(
-                '${t('工具', 'Tool')}: ${step.name}\n${t('状态', 'Status')}: ${step.state}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-          ),
-        ],
-      ),
+      child: ToolStepChip(step: steps.first),
     );
   }
 }
@@ -305,4 +275,79 @@ String toolLabel(String raw, {String language = 'zh'}) {
     'notion_create_page' => t('新建 Notion 页面', 'Create Notion page'),
     _ => t('使用工具', 'Use tool'),
   };
+}
+
+/// A lone plain step as one quiet pill (`label · target · state`), the same
+/// shape as a folded run; its explanation, when it has one, opens under it.
+class ToolStepChip extends StatefulWidget {
+  const ToolStepChip({super.key, required this.step});
+  final ToolStep step;
+
+  @override
+  State<ToolStepChip> createState() => _ToolStepChipState();
+}
+
+class _ToolStepChipState extends State<ToolStepChip> {
+  // A step that did not finish says why up front.
+  late bool open = !widget.step.completed;
+
+  @override
+  Widget build(BuildContext context) {
+    final step = widget.step;
+    final more = step.explanation.isNotEmpty;
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: novaProcessChip(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            step.completed ? LucideIcons.circleCheck : LucideIcons.info,
+            size: 14,
+            color: Nova.tertiary,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              [step.label, ?step.target, step.state].join(' · '),
+              style: novaProcessText(),
+            ),
+          ),
+          if (more) ...[
+            const SizedBox(width: 4),
+            Icon(
+              open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+              size: 12,
+              color: Nova.tertiary,
+            ),
+          ],
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        more
+            ? Semantics(
+                button: true,
+                expanded: open,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => open = !open),
+                  child: novaChipTarget(pill),
+                ),
+              )
+            : novaChipTarget(pill),
+        if (more && open)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 8, 4),
+            child: Text(
+              step.explanation,
+              style: novaProcessText(color: Nova.tertiary),
+            ),
+          ),
+      ],
+    );
+  }
 }

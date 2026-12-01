@@ -124,7 +124,7 @@ class SpaceChatMessage extends StatelessWidget {
             ),
           );
     return Padding(
-      padding: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.only(bottom: 16),
       child: user
           ? Align(
               alignment: Alignment.centerRight,
@@ -139,8 +139,8 @@ class SpaceChatMessage extends StatelessWidget {
                         decoration: novaUserBubble(context),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 17,
-                            vertical: 13,
+                            horizontal: 14,
+                            vertical: 10,
                           ),
                           child: MessageHold(
                             copy: text,
@@ -150,7 +150,8 @@ class SpaceChatMessage extends StatelessWidget {
                               style: TextStyle(
                                 color: Nova.text,
                                 fontSize: 16,
-                                height: 1.5,
+                                height: 1.45,
+                                letterSpacing: 0,
                               ),
                             ),
                           ),
@@ -185,7 +186,8 @@ class SpaceChatMessage extends StatelessWidget {
                         style: TextStyle(
                           color: Nova.text,
                           fontSize: 16,
-                          height: 1.6,
+                          height: 1.45,
+                          letterSpacing: 0,
                         ),
                       ),
                     ),

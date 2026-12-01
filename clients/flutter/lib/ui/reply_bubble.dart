@@ -3,34 +3,29 @@ import 'package:flutter/material.dart';
 import 'theme.dart';
 
 /// What the assistant says, one card per reply. How it got there (thinking,
-/// tool steps) sits on top as a quiet [header]; status notes and the files it
-/// made stay outside.
+/// tool steps) sits just above the card as quiet pills in [header]; status
+/// notes and the files it made stay outside.
 class ReplyBubble extends StatelessWidget {
   const ReplyBubble({super.key, required this.child, this.header});
   final Widget child;
   final Widget? header;
 
   @override
-  Widget build(BuildContext context) => Container(
-    key: const ValueKey('reply.bubble'),
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-    // Resting: plain content that floats just off the ground.
-    decoration: novaSurface(
-      context,
-      level: NovaLevel.resting,
-      radius: const BorderRadius.only(
-        topLeft: Radius.circular(NovaRadius.bubble),
-        topRight: Radius.circular(NovaRadius.bubble),
-        bottomRight: Radius.circular(NovaRadius.bubble),
-        bottomLeft: Radius.circular(6),
-      ),
-    ),
-    child: header == null
-        ? child
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [header!, const SizedBox(height: 6), child],
-          ),
-  );
+  Widget build(BuildContext context) {
+    final card = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: novaReplyCard(context),
+      child: child,
+    );
+    return Column(
+      key: const ValueKey('reply.bubble'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // The pills' own tap area leaves the gap above the card.
+        ?header,
+        card,
+      ],
+    );
+  }
 }
