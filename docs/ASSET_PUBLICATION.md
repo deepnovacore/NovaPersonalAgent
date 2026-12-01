@@ -329,6 +329,13 @@ Reference portraits were made with Codex's built-in image generation (1024 px); 
 | `clients/flutter/assets/personas/mallow.webp` | 棉棉 idle loop | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
 | `clients/flutter/assets/personas/pip.webp` | 啾啾 idle loop | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
 
+The rejected soft-vinyl Nova stays in Git history (commit `0ec9efec`) only. It was approved for public source on 2026-11-27 and replaced on 2026-11-28 for its look, not withdrawn as confidential; on 2026-12-01 the owner chose to publish that history unchanged rather than rewrite it. These versions are not referenced by any current source:
+
+| File (historical version) | Character | SHA-256 |
+| --- | --- | --- |
+| ~~`clients/flutter/assets/pets/nova.webp`~~ | soft-vinyl Nova idle loop | `1b7f07c12839f957ff11f7e4cc9335a39fae266b9d9195874cd1852be1e8d15b` |
+| ~~`clients/flutter/assets/pets/nova.png`~~ and both ~~`nova_orb_avatar.png`~~ copies | soft-vinyl Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
+
 The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
 
 On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. On 2026-11-30 the owner renamed the app NearSide (dev builds NearSideDev); the persona names are unchanged. The stored default persona stays `Nova`, so the name follows the interface language.
