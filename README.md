@@ -29,11 +29,26 @@ Nova thinks ahead before you ask, keeps talking while it works, picks up on your
 
 </div>
 
----
+## NearSide: the agent lives in your phone
 
-https://github.com/user-attachments/assets/3a4bfcee-dcb4-4b12-b03c-cdb0133bffa0
+To our knowledge, NearSide is the first agent whose whole runtime (shell, files, browser, memory, voice) runs on the phone itself. You don't need a cloud computer or a remote sandbox. It may also be the most capable local agent on iOS. Judge for yourself:
 
-<sub>Product film, recorded on persona accounts. More stills in the [gallery](#2-gallery); clips on the [website](https://deepnovacore.github.io/NovaPersonalAgent/#gallery).</sub>
+| Capability | NearSide · iOS | NearSide · Android | Phone AI apps | Cloud agents |
+|---|---|---|---|---|
+| **On-device LLM** | ✅ Apple MLX: Qwen, MiniCPM-V | ✅ llama.cpp: Qwen, MiniCPM-V, Gemma | ❌ Cloud only | ❌ Cloud only |
+| **Offline voice call** | ✅ On-device ASR + TTS + LLM, with barge-in, in airplane mode | ✅ Same pipeline | ⚠️ Online only | ❌ |
+| **Linux in your phone** | ✅ Alpine on iSH, `/workspace`, Python | ✅ PRoot Linux | ❌ | ☁️ Remote container |
+| **Browser-use** | ✅ Persistent WKWebView: your logins stay on the phone, live PiP, and Nova hands you the sensitive steps | ✅ Native WebView host with takeover | ❌ | ☁️ Headless, without your logins |
+| **Drive the phone** | 🔗 **The iOS way:** Share Extension, App Intents, Shortcuts, Action Button | ✅ **The Android way:** accessibility service plus a self-ADB virtual screen for supervised GUI-use; call answering 🧪 | ❌ | ❌ |
+| **Memory and profile** | ✅ On device, every entry cited, editable, forgettable | ✅ Same | ☁️ Vendor cloud | ☁️ Vendor cloud |
+| **Photos and vision** | ✅ Apple Vision tags on device; no pixels leave the phone | ✅ On-device VLM | ☁️ Uploaded | ☁️ Uploaded |
+| **System and model freedom** | ✅ Calendar, weather, background schedules; your own key or ChatGPT, remote MCP; GPLv3 | ✅ Calendar, weather, share target; same model choices | 🔒 One vendor | 🔒 One vendor |
+
+<sub>On-device models handle chat and offline calls. Tool work runs on the brain you pick: a local model for chat, or your own API key, ChatGPT or OpenRouter for tasks. The runtime always stays on the phone. 🧪 = experimental.</sub>
+
+**Same agent, two OS philosophies.** On iOS, the system invites Nova in through Share, Intents and Shortcuts. On Android, Nova can do the tapping for you, on a virtual screen you can watch and stop.
+
+Which code implements each row: [NearSide under the hood](docs/en/iphone.md#nearside-under-the-hood).
 
 ## News
 
@@ -70,53 +85,33 @@ Your context informs the conversation; the front brain coordinates work with the
 
 [How Nova works](docs/en/architecture.md) · [Task controls](docs/en/tasks.md) · [Executors](docs/en/executors/overview.md) · [Source permissions](docs/en/sources-and-connectors.md)
 
-### 1.1 NearSide on iPhone and Android
-
-To our knowledge, NearSide is the first agent whose whole runtime (shell, files, browser, memory, voice) runs on the phone itself. You don't need a cloud computer or a remote sandbox. It may also be the most capable local agent on iOS. Judge for yourself:
-
-| Capability | NearSide · iOS | NearSide · Android | Phone AI apps | Cloud agents |
-|---|---|---|---|---|
-| **On-device LLM** | ✅ Apple MLX: Qwen3.5 0.8B / 2B, MiniCPM-V 4.7 | ✅ llama.cpp GGUF: Qwen3.5, MiniCPM-V (GPU vision), Gemma 4 | ❌ Cloud only | ❌ Cloud only |
-| **Offline voice call** | ✅ SenseVoice + Kokoro + Silero VAD + on-device LLM, with barge-in, in airplane mode | ✅ Same sherpa-onnx pipeline | ⚠️ Online only | ❌ |
-| **Linux in your phone** | ✅ Alpine on iSH, `/workspace`, Python 3.12, CJK fonts | ✅ PRoot Linux | ❌ | ☁️ Remote container |
-| **Browser-use** | ✅ Persistent WKWebView: your logins stay on the phone, live PiP, and Nova hands you the sensitive steps | ✅ Native WebView host with takeover | ❌ | ☁️ Headless, without your logins |
-| **Drive the phone** | 🔗 **The iOS way:** Share Extension, App Intents, Shortcuts, Action Button | ✅ **The Android way:** accessibility service plus a self-ADB virtual screen for supervised GUI-use; call answering 🧪 | ❌ | ❌ |
-| **Memory and profile** | ✅ On device, every entry cited, editable, forgettable | ✅ Same | ☁️ Vendor cloud | ☁️ Vendor cloud |
-| **Photos and vision** | ✅ Apple Vision tags on device; no pixels leave the phone | ✅ On-device VLM | ☁️ Uploaded | ☁️ Uploaded |
-| **System and model freedom** | ✅ EventKit, WeatherKit, background schedules; BYOK, ChatGPT, OpenRouter, remote MCP; GPLv3 | ✅ Calendar, weather, share target; same model choices | 🔒 One vendor | 🔒 One vendor |
-
-<sub>On-device models handle chat and offline calls. Tool work runs on the brain you pick: a local model for chat, or your own API key, ChatGPT or OpenRouter for tasks. The runtime always stays on the phone. 🧪 = experimental.</sub>
-
-**Same agent, two OS philosophies.** On iOS, the system invites Nova in through Share, Intents and Shortcuts. On Android, Nova can do the tapping for you, on a virtual screen you can watch and stop.
-
-Which code implements each row: [NearSide under the hood](docs/en/iphone.md#nearside-under-the-hood).
-
 ## 2. Gallery
 
-NearSide on iPhone, recorded on a Release build with a demo persona. Tap any screen to open it at full size.
+NearSide on a real iPhone, with demo personas.
+
+<a href="assets/gallery/launch/en/poster.webp"><img src="assets/gallery/launch/en/poster.webp" alt="NearSide on iPhone: meet a companion, chat with tools, browse for you, offline call, profile with sources, artifacts, schedules, timeline, diary and your models" width="100%"></a>
+
+<details>
+<summary>Open each screen at full size</summary>
 
 <table>
   <tr>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a1-meet.webp"><img src="assets/gallery/launch/en/a1-meet.webp" alt="Meet" width="100%"></a><br><b>Meet</b><br><sub>Pick a companion</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a2-chat-tools.webp"><img src="assets/gallery/launch/en/a2-chat-tools.webp" alt="Chat + tools" width="100%"></a><br><b>Chat + tools</b><br><sub>Real tool calls on the phone</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a3-spaces.webp"><img src="assets/gallery/launch/en/a3-spaces.webp" alt="Spaces" width="100%"></a><br><b>Spaces</b><br><sub>All on this phone</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a4-offline-call.webp"><img src="assets/gallery/launch/en/a4-offline-call.webp" alt="Offline call ✈" width="100%"></a><br><b>Offline call ✈</b><br><sub>SenseVoice · Kokoro · MLX</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a5-profile.webp"><img src="assets/gallery/launch/en/a5-profile.webp" alt="Knows you" width="100%"></a><br><b>Knows you</b><br><sub>Cited, editable, forgettable</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a1-meet.webp"><img src="assets/gallery/launch/en/a1-meet.webp" alt="Meet" width="100%"></a><br><sub>Meet</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a2-chat-tools.webp"><img src="assets/gallery/launch/en/a2-chat-tools.webp" alt="Chat + tools" width="100%"></a><br><sub>Chat + tools</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/b1-browser.webp"><img src="assets/gallery/launch/en/b1-browser.webp" alt="Browses for you" width="100%"></a><br><sub>Browses for you</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a4-offline-call.webp"><img src="assets/gallery/launch/en/a4-offline-call.webp" alt="Offline call" width="100%"></a><br><sub>Offline call</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/a5-profile.webp"><img src="assets/gallery/launch/en/a5-profile.webp" alt="Knows you" width="100%"></a><br><sub>Knows you</sub></td>
+  </tr>
+  <tr>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/b3-artifacts.webp"><img src="assets/gallery/launch/en/b3-artifacts.webp" alt="Artifacts" width="100%"></a><br><sub>Artifacts</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/b4-schedules.webp"><img src="assets/gallery/launch/en/b4-schedules.webp" alt="Schedules" width="100%"></a><br><sub>Schedules</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/b5-timeline.webp"><img src="assets/gallery/launch/en/b5-timeline.webp" alt="Timeline" width="100%"></a><br><sub>Timeline</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/b6-diary.webp"><img src="assets/gallery/launch/en/b6-diary.webp" alt="Diary" width="100%"></a><br><sub>Diary</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/en/t2-models.webp"><img src="assets/gallery/launch/en/t2-models.webp" alt="Your models" width="100%"></a><br><sub>Your models</sub></td>
   </tr>
 </table>
 
-<table>
-  <tr>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b1-browser.webp"><img src="assets/gallery/launch/en/b1-browser.webp" alt="Browses for you" width="100%"></a><br><b>Browses for you</b><br><sub>WKWebView · live PiP</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b1-takeover.webp"><img src="assets/gallery/launch/en/b1-takeover.webp" alt="Hands you the step" width="100%"></a><br><b>Hands you the step</b><br><sub>Your input never reaches Nova</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b3-artifacts.webp"><img src="assets/gallery/launch/en/b3-artifacts.webp" alt="Artifacts" width="100%"></a><br><b>Artifacts</b><br><sub><code>/workspace/outputs</code></sub></td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b4-schedules.webp"><img src="assets/gallery/launch/en/b4-schedules.webp" alt="Runs on a schedule" width="100%"></a><br><b>Runs on a schedule</b><br><sub>Background refresh</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b5-timeline.webp"><img src="assets/gallery/launch/en/b5-timeline.webp" alt="Timeline" width="100%"></a><br><b>Timeline</b><br><sub>Every entry has a source</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/en/b6-diary.webp"><img src="assets/gallery/launch/en/b6-diary.webp" alt="Diary" width="100%"></a><br><b>Diary</b><br><sub>Written from your day</sub></td>
-  </tr>
-</table>
+</details>
 
 **Nova on your desktop (v1.0).** Real recordings on persona accounts. Clips and the film are on the [website gallery](https://deepnovacore.github.io/NovaPersonalAgent/#gallery).
 

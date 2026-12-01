@@ -29,11 +29,26 @@
 
 </div>
 
----
+## NearSide：住在手机里的 Agent
 
-https://github.com/user-attachments/assets/f03208a6-7042-41fc-b12b-4869351703b0
+据我们所知，NearSide 是第一个**把整套运行时都放在手机上**的 Agent：shell、文件、浏览器、记忆、语音都在本机。不需要云电脑，也不需要远程沙箱。它也可能是 iOS 上最能打的本地 Agent，你自己对照看：
 
+| 能力 | NearSide · iOS | NearSide · Android | 手机 AI App | 云 Agent |
+|---|---|---|---|---|
+| **端侧大模型** | ✅ Apple MLX：Qwen、MiniCPM-V | ✅ llama.cpp：Qwen、MiniCPM-V、Gemma | ❌ 只走云端 | ❌ 只走云端 |
+| **离线实时通话** | ✅ 端侧 ASR + TTS + LLM，可以打断，飞行模式下可用 | ✅ 同一套管线 | ⚠️ 必须联网 | ❌ |
+| **手机里的 Linux** | ✅ iSH 跑 Alpine，有 `/workspace` 和 Python | ✅ PRoot Linux | ❌ | ☁️ 远程容器 |
+| **Browser-Use** | ✅ 持久化 WKWebView：登录态留在本机，画中画实时围观，敏感步骤交还给你 | ✅ 原生 WebView 宿主，同样可以接管 | ❌ | ☁️ 无头浏览器，没有你的登录态 |
+| **操控手机** | 🔗 **iOS 的方式**：Share Extension、App Intents、快捷指令、操作按钮 | ✅ **Android 的方式**：无障碍服务 + 自 ADB 虚拟屏，在你监督下做 GUI-use；代接电话 🧪 | ❌ | ❌ |
+| **长期记忆与画像** | ✅ 存在本机，每条都有出处，可编辑、可遗忘 | ✅ 同一套 | ☁️ 存在厂商云端 | ☁️ 存在厂商云端 |
+| **相册与视觉** | ✅ Apple Vision 在本机打标签，像素不出手机 | ✅ 端侧 VLM 读图 | ☁️ 上传 | ☁️ 上传 |
+| **系统融入与模型自由** | ✅ 日历、天气、后台定时；自带 Key 或 ChatGPT、远程 MCP；GPLv3 | ✅ 日历、天气、分享入口；模型选项与 iOS 相同 | 🔒 绑定单一厂商 | 🔒 绑定单一厂商 |
 
+<sub>端侧模型负责聊天和离线通话。工具任务由你选的大脑驱动：聊天可以用本机模型，任务可以用你自己的 API Key、ChatGPT 或 OpenRouter。无论用哪个大脑，运行时都始终在手机上。🧪 表示实验中。</sub>
+
+**同一个 Agent，两种系统哲学。** 在 iOS 上，系统通过分享、Intents 和快捷指令把 Nova 请进来；在 Android 上，Nova 可以直接替你点，整个过程在虚拟屏上进行，你看得见，随时能叫停。
+
+每一行对应的源码位置见 [NearSide 技术拆解](docs/zh-CN/iphone.md#nearside-技术拆解)。
 
 ## News
 
@@ -70,53 +85,33 @@ https://github.com/user-attachments/assets/f03208a6-7042-41fc-b12b-4869351703b0
 
 [工作原理](docs/zh-CN/architecture.md) · [任务控制](docs/zh-CN/tasks.md) · [执行器](docs/zh-CN/executors/overview.md) · [资料授权](docs/zh-CN/sources-and-connectors.md)
 
-### 1.1 手机上的 NearSide
-
-据我们所知，NearSide 是第一个**把整套运行时都放在手机上**的 Agent：shell、文件、浏览器、记忆、语音都在本机。不需要云电脑，也不需要远程沙箱。它也可能是 iOS 上最能打的本地 Agent，你自己对照看：
-
-| 能力 | NearSide · iOS | NearSide · Android | 手机 AI App | 云 Agent |
-|---|---|---|---|---|
-| **端侧大模型** | ✅ Apple MLX：Qwen3.5 0.8B / 2B、MiniCPM-V 4.7 | ✅ llama.cpp GGUF：Qwen3.5、MiniCPM-V（GPU 读图）、Gemma 4 | ❌ 只走云端 | ❌ 只走云端 |
-| **离线实时通话** | ✅ SenseVoice + Kokoro + Silero VAD + 端侧 LLM，可以打断，飞行模式下可用 | ✅ 同一套 sherpa-onnx 管线 | ⚠️ 必须联网 | ❌ |
-| **手机里的 Linux** | ✅ iSH 跑 Alpine，有 `/workspace`、Python 3.12 和中文字体 | ✅ PRoot Linux | ❌ | ☁️ 远程容器 |
-| **Browser-Use** | ✅ 持久化 WKWebView：登录态留在本机，画中画实时围观，敏感步骤交还给你 | ✅ 原生 WebView 宿主，同样可以接管 | ❌ | ☁️ 无头浏览器，没有你的登录态 |
-| **操控手机** | 🔗 **iOS 的方式**：Share Extension、App Intents、快捷指令、操作按钮 | ✅ **Android 的方式**：无障碍服务 + 自 ADB 虚拟屏，在你监督下做 GUI-use；代接电话 🧪 | ❌ | ❌ |
-| **长期记忆与画像** | ✅ 存在本机，每条都有出处，可编辑、可遗忘 | ✅ 同一套 | ☁️ 存在厂商云端 | ☁️ 存在厂商云端 |
-| **相册与视觉** | ✅ Apple Vision 在本机打标签，像素不出手机 | ✅ 端侧 VLM 读图 | ☁️ 上传 | ☁️ 上传 |
-| **系统融入与模型自由** | ✅ EventKit、WeatherKit、后台定时；BYOK、ChatGPT、OpenRouter、远程 MCP；GPLv3 | ✅ 日历、天气、分享入口；模型选项与 iOS 相同 | 🔒 绑定单一厂商 | 🔒 绑定单一厂商 |
-
-<sub>端侧模型负责聊天和离线通话。工具任务由你选的大脑驱动：聊天可以用本机模型，任务可以用你自己的 API Key、ChatGPT 或 OpenRouter。无论用哪个大脑，运行时都始终在手机上。🧪 表示实验中。</sub>
-
-**同一个 Agent，两种系统哲学。** 在 iOS 上，系统通过分享、Intents 和快捷指令把 Nova 请进来；在 Android 上，Nova 可以直接替你点，整个过程在虚拟屏上进行，你看得见，随时能叫停。
-
-每一行对应的源码位置见 [NearSide 技术拆解](docs/zh-CN/iphone.md#nearside-技术拆解)。
-
 ## 2. 画廊
 
-手机上的 NearSide，用 Release 包和演示人设录制。点任意一屏可以看原图。
+真机上的 NearSide，用演示人设录制。
+
+<a href="assets/gallery/launch/zh/poster.webp"><img src="assets/gallery/launch/zh/poster.webp" alt="手机上的 NearSide：定制伙伴、边聊边干活、替你上网、离线通话、有出处的画像、作品、定时任务、时间线、日记和你的模型" width="100%"></a>
+
+<details>
+<summary>查看单张原图</summary>
 
 <table>
   <tr>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a1-meet.webp"><img src="assets/gallery/launch/zh/a1-meet.webp" alt="认识" width="100%"></a><br><b>认识</b><br><sub>选一个伙伴</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a2-chat-tools.webp"><img src="assets/gallery/launch/zh/a2-chat-tools.webp" alt="聊天 + 工具" width="100%"></a><br><b>聊天 + 工具</b><br><sub>在手机上真调工具</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a3-spaces.webp"><img src="assets/gallery/launch/zh/a3-spaces.webp" alt="Spaces" width="100%"></a><br><b>Spaces</b><br><sub>全在这台手机上</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a4-offline-call.webp"><img src="assets/gallery/launch/zh/a4-offline-call.webp" alt="离线通话 ✈" width="100%"></a><br><b>离线通话 ✈</b><br><sub>SenseVoice · Kokoro · MLX</sub></td>
-    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a5-profile.webp"><img src="assets/gallery/launch/zh/a5-profile.webp" alt="懂你" width="100%"></a><br><b>懂你</b><br><sub>有出处、可编辑、可遗忘</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a1-meet.webp"><img src="assets/gallery/launch/zh/a1-meet.webp" alt="定制伙伴" width="100%"></a><br><sub>定制伙伴</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a2-chat-tools.webp"><img src="assets/gallery/launch/zh/a2-chat-tools.webp" alt="边聊边干活" width="100%"></a><br><sub>边聊边干活</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/b1-browser.webp"><img src="assets/gallery/launch/zh/b1-browser.webp" alt="替你上网" width="100%"></a><br><sub>替你上网</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a4-offline-call.webp"><img src="assets/gallery/launch/zh/a4-offline-call.webp" alt="离线通话" width="100%"></a><br><sub>离线通话</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/a5-profile.webp"><img src="assets/gallery/launch/zh/a5-profile.webp" alt="懂你" width="100%"></a><br><sub>懂你</sub></td>
+  </tr>
+  <tr>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/b3-artifacts.webp"><img src="assets/gallery/launch/zh/b3-artifacts.webp" alt="作品" width="100%"></a><br><sub>作品</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/b4-schedules.webp"><img src="assets/gallery/launch/zh/b4-schedules.webp" alt="定时任务" width="100%"></a><br><sub>定时任务</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/b5-timeline.webp"><img src="assets/gallery/launch/zh/b5-timeline.webp" alt="时间线" width="100%"></a><br><sub>时间线</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/b6-diary.webp"><img src="assets/gallery/launch/zh/b6-diary.webp" alt="日记" width="100%"></a><br><sub>日记</sub></td>
+    <td width="20%" align="center" valign="top"><a href="assets/gallery/launch/zh/t2-models.webp"><img src="assets/gallery/launch/zh/t2-models.webp" alt="你的模型" width="100%"></a><br><sub>你的模型</sub></td>
   </tr>
 </table>
 
-<table>
-  <tr>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/zh/b1-browser.webp"><img src="assets/gallery/launch/zh/b1-browser.webp" alt="替你上网" width="100%"></a><br><b>替你上网</b><br><sub>WKWebView · 画中画围观</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/zh/b1-takeover.webp"><img src="assets/gallery/launch/zh/b1-takeover.webp" alt="关键一步交给你" width="100%"></a><br><b>关键一步交给你</b><br><sub>你输入的内容不会交给 Nova</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/zh/b3-artifacts.webp"><img src="assets/gallery/launch/zh/b3-artifacts.webp" alt="作品" width="100%"></a><br><b>作品</b><br><sub><code>/workspace/outputs</code></sub></td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/zh/b4-schedules.webp"><img src="assets/gallery/launch/zh/b4-schedules.webp" alt="定时执行" width="100%"></a><br><b>定时执行</b><br><sub>后台刷新</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/zh/b5-timeline.webp"><img src="assets/gallery/launch/zh/b5-timeline.webp" alt="时间线" width="100%"></a><br><b>时间线</b><br><sub>每条都有出处</sub></td>
-    <td width="33%" align="center" valign="top"><a href="assets/gallery/launch/zh/b6-diary.webp"><img src="assets/gallery/launch/zh/b6-diary.webp" alt="日记" width="100%"></a><br><b>日记</b><br><sub>从你的一天写起</sub></td>
-  </tr>
-</table>
+</details>
 
 **桌面上的 Nova（v1.0）。** 更多短片与宣传片见[官网](https://deepnovacore.github.io/NovaPersonalAgent/zh/#gallery)。
 
