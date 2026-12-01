@@ -2285,7 +2285,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (!switched && same()) widget.onChooseModel?.call();
   }
 
-  Widget _message(Map message) {
+  /// [steps] is the run that led to this reply; it goes on top of the reply
+  /// card.
+  Widget _message(Map message, {Widget? steps}) {
     final reasoning =
         widget.showProcess &&
             message['role'] == 'assistant' &&
@@ -2340,6 +2342,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       reasoning,
       user,
       quote: parts.quote,
+      steps: steps,
     );
     final body = photos.isEmpty && parts.files.isEmpty
         ? bubble
@@ -2398,6 +2401,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     String reasoning,
     bool user, {
     String quote = '',
+    Widget? steps,
   }) {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
@@ -2451,15 +2455,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         child: Container(
           constraints: const BoxConstraints(maxWidth: 300),
           padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 13),
-          decoration: BoxDecoration(
-            color: Nova.wash,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(NovaRadius.bubble),
-              topRight: Radius.circular(NovaRadius.bubble),
-              bottomLeft: Radius.circular(NovaRadius.bubble),
-              bottomRight: Radius.circular(6),
-            ),
-          ),
+          decoration: novaUserBubble(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -2468,24 +2464,37 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         ),
       );
     }
+    final thinking = reasoning.isEmpty
+        ? null
+        : ThinkingBlock(
+            key: ValueKey('thinking:${message['time']}'),
+            text: reasoning,
+            language: widget.language,
+          );
+    // One card per reply: how it got there is a quiet line on top.
+    final inCard = words != null && opening == null;
+    final header = !inCard || (steps == null && thinking == null)
+        ? null
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [?steps, ?thinking],
+          );
     return Align(
       alignment: Alignment.centerLeft,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (reasoning.isNotEmpty)
+          if (!inCard) ?steps,
+          if (!inCard && thinking != null)
             Padding(
               padding: EdgeInsets.only(bottom: text.isEmpty ? 0 : 8),
-              child: ThinkingBlock(
-                key: ValueKey('thinking:${message['time']}'),
-                text: reasoning,
-                language: widget.language,
-              ),
+              child: thinking,
             ),
           // The opening draws its own bubbles.
           if (words != null)
-            opening != null ? words : ReplyBubble(child: words),
+            opening != null ? words : ReplyBubble(header: header, child: words),
           ...extras,
           if (message['interrupted'] == true)
             Padding(
@@ -2609,6 +2618,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       var finalReplyShown = false;
       // Widgets stored after the newest group that belong to the same run.
       var runInternalWidgets = 0;
+      // The reply added last, while nothing has been added after it: the
+      // steps flushed next led to it and join its card.
+      Map? replyMessage;
+      var replyAt = -1;
       void flushTools() {
         if (toolSteps.isEmpty) return;
         final ordered = toolSteps.reversed.toList();
@@ -2631,20 +2644,27 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   : [...phoneSteps, ordered[i]];
             })(),
         ];
-        messageWidgets.add(
-          ToolStepGroup(
-            key: ValueKey('tools:$firstToolIndex'),
-            steps: steps,
-            // While the run goes on, only its own plan messages follow it.
-            running: runningHere && messageWidgets.length == runInternalWidgets,
-            canConfirmChecked: (id) =>
-                widget.host.tools?.journal.awaitsConfirmation(id) ?? false,
-            onConfirmChecked: (id) async {
-              await widget.host.tools?.journal.confirmDeviceTaskChecked(id);
-              if (mounted) setState(() {});
-            },
-          ),
+        final onCard =
+            replyMessage != null && replyAt == messageWidgets.length - 1;
+        final group = ToolStepGroup(
+          key: ValueKey('tools:$firstToolIndex'),
+          steps: steps,
+          onCard: onCard,
+          // While the run goes on, only its own plan messages follow it.
+          running: runningHere && messageWidgets.length == runInternalWidgets,
+          canConfirmChecked: (id) =>
+              widget.host.tools?.journal.awaitsConfirmation(id) ?? false,
+          onConfirmChecked: (id) async {
+            await widget.host.tools?.journal.confirmDeviceTaskChecked(id);
+            if (mounted) setState(() {});
+          },
         );
+        if (onCard) {
+          messageWidgets[replyAt] = _message(replyMessage!, steps: group);
+        } else {
+          messageWidgets.add(group);
+        }
+        replyMessage = null;
         toolSteps.clear();
         toolStepCallIds.clear();
         toolStepTaskIds.clear();
@@ -2893,6 +2913,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             }
           }
           messageWidgets.add(_message(message));
+          final content = (message['content'] as String? ?? '').trim();
+          if (message['role'] == 'assistant' &&
+              content.isNotEmpty &&
+              message['nova_welcome'] != true) {
+            replyMessage = message;
+            replyAt = messageWidgets.length - 1;
+          } else {
+            replyMessage = null;
+          }
         }
       }
       flushTools();

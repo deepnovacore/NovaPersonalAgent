@@ -78,19 +78,14 @@ void main() {
     expect(_bubble, findsOneWidget);
     expect(_inBubble(_text('answer')), findsOneWidget);
     expect(_inBubble(_text('question')), findsNothing);
-    expect(_inBubble(find.byType(ThinkingBlock)), findsNothing);
+    // How it got there is a quiet line on top of the same card.
+    expect(_inBubble(find.byType(ThinkingBlock)), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(ThinkingBlock)).dy,
+      lessThan(tester.getTopLeft(_text('answer')).dy),
+    );
     expect(_inBubble(find.text('这条回复没说完')), findsNothing);
     expect(find.text('这条回复没说完'), findsOneWidget);
-    // The thinking line is a plain line, not a second grey block.
-    expect(
-      find.descendant(
-        of: find.byType(ThinkingBlock),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is Container && widget.decoration != null,
-        ),
-      ),
-      findsNothing,
-    );
   });
 
   testWidgets('a reply with no words draws no bubble', (tester) async {

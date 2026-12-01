@@ -391,6 +391,10 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                 color: today ? scheme.primary : scheme.outlineVariant,
                 width: 2,
               ),
+              // The current day carries a halo, as on the desktop.
+              boxShadow: today
+                  ? [BoxShadow(color: Nova.wash, spreadRadius: 4)]
+                  : null,
             ),
           ),
         ),
@@ -465,6 +469,20 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
                           )!.card(context, entry[_todo] as Map<String, dynamic>)
                         : TimelineCardFace(
                             key: ValueKey('timeline-card-${entry['key']}'),
+                            level: timelineCardLevel(
+                              entry,
+                              historical: widget.historicalKeys.contains(
+                                entry['key'],
+                              ),
+                            ),
+                            tint: entry['brief'] is Map
+                                ? timelineKindColors(
+                                    context,
+                                    timelineKind(
+                                      (entry['brief'] as Map)['kind'],
+                                    ),
+                                  ).accent
+                                : null,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
@@ -1002,14 +1020,26 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final action in actions)
-                  OutlinedButton(
-                    key: ValueKey(
-                      'timeline-action-${entry['key']}-${_text(action['label'])}',
+                // The first action is the card's answer; a second stays quiet.
+                for (final (index, action) in actions.indexed)
+                  if (index == 0)
+                    FilledButton(
+                      key: ValueKey(
+                        'timeline-action-${entry['key']}-${_text(action['label'])}',
+                      ),
+                      onPressed: () =>
+                          onAction!(_actionDraft(action, title, t)),
+                      child: Text(_text(action['label'])),
+                    )
+                  else
+                    OutlinedButton(
+                      key: ValueKey(
+                        'timeline-action-${entry['key']}-${_text(action['label'])}',
+                      ),
+                      onPressed: () =>
+                          onAction!(_actionDraft(action, title, t)),
+                      child: Text(_text(action['label'])),
                     ),
-                    onPressed: () => onAction!(_actionDraft(action, title, t)),
-                    child: Text(_text(action['label'])),
-                  ),
               ],
             ),
           ],
@@ -1111,28 +1141,63 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
 /// Marks a todo row placed among the cards.
 const _todo = '_todo';
 
-/// The face every timeline card shares: the page colour, a hairline, no
-/// shadow.
+/// The face every timeline card shares. Its [level] says how much it wants
+/// the reader now: what is overdue or due lifts, tinted with its kind's
+/// colour; what is done or past settles; the rest rests.
 class TimelineCardFace extends StatelessWidget {
-  const TimelineCardFace({super.key, required this.child, this.onTap});
+  const TimelineCardFace({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.level = NovaLevel.resting,
+    this.tint,
+  });
   final Widget child;
   final VoidCallback? onTap;
+  final NovaLevel level;
+  final Color? tint;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: Theme.of(context).brightness == Brightness.dark
-          ? scheme.surfaceContainer
-          : scheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(NovaRadius.panel),
-        side: BorderSide(color: scheme.outlineVariant),
+    final radius = BorderRadius.circular(switch (level) {
+      NovaLevel.settled => 14,
+      NovaLevel.resting => 20,
+      NovaLevel.lifted => 22,
+    });
+    return AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+      decoration: novaSurface(
+        context,
+        level: level,
+        tint: level == NovaLevel.lifted ? tint : null,
+        radius: radius,
       ),
-      clipBehavior: Clip.antiAlias,
-      child: onTap == null ? child : InkWell(onTap: onTap, child: child),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null ? child : InkWell(onTap: onTap, child: child),
+      ),
     );
   }
+}
+
+/// How high a generated card sits: lifted when it flags a problem or a
+/// deadline, settled once it is history, resting otherwise.
+NovaLevel timelineCardLevel(Map entry, {bool historical = false}) {
+  final brief = entry['brief'];
+  if (historical ||
+      entry['historical'] == true ||
+      (brief is Map && brief['historical'] == true)) {
+    return NovaLevel.settled;
+  }
+  final kind = brief is Map ? timelineKind(brief['kind']) : null;
+  return kind == 'attention' || kind == 'deadline'
+      ? NovaLevel.lifted
+      : NovaLevel.resting;
 }
 
 /// The next card while it is still being written: static bars, no shimmer.

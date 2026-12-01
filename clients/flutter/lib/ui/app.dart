@@ -2276,6 +2276,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// The recognizer the composer's dictation uses, apart from calls.
+  Future<void> _dictationSettings() async {
+    await showVoiceSettings(
+      context,
+      voiceSettings,
+      dictationOnly: true,
+      language: language,
+      speech: speechPlayer,
+    );
+  }
+
   /// Pulses when profile consent or the source identity changes, so a running
   /// turn holding a profile_read result is fenced.
   final _profileAccessChanged = ValueNotifier<int>(0);
@@ -2958,7 +2969,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return NovaPageBar(
       onMenu: _openDrawer,
       language: language,
-      wash: _tab == HomeTab.timeline,
       center: _tab == HomeTab.goals
           ? GoalsPage.segments(
               section: _goalsSection,
@@ -3384,7 +3394,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               enabled: !fullCall,
               child: Scaffold(
                 key: _scaffold,
-                backgroundColor: Nova.page,
+                // Clear, so the home tabs stand on the app's ground.
+                backgroundColor: Colors.transparent,
                 extendBody: true,
                 extendBodyBehindAppBar: floatingHeader,
                 appBar: appBar,
@@ -3591,6 +3602,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                               widget.space!.experienceSeededAt,
                                           sources: _personaSources,
                                           language: language,
+                                          onAction: (draft) =>
+                                              unawaited(_delegate(draft)),
                                         )
                                       : connector == null
                                       ? null

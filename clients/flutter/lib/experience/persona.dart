@@ -391,12 +391,17 @@ class ExperiencePersonaTimeline extends StatefulWidget
     this.anchor,
     this.sources,
     this.language = 'zh',
+    this.onAction,
   });
 
   final String personaId;
   final DateTime? anchor;
   final ExperiencePersonaSources? sources;
   final String language;
+
+  /// Takes a card's action or answer as a chat draft; without it the cards
+  /// offer no buttons.
+  final void Function(String draft)? onAction;
 
   TimelineBriefs _generated(
     ExperiencePersonaSources sources,
@@ -425,6 +430,7 @@ class ExperiencePersonaTimeline extends StatefulWidget
         },
     ],
     availableEvidenceIds: sources.records.keys.toList(),
+    onAction: onAction,
     onOpenSources: context == null
         ? null
         : (entry) => _showSources(

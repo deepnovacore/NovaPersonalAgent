@@ -60,6 +60,11 @@ abstract final class Nova {
 
   /// Marks what runs on this phone's own models (the chat header's dot).
   static Color get mint => _p(0xff3dbe8b, 0xff4cc27a);
+
+  /// The ground's cool top and warm foot (shared with the desktop's
+  /// `--timeline-cool` / `--timeline-warm`).
+  static Color get groundCool => _p(0xffe8f0f9, 0xff162331);
+  static Color get groundWarm => _p(0xfff7efe5, 0xff231d25);
   static Color get red => _p(0xffb42318, 0xffff7b72);
 }
 
@@ -91,67 +96,120 @@ BoxDecoration novaFloating(
   );
 }
 
-BoxDecoration get novaBackground => BoxDecoration(color: Nova.page);
+/// The ground every home tab and the diary stand on: cool at the top of the
+/// screen, the plain page colour through the middle, warm at the bottom.
+/// White surfaces only read as raised against something that isn't white.
+BoxDecoration get novaBackground => BoxDecoration(
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Nova.groundCool, Nova.page, Nova.groundWarm],
+    stops: const [0, .46, 1],
+  ),
+);
 
-Color get novaTimelineAccent => Nova.accent;
-Color get novaTimelineWash => Nova.wash;
+/// How high a surface sits. Height says how much it wants the reader now,
+/// never decoration: what is done or past is [settled] on the ground, plain
+/// content is [resting], and what runs or waits on the reader is [lifted],
+/// its shadow tinted with its own colour. When the state changes the
+/// surface drops a level; that drop is the only motion the system adds.
+enum NovaLevel { settled, resting, lifted }
 
-/// How far down the screen the timeline's wash reaches before it is the
-/// plain page colour every other tab has.
-const novaTimelineWashExtent = 280.0;
-
-/// The timeline's backdrop: a cool wash from the very top of the screen that
-/// settles into [Nova.page].
+/// The surface for [level]. Shadows stay neutral and low; height shows in
+/// how far they reach, not in colour. [tint] colours only a lifted
+/// surface's hairline ring (accent while running, amber at a deadline, red
+/// when stuck); null keeps it neutral.
 ///
-/// The gradient is anchored to the screen, not to this widget, so the page
-/// bar and the page below it each paint their own slice of one continuous
-/// wash and no seam shows where they meet.
-class NovaTimelineWash extends StatelessWidget {
-  const NovaTimelineWash({super.key, this.child});
-  final Widget? child;
-
-  @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: _TimelineWashPainter(
-      context,
-      top: Nova.dark ? const Color(0xff121a2b) : const Color(0xffe9effc),
-      page: Nova.page,
+/// Every level has the same border and two shadows, so an [AnimatedContainer]
+/// moving between levels interpolates instead of jumping.
+BoxDecoration novaSurface(
+  BuildContext context, {
+  required NovaLevel level,
+  Color? tint,
+  BorderRadiusGeometry? radius,
+}) {
+  final contrast = MediaQuery.highContrastOf(context);
+  final dark = Nova.dark;
+  final shape =
+      radius ??
+      BorderRadius.circular(switch (level) {
+        NovaLevel.settled => 14,
+        NovaLevel.resting => 20,
+        NovaLevel.lifted => 22,
+      });
+  Color hairline() => Nova.separator.withValues(alpha: contrast ? 1 : .9);
+  return switch (level) {
+    NovaLevel.settled => BoxDecoration(
+      color: Nova.inset,
+      borderRadius: shape,
+      border: Border.all(
+        color: contrast ? hairline() : Colors.transparent,
+        width: 1,
+      ),
+      boxShadow: const [
+        BoxShadow(color: Colors.transparent),
+        BoxShadow(color: Colors.transparent, spreadRadius: -12),
+      ],
     ),
-    child: child,
-  );
+    NovaLevel.resting => BoxDecoration(
+      color: dark ? Nova.cell : Nova.page,
+      borderRadius: shape,
+      border: Border.all(color: hairline(), width: contrast ? 1 : .6),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .18 : .03),
+          blurRadius: 2,
+          offset: const Offset(0, 1),
+        ),
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .3 : .05),
+          blurRadius: 12,
+          spreadRadius: -4,
+          offset: const Offset(0, 4),
+        ),
+      ],
+    ),
+    NovaLevel.lifted => BoxDecoration(
+      color: dark ? Nova.cell : Nova.page,
+      borderRadius: shape,
+      border: Border.all(
+        color: (tint ?? Nova.separator).withValues(
+          alpha: contrast ? 1 : (dark ? .45 : .35),
+        ),
+        width: 1,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .22 : .04),
+          blurRadius: 3,
+          offset: const Offset(0, 1),
+        ),
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .4 : .08),
+          blurRadius: 18,
+          spreadRadius: -6,
+          offset: const Offset(0, 6),
+        ),
+      ],
+    ),
+  };
 }
 
-class _TimelineWashPainter extends CustomPainter {
-  _TimelineWashPainter(this.context, {required this.top, required this.page});
-  final BuildContext context;
-  final Color top;
-  final Color page;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final area = Offset.zero & size;
-    canvas.drawRect(area, Paint()..color = page);
-    final box = context.findRenderObject();
-    final y = box is RenderBox && box.attached
-        ? box.localToGlobal(Offset.zero).dy
-        : 0.0;
-    final wash = Rect.fromLTWH(0, -y, size.width, novaTimelineWashExtent);
-    final visible = wash.intersect(area);
-    if (visible.isEmpty) return;
-    canvas.drawRect(
-      visible,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [top, page],
-        ).createShader(wash),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_TimelineWashPainter old) => true;
-}
+/// The user's own bubble: the accent wash with a hairline of the accent, no
+/// shadow.
+BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
+  color: Nova.wash,
+  borderRadius: const BorderRadius.only(
+    topLeft: Radius.circular(NovaRadius.bubble),
+    topRight: Radius.circular(NovaRadius.bubble),
+    bottomLeft: Radius.circular(NovaRadius.bubble),
+    bottomRight: Radius.circular(6),
+  ),
+  // The fill alone sets it apart; high contrast adds an edge.
+  border: MediaQuery.highContrastOf(context)
+      ? Border.all(color: Nova.accent, width: .6)
+      : null,
+);
 
 /// Keeps [Nova.dark] in step with the platform and rebuilds the whole tree
 /// when it flips, so widgets that read the palette directly repaint too.

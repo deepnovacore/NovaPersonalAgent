@@ -102,11 +102,7 @@ class _ChatActivityState extends State<ChatActivity>
     final showNote = note != null && noteShown;
     final label = Text(
       widget.label,
-      style: TextStyle(
-        color: Nova.secondary,
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-      ),
+      style: TextStyle(color: Nova.secondary, fontSize: 13),
     );
     final animate = !MediaQuery.disableAnimationsOf(context);
     final details = expanded && widget.details != null
@@ -118,9 +114,20 @@ class _ChatActivityState extends State<ChatActivity>
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        // The reply card before it has words: same surface, a working line.
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: novaSurface(
+            context,
+            level: NovaLevel.resting,
+            radius: const BorderRadius.only(
+              topLeft: Radius.circular(NovaRadius.bubble),
+              topRight: Radius.circular(NovaRadius.bubble),
+              bottomRight: Radius.circular(NovaRadius.bubble),
+              bottomLeft: Radius.circular(6),
+            ),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -139,8 +146,8 @@ class _ChatActivityState extends State<ChatActivity>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(LucideIcons.sparkles, size: 16, color: Nova.accent),
-                      const SizedBox(width: 8),
+                      Icon(LucideIcons.sparkles, size: 14, color: Nova.accent),
+                      const SizedBox(width: 6),
                       Flexible(
                         // The shimmer runs every frame; keep its repaint
                         // to the label.

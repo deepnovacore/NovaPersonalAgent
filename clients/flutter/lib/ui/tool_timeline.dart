@@ -348,8 +348,9 @@ class _ToolTimelineState extends State<ToolTimeline> {
       onShowEarlier: () => setState(() => showAll = true),
     );
     if (widget.running) {
+      // The rail shows each step as it lands, straight on the ground.
       return Padding(
-        padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: rail,
       );
     }
@@ -364,9 +365,12 @@ class _ToolTimelineState extends State<ToolTimeline> {
       incomplete: incomplete,
     );
     void toggle() => setState(() => open = !open);
-    return Column(
+    // Done, it folds into one quiet line; a run that left steps unfinished
+    // or waiting on the reader says so with a red mark.
+    final stuck = Nova.red;
+    final capsule = Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           button: true,
@@ -381,20 +385,28 @@ class _ToolTimelineState extends State<ToolTimeline> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: _tapTargetHeight),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: EdgeInsets.zero,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
                       incomplete ? LucideIcons.info : LucideIcons.circleCheck,
-                      size: 15,
+                      size: 14,
+                      color: incomplete ? stuck : Nova.tertiary,
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(child: Text(summary, style: bodySmall)),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        summary,
+                        style: bodySmall?.copyWith(
+                          color: incomplete ? Nova.text : Nova.secondary,
+                        ),
+                      ),
+                    ),
                     const SizedBox(width: 4),
                     Icon(
                       open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                      size: 16,
+                      size: 12,
                       color: Nova.tertiary,
                     ),
                   ],
@@ -414,6 +426,17 @@ class _ToolTimelineState extends State<ToolTimeline> {
             child: body,
           ),
       ],
+    );
+    // The whole line toggles.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: toggle,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: capsule,
+      ),
     );
   }
 }

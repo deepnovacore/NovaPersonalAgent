@@ -1,5 +1,5 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart' show SelectableText, Tooltip;
+import 'package:flutter/material.dart' show SelectableText;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 
@@ -70,10 +70,13 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
             ),
           )
         : const SizedBox(width: 0);
+    // A quiet line of process, not a surface of its own: it sits on top of
+    // the reply card, or alone on the ground while the reply has no words.
+    final live = widget.live;
     return Align(
       alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -83,55 +86,51 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
               expanded: expanded,
               tooltip: hint,
               onTap: _toggle,
-              child: Tooltip(
-                message: hint,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _toggle,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(LucideIcons.sparkles, size: 16, color: Nova.accent),
+              // No Tooltip: on a phone it would take the long press that
+              // opens the reply card's message menu.
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _toggle,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      LucideIcons.sparkles,
+                      size: 14,
+                      color: live ? Nova.accent : Nova.tertiary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      title,
+                      style: TextStyle(color: Nova.secondary, fontSize: 13),
+                    ),
+                    if (summary.isNotEmpty) ...[
                       const SizedBox(width: 8),
-                      Text(
-                        title,
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      if (summary.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            summary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Nova.tertiary,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (widget.elapsed != null) ...[
-                        const SizedBox(width: 12),
-                        Text(
-                          _duration(widget.elapsed!),
+                      Flexible(
+                        child: Text(
+                          summary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: Nova.tertiary, fontSize: 12),
                         ),
-                      ],
-                      const SizedBox(width: 8),
-                      Icon(
-                        expanded
-                            ? LucideIcons.chevronUp
-                            : LucideIcons.chevronDown,
-                        size: 12,
-                        color: Nova.tertiary,
                       ),
                     ],
-                  ),
+                    if (widget.elapsed != null) ...[
+                      const SizedBox(width: 12),
+                      Text(
+                        _duration(widget.elapsed!),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                      ),
+                    ],
+                    const SizedBox(width: 8),
+                    Icon(
+                      expanded
+                          ? LucideIcons.chevronUp
+                          : LucideIcons.chevronDown,
+                      size: 12,
+                      color: Nova.tertiary,
+                    ),
+                  ],
                 ),
               ),
             ),
