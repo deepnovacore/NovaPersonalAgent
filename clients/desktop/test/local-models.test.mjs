@@ -581,7 +581,11 @@ function supervisorWith(t, spawnImpl, extra = {}) {
   t.after(() => rmSync(keyDirectory, {recursive: true, force: true}))
   return new LlamaServerSupervisor({binary: '/bin/llama-server', keyDirectory, spawnImpl, fetchImpl: async () => ({ok: true}), portImpl: async () => 40300, ...extra})
 }
-const within = (promise, ms = 2_000) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), ms).unref())])
+// A referenced timer keeps the loop alive while the code under test waits on unreferenced ones (Node 22 would otherwise cancel the test).
+const within = (promise, ms = 2_000) => {
+  let timer
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ms) })]).finally(() => clearTimeout(timer))
+}
 
 test('a spawn that fails leaves nothing behind and never blocks stop or the next start', async t => {
   for (const binary of ['/no/such/llama-server', temporary()]) {
