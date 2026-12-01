@@ -377,7 +377,7 @@ Re-encoded, retimed or new derivatives need separate review.
 
 On 2026-12-01 the owner asked for these iPhone screenshots to appear in the public README (English under `en/`, Chinese under `zh/`). They were captured on the owner's iPhone 13 Pro and re-encoded to WebP at 720 px wide, quality 80. The profile, artifacts, schedules, timeline, diary and model-settings screens, and the English meet and chat screens, come from fictional demo Spaces seeded by the dev tools. The Chinese meet and chat screens were supplied by the owner the same day from a demo Space; the chat one shows an English UI with a Chinese conversation. The browser and offline call screens were recorded live by the owner and show only public web pages and the call screen. The companion portraits shown are already approved public assets: Nova (v5-1 redraw, 2026-11-28), 芽芽, 棉棉 and 啾啾 (2026-11-27). At screenshot size they count as derivatives, and their approval covers this use only.
 
-`poster.webp` in each folder is a layout of ten of these screenshots. It was rendered from a local HTML page: phone frames, a soft background and caption labels, at 2080 × 1880, quality 82. It adds no new character art.
+`poster.webp` in each folder lays out ten of these screenshots, rendered from a local HTML page. The screens sit in phone frames on a soft background, each with a translucent caption pill at the top. The offline call screen also has a round magnifier showing its own status bar (airplane mode, battery) at about 3×, cropped from the same capture. Output is 2080 × 1740, quality 82. It adds no new character art.
 
 The browser screens show third-party websites (BOSS 直聘, Product Hunt) as the agent saw them. In the Chinese `b1-browser.webp`, the recruiters' names are blurred. Uncropped captures, discarded frames and the poster source stay outside Git.
 
@@ -392,7 +392,7 @@ The browser screens show third-party websites (BOSS 直聘, Product Hunt) as the
 | `assets/gallery/launch/en/b4-schedules.webp` | `f8f378fc91683767d31a13ce1d9600e42fa0e62c5482e185a6be31f0fc6c2711` |
 | `assets/gallery/launch/en/b5-timeline.webp` | `a57820ae530b6d7d41c8aa30c433fd0e3ef632d65a8faf4f1e76ee4f9d791f11` |
 | `assets/gallery/launch/en/b6-diary.webp` | `edea5492a3012b73163d379a9a7a542dc0fc14ca1f6f84f5150819ede213380f` |
-| `assets/gallery/launch/en/poster.webp` | `cc93b4672a11739cb1889df1977e12b8a1e98f7453c60e72209c4344f0ff40ad` |
+| `assets/gallery/launch/en/poster.webp` | `fc5070f7420aaec6ff537e1360546c884a8ed216fb1d55f6980f76eabdf65868` |
 | `assets/gallery/launch/en/t2-models.webp` | `c62f51305ac9da5a8da89639c915344321ea43127c98e2f29a372c4e93d01b11` |
 | `assets/gallery/launch/zh/a1-meet.webp` | `eea6b01e3a715279f8b37ebf8a2a9be89b0836917847ef7dd16556a6bc5a418a` |
 | `assets/gallery/launch/zh/a2-chat-tools.webp` | `ed2d2fdd58739dbcfb5dc3018701731fc75ec709353ea6d53c3fae82bcc72059` |
@@ -403,7 +403,7 @@ The browser screens show third-party websites (BOSS 直聘, Product Hunt) as the
 | `assets/gallery/launch/zh/b4-schedules.webp` | `8602efcf7014341923fd0a1ca54a46ec5e5f0454bb6d1a5542c93dda4d70e00b` |
 | `assets/gallery/launch/zh/b5-timeline.webp` | `b9c4b3024d75096e69bd04dc5fce7f40a77c9964984c1b1bb9c477740123f8bb` |
 | `assets/gallery/launch/zh/b6-diary.webp` | `8aaa0a5a6f0da08223989c2f9067f712a2a5c4f580581f2e662d09e1143b97be` |
-| `assets/gallery/launch/zh/poster.webp` | `cd717ff746b04e55a5c812755e4ceccae6e88f556cfb83ac88781802276eb029` |
+| `assets/gallery/launch/zh/poster.webp` | `a05f80ea351b7a95fcbaaa497225cef3b9295fac5896e8004530c794583f30e4` |
 | `assets/gallery/launch/zh/t2-models.webp` | `2cec65791328bfd18110a7f03935c282f811ed62b2e9e31286d102f3e8f97502` |
 
 New captures, crops or re-encodes need separate review.

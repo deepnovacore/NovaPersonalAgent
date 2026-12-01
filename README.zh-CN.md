@@ -33,16 +33,16 @@
 
 据我们所知，NearSide 是第一个**把整套运行时都放在手机上**的 Agent：shell、文件、浏览器、记忆、语音都在本机。不需要云电脑，也不需要远程沙箱。它也可能是 iOS 上最能打的本地 Agent，你自己对照看：
 
-| 能力 | NearSide · iOS | NearSide · Android | 手机 AI App | 云 Agent |
-|---|---|---|---|---|
-| **端侧大模型** | ✅ Apple MLX：Qwen、MiniCPM-V | ✅ llama.cpp：Qwen、MiniCPM-V、Gemma | ❌ 只走云端 | ❌ 只走云端 |
-| **离线实时通话** | ✅ 端侧 ASR + TTS + LLM，可以打断，飞行模式下可用 | ✅ 同一套管线 | ⚠️ 必须联网 | ❌ |
-| **手机里的 Linux** | ✅ iSH 跑 Alpine，有 `/workspace` 和 Python | ✅ PRoot Linux | ❌ | ☁️ 远程容器 |
-| **Browser-Use** | ✅ 持久化 WKWebView：登录态留在本机，画中画实时围观，敏感步骤交还给你 | ✅ 原生 WebView 宿主，同样可以接管 | ❌ | ☁️ 无头浏览器，没有你的登录态 |
-| **操控手机** | 🔗 **iOS 的方式**：Share Extension、App Intents、快捷指令、操作按钮 | ✅ **Android 的方式**：无障碍服务 + 自 ADB 虚拟屏，在你监督下做 GUI-use；代接电话 🧪 | ❌ | ❌ |
-| **长期记忆与画像** | ✅ 存在本机，每条都有出处，可编辑、可遗忘 | ✅ 同一套 | ☁️ 存在厂商云端 | ☁️ 存在厂商云端 |
-| **相册与视觉** | ✅ Apple Vision 在本机打标签，像素不出手机 | ✅ 端侧 VLM 读图 | ☁️ 上传 | ☁️ 上传 |
-| **系统融入与模型自由** | ✅ 日历、天气、后台定时；自带 Key 或 ChatGPT、远程 MCP；GPLv3 | ✅ 日历、天气、分享入口；模型选项与 iOS 相同 | 🔒 绑定单一厂商 | 🔒 绑定单一厂商 |
+| 能力 | NearSide · iOS | NearSide · Android | Nova · 电脑 | 手机 AI App | 云 Agent |
+|---|---|---|---|---|---|
+| **端侧大模型** | ✅ Apple MLX：Qwen、MiniCPM-V | ✅ llama.cpp：Qwen、MiniCPM-V、Gemma | ✅ Mac 本机栈（Docker） | ❌ 只走云端 | ❌ 只走云端 |
+| **离线实时通话** | ✅ 端侧 ASR + TTS + LLM，可以打断，飞行模式下可用 | ✅ 同一套管线 | ✅ Mac 本机 ASR + LLM + TTS | ⚠️ 必须联网 | ❌ |
+| **手机里的 Linux** | ✅ iSH 跑 Alpine，有 `/workspace` 和 Python | ✅ PRoot Linux | ✅ 本机 shell、编码 Agent | ❌ | ☁️ 远程容器 |
+| **Browser-Use** | ✅ 持久化 WKWebView：登录态留在本机，画中画实时围观，敏感步骤交还给你 | ✅ 原生 WebView 宿主，同样可以接管 | ✅ 电脑操控 | ❌ | ☁️ 无头浏览器，没有你的登录态 |
+| **操控手机** | 🔗 **iOS 的方式**：Share Extension、App Intents、快捷指令、操作按钮 | ✅ **Android 的方式**：无障碍服务 + 自 ADB 虚拟屏，在你监督下做 GUI-use；代接电话 🧪 | ✅ 监督下的手机操控 | ❌ | ❌ |
+| **长期记忆与画像** | ✅ 存在本机，每条都有出处，可编辑、可遗忘 | ✅ 同一套 | ✅ 存在你的 Host | ☁️ 存在厂商云端 | ☁️ 存在厂商云端 |
+| **相册与视觉** | ✅ Apple Vision 在本机打标签，像素不出手机 | ✅ 端侧 VLM 读图 | ✅ VLM，云端或本地 | ☁️ 上传 | ☁️ 上传 |
+| **系统融入与模型自由** | ✅ 日历、天气、后台定时；自带 Key 或 ChatGPT、远程 MCP；GPLv3 | ✅ 日历、天气、分享入口；模型选项与 iOS 相同 | ✅ 多 provider、编码 Agent；GPLv3 | 🔒 绑定单一厂商 | 🔒 绑定单一厂商 |
 
 <sub>端侧模型负责聊天和离线通话。工具任务由你选的大脑驱动：聊天可以用本机模型，任务可以用你自己的 API Key、ChatGPT 或 OpenRouter。无论用哪个大脑，运行时都始终在手机上。🧪 表示实验中。</sub>
 
@@ -53,21 +53,8 @@
 ## News
 
 - **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide：Agent 搬进手机。** iPhone 独立 Space 内置 Alpine Linux（带 Python）、带画中画的持久化浏览器、全离线语音通话（SenseVoice + Kokoro + 端侧 MLX），记忆留在本机，相册用 Apple Vision 在本机理解。Android 用 PRoot、llama.cpp 和无障碍操控跑同一套运行时。[发布说明](docs/releases/v1.1.0.md)。
-- **2026-11 · [v1.0.2](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.2)** — 手机 Client Space 支持经 Host 的实时语音、执行器审批与听写，Client Space 支持英文界面，数据目录迁到 `nova-personal-agent`（可选 `npa migrate-data`），并修复了大量稳定性问题。[发布说明](docs/releases/v1.0.2.md)。
 - **2026-11-19 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **端侧原生闭环，边干活边聊天，越聊越懂你：** 支持单设备多空间、手机电脑互联、手机原生任务执行、重写 Workbench、加入更多执行器（coding, computer-use、mobile-use）[发布说明](docs/releases/v1.0.0.md)。
-- **2026-10-13 · [v0.4.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.4.0)** — **持续理解，持续行动：** 浏览器、电脑与手机的 GUI-use（实验能力）、定时 Agent 任务，以及保留上下文、证据和任务结果的完整 Timeline。
-- **2026-10-07 · [v0.3.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.3.0)** — **你的个人 Agent：** 待办、想法、目标、资讯和 Profile，配合有出处的记忆与按证据核验的任务。
-- **2026-09-21 · [v0.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.2.0)** — **按你的方式对话：** 可配置 ASR / LLM / TTS、个人记忆、MCP 与 iPhone 客户端。
 - **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **常驻语音助手，前后双脑协作：** 前台持续对话，后台 Agent 执行，途中随时补充需求。
-
-<details>
-<summary>其他小版本更新</summary>
-
-- **2026-10-09 · [v0.3.1](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.3.1)** — **上手更顺畅：** 文字对话开箱即用，桌面端升级更省心。
-- **2026-09-24 · [v0.2.3](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.2.3)** — 首次启动引导，一个 DashScope API Key 即可开始对话。
-- **2026-09-21 · [v0.2.2](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.2.2)** — Ubuntu 桌面端与支持扫码配对的无头服务。
-
-</details>
 
 ## 1. 核心特性
 
@@ -113,36 +100,9 @@
 
 </details>
 
-**桌面上的 Nova（v1.0）。** 更多短片与宣传片见[官网](https://deepnovacore.github.io/NovaPersonalAgent/zh/#gallery)。
-
-<table>
-  <tr>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="Nova 在 Mac 上搜索视频并点赞" width="100%"></a><br><b>操作你的电脑</b><br>搜索视频并点赞，全程可见。</td>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-timeline-cited.webp"><img src="assets/gallery/stills/pc-timeline-cited.webp" alt="带 Timeline 出处的回答" width="100%"></a><br><b>越聊越懂你</b><br>回答带着出处。</td>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-draft-unsent.webp"><img src="assets/gallery/stills/pc-draft-unsent.webp" alt="回复存入草稿箱，未发送" width="100%"></a><br><b>只起草，不替你发</b><br>回复存进草稿箱，发不发由你决定。</td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/phone-mobile-result.webp"><img src="assets/gallery/stills/phone-mobile-result.webp" alt="Nova 在虚拟手机屏幕上浏览应用" height="400"></a><br><b>在手机上办事</b><br>在虚拟屏幕里浏览，不经你同意不下单。</td>
-    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/phone-voice-site.webp"><img src="assets/gallery/stills/phone-voice-site.webp" alt="手机上用语音描述并生成网站" height="400"></a><br><b>边干活边聊天</b><br>语音描述网站，边聊边做。</td>
-    <td width="33%" valign="top" align="center"><a href="assets/gallery/stills/iphone-feed.webp"><img src="assets/gallery/stills/iphone-feed.webp" alt="Nova 判断值得推送的 iPhone 通知" height="400"></a><br><b>主动</b><br>值得看的才推。</td>
-  </tr>
-</table>
-
 ## 3. 快速开始
 
-### 3.1 iPhone 与 Android
-
-1. 加入 [TestFlight 测试](https://testflight.apple.com/join/eQrtvXYJ)。
-2. 新建一个 Space，选一个伙伴。
-3. 选大脑：可以下载端侧模型包（聊天模型、SenseVoice、Kokoro），也可以登录 ChatGPT / OpenRouter，或者直接填 API Key。几种方式可以混用：离线聊天和通话用本机模型，干活用你自己的 Key。
-
-我们只通过 TestFlight 和源码分发，这是有意的选择：App Store 审核不会放行一个同时带着 Linux、持久化 Agent 浏览器和端侧 MLX 的应用。
-
-**Android（arm64）**
-
-安装 [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk)。操控手机需要开启无障碍服务，并完成应用内的 helper 配对，App 里会一步步引导你。
-
-### 3.2 安装与启动
+### 3.1 安装与启动
 
 **v1.1.0 下载** — [发布说明与 SHA-256 校验文件](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0) · [全部版本](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)
 
@@ -151,8 +111,10 @@
 | macOS · Apple Silicon（arm64） | [DMG（未签名）](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg) |
 | Windows · x64 | [EXE（未签名）](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-windows-x64.exe) |
 | Linux · x64（Ubuntu 22.04+） | [AppImage](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.AppImage) · [deb](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.deb)（未签名） |
-| iOS · NearSide | [TestFlight](https://testflight.apple.com/join/eQrtvXYJ) |
+| iOS 17+ · NearSide | [TestFlight](https://testflight.apple.com/join/eQrtvXYJ) |
 | Android · arm64 · NearSide | [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) |
+
+**手机上，** 加入 TestFlight（或安装 APK），新建 Space，再选一个大脑：端侧模型包、ChatGPT、OpenRouter 或你自己的 API Key。Android 上操控手机需要开启无障碍服务并完成应用内的 helper 配对，App 会一步步引导。
 
 **也可以用 npm 安装命令行版**（1.1.0，需要 Node.js 22.13+）。命令为 `npa`，`novapersonal` 仍可用：
 
@@ -175,7 +137,7 @@ npa doctor
 
 > 配对到 Host 的 Client Space 聊天需要 Host 在线；手机独立 Space 不需要。Host 丢失即该 Space 丢失；切换模式会新建 Space，旧数据不迁移。从 v0.4 升级请先看[升级说明](docs/releases/v1.0.0.md)。
 
-### 3.3 从源码开发
+### 3.2 从源码开发
 
 从源码开发时：
 
@@ -215,7 +177,7 @@ open ios/Runner.xcworkspace                         # 选你的 team，传入 NO
 
 编译 iSH 运行时需要 Meson、Ninja、`ld.lld` 和 libarchive（[详情](clients/flutter/tool/linux/ios/README.md)）。TestFlight 用的 Release 归档由 `tool/ios/archive_testflight.sh` 生成。签名、Android 构建和真机测试见[移动端文档](docs/zh-CN/iphone.md)。
 
-### 3.4 支持矩阵
+### 3.3 支持矩阵
 
 | 平台 | 桌面应用（Host 或独立） | 无头服务 | 手机 Client |
 |---|---|---|---|
@@ -247,16 +209,7 @@ open ios/Runner.xcworkspace                         # 选你的 team，传入 NO
 | [架构](docs/zh-CN/architecture.md) · [安全与隐私](docs/zh-CN/security.md) · [术语表](docs/zh-CN/glossary.md) | 工作原理与系统保证 |
 | [语音助手什么时候该开口？](docs/zh-CN/blog/2026-08-proactive-voice-agent-design-space.md) | 语音交互设计 |
 
-## 5. 路线图
-
-- [x] **v0.4.0 — 持续上下文与专长 Agent。** 持续主会话与 Timeline、定时任务、增量画像及多编码后端；GUI/设备执行继续作为实验能力。
-- [x] **v1.0.0 — 语音优先，本地优先。** Space / Host / Client、统一的手机伙伴应用、重做的 Workbench、更多执行器与可审计的记忆账本。
-- [x] **v1.1.0 — Agent 搬进手机。** iPhone 与 Android 上的 NearSide 独立 Space：内置 Linux、持久化浏览器、离线语音通话、端侧记忆。
-- [ ] **下一步。** 扩大平台验收（Windows、Linux、Android 录屏）、把本地语音栈扩展到 macOS 以外，并深化手机操作。
-
-未列入发布说明的接入不等于正式版支持；各项能力完成对应配置的验收后再发布。
-
-## 6. 贡献
+## 5. 贡献
 
 ```bash
 npm ci && npm run check && npm run build && npm test
@@ -264,10 +217,10 @@ npm ci && npm run check && npm run build && npm test
 
 安全问题见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## 7. 许可证
+## 6. 许可证
 
 版权所有 2026 DeepNovaCore，[GNU GPL v3 或更高版本](LICENSE)。
 
-## 8. 致谢
+## 7. 致谢
 
 Nova 建立在多个开源项目之上，包括 OpenMinis（GPL-3.0）与 Mika（Apache-2.0）。第三方声明见 [LICENSES](LICENSES)。
