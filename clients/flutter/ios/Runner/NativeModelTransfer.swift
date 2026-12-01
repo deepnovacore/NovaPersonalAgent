@@ -97,6 +97,13 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
   static func taskKey(description: String?, identifier: Int) -> String {
     (description?.hasSuffix(foregroundMarker) == true ? "f" : "b") + String(identifier)
   }
+  /// A successful reply to a streamed request is SSE. iOS reports no MIME
+  /// type for the ChatGPT plan's `/v1/responses` stream, so a 200 without a
+  /// declared type is SSE too; a declared other type (JSON) is not.
+  static func isEventStream(_ response: URLResponse?) -> Bool {
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
+    return http.mimeType == nil || http.mimeType == "text/event-stream"
+  }
   static func streams(_ description: String?) -> Bool {
     description?.components(separatedBy: "/").contains("stream") == true
   }
@@ -419,7 +426,7 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
     if relayed.contains(key(dataTask)) { return }
     let value = entry(dataTask)
     guard owns(value) else { cancelTask(dataTask, value); return }
-    if let parser = value.parser, dataTask.response?.mimeType == "text/event-stream" {
+    if let parser = value.parser, Self.isEventStream(dataTask.response) {
       do { try parser.append(data) }
       catch { value.failure = (error as? LocalAgentError)?.code ?? "invalid_model_response"; dataTask.cancel() }
       return
@@ -458,7 +465,9 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
       }
       guard let http = task.response as? HTTPURLResponse else { throw LocalAgentError("model_request_failed") }
       guard http.statusCode == 200 else { throw LocalAgentError("model_http_\(http.statusCode)") }
-      if let parser = value.parser, task.response?.mimeType == "text/event-stream" {
+      if let parser = value.parser {
+        // A streamed request answered with plain JSON is not a usable reply.
+        guard Self.isEventStream(task.response) else { throw LocalAgentError("model_stream_required") }
         guard parser.finished else { throw LocalAgentError("model_stream_interrupted") }
         result = .success(value.quiet ? Self.replacingReasoning(parser.response()) : parser.response())
       } else {
