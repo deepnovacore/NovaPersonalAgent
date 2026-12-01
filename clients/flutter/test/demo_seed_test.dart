@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
 import 'package:nova_mobile/agent_core/schedule_repository.dart';
 import 'package:nova_mobile/agent_core/schedule_time.dart';
@@ -16,6 +19,41 @@ import 'package:nova_mobile/personal/diary_material.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/ui/artifacts_page.dart' show artifactSources;
+
+class _FakeCalendarAgent implements LocalAgent {
+  _FakeCalendarAgent({
+    this.existingItems = const [],
+    this.permissionDenied = false,
+  });
+
+  final List<Map<String, dynamic>> existingItems;
+  final bool permissionDenied;
+  final List<({String method, Map<String, dynamic> input})> calls = [];
+
+  @override
+  Future<dynamic> call(
+    String method, [
+    Map<String, dynamic> input = const {},
+  ]) async {
+    calls.add((method: method, input: input));
+    if (permissionDenied && method == 'requestPermission') {
+      throw PlatformException(code: 'permission_denied');
+    }
+    if (method == 'requestPermission') {
+      return {'calendar': 'allowed'};
+    }
+    if (method == 'query') {
+      return {'scope': 'calendar', 'available': true, 'items': existingItems};
+    }
+    if (method == 'save') {
+      return {
+        'id': 'ev-${calls.length}',
+        ...(input['action'] as Map)['input'] as Map<String, dynamic>,
+      };
+    }
+    return {};
+  }
+}
 
 class _Memory implements LifePersistence {
   _Memory([this.value]);
@@ -260,6 +298,209 @@ void main() {
   });
 
   test(
+    'compiles turn tools, done life items, diary mood, timeline actions, and calendar_events',
+    () async {
+      final seedJson = _seed()
+        ..['conversations'] = [
+          {
+            'id': 'chat:main',
+            'turns': [
+              {
+                'days_ago': -2,
+                'clock': '19:30',
+                'user': '周四晚上七点半英语口语课帮我写进日历',
+                'assistant': '已写进日历。',
+                'tools': [
+                  {
+                    'name': 'calendar_list',
+                    'arguments': {'scope': 'calendar'},
+                    'summary': '周四 19:30 空闲',
+                    'narration': '先看日历冲突',
+                  },
+                  {
+                    'name': 'calendar_save',
+                    'arguments': {'op': 'create', 'title': '英语口语课'},
+                    'summary': '已添加英语口语课',
+                    'narration': '写入日历',
+                  },
+                ],
+              },
+              {
+                'days_ago': -1,
+                'clock': '10:00',
+                'user': '记一下我不吃香菜，另外退货卫衣已寄出',
+                'assistant': '已标记完成。',
+                'tools': [
+                  {
+                    'name': 'life_update',
+                    'arguments': {'kind': 'todo', 'status': 'done'},
+                    'summary': '已完成：寄出退货卫衣',
+                  },
+                ],
+              },
+            ],
+          },
+        ]
+        ..['memories'] = [
+          {
+            'id': 'seed_cilantro',
+            'kind': 'preference',
+            'text': '不吃香菜',
+            'quote': '不吃香菜',
+            'days_ago': -1,
+            'clock': '10:01',
+          },
+        ]
+        ..['life'] = [
+          {
+            'kind': 'todo',
+            'title': '寄出退货卫衣',
+            'status': 'done',
+            'due_days': -1,
+            'days_ago': -2,
+            'clock': '12:00',
+            'completed_days_ago': -1,
+            'completed_clock': '10:00',
+          },
+        ]
+        ..['diary'] = [
+          {'days_ago': -2, 'mood': 'calm', 'text': '把英语口语课写进了日历。'},
+          {'days_ago': -1, 'mood': 'bright', 'text': '退货卫衣已寄出。'},
+        ]
+        ..['timeline'] = [
+          {
+            'key': 'oral_english',
+            'kind': 'progress',
+            'category': '学习',
+            'title': '周四 19:30 英语口语课',
+            'status_label': '本周',
+            'facts': [
+              {
+                'text': '英语口语课安排在周四晚 19:30',
+                'quote': '周四晚上七点半英语口语课帮我写进日历',
+                'label': '日程',
+                'tone': 'positive',
+              },
+            ],
+            'why_now': '今晚需要提前热身。',
+            'question': {
+              'text': '课前练哪部分？',
+              'options': [
+                {'label': '汇报句型'},
+                {'label': '听力复述'},
+              ],
+            },
+            'actions': [
+              {'label': '出 5 道口语热身题', 'kind': 'draft'},
+              {'label': '复盘上周作业', 'kind': 'discuss'},
+            ],
+            'temporal_kind': 'ongoing',
+          },
+        ]
+        ..['calendar_events'] = [
+          {
+            'title': '商务英语口语课',
+            'day_offset': 0,
+            'clock': '19:30',
+            'duration_minutes': 45,
+            'location': '线上',
+            'note': '带讲义',
+            'alarm_minutes': 15,
+          },
+          {
+            'title': '周五跑步',
+            'day_offset': 1,
+            'clock': '18:00',
+            'duration_minutes': 30,
+          },
+        ];
+
+      final seed = DemoSeed.compile(seedJson, now);
+      expect(seed.diaryCount, 2);
+      expect(seed.timelineCount, 1);
+      expect(seed.calendarEventCount, 2);
+
+      // Verify tool calls survive ConversationStore.open cleanly.
+      final chats = ConversationStore(_Memory(seed.conversations));
+      await chats.open();
+      final messages =
+          chats.conversation(ConversationStore.mainId)['messages'] as List;
+      final toolMsgs = messages.where((m) => m['role'] == 'tool').toList();
+      expect(toolMsgs.length, 3);
+      for (final msg in toolMsgs) {
+        final decoded = jsonDecode(msg['content'] as String) as Map;
+        expect(decoded['status'], 'completed');
+        expect((decoded['data'] as Map)['summary'], isNotEmpty);
+      }
+
+      // Verify done life item, diary mood, and timeline actions.
+      final life = LocalLife(_Memory(seed.life));
+      await life.open();
+      final todo = (life.life['todos'] as List).single as Map;
+      expect(todo['status'], 'done');
+
+      final diary = LocalDiary(
+        persistence: _Memory(seed.diary),
+        material: () => diaryMaterial(
+          conversations: chats,
+          life: life.life,
+          memory: LocalMemoryStore(_Memory(seed.memory)),
+        ),
+        model: (_, _) => throw StateError('unexpected'),
+        now: () => now,
+      );
+      await diary.open();
+      expect(diary.writtenEntries.first.mood, DiaryMood.bright);
+      expect(diary.writtenEntries.last.mood, DiaryMood.calm);
+      diary.dispose();
+
+      final brief =
+          seed.profileEntries!.singleWhere((e) => e['kind'] == 'timeline')['brief']
+              as Map;
+      expect((brief['actions'] as List).length, 2);
+      expect((brief['question'] as Map)['options'], hasLength(2));
+
+      await _verifyCompiledSeed(seed, now);
+
+      // Verify syncDemoCalendarEvents deduplicates and creates events cleanly.
+      final existingStart = DateTime(2026, 11, 26, 19, 30);
+      final agent = _FakeCalendarAgent(
+        existingItems: [
+          {
+            'title': '商务英语口语课',
+            'start': existingStart.toUtc().toIso8601String(),
+          },
+        ],
+      );
+      final res = await syncDemoCalendarEvents(
+        seed.calendarEvents,
+        agent: agent,
+        platform: TargetPlatform.iOS,
+      );
+      expect(res.created, 1);
+      expect(res.skipped, 1);
+      expect(res.error, isNull);
+      final saves = agent.calls.where((c) => c.method == 'save').toList();
+      expect(saves.length, 1);
+      expect(
+        ((saves.single.input['action'] as Map)['input'] as Map)['title'],
+        '周五跑步',
+      );
+
+      // Permission denied is returned cleanly without throwing.
+      final denied = await syncDemoCalendarEvents(
+        seed.calendarEvents,
+        agent: _FakeCalendarAgent(permissionDenied: true),
+        platform: TargetPlatform.iOS,
+      );
+      expect(denied.created, 0);
+      expect(denied.error, 'permission_denied');
+
+      life.dispose();
+    },
+  );
+
+  test(
     'compiles direct observed memory, diary, profile, timeline, artifacts, schedules and remark',
     () async {
       final base = _seed();
@@ -419,39 +660,65 @@ void main() {
 
   // The private packs live outside the repository; point at them to check.
   final packs = Platform.environment['NOVA_DEMO_PACKS'];
-  test('private demo packs compile', () async {
-    final testNow = DateTime(2026, 11, 26, 21);
+  test('private demo packs compile at any hour', () async {
     var compiled = 0;
-    for (final pack in [
-      'ios-launch-zh',
-      'ios-launch-en',
-      'ios-everyday-zh',
-      'ios-everyday-en',
+    for (final testNow in [
+      DateTime(2026, 11, 26, 0, 5),
+      DateTime(2026, 11, 26, 21, 0),
     ]) {
-      final file = File('$packs/$pack/seed.json');
-      if (!await file.exists()) continue;
-      compiled++;
-      final raw = await file.readAsString();
-      final seed = DemoSeed.compile(
-        jsonDecode(raw) as Map<String, dynamic>,
-        testNow,
-      );
-      await _verifyCompiledSeed(seed, testNow);
-      final memory = LocalMemoryStore(_Memory(seed.memory));
-      await memory.open();
-      final life = LocalLife(_Memory(seed.life));
-      await life.open();
-      // ignore: avoid_print
-      print(
-        '$pack: ${seed.turns} turns (${seed.skipped} later), '
-        '${memory.active.length} memories, '
-        '${(life.life['todos'] as List).length} todos, '
-        '${seed.timelineCount} timeline, '
-        '${seed.diaryCount} diary, '
-        '${seed.artifactCount} artifacts, '
-        '${seed.scheduleCount} schedules',
-      );
-      life.dispose();
+      for (final pack in [
+        'ios-launch-zh',
+        'ios-launch-en',
+        'ios-everyday-zh',
+        'ios-everyday-en',
+      ]) {
+        final file = File('$packs/$pack/seed.json');
+        if (!await file.exists()) continue;
+        compiled++;
+        final raw = await file.readAsString();
+        final seed = DemoSeed.compile(
+          jsonDecode(raw) as Map<String, dynamic>,
+          testNow,
+        );
+        await _verifyCompiledSeed(seed, testNow);
+        expect(seed.calendarEventCount, greaterThan(0), reason: pack);
+        final timeline = seed.profileEntries!
+            .where((e) => e['kind'] == 'timeline')
+            .toList();
+        expect(timeline, isNotEmpty, reason: pack);
+        for (final card in timeline) {
+          final actions = (card['brief'] as Map)['actions'] as List?;
+          expect(actions, isNotNull, reason: '$pack/${card['key']}');
+          expect(actions, isNotEmpty, reason: '$pack/${card['key']}');
+        }
+        final convs = jsonDecode(seed.conversations)['conversations'] as List;
+        final mainMsgs =
+            (convs.firstWhere((c) => c['id'] == ConversationStore.mainId)['messages']
+                as List);
+        expect(
+          mainMsgs.where((m) => m['role'] == 'tool').length,
+          greaterThanOrEqualTo(6),
+          reason: pack,
+        );
+        if (testNow.hour == 21) {
+          final memory = LocalMemoryStore(_Memory(seed.memory));
+          await memory.open();
+          final life = LocalLife(_Memory(seed.life));
+          await life.open();
+          // ignore: avoid_print
+          print(
+            '$pack: ${seed.turns} turns (${seed.skipped} later), '
+            '${memory.active.length} memories, '
+            '${(life.life['todos'] as List).length} todos, '
+            '${seed.timelineCount} timeline, '
+            '${seed.diaryCount} diary, '
+            '${seed.artifactCount} artifacts, '
+            '${seed.scheduleCount} schedules, '
+            '${seed.calendarEventCount} calEvents',
+          );
+          life.dispose();
+        }
+      }
     }
     // A wrong NOVA_DEMO_PACKS must not pass by checking nothing.
     expect(compiled, greaterThan(0), reason: 'no pack found under $packs');
@@ -554,6 +821,21 @@ void main() {
           'context': {'life': true, 'web': false},
           'rule': {'kind': 'daily', 'time': '08:00'},
         },
+      ];
+    });
+    rejects('redacted_demo_tool', (s) {
+      (turns(s)['turns'] as List).first['tools'] = [
+        {'name': 'memory_remember'},
+      ];
+    });
+    rejects('bad_diary_mood', (s) {
+      s['diary'] = [
+        {'days_ago': -1, 'mood': 'ecstatic', 'text': '心情。'},
+      ];
+    });
+    rejects('bad_calendar_event', (s) {
+      s['calendar_events'] = [
+        {'title': '', 'day_offset': 0, 'clock': '10:00'},
       ];
     });
   });

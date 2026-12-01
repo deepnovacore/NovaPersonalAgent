@@ -269,8 +269,8 @@ class DevTestCasesPage extends StatelessWidget {
                   ),
                   subtitle: Text(
                     t(
-                      '新建独立空间，写入对话、记忆、待办、作品、定时任务及可选时间线/日记后切过去',
-                      'Creates a standalone Space with chats, memories, to-dos, artifacts, schedules, and optional timeline/diary',
+                      '新建独立空间，写入对话、记忆、待办、作品、定时任务、手机日程及可选时间线/日记后切过去',
+                      'Creates a standalone Space with chats, memories, to-dos, artifacts, schedules, phone calendar events, and optional timeline/diary',
                     ),
                     style: TextStyle(color: Nova.tertiary, fontSize: 12),
                   ),
@@ -414,6 +414,13 @@ Future<String?> Function() pickDemoSeed = () async {
 
 bool _importingDemoSeed = false;
 
+/// Syncs optional calendar events to the system calendar; replaced in tests.
+@visibleForTesting
+Future<({int created, int skipped, String? error})> Function(
+  List<DemoCalendarEvent> events,
+)
+syncDemoCalendar = syncDemoCalendarEvents;
+
 /// Reads a seed file, compiles it for today and opens it as a new Space.
 Future<void> importDemoSeed(
   BuildContext context,
@@ -445,6 +452,9 @@ Future<void> importDemoSeed(
       tell(t('灌入失败：$e', 'Seeding failed: $e'));
       return;
     }
+    final cal = seed.calendarEvents.isEmpty
+        ? (created: 0, skipped: 0, error: null)
+        : await syncDemoCalendar(seed.calendarEvents);
     tell(
       [
         [
@@ -460,7 +470,16 @@ Future<void> importDemoSeed(
             t('${seed.artifactCount} 件作品', '${seed.artifactCount} artifacts'),
           if (seed.scheduleCount > 0)
             t('${seed.scheduleCount} 条定时', '${seed.scheduleCount} schedules'),
+          if (cal.created > 0)
+            t('${cal.created} 条手机日程', '${cal.created} calendar events'),
+          if (cal.skipped > 0)
+            t(
+              '${cal.skipped} 条日程已存在跳过',
+              '${cal.skipped} calendar events already existed',
+            ),
         ].join(t('、', ', ')),
+        if (cal.error != null)
+          t('手机日历未写入（${cal.error}）', 'calendar not written (${cal.error})'),
         if (seed.skipped > 0)
           t(
             '${seed.skipped} 轮还没到时间，没写入',
