@@ -63,6 +63,7 @@ VoiceProvider createVoiceProvider(
             disableThinking: true,
           ),
           spoken: true,
+          uiLanguage: () => language == 'zh' ? 'zh' : 'en',
         ),
       ),
     },

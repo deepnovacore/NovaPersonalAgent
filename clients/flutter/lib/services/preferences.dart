@@ -1,4 +1,18 @@
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// The App language (`zh` or `en`) as saved in settings, else the system's. For code with no
+/// widget state of its own, such as background runs; the shell holds the live value.
+Future<String> savedAppLanguage() async {
+  final system = PlatformDispatcher.instance.locale.languageCode;
+  try {
+    final saved = Preferences(await SharedPreferences.getInstance());
+    return saved.language(system) == 'zh' ? 'zh' : 'en';
+  } catch (_) {
+    return system.startsWith('zh') ? 'zh' : 'en';
+  }
+}
 
 final class Preferences {
   Preferences(this.storage);
