@@ -187,3 +187,22 @@ test('personal memory page labels only the reported engine and defaults to gener
   v.unmount()
  }
 })
+
+test('a task error already on the orb card switches language with the interface',async()=>{
+ const {DesktopShell}=await import('../src/renderer/react/shell.tsx'),{createShellStore}=await import('../src/renderer/react/windows/store.ts')
+ const {DesktopTheme}=await import('../src/renderer/react/theme.tsx'),{createTaskBannerController}=await import('../src/renderer/task-banner.mjs'),{setLanguage}=await import('../src/renderer/locale.mjs')
+ dom.window.HTMLMediaElement.prototype.pause=function(){}
+ let fire:any=null
+ const banner=createTaskBannerController({send:()=>true,now:()=>0,schedule:(fn:any)=>{fire=fn;return 1},cancel:()=>{}})
+ banner.connect()
+ banner.receive({type:'executor.tasks',revision:1,active_project:'Nova',tasks:[{work_id:'a',executor:'codex',project:'Nova',title:'任务 a',phase:'working',summary:'正在验证',ts:1}]})
+ banner.action('open');fire()
+ const store=createShellStore({tasks:banner.state(),taskLayout:{taskHeightCss:120}} as any)
+ const v=render(<DesktopTheme transparent><DesktopShell store={store} api={{}} refs={{orb:React.createRef(),canvas:React.createRef(),video:React.createRef()}}/></DesktopTheme>)
+ try{
+  const error=()=>v.container.querySelector('#task-banner [data-error]')?.textContent
+  assert.equal(error(),'操作响应超时，请核对任务状态后重试。')
+  await act(async()=>setLanguage('en'))
+  assert.equal(error(),'The action timed out. Check the task status and try again.')
+ }finally{setLanguage('zh-CN');v.unmount()}
+})

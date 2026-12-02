@@ -2,7 +2,7 @@ import {PermissionCards} from '../windows/welcome';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FilePlus2, FolderPlus, Monitor, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Action, Card, Field, useCommand } from './controls';
-import { t } from '../../locale.mjs';
+import { t, message, shown } from '../../locale.mjs';
 import { DEFAULT_SKIN, MAX_SKIN_BYTES, importSkin, removeSkin, selectedSkin } from '../../orb-skins.mjs';
 import { createSkinVisual } from '../../orb-skin-visual.mjs';
 import { readDisplayPreferences, writeDisplayPreferences, subscribeDisplayPreferences } from '../../view-preferences.mjs';
@@ -72,14 +72,14 @@ catch {
  */
 export function KnowledgePanel({ api, view }: any) {
     const enabled = view.capabilities?.runtime?.modules?.knowledge?.enabled === true;
-    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState<string | null>(null), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false), [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState<unknown>(() => message('点击刷新查看知识库。')), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false), [confirmRemove, setConfirmRemove] = useState<string | null>(null);
     const epoch = useRef(0), lock = useRef(false);
     // Capture the new configuration before the toolbar can dispatch its first request.
     useLayoutEffect(() => {
         epoch.current++;
         setConfirmRemove(null);
         setState({});
-        setNote(t('点击刷新查看知识库。'));
+        setNote(message('点击刷新查看知识库。'));
         setTone('info');
         return () => { epoch.current++; };
     }, [enabled, view.embeddingProvider, view.embeddingModel]);
@@ -91,7 +91,7 @@ export function KnowledgePanel({ api, view }: any) {
         setConfirmRemove(null);
         let ok = false;
         setBusy(true);
-        setNote(t('处理中…'));
+        setNote(message('处理中…'));
         setTone('busy');
         try {
             if (['files', 'folder', 'url', 'reindex'].includes(input.action))
@@ -106,13 +106,13 @@ export function KnowledgePanel({ api, view }: any) {
             if (rev === epoch.current) {
                 setState(next);
                 const failures = (next.jobs ?? []).filter((job: any) => job.state === 'failed').length;
-                setNote(t('{0} 个来源{1}{2}', next.sources?.length ?? 0, next.fts === false ? t('；FTS5 不可用，已使用基础词法匹配（无相关性排序）。') : next.fts === true ? t('；FTS5 已启用。') : '', failures ? t('；{0} 个失败任务，请检查文件格式、敏感内容或服务连接后重试。', failures) : ''));
+                setNote(message('{0} 个来源{1}{2}', String(next.sources?.length ?? 0), next.fts === false ? message('；FTS5 不可用，已使用基础词法匹配（无相关性排序）。') : next.fts === true ? message('；FTS5 已启用。') : '', failures ? message('；{0} 个失败任务，请检查文件格式、敏感内容或服务连接后重试。', String(failures)) : ''));
                 setTone(failures ? 'warn' : 'info');
             }
         }
         catch {
             if (rev === epoch.current) {
-                setNote(t('知识库操作失败；请确认模块已启用、后端正在运行，或检查文档与服务连接。'));
+                setNote(message('知识库操作失败；请确认模块已启用、后端正在运行，或检查文档与服务连接。'));
                 setTone('error');
             }
         }
@@ -134,7 +134,7 @@ export function KnowledgePanel({ api, view }: any) {
             <input id="knowledge-url" type="url" maxLength={2048} aria-label={t('公开网页 URL')} placeholder={t('粘贴网页链接')} value={url} disabled={!enabled || busy} onChange={(event: any) => setUrl(event.target.value)}/>
             <Action id="knowledge-add-url" className="knowledge-action" disabled={!enabled || busy || !url.trim()} action={async () => { if (await run({ action: 'url', url })) setUrl(''); }}>{t('导入网页')}</Action>
         </div>
-        <p id="knowledge-status" className="knowledge-status" role="status" aria-live="polite" data-tone={tone}>{note ?? t('点击刷新查看知识库。')}</p>
+        <p id="knowledge-status" className="knowledge-status" role="status" aria-live="polite" data-tone={tone}>{shown(note)}</p>
         {sources.length ? <ul id="knowledge-sources">
             {sources.map((source: any) => {
                 const status = source.status === 'ready' ? 'ready' : source.status === 'failed' ? 'failed' : 'unknown';

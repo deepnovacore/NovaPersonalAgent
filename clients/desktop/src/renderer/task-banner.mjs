@@ -9,6 +9,12 @@ export const taskBackendLabel = task => task.backend_id === undefined ? null : B
 const RUNNING = new Set(['started', 'working'])
 const AUTO_HIDE = new Set(['completed', 'cancelled'])
 const PHASES = new Set([...RUNNING, ...AUTO_HIDE, 'failed', 'refused', 'unknown'])
+// Task errors are kept as these message sources and translated where shown, so a language
+// switch reaches an error that is already on screen.
+export const TASK_ERRORS = Object.freeze({
+  timeout: "操作响应超时，请核对任务状态后重试。", offline: "连接不可用，请稍后重试。",
+  not_running: "任务已结束，无法继续停止。", unavailable: "此任务的项目目录暂不可用。", failed: "操作未成功，请稍后重试。",
+})
 const STATUS = {get started() { return t("已开始") }, get working() { return t("进行中") }, get completed() { return t("已完成") }, get cancelled() { return t("已停止") }, get failed() { return t("执行失败") }, get refused() { return t("未执行") }, get unknown() { return t("结果待确认") }}
 
 export function parseTaskSnapshot(frame) {
@@ -102,12 +108,12 @@ export function createTaskBannerController({send, onChange = () => {}, now = Dat
     if (action === 'cancel') cancelling.add(item.work_id)
     const timer = schedule(() => {
       pending.delete(request_id); cancelling.delete(item.work_id)
-      errors.set(item.work_id, t("操作响应超时，请核对任务状态后重试。")); emit()
+      errors.set(item.work_id, TASK_ERRORS.timeout); emit()
     }, 10000)
     pending.set(request_id, {...request, timer})
     if (!send(request)) {
       cancel(timer); pending.delete(request_id); cancelling.delete(item.work_id)
-      errors.set(item.work_id, t("连接不可用，请稍后重试。"))
+      errors.set(item.work_id, TASK_ERRORS.offline)
     }
     emit(); return true
   }
@@ -118,7 +124,7 @@ export function createTaskBannerController({send, onChange = () => {}, now = Dat
       || !['opened', 'cancelling', 'not_running', 'unavailable', 'failed'].includes(result.status)) return false
     cancel(request.timer); pending.delete(result.request_id)
     if (result.status !== 'cancelling') cancelling.delete(result.work_id)
-    const error = {not_running: t("任务已结束，无法继续停止。"), unavailable: t("此任务的项目目录暂不可用。"), failed: t("操作未成功，请稍后重试。")}[result.status]
+    const error = Object.hasOwn(TASK_ERRORS, result.status) ? TASK_ERRORS[result.status] : undefined
     if (error) errors.set(result.work_id, error)
     emit(); return true
   }
@@ -170,7 +176,7 @@ export function mountTaskBanner({container, send, reserveArea, onChange = () => 
       set('[data-project]', backend === null ? task.project : `${task.project} · ${backend}`)
       set('[data-summary]', task.summary)
       set('[data-status]', !view.connected ? t("连接已断开") : task.cancelling ? t("正在停止") : STATUS[task.phase])
-      set('[data-error]', task.error)
+      set('[data-error]', task.error ? t(task.error) : '')
       card.querySelector('[data-summary]').hidden = !!task.error
       card.title = `${task.project} · ${task.title}`
       card.querySelector('[data-error]').hidden = !task.error

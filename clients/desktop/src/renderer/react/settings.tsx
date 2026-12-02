@@ -3,7 +3,7 @@ import {ExperienceSpacesPanel,useExperienceState} from './settings/experience-sp
 import React, { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@radix-ui/themes';
 import { Settings, Save, RefreshCw, Code2 } from 'lucide-react';
-import { t, currentLanguage, relocalize } from '../locale.mjs';
+import { t, currentLanguage, message, shown } from '../locale.mjs';
 import { createSettingsController, settingsButtonState } from '../settings-controller.mjs';
 import { SETTINGS_CATEGORIES, categoryTabForKey, isValidCategory, resolveCategory } from '../settings-categories.mjs';
 import { COMPATIBLE_STAGES, COMPATIBLE_FIELDS, COMPATIBLE_PRESETS, isEndpointSecret } from '../compatible-providers.mjs';
@@ -107,7 +107,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (writeOutcome.current?.rejected?.length)
             result.rejectedSecrets = writeOutcome.current.rejected;
         if (result.rejectedSecrets?.length)
-            setStatus(t('部分密钥未保存(含非法字符): {0}', result.rejectedSecrets.map((k: string) => t(SECRET_LABELS[k])).join('、')));
+            setStatus(message('部分密钥未保存(含非法字符): {0}', result.rejectedSecrets.map((k: string) => message(SECRET_LABELS[k]))) as any);
         return result;
     }
     finally {
@@ -474,7 +474,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         }
         return createElement(tag, p, ...children.map(renderNode));
     }
-    return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{relocalize(status)}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{navCategories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {
+    return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{shown(status)}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{navCategories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {
         e.preventDefault();
         setCategory(next);
         categoryButtons.current[next]?.focus();

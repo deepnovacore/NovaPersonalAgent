@@ -31,6 +31,18 @@ export function relocalize(text) {
   return sources.has(text) ? t(sources.get(text)) : text
 }
 
+/**
+ * A message kept in state as its source and values rather than as translated text, so it
+ * reads in whatever language is current when shown. Values may be messages too, or lists
+ * of them; render with shown().
+ */
+export function message(source, ...values) { return Object.freeze({source, values}) }
+export function shown(value) {
+  if (Array.isArray(value)) return value.map(shown).join(language === 'en' ? ', ' : '、')
+  if (value && typeof value === 'object' && typeof value.source === 'string') return t(value.source, ...value.values.map(shown))
+  return relocalize(value)
+}
+
 /** Window titles are "page · product"; each part is translated on its own. */
 export function translateTitle(source) {
   return String(source).split(' · ').map(part => t(part)).join(' · ')

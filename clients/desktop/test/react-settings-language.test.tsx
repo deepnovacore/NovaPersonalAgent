@@ -37,3 +37,27 @@ test('the real settings window switches language in place: its save status, titl
   assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'orb')
  } finally { v.unmount(); setLanguage('zh-CN') }
 })
+
+test('a partial-save warning composed before the language push is shown in the new language, labels included', async () => {
+ const view=base()
+ const api={get:async()=>view,onChanged:()=>()=>{},personalCommand:async()=>({settings:{},capabilities:{}}),feishuCommand:async()=>({available:false,configured:false}),voiceprint:async()=>({healthy:false}),
+  // Main commits the language and turns down two keys with invalid characters.
+  set:async(commit:any)=>base({...commit.settingsPatch,saved:true,restarted:false,rejectedSecrets:['dashscopeApiKey','doubaoBigmodelApiKey']})}
+ const bridge={settings:api,wakeWord:{activity(){}},camera:{requestPermission:async()=>({status:'granted'}),listDevices:async()=>[]}}
+ const v=render(<DesktopTheme><SettingsApp bridge={bridge}/></DesktopTheme>)
+ try {
+  await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'))
+  fireEvent.change(v.container.querySelector('#language')!,{target:{value:'en'}})
+  fireEvent.click(v.container.querySelector('#settings-save')!)
+  // The reply lands before the language push.
+  await waitFor(()=>assert.equal(v.container.querySelector('#status')?.textContent,'部分密钥未保存(含非法字符): DashScope、火山语音'))
+  await act(async()=>setLanguage('en'))
+  assert.equal(v.container.querySelector('#status')?.textContent,'Some keys not saved (invalid characters): DashScope, Volcengine Speech')
+  // The knowledge panel's note, set when it mounted, follows as well.
+  fireEvent.click(v.container.querySelector('#category-knowledge')!)
+  await waitFor(()=>assert.equal(v.container.querySelector('#knowledge-status')?.textContent,'Click Refresh to view the knowledge base.'))
+  await act(async()=>setLanguage('zh-CN'))
+  assert.equal(v.container.querySelector('#knowledge-status')?.textContent,'点击刷新查看知识库。')
+  assert.equal(v.container.querySelector('#status')?.textContent,'部分密钥未保存(含非法字符): DashScope、火山语音')
+ } finally { v.unmount(); setLanguage('zh-CN') }
+})
