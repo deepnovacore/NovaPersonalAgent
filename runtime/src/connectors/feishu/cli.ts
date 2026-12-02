@@ -7,8 +7,19 @@ export class FeishuAppNotConfigured extends Error { constructor() { super('Feish
 
 // Full command AND flag validation. No shell, arbitrary API, identity override or downloads.
 export function assertFeishuCommand(args: readonly string[]): void {
-  // The only raw endpoint allowed is read-only retrieval of one existing message.
   if (args[0] === 'api') {
+    if (args[2] === '/open-apis/im/v1/messages') {
+      if (args.length !== 9 || args[1] !== 'GET' || args[3] !== '--params' || args.slice(5).join(' ') !== '--as user --format json') throw new Error('Unsupported Feishu command');
+      const query = object(JSON.parse(args[4] ?? ''));
+      if (Object.keys(query).some(key => !['container_id_type','container_id','start_time','end_time','sort_type','page_size','page_token'].includes(key)) ||
+          query.container_id_type !== 'chat' || typeof query.container_id !== 'string' || !/^oc_[A-Za-z0-9_-]+$/u.test(query.container_id) ||
+          typeof query.start_time !== 'string' || !/^\d{1,12}$/u.test(query.start_time) ||
+          typeof query.end_time !== 'string' || !/^\d{1,12}$/u.test(query.end_time) ||
+          Number(query.end_time) < Number(query.start_time) || Number(query.end_time) - Number(query.start_time) > 86400 ||
+          query.sort_type !== 'ByCreateTimeAsc' || query.page_size !== 50 ||
+          (query.page_token !== undefined && (typeof query.page_token !== 'string' || !query.page_token || query.page_token.length > 4096))) throw new Error('Invalid Feishu message query');
+      return;
+    }
     if (args.length !== 7 || args[1] !== 'GET' || !/^\/open-apis\/im\/v1\/messages\/om_[A-Za-z0-9_-]+$/u.test(args[2] ?? '') || args.slice(3).join(' ') !== '--as user --format json') throw new Error('Unsupported Feishu command');
     return;
   }
@@ -21,6 +32,7 @@ export function assertFeishuCommand(args: readonly string[]): void {
     [['config', 'init'], { '--app-id': '*', '--app-secret-stdin': true, '--brand': 'feishu', '--new': true, '--lang': 'zh' }],
     [['im', '+chat-list'], { '--as': 'user', '--types': 'p2p,group', '--sort': 'active_time', '--format': 'json', '--page-size': '50', '--page-token': '*' }],
     [['im', '+chat-messages-list'], { '--as': 'user', '--chat-id': '*', '--start': '*', '--end': '*', '--order': '*', '--page-size': '50', '--page-token': '*', '--format': 'json', '--no-reactions': true }],
+    [['im', '+messages-mget'], { '--as': 'user', '--message-ids': '*', '--format': 'json', '--no-reactions': true }],
     [['im', '+messages-send'], { '--as': 'bot', '--user-id': '*', '--content': '*', '--msg-type': 'interactive', '--idempotency-key': '*', '--format': 'json' }],
     [['event', 'consume', 'card.action.trigger'], { '--as': 'bot', '--quiet': true, '--timeout': '0s', '--max-events': '0' }],
     [['event', 'stop'], { '--json': true, '--app-id': '*' }],
@@ -49,9 +61,14 @@ export function assertFeishuCommand(args: readonly string[]): void {
     'auth status': ['--json', '--verify'], 'auth logout': ['--json'],
     'im +chat-list': ['--as', '--types', '--sort', '--format', '--page-size'],
     'im +chat-messages-list': ['--as', '--chat-id', '--start', '--end', '--order', '--page-size', '--format', '--no-reactions'],
+    'im +messages-mget': ['--as', '--message-ids', '--format', '--no-reactions'],
     'im +messages-send': ['--as', '--user-id', '--content', '--msg-type', '--idempotency-key', '--format'],
     'event consume card.action.trigger': ['--as', '--quiet', '--timeout', '--max-events'], 'event stop': ['--json', '--app-id'],
   };
+  if (key === 'im +messages-mget') {
+    const ids = (args[args.indexOf('--message-ids') + 1] ?? '').split(',');
+    if (!seen.has('--message-ids') || ids.length > 50 || ids.some(id => !/^om_[A-Za-z0-9_-]{1,124}$/u.test(id))) throw new Error('Invalid Feishu message IDs');
+  }
   if (required[key]?.some((flag) => !seen.has(flag))) throw new Error('Missing Feishu command argument');
   if (key === 'im +chat-messages-list' && !['asc', 'desc'].includes(args[args.indexOf('--order') + 1]!)) throw new Error('Invalid Feishu message order');
   if (key === 'config init') {

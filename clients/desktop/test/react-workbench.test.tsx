@@ -29,6 +29,20 @@ test('React workbench preserves left chat and right workspace while keyboard tab
  assert.equal(document.getElementById('workbench-panel')!.getAttribute('aria-labelledby'),ideas.id)
  assert.equal(view.controller.selectedId,'chat:main')
 })
+test('proactive work appears as one 工作 tab only when the runtime offers orchestration',async()=>{
+ const {view}=await mount()
+ const root=document.getElementById('personal-workspace')!
+ assert.equal(root.querySelector('[data-page="work"]'),null)
+ const {createFixture}=await import('../src/renderer/react/orchestration/fixture.ts')
+ const fixture=createFixture('empty')
+ try{await act(async()=>view.receive({...personalState(2),orchestration:fixture.snapshot()}))}finally{fixture.dispose()}
+ const tabs=[...root.querySelectorAll('[role="tab"][data-page]')].map(tab=>tab.getAttribute('data-page'))
+ assert.deepEqual(tabs.slice(0,2),['timeline','work'])
+ await act(async()=>fireEvent.click(root.querySelector('[data-page="work"]')!))
+ const sub=[...root.querySelectorAll('[aria-label="工作类型"] [role="tab"]')].map(tab=>tab.textContent)
+ assert.deepEqual(sub,['飞书','智能体','工作区','规则'])
+ assert.equal(root.querySelector('[aria-label="工作类型"] [role="tab"]')!.getAttribute('aria-selected'),'true')
+})
 test('controller updates preserve focused composer text, and disconnect retains the draft',async()=>{
  const {view}=await mount(),draft=document.querySelector<HTMLTextAreaElement>('[aria-label="消息草稿"]')!
  await act(async()=>fireEvent.change(draft,{target:{value:'未发送的草稿'}}))
