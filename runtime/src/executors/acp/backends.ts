@@ -6,7 +6,7 @@ export type {AcpBackendId} from '../../config/coding-backends.js'
 
 /** Launch facts for one ACP backend. Codex is not listed: it keeps the native app-server transport. */
 export interface AcpBackendDefinition {
-  readonly id: AcpBackendId
+  readonly id: AcpBackendId | 'codex'
   readonly displayName: string
   readonly packageName: string
   /** Published launch-contract baseline, not a claim of live acceptance. */
@@ -42,7 +42,8 @@ export const ACP_BACKENDS: readonly AcpBackendDefinition[] = Object.freeze(defin
   limitations: Object.freeze(backend.limitations),
 })))
 
-export function acpBackend(id: AcpBackendId): AcpBackendDefinition {
+export function acpBackend(id: AcpBackendId | 'codex'): AcpBackendDefinition {
+  if(id==='codex')return {id:'codex',displayName:'Codex ACP',packageName:'@agentclientprotocol/codex-acp',packageVersion:'2.5.0',command:'codex-acp',perToolApproval:true,mcpInjection:true,limitations:['Orchestration adapter only; ordinary coding retains native app-server routing.']}
   const backend = ACP_BACKENDS.find(candidate => candidate.id === id)
   if (backend === undefined) throw new Error('Unknown ACP backend')
   return backend
@@ -58,7 +59,8 @@ const PLATFORM_ENV = [
 ]
 
 // No wildcard prefixes: provider keys belong only to the explicitly selected backend.
-export const ACP_BACKEND_ENV: Readonly<Record<AcpBackendId, readonly string[]>> = Object.freeze({
+export const ACP_BACKEND_ENV: Readonly<Record<AcpBackendId | 'codex', readonly string[]>> = Object.freeze({
+  codex: ['CODEX_PATH'],
   opencode: ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR'],
   codebuddy: ['CODEBUDDY_API_KEY', 'CODEBUDDY_BASE_URL'],
   pi: ['PI_CODING_AGENT_DIR', 'PI_ACP_ENABLE_EMBEDDED_CONTEXT'],
@@ -66,13 +68,14 @@ export const ACP_BACKEND_ENV: Readonly<Record<AcpBackendId, readonly string[]>> 
 })
 
 export interface AcpLaunchInput {
-  readonly backendId: AcpBackendId
+  readonly backendId: AcpBackendId | 'codex'
   readonly cwd: string
   /** Already approved/discovered by the host; never a shell command or package spec. */
   readonly binaryPath?: string
   /** Native Pi executable behind its ACP adapter. */
   readonly parentExecutable?: string
   readonly permissionMode: 'ask' | 'full'
+  readonly workerApproval?: boolean
   readonly env: NodeJS.ProcessEnv
 }
 
@@ -103,9 +106,21 @@ export function resolveAcpLaunch(input: AcpLaunchInput, platform: NodeJS.Platfor
   result.PWD = input.cwd
   let args: readonly string[] = []
   switch (backend.id) {
+    case 'codex':
+      result.INITIAL_AGENT_MODE = 'read-only'
+      result.CODEX_CONFIG = JSON.stringify({approval_policy:'on-request',sandbox_mode:'read-only',mcp_servers:{}})
+      break
     case 'opencode':
       args = ['acp']
       result.OPENCODE_PERMISSION = JSON.stringify({'*': input.permissionMode === 'full' ? 'allow' : 'ask'})
+      if(input.workerApproval){
+        // V2 ACP owns a private server; this inline agent never edits global config.
+        delete result.OPENCODE_PERMISSION
+        delete result.OPENCODE_CONFIG
+        delete result.OPENCODE_CONFIG_DIR
+        result.OPENCODE_CONFIG_PROJECT_DISABLE='true'
+        result.OPENCODE_CONFIG_CONTENT=JSON.stringify({default_agent:'orch-worker',agents:{'orch-worker':{mode:'primary',description:'Locally approved orchestration worker',permissions:[{action:'*',resource:'*',effect:'ask'},{action:'subagent',resource:'*',effect:'deny'}]}},permissions:[{action:'*',resource:'*',effect:'ask'}]})
+      }
       break
     case 'codebuddy':
       args = ['--acp', ...(input.permissionMode === 'full' ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'default'])]
@@ -119,6 +134,7 @@ export function resolveAcpLaunch(input: AcpLaunchInput, platform: NodeJS.Platfor
       break
   }
   if (platform === 'win32') {
+    if(backend.id==='codex')throw new Error('Codex ACP Windows launch is not verified')
     const launch = resolveWindowsAcpLaunch(backend, input.binaryPath, args, input.env)
     if (backend.id === 'codebuddy') verifyWindowsCodebuddyRecovery(launch.args[0] ?? '')
     // Pi's native RPC child also needs the standard npm prefix when it is absent from PATH.

@@ -192,6 +192,7 @@ const rows: readonly Row[] = [
   ['DEVELOPER_DIR', 'host_private', false, false, null, 'Host Xcode developer directory used when binding an iOS Simulator.', '绑定 iOS 模拟器时使用的宿主 Xcode 开发者目录。'],
   ['CODEX_HOME', 'host_private', false, false, null, 'Host Codex credential home.', '主机 Codex 凭据目录。'],
   ['HOME', 'host_private', false, false, null, 'Host home directory.', '主机用户目录。'],
+  ['TMPDIR', 'host_private', false, false, null, 'Host temporary directory passed to the ACP process guardian.', '传给 ACP 进程守护的主机临时目录。'],
   ['BROWSER_ENGINE', 'browser', false, true, 'chromium', 'Managed engine: chromium, firefox or webkit.', '专用引擎：chromium、firefox 或 webkit。'],
   ['BROWSER_URL', 'browser', false, true, null, 'Explicit starting URL; HTTPS or localhost HTTP.', '明确的起始 URL；HTTPS 或本机 HTTP。'],
   ['BROWSER_HEADLESS', 'browser', false, true, 'true', 'Run the dedicated browser without occupying the foreground.', '专用浏览器是否在后台运行。'],
