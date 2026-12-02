@@ -527,6 +527,17 @@ class ToolRegistry {
     return catalog.available([for (final t in _definitions) t.name]);
   }
 
+  /// Names of built-in skills whose tools this registry has but the user
+  /// switched off, so the model can say so instead of trying another way.
+  List<String> get switchedOffSkills {
+    final catalog = _skills;
+    if (catalog == null) return const [];
+    return [
+      for (final s in catalog.all([for (final t in _definitions) t.name]))
+        if (!s.custom && catalog.isDisabled(s.id)) s.name,
+    ];
+  }
+
   /// Wire names of tools held back until their skill is in [loaded].
   Set<String> lockedTools(Set<String> loaded) {
     final skills = availableSkills;

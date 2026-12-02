@@ -107,10 +107,18 @@ const mcpSkillBody = _maps1;
 
 /// The one-line-per-skill catalog appended to the prompt. Stays the same
 /// while the available skills do, so the prefix cache holds across turns.
-String skillCatalogBlock(Iterable<({String id, String description})> skills) {
+String skillCatalogBlock(
+  Iterable<({String id, String description})> skills, {
+  Iterable<String> off = const [],
+}) {
   final lines = [for (final s in skills) '- ${s.id}: ${s.description}'];
-  if (lines.isEmpty) return '';
-  return '\n\nSome tools are loaded on demand. Before using one of these, call skill_read with its name; its instructions come back and its tools are offered from the next step:\n${lines.join('\n')}';
+  final offNames = off.toList();
+  return [
+    if (lines.isNotEmpty)
+      '\n\nSome tools are loaded on demand. Before using one of these, call skill_read with its name; its instructions come back and its tools are offered from the next step:\n${lines.join('\n')}',
+    if (offNames.isNotEmpty)
+      '\n\nThe user switched off ${offNames.join(', ')} in Settings > Skills. If asked for something that needs it, say it is off and that it can be turned on there; do not work around it.',
+  ].join();
 }
 
 // The iPhone's device_run_task only changes Calendar and Reminders, so the

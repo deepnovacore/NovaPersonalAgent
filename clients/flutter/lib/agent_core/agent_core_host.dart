@@ -693,13 +693,15 @@ class AgentCoreHost extends ChangeNotifier {
       // the skill_read result instead.
       final systemPrompt = buildSystemPrompt(
         PromptFeatures.fromTools(advertised),
-        skillCatalog:
-            advertised.any((e) => e['function']['name'] == 'skill_read')
-            ? skillCatalogBlock([
-                for (final s in tools!.registry.availableSkills)
-                  (id: s.id, description: s.description),
-              ])
-            : '',
+        skillCatalog: offerable.isEmpty
+            ? ''
+            : skillCatalogBlock([
+                if (advertised.any(
+                  (e) => e['function']['name'] == 'skill_read',
+                ))
+                  for (final s in tools!.registry.availableSkills)
+                    (id: s.id, description: s.description),
+              ], off: tools!.registry.switchedOffSkills),
       );
       final turnTime = _localMinute(DateTime.now());
       // Personal reads that are new to a lane remove web_search and web_fetch

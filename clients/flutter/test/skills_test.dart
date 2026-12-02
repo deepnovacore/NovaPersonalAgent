@@ -237,7 +237,7 @@ void main() {
     );
     await host.send(
       id,
-      'Summarise this\n\n${localAttachmentHeader}/workspace/a.pdf',
+      'Summarise this\n\n$localAttachmentHeader/workspace/a.pdf',
       approve: (_) async => true,
     );
     expect(model.offered[0], contains('file_read'));
@@ -317,6 +317,33 @@ void main() {
     }
   });
 
+  test('switched-off built-ins are named to the model', () async {
+    final model = _Model([]);
+    final (host, _, id) = await _host(
+      model,
+      _registry(skills: SkillCatalog(disabled: () => {'browser'})),
+    );
+    await host.send(id, 'Open the site', approve: (_) async => true);
+    expect(model.systems[0], contains('switched off Browser'));
+  });
+
+  test('skillDraft fills what the file gives and flags mentioned files', () {
+    final draft = skillDraft(
+      utf8.encode(
+        '---\nname: paper-digest\n---\n\nRead it.\n\nFor the full text, run scripts/fetch.py; see https://example.com/a/b.html.',
+      ),
+      'SKILL.md',
+    )!;
+    expect(draft.name, 'paper-digest');
+    expect(draft.description, '');
+    expect(draft.files, ['scripts/fetch.py']);
+    final plain = skillDraft(utf8.encode('Short and warm.'), 'email-tone.md')!;
+    expect(plain.name, 'email-tone');
+    expect(skillDraft(utf8.encode('x'), 'SKILL.md')!.name, '');
+    expect(skillDraft([0xff, 0xfe, 0x00], 'a.md'), isNull);
+    expect(firstSentence('## Steps\n\n1. 第一句给结论：它解决了什么。'), '第一句给结论');
+  });
+
   group('SkillStore', () {
     late Directory dir;
     late SkillStore store;
@@ -327,59 +354,71 @@ void main() {
     });
     tearDown(() => dir.delete(recursive: true));
 
-    test('imports a SKILL.md and reloads it from disk', () async {
-      await store.import(
-        '---\nname: "Email tone"\ndescription: how I write\ntools: browser_\n---\n\nShort and warm.',
+    test('saves a SKILL.md and reloads it from disk in order', () async {
+      await store.save(name: 'Zeta', description: '', body: 'Last one. More.');
+      await store.save(
+        name: 'Email tone',
+        description: 'how I write',
+        body: 'Short and warm.',
       );
       final again = SkillStore(root: () async => dir);
       await again.load();
-      expect(again.custom.single.id, 'email-tone');
-      expect(again.custom.single.body, 'Short and warm.');
-      expect(again.custom.single.tools, isEmpty);
+      expect(again.custom.map((s) => s.id), ['zeta', 'email-tone']);
+      expect(again.custom.first.description, 'Last one');
+      expect(again.custom.last.tools, isEmpty);
     });
 
-    test(
-      'rejects duplicates, built-in names, oversize and missing frontmatter',
-      () async {
-        await store.save(name: 'Notes', description: '', body: 'x');
-        Future<void> rejects(Future<void> f, SkillProblem p) => expectLater(
-          f,
-          throwsA(isA<SkillRejected>().having((e) => e.problem, 'problem', p)),
-        );
-        await rejects(
-          store.save(name: 'notes', description: '', body: 'y'),
-          SkillProblem.duplicate,
-        );
-        await rejects(
-          store.save(name: 'Browser', description: '', body: 'y'),
-          SkillProblem.duplicate,
-        );
-        await rejects(
-          store.save(
-            name: 'Big',
-            description: '',
-            body: 'a' * (customSkillBodyLimit + 1),
-          ),
-          SkillProblem.tooLong,
-        );
-        await rejects(
-          store.import('no frontmatter'),
-          SkillProblem.noFrontmatter,
-        );
-        expect(store.custom.length, 1);
-      },
-    );
-
-    test('removing returns the skill so it can be restored', () async {
-      await store.save(name: '中文 技能', description: 'd', body: 'b');
-      final removed = await store.remove(store.custom.single.id);
-      expect(store.custom, isEmpty);
-      await store.save(
-        name: removed!.name,
-        description: removed.description,
-        body: removed.body,
+    test('rejects duplicates, built-in names and oversize', () async {
+      await store.save(name: 'Notes', description: '', body: 'x');
+      Future<void> rejects(Future<void> f, SkillProblem p) => expectLater(
+        f,
+        throwsA(isA<SkillRejected>().having((e) => e.problem, 'problem', p)),
       );
-      expect(store.custom.single.id, '中文-技能');
+      await rejects(
+        store.save(name: 'notes', description: '', body: 'y'),
+        SkillProblem.duplicate,
+      );
+      await rejects(
+        store.save(name: 'Browser', description: '', body: 'y'),
+        SkillProblem.duplicate,
+      );
+      await rejects(
+        store.save(
+          name: 'Big',
+          description: '',
+          body: 'a' * (customSkillBodyLimit + 1),
+        ),
+        SkillProblem.tooLong,
+      );
+      expect(store.check('Notes', 'y', replacing: 'notes'), isNull);
+      expect(store.custom.length, 1);
+    });
+
+    test('undo puts a deleted skill back in its place and state', () async {
+      for (final n in ['A', 'B', 'C']) {
+        await store.save(name: n, description: '', body: n);
+      }
+      await store.setEnabled('b', false);
+      final (skill, index) = (await store.remove('b'))!;
+      expect(store.custom.map((s) => s.id), ['a', 'c']);
+      await store.save(
+        name: skill.name,
+        description: skill.description,
+        body: skill.body,
+        at: index,
+      );
+      expect(store.custom.map((s) => s.id), ['a', 'b', 'c']);
+      expect(store.isEnabled('b'), isFalse);
+    });
+
+    test('editing keeps the place and moves the switch state', () async {
+      await store.save(name: 'A', description: '', body: 'a');
+      await store.save(name: 'B', description: '', body: 'b');
+      await store.setEnabled('a', false);
+      await store.save(name: 'A2', description: '', body: 'a', replacing: 'a');
+      expect(store.custom.map((s) => s.id), ['a2', 'b']);
+      expect(store.isEnabled('a2'), isFalse);
+      expect(Directory('${dir.path}/a').existsSync(), isFalse);
     });
 
     test('switching off persists', () async {
