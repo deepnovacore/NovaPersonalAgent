@@ -98,6 +98,30 @@ void main() {
     expect(prompt, contains('uri.amap.com/navigation'));
   });
 
+  test('Apple Maps is the first choice where both map sources exist', () {
+    final both = PromptFeatures.fromTools([
+      _tool('maps_search'),
+      _tool('mcp_amap_search'),
+    ]);
+    expect(both.appleMaps, isTrue);
+    final prompt = buildSystemPrompt(both);
+    expect(prompt, contains('Apple Maps is the first choice'));
+    // The Amap hand-off line stays for the Amap-only case; this one decides
+    // when both exist, so it comes later.
+    expect(
+      prompt.indexOf('Apple Maps is the first choice'),
+      greaterThan(prompt.indexOf('uri.amap.com/navigation')),
+    );
+    final only = buildSystemPrompt(
+      PromptFeatures.fromTools([_tool('mcp_amap_search')]),
+    );
+    expect(only, isNot(contains('Apple Maps is the first choice')));
+    expect(
+      buildSystemPrompt(PromptFeatures.fromTools([_tool('maps_search')])),
+      isNot(contains('uri.amap.com')),
+    );
+  });
+
   test('features follow the real registries', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);

@@ -91,8 +91,8 @@ const _libraryKind = {
   'enum': ['songs', 'albums', 'playlists'],
 };
 
-/// Apple Music. Starting, pausing and seeking change what the phone plays,
-/// so each is confirmed on screen.
+/// Apple Music. Starting a track is confirmed on screen; pausing and seeking
+/// are the user's own plain commands and run at once.
 final musicToolDefinitions = [
   ToolDefinition(
     'music.library',
@@ -130,13 +130,7 @@ final musicToolDefinitions = [
     ),
     alwaysConfirm: true,
   ),
-  ToolDefinition(
-    'music.pause',
-    'write',
-    false,
-    _object({}),
-    alwaysConfirm: true,
-  ),
+  ToolDefinition('music.pause', 'write', false, _object({})),
   ToolDefinition(
     'music.seek',
     'write',
@@ -147,7 +141,6 @@ final musicToolDefinitions = [
       },
       ['seconds'],
     ),
-    alwaysConfirm: true,
   ),
 ];
 
@@ -216,10 +209,9 @@ final appleToolDescriptions = {
       'What the system music player is doing now: playing or paused, the current track and position. ${_tail('music')}',
   'music.play':
       'Play one item by the id music_library or music_catalog_search returned (a song, album or playlist). The user confirms on screen first. started false means the request was sent but nothing is playing yet (for example no subscription); say so rather than claiming it plays. ${_tail('music')}',
-  'music.pause':
-      'Pause the system music player. The user confirms on screen first. ${_tail('music')}',
+  'music.pause': 'Pause the system music player. ${_tail('music')}',
   'music.seek':
-      'Move the current track to a position in seconds. The user confirms on screen first. ${_tail('music')}',
+      'Move the current track to a position in seconds. ${_tail('music')}',
   'alarms.create':
       'Set a one-time alarm that rings even when the phone is silent. fire_date is an ISO 8601 time with its UTC offset, for example 2026-12-03T07:30:00+08:00, and must be in the future; work it out from the current date and time you were given, and ask if the time is unclear. title is the label shown when it rings. operation_id is a fresh unique string you make up for this request (8 to 80 letters, digits, - or _); reuse the same one only to retry the same request. This does not touch alarms in the Clock app, repeats or snoozes. The user confirms on screen first, so do not ask in chat. Never retry a result that is not clearly failed with a new operation_id. ${_tail('alarms')} With alarms_unsupported, say alarms need iOS 26.',
   'alarms.list':

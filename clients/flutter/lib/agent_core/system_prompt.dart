@@ -14,6 +14,7 @@ class PromptFeatures {
     this.deviceTask = false,
     this.web = false,
     this.maps = false,
+    this.appleMaps = false,
   });
 
   /// Everything on: the prompt as it was before it was split.
@@ -25,7 +26,9 @@ class PromptFeatures {
       phoneApps = true,
       deviceTask = true,
       web = true,
-      maps = true;
+      maps = true,
+      // Not part of the prompt as it was before it was split.
+      appleMaps = false;
 
   factory PromptFeatures.fromTools(Iterable<Map<String, dynamic>> wire) {
     final functions = [
@@ -56,6 +59,7 @@ class PromptFeatures {
       deviceTask: names.contains('device_run_task'),
       web: names.contains('web_search') || names.contains('browser_navigate'),
       maps: names.any((n) => n is String && n.startsWith('mcp_')),
+      appleMaps: names.contains('maps_search'),
     );
   }
 
@@ -66,7 +70,8 @@ class PromptFeatures {
       phoneApps,
       deviceTask,
       web,
-      maps;
+      maps,
+      appleMaps;
 }
 
 /// The system prompt for a turn with tools. With [PromptFeatures.all] it is
@@ -88,6 +93,7 @@ String buildSystemPrompt(PromptFeatures f) => [
   _core3,
   if (f.web) _web1,
   if (f.maps) _maps1,
+  if (f.appleMaps) _appleMaps1,
   if (f.calendarWrite) _calendarWrite1,
   _core4,
   if (f.deviceTask) _deviceTask2,
@@ -140,6 +146,10 @@ const _web1 =
 
 const _maps1 =
     'When registered, tools whose names start with mcp_ are remote lookups such as maps: use them for places, routes, travel time and weather, before opening the browser. A lookup that fails changed nothing; say what could not be looked up. When a maps lookup gave a place the user will go to, end the reply with one link on its own line, built only from the returned name and coordinates: https://uri.amap.com/navigation?to=<longitude>,<latitude>,<url-encoded name>&mode=car&callnative=1 (or https://uri.amap.com/marker?position=<longitude>,<latitude>&name=<url-encoded name>&callnative=1 to just show it); never invent coordinates. ';
+
+// After _maps1, so where both are registered this one decides.
+const _appleMaps1 =
+    'When maps_search is registered, Apple Maps is the first choice for places, addresses and routes (maps_search, maps_geocode, maps_directions). Use mcp_ lookups only for what Apple Maps cannot answer (weather, transit times, or a place it did not find), and say so if you fall back. To take the user somewhere, call maps_open instead of writing an Amap link. ';
 
 const _calendarWrite1 =
     'When the user asks for a calendar event with a place or a reminder time, pass them as location and alarm_minutes. ';

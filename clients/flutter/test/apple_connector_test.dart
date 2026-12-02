@@ -196,40 +196,45 @@ void main() {
     expect(names.any((n) => n.startsWith('music.')), isFalse);
   });
 
-  test('what leaves Nova or changes the phone is confirmed every time', () {
-    final registry = _registry(
-      maps: (tool, args) async => {},
-      music: (tool, args) async => {},
-      alarms: (tool, args) async => {},
-    );
-    final confirmed = {
-      for (final tool in registry.definitions)
-        if (tool.alwaysConfirm) tool.name,
-    };
-    expect(confirmed.where((n) => n.startsWith(RegExp('maps|music|alarms'))), {
-      'maps.open',
-      'music.play',
-      'music.pause',
-      'music.seek',
-      'alarms.create',
-      'alarms.cancel',
-    });
-    for (final read in [
-      'maps.search',
-      'maps.geocode',
-      'maps.directions',
-      'music.library',
-      'music.catalog_search',
-      'music.state',
-      'alarms.list',
-    ]) {
-      expect(
-        registry.definitions.firstWhere((e) => e.name == read).risk,
-        'read',
+  test(
+    'what leaves Nova, starts playing or sets an alarm is confirmed every time',
+    () {
+      final registry = _registry(
+        maps: (tool, args) async => {},
+        music: (tool, args) async => {},
+        alarms: (tool, args) async => {},
       );
-      expect(confirmed, isNot(contains(read)));
-    }
-  });
+      final confirmed = {
+        for (final tool in registry.definitions)
+          if (tool.alwaysConfirm) tool.name,
+      };
+      expect(
+        confirmed.where((n) => n.startsWith(RegExp('maps|music|alarms'))),
+        {'maps.open', 'music.play', 'alarms.create', 'alarms.cancel'},
+      );
+      // The user's own plain commands: they change the phone but run at once.
+      for (final plain in ['music.pause', 'music.seek']) {
+        final tool = registry.definitions.firstWhere((e) => e.name == plain);
+        expect(tool.risk, 'write');
+        expect(tool.alwaysConfirm, isFalse);
+      }
+      for (final read in [
+        'maps.search',
+        'maps.geocode',
+        'maps.directions',
+        'music.library',
+        'music.catalog_search',
+        'music.state',
+        'alarms.list',
+      ]) {
+        expect(
+          registry.definitions.firstWhere((e) => e.name == read).risk,
+          'read',
+        );
+        expect(confirmed, isNot(contains(read)));
+      }
+    },
+  );
 
   test('a tool call reaches its connector under the short tool name', () async {
     final seen = <String>[];
