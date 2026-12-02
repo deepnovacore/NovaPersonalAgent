@@ -5,24 +5,50 @@
    map their local names (--accent, --surface…) onto these; nothing else should
    introduce an accent colour. Text pairs keep at least 4.5:1 in both themes. */
 :root{
- --nova-canvas:#f7f8fa;--nova-surface:#ffffff;--nova-inset:#eef1f5;--nova-line:#dde2ea;--nova-line-strong:#c9d0da;
- --nova-ink:#1b2027;--nova-ink-dim:#5c6570;--nova-ink-faint:#646d78;
- --nova-accent:#2f62de;--nova-accent-hover:#2251c6;--nova-accent-press:#173fa4;--nova-on-accent:#ffffff;--nova-accent-wash:#e4edfe;--nova-accent-ink:#2251c6;
+ --nova-canvas:#f7f8fa;--nova-page:#ffffff;--nova-surface:#ffffff;--nova-cell:#f3f5f8;--nova-inset:#eef1f5;--nova-line:#dde2ea;--nova-line-strong:#c9d0da;
+ --nova-ink:#1b2027;--nova-ink-dim:#4f5863;--nova-ink-faint:#656e79;
+ --nova-accent:#2f62de;--nova-accent-hover:#2251c6;--nova-accent-press:#173fa4;--nova-on-accent:#ffffff;--nova-accent-wash:#e4edfe;--nova-accent-ink:#1f4fc4;
  --nova-voice:#5a5fd6;--nova-on-voice:#ffffff;--nova-voice-wash:#ecedfd;
- --nova-star:#f29a1f;--nova-star-ink:#884d07;--nova-star-wash:#fff1dc;
+ --nova-star:#f29a1f;--nova-star-ink:#884d07;--nova-star-wash:#fff1dc;--nova-amber:#884d07;
  --nova-user-mark:#e8664f;
  --nova-ok:#1e7a3a;--nova-ok-wash:#e6f4ea;--nova-danger:#b42318;--nova-danger-wash:#fdecea;--nova-on-danger:#ffffff;
  --nova-plate:#fefbf2;
+ /* Timeline insight cards keep the shared kind-tone contract (kind-tone-palette.json). */
+ --nova-insight-ink:#2251c6;--nova-insight-wash:#e4edfe;
+ --nova-ground-cool:#e8f0f9;--nova-ground-warm:#f7efe5;
+ --nova-ground:linear-gradient(180deg,var(--nova-ground-cool) 0%,var(--nova-page) 46%,var(--nova-ground-warm) 100%);
+ /* Radii by layer, as NovaRadius: controls 8, panels 12, bubbles 18, sheets 24. */
+ --nova-radius-control:8px;--nova-radius-panel:12px;--nova-radius-bubble:18px;--nova-radius-sheet:24px;--nova-radius-tail:6px;
+ /* Surface levels, as novaSurface/novaFloating: height says how much a surface wants the reader now. */
+ --nova-level-settled:none;
+ --nova-level-resting:0 1px 2px rgba(0,0,0,.03),0 4px 12px -4px rgba(0,0,0,.05);
+ --nova-level-lifted:0 1px 3px rgba(0,0,0,.04),0 6px 18px -6px rgba(0,0,0,.08);
+ --nova-level-floating:0 4px 16px rgba(0,0,0,.07);
+ /* Material: a 1px top highlight, a hairline rim and a recessed well; desktop-only finish on the same levels. */
+ --nova-highlight:inset 0 1px 0 rgba(255,255,255,.9);
+ --nova-rim:rgba(221,226,234,.9);
+ --nova-well:inset 0 1px 2px rgba(20,30,50,.06);
+ --nova-process:rgba(27,32,39,.05);
 }
 @media(prefers-color-scheme:dark){:root{
- --nova-canvas:#0f1216;--nova-surface:#171b21;--nova-inset:#1e232b;--nova-line:#2a313b;--nova-line-strong:#3a4350;
- --nova-ink:#e6e9ee;--nova-ink-dim:#9aa4b1;--nova-ink-faint:#85909e;
- --nova-accent:#6b9cff;--nova-accent-hover:#8ab0ff;--nova-accent-press:#4f86f5;--nova-on-accent:#0b1220;--nova-accent-wash:#1a2742;--nova-accent-ink:#9ebdfd;
+ --nova-canvas:#0f1216;--nova-page:#0f1216;--nova-surface:#171b21;--nova-cell:#171b21;--nova-inset:#1e232b;--nova-line:#2a313b;--nova-line-strong:#3a4350;
+ --nova-ink:#e6e9ee;--nova-ink-dim:#a7b0bc;--nova-ink-faint:#8691a0;
+ --nova-accent:#6b9cff;--nova-accent-hover:#8fb3ff;--nova-accent-press:#4f86f5;--nova-on-accent:#0b1220;--nova-accent-wash:rgba(107,156,255,.16);--nova-accent-ink:#a9c4ff;
  --nova-voice:#818cf8;--nova-on-voice:#0b1220;--nova-voice-wash:#23244a;
- --nova-star:#f2a93b;--nova-star-ink:#f2b54f;--nova-star-wash:#2e2414;
+ --nova-star:#f2a93b;--nova-star-ink:#f2b54f;--nova-star-wash:#2e2414;--nova-amber:#f2a93b;
  --nova-user-mark:#f07a64;
  --nova-ok:#4cc27a;--nova-ok-wash:#13281b;--nova-danger:#ff7b72;--nova-danger-wash:#34181a;--nova-on-danger:#1a0b0b;
+ --nova-insight-ink:#9ebdfd;--nova-insight-wash:#1a2742;
+ --nova-ground-cool:#162331;--nova-ground-warm:#231d25;
+ --nova-level-resting:0 1px 2px rgba(0,0,0,.18),0 4px 12px -4px rgba(0,0,0,.3);
+ --nova-level-lifted:0 1px 3px rgba(0,0,0,.22),0 6px 18px -6px rgba(0,0,0,.4);
+ --nova-level-floating:0 4px 16px rgba(0,0,0,.3);
+ --nova-highlight:inset 0 1px 0 rgba(255,255,255,.05);
+ --nova-rim:rgba(42,49,59,.9);
+ --nova-well:inset 0 1px 2px rgba(0,0,0,.35);
+ --nova-process:rgba(230,233,238,.07);
 }}
+@media(prefers-contrast:more){:root{--nova-rim:var(--nova-line-strong);--nova-highlight:none}}
 /* Radix accent = Nova blue. Radix defines --blue-* on .light/.dark; the theme
    root and its portals carry `radix-themes light|dark`, so this wins everywhere. */
 .radix-themes.light{
@@ -666,16 +692,26 @@ body.nova-window-settings footer {
 .workbench .rt-Button { min-height: 30px; border-radius: 8px; font-weight: 550; }
 .workbench .rt-Button.page-add { background: var(--accent); color: var(--accent-ink, #fff); border-color: transparent; }
 
-/* ── Conversation: messages and composer ───────────────────────────────────
-   Your messages are blue-washed bubbles with no name label; Nova's replies sit
-   directly on the page with the avatar and name only at the start of a run.
-   Delivery problems show beside your bubble with the reason and a way to
-   resend. The composer grows with its text and has no resize grip. Loaded
-   last, so these rules settle the older layered composer/message sheets. */
-.workbench .chat-history{padding:24px 28px 12px;gap:20px}
-.workbench .message{font-size:15px;line-height:1.75}
-.workbench .message.user{width:auto;max-width:min(78%,620px);padding:0;background:none;border-radius:0;align-items:flex-end;gap:6px}
-.workbench .message.user>.message-body{padding:10px 16px;border-radius:18px 18px 6px 18px;background:var(--accent-wash);color:var(--ink);overflow-wrap:anywhere}
+/* ── Conversation: messages and composer (Nova kit) ─────────────────────────
+   Same language as the phone: the window stands on the cool-to-warm ground;
+   your messages are wash-blue bubbles (tail bottom-right), Nova's replies are
+   resting white cards (tail bottom-left) with the avatar and name only at the
+   start of a run; tool steps are process chips above the card. The composer
+   is a tray: a recessed base holding a raised writing page and a tool row.
+   Nothing here draws a grey outline to make a shape. Loaded last. */
+.workbench{background:var(--nova-ground)}
+.workbench .nova-column,.workbench .workspace{background:transparent}
+.workbench .workspace{border-left:.6px solid var(--nova-rim)}
+.workbench .workspace-topbar{background:transparent;border-bottom:0}
+.workbench .chat-pane{background:transparent}
+.workbench .chat-history{--chat-message-width:880px;padding:20px 20px 12px;gap:16px}
+.workbench .message{font-size:15px;line-height:1.6}
+.workbench{--assistant-avatar-size:28px;--assistant-avatar-gap:10px}
+
+/* One reading column: every message, the composer and its context row share the column width (--chat-message-width),
+   so the avatar, the reply cards, the user bubbles and the tray meet the same left and right edges. */
+.workbench .message.user{width:min(100%,var(--chat-message-width));max-width:none;padding:0;background:none;border-radius:0;align-items:flex-end;gap:6px}
+.workbench .message.user>.message-body{max-width:min(78%,620px);padding:9px 15px;border-radius:var(--nova-radius-bubble) var(--nova-radius-bubble) var(--nova-radius-tail) var(--nova-radius-bubble);background:var(--nova-accent-wash);color:var(--ink);overflow-wrap:anywhere}
 .workbench .message.user>.message-body p{margin:0;white-space:pre-wrap}
 .workbench .message.user .message-reference{display:block;margin-top:4px;color:var(--ink-dim)}
 .workbench .message.user:is([data-generation="failed"],[data-generation="interrupted"])>.message-body{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 45%,transparent)}
@@ -688,40 +724,105 @@ body.nova-window-settings footer {
 .workbench .message-status .message-status-action:not(.message-retry){background:transparent;color:var(--ink-dim);font-weight:500;text-decoration:underline;text-underline-offset:3px}
 .workbench .message-status[data-tone="working"] .nova-star{width:14px;height:14px;color:var(--star);animation:nova-star-turn 1.6s ease-in-out infinite}
 @keyframes nova-star-turn{0%{transform:scale(.55) rotate(0);opacity:.55}50%{transform:scale(1) rotate(90deg);opacity:1}100%{transform:scale(.55) rotate(180deg);opacity:.55}}
-.workbench .message.assistant:not(.message-feed)>.message-body{padding:0;border:0;border-radius:0;background:transparent;max-width:68ch}
-.workbench .message.assistant .message-role{display:flex;align-items:baseline;gap:8px;margin:3px 0 2px;font:600 13px/1.4 var(--font);letter-spacing:0;color:var(--ink)}
+
+/* Nova's reply: name line, process chips, then the reply card. */
+.workbench .message.assistant:not(.message-feed){align-self:center}
+.workbench .message.assistant:not(.message-feed)>.message-body{padding:0;border:0;border-radius:0;background:transparent;max-width:100%;gap:6px}
+.workbench .message.assistant .message-role{display:flex;align-items:baseline;gap:8px;margin:4px 0 0;font:600 12.5px/1.4 var(--font);letter-spacing:0;color:var(--ink-dim)}
+.workbench .message.assistant:not(.message-feed)>.message-body>.md,.workbench .message.assistant:not(.message-feed)>.message-body>.voice-message{align-self:flex-start;max-width:100%;padding:10px 15px;border-radius:var(--nova-radius-bubble) var(--nova-radius-bubble) var(--nova-radius-bubble) var(--nova-radius-tail);background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
+.workbench .message.assistant.build-narration>.message-body>.md{padding:0;background:transparent;box-shadow:none}
 .workbench .message-time{font-weight:400;font-size:12px;color:var(--ink-faint);font-variant-numeric:tabular-nums;opacity:0;transition:opacity .15s}
 .workbench .message:hover .message-time,.workbench .message:focus-within .message-time{opacity:1}
-.workbench .message-avatar{border-color:var(--line);background:var(--nova-plate)}
+.workbench .message-avatar{margin-top:0;border:0;border-radius:50%;background:var(--nova-plate);box-shadow:0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
 .workbench .message-date{font-size:12px;color:var(--ink-faint)}
 .workbench .chat-intro h1{font-size:22px;font-weight:600;letter-spacing:-.01em}
 
-.workbench .composer{margin:8px 24px 20px;padding:10px 10px 8px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface-raised);box-shadow:none;transition:border-color .15s,box-shadow .15s}
-.workbench .composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
-.workbench .composer textarea{box-sizing:border-box;width:100%;min-height:52px;max-height:40vh;padding:4px 0 6px;border:0;background:transparent;resize:none;font-size:15px;line-height:1.6;color:var(--ink)}
+/* Tool steps: a process chip that opens into the list of steps. */
+.workbench .chat-tool-trace{align-self:flex-start;max-width:100%;margin:0;border:0;border-radius:14px;background:transparent}
+.workbench .chat-tool-trace-summary{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:2px 11px;border-radius:999px;background:var(--nova-process);font:400 12px/1.4 var(--font);color:var(--ink-dim)}
+.workbench .chat-tool-trace-summary::before{content:none}
+.workbench .chat-tool-trace-summary:hover{color:var(--ink)}
+.workbench .chat-tool-trace[open]{padding-bottom:4px}
+.workbench .chat-tool-trace-items{margin:6px 0 0;padding:6px 12px;border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+.workbench .chat-tool-trace-item{border-top:0;font-size:12px}
+.workbench .chat-tool-trace-dot[data-state="running"],.workbench .chat-tool-trace-item[data-state="running"] .chat-tool-trace-dot{background:var(--star)}
+
+/* Markdown inside the card: code sits in a recessed well, no outlines. */
+.workbench .message .md code{border:0;border-radius:5px;background:var(--nova-inset)}
+.workbench .message .md pre{border:0;border-radius:10px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+.workbench .message .md pre code{background:transparent}
+
+/* Composer tray. */
+.workbench .composer{box-sizing:border-box;align-self:center;width:min(calc(100% - 40px),880px);margin:6px auto 16px;padding:5px;border:0;border-radius:var(--nova-radius-sheet);background:var(--nova-inset);box-shadow:var(--nova-well),0 0 0 .6px var(--nova-rim);transition:none}
+.workbench .composer:focus-within{border:0;box-shadow:var(--nova-well),0 0 0 .6px var(--nova-rim)}
+.workbench .composer-page{padding:10px 14px 6px}
+.workbench .composer textarea{box-sizing:border-box;width:100%;min-height:48px;max-height:40vh;padding:2px 0 4px;border:0;background:transparent;resize:none;font-size:15px;line-height:1.6;color:var(--ink);outline:0}
+.workbench .composer textarea:focus-visible{outline:0}
 .workbench .composer textarea::placeholder{color:var(--ink-faint)}
-.workbench .composer-actions{gap:6px;min-height:34px;flex-wrap:wrap;row-gap:8px}
-.workbench .composer-mode{display:inline-flex;gap:1px;padding:2px;border-radius:8px;background:var(--surface-inset)}
-.workbench .composer-mode[aria-disabled="true"]{opacity:.6}
-.workbench .composer-actions .composer-mode-option{height:26px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--ink-dim);font:500 12px/26px var(--font);white-space:nowrap;cursor:pointer}
-.workbench .composer-actions .composer-mode-option:hover:not(:disabled){background:transparent;color:var(--ink)}
-.workbench .composer-actions .composer-mode-option[aria-pressed="true"]{background:var(--surface-raised);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
-.workbench .composer-mode:not([data-mode="chat"]) .composer-mode-option[aria-pressed="true"]{color:var(--accent-text)}
-.workbench .composer-actions .composer-mode-option:disabled{cursor:default}
-.workbench .composer-actions .composer-mode-option:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.workbench .composer-references:empty{display:none}
+.workbench .composer-actions{gap:2px;min-height:38px;padding:3px 2px 0;flex-wrap:wrap;row-gap:6px}
+.workbench .composer-actions .composer-approval,.workbench .composer-actions .computer-use-toggle{height:30px;line-height:30px;padding:0 9px;border:0;border-radius:10px;background:transparent;color:var(--ink-dim);font-size:12px;box-shadow:none}
+.workbench .composer-actions .composer-approval:hover:not(:disabled),.workbench .composer-actions .computer-use-toggle:hover:not(:disabled){background:var(--nova-process);color:var(--ink)}
 .workbench .composer-hint[data-kind="keys"]{opacity:0;transition:opacity .2s}
 .workbench .composer:focus-within:has(textarea:placeholder-shown) .composer-hint[data-kind="keys"]{opacity:1}
-.workbench .composer-actions :is(.composer-dictate,.composer-voice,.composer-submit){flex:0 0 34px;width:34px;height:34px;min-height:34px;padding:0;border-radius:50%;display:grid;place-items:center;box-shadow:none}
-.workbench .composer-actions .composer-dictate{margin-left:auto;background:transparent;color:var(--ink-dim)}
-.workbench .composer-actions .composer-dictate:hover:not(:disabled){background:var(--surface-inset);color:var(--ink)}
-.workbench .composer-actions .composer-dictate[aria-pressed="true"]{background:var(--accent-wash);color:var(--accent-text)}
-.workbench .composer-actions .composer-submit{background:var(--accent);color:var(--accent-ink)}
-.workbench .composer-actions .composer-submit:hover:not(:disabled){background:var(--accent-hover);filter:none}
-.workbench .composer-actions .composer-voice{background:var(--voice);color:var(--voice-ink)}
-.workbench .composer-actions .composer-voice:hover:not(:disabled){background:color-mix(in srgb,var(--voice) 86%,var(--ink));filter:none}
-.workbench .composer-actions .composer-voice[aria-pressed="true"]{background:var(--warn);color:var(--nova-on-danger)}
-.workbench .composer-actions :is(.composer-dictate,.composer-voice,.composer-submit):disabled{opacity:.45}
-.workbench .composer-actions :is(.composer-dictate,.composer-voice,.composer-submit) svg{width:18px;height:18px}
-@media(max-width:600px){.workbench .chat-history{padding:16px 14px 8px}.workbench .composer{margin:8px 10px 12px}.workbench .message.user{max-width:88%}}
+.workbench .composer-actions .composer-dictate{margin-left:auto}
+.workbench .composer-actions .composer-dictate[aria-pressed="true"]{background:var(--nova-accent-wash);color:var(--nova-accent-ink)}
+.workbench .composer-actions button.composer-voice{background:linear-gradient(180deg,color-mix(in srgb,var(--voice) 86%,#fff),var(--voice));color:var(--voice-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 2px 6px -1px color-mix(in srgb,var(--voice) 55%,transparent)}
+.workbench .composer-actions button.composer-voice[aria-pressed="true"]{background:var(--warn);color:var(--nova-on-danger)}
+.workbench .composer-actions .nv-primary-key{margin-left:2px}
+@media(max-width:600px){.workbench .chat-history{padding:16px 14px 8px}.workbench .composer{width:calc(100% - 28px);margin:6px auto 12px}.workbench .message.user>.message-body{max-width:88%}}
 @media(prefers-reduced-motion:reduce){.workbench .message-status[data-tone="working"] .nova-star{animation:none;opacity:1}}
-@media(forced-colors:active){.workbench .message.user>.message-body{border:1px solid CanvasText}.workbench .composer-mode-option[aria-pressed="true"]{outline:1px solid Highlight}}
+@media(forced-colors:active){.workbench .message.user>.message-body{border:1px solid CanvasText}.workbench .message.assistant:not(.message-feed)>.message-body>.md{border:1px solid CanvasText}.workbench .composer{border:1px solid CanvasText}}
+
+/* ── Workspace and tasks (Nova kit) ─────────────────────────────────────────
+   Tabs, task rows, sub-tabs and task detail use the same levels as the chat:
+   rows rest or lift by state (one signal each), done things settle into a
+   well, and the selected tab is a resting chip rather than a blue block. */
+.workbench .workspace-tab{gap:7px;border:0;border-radius:10px;background:transparent;color:var(--ink-dim);font-size:12.5px}
+.workbench .workspace-tab:hover{background:var(--nova-process);color:var(--ink)}
+.workbench .workspace-tab[aria-selected="true"]{background:var(--nova-surface);color:var(--ink);font-weight:600;box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
+.workbench .workspace-tab[aria-selected="true"] svg{color:var(--nova-accent)}
+.workspace-tab-badge,.unread-badge{font:600 10.5px/1 var(--font);font-variant-numeric:tabular-nums;border-radius:999px}
+
+.workbench .page-add{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:var(--nova-radius-control);background:linear-gradient(180deg,color-mix(in srgb,var(--nova-accent) 88%,#fff),var(--nova-accent));color:var(--nova-on-accent);font-weight:600;padding:6px 14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 2px 6px -2px color-mix(in srgb,var(--nova-accent) 55%,transparent)}
+.workbench .page-add:hover:not(:disabled){filter:brightness(1.06)}
+
+.workbench .schedule-tabs{margin:0 0 20px}
+.workbench .schedule-tabs button.nv-segment{flex:none;padding:0 16px}
+
+.workbench-page:has(>.conversation-task){gap:10px}
+.workbench-page:has(>.conversation-task)>h3{margin:16px 0 0;font-size:12.5px;font-weight:500;color:var(--ink-dim)}
+.workbench-page>button.conversation-task{gap:4px 14px;padding:12px 16px;border:0;border-radius:14px;color:var(--ink)}
+.workbench button.conversation-task.nv-surface:hover:not(:disabled){border-color:transparent;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-lifted)}
+.workbench button.conversation-task.nv-surface[data-level="lifted"]:hover:not(:disabled){box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nv-tint) 70%,transparent),var(--nova-level-lifted)}
+.workbench button.conversation-task.nv-surface[data-level="settled"],.workbench button.conversation-task.nv-surface[data-level="settled"]:hover:not(:disabled){background:var(--nova-inset);box-shadow:var(--nova-well);color:var(--ink-dim)}
+.workbench button.conversation-task[aria-current="true"]{outline:2px solid var(--nova-accent);outline-offset:2px}
+.conversation-task-meta{padding-top:1px}
+.conversation-task-summary{color:var(--ink-dim)}
+.workbench .empty-state{border:0;border-radius:14px;padding:32px 20px;background:transparent;color:var(--ink-faint);font-size:13px}
+
+.task-detail .task-status{padding:1px 10px;background:var(--nova-accent-wash);color:var(--nova-accent-ink);font-weight:600}
+.task-detail .task-section{border:0;border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+.task-detail .task-goal-details{border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+.conversation-task-cards .task-card{border:0;border-radius:10px;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
+.conversation-task-cards .task-card:hover{background:var(--nova-surface);color:var(--ink)}
+@media(forced-colors:active){.workbench .workspace-tab[aria-selected="true"]{outline:1px solid Highlight}.task-detail .task-section{border:1px solid CanvasText}}
+
+/* ── Title bar on the Nova kit ──────────────────────────────────────────────
+   The bar is part of the ground: no rule under it. Status is a quiet dot and a
+   sentence (body face, not mono). The presentation switch is a soft key, and
+   settings and collapse are frameless icon keys whose names live in the
+   tooltip and accessible label. Focus shows one thin accent ring. */
+.workbench .page-head{gap:4px;padding-right:10px;border-bottom:0}
+.workbench .workbench-status{display:inline-flex;align-items:center;gap:7px;margin-right:6px;padding:0;background:none;color:var(--nova-ink-faint);font:500 12px/1 var(--font);font-variant-numeric:tabular-nums}
+.workbench .workbench-status::before{width:6px;height:6px;margin:0;box-shadow:none}
+.workbench .workbench-status[data-state="connected"]::before{box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
+.workbench .page-head>select{height:28px;min-height:28px;padding:0 26px 0 10px;border:0;border-radius:var(--nova-radius-control);background-color:var(--nova-process);background-position:right 8px center;color:var(--nova-ink-dim);font-size:12.5px;font-weight:500;box-shadow:none;cursor:pointer}
+.workbench .page-head>select:hover:not(:disabled){background-color:color-mix(in srgb,var(--nova-ink) 9%,transparent);color:var(--nova-ink)}
+.workbench .page-head .workspace-utility{width:28px;height:28px;padding:0;border:0;border-radius:var(--nova-radius-control);background:transparent;color:var(--nova-ink-dim)}
+.workbench .page-head .workspace-utility:hover:not(:disabled){background:var(--nova-process);color:var(--nova-ink)}
+.workbench .page-head .workspace-utility svg{width:16px;height:16px}
+.workbench .page-head .utility-label{display:none}
+.workbench .page-head :is(select,button):focus{outline:0}
+.workbench .page-head :is(select,button):focus-visible{outline:2px solid color-mix(in srgb,var(--nova-accent) 70%,transparent);outline-offset:1px}
+@media(forced-colors:active){.workbench .page-head>select,.workbench .page-head .workspace-utility{border:1px solid ButtonText}}

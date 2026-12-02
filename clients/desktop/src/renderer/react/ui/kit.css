@@ -1,0 +1,88 @@
+/* ── Nova UI kit ─────────────────────────────────────────────────────────────
+   The shared desktop components, built only from the Nova tokens in theme.css
+   (which mirror clients/flutter/lib/ui/theme.dart through brand-tokens.json).
+   Every window links this sheet after theme.css; pages compose these pieces
+   instead of styling their own boxes.
+
+   Material, in one sentence: what is done sinks into a well, plain content
+   rests on a hairline with a soft two-layer shadow, what runs or waits on the
+   reader lifts with a tinted ring. Surfaces carry a 1px top highlight; nothing
+   draws a grey outline to make a shape. */
+
+/* Ground: cool at the top, page through the middle, warm at the foot. */
+.nv-ground{background:var(--nova-ground)}
+
+/* Surface levels (NovaLevel). Same box-shadow arity on every level so a level
+   change interpolates instead of jumping. */
+.nv-surface,button.nv-surface{--nv-tint:var(--nova-line);border-radius:14px;background:var(--nova-surface);color:var(--nova-ink);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting);transition:box-shadow .18s ease,background-color .18s ease}
+.nv-surface[data-level="settled"],button.nv-surface[data-level="settled"]{background:var(--nova-inset);box-shadow:var(--nova-well),0 0 0 0 transparent,0 0 0 transparent,0 0 0 transparent}
+.nv-surface[data-level="lifted"],button.nv-surface[data-level="lifted"]{box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nv-tint) 55%,transparent),var(--nova-level-lifted)}
+.nv-surface[data-tint="accent"]{--nv-tint:var(--nova-accent)}
+.nv-surface[data-tint="amber"]{--nv-tint:var(--nova-star)}
+.nv-surface[data-tint="red"]{--nv-tint:var(--nova-danger)}
+.nv-surface[data-shape="sheet"]{border-radius:18px}
+
+/* A recessed well (task-detail sections, settled groups). */
+.nv-well{border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+
+/* Process chip (novaProcessChip): tool steps and thinking, above a reply. */
+.nv-process{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:24px;padding:2px 11px;border-radius:999px;background:var(--nova-process);color:var(--nova-ink-dim);font-size:12px;line-height:1.4}
+
+/* Status chip (NovaStatusChip): one tone, 12% wash of its own colour. */
+.nv-status{--nv-tone:var(--nova-ink-dim);display:inline-flex;align-items:center;gap:5px;padding:1px 9px;border-radius:999px;background:color-mix(in srgb,var(--nv-tone) 12%,transparent);color:var(--nv-tone);font-size:12px;font-weight:600;line-height:20px;white-space:nowrap}
+.nv-status[data-tone="accent"]{--nv-tone:var(--nova-accent-ink);background:var(--nova-accent-wash)}
+.nv-status[data-tone="ok"]{--nv-tone:var(--nova-ok)}
+.nv-status[data-tone="amber"]{--nv-tone:var(--nova-amber)}
+.nv-status[data-tone="red"]{--nv-tone:var(--nova-danger)}
+
+/* Segmented control (NovaSegments): a well with a resting thumb. */
+.nv-segmented{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:3px;border-radius:11px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+button.nv-segment{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;height:28px;padding:0 14px;border:0;border-radius:8px;background:transparent;color:var(--nova-ink-dim);font:500 12.5px/28px var(--font-sans,inherit);white-space:nowrap;box-shadow:none;cursor:pointer;transition:background-color .15s,color .15s,box-shadow .15s}
+button.nv-segment:hover:not(:disabled){border-color:transparent;background:transparent;color:var(--nova-ink)}
+button.nv-segment[aria-selected="true"],button.nv-segment[aria-pressed="true"]{background:var(--nova-surface);color:var(--nova-ink);font-weight:600;box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
+
+/* Icon button: no frame; a soft wash on hover; accent when it holds a mode. */
+button.nv-icon-button{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;min-height:32px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--nova-ink-dim);box-shadow:none;cursor:pointer;transition:background-color .15s,color .15s}
+button.nv-icon-button:hover:not(:disabled){border-color:transparent;background:var(--nova-process);color:var(--nova-ink)}
+button.nv-icon-button[aria-pressed="true"]{background:var(--nova-accent-wash);color:var(--nova-accent-ink)}
+button.nv-icon-button svg{width:18px;height:18px}
+button.nv-icon-button.nv-choice{display:inline-flex;align-items:center;gap:1px;width:auto;padding:0 5px 0 7px}
+button.nv-icon-button.nv-choice svg.nv-choice-caret{width:11px;height:11px;opacity:.7}
+button.nv-icon-button.nv-choice[aria-pressed="true"]{background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
+
+/* Primary round key (send): the one filled accent on screen. */
+button.nv-primary-key{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;min-height:32px;padding:0;border:0;border-radius:50%;background:linear-gradient(180deg,color-mix(in srgb,var(--nova-accent) 86%,#fff),var(--nova-accent));color:var(--nova-on-accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 2px 6px -1px color-mix(in srgb,var(--nova-accent) 55%,transparent);cursor:pointer;transition:filter .15s,opacity .15s}
+button.nv-primary-key:hover:not(:disabled){border-color:transparent;filter:brightness(1.06)}
+button.nv-primary-key:disabled{opacity:.35;box-shadow:none}
+button.nv-primary-key svg{width:18px;height:18px}
+
+/* Menu: a floating sheet of rows (icon, label, caption, shortcut). */
+.nv-menu-anchor{position:relative;display:inline-flex}
+.nv-menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;display:flex;flex-direction:column;gap:1px;width:min(288px,calc(100vw - 32px));padding:5px;border-radius:14px;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-lifted),var(--nova-level-floating)}
+.nv-menu[data-side="bottom"]{top:calc(100% + 8px);bottom:auto}
+.nv-menu button.nv-menu-item{height:auto;min-height:34px;white-space:normal;display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;padding:6px 9px;border:0;border-radius:9px;background:transparent;color:var(--nova-ink);font:inherit;font-size:13px;line-height:1.35;text-align:left;box-shadow:none;cursor:pointer}
+button.nv-menu-item:hover:not(:disabled),button.nv-menu-item:focus-visible{border-color:transparent;background:var(--nova-process);outline:0}
+button.nv-menu-item[aria-checked="true"]{background:var(--nova-accent-wash)}
+button.nv-menu-item svg{width:16px;height:16px;color:var(--nova-ink-dim)}
+button.nv-menu-item[aria-checked="true"] svg{color:var(--nova-accent-ink)}
+.nv-menu-caption{display:block;margin-top:1px;color:var(--nova-ink-faint);font-size:11.5px}
+.nv-menu-key{color:var(--nova-ink-faint);font-size:11.5px;font-variant-numeric:tabular-nums}
+
+/* Tray: a recessed base that holds a raised writing page and a tool row. */
+.nv-tray{display:flex;flex-direction:column;padding:5px;border-radius:var(--nova-radius-sheet);background:var(--nova-inset);box-shadow:var(--nova-well),0 0 0 .6px var(--nova-rim)}
+.nv-tray-page{border-radius:19px;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),0 2px 8px -2px rgba(20,30,50,.12);transition:box-shadow .18s ease}
+.nv-tray:focus-within .nv-tray-page{box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nova-accent) 30%,var(--nova-rim)),0 6px 18px -6px rgba(20,30,50,.18)}
+.nv-tray-bar{display:flex;align-items:center;gap:2px;min-height:38px;padding:3px 2px 0 2px}
+
+@media(prefers-color-scheme:dark){
+ .nv-tray-page{box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),0 2px 8px -2px rgba(0,0,0,.5)}
+ .nv-tray:focus-within .nv-tray-page{box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nova-accent) 35%,var(--nova-rim)),0 6px 18px -6px rgba(0,0,0,.6)}
+ button.nv-primary-key{background:linear-gradient(180deg,color-mix(in srgb,var(--nova-accent) 88%,#fff),var(--nova-accent))}
+}
+@media(prefers-reduced-motion:reduce){.nv-surface,.nv-tray-page,button.nv-segment,button.nv-icon-button{transition:none}}
+@media(forced-colors:active){
+ .nv-surface,.nv-well,.nv-tray,.nv-tray-page,.nv-menu,.nv-segmented{border:1px solid CanvasText}
+ .nv-surface[data-level="lifted"]{outline:2px solid Highlight}
+ button.nv-segment[aria-selected="true"],button.nv-segment[aria-pressed="true"],button.nv-menu-item[aria-checked="true"],button.nv-icon-button[aria-pressed="true"]{outline:1px solid Highlight;color:Highlight}
+ button.nv-primary-key{background:Highlight;color:HighlightText}
+}

@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Button} from '@radix-ui/themes'
-import {ChevronDown,Monitor,FolderOpen} from 'lucide-react'
+import {Bot,ChevronDown,Hammer,ListChecks,MessageCircle,Monitor,FolderOpen} from 'lucide-react'
+import {ChoiceMenu} from '../ui/kit'
 import {t} from '../../locale.mjs'
 import {refusalText} from '../../host-refusals.mjs'
 import {readComputerPermissions} from '../../computer-use-control.mjs'
@@ -10,17 +11,17 @@ export const Action=React.forwardRef<HTMLButtonElement,React.ButtonHTMLAttribute
 export {modeOf}
 export const MODES=['chat','plan','build','delegate']
 export const MODE_LABELS={chat:'对话',plan:'计划',build:'执行',delegate:'委派'}
+const MODE_ICONS={chat:<MessageCircle aria-hidden="true"/>,plan:<ListChecks aria-hidden="true"/>,build:<Hammer aria-hidden="true"/>,delegate:<Bot aria-hidden="true"/>}
 export const MODE_CAPTIONS={chat:'直接对话',plan:'先澄清需求并制定计划，再选择 Build 或执行器',build:'直接在工作区里动手：读取、编辑、运行命令，同步完成；每次都会新建一个 Build 任务',delegate:'制定计划后交给本机执行器异步完成'}
 export function useComposerMode({c,run}:Context){
- const [busy,setBusy]=useState(false),lock=useRef(false),group=useRef<HTMLDivElement>(null),item=c.selectedConversation,mode=modeOf(item,item?c.state(item.id):null)
- // One tab stop (the selected mode); when the mode changes under keyboard focus, focus follows it.
- useEffect(()=>{const node=group.current;if(node?.contains(document.activeElement))node.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()},[mode])
+ const [busy,setBusy]=useState(false),lock=useRef(false),item=c.selectedConversation,mode=modeOf(item,item?c.state(item.id):null)
  const available=()=>Boolean(c.selectedConversation)&&['chat','topic'].includes(c.selectedConversation.kind)&&c.connected&&!c.isVoiceConversation&&!lock.current
  const cycle=(step=1)=>{if(!available())return false;const current=c.selectedConversation,id=current.id,state=c.state(id),next=MODES[(MODES.indexOf(modeOf(current,state))+step+4)%4],wanted=['plan','delegate'].includes(next)?'plan':'chat';lock.current=true;setBusy(true);void run(async()=>{try{if((current.mode??'chat')!==wanted)await c.command('conversations.mode',{id,mode:wanted});if(['build','delegate'].includes(next))state.execution=next;else delete state.execution}finally{lock.current=false;setBusy(false);c.changed?.()}});return true}
  const locked=item?.kind==='build',shown=item&&(['chat','topic'].includes(item.kind)||locked)
- const key=(event:React.KeyboardEvent)=>{if(event.nativeEvent.isComposing)return;if(event.key==='Tab'&&event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey){if(cycle())event.preventDefault();return}const step=['ArrowRight','ArrowDown'].includes(event.key)?1:['ArrowLeft','ArrowUp'].includes(event.key)?-1:0;if(step&&cycle(step))event.preventDefault()}
  const disabled=locked||busy||!available(),select=(value:string)=>{const step=(MODES.indexOf(value)-MODES.indexOf(mode)+4)%4;if(step)cycle(step)}
- return {cycle,element:shown?<div ref={group} className="composer-mode" role="group" aria-label={t('对话模式')} data-mode={mode} aria-disabled={!available()&&!locked} aria-busy={busy} onKeyDown={event=>{event.stopPropagation();key(event)}}>{MODES.map(value=><button key={value} type="button" className="composer-mode-option" aria-pressed={value===mode} tabIndex={value===mode?0:-1} aria-keyshortcuts="Shift+Tab" disabled={value!==mode&&disabled} title={locked?t('Build 会话进行中'):`${t(MODE_CAPTIONS[value as keyof typeof MODE_CAPTIONS])} · ${t('Shift+Tab 切换模式')}`} onClick={()=>{if(value!==mode&&!disabled)select(value)}}>{t(MODE_LABELS[value as keyof typeof MODE_LABELS])}</button>)}</div>:null}
+ const options=MODES.map(value=>({value,label:t(MODE_LABELS[value as keyof typeof MODE_LABELS]),caption:t(MODE_CAPTIONS[value as keyof typeof MODE_CAPTIONS]),icon:MODE_ICONS[value as keyof typeof MODE_ICONS],disabled:value!==mode&&disabled}))
+ // Only the current mode shows, as one icon; the menu names every mode. Shift+Tab still cycles from the draft or the icon.
+ return {cycle,element:shown?<ChoiceMenu label={t('对话模式')} options={options} value={mode} onChange={select} disabled={locked||(!busy&&!available())} active={mode!=='chat'} triggerProps={{className:'composer-mode','data-mode':mode,'aria-busy':busy,'aria-keyshortcuts':'Shift+Tab',title:locked?t('Build 会话进行中'):`${t(MODE_LABELS[mode as keyof typeof MODE_LABELS])} · ${t('Shift+Tab 切换模式')}`,onKeyDown:event=>{event.stopPropagation();if(event.nativeEvent.isComposing)return;if(event.key==='Tab'&&event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&cycle())event.preventDefault()}}}/>:null}
 }
 export function ComposerApproval({c,run,api}:Context){
  const [value,setValue]=useState('ask'),[busy,setBusy]=useState(false),lock=useRef(false),sequence=useRef(0)

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "source": "clients/flutter/lib/ui/theme.dart (Nova, NovaRadius, novaSurface, novaFloating); clients/desktop/src/renderer/react/theme.css mirrors each role under its CSS name",
+  "color": {
+    "page":         {"flutter": "page",          "css": "--nova-page",          "light": "#ffffff", "dark": "#0f1216"},
+    "cell":         {"flutter": "cell",          "css": "--nova-cell",          "light": "#f3f5f8", "dark": "#171b21"},
+    "sheetCell":    {"flutter": "sheetCell",     "css": "--nova-surface",       "light": "#ffffff", "dark": "#171b21"},
+    "inset":        {"flutter": "inset",         "css": "--nova-inset",         "light": "#eef1f5", "dark": "#1e232b"},
+    "separator":    {"flutter": "separator",     "css": "--nova-line",          "light": "#dde2ea", "dark": "#2a313b"},
+    "text":         {"flutter": "text",          "css": "--nova-ink",           "light": "#1b2027", "dark": "#e6e9ee"},
+    "secondary":    {"flutter": "secondary",     "css": "--nova-ink-dim",       "light": "#4f5863", "dark": "#a7b0bc"},
+    "tertiary":     {"flutter": "tertiary",      "css": "--nova-ink-faint",     "light": "#656e79", "dark": "#8691a0"},
+    "accent":       {"flutter": "accent",        "css": "--nova-accent",        "light": "#2f62de", "dark": "#6b9cff"},
+    "accentPressed":{"flutter": "accentPressed", "css": "--nova-accent-hover",  "light": "#2251c6", "dark": "#8fb3ff"},
+    "onAccent":     {"flutter": "onAccent",      "css": "--nova-on-accent",     "light": "#ffffff", "dark": "#0b1220"},
+    "wash":         {"flutter": "wash",          "css": "--nova-accent-wash",   "light": "#e4edfe", "dark": "#6b9cff29"},
+    "accentInk":    {"flutter": "accentInk",     "css": "--nova-accent-ink",    "light": "#1f4fc4", "dark": "#a9c4ff"},
+    "voice":        {"flutter": "voice",         "css": "--nova-voice",         "light": "#5a5fd6", "dark": "#818cf8"},
+    "star":         {"flutter": "star",          "css": "--nova-star",          "light": "#f29a1f", "dark": "#f2a93b"},
+    "amber":        {"flutter": "amber",         "css": "--nova-amber",         "light": "#884d07", "dark": "#f2a93b"},
+    "ok":           {"flutter": "ok",            "css": "--nova-ok",            "light": "#1e7a3a", "dark": "#4cc27a"},
+    "red":          {"flutter": "red",           "css": "--nova-danger",        "light": "#b42318", "dark": "#ff7b72"},
+    "groundCool":   {"flutter": "groundCool",    "css": "--nova-ground-cool",   "light": "#e8f0f9", "dark": "#162331"},
+    "groundWarm":   {"flutter": "groundWarm",    "css": "--nova-ground-warm",   "light": "#f7efe5", "dark": "#231d25"}
+  },
+  "radius": {
+    "control": {"flutter": "NovaRadius.control", "css": "--nova-radius-control", "value": 8},
+    "panel":   {"flutter": "NovaRadius.panel",   "css": "--nova-radius-panel",   "value": 12},
+    "bubble":  {"flutter": "NovaRadius.bubble",  "css": "--nova-radius-bubble",  "value": 18},
+    "sheet":   {"flutter": "NovaRadius.sheet",   "css": "--nova-radius-sheet",   "value": 24}
+  },
+  "level": {
+    "settled": {"css": "--nova-level-settled", "light": "none", "dark": "none"},
+    "resting": {"css": "--nova-level-resting", "light": "0 1px 2px rgba(0,0,0,.03),0 4px 12px -4px rgba(0,0,0,.05)", "dark": "0 1px 2px rgba(0,0,0,.18),0 4px 12px -4px rgba(0,0,0,.3)"},
+    "lifted":  {"css": "--nova-level-lifted",  "light": "0 1px 3px rgba(0,0,0,.04),0 6px 18px -6px rgba(0,0,0,.08)", "dark": "0 1px 3px rgba(0,0,0,.22),0 6px 18px -6px rgba(0,0,0,.4)"},
+    "floating":{"css": "--nova-level-floating","light": "0 4px 16px rgba(0,0,0,.07)", "dark": "0 4px 16px rgba(0,0,0,.3)"}
+  }
+}
