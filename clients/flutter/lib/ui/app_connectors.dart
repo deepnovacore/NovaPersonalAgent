@@ -146,6 +146,27 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     unawaited(_weather!.load());
   }
 
+  /// The Apple Maps, Music and Alarms connectors of this Space (iOS
+  /// standalone only). Reading the saved choice never asks for anything.
+  void _openApple() {
+    if (_apple.isNotEmpty) return;
+    for (final kind in AppleConnectorKind.values) {
+      final connector = AppleConnector(kind: kind, permissions: _permissions)
+        ..addListener(_weatherChanged);
+      _apple[kind] = connector;
+      unawaited(connector.load());
+    }
+  }
+
+  /// A connector's tool runner for the chat, or null while it is off, so the
+  /// model is only offered tools that can answer. The registry is built for
+  /// each request and sees the choice at that moment.
+  Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)?
+  _appleTool(AppleConnectorKind kind) {
+    final connector = _apple[kind];
+    return connector == null || !connector.connected ? null : connector.call;
+  }
+
   void _weatherChanged() {
     if (mounted) _update(() {});
   }
